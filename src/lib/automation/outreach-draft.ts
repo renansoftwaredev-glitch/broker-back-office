@@ -52,7 +52,7 @@ const SENT_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York"
 
 /**
  * The lead's fact sheet, the Rules check's context and the renderer's: the sender (the run's creator until R6c-2 gives each lead its
- * mailbox; a revision keeps its check's), the postal address (the account's first location, until R6c-3's own setting), the unsubscribe
+ * mailbox; a revision keeps its check's; Task R6c-3: bound to that mailbox, below), the postal address (Settings → Sending's), the unsubscribe
  * page's address without a token (the footer is not hashed and the send gate writes each message's token; a random token could spell a word
  * the footer's word checks refuse), and the lead's newest email really sent with the check it carried, for the follow-up phrases (EN444 C1:
  * their day, topic and sender are that message's).
@@ -64,8 +64,8 @@ export async function outreachContext(
   opts: { now?: Date; senderId?: string | null; previousMessageId?: number | null } = {},
 ): Promise<DraftContext> {
   const now = opts.now ?? new Date();
-  const [lead] = rows<{ run_id: number; contact_id: number | null }>(
-    await db.select("outbound_leads", "run_id, contact_id").eq("id", leadId),
+  const [lead] = rows<{ run_id: number; contact_id: number | null; mailbox_id: number | null }>(
+    await db.select("outbound_leads", "run_id, contact_id, mailbox_id").eq("id", leadId),
     "read the lead",
   );
   if (!lead) throw new DbError("read the lead", "P0002");
@@ -73,9 +73,9 @@ export async function outreachContext(
   const contact = lead.contact_id;
   const sheet = await buildFactSheet(db, leadId, loadCompanyFacts(now), now); // OB020: a sending name with a listed word throws
   const sentQuery = db.select("messages", "id, sent_at, created_at").eq("contact_id", contact).eq("channel", "email").eq("direction", "out").in("status", ["sent", "delivered"]);
-  const [runs, places, sent, inbound, calls] = await Promise.all([
+  const [runs, settings, sent, inbound, calls] = await Promise.all([
     db.select("outbound_runs", "created_by").eq("id", lead.run_id),
-    db.select("locations", "address").order("id").limit(1),
+    db.select("messaging_settings", "postal_address").limit(1), // Task R6c-3: the footer's postal address (Settings → Sending)
     opts.previousMessageId === undefined ? sentQuery.order("created_at", { ascending: false }).limit(1) : opts.previousMessageId === null ? { data: [], error: null } : sentQuery.eq("id", opts.previousMessageId),
     db.select("messages", "id").eq("contact_id", contact).eq("direction", "in").limit(1),
     db.select("calls", "id").eq("contact_id", contact).eq("answered", true).limit(1),
@@ -93,7 +93,11 @@ export async function outreachContext(
   const ids = [...new Set([senderId, carried?.sender_id].filter((id): id is string => typeof id === "string"))];
   const people = ids.length ? rows<{ user_id: string; first_name: string; name: string }>(await db.rpc("outreach_senders", { p_user_ids: ids }), "read the senders") : [];
   const person = (id: string | null | undefined) => people.find((p) => p.user_id === id) ?? null;
-  const sender = person(senderId);
+  // Task R6c-3 (carry C225): the draft is the mailbox's that sends it, so its "I'm <first name>", its footer and the From name agree: the
+  // lead's mailbox (the release gives each lead one, and it keeps it); before that, the sender's own first connected mailbox; a person with
+  // none is written as their profile names (the gate refuses a send whose mailbox is another person's or another first name, OB029)
+  const box = await senderMailbox(db, lead.mailbox_id, senderId);
+  const sender = box ? { user_id: box.person_id, first_name: box.first_name, name: `${box.first_name} ${box.last_name}` } : person(senderId);
   const prior = person(carried?.sender_id);
   const topic = sheet.facts.find((f) => f.id === boundFinding(carried?.structure))?.topic ?? null;
   const previous: PreviousSend | null =
@@ -110,11 +114,20 @@ export async function outreachContext(
     },
     render: {
       sender: sender ? { personId: sender.user_id, firstName: sender.first_name, name: sender.name } : null,
-      postalAddress: rows<{ address: string | null }>(places, "read the postal address")[0]?.address?.trim() || null,
+      postalAddress: rows<{ postal_address: string | null }>(settings, "read the postal address")[0]?.postal_address?.trim() || null,
       unsubscribeLink: appUrl("/u/"),
       previous,
     },
   };
+}
+
+type SenderMailbox = { person_id: string; first_name: string; last_name: string };
+// The mailbox a lead's emails go from (C225): its own, else the sender's first connected one; null when neither (or it has no person).
+async function senderMailbox(db: ScopedDb, mailboxId: number | null, senderId: string | null): Promise<SenderMailbox | null> {
+  const query = db.select("sender_mailboxes", "person_id, first_name, last_name");
+  const found = mailboxId !== null ? await query.eq("id", mailboxId) : senderId ? await query.eq("person_id", senderId).eq("status", "connected").order("id").limit(1) : null;
+  const box = found ? rows<{ person_id: string | null; first_name: string; last_name: string }>(found, "read the sending mailbox")[0] : undefined;
+  return box?.person_id ? { person_id: box.person_id, first_name: box.first_name, last_name: box.last_name } : null;
 }
 
 // The first finding a stored structure's sentences are bound to: the email's hook, whose topic a follow-up names.

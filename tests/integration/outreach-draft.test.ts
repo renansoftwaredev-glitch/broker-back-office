@@ -155,8 +155,8 @@ beforeAll(async () => {
   ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
   expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull();
   ok(await admin.from("client_billing").upsert({ client_id: own, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "AI for the account");
-  ok(await admin.from("messaging_settings").insert({ client_id: own, email_provider: "gmail" }).select("client_id"), "its email provider");
-  ok(await admin.from("locations").insert({ client_id: own, name: "Office", address: "100 Example Way, Tampa, FL 33602" }).select("id"), "its postal address");
+  // Task R6c-3: the footer's postal address is Settings → Sending's (messaging_settings.postal_address)
+  ok(await admin.from("messaging_settings").insert({ client_id: own, email_provider: "gmail", postal_address: "100 Example Way, Tampa, FL 33602" }).select("client_id"), "its email provider and postal address");
   runId = await newRun();
   main = await newLead(runId);
 }, 90_000);
@@ -263,8 +263,6 @@ test("step 1 of the prospecting template sends only the approved first email wit
   // not passed yet: nothing can be approved
   expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: newest!.id })).error?.code).toBe("OB024");
   await supported(newest!.id);
-  // the marketing gate today (R6c-1 brings the outreach purpose, where no consent row is needed)
-  ok(await admin.from("consents").insert({ client_id: own, contact_id: main.contactId, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "consent");
   const before = mock.requests.length;
   const mail = fakeEmail();
   const stepOne = async () => {
@@ -293,9 +291,10 @@ test("step 1 of the prospecting template sends only the approved first email wit
   const check = await checkOf(newest!.id);
   const workflowId = await stepOne();
   expect(mock.requests.length).toBe(before);
-  expect(mail.sent).toHaveLength(1);
-  expect(mail.sent[0]).toMatchObject({ to: main.email, subject: check.subject });
-  expect(mail.sent[0]!.body.startsWith(check.body!)).toBe(true);
+  // Task R6c-3: the send step of a prospecting run's workflow sends only through the one gate from the lead's outreach mailbox, never the
+  // account's own email; this lead has none, so nothing goes (OB015; outreach-send.test.ts sends one from its mailbox)
+  expect(mail.sent).toHaveLength(0);
+  expect(await failedLines(workflowId)).toContain("OB015");
   const [run] = await runsOf(workflowId);
   expect([run!.status, run!.node_id]).toEqual(["active", "n_pwait001"]);
   expect((run!.vars as { approved: Record<string, string> }).approved).toEqual({ first: check.body, first_subject: check.subject });
@@ -331,14 +330,12 @@ test("steps 2 and 3: the engine drafts in at most 2 calls into the approval; a p
   // Task R6b-3: an edit calls no writer, but its save runs the Fact check (two calls; their answers here are drafts, so unavailable)
   expect(mock.requests.slice(before).map((r) => r.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5"]);
   expect([revision.fact_result, revision.passed]).toEqual(["unavailable", false]);
-  // the consent the marketing gate asks for today
-  ok(await admin.from("consents").insert({ client_id: own, contact_id: lead.contactId, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "consent");
   await supported(edited.checkId);
   expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: edited.checkId })).error).toBeNull();
   await tick({ providers: { email: mail.sender } });
-  expect(mail.sent).toHaveLength(1);
-  expect(mail.sent[0]!.subject).toBe(revision.subject);
-  expect(mail.sent[0]!.body.startsWith(revision.body!)).toBe(true);
+  // Task R6c-3: the approved follow-up reaches the send step, which sends prospecting email only from the lead's outreach mailbox (none here)
+  expect(mail.sent).toHaveLength(0);
+  expect(await failedLines(workflowId)).toContain("OB015");
   quiet();
 });
 

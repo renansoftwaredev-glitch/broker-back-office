@@ -13,8 +13,8 @@ end $$;
 -- Task R6c-1 (lead engine spec rev 8 "The one gate", first part; EN428 C4): purpose outreach on messages (email only), the send record's
 -- columns, the CHECK tying an outreach row to its check and mailbox, and message_begin's content rule (OB010): a passed check (Rules check
 -- passed AND Fact check supported AND the newest revision) of this contact's lead, whose content_sha256 is the hash of the plain line-feed
--- text sent above the footer, a mailbox, and the footer. The gate's outreach branch is R6c-3's: until then private.send_gate refuses
--- purpose outreach (22023), so an outreach email that passes the content rule is accepted only where this file stands in for that branch.
+-- text sent above the footer, a mailbox, and the footer. The gate's outreach branch is R6c-3's (outreach_gate.test.sql): here an outreach
+-- email that passes the content rule is accepted only where this file stands in for that branch.
 -- Fixtures (superuser; rolled back): agency 1 is Trifecta's (the platform setting names it), client A its own ai-agency account; contacts
 -- Maria and Ben, each with a lead in A's prospecting run (address found on the business's site).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
@@ -209,11 +209,11 @@ select throws_ok($$select message_begin((select a from fx), (select maria from f
 reset role;
 select is((select count(*) from messages), 0::bigint, 'a refused outreach email writes nothing');
 set local role service_role;
--- fail closed until R6c-3: an email that passes the content rule goes to the gate, which has no outreach branch yet (its "not a customer
--- message" is caught as a gate error, which holds)
+-- an email that passes the content rule goes to the gate's outreach branch (R6c-3), which holds it here: the account and the run send by
+-- hand, and no person pressed Send
 select is(message_begin((select a from fx), (select maria from fx), pg_temp.send('aaaaaaaa-0000-4000-8000-000000000020', 'new')) - 'until',
-          '{"go": false, "decision": "hold", "reason": "GATE_ERROR", "first_sms": null}'::jsonb,
-          'a passed newest revision passes the content rule and goes to the gate, which holds outreach until its branch (R6c-3)');
+          '{"go": false, "decision": "hold", "reason": "WAITING_FOR_SEND", "first_sms": false}'::jsonb,
+          'a passed newest revision passes the content rule and goes to the gate''s outreach branch (R6c-3), which holds it for a person''s Send');
 
 -- ---------------------------------------------------------------- existing purposes unchanged
 
@@ -239,7 +239,7 @@ select throws_ok($$select message_begin((select a from fx), (select maria from f
 reset role;
 -- R6c-3's branch, stood in for in this transaction only (the rollback puts send_gate back): outreach sends; anything else is refused
 create or replace function private.send_gate(p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint,
-                                             p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamptz) returns jsonb
+                                             p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamptz, p_outreach jsonb) returns jsonb
 language sql set search_path = '' as $$
   select case when p_purpose = 'outreach' then '{"decision": "send", "first_sms": false}'::jsonb else '{"decision": "block", "reason": "STUB"}'::jsonb end
 $$;

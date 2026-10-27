@@ -5,7 +5,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test, vi } from "vitest";
 import { ProviderError } from "@/lib/automation/errors";
-import { checkDomainRecords, type DomainDns, dohDns, recordsToAdd } from "@/lib/outreach/dns-check";
+import { checkDomainRecords, checkLinkAlias, type DomainDns, dohDns, recordsToAdd } from "@/lib/outreach/dns-check";
 
 const DOMAIN = "trifectateam.example";
 const key = (bits: number) => generateKeyPairSync("rsa", { modulusLength: bits }).publicKey.export({ type: "spki", format: "der" }).toString("base64");
@@ -155,4 +155,16 @@ test("the records to add, as Google Workspace asks for them", () => {
     dkim: { host: "google._domainkey", type: "TXT", value: null, note: expect.stringContaining("2048") },
     dmarc: { host: "_dmarc", type: "TXT", value: "v=DMARC1; p=none; rua=mailto:dmarc@hellotrifecta.example", note: expect.any(String) },
   });
+});
+
+// Task R6c-3 (spec "Deliverability plan": links on u.<outreach domain> once that alias answers): the link address answers when u.<domain>
+// serves this app's own prospecting unsubscribe page (its data-links mark) over https; anything else, or no answer, is not aligned yet.
+test("the link address is aligned only when u.<domain> answers the app's own unsubscribe page", async () => {
+  const asked: string[] = [];
+  const page = (status: number, text: string) => async (url: string) => (asked.push(url), { status, location: null, text });
+  expect(await checkLinkAlias(DOMAIN, page(200, '<main data-links="outreach"><h1>Stop sales email from Trifecta?</h1></main>'))).toBe(true);
+  expect(asked[0]).toMatch(new RegExp(`^https://u\.${DOMAIN.replace(".", "\.")}/u/[A-Za-z0-9_-]{43}$`));
+  expect(await checkLinkAlias(DOMAIN, page(200, "<main><h1>Parked domain</h1></main>"))).toBe(false);
+  expect(await checkLinkAlias(DOMAIN, page(404, '<main data-links="outreach"></main>'))).toBe(false);
+  expect(await checkLinkAlias(DOMAIN, async () => { throw new ProviderError("WEBHOOK_UNREACHABLE", null, false, null); })).toBe(false);
 });

@@ -22,7 +22,7 @@ import { GET } from "@/app/api/oauth/google/callback/route";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { addMailbox, addSenderDomain, checkSenderDomain, connectMailbox, removeMailbox, removeSenderDomain } from "@/lib/actions/sending";
 import { ProviderError } from "@/lib/automation/errors";
-import { OUTREACH_SCOPES, type OutgoingEmail, sendFromMailbox } from "@/lib/outreach/mailboxes";
+import { NAME_PAUSED, OUTREACH_SCOPES, type OutgoingEmail, sendFromMailbox } from "@/lib/outreach/mailboxes";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { type DnsMock, startDnsMock, workspaceDomain } from "./mocks/dns";
@@ -322,8 +322,10 @@ test("a sender's name with a restricted word written straight into the database 
   expect(error).toBeInstanceOf(ProviderError);
   expect((error as ProviderError).code).toBe("MAILBOX_NAME_RESTRICTED");
   expect(google.requests).toBe(requests);
+  // Task R6c-3 (carry C223): the refusal is that mailbox's: it is paused with the reason, so the gate holds its emails (OB011)
+  expect(ok(await admin.from("sender_mailboxes").select("paused_reason").eq("id", made.data!).single(), "the mailbox").paused_reason).toBe(NAME_PAUSED);
   // the last name too
-  ok(await admin.from("sender_mailboxes").update({ first_name: "Jordan", last_name: "Lender" }).eq("id", made.data!).select("id"), "rename");
+  ok(await admin.from("sender_mailboxes").update({ first_name: "Jordan", last_name: "Lender", paused_reason: null }).eq("id", made.data!).select("id"), "rename");
   expect(((await sendFromMailbox(scopedDb(admin, own), made.data!, EMAIL).catch((e: unknown) => e)) as ProviderError).code).toBe("MAILBOX_NAME_RESTRICTED");
   expect(google.requests).toBe(requests);
 });

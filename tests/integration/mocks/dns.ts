@@ -16,6 +16,8 @@ export type DnsMock = {
   asked: string[];
   /** Hosts whose lookups fail (SERVFAIL). */
   failing: Set<string>;
+  /** Task R6c-3: link addresses (u.<domain>) that answer the app's prospecting unsubscribe page (GET /__links?url=<https address>). */
+  links: Set<string>;
   close(): Promise<void>;
 };
 
@@ -38,6 +40,7 @@ export async function startDnsMock({ port = 0 }: { port?: number } = {}): Promis
     zones: new Map(),
     asked: [],
     failing: new Set(),
+    links: new Set(),
     close: () => new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   };
   const server: Server = createServer((request, response) => {
@@ -46,6 +49,13 @@ export async function startDnsMock({ port = 0 }: { port?: number } = {}): Promis
       response.end(JSON.stringify(body));
     };
     const url = new URL(request.url ?? "/", "http://mock.invalid");
+    if (request.method === "GET" && url.pathname === "/__links") {
+      const asked = URL.canParse(url.searchParams.get("url") ?? "") ? new URL(url.searchParams.get("url")!) : null;
+      mock.asked.push(`LINKS ${asked?.host ?? "?"}`);
+      const aligned = asked?.protocol === "https:" && mock.links.has(asked.host) && /^\/u\/[A-Za-z0-9_-]{43}$/.test(asked.pathname);
+      response.writeHead(aligned ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
+      return void response.end(aligned ? '<main data-links="outreach"><h1>Stop sales email from Trifecta?</h1></main>' : "Not found");
+    }
     const name = (url.searchParams.get("name") ?? "").toLowerCase().replace(/\.$/, "");
     const type = (url.searchParams.get("type") ?? "").toUpperCase();
     if (request.method !== "GET" || url.pathname !== "/resolve" || !name || (type !== "MX" && type !== "TXT")) return json(400, { Status: 1 });

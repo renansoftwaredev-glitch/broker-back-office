@@ -81,9 +81,10 @@ select is(
                     || ',' || has_function_privilege('service_role', p.oid, 'execute') || ',' || p.prosecdef || ',' || coalesce(p.proconfig @> array['search_path=""'], false)
                     order by p.proname)
    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'sender\_%'),
-  array['sender_domain_add:false,true,false,true,true', 'sender_domain_checked:false,false,true,true,true', 'sender_domain_remove:false,true,false,true,true',
-        'sender_mailbox_add:false,true,false,true,true', 'sender_mailbox_connected:false,false,true,true,true', 'sender_mailbox_remove:false,true,false,true,true',
-        'sender_mailbox_secret_read:false,false,true,true,true'],
+  -- Task R6c-3 adds the link address check and the caps' take, both the service role's
+  array['sender_domain_add:false,true,false,true,true', 'sender_domain_checked:false,false,true,true,true', 'sender_domain_links_checked:false,false,true,true,true',
+        'sender_domain_remove:false,true,false,true,true', 'sender_mailbox_add:false,true,false,true,true', 'sender_mailbox_connected:false,false,true,true,true',
+        'sender_mailbox_remove:false,true,false,true,true', 'sender_mailbox_secret_read:false,false,true,true,true', 'sender_mailbox_take:false,false,true,true,true'],
   'the people''s functions are members'' only, the token and check writers the service role''s only; one each, definers with an empty search_path (fix round 1, EN456 M1: the token is stored by sender_mailbox_connected, in the same transaction)');
 select is(
   (select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'), has_function_privilege('service_role', p.oid, 'execute'),

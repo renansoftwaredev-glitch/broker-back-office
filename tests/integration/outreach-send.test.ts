@@ -1,0 +1,353 @@
+// Task R6c-3 (lead engine spec rev 8 "The one gate", "Footer", "Stops and blocks", Screen decisions 3 and 6; EN428 C7, C9; carries C217,
+// C223, C225) against the local Supabase and the Google mock with Gmail (the outreach workspace's own app; nothing reaches Google): the
+// release gives an approved lead its mailbox and starts its run; the engine's send step of a prospecting run's workflow sends the approved
+// first email through the one gate (engine_begin, message_begin, send_gate) from that mailbox, with the footer and a token of its own, never
+// through the account's own email; the unsubscribe link's POST blocks the address at once, and an unknown token gets the same page; the
+// three caps hold under concurrent takers; by hand, the run waits for a person's Send; Stop all holds and survives the sending-rules save; a
+// revoked mailbox is that mailbox's alone. The send window (Monday to Friday, 9 to 5 where the business is) is stood in for (open) for this
+// file, so it runs at any hour; outreach_gate.test.sql pins the window itself.
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("@/lib/automation/kick", () => ({ kickEngine: () => {} })); // the tests tick the engine themselves
+
+import { GET, POST } from "@/app/(public)/u/[token]/route";
+import { saveSendingRules } from "@/lib/actions/connections";
+import { savePostalAddress, sendOutreachNow, setOutreachStopped } from "@/lib/actions/sending";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { outreachContext } from "@/lib/automation/outreach-draft";
+import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
+import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
+import { prepareOutreachSend } from "@/lib/outreach/send";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { type GmailMock, startGmailMock } from "./mocks/gmail";
+
+const admin = localAdmin();
+const APP = "https://app.example.test";
+const OUTREACH = { id: "integration-outreach-send.apps.example.test", secret: "integration-outreach-send-secret" };
+const DOMAIN = "trifectasend.example";
+const POSTAL = "PO Box 2210, Tampa, FL 33601";
+const DAY = 86_400_000;
+let fx: Fixture;
+let owner: Member;
+let google: GmailMock;
+let ownerBefore: number | null;
+let own: number;
+let runId: number;
+let workflowId: number;
+let domainId: number;
+let made = 0;
+const boxes: { id: number; address: string; refresh: string }[] = [];
+
+const db = () => scopedDb(admin, own);
+const as = (member: Member) => void (session.client = member.client);
+const prospecting = (): WorkflowDefinition => JSON.parse(readFileSync(join(process.cwd(), "packs/overlays/ai-agency.json"), "utf8")).workflows.prospecting_3.definition;
+// the window helper as the migration made it, put back after this file
+const WINDOW = readFileSync(join(process.cwd(), "supabase/migrations/20261027064349_outreach_gate.sql"), "utf8")
+  .match(/create function private\.outreach_window_opens[\s\S]*?\n\$\$;\n/)![0]
+  .replace("create function", "create or replace function");
+
+// A mailbox of the owner's on the outreach domain, connected as the callback connects one (its token from the outreach app, in Vault)
+async function connectMailbox(address: string): Promise<{ id: number; address: string; refresh: string }> {
+  const id = ok(await admin.from("sender_mailboxes").insert({ client_id: own, domain_id: domainId, person_id: owner.id, first_name: "Dana", last_name: "Reyes" }).select("id").single(), "make the mailbox").id;
+  google.accountEmail = address;
+  const page = await fetch(mailboxAuthUrl("state-of-this-test"), { redirect: "manual" });
+  const code = new URL(page.headers.get("location")!).searchParams.get("code")!;
+  const exchanged = await exchangeGoogleCode(code, googleRedirectUri(), "outreach");
+  const connected = await db().rpc("sender_mailbox_connected", { p_mailbox_id: id, p_address: address, p_history_id: "1", p_user: owner.id, p_secret: exchanged.refreshToken });
+  expect(connected.error).toBeNull();
+  ok(await admin.from("sender_mailboxes").update({ cap_today: 25 }).eq("id", id).select("id"), "today's cap (the health job's, R6c-4)");
+  return { id, address, refresh: exchanged.refreshToken };
+}
+
+type Lead = { leadId: number; contactId: number; email: string; checkId: number; subject: string; body: string };
+// A lead of the run at a business of its own whose site we read yesterday, its first email (as Dana wrote it) approved with both checks passed
+async function newLead(mailboxId: number | null = null): Promise<Lead> {
+  const n = ++made;
+  const domain = `harbor-air-send-${n}.example`;
+  const email = `maria@${domain}`;
+  const company = ok(await admin.from("companies").insert({ client_id: own, name: `Harbor Air ${n}`, domain }).select("id").single(), "make the company").id;
+  const contactId = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Maria", email, company_id: company, timezone: "America/New_York" }).select("id").single(), "make the contact").id;
+  const leadId = ok(await admin.from("outbound_leads").insert({ client_id: own, run_id: runId, company_id: company, contact_id: contactId, state: "approved", email, address_source: "site", mailbox_id: mailboxId })
+    .select("id").single(), "make the lead").id;
+  const audit = ok(await admin.from("business_audits").insert({ client_id: own, company_id: company, url: `https://${domain}/`, mode: "light", status: "auto_done" }).select("id").single(), "its light audit").id;
+  const evidence = ok(await admin.from("business_audit_evidence").insert({
+    client_id: own, audit_id: audit, check_key: "booking", kind: "pages_read", pages: [`https://${domain}/`], captured_at: new Date().toISOString(),
+  }).select("id").single(), "its evidence").id;
+  ok(await admin.from("business_audit_findings").insert({
+    client_id: own, audit_id: audit, company_id: company, check_key: "booking", key: "no_online_booking", kind: "lack", severity: 3,
+    sentence: "We did not find a way to book online on the pages we read.", evidence_ids: [evidence], measured_at: new Date(Date.now() - DAY).toISOString(),
+  }).select("id"), "its finding");
+  const subject = `About the Harbor Air ${n} website`;
+  const body = `Hi Maria,\n\nI'm Dana at Trifecta. Your site has no way to book online.\n\nIf it would help, just reply to this email. (${n})`;
+  const structure = {
+    subject: { phrase: "subject_site", slots: [{ name: "business_name", value: `Harbor Air ${n}` }] },
+    sentences: [{ phrase: "intro", slots: [{ name: "sender_first_name", value: "Dana" }, { name: "company_name", value: "Trifecta" }] }],
+  };
+  const { createHash } = await import("node:crypto");
+  const checkId = ok(await admin.from("outreach_checks").insert({
+    client_id: own, lead_id: leadId, kind: "draft", step: 1, revision: 1, content_sha256: createHash("sha256").update(`${subject}\n\n${body}`, "utf8").digest("hex"),
+    structure, company_name: "Trifecta", sender_id: owner.id, rules_result: "passed", fact_result: "supported", approved_by: owner.id,
+    approved_at: new Date().toISOString(), subject, body,
+  }).select("id").single(), "its approved first email").id;
+  return { leadId, contactId, email, checkId, subject, body };
+}
+const release = async () => ok(await admin.rpc("outbound_release", { p_at: new Date().toISOString() }), "release");
+async function startRuns() {
+  for (let i = 0; i < 20; i++) {
+    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+    if (error) throw new Error(`could not match the events: ${error.code}`);
+  }
+}
+const runOf = async (contactId: number) =>
+  ok(await admin.from("enrollments").select("id, status, node_id, error_code, next_run_at").eq("workflow_id", workflowId).eq("contact_id", contactId).maybeSingle(), "read the run");
+const due = async (enrollmentId: number) => ok(await admin.from("enrollments").update({ next_run_at: new Date().toISOString() }).eq("id", enrollmentId).select("id"), "make the run due");
+const settings = (values: { outreach_email_mode: string }) => admin.from("messaging_settings").update(values).eq("client_id", own).select("client_id").then((r) => ok(r, "the settings"));
+const header = (mail: GmailMock["sent"][number], name: string) => mail.headers.filter(([key]) => key.toLowerCase() === name.toLowerCase()).map(([, value]) => value);
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  vi.stubEnv("OUTREACH_GOOGLE_CLIENT_ID", OUTREACH.id);
+  vi.stubEnv("OUTREACH_GOOGLE_CLIENT_SECRET", OUTREACH.secret);
+  google = await startGmailMock({ clientId: OUTREACH.id, clientSecret: OUTREACH.secret });
+  superuserExec("create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select null::timestamptz $$");
+  fx = await Fixture.create(admin);
+  for (let i = 0; i < 100 && (await admin.rpc("engine_match_events", { p_limit: 50 })).data; i++);
+  own = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Trifecta ${randomUUID().slice(0, 6)}`, pack_key: "ai-agency", pack_version: 1, timezone: "America/New_York" })
+    .select("id").single(), "make the account").id;
+  await fx.ownAccount(own);
+  ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
+  expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull();
+  owner = await fx.owner();
+  ok(await admin.from("messaging_settings").insert({ client_id: own, email_provider: "gmail", postal_address: POSTAL, outreach_email_mode: "automatic" }).select("client_id"), "the sending settings");
+  // the account's own Google connection (its main email): an outreach mailbox's failure must never touch it (C223)
+  ok(await admin.from("connections").insert({ client_id: own, provider: "google", status: "connected", account_ref: "owner@trifecta-main.example", scopes: ["https://www.googleapis.com/auth/gmail.send"] })
+    .select("id"), "the main Google connection");
+  domainId = ok(await admin.from("sender_domains").insert({ client_id: own, domain: DOMAIN, records: { mx: true, spf: true, dkim: true, dmarc: "none" } }).select("id").single(), "the outreach domain").id;
+  boxes.push(await connectMailbox(`dana@${DOMAIN}`), await connectMailbox(`dana2@${DOMAIN}`));
+  workflowId = (await publishWorkflow(fx, { id: own }, prospecting())).workflowId;
+  runId = ok(await admin.from("outbound_runs").insert({
+    client_id: own, kind: "prospecting", name: "Tampa HVAC", trades: ["hvac"], status: "running", email_mode: "automatic", created_by: owner.id, workflow_id: workflowId,
+    coverage_plan: { areas: [{ key: "tampa-bay", name: "Tampa Bay", state: "FL" }], current: 0 },
+  }).select("id").single(), "the running run").id;
+}, 120_000);
+
+beforeEach(() => as(owner));
+
+afterAll(async () => {
+  superuserExec(WINDOW);
+  if (ownerBefore !== undefined) expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull();
+  await fx?.cleanup();
+  await google?.close();
+  vi.unstubAllEnvs();
+}, 60_000);
+
+let firstToken = "";
+
+test("automatic: the release gives an approved lead its mailbox and starts its run; the engine sends the approved first email from that mailbox, with the footer and its own link", async () => {
+  const lead = await newLead();
+  const mail = fakeEmail(); // the account's own email provider: prospecting email never goes through it
+  const before = google.sent.length;
+  expect(await release()).toBe(1);
+  const released = ok(await admin.from("outbound_leads").select("mailbox_id, released_at").eq("id", lead.leadId).single(), "the lead");
+  expect(boxes.map((b) => b.id)).toContain(released.mailbox_id);
+  expect(released.released_at).not.toBeNull();
+  expect(await release()).toBe(0); // released once
+  await startRuns();
+  await tick({ providers: { email: mail.sender } });
+  await tick({ providers: { email: mail.sender } });
+
+  expect(mail.sent).toEqual([]);
+  expect(google.sent).toHaveLength(before + 1);
+  const sent = google.sent.at(-1)!;
+  const box = boxes.find((b) => b.id === released.mailbox_id)!;
+  expect(sent.from).toBe(`"Dana Reyes" <${box.address}>`);
+  expect(sent.to).toBe(lead.email);
+  expect(sent.subject).toBe(lead.subject);
+  const [link] = header(sent, "List-Unsubscribe");
+  firstToken = /^<https:\/\/app\.example\.test\/u\/([A-Za-z0-9_-]{43})>$/.exec(link ?? "")?.[1] ?? "";
+  expect(firstToken).toHaveLength(43);
+  expect(header(sent, "List-Unsubscribe-Post")).toEqual(["List-Unsubscribe=One-Click"]);
+  // the approved text exactly, then the footer: the mailbox's person, Trifecta, the postal address, the lead's site and the day we read it
+  const day = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(new Date(Date.now() - DAY).toLocaleDateString("en-CA", { timeZone: "America/New_York" })));
+  const footer = `Dana Reyes, Trifecta, ${POSTAL}. This is a sales email from Trifecta. Why you got it: we looked at ${lead.email.split("@")[1]} on ${day}. ` +
+    `Not interested? Reply "stop" or use this link and we will not email you again: ${APP}/u/${firstToken}.`;
+  expect(sent.body).toBe(`${lead.body}\n\n${footer}`.replace(/\n/g, "\r\n"));
+
+  const [message] = ok(await admin.from("messages").select("purpose, status, mailbox_id, check_id, step_run_id, enrollment_id, sent_by").eq("contact_id", lead.contactId), "the send record");
+  expect(message).toMatchObject({ purpose: "outreach", status: "sent", mailbox_id: box.id, check_id: lead.checkId, sent_by: null });
+  expect(message!.step_run_id).not.toBeNull(); // the engine's step and its run
+  expect((await runOf(lead.contactId))!.node_id).toBe("n_pwait001");
+  expect(ok(await admin.from("outbound_leads").select("state").eq("id", lead.leadId).single(), "the lead").state).toBe("contacted"); // C217
+  expect(ok(await admin.from("connections").select("status, last_error_code").eq("client_id", own).eq("provider", "google").single(), "main")).toEqual({ status: "connected", last_error_code: null });
+});
+
+test("the unsubscribe link: its POST blocks the address at once, before any tick, with no cookie and no redirect; an unknown token gets the same page", async () => {
+  expect(firstToken).toHaveLength(43);
+  const params = (token: string) => ({ params: Promise.resolve({ token }) });
+  const url = (token: string) => `${APP}/u/${token}`;
+  const unknown = "Zz".repeat(21) + "Z";
+  const page = async (response: Response) => ({ status: response.status, text: await response.text(), cookie: response.headers.get("set-cookie"), location: response.headers.get("location") });
+  const asked = await page(await GET(new Request(url(firstToken)), params(firstToken)));
+  expect(asked).toMatchObject({ status: 200, cookie: null, location: null });
+  expect(asked.text).toContain("Stop sales email from Trifecta?");
+  expect(await page(await GET(new Request(url(unknown)), params(unknown)))).toEqual(asked); // no oracle
+
+  const email = superuserQuery(`select k.email from public.messages m join public.contacts k on k.id = m.contact_id
+                                 join private.outreach_links l on l.message_id = m.id where l.token_sha256 = sha256(convert_to('${firstToken}', 'UTF8'))`) as { email: string }[];
+  expect(email).toHaveLength(1);
+  const blocked = () => (superuserQuery(`select private.outreach_blocked(${own}, '${email[0]!.email}', null, null) as source`) as { source: string | null }[])[0]!.source;
+  expect(blocked()).toBeNull();
+  // the mailbox provider's one-click POST (RFC 8058): the block is written by the time it answers
+  const oneClick = new Request(url(firstToken), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" });
+  const done = await page(await POST(oneClick, params(firstToken)));
+  expect(done).toMatchObject({ status: 200, cookie: null, location: null });
+  expect(done.text).toContain("You will not get these emails from Trifecta again.");
+  expect(blocked()).toBe("unsubscribe");
+  // an unknown token: the same answer, and nothing written
+  const blocks = (superuserQuery("select count(*)::int as n from private.outreach_blocks") as { n: number }[])[0]!.n;
+  expect(await page(await POST(new Request(url(unknown), { method: "POST", body: "List-Unsubscribe=One-Click" }), params(unknown)))).toEqual(done);
+  expect((superuserQuery("select count(*)::int as n from private.outreach_blocks") as { n: number }[])[0]!.n).toBe(blocks);
+  // a marketing link still reads as before (a token of the other shape): this one does not read, so it is no longer active
+  expect((await GET(new Request(url("abc.def")), params("abc.def"))).status).toBe(404);
+});
+
+test("the three caps hold under concurrent takers: 30 emails begun at once from a mailbox with a cap of 25 give exactly 25", async () => {
+  const box = boxes[1]!;
+  const leads = await Promise.all(Array.from({ length: 30 }, () => newLead(box.id)));
+  const sends = await Promise.all(leads.map((lead) => prepareOutreachSend(db(), { leadId: lead.leadId, subject: lead.subject, body: lead.body, now: new Date() })));
+  const answers = await Promise.all(leads.map((lead, i) =>
+    admin.rpc("message_begin", { p_client_id: own, p_contact_id: lead.contactId, p_send: { ...sends[i]!.send, request_id: randomUUID() } }).then((r) => ok(r, "begin") as { go: boolean; reason?: string })));
+  expect(answers.filter((a) => a.go)).toHaveLength(25);
+  expect(new Set(answers.filter((a) => !a.go).map((a) => a.reason))).toEqual(new Set(["OUTREACH_CAP"]));
+  const { count } = await admin.from("messages").select("id", { count: "exact", head: true }).eq("mailbox_id", box.id).eq("purpose", "outreach");
+  expect(count).toBe(25);
+  // these never went: they fail, so they no longer count today
+  ok(await admin.from("messages").update({ status: "failed" }).eq("mailbox_id", box.id).eq("status", "sending").select("id"), "they failed");
+  ok(await admin.from("outbound_leads").update({ state: "done" }).in("id", leads.map((l) => l.leadId)).select("id"), "out of the way");
+});
+
+test("by hand: the run waits for a person's Send; Waiting for Send lists the email; Send sends it through the gate", async () => {
+  await settings({ outreach_email_mode: "by_hand" });
+  try {
+    const lead = await newLead(boxes[0]!.id);
+    expect(await release()).toBe(1);
+    await startRuns();
+    await tick();
+    await tick();
+    const held = (await runOf(lead.contactId))!;
+    expect([held.node_id, held.error_code]).toEqual(["n_psend001", "WAITING_FOR_SEND"]);
+    const waiting = ok(await owner.client.rpc("outbound_waiting", { p_client_id: own }), "Waiting for Send");
+    expect(waiting.find((w) => w.check_id === lead.checkId)).toMatchObject({ mailbox: boxes[0]!.address, sent_by: null, held: "WAITING_FOR_SEND", can_send: true });
+    const before = google.sent.length;
+    expect(await sendOutreachNow({ client_id: own, check_id: lead.checkId })).toEqual({ ok: true, data: { check_id: lead.checkId } });
+    expect(Date.parse((await runOf(lead.contactId))!.next_run_at!)).toBeLessThanOrEqual(Date.now()); // woken now
+    await tick();
+    expect(google.sent).toHaveLength(before + 1);
+    expect(google.sent.at(-1)!.to).toBe(lead.email);
+    const [message] = ok(await admin.from("messages").select("status, sent_by").eq("contact_id", lead.contactId), "the send record");
+    expect(message).toEqual({ status: "sent", sent_by: owner.id }); // a person's Send is theirs
+    expect(await sendOutreachNow({ client_id: own, check_id: lead.checkId })).toEqual({ ok: false, error: "This email went already." });
+  } finally {
+    await settings({ outreach_email_mode: "automatic" });
+  }
+});
+
+test("Stop all holds every outreach email and survives the sending-rules save (connections.ts)", async () => {
+  expect(await setOutreachStopped({ client_id: own, stopped: true })).toEqual({ ok: true, data: { stopped: true } });
+  try {
+    const saved = await saveSendingRules({ client_id: own, quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 1, sms_per_day: 3, hold_all: false, held_workflow_ids: [] });
+    expect(saved).toEqual({ ok: true, data: { client_id: own } });
+    expect(ok(await admin.from("messaging_settings").select("outreach_stopped").eq("client_id", own).single(), "the settings").outreach_stopped).toBe(true);
+    const lead = await newLead(boxes[0]!.id);
+    expect(await release()).toBe(0); // nothing is released while it is on
+    const prepared = await prepareOutreachSend(db(), { leadId: lead.leadId, subject: lead.subject, body: lead.body, now: new Date() });
+    const held = ok(await admin.rpc("message_begin", { p_client_id: own, p_contact_id: lead.contactId, p_send: { ...prepared.send, request_id: randomUUID() } }), "begin") as { go: boolean; reason: string };
+    expect([held.go, held.reason]).toEqual([false, "OUTREACH_STOPPED"]);
+    ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
+  } finally {
+    expect(await setOutreachStopped({ client_id: own, stopped: false })).toEqual({ ok: true, data: { stopped: false } });
+  }
+});
+
+test("C223: a revoked outreach mailbox is that mailbox's alone: marked unreadable, its email freed and held, the account's own Google connection still valid", async () => {
+  const box = boxes[0]!;
+  const lead = await newLead(box.id);
+  expect(await release()).toBe(1);
+  await startRuns();
+  google.revoke(box.refresh); // the person removed the app's access in the outreach workspace
+  const before = google.sent.length;
+  await tick();
+  await tick();
+  expect(google.sent).toHaveLength(before);
+  expect(ok(await admin.from("sender_mailboxes").select("readable").eq("id", box.id).single(), "the mailbox").readable).toBe(false);
+  const run = (await runOf(lead.contactId))!;
+  expect([run.node_id, run.error_code]).toEqual(["n_psend001", "OB015"]);
+  expect(ok(await admin.from("messages").select("status").eq("contact_id", lead.contactId), "the send record").map((m) => m.status)).toEqual(["failed"]);
+  expect(ok(await admin.from("connections").select("status, last_error_code").eq("client_id", own).eq("provider", "google").single(), "main")).toEqual({ status: "connected", last_error_code: null });
+  // held by the gate while the mailbox cannot be read
+  await due(run.id);
+  await tick();
+  expect((await runOf(lead.contactId))!.error_code).toBe("OB015");
+  expect(google.sent).toHaveLength(before);
+});
+
+test("blocks first and forever: an email to an address that asked to stop ends its run, and nothing goes", async () => {
+  const lead = await newLead(boxes[1]!.id);
+  superuserExec(`select private.outreach_block_write('client', ${own}, 'email', '${lead.email}', 'stop_reply')`);
+  expect(await release()).toBe(1);
+  await startRuns();
+  const before = google.sent.length;
+  await tick();
+  await tick();
+  const run = (await runOf(lead.contactId))!;
+  expect([run.status, run.error_code]).toEqual(["exited", "OUTREACH_BLOCKED"]);
+  expect(google.sent).toHaveLength(before);
+});
+
+test("once u.<domain> answers, the link is on it; a word prospecting email never uses in the footer is refused at send (carry C217)", async () => {
+  ok(await admin.from("sender_domains").update({ links_aligned_at: new Date().toISOString() }).eq("id", domainId).select("id"), "the link address answered");
+  try {
+    const lead = await newLead(boxes[1]!.id);
+    const prepared = await prepareOutreachSend(db(), { leadId: lead.leadId, subject: lead.subject, body: lead.body, now: new Date() });
+    expect(prepared.unsubscribeUrl).toMatch(new RegExp(`^https://u\.${DOMAIN.replace(".", "\.")}/u/[A-Za-z0-9_-]{43}$`));
+    expect(prepared.send.body.endsWith(`${prepared.unsubscribeUrl}.`)).toBe(true);
+    // a postal address written straight into the database with a restricted word never reaches an email
+    await admin.from("messaging_settings").update({ postal_address: "1 Funding Plaza, Tampa, FL 33601" }).eq("client_id", own).select("client_id").then((r) => ok(r, "the postal address"));
+    await expect(prepareOutreachSend(db(), { leadId: lead.leadId, subject: lead.subject, body: lead.body, now: new Date() })).rejects.toMatchObject({ code: "OB020" });
+    ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
+  } finally {
+    await admin.from("messaging_settings").update({ postal_address: POSTAL }).eq("client_id", own).select("client_id").then((r) => ok(r, "the postal address"));
+    ok(await admin.from("sender_domains").update({ links_aligned_at: null }).eq("id", domainId).select("id"), "back to the app's address");
+  }
+});
+
+test("C225: a lead's draft is written as its mailbox's person, with the mailbox's own names, so its intro, footer and From agree", async () => {
+  ok(await admin.from("sender_mailboxes").update({ first_name: "Jordan", last_name: "Hale" }).eq("id", boxes[1]!.id).select("id"), "a mailbox named as its person signs");
+  try {
+    const lead = await newLead(boxes[1]!.id);
+    const context = await outreachContext(db(), lead.leadId, 1);
+    expect(context.render.sender).toEqual({ personId: owner.id, firstName: "Jordan", name: "Jordan Hale" });
+    // a lead with no mailbox yet is written as the run's creator's first connected mailbox
+    const loose = await newLead(null);
+    expect((await outreachContext(db(), loose.leadId, 1)).render.sender).toEqual({ personId: owner.id, firstName: "Dana", name: "Dana Reyes" });
+    ok(await admin.from("outbound_leads").update({ state: "done" }).in("id", [lead.leadId, loose.leadId]).select("id"), "out of the way");
+  } finally {
+    ok(await admin.from("sender_mailboxes").update({ first_name: "Dana", last_name: "Reyes" }).eq("id", boxes[1]!.id).select("id"), "back");
+  }
+});
+
+test("the footer's postal address: owners and admins save one line; a word prospecting email never uses is refused before it is kept", async () => {
+  expect(await savePostalAddress({ client_id: own, postal_address: "1 Funding Plaza, Tampa, FL 33601" })).toEqual({
+    ok: false, error: "Check the highlighted fields.", fieldErrors: { postal_address: 'Prospecting email never uses the word "fund", so it cannot be in the postal address.' },
+  });
+  expect(await savePostalAddress({ client_id: own, postal_address: "PO Box 2210,\nTampa" })).toMatchObject({ ok: false, fieldErrors: { postal_address: "Use one line, with no hidden characters" } });
+  expect(await savePostalAddress({ client_id: own, postal_address: `  ${POSTAL}  ` })).toEqual({ ok: true, data: { postal_address: POSTAL } });
+  expect(ok(await admin.from("messaging_settings").select("postal_address").eq("client_id", own).single(), "the settings").postal_address).toBe(POSTAL);
+});

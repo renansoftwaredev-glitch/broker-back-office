@@ -393,6 +393,22 @@ export const REASON_TEXT: Record<string, string> = {
   OB020: "the sending name has a word prospecting email never uses (Settings, Data sources)",
   OB024: "the email has not passed both checks",
   OB025: "a prospecting email is approved on the Prospecting page, where both checks show",
+  // Task R6c-3: the gate's outreach branch (spec "The one gate"), the send and Send by hand
+  OUTREACH_STOPPED: "Stop all prospecting email is on (Settings, Sending)",
+  OUTREACH_BLOCKED: "this address or its domain asked not to get prospecting email, so it is never emailed again",
+  OB015: "prospecting email is off, or the lead's mailbox cannot be read or is not connected (Settings, Sending)",
+  OB011: "the lead's mailbox is paused (Settings, Sending)",
+  WAITING_FOR_SEND: "this run sends by hand: it waits for a person to press Send",
+  OUTREACH_WINDOW: "prospecting email goes Monday to Friday, 9 a.m. to 5 p.m. where the business is",
+  OUTREACH_CAP: "the mailbox, its domain or the account reached today's cap (25, 50, 100)",
+  OUTREACH_RECIPIENTS: "a prospecting email goes to one person, with no copies",
+  OUTREACH_DUPLICATE: "the mailbox sent the same words today",
+  OB029: "the email was written for another sender than the mailbox it goes from; write it again for this mailbox",
+  OUTREACH_FOOTER: "the footer did not match the sender, the postal address, the site or this email's own unsubscribe link (Settings, Sending)",
+  OUTREACH_RE_FIRST: "a first email never starts its subject with Re: or Fwd:",
+  OUTREACH_EMAIL_ONLY: "a prospecting run sends email only, never a text",
+  OB030: "the email is sent once a person approved it",
+  MAILBOX_PAUSED: "the lead's mailbox is paused (Settings, Sending)",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
   APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",
   UNKNOWN_FIELD: "a condition uses a field that does not exist",
@@ -623,7 +639,8 @@ export type LogContext = {
 };
 
 // Holds the send gate decides: the message goes out at that time. Other holds try again then.
-const SENDS_AT = new Set(["SEND_WINDOW", "QUIET_HOURS", "CLOSED_DAY", "CAP_MARKETING", "CAP_SMS", "CAP_CHASE", "ZONE_NEEDED", "GATE_ERROR"]);
+// Task R6c-3: the outreach window, caps and same-day words hold an email that then sends
+const SENDS_AT = new Set(["SEND_WINDOW", "QUIET_HOURS", "CLOSED_DAY", "CAP_MARKETING", "CAP_SMS", "CAP_CHASE", "ZONE_NEEDED", "GATE_ERROR", "OUTREACH_WINDOW", "OUTREACH_CAP", "OUTREACH_DUPLICATE"]);
 // Lines the matcher writes on a run that was not started again.
 const NOT_STARTED = new Set(["SELF_TRIGGER", "RUNS_PER_DAY", "REENTRY_NEVER", "REENTRY_LIVE"]);
 // What happened after a block or a failure (detail.then).

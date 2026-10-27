@@ -491,7 +491,7 @@ select is((select array_agg(has_function_privilege(r, p.oid, 'execute'))
              and p.proname in ('send_gate', 'sms_open_at', 'quiet_until', 'closed_until', 'status_only_sms', 'phone_hash', 'redact_text',
                                'mask_sensitive', 'regexp_tokens', 'gate_result', 'redact_message', 'delete_connection_secret', 'connection_secret_name_check',
                                'consents_captured_at_check', 'check_contact_timezone', 'zone_needed', 'is_zone_name')),
-  array_fill(false, array[51]), 'the gate, its helpers and the trigger functions are executable by no API role');
+  array_fill(false, array[54]), 'the gate (Task R6c-3: two signatures), its helpers and the trigger functions are executable by no API role');
 select is((select count(*) from pg_proc p
            where p.pronamespace = 'private'::regnamespace and p.proname in ('redact_message', 'delete_connection_secret', 'check_contact_timezone')
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),

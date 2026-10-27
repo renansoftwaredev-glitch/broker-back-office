@@ -60,9 +60,19 @@ test("once the time budget is used no job starts, and each one left is reported 
   expect(calls).toEqual([]);
 });
 
-test("the registry holds the import, callback, dnc, find and expire jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire)", () => {
+test("the registry holds the import, callback, dnc, find, expire and release jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire, R6c-3 release)", () => {
   expect(JOB_NAMES).toEqual(["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"]);
-  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find"]); // expire before find (fix round 1, m7): find may use 150 s
+  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find", "release"]); // expire before find (fix round 1, m7): find may use 150 s
+});
+
+// Task R6c-3: the release is due every 15 minutes from 9:00 to 17:00 on weekdays in New York (the window's first zone); it asks
+// outbound_release, which releases up to each day's room, so a later run that day releases only what was approved since
+test("release is due every 15 minutes inside the weekday window, and asks the database to release", async () => {
+  for (const at of ["2026-10-27T13:00:00Z", "2026-10-27T13:15:00Z", "2026-10-27T20:45:00Z"]) expect(await JOBS.release!.due(new Date(at), admin), at).toBe(true);
+  for (const at of ["2026-10-27T13:07:00Z", "2026-10-27T12:45:00Z", "2026-10-27T21:00:00Z", "2026-10-31T15:00:00Z"]) expect(await JOBS.release!.due(new Date(at), admin), at).toBe(false);
+  const db = database((name) => (name === "outbound_release" ? 3 : null));
+  expect(await JOBS.release!.run(db.admin, new Date("2026-10-27T13:00:00Z"), Date.now() + 60_000)).toEqual({ released: 3 });
+  expect(db.calls).toEqual(["outbound_release"]);
 });
 
 // Task R6a-5: find is due every minute (findDay sets each run's pull once a weekday from 05:00 in the run's zone). Fix round 1 (EN448, m7):

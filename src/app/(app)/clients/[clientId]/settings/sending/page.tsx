@@ -1,8 +1,10 @@
 import { CircleAlert, Info } from "lucide-react";
+import { type EmailMode, EmailModeForm, PostalAddressForm, StopAllControl, WaitingForSend, type WaitingRow } from "@/components/prospecting/sending-controls";
 import { VoiceSection } from "@/components/prospecting/voice-section";
 import { AddDomainForm, ConnectMailboxForm, DomainList, type DomainRow, MailboxList, type MailboxRow } from "@/components/prospecting/sending-settings";
+import { reasonText } from "@/lib/automation/describe";
 import { googleConfigured } from "@/lib/connectors/google/oauth";
-import { getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import { recordsToAdd } from "@/lib/outreach/dns-check";
@@ -16,8 +18,9 @@ export const metadata = { title: "Sending" };
 // (records checked live, green or red, with what to add) and the mailboxes (connected through the outreach workspace's own app). Every
 // member who reaches the account reads it (row-level security); owners and admins change it, and the sender_* functions refuse anyone else
 // and any account but Trifecta's own (OB001). The mailbox sign-in comes back here with ?connected=mailbox or ?error=<kind>.
-// Later sections join this page: the postal address and Stop all (R6c-3), seed tests and Google's spam rate (R6c-4); lane 2's VoiceSection
-// (R6b-1's stub, R6b-4's content) renders in its slot at the end.
+// Task R6c-3 adds the account's prospecting email mode (Screen decision 6), Stop all (H7), the footer's postal address, each domain's link
+// address (u.<domain>, else "Links not aligned yet") and Waiting for Send (Screen decision 3; R6c-4's Sending today takes it over). Seed tests
+// and Google's spam rate are R6c-4's; lane 2's VoiceSection (R6b-1's stub, R6b-4's content) renders in its slot at the end.
 
 const RETURNED: Record<Exclude<MailboxConnectOutcome, "connected">, string> = {
   state: "That sign-in expired or was already used, so nothing was saved. Connect the mailbox again.",
@@ -37,20 +40,40 @@ function returnedNotice(query: { connected?: unknown; error?: unknown }): { kind
   return null;
 }
 
-type DomainRead = { id: number; domain: string; status: DomainRow["status"]; records: DomainRow["records"]; checked_at: string | null };
+type DomainRead = { id: number; domain: string; status: DomainRow["status"]; records: DomainRow["records"]; checked_at: string | null; links_aligned_at: string | null };
+type SettingsRead = { outreach_stopped: boolean; outreach_email_mode: EmailMode; postal_address: string | null };
+type WaitingRead = { check_id: number; business: string; step: number | null; approved_by: string | null; approved_at: string; mailbox: string | null; sent_by: string | null;
+  held: string | null; held_until: string | null; can_send: boolean };
 type MailboxRead = { id: number; domain_id: number; address: string | null; first_name: string; last_name: string; status: MailboxRow["status"]; readable: boolean; paused_reason: string | null; cap_today: number };
 
 export default async function SendingPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/sending">) {
   const clientId = parseId((await params).clientId);
   const returned = returnedNotice(await searchParams);
   const supabase = await createServerSupabase();
-  const [client, powers, domainRead, mailboxRead, team] = await Promise.all([
+  const [client, powers, domainRead, mailboxRead, team, settingsRead, waitingRead, me] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
-    supabase.from("sender_domains").select("id, domain, status, records, checked_at").eq("client_id", clientId).order("domain"),
+    supabase.from("sender_domains").select("id, domain, status, records, checked_at, links_aligned_at").eq("client_id", clientId).order("domain"),
     supabase.from("sender_mailboxes").select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, cap_today").eq("client_id", clientId).order("id"),
     getClientTeam(clientId),
+    supabase.from("messaging_settings").select("outreach_stopped, outreach_email_mode, postal_address").eq("client_id", clientId).maybeSingle(),
+    supabase.rpc("outbound_waiting", { p_client_id: clientId }),
+    getUserId(),
   ]);
+  if (settingsRead.error) throw new Error(`could not load the sending settings (${settingsRead.error.code})`);
+  const settings: SettingsRead = (settingsRead.data as SettingsRead | null) ?? { outreach_stopped: false, outreach_email_mode: "by_hand", postal_address: null };
+  const emailOf = (id: string | null) => (id === me ? "you" : (team.find((m) => m.userId === id)?.email ?? "a person"));
+  const waiting: WaitingRow[] = (rows(waitingRead, "load the emails waiting for Send") as WaitingRead[]).map((w) => ({
+    checkId: w.check_id,
+    business: w.business,
+    step: w.step,
+    approved: `Approved by ${emailOf(w.approved_by)}, ${formatDateTime(w.approved_at, client.timezone)}.`,
+    mailbox: w.mailbox,
+    pressedBy: w.sent_by ? emailOf(w.sent_by) : null,
+    // the run's hold, once Send was pressed (before that it waits for the person, which the state already says)
+    held: w.sent_by && w.held && w.held !== "WAITING_FOR_SEND" ? `${reasonText(w.held)}${w.held_until ? ` (until ${formatDateTime(w.held_until, client.timezone)})` : ""}` : null,
+    canSend: w.can_send,
+  }));
   const boxes = rows(mailboxRead, "load the mailboxes") as MailboxRead[];
   const domainRows = rows(domainRead, "load the domains") as DomainRead[];
   const domains: DomainRow[] = domainRows.map((d) => ({
@@ -61,6 +84,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     checkedAt: d.checked_at ? formatDateTime(d.checked_at, client.timezone) : null,
     mailboxes: boxes.filter((m) => m.domain_id === d.id).length,
     toAdd: recordsToAdd(d.domain),
+    linksAligned: d.links_aligned_at !== null,
   }));
   const nameOf = new Map(domainRows.map((d) => [d.id, d.domain]));
   const mailboxes: MailboxRow[] = boxes.map((m) => ({
@@ -73,7 +97,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     pausedReason: m.paused_reason,
     capToday: m.cap_today,
   }));
-  const sendable = mailboxes.some((m) => m.status === "connected" && m.readable && !m.pausedReason);
+  const sendable = mailboxes.some((m) => m.status === "connected" && m.readable && !m.pausedReason) && settings.outreach_email_mode !== "off";
 
   return (
     <section aria-labelledby="sending-title" className="flex min-w-0 flex-col gap-5">
@@ -100,6 +124,49 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
           </p>
         </div>
       )}
+
+      <section aria-labelledby="mode-title" className="card flex min-w-0 flex-col">
+        <div className="px-5 pt-4 pb-3 max-md:px-4">
+          <h2 id="mode-title" className="section-title">
+            Prospecting email
+          </h2>
+          <p className="meta max-w-prose">The mode for every run of this account. Each run picks its own, never above this one; lowering it lowers every run.</p>
+        </div>
+        <EmailModeForm clientId={clientId} mode={settings.outreach_email_mode} admin={powers.admin} />
+      </section>
+
+      <section aria-labelledby="stop-title" className="card flex min-w-0 flex-col">
+        <div className="px-5 pt-4 pb-3 max-md:px-4">
+          <h2 id="stop-title" className="section-title">
+            Stop all prospecting email
+          </h2>
+        </div>
+        <StopAllControl clientId={clientId} stopped={settings.outreach_stopped} admin={powers.admin} />
+      </section>
+
+      <section aria-labelledby="waiting-title" className="card flex min-w-0 flex-col">
+        <div className="px-5 pt-4 pb-3 max-md:px-4">
+          <h2 id="waiting-title" className="section-title">
+            Waiting for Send
+          </h2>
+          <p className="meta max-w-prose">
+            Approved emails of runs that send by hand. Each Send runs every check again at that moment: the window, the caps and the blocks.
+          </p>
+        </div>
+        <WaitingForSend clientId={clientId} rows={waiting} />
+      </section>
+
+      <section aria-labelledby="postal-title" className="card flex min-w-0 flex-col">
+        <div className="px-5 pt-4 pb-3 max-md:px-4">
+          <h2 id="postal-title" className="section-title">
+            Footer
+          </h2>
+          <p className="meta max-w-prose">
+            Every prospecting email ends with the sender, Trifecta and this postal address, why the business got it, and a link that stops our email.
+          </p>
+        </div>
+        <PostalAddressForm clientId={clientId} address={settings.postal_address} admin={powers.admin} />
+      </section>
 
       <section aria-labelledby="domains-title" className="card flex min-w-0 flex-col">
         <div className="px-5 pt-4 pb-3 max-md:px-4">

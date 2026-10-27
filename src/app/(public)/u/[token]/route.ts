@@ -1,4 +1,5 @@
 import { readLinkToken } from "@/lib/automation/links";
+import { COMPANY_FACTS } from "@/lib/outreach/company-facts";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 
@@ -13,12 +14,17 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 //         turns no Do not disturb switch on (EN129: it covers marketing email only).
 // Any token that does not read (wrong, for another kind of link, its contact gone, LINK_TOKEN_SECRET missing) gets the same 404 words.
 // A client in Deleted is no exception: its contacts can still unsubscribe (EN109).
+// Task R6c-3 (spec "Stops and blocks"): a prospecting email's link carries a random token of its own (43 base64url characters, never the
+// dot of a marketing token). Its page is the same whatever the token (unknown, used or tampered: no oracle), so GET reads nothing; the POST
+// (the button, or the mailbox provider's one-click) asks outreach_unsubscribe, which writes a block for the address that email went to at
+// once (before the next tick) and answers nothing, and the page answers the same words. Such links never expire. Settings → Sending's link
+// address check reads this page (data-links) on u.<outreach domain>.
 // Every answer is no-store and noindex; logs carry a code only.
 
 const HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const page = (status: number, title: string, main: string) =>
+const page = (status: number, title: string, main: string, links = false) =>
   new Response(
     `<!doctype html>
 <html lang="en">
@@ -35,7 +41,7 @@ const page = (status: number, title: string, main: string) =>
   button:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
 </style>
 </head>
-<body><main>${main}</main></body>
+<body><main${links ? ' data-links="outreach"' : ""}>${main}</main></body>
 </html>
 `,
     { status, headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" } },
@@ -95,7 +101,17 @@ async function recipient(token: string) {
   return contact.data ? { db, contactId: ids.k, business: client.data.name } : null;
 }
 
+// A prospecting email's token (Task R6c-3): its own shape, so a marketing link never reads as one.
+const OUTREACH_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+// The sender every prospecting email names (EN424: company_name), from the code-owned facts
+const sender = () => escape(COMPANY_FACTS.find((f) => f.id === "company_name")?.value ?? "us");
+const outreachAsk = () =>
+  page(200, "Unsubscribe", `<h1>Stop sales email from ${sender()}?</h1>
+<form method="post"><button type="submit">Unsubscribe</button></form>`, true);
+const outreachDone = () => page(200, "Unsubscribed", `<h1>You will not get these emails from ${sender()} again.</h1>`, true);
+
 export async function GET(_request: Request, { params }: RouteContext<"/u/[token]">) {
+  if (OUTREACH_TOKEN.test((await params).token)) return outreachAsk(); // the same page for every such token
   try {
     const found = await recipient((await params).token);
     if (!found) return gone();
@@ -111,6 +127,12 @@ export async function GET(_request: Request, { params }: RouteContext<"/u/[token
 }
 
 export async function POST(request: Request, { params }: RouteContext<"/u/[token]">) {
+  const token = (await params).token;
+  if (OUTREACH_TOKEN.test(token)) {
+    await head(request, 4096); // read and let go, as the marketing link does; the token alone decides
+    const { error } = await createAdminSupabase().rpc("outreach_unsubscribe", { p_token: token });
+    return error ? failed(error.code) : outreachDone();
+  }
   try {
     const found = await recipient((await params).token);
     if (!found) return gone();

@@ -6,8 +6,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LIGHT_CHECKS } from "@/lib/business-audit/checks";
-import { dayWords } from "@/lib/format";
 import type { FactSheet } from "./fact-sheet";
+import { renderFooter } from "./footer";
 import { type Phrase, phraseOf, subjectOf } from "./phrases";
 
 const id = z.string().regex(/^[a-z_]{1,40}$/);
@@ -75,14 +75,19 @@ export type RenderedDraft = {
 // The checks that read the prospect's site (light and full audits); a call or a listing check is not a day "we looked at {site}" (review M9).
 const SITE_CHECKS: readonly string[] = LIGHT_CHECKS;
 
-/** The footer (spec "Footer"; EN424): the sender, the company name, the postal address, why they got it, and the way out. */
+/** The newest day we read the lead's site (YYYY-MM-DD), the footer's "we looked at {site} on {date}", or null. */
+export const siteReadOn = (sheet: FactSheet): string | null =>
+  sheet.facts.filter((f) => f.kind === "finding" && f.check !== null && SITE_CHECKS.includes(f.check)).map((f) => f.date).sort().at(-1) ?? null;
+
+/** The footer (spec "Footer"; EN424): the sender, the company name, the postal address, why they got it, and the way out (Task R6c-3: renderFooter). */
 function footer(sheet: FactSheet, ctx: RenderCtx, company: string | null): string | null {
-  const lookedOn = sheet.facts.filter((f) => f.kind === "finding" && f.check !== null && SITE_CHECKS.includes(f.check)).map((f) => f.date).sort().at(-1);
+  const lookedOn = siteReadOn(sheet);
   if (!company || !ctx.sender || !ctx.postalAddress || !sheet.business.domain || !lookedOn) return null;
-  return (
-    `${ctx.sender.name}, ${company}, ${ctx.postalAddress}. This is a sales email from ${company}. Why you got it: we looked at ${sheet.business.domain} on ` +
-    `${dayWords(lookedOn)}. Not interested? Reply "stop" or use this link and we will not email you again: ${ctx.unsubscribeLink}.`
-  );
+  try {
+    return renderFooter({ person: ctx.sender.name, companyName: company, postal: ctx.postalAddress, site: sheet.business.domain, date: lookedOn, link: ctx.unsubscribeLink });
+  } catch {
+    return null; // a part that is not one line: no footer, as for a missing part
+  }
 }
 
 /** Builds the email in NFC: slots filled as given (the Rules check judges them), a greeting and a close in paragraphs of their own, the footer. */

@@ -36,6 +36,8 @@ export function senderNameWord(name: string): string | null {
 /** The refusal of a sender's name with such a word: its code (sendFromMailbox's) and its words (Connect a mailbox's), one rule for both. */
 export const MAILBOX_NAME_RESTRICTED = "MAILBOX_NAME_RESTRICTED";
 export const senderNameRefusal = (word: string): string => `Prospecting email never uses the word "${word}", so it cannot be in the sender's name.`;
+/** A mailbox paused for its name (Task R6c-3, carry C223): the pause's reason, in the words Settings → Sending shows. */
+export const NAME_PAUSED = "The sender's name holds a word prospecting email never uses. Connect the mailbox again under another name.";
 
 /** The outreach workspace's sign-in page for this state, asking for both scopes (the address comes with the token answer). */
 export const mailboxAuthUrl = (state: string): string => googleAuthUrl(state, [OUTREACH_SCOPES.send, OUTREACH_SCOPES.read], googleRedirectUri(), "outreach");
@@ -127,8 +129,13 @@ export async function sendFromMailbox(db: ScopedDb, mailboxId: number, email: Ou
   if (box?.status !== "connected" || !box.address) throw new ProviderError("MAILBOX_NOT_CONNECTED", 401, false, null);
   if (!box.readable) throw new ProviderError("MAILBOX_UNREADABLE", 401, false, null);
   if (box.paused_reason !== null) throw new ProviderError("MAILBOX_PAUSED", null, false, null);
-  // fix round 1 (EN456 I2): the name in From is checked here, whatever wrote the row (Connect a mailbox checks it first, for its words)
-  if (senderNameWord(box.first_name) !== null || senderNameWord(box.last_name) !== null) throw new ProviderError(MAILBOX_NAME_RESTRICTED, null, false, null);
+  // fix round 1 (EN456 I2): the name in From is checked here, whatever wrote the row (Connect a mailbox checks it first, for its words).
+  // Task R6c-3 (carry C223): the refusal is this mailbox's: it is paused with the reason (a person renames or replaces it and resumes)
+  if (senderNameWord(box.first_name) !== null || senderNameWord(box.last_name) !== null) {
+    const { error: pauseError } = await db.update("sender_mailboxes", { paused_reason: NAME_PAUSED }).eq("id", mailboxId).is("paused_reason", null);
+    if (pauseError) console.error("mailbox send: not paused", { code: `DB_${pauseError.code}`, mailboxId });
+    throw new ProviderError(MAILBOX_NAME_RESTRICTED, null, false, null);
+  }
   const link = URL.canParse(email.unsubscribeUrl) ? new URL(email.unsubscribeUrl) : null;
   if (link?.protocol !== "https:" || link.href !== email.unsubscribeUrl) throw new ProviderError("MAILBOX_BAD_MESSAGE", 400, false, null);
 

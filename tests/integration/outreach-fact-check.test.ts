@@ -99,7 +99,8 @@ beforeAll(async () => {
   ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
   expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull();
   ok(await admin.from("client_billing").upsert({ client_id: own, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "AI for the account");
-  ok(await admin.from("locations").insert({ client_id: own, name: "Office", address: "100 Example Way, Tampa, FL 33602" }).select("id"), "its postal address");
+  // Task R6c-3: the footer's postal address is Settings → Sending's (messaging_settings.postal_address)
+  ok(await admin.from("messaging_settings").upsert({ client_id: own, postal_address: "100 Example Way, Tampa, FL 33602" }, { onConflict: "client_id" }).select("client_id"), "its postal address");
   runId = ok(await admin.from("outbound_runs").insert({
     client_id: own, kind: "prospecting", name: "Tampa HVAC", trades: ["hvac"], created_by: owner.id,
     coverage_plan: { areas: [{ key: "tampa-bay", name: "Tampa Bay", state: "FL" }], current: 0 },

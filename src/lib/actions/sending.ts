@@ -6,13 +6,17 @@
 // domain's live record check (the service role's save: no member writes it). "Connect a mailbox" checks the person's name for the words
 // prospecting email never uses before anything is made, then sends the browser to the outreach workspace's own sign-in page; its callback is
 // GET /api/oauth/google/callback (state provider "outreach"). Refusals come back in words.
+// Task R6c-3: Stop all, the account's prospecting email mode and the footer's postal address (owners and admins; their own definers), the
+// link address u.<domain> checked with the records, and Send on an approved email waiting for it (owners, admins and the run's reviewers).
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
+import { kickEngine } from "@/lib/automation/kick";
 import { googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
-import { checkDomainRecords } from "@/lib/outreach/dns-check";
+import { checkDomainRecords, checkLinkAlias } from "@/lib/outreach/dns-check";
 import { isFreeMail } from "@/lib/outreach/free-mail";
 import { mailboxAuthUrl, mailboxStateKey, OUTREACH_PROVIDER, senderNameRefusal, senderNameWord } from "@/lib/outreach/mailboxes";
+import { bannedWordIn } from "@/lib/outreach/words";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, dbFailure, fail, invalid, recordId, requireClientAdmin, type Supabase } from "./common";
@@ -33,8 +37,8 @@ const NOT_SET_UP = "Mailboxes cannot be connected yet: the outreach workspace is
 const NO_APP_URL = "This app's web address is not set up yet, so a mailbox cannot be connected. Ask whoever runs the app.";
 const NO_LOOKUP = "The records could not be looked up just now. Try again in a minute.";
 
-// The domain's four records, looked up live and saved by the service role for this client only; the domain's status after it, or null when
-// the lookup failed (nothing saved).
+// The domain's four records, looked up live and saved by the service role for this client only, and (Task R6c-3) whether its link address
+// u.<domain> answers this app's unsubscribe page; the domain's status after it, or null when the lookup failed (nothing saved).
 async function checkAndSave(client: number, domainId: number, domain: string): Promise<string | null> {
   let records: Awaited<ReturnType<typeof checkDomainRecords>>;
   try {
@@ -46,6 +50,8 @@ async function checkAndSave(client: number, domainId: number, domain: string): P
   const db = scopedDb(createAdminSupabase(), client);
   const { data, error } = await db.rpc("sender_domain_checked", { p_domain_id: domainId, p_records: records });
   if (error) throw dbFailure(error, "save the record check");
+  const links = await db.rpc("sender_domain_links_checked", { p_domain_id: domainId, p_aligned: await checkLinkAlias(domain) });
+  if (links.error) throw dbFailure(links.error, "save the link address check");
   return data ?? "waiting";
 }
 
@@ -180,5 +186,70 @@ export async function removeMailbox(input: { client_id: number; mailbox_id: numb
     if (error) throw dbFailure(error, "remove the mailbox");
     if (!removed) throw fail("A connected mailbox stays: its emails point at it.");
     return { ok: true, data: null };
+  });
+}
+
+// ---------------------------------------------------------------- Task R6c-3: Stop all, the mode, the postal address, Send
+
+const stopSchema = z.object({ client_id: clientId, stopped: z.boolean("Choose on or off") });
+
+/** "Stop all prospecting email" (H7, EN428 C7): every outreach email in every run holds at once while it is on; finding, drafting and
+ *  replies go on. Owners and admins of Trifecta's own account. */
+export async function setOutreachStopped(input: { client_id: number; stopped: boolean }): Promise<ActionResult<{ stopped: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(stopSchema, input);
+    const { error } = await supabase.rpc("outreach_stop_set", { p_client_id: data.client_id, p_stopped: data.stopped });
+    if (error) throw dbFailure(error, "change Stop all");
+    return { ok: true, data: { stopped: data.stopped } };
+  });
+}
+
+const EMAIL_MODES = ["off", "by_hand", "automatic"] as const;
+const modeSchema = z.object({ client_id: clientId, mode: z.enum(EMAIL_MODES, "Choose off, by hand or automatic") });
+
+/** The account's prospecting email mode (Screen decision 6): a ceiling over every run's; lowering it lowers every run at once. */
+export async function setOutreachMode(input: { client_id: number; mode: string }): Promise<ActionResult<{ mode: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(modeSchema, input);
+    const { error } = await supabase.rpc("outreach_mode_set", { p_client_id: data.client_id, p_mode: data.mode });
+    if (error) throw dbFailure(error, "change the prospecting email mode");
+    return { ok: true, data: { mode: data.mode } };
+  });
+}
+
+const postalSchema = z.object({
+  client_id: clientId,
+  postal_address: z
+    .string("Enter the postal address")
+    .trim()
+    .min(1, "Enter the postal address")
+    .max(200, "Use 200 characters or fewer")
+    .refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text), "Use one line, with no hidden characters"),
+});
+
+/** The footer's postal address (spec "Footer"): one line, and none of the words prospecting email never uses (it is in every email). */
+export async function savePostalAddress(input: { client_id: number; postal_address: string }): Promise<ActionResult<{ postal_address: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(postalSchema, input);
+    const word = bannedWordIn(data.postal_address)?.replace(/\*$/, "");
+    if (word) throw invalid({ postal_address: `Prospecting email never uses the word "${word}", so it cannot be in the postal address.` });
+    const { error } = await supabase.rpc("outreach_postal_set", { p_client_id: data.client_id, p_address: data.postal_address });
+    if (error) throw dbFailure(error, "save the postal address");
+    return { ok: true, data: { postal_address: data.postal_address } };
+  });
+}
+
+const sendSchema = z.object({ client_id: clientId, check_id: recordId("Choose an email") });
+
+/** Send on an approved email that waits for a person (Screen decision 3): who pressed it is recorded and the lead's run wakes; the engine
+ *  sends it through the gate at once, or the list says why it waits (the window, the caps, a hold). */
+export async function sendOutreachNow(input: { client_id: number; check_id: number }): Promise<ActionResult<{ check_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(sendSchema, input);
+    const { error } = await supabase.rpc("outbound_send_now", { p_client: data.client_id, p_message: data.check_id });
+    if (error?.code === "55000") throw fail("This email went already.");
+    if (error) throw dbFailure(error, "send the email");
+    kickEngine();
+    return { ok: true, data: { check_id: data.check_id } };
   });
 }

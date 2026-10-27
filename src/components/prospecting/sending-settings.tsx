@@ -24,6 +24,7 @@ export type DomainRow = {
   checkedAt: string | null; // already in words, in the account's zone
   mailboxes: number;
   toAdd: Record<RecordKey, { host: string; type: string; value: string | null; note: string | null }>;
+  linksAligned: boolean; // Task R6c-3: u.<domain> answered this app's unsubscribe page when last checked
 };
 export type MailboxRow = {
   id: number;
@@ -130,6 +131,22 @@ function DomainItem({ clientId, row, admin }: { clientId: number; row: DomainRow
         </ul>
       )}
       {row.checkedAt && <p className="meta">Checked {row.checkedAt}.</p>}
+      {/* Task R6c-3 (spec "Deliverability plan"): the unsubscribe links on u.<domain>, once that link address answers */}
+      {row.linksAligned ? (
+        <p className="flex items-start gap-1.5 text-sm">
+          <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
+          <span>Unsubscribe links on this domain: u.{row.domain}.</span>
+        </p>
+      ) : (
+        <p className="flex items-start gap-1.5 text-sm">
+          <CircleDashed aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+          <span className="max-w-prose">
+            <b>Links not aligned yet.</b> Unsubscribe links in its emails use the app&apos;s own address, which filters can read as a mismatch. Add the link
+            address u.{row.domain} (a CNAME where the domain is registered, pointing at the app&apos;s hosting, and the same name in the app&apos;s domains),
+            then check again.
+          </span>
+        </p>
+      )}
       <FormError id={errorId} message={error} />
       {row.status !== "passing" && (
         <div className="flex flex-col gap-3 rounded-lg border bg-surface-2 p-4 max-md:p-3">

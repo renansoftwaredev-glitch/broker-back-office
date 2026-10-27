@@ -641,6 +641,10 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/lib/outreach/jobs/import.ts: rpc place_records_import", // a batch, under the chunk's lease
   "src/lib/outreach/jobs/index.ts: handed to job.due", // each registered job's due check
   "src/lib/outreach/jobs/index.ts: handed to job.run", // and its run
+  // Task R6c-3: the release job puts approved leads of Trifecta's own running runs into their sequences, across runs, up to each day's room
+  // (outbound_release: never a deleted client, never while Stop all is on or email is off)
+  "src/lib/outreach/jobs/release.ts: handed to releaseLeads",
+  "src/lib/outreach/release.ts: rpc outbound_release",
 ];
 
 test("the outreach worker calls the service role only for the import's definers, and the rest of the lead engine never holds it", () => {

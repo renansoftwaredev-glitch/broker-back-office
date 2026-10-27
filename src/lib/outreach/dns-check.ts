@@ -12,6 +12,8 @@ import { Resolver } from "node:dns/promises";
 import { ProviderError } from "@/lib/automation/errors";
 import { organizationalDomain } from "@/lib/connectors/dmarc";
 import { testBase } from "@/lib/connectors/test-override";
+import { type SafeGet, safeGet } from "@/lib/automation/net";
+import { newUnsubscribeToken } from "./footer";
 
 export type DmarcPolicy = "none" | "quarantine" | "reject";
 export type DomainRecords = { mx: boolean; spf: boolean; dkim: boolean; dmarc: DmarcPolicy | null };
@@ -145,6 +147,30 @@ export async function checkDomainRecords(domain: string, dns: DomainDns = domain
     return { mx: mxPasses(mx), spf: spfPasses(txt), dkim: dkimPasses(dkim), dmarc: policy ?? null };
   } catch {
     throw new ProviderError("DNS_UNAVAILABLE", null, true, null);
+  }
+}
+
+/** Task R6c-3: the stand-in's answer for the link address (DNS_BASE_URL/__links?url=…), as safeGet answers; refused in production (Task 89). */
+function linkGet(): SafeGet {
+  const base = testBase("DNS_BASE_URL");
+  if (!base) return safeGet;
+  return async (url) => {
+    const response = await fetch(`${base}/__links?url=${encodeURIComponent(url)}`, { redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return { status: response.status, location: response.headers.get("location"), text: await response.text() };
+  };
+}
+
+/**
+ * Task R6c-3 (spec "Deliverability plan": the unsubscribe link on u.<outreach domain>, an app alias Renan adds): whether u.<domain> answers
+ * this app's prospecting unsubscribe page (its data-links mark) for a random token, over https, through the address guard (no redirect
+ * followed). No answer or another page is not aligned yet; the link then uses the app's own address and Health says so.
+ */
+export async function checkLinkAlias(domain: string, get: SafeGet = linkGet()): Promise<boolean> {
+  try {
+    const page = await get(`https://u.${host(domain)}/u/${newUnsubscribeToken()}`);
+    return page.status === 200 && page.text.includes('data-links="outreach"');
+  } catch {
+    return false;
   }
 }
 
