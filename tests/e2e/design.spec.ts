@@ -435,13 +435,13 @@ test.describe.serial("design pass", () => {
     const nav = page.getByRole("navigation", { name: "Main" });
     // Task 96: inside a client the menu holds the client's jobs, grouped, with Settings and Agency HQ pinned; no agency item
     // Workflows' name carries its needs-attention count once there is one (Task 96 review M11), Conversations its unread count (R4a-1)
-    for (const name of ["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Payments", "Documents", "Settings", "Agency HQ"])
+    for (const name of ["Home", "Results", "Contacts", "Deals", "Calendar", "Conversations", "Reviews", "Workflows", "Approvals", "Win-back", "Payments", "Documents", "Settings", "Agency HQ"])
       await expect(nav.getByRole("link", name === "Workflows" || name === "Conversations" ? { name: new RegExp(`^${name}`) } : { name, exact: true })).toBeVisible();
     for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Plans and prices", "Team", "Audit log", "State rules", "Site opt-outs", "Incidents"])
       await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", /.*/);
-    for (const [group, count] of [["Customers", 5], ["Automate", 2], ["Get paid", 2], ["Settings and agency", 2]] as const)
+    for (const [group, count] of [["Customers", 5], ["Automate", 3], ["Get paid", 2], ["Settings and agency", 2]] as const) // R6a-8: Win-back (the campaigns module)
       await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveCount(count);
     await page.goto("/hq"); // the member is an owner, so Plans and prices, Team, Audit log, State rules, Site opt-outs and Incidents are there
     await expect(nav.getByRole("list", { name: "Agency", exact: true }).getByRole("link")).toHaveCount(3);
