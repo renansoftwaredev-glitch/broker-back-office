@@ -12,6 +12,8 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // Check again; "Connect a mailbox" refuses a sender's name with a word prospecting email never uses, then connects a real person's mailbox
 // through the outreach workspace's sign-in page (the Google mock with Gmail, on GOOGLE_MOCK_PORT, standing in for the outreach app too). axe
 // at 1440 and 390 px, and nothing scrolls sideways at 390 px.
+// Task R6c-3: the account's prospecting email mode, Stop all, the footer's postal address (a restricted word refused), each domain's link
+// address ("Links not aligned yet") and Waiting for Send (an approved first email of a run that sends by hand, and its Send).
 const ownerEmail = "e2e-outreach-sending-owner@example.com";
 const OWN = "E2E Sending Trifecta";
 const CLIENT = "E2E Sending AI Agency Client"; // fix round 1 (EN456 I1): an ai-agency account that is not Trifecta's own
@@ -177,5 +179,70 @@ test.describe.serial("Settings → Sending", () => {
     } finally {
       await google.close();
     }
+  });
+
+  test("Task R6c-3: the mode, Stop all, the footer's postal address, the link address and Waiting for Send with its Send; axe at 1440 and 390", async ({ page }) => {
+    // an approved first email of a released lead, in a running run that sends by hand, from the mailbox connected above
+    const [box] = localQuery<{ id: number }>(`select id from public.sender_mailboxes where client_id = ${clientId} and address = 'jordan@${GREEN}'`);
+    const [made] = localQuery<{ id: number }>(`with co as (insert into public.companies (client_id, name, domain) values (${clientId}, 'Kestrel Air & Heat', 'kestrel-air.example') returning id),
+      k as (insert into public.contacts (client_id, first_name, email, company_id) select ${clientId}, 'Maria', 'maria@kestrel-air.example', id from co returning id, company_id),
+      r as (insert into public.outbound_runs (client_id, kind, name, status, email_mode) values (${clientId}, 'prospecting', 'Tampa HVAC', 'running', 'by_hand') returning id),
+      l as (insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email, mailbox_id, released_at)
+            select ${clientId}, r.id, k.company_id, k.id, 'approved', 'maria@kestrel-air.example', ${box!.id}, now() from r, k returning id)
+      insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result, fact_result, approved_at, subject, body)
+      select ${clientId}, l.id, 'draft', 1, 1, encode(sha256(convert_to('About Kestrel' || chr(10) || chr(10) || 'Hi Maria.', 'UTF8')), 'hex'), '{}', 'Trifecta', 'passed', 'supported', now(),
+             'About Kestrel', 'Hi Maria.' from l returning id`);
+    expect(made!.id).toBeGreaterThan(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/sending`);
+    await hydrated(page);
+
+    // the mode: by hand until an owner or admin changes it
+    const mode = page.getByRole("region", { name: "Prospecting email" });
+    await expect(mode.getByRole("radio", { name: /^By hand/ })).toBeChecked();
+    await mode.getByRole("radio", { name: /^Automatic/ }).check();
+    await mode.getByRole("button", { name: "Save the mode" }).click();
+    await expect(mode.getByRole("status")).toHaveText("Saved. Runs set to automatic now send inside the window.", { timeout: PAGE_LOAD_MS });
+    await mode.getByRole("radio", { name: /^By hand/ }).check();
+    await mode.getByRole("button", { name: "Save the mode" }).click();
+    await expect(mode.getByRole("status")).toHaveText("Saved. Every run is at this mode or lower now.", { timeout: PAGE_LOAD_MS });
+
+    // Waiting for Send: the approved email, from its mailbox; Send records who pressed it
+    const waiting = page.getByRole("table", { name: "Approved emails waiting for a person to press Send" });
+    const row = waiting.getByRole("row", { name: /Kestrel Air & Heat/ });
+    await expect(row).toContainText("First email.");
+    await expect(row).toContainText(`jordan@${GREEN}`);
+    await expect(row).toContainText("Waiting for Send");
+    await axe(page);
+    await row.getByRole("button", { name: "Send the email to Kestrel Air & Heat", exact: true }).click();
+    await expect(row).toContainText("Send pressed by you", { timeout: PAGE_LOAD_MS });
+    await expect(row.getByRole("button", { name: /^Send the email/ })).toHaveCount(0);
+
+    // Stop all, on and off again
+    const stop = page.getByRole("region", { name: "Stop all prospecting email" });
+    await stop.getByRole("button", { name: "Stop all prospecting email", exact: true }).click();
+    await expect(stop.getByRole("status")).toContainText("All prospecting email is stopped.", { timeout: PAGE_LOAD_MS });
+    expect(localQuery<{ outreach_stopped: boolean }>(`select outreach_stopped from public.messaging_settings where client_id = ${clientId}`)[0]!.outreach_stopped).toBe(true);
+    await axe(page);
+    await stop.getByRole("button", { name: "Turn sending back on" }).click();
+    await expect(stop.getByRole("button", { name: "Stop all prospecting email", exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
+
+    // the footer's postal address: a word prospecting email never uses is refused; one line is kept
+    const footer = page.getByRole("region", { name: "Footer" });
+    await footer.getByLabel("Postal address for the footer").fill("1 Funding Plaza, Tampa, FL 33601");
+    await footer.getByRole("button", { name: "Save the address" }).click();
+    await expect(footer.getByText('Prospecting email never uses the word "fund", so it cannot be in the postal address.')).toBeVisible();
+    await footer.getByLabel("Postal address for the footer").fill("PO Box 2210, Tampa, FL 33601");
+    await footer.getByRole("button", { name: "Save the address" }).click();
+    await expect(footer.getByRole("status")).toHaveText("Postal address saved. Every prospecting email's footer uses it.", { timeout: PAGE_LOAD_MS });
+
+    // each domain's link address: not aligned yet, with what to add
+    const domains = page.getByRole("list", { name: "Outreach domains" });
+    await expect(domains.getByRole("listitem").filter({ has: page.getByRole("heading", { name: GREEN }) })).toContainText(`Links not aligned yet. Unsubscribe links in its emails use the app's own address`);
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await noSidewaysScroll(page);
+    await axe(page);
   });
 });
