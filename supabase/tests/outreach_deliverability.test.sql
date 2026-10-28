@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(179);
+select plan(182);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -885,6 +885,29 @@ set local role service_role;
 select is(outreach_source_stops_apply(now() + interval '20 minutes'), 1, 'N1: more than 10 after the lift stop it again');
 reset role;
 select is((select lifted_at from outreach_source_stops where client_id = (select a from fx) and address_source = 'upload'), null, 'N1: stopped again until lifted again');
+-- P1 (fix round 3, EN466): a lead released before its source stopped gets no first email either: the gate holds it (and retries), and it
+-- goes once the stop is lifted; a lead already emailed is not held
+select is((select array[private.send_gate((select a from fx), l.contact_id, 'email', 'outreach', null, null, null, false, now() + interval '20 minutes',
+                                          jsonb_build_object('check_id', c.id, 'mailbox_id', pg_temp.box('g1@t4.example'))) ->> 'decision',
+                        private.send_gate((select a from fx), l.contact_id, 'email', 'outreach', null, null, null, false, now() + interval '20 minutes',
+                                          jsonb_build_object('check_id', c.id, 'mailbox_id', pg_temp.box('g1@t4.example'))) ->> 'reason']
+           from outbound_leads l join outreach_checks c on c.lead_id = l.id and c.kind = 'draft' where l.id = pg_temp.id('up1')),
+          array['hold', 'OB049'], 'P1: a released lead of a stopped source: its first email holds (OB049) and is tried again');
+insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256, address_source)
+  select a, (select contact_id from outbound_leads where id = pg_temp.id('up2')), 'email', 'out', 'outreach', 'sent', 'S', 'B', pg_temp.box('g1@t4.example'),
+         encode(sha256(convert_to('up2 first', 'UTF8')), 'hex'), 'upload' from fx;
+select isnt((select private.send_gate((select a from fx), l.contact_id, 'email', 'outreach', null, null, null, false, now() + interval '20 minutes',
+                                      jsonb_build_object('check_id', c.id, 'mailbox_id', pg_temp.box('g1@t4.example'))) ->> 'reason'
+             from outbound_leads l join outreach_checks c on c.lead_id = l.id and c.kind = 'draft' where l.id = pg_temp.id('up2')),
+            'OB049', 'P1: a lead already emailed is not held by the stop');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+set local role authenticated;
+select outreach_source_lift((select a from fx), 'upload');
+reset role;
+select isnt((select private.send_gate((select a from fx), l.contact_id, 'email', 'outreach', null, null, null, false, now() + interval '20 minutes',
+                                      jsonb_build_object('check_id', c.id, 'mailbox_id', pg_temp.box('g1@t4.example'))) ->> 'reason'
+             from outbound_leads l join outreach_checks c on c.lead_id = l.id and c.kind = 'draft' where l.id = pg_temp.id('up1')),
+            'OB049', 'P1: once the stop is lifted, its first email is no longer held by it');
 
 select * from finish();
 rollback;

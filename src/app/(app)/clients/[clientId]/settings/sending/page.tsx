@@ -11,7 +11,7 @@ import { getClient, getClientPowers, getOwnAccount, parseId, rows } from "@/lib/
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import type { SlowReason } from "@/lib/outreach/deliverability/health";
-import { healthChip } from "@/lib/outreach/deliverability/today";
+import { canResume, healthChip } from "@/lib/outreach/deliverability/today";
 import { recordsToAdd } from "@/lib/outreach/dns-check";
 import type { MailboxConnectOutcome } from "@/lib/outreach/mailboxes";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -50,7 +50,7 @@ function returnedNotice(query: { connected?: unknown; error?: unknown }): { kind
 type DomainRead = { id: number; domain: string; status: DomainRow["status"]; records: DomainRow["records"]; checked_at: string | null; links_aligned_at: string | null };
 type SettingsRead = { outreach_stopped: boolean; outreach_email_mode: EmailMode; postal_address: string | null; rate_cents_per_hour: number };
 type MailboxRead = { id: number; domain_id: number; address: string | null; first_name: string; last_name: string; status: MailboxRow["status"]; readable: boolean; paused_reason: string | null;
-  cap_today: number; paused_at: string | null; connected_at: string | null; ramp_cap: number; slowed_until: string | null; slowed_reason: string | null };
+  paused_kind: string | null; cap_today: number; paused_at: string | null; connected_at: string | null; ramp_cap: number; slowed_until: string | null; slowed_reason: string | null };
 type SeedRead = { id: number; mailbox_id: number; sent_at: string; spam: number; major_spam: number; passed: boolean };
 type RateRead = { id: number; domain_id: number; week_start: string; rate: number | null };
 
@@ -81,7 +81,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     getClientPowers(clientId),
     supabase.from("sender_domains").select("id, domain, status, records, checked_at, links_aligned_at").eq("client_id", clientId).order("domain"),
     supabase.from("sender_mailboxes")
-      .select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, cap_today, paused_at, connected_at, ramp_cap, slowed_until, slowed_reason")
+      .select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, paused_kind, cap_today, paused_at, connected_at, ramp_cap, slowed_until, slowed_reason")
       .eq("client_id", clientId).order("id"),
     getClientTeam(clientId),
     supabase.from("messaging_settings").select("outreach_stopped, outreach_email_mode, postal_address, rate_cents_per_hour").eq("client_id", clientId).maybeSingle(),
@@ -114,7 +114,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
     const seed = seeds.find((s) => s.mailbox_id === m.id);
     const chip = healthChip({
       id: m.id, domainId: m.domain_id, address: m.address, name: "", connected: m.status === "connected", readable: m.readable, pausedReason: m.paused_reason,
-      pausedAt: null, cap: m.cap_today, rampCap: m.ramp_cap, rampAt: null, rampHeld: null, connectedAt: m.connected_at ? new Date(m.connected_at) : null,
+      pausedKind: m.paused_kind, pausedAt: null, cap: m.cap_today, rampCap: m.ramp_cap, rampAt: null, rampHeld: null, connectedAt: m.connected_at ? new Date(m.connected_at) : null,
       slowedUntil: m.slowed_until ? new Date(m.slowed_until) : null, slowedReason: m.slowed_reason as SlowReason | null, signals: null, sentToday: 0, room: 0, held: [], nextAt: null,
       seed: null, seedRequired: false,
     }, now);
@@ -126,6 +126,7 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
       status: m.status,
       readable: m.readable,
       pausedReason: m.paused_reason,
+      resumable: canResume(m.paused_kind), // EN466 P2: a gate_stop pause is an owner's decision on Sending today
       capToday: m.cap_today,
       health: { label: chip.label, tone: chip.tone },
       capText: m.paused_reason ? `0: paused${m.paused_at ? ` ${day(m.paused_at, zone)}` : ""}` : slowed ? `${m.cap_today} a day until ${day(m.slowed_until!, zone)}`

@@ -35,7 +35,7 @@ export const metadata = { title: "Sending today" };
 const INTRO = "Each outreach mailbox today: what it sent, what waits and why, and the pilot gates. Nothing goes out until a person approves it.";
 
 type BoxRead = {
-  id: number; domain_id: number; address: string | null; first_name: string; last_name: string; status: string; readable: boolean; paused_reason: string | null;
+  id: number; domain_id: number; address: string | null; first_name: string; last_name: string; status: string; readable: boolean; paused_reason: string | null; paused_kind: string | null;
   paused_at: string | null; cap_today: number; ramp_cap: number; ramp_at: string | null; ramp_held: string | null; connected_at: string | null;
   slowed_until: string | null; slowed_reason: string | null; signals: TodayMailbox["signals"];
 };
@@ -97,7 +97,7 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
     getMemberRoles(),
     supabase.from("sender_domains").select("id, domain, gate_stopped_at, retired_at").eq("client_id", clientId).order("domain"),
     supabase.from("sender_mailboxes")
-      .select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, paused_at, cap_today, ramp_cap, ramp_at, ramp_held, connected_at, slowed_until, slowed_reason, signals")
+      .select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, paused_kind, paused_at, cap_today, ramp_cap, ramp_at, ramp_held, connected_at, slowed_until, slowed_reason, signals")
       .eq("client_id", clientId).order("id"),
     supabase.rpc("outreach_sending_today", { p_client_id: clientId }),
     supabase.from("outreach_gates").select("domain_id, gate, round, result, counts, decided_at, checked_at").eq("client_id", clientId),
@@ -130,7 +130,7 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
     const seed = seeds.get(b.id);
     return {
       id: b.id, domainId: b.domain_id, address: b.address, name: `${b.first_name} ${b.last_name}`, connected: b.status === "connected", readable: b.readable,
-      pausedReason: b.paused_reason, pausedAt: date(b.paused_at), cap: b.cap_today, rampCap: b.ramp_cap, rampAt: date(b.ramp_at), rampHeld: b.ramp_held as RampHeld | null,
+      pausedReason: b.paused_reason, pausedKind: b.paused_kind, pausedAt: date(b.paused_at), cap: b.cap_today, rampCap: b.ramp_cap, rampAt: date(b.ramp_at), rampHeld: b.ramp_held as RampHeld | null,
       connectedAt: date(b.connected_at), slowedUntil: date(b.slowed_until), slowedReason: b.slowed_reason as SlowReason | null, signals: b.signals,
       sentToday: t?.sent_today ?? 0, room: t?.room ?? 0, held: t?.held ?? [], nextAt: t?.next_at ?? null,
       seed: seed ? { sentAt: new Date(seed.sent_at), passed: seed.passed, majorSpam: seed.major_spam, spam: seed.spam } : null, seedRequired: t?.seed_required ?? false,
@@ -299,7 +299,7 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
                         {powers.admin ? (
                           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                             <MoveLeads clientId={clientId} from={b.id} fromAddress={address} targets={healthyTargets(b.id)} leads={movable.get(b.id) ?? []} />
-                            <ResumeButton clientId={clientId} mailboxId={b.id} address={address} />
+                            {v.resumable && <ResumeButton clientId={clientId} mailboxId={b.id} address={address} />}
                           </div>
                         ) : (
                           <p className="meta">An owner or admin moves its leads or resumes it.</p>

@@ -5,6 +5,7 @@
 // test, and a seed test due every 14 days at any cap (D12); gate 1's failure path (D3); gate 2's failure holds sending at its cap, with no
 // control promised (C233); the ramp's next step on a weekday, and a ramp held at 0 said so (D13). Fix round 2 (Ruling EN465): a stopped
 // address source is said once for the account, with its Lift (N1, N4); a domain gate 1 stopped waits for an owner's Keep or Retire (N2, N3).
+// Fix round 3 (Ruling EN466 P2): a gate_stop pause offers no Resume (only an owner's decision lifts it) and does not say Resume restarts.
 import { reasonText } from "@/lib/automation/describe";
 import { formatCount } from "@/lib/format";
 import { addBusinessDays } from "@/lib/time/business-days";
@@ -22,6 +23,7 @@ export type TodayMailbox = {
   connected: boolean;
   readable: boolean;
   pausedReason: string | null;
+  pausedKind: string | null; // gate_stop: gate 1 stopped the domain, or an owner retired it (EN465 N2)
   pausedAt: Date | null;
   cap: number; // cap_today
   rampCap: number;
@@ -90,7 +92,11 @@ export type MailboxView = {
   seed: string; // its last seed test, in words
   seedDue: boolean;
   paused: string | null;
+  resumable: boolean; // a person may resume it (EN466 P2: never a gate_stop pause)
 };
+
+/** Whether a pause of this kind is a person's to resume: every one but gate_stop, which only an owner's Keep lifts (EN466 P2). */
+export const canResume = (pausedKind: string | null): boolean => pausedKind !== "gate_stop";
 
 function slowWhy(m: TodayMailbox, zone: string): string {
   const s = m.signals ?? {};
@@ -142,7 +148,7 @@ export function mailboxView(m: TodayMailbox, now: Date, zone: string): MailboxVi
   const next = paused ? "Nothing until resumed" : broken ? "Held until it is reconnected" : m.nextAt ? `Next ${when(new Date(m.nextAt), now, zone)}` : "Nothing waiting";
   const pausedLine = paused
     ? `${m.pausedAt ? `Paused ${day(m.pausedAt, zone)} at ${time(m.pausedAt, zone)}: ` : "Paused: "}${m.pausedReason!.trim()}${/[.!?]$/.test(m.pausedReason!.trim()) ? "" : "."} ` +
-      `${heldEndWords(m, zone)} Resume starts the 5 days again.`
+      `${heldEndWords(m, zone)} ${canResume(m.pausedKind) ? "Resume starts the 5 days again." : "An owner keeps or retires the domain below."}`
     : null;
   const ramp = rampWords(m, chip.word, zone);
   return {
@@ -156,6 +162,7 @@ export function mailboxView(m: TodayMailbox, now: Date, zone: string): MailboxVi
     seed: seedWords(m.seed, zone),
     seedDue: chip.word !== "not_connected" && (ramp.stepSeed || seedDue(m, now)),
     paused: pausedLine,
+    resumable: paused && canResume(m.pausedKind),
   };
 }
 

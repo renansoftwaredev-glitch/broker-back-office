@@ -36,6 +36,7 @@ export type MailboxRow = {
   status: "connecting" | "connected";
   readable: boolean;
   pausedReason: string | null;
+  resumable?: boolean; // false: a gate_stop pause, which only an owner's decision on Sending today lifts (EN466 P2)
   capToday: number;
   // Task R6c-4: the health in words (Warming up, Ramping, Healthy, Slowed, Paused, Broken), today's cap in words and the newest seed test
   health?: { label: string; tone: ChipTone };
@@ -310,10 +311,12 @@ function MailboxActions({ clientId, row }: { clientId: number; row: MailboxRow }
         {row.pausedReason && row.status === "connected" && (
           <>
             {row.todayHref && <Link href={row.todayHref} aria-label={`Review ${label} on Sending today`} className="inline-flex h-8 items-center rounded-md border px-3 text-sm font-medium">Review</Link>}
-            <Button type="button" size="sm" disabled={pending} aria-label={`Resume ${label}`} aria-describedby={error ? errorId : undefined}
-              onClick={() => go(() => resumeMailbox({ client_id: clientId, mailbox_id: row.id }), () => router.refresh())}>
-              Resume
-            </Button>
+            {row.resumable !== false && (
+              <Button type="button" size="sm" disabled={pending} aria-label={`Resume ${label}`} aria-describedby={error ? errorId : undefined}
+                onClick={() => go(() => resumeMailbox({ client_id: clientId, mailbox_id: row.id }), () => router.refresh())}>
+                Resume
+              </Button>
+            )}
           </>
         )}
         {row.status === "connecting" && (

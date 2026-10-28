@@ -419,6 +419,7 @@ export const REASON_TEXT: Record<string, string> = {
   OB043: "leads move only to a healthy mailbox on the same domain with room today",
   OB044: "only the waiting leads of a paused or unreadable mailbox move",
   OB045: "only a paused mailbox is resumed",
+  OB049: "its address source is stopped: its first email waits until an owner or admin lifts the stop on Sending today",
   OB046: "gate 1 stopped the mailbox's domain, or an owner retired it: an owner decides on Sending today",
   OB047: "only a stopped address source is lifted",
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",

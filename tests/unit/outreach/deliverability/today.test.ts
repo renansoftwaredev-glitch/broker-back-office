@@ -1,6 +1,6 @@
 // Task R6c-4 (spec "Today's sends"; mocks todays-sends, settings-sending): Sending today's words, from the mailboxes, today's sends and the gates.
 import { expect, test } from "vitest";
-import { accountLine, gate1View, gate2View, heldEndWords, mailboxView, stopWords, type TodayMailbox } from "@/lib/outreach/deliverability/today";
+import { accountLine, canResume, gate1View, gate2View, heldEndWords, mailboxView, stopWords, type TodayMailbox } from "@/lib/outreach/deliverability/today";
 
 const ZONE = "America/New_York";
 const DAY = 86_400_000;
@@ -9,7 +9,7 @@ const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 const mailbox = (over: Partial<TodayMailbox> = {}): TodayMailbox => ({
   id: 1, domainId: 1, address: "jordan@trifectateam.example", name: "Jordan Hale", connected: true, readable: true, pausedReason: null, pausedAt: null,
   cap: 25, rampCap: 25, rampAt: ago(60), rampHeld: null, connectedAt: ago(90), slowedUntil: null, slowedReason: null,
-  signals: { sends: 400, bounces: 0, stops: 0 }, sentToday: 21, room: 4, held: [], nextAt: null, seed: null, seedRequired: false, ...over,
+  signals: { sends: 400, bounces: 0, stops: 0 }, sentToday: 21, room: 4, held: [], nextAt: null, seed: null, seedRequired: false, pausedKind: null, ...over,
 });
 
 test("the account's line: sent today, the room under the three caps, the slowed and paused mailboxes, the window", () => {
@@ -150,4 +150,20 @@ test("D3: gate 1's first failure says what its causes did and that it is judged 
   expect(stopWords({ address_source: "paid", reason: "gate_1", stopped_at: "2026-11-24T12:00:00Z" }, ZONE)).toContain(
     "Addresses from paid lookups stopped on Nov 24: gate 1 failed with more than 10 hard bounces from them.",
   );
+});
+
+// ---------------------------------------------------------------- fix round 3 (Ruling EN466)
+
+test("P2: a gate_stop pause offers no Resume and does not say Resume restarts the 5 days; another pause does", () => {
+  const stoppedBox = mailbox({ cap: 0, sentToday: 0, pausedKind: "gate_stop", pausedAt: ago(1),
+    pausedReason: "Gate 1 failed twice, so prospecting email from this domain stopped until an owner keeps or retires it." });
+  const stopped = mailboxView(stoppedBox, NOW, ZONE);
+  expect(stopped).toMatchObject({ label: "Paused: needs you", resumable: false });
+  expect(stopped.paused).not.toContain("Resume");
+  expect(stopped.paused).toContain("Held leads end 5 business days after each was held. An owner keeps or retires the domain below.");
+  const spam = mailboxView(mailbox({ cap: 0, sentToday: 0, pausedKind: "spam_reply", pausedReason: "A reply called our email spam.", pausedAt: ago(1) }), NOW, ZONE);
+  expect(spam).toMatchObject({ resumable: true });
+  expect(spam.paused).toContain("Resume starts the 5 days again.");
+  expect(canResume("gate_stop")).toBe(false);
+  expect(canResume("bounces")).toBe(true);
 });

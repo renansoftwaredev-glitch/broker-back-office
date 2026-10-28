@@ -263,7 +263,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB031: "These contacts are in a prospecting email sequence, and the published version has no prospecting email step. Publish a version with one before you move them.",
   // Task R6c-4 (spec "Deliverability plan", Screen decision 12; EN461: lane 1 uses OB040 and up): the seed tests, Google's spam rate and
   // moving a paused mailbox's leads; fix round 2 (EN465): a gate-stopped mailbox, an address source's lift, an owner's domain decision. The next
-  // free lane 1 code is OB049.
+  // free lane 1 code is OB050.
   OB040: "Record where the email landed in each of the 8 seed inboxes: Inbox, Promotions or another tab, Spam, or Not arrived.",
   OB041: "A seed test is recorded for a connected outreach mailbox, for an email sent in the last 14 days.",
   OB042: "Enter Google's spam rate for a week that has ended, within the last 8 weeks: a number from 0 to 100, or tick that Google shows no number.",
@@ -273,6 +273,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB046: "Gate 1 stopped this mailbox's domain, or an owner retired it, so the mailbox is not resumed. An owner keeps or retires the domain on Sending today.",
   OB047: "This address source is not stopped, so there is nothing to lift.",
   OB048: "Only a domain that gate 1 stopped, and that is not retired, is kept or retired.",
+  OB049: "Its address source is stopped, so its first email waits until an owner or admin lifts the stop on Sending today.", // fix round 3 (EN466 P1)
 };
 
 // Plain messages only: the database error text is never passed on to the user.
