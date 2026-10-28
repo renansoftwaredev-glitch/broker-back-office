@@ -287,7 +287,7 @@ set local role service_role;
 select is((select array_agg(mailbox_id order by mailbox_id) from outreach_poll_due(now())), array[(select b1 from fx)],
           'the poll reads the own account''s connected, readable mailboxes not read for 4.5 minutes; never another account''s');
 reset role;
-update sender_mailboxes set readable = false where id = (select b1 from fx);
+update sender_mailboxes set readable = false, poll_leased_until = null where id = (select b1 from fx); -- (its claim let go: only readable decides)
 set local role service_role;
 select is((select count(*) from outreach_poll_due(now())), 0::bigint, 'a mailbox it cannot read waits for its reconnect');
 reset role;
