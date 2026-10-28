@@ -27,6 +27,8 @@
 --    outreach_answer_send answers a positive reply, or a not-now reply once its day has come (OB055, I3), and audits the press
 --    (outreach.answer_send_pressed, M9). public.outreach_answer_link: whether Send adds a link, for the board (M4). The booking line says
 --    the link's 7 days (M5).
+--  * Fix round 2 (Ruling EN482): OB055 is never open on a NULL label or day (R2); an answer's footer names the newest site read whatever its
+--    age, in the gate as in the app (R1).
 -- Codes: OB053 (a person's own email to a prospect), OB054 (a follow-up waiting for the date a reply gave), OB055 (no answer to this reply now),
 -- OUTREACH_ANSWER; OB033 as R6b-4's.
 
@@ -438,11 +440,12 @@ begin
     -- the footer, exactly (spec "Footer"; EN424): the mailbox's person, the check's company_name, the account's postal address, the lead's
     -- site, the day we read it (fix round 1, EN457 M1: the newest site-read finding of the lead's company, its day in New York as the fact
     -- sheet dates it, written as the renderer writes it), and this message's own link: on u.<domain> once that alias answered, else on the
-    -- app's own origin (EN457 M1)
+    -- app's own origin (EN457 M1). Task R6d-2 fix round 2 (EN482 R1): an answer names the newest read whatever its age, so a reply answered
+    -- weeks after its site was read still says the day we looked (the facts it quotes still go through OB033 above)
     -- ponytail: the site checks are src/lib/business-audit/checks.ts LIGHT_CHECKS, copied (the integration send test fails if they part)
     select to_char((max(f.measured_at) at time zone 'America/New_York')::date, 'Mon FMDD, YYYY') into v_read
     from private.business_audit_findings_v2(p_client_id, v_lead.company_id) f
-    where not f.stale and f.check_key = any (array['speed', 'search', 'booking', 'tools', 'offers', 'basics', 'industry']);
+    where (not f.stale or v_check.kind = 'answer') and f.check_key = any (array['speed', 'search', 'booking', 'tools', 'offers', 'basics', 'industry']);
     v_prefix := v_box.first_name || ' ' || v_box.last_name || ', ' || v_check.company_name || ', ' || v_s.postal_address
                 || '. This is a sales email from ' || v_check.company_name || '. Why you got it: we looked at ' || v_site || ' on ';
     v_suffix := '. Not interested? Reply "stop" or use this link and we will not email you again: ';
@@ -715,8 +718,10 @@ begin
   if private.outreach_answer_went(p_client_id, v.reply_message_id) then
     raise exception 'This answer was sent already.' using errcode = '55000';
   end if;
-  if not (coalesce(v_reply.reply_label in ('interested', 'wants_time', 'question'), false)
-          or (v_reply.reply_label = 'not_now' and v_reply.waits_until <= (now() at time zone (select c.timezone from public.clients c where c.id = p_client_id))::date)) then
+  -- fix round 2 (EN482 R2): a NULL label or day is no answer's reply (never open on a NULL)
+  if not coalesce(v_reply.reply_label in ('interested', 'wants_time', 'question')
+                  or (v_reply.reply_label = 'not_now' and v_reply.waits_until <= (now() at time zone (select c.timezone from public.clients c where c.id = p_client_id))::date),
+                  false) then
     raise exception 'This reply asks for no answer now.' using errcode = 'OB055';
   end if;
   if p_link_hash is not null and octet_length(p_link_hash) <> 32 then

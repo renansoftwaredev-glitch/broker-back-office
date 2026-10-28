@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(84);
+select plan(92);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -97,7 +97,7 @@ begin
   select sha256(convert_to('tok_' || p_k, 'UTF8')), a, v_send, private.email_hash(private.email_canonical(p_k || '@harborair.example')), 'th_' || p_k from fx;
   insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
   select a, v_contact, 'email', 'in', 'received', 'gmail', 'r_' || p_k, 'Re: About the Harbor Air website', 'Sure, what did you find?', coalesce(p_box, dana),
-         p_label, 'model', t - interval '1 hour' from fx returning id into v_reply;
+         p_label, case when p_label is not null then 'model' end, t - interval '1 hour' from fx returning id into v_reply;
   insert into ids values (p_k, v_lead), (p_k || '.contact', v_contact), (p_k || '.send', v_send), (p_k || '.reply', v_reply);
 end;
 $$;
@@ -282,6 +282,14 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
 select is(outreach_answer_link((select a from fx), pg_temp.id('sara.answer1')), false, 'and none while its page is off');
 reset role;
+-- fix round 2 (EN482, Q8): Send makes no link while the page is off, whatever hash it is given
+select pg_temp.lead('gina');
+select pg_temp.answer('gina', (select fresh from fx));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is((outreach_answer_send((select a from fx), pg_temp.id('gina.answer1'), sha256(convert_to('gina-link', 'UTF8'))) ->> 'link')::boolean, false, 'Send makes no link while the page is off');
+reset role;
+select is((select count(*)::int from private.booking_once where token_hash = sha256(convert_to('gina-link', 'UTF8'))), 0, 'and keeps no link');
 update calendars set active = true where id = (select cal from fx);
 select pg_temp.answer('sara', (select fresh from fx), false, 2);
 update outreach_checks set superseded_by = pg_temp.id('sara.answer2') where id = pg_temp.id('sara.answer1');
@@ -377,6 +385,16 @@ set local role authenticated;
 select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('uma.answer1')), 'OB055', null, 'never before the day a not-now reply gave');
 select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('nadia.answer1')), 'OB055', null, 'never to a reply that asks for no answer');
 reset role;
+-- fix round 2 (EN482 R2): a not-now reply with no day kept (its wait not written), or a reply with no label, gets no answer either
+select pg_temp.lead('xena', 'not_now');
+select pg_temp.answer('xena', (select fresh from fx));
+select pg_temp.lead('yuri', null);
+select pg_temp.answer('yuri', (select fresh from fx));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('xena.answer1')), 'OB055', null, 'never to a not-now reply with no day kept');
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('yuri.answer1')), 'OB055', null, 'never to a reply with no label');
+reset role;
 select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), (now() at time zone 'America/New_York')::date);
 select is(pg_temp.woken('uma'), true, 'a changed day wakes their follow-up held for the wait');
 select is(pg_temp.woken('olga') or pg_temp.woken('paula'), false, 'and no one else''s, nor a hold of another kind');
@@ -395,6 +413,23 @@ select is((select waits_until is null and (select done_at is not null from tasks
            from messages where id = pg_temp.id('uma.reply')), true, 'another label clears the wait and its task');
 select is(pg_temp.woken('uma'), true, 'and a cleared wait wakes the follow-up too');
 
+-- fix round 2 (EN482, Q8): the wait a reply asked for holds follow-ups only: an answer to an earlier positive reply of a contact whose newest
+-- reply asks to wait still goes
+select pg_temp.lead('dora');
+select pg_temp.answer('dora', (select fresh from fx));
+update outreach_checks set approved_by = '11111111-1111-1111-1111-111111111111', approved_at = now(), sent_by = '11111111-1111-1111-1111-111111111111' where id = pg_temp.id('dora.answer1');
+insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at, waits_until)
+select a, pg_temp.id('dora.contact'), 'email', 'in', 'received', 'gmail', 'r_dora_away', 'Automatic reply', 'Away until next month.', dana, 'out_of_office', 'model',
+       t - interval '30 minutes', '2026-11-30' from fx;
+select is(pg_temp.gate('dora', pg_temp.id('dora.answer1')), 'send', 'an answer is never held for the wait a later reply asked for');
+-- and a follow-up's body never carries a booking paragraph outside its check: only an answer's is read apart
+select throws_ok(format('select public.message_begin(%s, %s, %L)', (select a from fx), pg_temp.id('olga.contact'),
+  jsonb_build_object('channel', 'email', 'purpose', 'outreach', 'provider', 'gmail', 'subject', 'Re: About the Harbor Air website', 'request_id', gen_random_uuid(),
+    'check_id', pg_temp.id('olga.step2'), 'mailbox_id', (select dana from fx), 'unsubscribe_token', pg_temp.token('olga'),
+    'body', 'x' || E'\n\n' || 'If it helps to talk it through, pick a time that suits you: https://app.example.test/b/t/' || pg_temp.token('olgalink')
+            || '. The link works for one booking within 7 days.' || E'\n\n' || pg_temp.footer(pg_temp.token('olga')))), 'OB010', null,
+  'a follow-up with a booking paragraph is not the text it was checked as');
+
 -- ---------------------------------------------------------------- a person's own email to a prospect (R6d-1 concern 5)
 
 create function pg_temp.member_email(p_contact bigint, p_purpose text default 'transactional') returns jsonb language sql as $$
@@ -404,6 +439,16 @@ $$;
 select throws_ok(format('select pg_temp.member_email(%s)', pg_temp.id('maria.contact')), 'OB053', null, 'a prospect is answered from Replies, not the composer');
 insert into contacts (client_id, first_name, email) select a, 'Vic', 'vic@elsewhere.example' from fx;
 select lives_ok(format('select pg_temp.member_email(%s)', (select id from contacts where first_name = 'Vic')), 'anyone else is written to as before');
+-- fix round 2 (EN482, Q8): a prospect who became a customer (a won deal) is written to as anyone; one who booked and then cancelled is not
+-- yet (carry C250)
+select pg_temp.lead('wanda');
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status)
+select s.client_id, s.pipeline_id, s.id, pg_temp.id('wanda.contact'), 'Wanda', 'won' from pipeline_stages s where s.key = 'won';
+select lives_ok(format('select pg_temp.member_email(%s)', pg_temp.id('wanda.contact')), 'a prospect who became a customer is written to as before');
+select pg_temp.lead('carl');
+insert into appointments (client_id, contact_id, calendar_id, title, starts_at, ends_at, status)
+select a, pg_temp.id('carl.contact'), cal, 'Discovery call', t + interval '1 day', t + interval '1 day 30 minutes', 'cancelled' from fx;
+select throws_ok(format('select pg_temp.member_email(%s)', pg_temp.id('carl.contact')), 'OB053', null, 'a prospect who booked and then cancelled is still answered from Replies');
 select lives_ok(format('select public.message_begin(%s, %s, %L)', (select a from fx), pg_temp.id('maria.contact'),
                        jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Your visit', 'body', 'B', 'request_id', gen_random_uuid())),
                 'the engine''s own email (no person) is not this guard''s');
