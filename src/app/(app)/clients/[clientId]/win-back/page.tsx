@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/page-header";
 import { WinbackStart } from "@/components/winback-start";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { formatCount } from "@/lib/format";
-import { winbackStart } from "@/lib/outreach/review-rules";
+import { runningWords, winbackStart } from "@/lib/outreach/review-rules";
 import { previewSentence, WINBACK_PRESETS, type WinbackSplit, winbackPreview, winbackRunning } from "@/lib/outreach/winback";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -27,7 +27,9 @@ export default async function WinbackPage({ params, searchParams }: PageProps<"/
   const powers = await getClientPowers(client.id);
   const chosen = WINBACK_PRESETS.find((preset) => preset.key === audience);
   // fix round 1 (EN467, B2): a win-back still running is said, and Start stays off, from the page's first draw
-  const running = chosen && powers.admin ? await winbackRunning(await createServerSupabase(), client.id).catch(() => null) : null;
+  // merge gate (EN469, N1): its words here, the day in the client's zone
+  const now = chosen && powers.admin ? await winbackRunning(await createServerSupabase(), client.id).catch(() => null) : null;
+  const running = now ? { workflowId: now.workflowId, words: runningWords(now.startedAt, now.enrolled, client.timezone) } : null;
   let split: WinbackSplit | null = null;
   let failed = false;
   if (chosen) {

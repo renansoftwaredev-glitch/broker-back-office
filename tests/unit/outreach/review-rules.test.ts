@@ -3,7 +3,7 @@
 // email mode under the account's ceiling; when Start win-back may start.
 import { describe, expect, test } from "vitest";
 import {
-  cappedMode, checkState, duplicateDraft, inToReview, modeCeilingWords, PENDING_WORDS, reasonLines, reusableFact, STATE_WORDS, winbackStart,
+  cappedMode, checkState, duplicateDraft, inToReview, modeCeilingWords, PENDING_WORDS, reasonLines, reusableFact, runningWords, STATE_WORDS, winbackStart,
 } from "@/lib/outreach/review-rules";
 
 const check = (over: Partial<Parameters<typeof inToReview>[0]> = {}) => ({ step: 1, passed: true, editedBy: null, ...over });
@@ -83,6 +83,11 @@ describe("Start win-back (C222)", () => {
     // fix round 1 (EN467, B13): the screen offers other audiences, not a way to narrow one
     expect(winbackStart(10_001)).toEqual({ ok: false, why: "10,001 can be emailed. A win-back starts for 10,000 or fewer: pick another audience." });
     expect(winbackStart(0)).toEqual({ ok: false, why: "Nobody in this audience can be emailed, so there is nothing to start." });
+  });
+  // merge gate (EN469, N1): the day a running start began is the client's (EN70), worded on the server so both renders agree
+  test("a running start's day is the client's", () => {
+    expect(runningWords("2026-10-28T03:30:00Z", 1, "America/New_York")).toBe("Already running: started Oct 27, 2026 for 1 customer. Another can start when it finishes.");
+    expect(runningWords("2026-10-28T03:30:00Z", 2_500, "UTC")).toBe("Already running: started Oct 28, 2026 for 2,500 customers. Another can start when it finishes.");
   });
 });
 

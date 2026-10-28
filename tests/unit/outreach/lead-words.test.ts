@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AREAS, areaChoices, areaKey } from "@/lib/outreach/areas";
 import {
-  approvableShown, callBackWatch, DIDNT_WORDS, endedWords, didntRows, erasedWords, factSource, firstEmailWords, HOOK_WORDS, RUN_STATUS_WORDS, SKIP_WORDS, START_PROBLEM_WORDS,
+  approvableShown, approveAllOf, callBackWatch, DIDNT_WORDS, endedWords, didntRows, erasedWords, factSource, firstEmailWords, HOOK_WORDS, RUN_STATUS_WORDS, SKIP_WORDS, START_PROBLEM_WORDS,
   pausedWords, SOURCE_STOPPED_LINE, sourceStopped, statedWords, strengthWords, tradesWords, yieldWords,
 } from "@/lib/outreach/lead-words";
 import { DIDNT_MAKE_IT } from "@/lib/outreach/pipeline";
@@ -111,9 +111,12 @@ describe("Approve all shown (Screen decision 4)", () => {
   it("never an email that quotes a stale finding", () => {
     expect(approvableShown(leads.map((l) => (l.id === 1 && l.email1 ? { ...l, email1: { ...l.email1, stale: true } } : l)), [1, 6]).map((l) => l.id)).toEqual([6]);
   });
-  it("20 at a time", () => {
+  // merge gate (EN469, N2): the cap is Approve all shown's only; every opened, passed card keeps its own Approve
+  it("20 at a time for Approve all shown, never fewer cards with their own Approve", () => {
     const many = Array.from({ length: 25 }, (_, i) => ({ id: 100 + i, email1: { passed: true, approvedAt: null } }));
-    expect(approvableShown(many, many.map((l) => l.id))).toHaveLength(20);
+    const shown = approvableShown(many, many.map((l) => l.id));
+    expect(shown).toHaveLength(25);
+    expect(approveAllOf(shown).map((l) => l.id)).toEqual(many.slice(0, 20).map((l) => l.id));
   });
 });
 

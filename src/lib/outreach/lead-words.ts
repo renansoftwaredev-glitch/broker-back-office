@@ -144,8 +144,10 @@ export function approvableShown<T extends { id: number; email1: { passed: boolea
   return opened.flatMap((id) => {
     const lead = leads.find((l) => l.id === id);
     return lead?.email1 && lead.email1.passed && lead.email1.approvedAt === null && !lead.email1.stale ? [lead] : [];
-  }).slice(0, APPROVE_MAX);
+  });
 }
+/** Merge gate (EN469, N2): Approve all shown takes the first 20 opened; each card's own Approve is never capped. */
+export const approveAllOf = <T>(shown: T[]): T[] => shown.slice(0, APPROVE_MAX);
 
 // R6c-3 fix round 2 (EN460 I3; Ruling EN461): a released lead whose run ended before its email went is "ended", its reason the run's code
 // in lower case, else the run's status. Plain words, no vendor's name. Fix round 1 (EN462, review R4): the engine's stops (step.ts

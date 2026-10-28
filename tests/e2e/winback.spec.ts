@@ -158,7 +158,9 @@ test.describe.serial("win-back", () => {
     expect(winbackJobs(clientId)).toEqual([{ total: 1, selection_label: "Win-back" }]);
     await page.screenshot({ path: `${START_SHOTS}/winback-started-1440.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
     // fix round 1 (EN467, B2): while it runs, the screen says so from its first draw, and Start stays off
-    const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date());
+    // merge gate (EN469, N1): the day in the client's own zone
+    const { timezone } = localQuery<{ timezone: string }>(`select timezone from public.clients where id = ${Number(clientId)}`)[0]!;
+    const day = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: timezone }).format(new Date());
     await page.reload();
     await hydrated(page);
     await expect(page.getByRole("status").filter({ hasText: `Already running: started ${day} for 1 customer. Another can start when it finishes.` })).toBeVisible();

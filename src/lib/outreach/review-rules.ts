@@ -1,7 +1,7 @@
 // Task R6b-4 (lead engine spec rev 8 "The structured editor"; Screen decisions 2, 4, 6; carries C215, C222, C228): the review screens' rules,
 // pure. Which queue holds a draft, a draft's check state in words, the Fact check's reasons by line, when a save may reuse the last Fact
 // check, a run's email mode under the account's, and when Start win-back may start.
-import { formatCount } from "@/lib/format";
+import { dayIn, formatCount } from "@/lib/format";
 
 /**
  * Screen decision 2: a lead's first email that passed both checks and that no person edited is approved with its lead in Leads (Ready to
@@ -65,6 +65,15 @@ export function modeCeilingWords(account: EmailMode): string | null {
   if (account === "off") return "This account's prospecting email is off in Settings, Sending, so every run's email is off.";
   if (account === "by_hand") return "This account's prospecting email is set to by hand in Settings, Sending, so a run can be by hand or off.";
   return null;
+}
+
+/**
+ * B2, merge gate (EN469, N1): a running start in words, its day the client's (EN70). Worded on the server and passed down, so the server's
+ * render and the browser's agree.
+ */
+export function runningWords(startedAt: string | null, enrolled: number, timeZone: string): string {
+  const day = startedAt ? dayIn(startedAt, timeZone) : "earlier";
+  return `Already running: started ${day} for ${formatCount(enrolled)} ${enrolled === 1 ? "customer" : "customers"}. Another can start when it finishes.`;
 }
 
 export const WINBACK_MAX = 10_000; // the database's start refuses more (WF005)

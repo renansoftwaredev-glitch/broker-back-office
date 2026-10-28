@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { approveFirstEmails } from "@/lib/actions/prospecting";
 import { formatCount } from "@/lib/format";
-import { APPROVE_MAX, approvableShown, firstEmailWords, SOURCE_STOPPED_LINE } from "@/lib/outreach/lead-words";
+import { APPROVE_MAX, approvableShown, approveAllOf, firstEmailWords, SOURCE_STOPPED_LINE } from "@/lib/outreach/lead-words";
 import { STALE_WORDS } from "@/lib/outreach/review-rules";
 import type { EmailCheck } from "@/lib/outreach/screens";
 
@@ -50,6 +50,7 @@ export function ReadyList({ clientId, leadsHref, reviewHref, leads, sends, appro
   const open = opened.filter((id) => here.some((l) => l.id === id));
   const shown = approvableShown(here, open); // Screen decision 4: only opened emails
   const approvable = (l: ReadyLead) => shown.includes(l);
+  const all = approveAllOf(shown); // merge gate (EN469, N2): Approve all shown takes 20; each card keeps its own Approve
   const trades = [...new Set(leads.map((l) => l.trade).filter((t): t is string => t !== null))].sort();
   const areas = [...new Set(leads.map((l) => l.area).filter((a): a is string => a !== null))].sort();
   const waiting = leads.filter((l) => l.email1 && !l.toReview);
@@ -97,8 +98,8 @@ export function ReadyList({ clientId, leadsHref, reviewHref, leads, sends, appro
             onClick={() => setOpened(here.filter((l) => l.email1).slice(0, SHOW_MAX).map((l) => l.id))}>
             Show every email in full (up to {SHOW_MAX})
           </Button>
-          <Button type="button" size="sm" disabled={busy || shown.length === 0} onClick={() => confirm.current?.showModal()}>
-            Approve all shown ({shown.length})
+          <Button type="button" size="sm" disabled={busy || all.length === 0} onClick={() => confirm.current?.showModal()}>
+            Approve all shown ({all.length})
           </Button>
         </div>
       </div>
@@ -124,7 +125,7 @@ export function ReadyList({ clientId, leadsHref, reviewHref, leads, sends, appro
           )}
         </div>
       )}
-      {open.length > APPROVE_MAX && <p className="meta">Approve all shown takes {APPROVE_MAX} at a time: the first {APPROVE_MAX} you opened.</p>}
+      {shown.length > APPROVE_MAX && <p className="meta">Approve all shown takes {APPROVE_MAX} at a time: the first {APPROVE_MAX} you opened.</p>}
       <p role="status" className="text-sm font-medium">{status}</p>
       <FormError id="ready-error" message={error} />
       {leads.length === 0 ? (
@@ -187,17 +188,17 @@ export function ReadyList({ clientId, leadsHref, reviewHref, leads, sends, appro
       <SkipDialog dialog={skipDialog} clientId={clientId} lead={skipping} onSkipped={(name) => { setStatus(`${name} skipped.`); setSkipping(null); }} />
       <dialog ref={confirm} aria-labelledby="approve-title"
         className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]">
-        <h2 id="approve-title" className="section-title">Approve {shown.length === 1 ? "1 email" : `${shown.length} emails`}?</h2>
+        <h2 id="approve-title" className="section-title">Approve {all.length === 1 ? "1 email" : `${all.length} emails`}?</h2>
         <p className="mt-2 text-sm">Each one is shown in full on the page. Nothing else is approved. Every one still passes the caps, the send window and the stop list when it goes.</p>
-        <ul className="mt-3 list-disc pl-5 text-sm">{shown.map((l) => <li key={l.id}>{l.name}</li>)}</ul>
+        <ul className="mt-3 list-disc pl-5 text-sm">{all.map((l) => <li key={l.id}>{l.name}</li>)}</ul>
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => confirm.current?.close()}>Cancel</Button>
           <Button type="button" disabled={busy} onClick={async () => {
-            const ids = shown.map((l) => l.email1!.id);
+            const ids = all.map((l) => l.email1!.id);
             confirm.current?.close();
             await approve(ids, ids.length === 1 ? "1 email approved." : `${ids.length} emails approved.`);
           }}>
-            Approve {shown.length}
+            Approve {all.length}
           </Button>
         </div>
       </dialog>
