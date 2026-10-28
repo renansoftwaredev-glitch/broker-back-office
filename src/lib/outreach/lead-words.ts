@@ -173,6 +173,7 @@ const HELD: Record<string, string> = {
   ob052: "its mailbox was reading the mail it missed first", // R6d-1 fix round 2 (EN470 Z5)
   ob029: "it was written for another sender than its mailbox",
   ob049: "its address source was stopped",
+  ob033: "a fact it quoted was out of date or no longer open", // Task R6d-2 fix round (EN479 M1); OB054 never ends a lead (outbound_held_end)
   outreach_stopped: "all prospecting email was stopped",
   waiting_for_send: "no one pressed Send",
   closed_day: "the account was closed those days",
