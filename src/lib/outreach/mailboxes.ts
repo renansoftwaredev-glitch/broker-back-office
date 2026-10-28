@@ -187,7 +187,14 @@ export async function sendFromMailbox(db: ScopedDb, mailboxId: number, email: Ou
     // Task R6c-3 fix round 1 (EN457 M9): Gmail's rate and daily limits (403 rateLimitExceeded, dailyLimitExceeded) and 429 are being told to
     // slow down, as the client's own Gmail sender reads them: the engine waits (the next day for the daily one); the mailbox is not broken
     .catch(asSlowDown);
-  const answer = (await response.json().catch(() => null)) as { id?: unknown } | null;
+  const answer = (await response.json().catch(() => null)) as { id?: unknown; threadId?: unknown } | null;
+  // Task R6d-1 fix round 1 (review Y13): the Gmail thread it went in, on its link (by its unsubscribe token), so the poll matches replies and
+  // bounces in that thread to it. Best effort: the email went, so a failure here is logged by code and never fails the send
+  const linkToken = link.pathname.split("/").at(-1) ?? "";
+  if (typeof answer?.threadId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(answer.threadId) && /^[A-Za-z0-9_-]{43}$/.test(linkToken)) {
+    const { error: threadError } = await db.rpc("outreach_link_thread", { p_token: linkToken, p_thread: answer.threadId });
+    if (threadError) console.error("mailbox send: its thread not recorded", { code: `DB_${threadError.code}`, mailboxId });
+  }
   // accepted; an answer without an id still went, so it is recorded under an id of ours (as the client's own Gmail sender does)
   return { providerId: typeof answer?.id === "string" && answer.id ? answer.id : `gmail-${randomUUID()}` };
 }

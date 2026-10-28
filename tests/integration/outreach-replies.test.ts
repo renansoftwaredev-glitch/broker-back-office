@@ -101,7 +101,7 @@ async function sentLead(): Promise<Sent> {
 }
 const runOf = async (contactId: number) => ok(await admin.from("enrollments").select("status, error_code, node_id").eq("workflow_id", workflowId).eq("contact_id", contactId).single(), "the run");
 const box = async (id: number) =>
-  ok(await admin.from("sender_mailboxes").select("history_id, readable, paused_kind, paused_reason, google_warning_at, last_poll_at").eq("id", id).single(), "the mailbox");
+  ok(await admin.from("sender_mailboxes").select("history_id, readable, paused_kind, paused_reason, google_warning_at, last_poll_at, backlog_pending, poll_failing_since").eq("id", id).single(), "the mailbox");
 const blocked = (email: string, client = own) =>
   (superuserQuery(`select private.outreach_blocked(${client}, '${email}', null, '+12125550100') as source`) as { source: string | null }[])[0]!.source;
 const replyOf = async (gmailId: string) =>
@@ -109,14 +109,18 @@ const replyOf = async (gmailId: string) =>
 const poll = (mailboxId: number) => pollMailbox(db(), mailboxId);
 const thread = (s: Sent) => `On Tue, Oct 27, 2026 at 10:14 AM Dana Reyes <${boxes.find((b) => b.id === s.mailboxId)!.address}> wrote:\n> Hi Maria,\n> Not interested? Reply "stop" or use this link`;
 // Gmail's own "Address not found" for the send to `s`, in its thread
-const dsnFor = (s: Sent): MockPart => ({
+// (fix round 1: any action and status; without its recipient when `recipient` is false, so only its thread matches it)
+const dsnFor = (s: Sent, o: { action?: string; status?: string; recipient?: boolean } = {}): MockPart => ({
   mimeType: "multipart/report",
   headers: [{ name: "Content-Type", value: 'multipart/report; boundary="b"; report-type=delivery-status' }],
   parts: [
-    { mimeType: "text/plain", body: { data: b64(`Address not found. Your message wasn't delivered to ${s.email} because the address couldn't be found.`) } },
-    { mimeType: "message/delivery-status", body: { data: b64(`Reporting-MTA: dns; googlemail.com\n\nFinal-Recipient: rfc822; ${s.email}\nAction: failed\nStatus: 5.1.1\n`) } },
+    { mimeType: "text/plain", body: { data: b64(`Address not found. Your message wasn't delivered to ${o.recipient === false ? "them" : s.email}.`) } },
+    { mimeType: "message/delivery-status", body: { data: b64(`Reporting-MTA: dns; googlemail.com\n\n${o.recipient === false ? "" : `Final-Recipient: rfc822; ${s.email}\n`}` +
+      `Action: ${o.action ?? "failed"}\nStatus: ${o.status ?? "5.1.1"}\n`) } },
   ],
 });
+const daemon = "Mail Delivery Subsystem <mailer-daemon@googlemail.com>";
+const GMAIL_500 = { status: 500, body: { error: { code: 500, message: "Backend Error", errors: [{ reason: "backendError" }] } } };
 
 beforeAll(async () => {
   vi.stubEnv("APP_URL", APP);
@@ -261,10 +265,19 @@ test("an out-of-date cursor reads the inbox's last 2 days again (each reply once
   claude.answer = { label: "interested" };
   const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Yes, send it over." });
   google.expiredBefore = Number(google.historyId) + 1;
+  // fix round 1 (review Y10): the window starts a day before the mailbox was last read (at most 30 days back), and is read page by page
+  const lastRead = new Date(Date.now() - 3 * DAY);
+  ok(await admin.from("sender_mailboxes").update({ last_poll_at: lastRead.toISOString() }).eq("id", s.mailboxId).select("id"), "last read 3 days ago");
+  google.listPageSize = 3;
+  const reads = google.listReads.length;
   const before = (await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", own).eq("direction", "in")).count!;
   const result = await poll(s.mailboxId);
   google.expiredBefore = 0;
-  expect(google.listReads.at(-1)).toBe("in:inbox newer_than:2d");
+  google.listPageSize = null;
+  const q = google.listReads.at(-1)!;
+  expect(q).toMatch(/^\(in:inbox OR in:spam\) after:\d+$/);
+  expect(Number(/after:(\d+)/.exec(q)![1])).toBe(Math.floor((lastRead.getTime() - DAY) / 1000));
+  expect(google.listReads.length - reads).toBeGreaterThan(1); // more than one page
   expect(result.read).toBeGreaterThanOrEqual(1);
   expect((await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", own).eq("direction", "in")).count).toBe(before + 1); // only the new one
   expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
@@ -310,14 +323,106 @@ test("a revoked token marks the mailbox unreadable; its reconnect keeps the curs
   expect(await poll(s.mailboxId)).toEqual({ read: 0, bounces: 0, stops: 0 }); // waits for its reconnect
   Object.assign(mailbox, await connectMailbox(mailbox.address, mailbox.id));
   expect((await box(s.mailboxId)).history_id).toBe(cursor);
+  // fix round 1 (review Y11): due at once, and it sends nothing until the mail it missed is read
+  expect(await box(s.mailboxId)).toMatchObject({ backlog_pending: true, last_poll_at: null });
   expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
   expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
+  expect(await box(s.mailboxId)).toMatchObject({ backlog_pending: false });
   claude.requests.length = 0;
+});
+
+// ---------------------------------------------------------------- fix round 1 (Ruling EN468)
+
+test("Y1: a reply with a NUL or another control character is stored without it, and the cursor moves", async () => {
+  const s = await sentLead();
+  claude.answer = { label: "interested" };
+  const gmailId = google.deliver({ from: s.email, subject: "Re:\u0007 x", text: "Yes\u0000 please,\u0001 call me." });
+  expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
+  expect(await replyOf(gmailId)).toMatchObject({ body: "Yes please, call me.", reply_label: "interested" });
+  expect((await box(s.mailboxId)).history_id).toBe(google.historyId);
+  claude.requests.length = 0;
+});
+
+test("Y1: a message that fails 3 polls in a row is passed over and recorded (no content); the next is read and the cursor moves", async () => {
+  const s = await sentLead();
+  claude.answer = { label: "interested" };
+  const bad = google.deliver({ from: s.email, subject: "Re: x", text: "First." });
+  const good = google.deliver({ from: s.email, subject: "Re: x", text: "Second: call me." });
+  for (let i = 0; i < 2; i++) {
+    google.failReadNext.push({ ...GMAIL_500, on: "message" });
+    await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+  }
+  expect(await replyOf(good)).toBeNull();
+  google.failReadNext.push({ ...GMAIL_500, on: "message" });
+  expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
+  expect(await replyOf(bad)).toBeNull();
+  expect(await replyOf(good)).toMatchObject({ reply_label: "interested" });
+  expect(superuserQuery(`select failures, reason, skipped_at is not null as skipped from private.outreach_poll_failures where gmail_id = '${bad}'`))
+    .toEqual([{ failures: 3, reason: "GMAIL_HTTP_500", skipped: true }]);
+  expect(await box(s.mailboxId)).toMatchObject({ history_id: google.historyId, poll_failing_since: null });
+  claude.requests.length = 0;
+});
+
+test("Y1: a rate limit on a message is the mailbox's, never the message's: 3 of them pass nothing over", async () => {
+  const s = await sentLead();
+  claude.answer = { label: "interested" };
+  const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Sounds good." });
+  for (let i = 0; i < 3; i++) {
+    google.failReadNext.push({ status: 429, body: { error: { code: 429, message: "Too many requests", errors: [{ reason: "rateLimitExceeded" }] } }, on: "message" });
+    await expect(poll(s.mailboxId)).rejects.toMatchObject({ status: 429 });
+  }
+  expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
+  expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
+  expect(superuserQuery(`select count(*)::int as n from private.outreach_poll_failures where gmail_id = '${gmailId}'`)).toEqual([{ n: 0 }]);
+  claude.requests.length = 0;
+});
+
+test("Y1: a mailbox whose poll has failed for 30 minutes is made unreadable, so it sends nothing until it is read again", async () => {
+  const mailbox = boxes[0]!;
+  ok(await admin.from("sender_mailboxes").update({ poll_failing_since: new Date(Date.now() - 31 * 60_000).toISOString() }).eq("id", mailbox.id).select("id"), "failing for 31 minutes");
+  google.failReadNext.push({ ...GMAIL_500, on: "history" });
+  await expect(poll(mailbox.id)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+  expect(await box(mailbox.id)).toMatchObject({ readable: false });
+  Object.assign(mailbox, await connectMailbox(mailbox.address, mailbox.id)); // its way back: Reconnect
+  expect(await poll(mailbox.id)).toMatchObject({ bounces: 0 });
+  expect(await box(mailbox.id)).toMatchObject({ readable: true, backlog_pending: false, poll_failing_since: null });
+});
+
+test("Y3: a policy rejection (5.7.x) is recorded on the send and counted, without blocking the address; a delivered notice is nothing", async () => {
+  const s = await sentLead();
+  google.deliver({ from: daemon, subject: "Delivery Status Notification (Failure)", payload: dsnFor(s, { status: "5.7.26" }), threadId: s.gmailId });
+  const relayed = google.deliver({ from: daemon, subject: "Delivery Status Notification (Relay)", payload: dsnFor(s, { action: "relayed", status: "2.0.0" }), threadId: s.gmailId });
+  expect(await poll(s.mailboxId)).toEqual({ read: 0, bounces: 1, stops: 0 });
+  expect(ok(await admin.from("messages").select("status, bounce_code").eq("provider_id", s.gmailId).single(), "the send")).toEqual({ status: "sent", bounce_code: "GMAIL_REJECTED" });
+  expect(blocked(s.email)).toBeNull();
+  expect(superuserQuery(`select count(*)::int as n from private.email_suppressions where client_id = ${own} and email_sha256 = private.email_hash('${s.email}')`)).toEqual([{ n: 0 }]);
+  expect(await replyOf(relayed)).toBeNull(); // review Y7: never a reply
+  expect(claude.requests).toEqual([]);
+});
+
+test("Q4: a reply Gmail put in Spam is read too", async () => {
+  const s = await sentLead();
+  claude.answer = { label: "wants a time" };
+  const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Can we talk Friday?", labelIds: ["SPAM"] });
+  expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
+  expect(await replyOf(gmailId)).toMatchObject({ reply_label: "wants_time" });
+  claude.requests.length = 0;
+});
+
+test("review Y13: the thread a send went in is stored when it went, and a bounce in that thread (with no address) is matched to it", async () => {
+  google.sendThreadId = `thread${RUN}`;
+  const s = await sentLead();
+  google.sendThreadId = null;
+  expect(superuserQuery(`select l.thread_id from private.outreach_links l join public.messages m on m.id = l.message_id where m.provider_id = '${s.gmailId}'`))
+    .toEqual([{ thread_id: `thread${RUN}` }]);
+  google.deliver({ from: daemon, subject: "Delivery Status Notification (Failure)", payload: dsnFor(s, { recipient: false }), threadId: `thread${RUN}` });
+  expect(await poll(s.mailboxId)).toEqual({ read: 0, bounces: 1, stops: 0 });
+  expect(ok(await admin.from("messages").select("bounce_code").eq("provider_id", s.gmailId).single(), "the send").bounce_code).toBe("GMAIL_BOUNCED");
 });
 
 test("a spam reply pauses the mailbox and blocks the address for every account, with no model call", async () => {
   const s = await sentLead();
-  google.deliver({ from: s.email, subject: "Re: x", text: "This is spam. Remove us and don't email again." });
+  google.deliver({ from: s.email, subject: "Re: x", text: "This is spam." });
   expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 1 });
   expect(claude.requests).toEqual([]);
   expect(await box(s.mailboxId)).toMatchObject({ paused_kind: "spam_reply", paused_reason: "A reply called our email spam." });

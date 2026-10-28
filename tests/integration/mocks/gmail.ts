@@ -57,6 +57,9 @@ export type GmailMock = GoogleMock & {
   listReads: string[];
   /** Puts a message in the inbox as a new history record; its id. */
   deliver(message: Delivery): string;
+  /** R6d-1 fix round 1: the thread the next sends go in (null: each its own, its id); the list's page size (null: maxResults). */
+  sendThreadId: string | null;
+  listPageSize: number | null;
 };
 
 /** A message part as users.messages.get with format full answers it. */
@@ -125,7 +128,7 @@ export async function startGmailMock(options: { port?: number; clientId: string;
     }
     mock.sent.push({ token, raw, ...readRaw(raw) });
     const id = randomBytes(8).toString("hex");
-    json(200, { id, threadId: id, labelIds: ["SENT"] });
+    json(200, { id, threadId: mock.sendThreadId ?? id, labelIds: ["SENT"] });
     return true;
   };
   holder.mock = Object.assign(await startGoogleMock({ ...options, route }), {
@@ -142,6 +145,8 @@ export async function startGmailMock(options: { port?: number; clientId: string;
     historyReads: [] as string[],
     messageReads: [] as string[],
     listReads: [] as string[],
+    sendThreadId: null as string | null,
+    listPageSize: null as number | null,
     deliver(message: Delivery): string {
       const mock = holder.mock!;
       const id = randomBytes(8).toString("hex");
@@ -196,8 +201,22 @@ function readInbox(mock: GmailMock, request: IncomingMessage, path: string, toke
     });
   }
   if (path === "/gmail/v1/users/me/messages") {
-    const newest = [...mock.inbox.values()].reverse().slice(0, max);
-    return json(200, { messages: newest.map((m) => ({ id: m.id, threadId: m.threadId })), resultSizeEstimate: newest.length });
+    // R6d-1 fix round 1: the query's in:inbox / in:spam and after:<epoch seconds>, newest first, in pages of listPageSize (Gmail may answer
+    // fewer than maxResults, with a nextPageToken); Spam only with includeSpamTrash
+    const q = query.get("q") ?? "";
+    const after = Number(/after:(\d+)/.exec(q)?.[1] ?? 0) * 1000;
+    const labels = [...q.matchAll(/in:(inbox|spam)/g)].map((m) => m[1]!.toUpperCase());
+    const spam = query.get("includeSpamTrash") === "true";
+    const matching = [...mock.inbox.values()].reverse().filter((m) => Number(m.internalDate) >= after
+      && (labels.length === 0 || labels.some((l) => m.labelIds.includes(l))) && (spam || !m.labelIds.includes("SPAM")));
+    const from = Number(query.get("pageToken") ?? 0);
+    const size = Math.min(max, mock.listPageSize ?? max);
+    const page = matching.slice(from, from + size);
+    return json(200, {
+      ...(page.length > 0 && { messages: page.map((m) => ({ id: m.id, threadId: m.threadId })) }),
+      resultSizeEstimate: matching.length,
+      ...(from + size < matching.length && { nextPageToken: String(from + size) }),
+    });
   }
   const message = mock.inbox.get(path.slice(messagePath.length));
   if (!message) return notFound();

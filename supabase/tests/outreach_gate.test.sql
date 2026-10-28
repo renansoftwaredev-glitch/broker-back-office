@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(192);
+select plan(193);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -223,6 +223,10 @@ update outbound_runs set email_mode = 'automatic' where id = (select run from fx
 select is(pg_temp.said('maria', jsonb_build_object('mailbox_id', 999999999)), 'hold:OB015', 'no mailbox: OB015');
 update sender_mailboxes set readable = false where address = 'dana@t1.example';
 select is(pg_temp.said('maria'), 'hold:OB015', 'a mailbox the app cannot read: OB015');
+-- R6d-1 fix round 1 (EN468, review Y11): a reconnected mailbox sends again only once the poll read the mail it missed
+update sender_mailboxes set readable = true, backlog_pending = true where address = 'dana@t1.example';
+select is(pg_temp.said('maria'), 'hold:OB015', 'a reconnected mailbox whose backlog is not read yet: OB015');
+update sender_mailboxes set backlog_pending = false where address = 'dana@t1.example';
 update sender_mailboxes set readable = true, paused_reason = 'A reply called our email spam.' where address = 'dana@t1.example';
 select is(pg_temp.said('maria'), 'hold:OB011', 'EN428 C32: a paused mailbox holds with OB011');
 select is((pg_temp.gate('maria') ->> 'until')::timestamptz, (select t from fx) + interval '1 hour', 'an hour at a time, until a person resumes it');

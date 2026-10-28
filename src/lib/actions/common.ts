@@ -279,7 +279,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB033: "This email quotes a fact that is out of date or no longer open, so it cannot be approved. Edit it to leave that fact out, or skip the lead.",
   OB034: "This lead is not waiting for its email any more: it was skipped, ended or already contacted. Reload to see where it is.",
   // Task R6d-1 (spec R6d "Reading"): a person's label on a reply. The next free lane 1 code is OB051.
+  // Task R6d-1 (spec R6d "Reading"): a person's label on a reply; fix round 1 (EN468 Y6): lifting a stop the stop words read. The next free lane
+  // 1 code is OB052.
   OB050: "This is not one of this account's prospecting replies, so it has no label to change.",
+  OB051: "Only a block the stop words wrote can be lifted here. A request to stop that a person labelled, or one from the email's own link, stays.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

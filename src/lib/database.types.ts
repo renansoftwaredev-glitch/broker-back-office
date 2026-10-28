@@ -3233,14 +3233,14 @@ isOneToOne: false
                   ]
                 },"sender_mailboxes": {
                   Row: {
-                    "address": string | null,"cap_today": number,"client_id": number,"connected_at": string | null,"connected_by": string | null,"created_at": string,"domain_id": number,"first_name": string,"google_warning_at": string | null,"health_checked_at": string | null,"history_id": string | null,"id": number,"last_name": string,"last_poll_at": string | null,"last_send_at": string | null,"paused_at": string | null,"paused_kind": string | null,"paused_reason": string | null,"person_id": string | null,"ramp_at": string | null,"ramp_cap": number,"ramp_held": string | null,"readable": boolean,"resumed_at": string | null,"signals": Json | null,"slowed_reason": string | null,"slowed_until": string | null,"status": string,"updated_at": string
+                    "address": string | null,"backlog_pending": boolean,"cap_today": number,"client_id": number,"connected_at": string | null,"connected_by": string | null,"created_at": string,"domain_id": number,"first_name": string,"google_warning_at": string | null,"health_checked_at": string | null,"history_id": string | null,"id": number,"last_name": string,"last_poll_at": string | null,"last_send_at": string | null,"paused_at": string | null,"paused_kind": string | null,"paused_reason": string | null,"person_id": string | null,"poll_failing_since": string | null,"poll_leased_until": string | null,"ramp_at": string | null,"ramp_cap": number,"ramp_held": string | null,"readable": boolean,"resumed_at": string | null,"signals": Json | null,"slowed_reason": string | null,"slowed_until": string | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "address"?: string | null,"cap_today"?: number,"client_id": number,"connected_at"?: string | null,"connected_by"?: string | null,"created_at"?: string,"domain_id": number,"first_name": string,"google_warning_at"?: string | null,"health_checked_at"?: string | null,"history_id"?: string | null,"id"?: never,"last_name": string,"last_poll_at"?: string | null,"last_send_at"?: string | null,"paused_at"?: string | null,"paused_kind"?: string | null,"paused_reason"?: string | null,"person_id"?: string | null,"ramp_at"?: string | null,"ramp_cap"?: number,"ramp_held"?: string | null,"readable"?: boolean,"resumed_at"?: string | null,"signals"?: Json | null,"slowed_reason"?: string | null,"slowed_until"?: string | null,"status"?: string,"updated_at"?: string
+                    "address"?: string | null,"backlog_pending"?: boolean,"cap_today"?: number,"client_id": number,"connected_at"?: string | null,"connected_by"?: string | null,"created_at"?: string,"domain_id": number,"first_name": string,"google_warning_at"?: string | null,"health_checked_at"?: string | null,"history_id"?: string | null,"id"?: never,"last_name": string,"last_poll_at"?: string | null,"last_send_at"?: string | null,"paused_at"?: string | null,"paused_kind"?: string | null,"paused_reason"?: string | null,"person_id"?: string | null,"poll_failing_since"?: string | null,"poll_leased_until"?: string | null,"ramp_at"?: string | null,"ramp_cap"?: number,"ramp_held"?: string | null,"readable"?: boolean,"resumed_at"?: string | null,"signals"?: Json | null,"slowed_reason"?: string | null,"slowed_until"?: string | null,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "address"?: string | null,"cap_today"?: number,"client_id"?: number,"connected_at"?: string | null,"connected_by"?: string | null,"created_at"?: string,"domain_id"?: number,"first_name"?: string,"google_warning_at"?: string | null,"health_checked_at"?: string | null,"history_id"?: string | null,"id"?: never,"last_name"?: string,"last_poll_at"?: string | null,"last_send_at"?: string | null,"paused_at"?: string | null,"paused_kind"?: string | null,"paused_reason"?: string | null,"person_id"?: string | null,"ramp_at"?: string | null,"ramp_cap"?: number,"ramp_held"?: string | null,"readable"?: boolean,"resumed_at"?: string | null,"signals"?: Json | null,"slowed_reason"?: string | null,"slowed_until"?: string | null,"status"?: string,"updated_at"?: string
+                    "address"?: string | null,"backlog_pending"?: boolean,"cap_today"?: number,"client_id"?: number,"connected_at"?: string | null,"connected_by"?: string | null,"created_at"?: string,"domain_id"?: number,"first_name"?: string,"google_warning_at"?: string | null,"health_checked_at"?: string | null,"history_id"?: string | null,"id"?: never,"last_name"?: string,"last_poll_at"?: string | null,"last_send_at"?: string | null,"paused_at"?: string | null,"paused_kind"?: string | null,"paused_reason"?: string | null,"person_id"?: string | null,"poll_failing_since"?: string | null,"poll_leased_until"?: string | null,"ramp_at"?: string | null,"ramp_cap"?: number,"ramp_held"?: string | null,"readable"?: boolean,"resumed_at"?: string | null,"signals"?: Json | null,"slowed_reason"?: string | null,"slowed_until"?: string | null,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -5202,6 +5202,9 @@ isOneToOne: false
               "client_id": number,"connected_at": string,"domain": string,"domain_id": number,"gate_failed": boolean,"health_checked_at": string,"mailbox_id": number,"paused": boolean,"paused_kind": string,"ramp_at": string,"ramp_cap": number,"read_at": string,"readable": boolean,"seed_required": boolean,"signals": Json,"slowed_reason": string,"slowed_until": string,"zone": string
             }[]
                            },
+"outreach_link_thread":
+{ Args: { "p_client_id": number,"p_thread": string,"p_token": string }; Returns: boolean
+                           },
 "outreach_mode_set":
 { Args: { "p_client_id": number,"p_mode": string }; Returns: undefined
                            },
@@ -5209,6 +5212,12 @@ isOneToOne: false
 { Args: { "p_at": string }; Returns: {
               "client_id": number,"mailbox_id": number
             }[]
+                           },
+"outreach_poll_failed":
+{ Args: { "p_client_id": number,"p_mailbox_id": number,"p_reason": string }; Returns: boolean
+                           },
+"outreach_poll_message_failed":
+{ Args: { "p_client_id": number,"p_gmail_id": string,"p_mailbox_id": number,"p_reason": string }; Returns: boolean
                            },
 "outreach_postal_set":
 { Args: { "p_address": string,"p_client_id": number }; Returns: undefined
@@ -5240,6 +5249,9 @@ isOneToOne: false
                            },
 "outreach_source_stops_apply":
 { Args: { "p_at": string }; Returns: number
+                           },
+"outreach_stop_lift":
+{ Args: { "p_client_id": number,"p_label": string,"p_message_id": number }; Returns: undefined
                            },
 "outreach_stop_set":
 { Args: { "p_client_id": number,"p_stopped": boolean }; Returns: undefined

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(70);
+select plan(123);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -15,11 +15,12 @@ end $$;
 -- stored once with its mailbox and label; each label's blocks, the spam pause and message.replied; a person's label; Auto-pilot's outreach
 -- handover; a reconnect keeps the history cursor.
 -- Fixtures (superuser; rolled back): agency 1 is Trifecta's: client A, its own ai-agency account, and client X, not an own account. M owner,
--- S staff assigned to A. A's domain t1 with dana@t1 (mailbox 1) and priya@t1 (mailbox 2); X's x1 with dana@x1.
-insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444');
+-- S staff assigned to A, D admin. A's domain t1 with dana@t1 (mailbox 1) and priya@t1 (mailbox 2); X's x1 with dana@x1.
+insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role)
-  select a.id, v.u::uuid, v.r from agencies a, (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff')) v (u, r);
+  select a.id, v.u::uuid, v.r from agencies a, (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff'),
+                                   ('55555555-5555-5555-5555-555555555555', 'admin')) v (u, r);
 insert into packs (key, version, archetype, name, definition) values ('ai-agency', 1, 'consult', 'AI agency', '{}') on conflict (key, version) do nothing;
 insert into clients (agency_id, name, pack_key, pack_version, timezone, created_at)
   select id, v.n, 'ai-agency', 1, 'America/New_York', now() - interval '1 day' from agencies, (values ('A'), ('X')) v (n);
@@ -53,6 +54,8 @@ begin
   select a, v, 'email', 'out', 'outreach', p_status, 'gmail', 'g_' || p_k, 'S', 'B', p_box, encode(sha256(convert_to(p_k, 'UTF8')), 'hex'), 'site', now() - interval '1 day' from fx
   returning id into v;
   insert into ids values (p_k || '_send', v);
+  insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+  select sha256(convert_to('tok_' || p_k, 'UTF8')), a, v, private.email_hash(private.email_canonical(p_k || '@' || p_domain)) from fx;
   return v;
 end $$;
 create function pg_temp.send(p_k text) returns public.messages language sql as $$ select * from public.messages where id = pg_temp.id(p_k || '_send') $$;
@@ -81,24 +84,27 @@ select is(
                     || ',' || has_function_privilege('service_role', p.oid, 'execute') || ',' || p.prosecdef || ',' || coalesce(p.proconfig @> array['search_path=""'], false)
                     order by p.proname)
    from pg_proc p where p.pronamespace = 'public'::regnamespace
-     and p.proname in ('outreach_bounce_record', 'outreach_reply_record', 'outreach_reply_settle', 'outreach_reply_relabel', 'ai_reply_handover', 'sender_mailbox_connected', 'outreach_poll_due')),
-  array['ai_reply_handover:false,false,true,true,true', 'outreach_bounce_record:false,false,true,true,true', 'outreach_poll_due:false,false,true,true,true', 'outreach_reply_record:false,false,true,true,true',
-        'outreach_reply_relabel:false,true,false,true,true', 'outreach_reply_settle:false,false,true,true,true', 'sender_mailbox_connected:false,false,true,true,true'],
+     and p.proname in ('outreach_bounce_record', 'outreach_reply_record', 'outreach_reply_settle', 'outreach_reply_relabel', 'ai_reply_handover', 'sender_mailbox_connected', 'outreach_poll_due',
+                       'outreach_poll_message_failed', 'outreach_poll_failed', 'outreach_stop_lift', 'outreach_link_thread')),
+  array['ai_reply_handover:false,false,true,true,true', 'outreach_bounce_record:false,false,true,true,true', 'outreach_link_thread:false,false,true,true,true',
+        'outreach_poll_due:false,false,true,true,true', 'outreach_poll_failed:false,false,true,true,true', 'outreach_poll_message_failed:false,false,true,true,true',
+        'outreach_reply_record:false,false,true,true,true', 'outreach_reply_relabel:false,true,false,true,true', 'outreach_reply_settle:false,false,true,true,true',
+        'outreach_stop_lift:false,true,false,true,true', 'sender_mailbox_connected:false,false,true,true,true'],
   'the poll''s three functions are the service role''s, a person''s label is a member''s; definers with an empty search path');
 select is(
   (select array_agg(p.proname || ':' || has_function_privilege(r, p.oid, 'execute') order by p.proname, r)
    from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
-   where p.pronamespace = 'private'::regnamespace and p.proname in ('outreach_answered_send', 'outreach_reply_effects')),
-  array['outreach_answered_send:false', 'outreach_answered_send:false', 'outreach_answered_send:false', 'outreach_reply_effects:false', 'outreach_reply_effects:false',
-        'outreach_reply_effects:false'],
+   where p.pronamespace = 'private'::regnamespace and p.proname in ('outreach_answered_send', 'outreach_reply_effects', 'outreach_block_lift')),
+  array['outreach_answered_send:false', 'outreach_answered_send:false', 'outreach_answered_send:false', 'outreach_block_lift:false', 'outreach_block_lift:false',
+        'outreach_block_lift:false', 'outreach_reply_effects:false', 'outreach_reply_effects:false', 'outreach_reply_effects:false'],
   'the private helpers are no role''s');
 
 -- ---------------------------------------------------------------- bounces: on the send, never its status (EN463 D2)
 
 select pg_temp.lead('hard', (select b1 from fx));
 set local role service_role;
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "Hard@HarborAir.example", "thread_id": null, "permanent": true}'),
-          true, 'a permanent bounce is recorded on the send to that address (its address read in any case)');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "Hard@HarborAir.example", "thread_id": null, "class": "hard"}'),
+          true, 'a hard bounce (5.1.x, 5.2.1) is recorded on the send to that address (its address read in any case)');
 reset role;
 select is((select array[status, bounce_code] from pg_temp.send('hard')), array['sent', 'GMAIL_BOUNCED'], 'the send stays sent: GMAIL_BOUNCED, a hard bounce');
 select ok((select bounced_at between now() - interval '1 minute' and now() from pg_temp.send('hard')), 'bounced_at is when it was read');
@@ -106,22 +112,22 @@ select is((select count(*) from private.email_suppressions where client_id = (se
           1::bigint, 'the address is suppressed (the gate''s EMAIL_BOUNCED for every purpose)');
 select is(pg_temp.blocks('hard@harborair.example'), array['client:bounce'], 'and its client address block is written through the block writer');
 set local role service_role;
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "hard@harborair.example", "permanent": true}'), false,
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "hard@harborair.example", "class": "hard"}'), false,
           'the same bounce read again records nothing');
 reset role;
 select is((select count(*) from private.email_suppressions where client_id = (select a from fx)), 1::bigint, 'and suppresses nothing again');
 
 select pg_temp.lead('soft', (select b1 from fx));
 set local role service_role;
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "soft@harborair.example", "permanent": false}'), true, 'a temporary bounce is recorded');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "soft@harborair.example", "class": "soft"}'), true, 'a soft bounce is recorded');
 reset role;
 select is((select array[status, bounce_code] from pg_temp.send('soft')), array['sent', 'GMAIL_BOUNCED_SOFT'], 'as GMAIL_BOUNCED_SOFT on the send, which stays sent');
 select is((select count(*) from private.email_suppressions where email_sha256 = private.email_hash('soft@harborair.example')), 0::bigint, 'a temporary bounce suppresses nothing');
 select is(pg_temp.blocks('soft@harborair.example'), '{}'::text[], 'and blocks nothing');
 set local role service_role;
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "soft@harborair.example", "permanent": false}'), false, 'the same temporary bounce again: nothing');
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "soft@harborair.example", "permanent": true}'), true,
-          'a permanent bounce after a temporary one is recorded');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "soft@harborair.example", "class": "soft"}'), false, 'the same temporary bounce again: nothing');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "soft@harborair.example", "class": "hard"}'), true,
+          'a hard bounce after a soft one is recorded');
 reset role;
 select is((select bounce_code from pg_temp.send('soft')), 'GMAIL_BOUNCED', 'the send''s bounce becomes hard');
 select is(pg_temp.blocks('soft@harborair.example'), array['client:bounce'], 'and the address is blocked');
@@ -130,16 +136,16 @@ select pg_temp.lead('thread', (select b1 from fx));
 select pg_temp.lead('failed', (select b1 from fx), 'failed');
 select pg_temp.lead('other', (select b2 from fx));
 set local role service_role;
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": null, "thread_id": "g_thread", "permanent": true}'), true,
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": null, "thread_id": "g_thread", "class": "hard"}'), true,
           'a bounce without its address is matched by Gmail''s thread');
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "failed@harborair.example", "permanent": true}'), false,
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "failed@harborair.example", "class": "hard"}'), false,
           'a send that failed never left, so nothing bounced');
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "other@harborair.example", "permanent": true}'), false,
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "other@harborair.example", "class": "hard"}'), false,
           'a send of another mailbox is not this mailbox''s bounce');
-select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "nobody@harborair.example", "permanent": true}'), false, 'an address never emailed: nothing');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "nobody@harborair.example", "class": "hard"}'), false, 'an address never emailed: nothing');
 select throws_ok($$select outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "thread@harborair.example"}')$$, '22023', null,
-                 'a bounce without permanent true or false is refused');
-select is(outreach_bounce_record((select x from fx), (select b1 from fx), '{"recipient": "thread@harborair.example", "permanent": true}'), false,
+                 'a bounce without its class (hard, rejected or soft) is refused');
+select is(outreach_bounce_record((select x from fx), (select b1 from fx), '{"recipient": "thread@harborair.example", "class": "hard"}'), false,
           'another client''s call never reaches this account''s sends');
 reset role;
 select is((select bounce_code from pg_temp.send('thread')), 'GMAIL_BOUNCED', 'the thread''s send carries it');
@@ -282,6 +288,178 @@ update sender_mailboxes set readable = false where id = (select b1 from fx);
 set local role service_role;
 select is((select count(*) from outreach_poll_due(now())), 0::bigint, 'a mailbox it cannot read waits for its reconnect');
 reset role;
+
+-- ================================================================ fix round 1 (Ruling EN468)
+
+-- ---------------------------------------------------------------- Y2 + Y3 + Q1: the class decides what a bounce writes
+
+update sender_mailboxes set readable = true, last_poll_at = now() - interval '10 minutes', poll_leased_until = null where id = (select b1 from fx);
+select pg_temp.lead('policy', (select b1 from fx));
+set local role service_role;
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "policy@harborair.example", "class": "rejected"}'), true,
+          'a policy rejection (5.7.x) is recorded on the send');
+reset role;
+select is((select array[status, bounce_code] from pg_temp.send('policy')), array['sent', 'GMAIL_REJECTED'], 'as GMAIL_REJECTED; the send stays sent');
+select is((select count(*) from private.email_suppressions where email_sha256 = private.email_hash('policy@harborair.example')), 0::bigint,
+          'a rejection is about our mail, not the address: nothing is suppressed');
+select is(pg_temp.blocks('policy@harborair.example'), '{}'::text[], 'and nothing is blocked');
+select is((select (r.signals ->> 'bounces')::int from outreach_health_read(now(), (select a from fx)) r where r.mailbox_id = (select b1 from fx)), 4,
+          'the mailbox''s signals count a rejection like a hard bounce');
+set local role service_role;
+select throws_ok($$select outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "policy@harborair.example", "class": "permanent"}')$$, '22023', null,
+                 'only hard, rejected or soft');
+reset role;
+
+-- 3 soft bounces of the same address within 30 days are a hard one
+select pg_temp.lead('flaky', (select b1 from fx));
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, created_at, bounced_at, bounce_code)
+  select a, pg_temp.id('flaky'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_flaky_' || g, 'S', 'B', (select b1 from fx),
+         encode(sha256(convert_to('flaky' || g, 'UTF8')), 'hex'), now() - interval '20 days' + g * interval '1 day', now() - interval '20 days' + g * interval '1 day', 'GMAIL_BOUNCED_SOFT'
+  from fx, generate_series(1, 2) g;
+insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+  select sha256(convert_to('tok_flaky_' || m.id, 'UTF8')), m.client_id, m.id, private.email_hash('flaky@harborair.example') from messages m where m.provider_id like 'g_flaky_%';
+set local role service_role;
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "flaky@harborair.example", "class": "soft"}'), true, 'a third soft bounce in 30 days');
+reset role;
+select is((select bounce_code from pg_temp.send('flaky')), 'GMAIL_BOUNCED', 'is recorded as hard');
+select is(pg_temp.blocks('flaky@harborair.example'), array['client:bounce'], 'and blocks the address, with its suppression');
+update messages set bounced_at = now() - interval '40 days' where provider_id = 'g_flaky_1';
+select pg_temp.lead('flaky2', (select b1 from fx));
+update messages set bounced_at = now() - interval '40 days', bounce_code = 'GMAIL_BOUNCED_SOFT' where provider_id = 'g_flaky2';
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, created_at, bounced_at, bounce_code)
+  select a, pg_temp.id('flaky2'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_flaky2_b', 'S', 'B', (select b1 from fx), encode(sha256(convert_to('flaky2b', 'UTF8')), 'hex'),
+         now() - interval '2 hours', now() - interval '1 hour', 'GMAIL_BOUNCED_SOFT' from fx;
+insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+  select sha256(convert_to('tok_flaky2_b', 'UTF8')), m.client_id, m.id, private.email_hash('flaky2@harborair.example') from messages m where m.provider_id = 'g_flaky2_b';
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, created_at)
+  select a, pg_temp.id('flaky2'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_flaky2_c', 'S', 'B', (select b1 from fx), encode(sha256(convert_to('flaky2c', 'UTF8')), 'hex'),
+         now() - interval '1 minute' from fx;
+insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+  select sha256(convert_to('tok_flaky2_c', 'UTF8')), m.client_id, m.id, private.email_hash('flaky2@harborair.example') from messages m where m.provider_id = 'g_flaky2_c';
+set local role service_role;
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "flaky2@harborair.example", "thread_id": "g_flaky2_c", "class": "soft"}'), true,
+          'a soft bounce with one other in the last 30 days (and one older)');
+reset role;
+select is((select bounce_code from messages where provider_id = 'g_flaky2_c'), 'GMAIL_BOUNCED_SOFT', 'stays soft: only 2 within 30 days');
+
+-- review minors: the address the send went to (its link), never the contact's current address; the send before the mail
+select pg_temp.lead('moved', (select b1 from fx));
+update contacts set email = 'new-moved@harborair.example' where id = pg_temp.id('moved');
+set local role service_role;
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": null, "thread_id": "g_moved", "class": "hard"}'), true,
+          'a hard bounce matched by its thread');
+reset role;
+select is(array[(select count(*) from private.email_suppressions where email_sha256 = private.email_hash('moved@harborair.example')),
+                (select count(*) from private.email_suppressions where email_sha256 = private.email_hash('new-moved@harborair.example'))],
+          array[1, 0]::bigint[], 'suppresses the address the send went to, not the contact''s new one');
+select is(pg_temp.blocks('moved@harborair.example') || pg_temp.blocks('new-moved@harborair.example'), array['client:bounce'], 'and blocks that address only');
+select pg_temp.lead('early', (select b1 from fx));
+set local role service_role;
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), jsonb_build_object('recipient', 'early@harborair.example', 'class', 'hard',
+                                 'received_at', now() - interval '2 days')), false, 'mail received before the send never answers it');
+select is(outreach_reply_record((select a from fx), (select b1 from fx), jsonb_build_object('provider_id', 'r_early', 'from', 'early@harborair.example',
+                                'received_at', now() - interval '2 days')), null, 'nor does a reply');
+-- the send's own Gmail thread, stored when it went
+select lives_ok($$select outreach_link_thread((select a from fx), 'tok_early', 'th_early_9')$$, 'the send records the thread Gmail put it in');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": null, "thread_id": "th_early_9", "class": "soft"}'), true,
+          'and a bounce in that thread is matched to it');
+select is(outreach_link_thread((select x from fx), 'tok_early', 'th_other'), false, 'another account''s call records nothing');
+reset role;
+select is((select bounce_code from pg_temp.send('early')), 'GMAIL_BOUNCED_SOFT', 'the early send carries the thread''s bounce');
+
+-- ---------------------------------------------------------------- Y4: relabelling spam lifts the platform block it wrote
+
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select lives_ok($$select outreach_reply_relabel((select a from fx), (select id from messages where provider_id = 'r_spam'), 'stop')$$, 'a spam reply relabelled stop');
+reset role;
+select is(pg_temp.blocks('spammy@harborair.example'), array['client:complaint'], 'its platform block is lifted; its client block stays');
+select is((select array[action, before ->> 'scope', before ->> 'source'] from audit_log where action = 'outreach.block_lifted'
+           and object_id = (select id from messages where provider_id = 'r_spam')::text), array['outreach.block_lifted', 'platform', 'complaint'], 'and the lift is audited');
+select is((select (r.signals ->> 'spam_replies')::int from outreach_health_read(now(), (select a from fx)) r where r.mailbox_id = (select b1 from fx)), 1,
+          'the signals count what is still labelled spam (the other reply)');
+select throws_ok($$delete from private.outreach_blocks where source = 'complaint'$$, '42501', null, 'blocks are never deleted any other way');
+-- the platform block stays while another reply anywhere still says spam about the address (another account's, here)
+insert into contacts (client_id, first_name, email) select x, 'twin', 'spammy2@harborair.example' from fx;
+insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body, mailbox_id, reply_label, label_by)
+  select x, (select id from contacts where client_id = (select x from fx) and first_name = 'twin'), 'email', 'in', 'received', 'gmail', 'r_twin', 'spam', bx, 'spam', 'model' from fx;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select lives_ok($$select outreach_reply_relabel((select a from fx), (select id from messages where provider_id = 'r_spam2'), 'not_interested')$$, 'a second spam reply relabelled');
+reset role;
+select is(pg_temp.blocks('spammy2@harborair.example'), array['client:complaint', 'platform:complaint'], 'its platform block stays: another account''s reply still says spam');
+
+-- ---------------------------------------------------------------- Y6 + Q2: an owner or admin lifts a stop the stop words wrote
+
+select pg_temp.lead('falsestop', (select b1 from fx));
+insert into ids select 'falsestop_reply', pg_temp.reply((select b1 from fx), 'falsestop@harborair.example', 'r_falsestop', 'stop', 'rule');
+select is(pg_temp.blocks('falsestop@harborair.example'), array['client:stop_reply'], 'the stop words blocked the address');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('falsestop_reply'), 'interested')$$, 'CR007', null, 'staff cannot lift a block');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('falsestop_reply'), 'spam')$$, '22023', null, 'the reply''s new label is not stop or spam');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('blank_reply'), 'interested')$$, 'OB051', null,
+                 'only a stop the stop words wrote (a person''s stop stays)');
+select lives_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('falsestop_reply'), 'interested')$$, 'an admin lifts it with the reply''s real label');
+reset role;
+select is(pg_temp.blocks('falsestop@harborair.example'), '{}'::text[], 'the address may be emailed again');
+select is((select array[reply_label, label_by] from messages where id = pg_temp.id('falsestop_reply')), array['interested', 'person'], 'the reply has the person''s label');
+select is((select array[before ->> 'label', after ->> 'label'] from audit_log where action = 'outreach.stop_lifted' and object_id = pg_temp.id('falsestop_reply')::text),
+          array['stop', 'interested'], 'audited');
+-- a rule stop a staff member relabelled first can still be lifted by an admin (the label history says the rule wrote it)
+select pg_temp.lead('falsestop2', (select b1 from fx));
+insert into ids select 'falsestop2_reply', pg_temp.reply((select b1 from fx), 'falsestop2@harborair.example', 'r_falsestop2', 'stop', 'rule');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select lives_ok($$select outreach_reply_relabel((select a from fx), pg_temp.id('falsestop2_reply'), 'wants_time')$$, 'staff relabel a rule stop');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select lives_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('falsestop2_reply'), 'wants_time')$$, 'the owner still lifts its block');
+reset role;
+select is(pg_temp.blocks('falsestop2@harborair.example'), '{}'::text[], 'lifted');
+
+-- ---------------------------------------------------------------- Y5: the poll claims each mailbox
+
+update sender_mailboxes set readable = true, last_poll_at = now() - interval '10 minutes', poll_leased_until = null, backlog_pending = false where id = (select b1 from fx);
+set local role service_role;
+select is((select count(*) from outreach_poll_due(now()) d where d.mailbox_id = (select b1 from fx)), 1::bigint, 'the first run claims the mailbox');
+select is((select count(*) from outreach_poll_due(now()) d where d.mailbox_id = (select b1 from fx)), 0::bigint, 'an overlapping run does not read it too');
+reset role;
+select ok((select poll_leased_until > now() from sender_mailboxes where id = (select b1 from fx)), 'the claim holds a lease');
+
+-- ---------------------------------------------------------------- Y1: a message that always fails, a mailbox whose poll keeps failing
+
+set local role service_role;
+select is(outreach_poll_message_failed((select a from fx), (select b1 from fx), 'gm_bad', 'DB_22P05'), false, 'a message fails once: the cursor stays');
+select is(outreach_poll_message_failed((select a from fx), (select b1 from fx), 'gm_bad', 'DB_22P05'), false, 'twice: still');
+select is(outreach_poll_message_failed((select a from fx), (select b1 from fx), 'gm_bad', 'GMAIL_HTTP_500'), true, 'the third poll in a row passes over it');
+select is(outreach_poll_message_failed((select a from fx), (select b1 from fx), 'gm_bad', 'GMAIL_HTTP_500'), true, 'and it stays passed over');
+reset role;
+select is((select array[failures::text, reason, (skipped_at is not null)::text] from private.outreach_poll_failures where gmail_id = 'gm_bad'),
+          array['3', 'GMAIL_HTTP_500', 'true'], 'recorded with its Gmail id and reason (no content)');
+select private.health_check();
+select ok((select words ~ 'dana@t1.example' from health_problems where key = 'outreach_skipped:' || (select b1 from fx) and resolved_at is null),
+          'a Health problem names the mailbox');
+set local role service_role;
+select is(outreach_poll_failed((select a from fx), (select b1 from fx), 'GMAIL_HTTP_500'), false, 'a poll fails: the mailbox is still read');
+reset role;
+select is((select array[(poll_failing_since is not null)::text, readable::text, (poll_leased_until is null)::text] from sender_mailboxes where id = (select b1 from fx)),
+          array['true', 'true', 'true'], 'failing since now, its lease let go for the next minute');
+update sender_mailboxes set poll_failing_since = now() - interval '31 minutes' where id = (select b1 from fx);
+set local role service_role;
+select is(outreach_poll_failed((select a from fx), (select b1 from fx), 'GMAIL_HTTP_500'), true, '30 minutes of failed polls');
+reset role;
+select is((select readable from sender_mailboxes where id = (select b1 from fx)), false, 'make the mailbox unreadable: sending stops, "Broken: reconnect"');
+
+-- ---------------------------------------------------------------- Y11: a reconnect reads its backlog before sending resumes
+
+update sender_mailboxes set history_id = '555', last_poll_at = now() - interval '1 hour', poll_failing_since = now() - interval '1 hour' where id = (select b1 from fx);
+set local role service_role;
+select public.sender_mailbox_connected((select a from fx), (select b1 from fx), 'dana@t1.example', '900', null, 'refresh-token');
+reset role;
+select is((select array[history_id, (last_poll_at is null)::text, backlog_pending::text, (poll_failing_since is null)::text] from sender_mailboxes where id = (select b1 from fx)),
+          array['555', 'true', 'true', 'true'], 'a reconnect keeps the cursor, is due at once, and holds sending until its backlog is read');
+select is((select backlog_pending from sender_mailboxes where address = 'jo@t1.example'), false, 'a first connect has no backlog');
 
 select * from finish();
 rollback;

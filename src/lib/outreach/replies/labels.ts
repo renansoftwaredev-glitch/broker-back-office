@@ -1,7 +1,8 @@
 // Task R6d-1 (lead engine spec rev 8 R6d "Reading": "Stop words first, then ai_classify into: interested, wants a time, has a question, not now
 // (date), not interested, wrong person, out of office, bounce or auto-reply, spam or abuse, stop"; EN428 C29): a reply's label. The new text
 // above the quoted thread (replyText) is read; the stop words decide first, with no model call (the texts' own opt-out reading, classifyInbound,
-// plus the phrases people use in email), and a stop that calls the mail spam or abuse is spam; anything else goes to the model through the
+// plus the phrases people use in email, above the signature and outside footer lines: a stop phrase always labels stop), then an explicit
+// complaint ("this is spam", "marking you as spam") labels spam (fix round 1, EN468 Y4, Y6); anything else goes to the model through the
 // account's AI caps as every AI step does (ai_step_facts: having AI, the healthcare exclusion, the month's dollar cap; the plan's written replies
 // taken first; its cost added after). No label (null) when the model cannot be asked or answers none: a person labels it on the Replies board.
 // Labels are messages.reply_label's closed list; what each does is the database's (outreach_reply_settle). Logs carry codes only.
@@ -89,16 +90,39 @@ const EMAIL_STOPS = [
   "no more emails",
   "no more email",
 ].map(normalise);
-// a stop that also calls the mail spam or abuse is a complaint (spam or abuse: blocked for every account, the mailbox paused)
-const COMPLAINT = /\b(?:spam|spamming|spammer|spammers|abuse|abusive|harass|harassing|harassment|report you|reporting you|reported)\b/;
+// Fix round 1 (Ruling EN468 Y4): spam only from an explicit complaint about our mail, read as the stop words are; anything else is the model's
+const COMPLAINTS = [
+  "this is spam",
+  "reported as spam",
+  "report as spam",
+  "reporting this as spam",
+  "reported you as spam",
+  "reporting you as spam",
+  "marking you as spam",
+  "marked you as spam",
+  "marking this as spam",
+  "marking as spam",
+  "marked as spam",
+  "flagged as spam",
+].map(normalise);
+// Fix round 1 (EN468 Y6 + Q2): what the stop words never read: a prospect's signature (from an RFC 3676 "-- " line, or a bare "--" line) and
+// mailing-footer lines (their own "to opt out of …", "if you no longer wish to receive …"), so a footer is never their request to stop
+const SIGNATURE = /^--[ \t]*$/m;
+const FOOTER_LINE =
+  /\b(?:to (?:opt[ -]?out|unsubscribe) (?:of|from)|if you (?:no longer|do not|don't) wish to receive|you (?:are receiving|received) this (?:email|message)|this (?:email|message) (?:and any attachments|is confidential|may contain)|confidentiality notice|click here to unsubscribe|unsubscribe from (?:this|these|our)|manage (?:your )?(?:email )?preferences|update your (?:email )?preferences)\b/i;
+/** The part of a reply the stop words read: above a signature line, without mailing-footer lines. */
+export function stopText(text: string): string {
+  const cut = SIGNATURE.exec(text);
+  return (cut ? text.slice(0, cut.index) : text).split("\n").filter((line) => !FOOTER_LINE.test(line)).join("\n");
+}
 
-/** The stop words' label, before any model call: stop, spam (a stop that calls it spam or abuse), or null. */
+/** The stop words' label, before any model call: stop (a stop phrase always wins), spam (an explicit complaint), or null. */
 export function stopRule(text: string): "stop" | "spam" | null {
-  const kind = classifyInbound(text);
-  const words = ` ${normalise(text)} `;
-  const stop = kind === "opt_out_keyword" || kind === "opt_out_phrase" || EMAIL_STOPS.some((phrase) => words.includes(` ${phrase} `));
-  if (!stop) return null;
-  return COMPLAINT.test(words) ? "spam" : "stop";
+  const own = stopText(text);
+  const kind = classifyInbound(own);
+  const words = ` ${normalise(own)} `;
+  if (kind === "opt_out_keyword" || kind === "opt_out_phrase" || EMAIL_STOPS.some((phrase) => words.includes(` ${phrase} `))) return "stop";
+  return COMPLAINTS.some((phrase) => words.includes(` ${phrase} `)) ? "spam" : null;
 }
 
 // ---------------------------------------------------------------- the model

@@ -65,30 +65,44 @@ describe("readMail", () => {
 });
 
 describe("readDsn", () => {
-  test("Gmail's Address not found: a permanent bounce of its final recipient", () => {
-    expect(readDsn(readMail(dsn({ action: "failed", status: "5.1.1" })))).toEqual({ recipient: "maria@harbor.example", permanent: true });
+  // fix round 1 (EN468 Y2, Y3, Q1): the status class decides, never Action alone. Hard: 5.1.x and 5.2.1 (the address is gone or disabled);
+  // rejected: 5.7.x (policy, reputation, authentication: about our mail); soft: every other 4.x.x or 5.x.x, and a DSN with no status
+  test("Gmail's Address not found (5.1.1) and a disabled mailbox (5.2.1): hard", () => {
+    expect(readDsn(readMail(dsn({ action: "failed", status: "5.1.1" })))).toEqual({ recipient: "maria@harbor.example", class: "hard" });
+    expect(readDsn(readMail(dsn({ action: "failed", status: "5.1.10" })))).toMatchObject({ class: "hard" });
+    expect(readDsn(readMail(dsn({ action: "failed", status: "5.2.1" })))).toMatchObject({ class: "hard" });
   });
-  test("a delay: temporary", () => {
-    expect(readDsn(readMail(dsn({ action: "delayed", status: "4.4.1", subject: "Delivery Status Notification (Delay)" })))).toEqual({ recipient: "maria@harbor.example", permanent: false });
+  test("a policy, reputation or authentication rejection (5.7.x): rejected, never the address's fault", () => {
+    expect(readDsn(readMail(dsn({ action: "failed", status: "5.7.1" })))).toEqual({ recipient: "maria@harbor.example", class: "rejected" });
+    expect(readDsn(readMail(dsn({ action: "failed", status: "5.7.26" })))).toMatchObject({ class: "rejected" });
   });
-  test("delayed decides alone, with no status and a plain subject", () => {
-    expect(readDsn(readMail(dsn({ action: "delayed", subject: "Delivery Status Notification" })))).toEqual({ recipient: "maria@harbor.example", permanent: false });
+  test("every other 5.x.x and every 4.x.x is soft, whatever Action says", () => {
+    for (const status of ["5.2.2", "5.3.0", "5.4.1", "5.6.0", "4.4.7", "4.2.2", "4.4.1"]) {
+      expect(readDsn(readMail(dsn({ action: "failed", status }))), status).toMatchObject({ class: "soft" });
+    }
+    expect(readDsn(readMail(dsn({ action: "delayed", status: "4.4.1", subject: "Delivery Status Notification (Delay)" })))).toEqual({ recipient: "maria@harbor.example", class: "soft" });
   });
-  test("a status alone decides: 4.x.x temporary, 5.x.x permanent", () => {
-    expect(readDsn(readMail(dsn({ status: "4.2.2" })))).toMatchObject({ permanent: false });
-    expect(readDsn(readMail(dsn({ status: "5.2.1" })))).toMatchObject({ permanent: true });
+  test("a report with no status anywhere is soft, whatever Action says", () => {
+    expect(readDsn(readMail(dsn({ action: "failed", notice: "Your message was not delivered." })))).toMatchObject({ class: "soft" });
+    expect(readDsn(readMail(dsn({ action: "delayed", subject: "Delivery Status Notification", notice: "Still trying." })))).toMatchObject({ class: "soft" });
   });
-  test("delivered or relayed is no bounce", () => {
-    expect(readDsn(readMail(dsn({ action: "delivered", status: "2.0.0" })))).toBeNull();
-    expect(readDsn(readMail(dsn({ action: "relayed", status: "2.0.0" })))).toBeNull();
+  test("delivered, relayed or expanded is a notice that it went, never a bounce and never a reply", () => {
+    expect(readDsn(readMail(dsn({ action: "delivered", status: "2.0.0" })))).toBe("delivered");
+    expect(readDsn(readMail(dsn({ action: "relayed", status: "2.0.0" })))).toBe("delivered");
+    expect(readDsn(readMail(dsn({ action: "expanded", status: "2.0.0" })))).toBe("delivered");
   });
   test("no delivery-status part: X-Failed-Recipients and the status in the notice", () => {
     const plain = message({ From: "MAILER-DAEMON@mail.example", Subject: "Undelivered Mail Returned to Sender", "X-Failed-Recipients": "Jo@Gone.example, x@y.example" },
       { mimeType: "text/plain", body: { data: b64("Delivery to jo@gone.example failed permanently. 550 5.1.1 user unknown") } });
-    expect(readDsn(readMail(plain))).toEqual({ recipient: "jo@gone.example", permanent: true });
+    expect(readDsn(readMail(plain))).toEqual({ recipient: "jo@gone.example", class: "hard" });
+  });
+  test("a postmaster's own words, with no report and no status, are a reply, not a bounce", () => {
+    const words = message({ From: "postmaster@prospect.example", Subject: "Re: About your website" },
+      { mimeType: "text/plain", body: { data: b64("This is unsolicited. Do not email our staff again.") } });
+    expect(readDsn(readMail(words))).toBeNull();
   });
   test("no recipient anywhere: still a bounce, matched by its thread", () => {
-    expect(readDsn(readMail(dsn({ recipient: null, action: "failed", status: "5.1.1" })))).toEqual({ recipient: null, permanent: true });
+    expect(readDsn(readMail(dsn({ recipient: null, action: "failed", status: "5.1.1" })))).toEqual({ recipient: null, class: "hard" });
   });
   test("Gmail's sending limit is a warning about the mailbox, never an address's bounce", () => {
     expect(readDsn(readMail(dsn({ action: "failed", status: "5.4.5", notice: "You have reached a limit for sending mail. Your message was not sent." })))).toBe("limit");
@@ -98,17 +112,35 @@ describe("readDsn", () => {
     const reply = message({ From: "maria@harbor.example", Subject: "Re: x", "Content-Type": "text/plain" }, { mimeType: "text/plain", body: { data: b64("We got a 550 5.1.1 error last week too.") } });
     expect(readDsn(readMail(reply))).toBeNull();
   });
+  test("a reply with a bounce forwarded inside it is the prospect's reply, never a bounce (EN468 minor, review Y8)", () => {
+    const forwarded = message({ From: "maria@harbor.example", Subject: "Re: About the website", "Content-Type": 'multipart/mixed; boundary="m"' }, {
+      mimeType: "multipart/mixed",
+      parts: [
+        leaf("text/plain", "Yes interested! FYI my old address bounced, see attached."),
+        { mimeType: "message/rfc822", parts: [{ mimeType: "multipart/report", parts: [leaf("text/plain", "Address not found"),
+          leaf("message/delivery-status", "Reporting-MTA: dns; googlemail.com\n\nFinal-Recipient: rfc822; old@harbor.example\nAction: failed\nStatus: 5.1.1\n")] }] },
+      ],
+    });
+    const mail = readMail(forwarded);
+    expect(readDsn(mail)).toBeNull();
+    expect(mail.text).toBe("Yes interested! FYI my old address bounced, see attached.");
+  });
 });
 
 describe("googleWarning", () => {
   const from = (address: string, subject: string, text = "") => readMail(message({ From: address, Subject: subject }, { mimeType: "text/plain", body: { data: b64(text) } }));
-  test("google.com about a suspension or a limit", () => {
+  // fix round 1 (EN468 minor, review Y9): only a suspension or a sending limit; never a sign-in or security notice
+  test("google.com about a suspension or a sending limit", () => {
     expect(googleWarning(from("Google Workspace <workspace-noreply@google.com>", "Your Google Workspace account has been suspended"))).toBe(true);
     expect(googleWarning(from("The Gmail Team <mail-noreply@google.com>", "Notice", "dana@t1.example reached the Gmail sending limit."))).toBe(true);
     expect(googleWarning(from("no-reply@accounts.google.com", "Account disabled"))).toBe(true);
+    expect(googleWarning(from("mail-noreply@google.com", "Notice", "You have reached a limit for sending mail."))).toBe(true);
   });
   test("google.com about anything else, or a lookalike domain, is not one", () => {
     expect(googleWarning(from("no-reply@accounts.google.com", "Security alert", "A new sign-in on Windows"))).toBe(false);
+    expect(googleWarning(from("no-reply@accounts.google.com", "Security alert", "Google blocked someone from signing in to your account. If this was not you, your account may be restricted."))).toBe(false);
+    expect(googleWarning(from("no-reply@accounts.google.com", "Critical security alert", "Sign-in attempt was blocked"))).toBe(false);
+    expect(googleWarning(from("workspace-noreply@google.com", "Storage limit", "Your storage is almost full: 90% of the limit used."))).toBe(false);
     expect(googleWarning(from("alerts@notgoogle.com", "Your account has been suspended"))).toBe(false);
     expect(googleWarning(from("support@google.com.evil.example", "Account suspended"))).toBe(false);
     expect(googleWarning(from("maria@harbor.example", "Re: your Google limit"))).toBe(false);

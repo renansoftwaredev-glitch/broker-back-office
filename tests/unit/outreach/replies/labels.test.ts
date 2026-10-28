@@ -56,6 +56,7 @@ describe("replyText", () => {
 });
 
 describe("stopRule: stop words before any model call", () => {
+  // fix round 1 (EN468 Y4): a stop phrase always labels stop; spam only from an explicit complaint about our mail (or the model)
   test.each([
     ["remove me", "stop"],
     ["Please remove me from your list.", "stop"],
@@ -67,17 +68,35 @@ describe("stopRule: stop words before any model call", () => {
     ["Take us off your list", "stop"],
     ["Stop emailing me", "stop"],
     ["no more emails", "stop"],
-    ["This is spam. Remove us and don't email again.", "spam"],
-    ["Stop emailing me, this is harassment.", "spam"],
-    ["remove me or I will report you for abuse", "spam"],
+    ["This is spam. Remove us and don't email again.", "stop"],
+    ["Stop emailing me, this is harassment.", "stop"],
+    ["remove me or I will report you for abuse", "stop"],
+    ["Please remove me, I already get enough spam.", "stop"],
+    ["Remove me. We reported our numbers last quarter and are all set.", "stop"],
+    ["This is spam.", "spam"],
+    ["I'm marking you as spam.", "spam"],
+    ["Reported as spam.", "spam"],
+    ["Marked as spam", "spam"],
   ])("%s → %s", (text, label) => expect(stopRule(text)).toBe(label));
   test.each([
     "Can you stop by Thursday morning?",
     "Sure, what did you find?",
     "Is this spam? Who are you?",
     "We remove old water heaters, can you help with that?",
+    "We reported the outage to the city.",
     "",
   ])("%s → no stop", (text) => expect(stopRule(text)).toBeNull());
+  // EN468 Y6 + Q2: a prospect's own signature and footer lines never make a stop
+  test.each([
+    "Sure, send it over.\n\nJohn Smith\nSmith HVAC\nTo opt out of marketing emails from Smith HVAC, reply to this message.",
+    "Interested!\n-- \nJohn Smith\nSmith HVAC | Remove me from your mind? Never.",
+    "Yes please.\n--\nDee\nTo unsubscribe from our newsletter, click here.",
+    "Sounds good.\nIf you no longer wish to receive these emails, unsubscribe here.",
+    "Call me Thursday.\nYou are receiving this email because you opted in at our site. Opt out anytime.",
+  ])("a signature or footer line: %s → no stop", (text) => expect(stopRule(text)).toBeNull());
+  test("a stop above the signature still stops", () => {
+    expect(stopRule("Please remove me.\n-- \nJohn Smith")).toBe("stop");
+  });
 });
 
 describe("labelReply", () => {

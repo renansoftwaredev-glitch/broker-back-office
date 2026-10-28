@@ -2,9 +2,15 @@
 // with format full: {id, threadId, labelIds, internalDate (epoch ms when Gmail accepted it), payload: MessagePart {mimeType, headers[{name,
 // value}], body {data: base64url}, parts[]}}; developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages, read 2026-10-27),
 // then whether it is a delivery status notification (RFC 3464: a multipart/report whose message/delivery-status part holds, per recipient,
-// Final-Recipient, Action failed or delayed, and a Status class 5 permanent or 4 temporary) and of which recipient, Gmail's own sending limit
-// (5.4.5, "You have reached a limit for sending mail": a warning about the mailbox, not a bounce of the address), or a warning from Google
-// itself about a suspension or a limit. Pure: nothing is fetched or logged here.
+// Final-Recipient, Action and Status) and of which recipient, Gmail's own sending limit (5.4.5, "You have reached a limit for sending mail": a
+// warning about the mailbox, not a bounce of the address), or a warning from Google itself about a suspension or a sending limit. Pure:
+// nothing is fetched or logged here.
+// Fix round 1 (Ruling EN468 Y2, Y3, Q1; review Y7, Y8, Y9): the status class decides, never Action alone: hard is 5.1.x and 5.2.1 (the
+// address is gone or disabled), rejected is 5.7.x (policy, reputation, authentication: about our mail, not the address), every other 4.x.x or
+// 5.x.x and a report with no status is soft; delivered, relayed or expanded is "delivered" (neither a bounce nor a reply). A notice is a DSN
+// only as the message's own top-level report, or from a mailer daemon or postmaster with a status in it; a report forwarded inside a reply
+// (message/rfc822) is the reply's attachment: never read as a bounce, and never the reply's text. Google's warnings are a suspension or a
+// sending limit only, never a security or sign-in notice.
 
 export type GmailPart = { mimeType?: string; filename?: string; headers?: { name: string; value: string }[]; body?: { data?: string; size?: number }; parts?: GmailPart[] };
 export type GmailMessage = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; payload?: GmailPart };
@@ -17,9 +23,10 @@ export type Mail = {
   from: string | null;
   subject: string;
   headers: Record<string, string>;
-  /** The first text/plain part, else the first text/html part without its tags. */
+  /** The first text/plain part, else the first text/html part without its tags (never one inside a forwarded message). */
   text: string;
-  parts: { type: string; text: string }[];
+  /** Each leaf part: `top` when a direct child of the message's top-level part; `nested` when inside a forwarded message (message/rfc822). */
+  parts: { type: string; text: string; top: boolean; nested: boolean }[];
 };
 
 const decode = (data: string | undefined) => (data ? Buffer.from(data, "base64url").toString("utf8") : "");
@@ -41,14 +48,18 @@ const addressOf = (from: string | undefined) => {
 export function readMail(message: GmailMessage): Mail {
   const headers: Record<string, string> = {};
   for (const h of message.payload?.headers ?? []) headers[h.name.toLowerCase()] ??= h.value;
-  const parts: { type: string; text: string }[] = [];
-  const walk = (part: GmailPart) => {
-    if (part.parts?.length) part.parts.forEach(walk);
-    else if (part.body?.data) parts.push({ type: (part.mimeType ?? "").toLowerCase(), text: decode(part.body.data).replace(/\r\n?/g, "\n") });
+  const parts: Mail["parts"] = [];
+  const walk = (part: GmailPart, depth: number, nested: boolean) => {
+    const inside = nested || (part.mimeType ?? "").toLowerCase() === "message/rfc822";
+    if (part.parts?.length) part.parts.forEach((child) => walk(child, depth + 1, inside));
+    else if (part.body?.data) {
+      parts.push({ type: (part.mimeType ?? "").toLowerCase(), text: decode(part.body.data).replace(/\r\n?/g, "\n"), top: depth <= 1, nested });
+    }
   };
-  if (message.payload) walk(message.payload);
-  const plain = parts.find((p) => p.type === "text/plain");
-  const html = parts.find((p) => p.type === "text/html");
+  if (message.payload) walk(message.payload, 0, false);
+  const own = parts.filter((p) => !p.nested);
+  const plain = own.find((p) => p.type === "text/plain");
+  const html = own.find((p) => p.type === "text/html");
   const internal = Number(message.internalDate);
   const dated = Date.parse(headers.date ?? "");
   return {
@@ -65,12 +76,14 @@ export function readMail(message: GmailMessage): Mail {
 
 // ---------------------------------------------------------------- delivery status notifications
 
-export type DsnBounce = { recipient: string | null; permanent: boolean };
+/** hard: the address is gone or disabled (5.1.x, 5.2.1); rejected: a policy or reputation block of our mail (5.7.x); soft: everything else. */
+export type BounceClass = "hard" | "rejected" | "soft";
+export type DsnBounce = { recipient: string | null; class: BounceClass };
 
 const DAEMON = /^(mailer-daemon|postmaster)@/i;
 // Gmail's own sending limit (Workspace "Gmail sending limits": 550 5.4.5 Daily user sending limit exceeded)
 const LIMIT = /\b5\.4\.5\b|limit for sending mail|sending limit|sending quota/i;
-const STATUS = /\b([245])\.\d{1,3}\.\d{1,3}\b/;
+const STATUS = /\b([245])\.(\d{1,3})\.(\d{1,3})\b/;
 
 // The per-recipient fields of a message/delivery-status part (folded lines unfolded): the first recipient block that says what happened.
 function recipientFields(text: string): Record<string, string> | null {
@@ -87,31 +100,42 @@ function recipientFields(text: string): Record<string, string> | null {
 }
 const recipientOf = (value: string | undefined) => (value ? addressOf(value.replace(/^[a-z0-9-]+\s*;\s*/i, "")) : null);
 
+/** A status's class: 5.1.x and 5.2.1 hard, 5.7.x rejected, any other (or none) soft. */
+export function classOf(status: string | null): BounceClass {
+  const m = status ? STATUS.exec(status) : null;
+  if (!m || m[1] !== "5") return "soft";
+  if (m[2] === "1" || (m[2] === "2" && m[3] === "1")) return "hard";
+  return m[2] === "7" ? "rejected" : "soft";
+}
+
 /**
- * Whether `mail` is a delivery status notification: null when it is not (or it says the mail was delivered or relayed); "limit" for Gmail's
- * own sending limit; else the bounce of its recipient (null when it names none: the poll matches it by its thread), permanent unless it says
- * delayed or gives a 4.x.x status.
+ * Whether `mail` is a delivery status notification: null when it is not; "delivered" when it says the mail went (delivered, relayed or
+ * expanded); "limit" for Gmail's own sending limit; else the bounce of its recipient (null when it names none: the poll matches it by its
+ * thread) and its class.
  */
-export function readDsn(mail: Mail): DsnBounce | "limit" | null {
-  const report = mail.parts.find((p) => p.type === "message/delivery-status");
-  const isDsn = DAEMON.test(mail.from ?? "") || /report-type\s*=\s*"?delivery-status/i.test(mail.headers["content-type"] ?? "") || report !== undefined;
-  if (!isDsn) return null;
-  const notices = mail.parts.filter((p) => p.type.startsWith("text/") || p.type === "message/delivery-status").map((p) => p.text).join("\n");
+export function readDsn(mail: Mail): DsnBounce | "limit" | "delivered" | null {
+  const report = mail.parts.find((p) => p.type === "message/delivery-status" && p.top && !p.nested);
+  const topReport = report !== undefined && /^multipart\/report/i.test(mail.headers["content-type"] ?? "multipart/report");
+  const notices = mail.parts.filter((p) => !p.nested && (p.type.startsWith("text/") || p.type === "message/delivery-status")).map((p) => p.text).join("\n");
+  const daemon = DAEMON.test(mail.from ?? "") && (STATUS.test(notices) || mail.headers["x-failed-recipients"] !== undefined);
+  if (!topReport && !daemon) return null;
   if (LIMIT.test(`${mail.subject}\n${notices}`)) return "limit";
-  const fields = report ? recipientFields(report.text) : null;
+  const fields = topReport ? recipientFields(report.text) : null;
   const action = fields?.action?.toLowerCase();
-  if (action === "delivered" || action === "relayed" || action === "expanded") return null;
-  const status = STATUS.exec(fields?.status ?? "")?.[1] ?? STATUS.exec(notices)?.[1];
+  const status = STATUS.exec(fields?.status ?? "")?.[0] ?? STATUS.exec(notices)?.[0] ?? null;
+  if (action === "delivered" || action === "relayed" || action === "expanded" || status?.startsWith("2.")) return "delivered";
   const recipient = recipientOf(fields?.["final-recipient"]) ?? recipientOf(fields?.["original-recipient"]) ?? addressOf(mail.headers["x-failed-recipients"]?.split(",")[0]);
-  const temporary = action === "delayed" || (action !== "failed" && (status === "4" || (!status && /\(delay\)/i.test(mail.subject))));
-  return { recipient, permanent: !temporary };
+  return { recipient, class: classOf(status) };
 }
 
 // ---------------------------------------------------------------- Google's own warnings
 
-const WARNS = /suspend|disabled|limit|restrict|blocked/i;
-/** A warning from Google itself (google.com or a subdomain of it) about a suspension or a limit; R6c-4's health job then pauses and lowers modes. */
+// a suspension or a sending limit, in Google's own words; a security or sign-in notice is never one (review Y9)
+const WARNS = /has been (?:suspended|disabled)|account (?:is |was )?(?:suspended|disabled)|suspended your|sending limit|limit for sending|sending quota|daily (?:user )?sending/i;
+const NOT_WARNS = /security alert|sign-?in|signing in|signed in/i;
+/** A warning from Google itself (google.com or a subdomain of it) about a suspension or a sending limit; R6c-4's health job then pauses and lowers modes. */
 export function googleWarning(mail: Mail): boolean {
   const domain = mail.from?.slice(mail.from.lastIndexOf("@") + 1) ?? "";
-  return (domain === "google.com" || domain.endsWith(".google.com")) && WARNS.test(`${mail.subject}\n${mail.text}`);
+  const words = `${mail.subject}\n${mail.text}`;
+  return (domain === "google.com" || domain.endsWith(".google.com")) && WARNS.test(words) && !NOT_WARNS.test(words);
 }
