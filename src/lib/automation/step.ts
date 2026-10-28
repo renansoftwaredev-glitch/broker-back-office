@@ -534,18 +534,16 @@ function dueTime(dueOn: string, offsetMinutes: number, zone: string): number {
   }
 }
 
-// C238: a time around a record (an appointment's start, an invoice's due time) moved by a wait's offset: its whole days on the client's
-// clock (the same clock time that many calendar days away, whatever daylight-saving change lies between; a time the clocks skip is the
-// moment they change and one that happens twice its first, wallClockToIso's rule, as addBusinessDays), its hours and minutes in real time
-// ("1 hour before" is 60 minutes). NaN for a zone the runtime does not know.
+// C238: a time around a record (an appointment's start, an invoice's due time) moved by a wait's offset. An offset of whole days keeps the
+// clock time in the client's zone (that many calendar days away, whatever daylight-saving change lies between; a time the clocks skip is
+// the moment they change and one that happens twice its first, wallClockToIso's rule, as addBusinessDays). EN477 M4: any other offset is
+// real minutes, exactly as the step's words say it (describe.ts duration: "26 hours" is 26 hours). NaN for a zone the runtime does not know.
 function onClock(at: number, offsetMinutes: number, zone: string): number {
-  const days = Math.trunc(offsetMinutes / 1_440);
-  const rest = (offsetMinutes - days * 1_440) * MINUTE;
-  if (days === 0) return at + rest;
+  if (offsetMinutes === 0 || offsetMinutes % 1_440 !== 0) return at + offsetMinutes * MINUTE;
   try {
     const wall = isoToWallClock(iso(at), zone); // "YYYY-MM-DDTHH:MM"
-    const moved = wallClockToIso(`${addDays(wall.slice(0, 10), days)}T${wall.slice(11)}`, zone);
-    return moved ? Date.parse(moved) + (at % MINUTE) + rest : Number.NaN;
+    const moved = wallClockToIso(`${addDays(wall.slice(0, 10), offsetMinutes / 1_440)}T${wall.slice(11)}`, zone);
+    return moved ? Date.parse(moved) + (at % MINUTE) : Number.NaN;
   } catch {
     return Number.NaN;
   }

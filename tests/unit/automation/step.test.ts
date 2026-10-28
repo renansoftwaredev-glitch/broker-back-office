@@ -7,7 +7,7 @@ vi.mock("server-only", () => ({}));
 
 import { ACTIONS } from "@/lib/automation/catalog";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
-import { reasonText } from "@/lib/automation/describe";
+import { duration, reasonText } from "@/lib/automation/describe";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { defineAction } from "@/lib/automation/registry";
@@ -15,6 +15,7 @@ import { splitPath, splitSeed } from "@/lib/automation/split";
 import { failRun, runStep, type StepContext } from "@/lib/automation/step";
 import type { Tables } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { isoToWallClock } from "@/lib/time";
 
 const NOW = Date.parse("2026-10-12T15:00:00.000Z");
 const LEASE = "2026-10-12T15:02:00.000000+00:00";
@@ -467,7 +468,7 @@ describe("a time around the invoice's due date", () => {
     for (const [zone, dueOn, offset, now, until] of [
       ["America/Chicago", "2026-11-03", -4320, NOW, "2026-10-31T14:00:00.000Z"], // 9:00 CDT, before the clocks go back
       ["America/Chicago", "2026-10-30", 4320, NOW, "2026-11-02T15:00:00.000Z"], // 9:00 CST, after it
-      ["America/Chicago", "2026-11-03", -4380, NOW, "2026-10-31T13:00:00.000Z"], // an hour more is 8:00 CDT on that clock
+      ["America/Chicago", "2026-11-03", -4380, NOW, "2026-10-31T14:00:00.000Z"], // EN477 M4: 73 hours (the screen says hours) is 73 real hours
       ["America/Chicago", "2027-03-16", -4320, Date.parse("2027-03-01T15:00:00.000Z"), "2027-03-13T15:00:00.000Z"], // 9:00 CST, before they go forward
       ["America/Phoenix", "2026-11-03", -4320, NOW, "2026-10-31T16:00:00.000Z"], // 9:00 MST, no change
     ] as const) {
@@ -689,20 +690,22 @@ describe("a time around the appointment", () => {
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
   });
 
-  // C238: the offset's whole days count on the client's clock, its hours and minutes in real time, so "3 days before" a 10:00 visit is 10:00
-  // three calendar days before, whatever daylight-saving change lies between (Chicago falls back on 2026-11-01 and springs forward on
-  // 2027-03-14; Phoenix has no change), and "1 hour before" is one real hour; the same for a wait for a reply bounded by the visit.
+  // C238: an offset of whole days counts on the client's clock, so "3 days before" a 10:00 visit is 10:00 three calendar days before, whatever
+  // daylight-saving change lies between (Chicago falls back on 2026-11-01 and springs forward on 2027-03-14; Phoenix has no change); EN477 M4:
+  // any other offset is real minutes, as the screen words it ("26 hours", describe.ts duration); the same for a reply wait bounded by the visit.
   test("the days before or after the appointment count on the client's clock, across a daylight-saving change", async () => {
     const around = (offset: number): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: offset }, max_days: 30 });
     for (const [zone, startsAt, offset, now, until] of [
       ["America/Chicago", "2026-11-03T16:00:00.000Z", -4320, NOW, "2026-10-31T15:00:00.000Z"], // 10:00 CST; 10:00 CDT three days before
       ["America/Chicago", "2026-10-30T15:00:00.000Z", 4320, NOW, "2026-11-02T16:00:00.000Z"], // 10:00 CDT; 10:00 CST three days after
-      ["America/Chicago", "2026-11-03T16:00:00.000Z", -4440, NOW, "2026-10-31T13:00:00.000Z"], // three days and two hours: 8:00 CDT
+      ["America/Chicago", "2026-11-03T16:00:00.000Z", -4440, NOW, "2026-10-31T14:00:00.000Z"], // 74 hours: 74 real hours (9:00 CDT)
       ["America/Chicago", "2026-11-03T16:00:30.000Z", -4320, NOW, "2026-10-31T15:00:30.000Z"], // its seconds kept
       ["America/Chicago", "2027-03-16T15:00:00.000Z", -4320, Date.parse("2027-03-01T15:00:00.000Z"), "2027-03-13T16:00:00.000Z"], // 10:00 CDT; 10:00 CST
       ["America/Phoenix", "2026-11-03T17:00:00.000Z", -4320, NOW, "2026-10-31T17:00:00.000Z"], // 10:00 MST, no change
       ["America/Chicago", "2026-11-01T07:30:00.000Z", -60, NOW, "2026-11-01T06:30:00.000Z"], // the second 1:30 CST: an hour before is one real hour
-      ["America/Chicago", "2026-11-02T09:00:00.000Z", -1560, NOW, "2026-11-01T07:00:00.000Z"], // 3:00 CST: a day before is 3:00, then two real hours (the second 1:00)
+      ["America/Chicago", "2026-11-01T07:30:00.000Z", 0, NOW, "2026-11-01T07:30:00.000Z"], // at the start itself: the second 1:30 stays itself
+      ["America/Chicago", "2026-11-02T09:00:00.000Z", -1560, NOW, "2026-11-01T07:00:00.000Z"], // 3:00 CST: 26 real hours before (the second 1:00)
+      ["America/Chicago", "2026-11-01T16:00:00.000Z", -1500, NOW, "2026-10-31T15:00:00.000Z"], // 10:00 CST: 25 real hours before (10:00 CDT, not 9:00)
     ] as const) {
       const db = stub({}, null, null, appointment(Date.parse(startsAt)));
       const ctx = context(db.db, [around(offset), after], forAppointment);
@@ -719,6 +722,21 @@ describe("a time around the appointment", () => {
     await runStep({ ...ctx, client: { ...ctx.client, timezone: "Not/A_Zone" } });
     expect.soft(unknown.call("engine_stop"), "an unknown zone").toMatchObject({ p_status: "failed", p_reason: "INVALID_DEFINITION" });
     expect.soft(unknown.call("engine_apply"), "an unknown zone").toBeUndefined();
+  });
+
+  // EN477 M4: the engine waits what the step's words say (describe.ts duration): "N days" keeps the clock time, "N hours" or "N minutes"
+  // is that many real minutes, across the Nov 1 change in Chicago
+  test("an offset the screen words in hours or minutes waits that many real minutes; one in days keeps the clock time", async () => {
+    const start = Date.parse("2026-11-02T16:00:00.000Z"); // 10:00 CST, the day after the clocks go back
+    for (const offset of [-1440, -2880, -1500, -1560, -1439, -60, -2881]) {
+      const db = stub({}, null, null, appointment(start));
+      const ctx = context(db.db, [{ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: offset }, max_days: 30 }, after], forAppointment);
+      await runStep(ctx);
+      const until = (db.call("engine_apply") as { p_next: { next_run_at: string } }).p_next.next_run_at;
+      const words = duration(-offset);
+      if (words.endsWith("day") || words.endsWith("days")) expect.soft(isoToWallClock(until, "America/Chicago").slice(11), `${offset}: ${words}`).toBe("10:00");
+      else expect.soft(Date.parse(until), `${offset}: ${words}`).toBe(start + offset * 60_000);
+    }
   });
 
   test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {
