@@ -156,9 +156,11 @@ type NoteDb = {
 };
 const NOTE_COLUMNS = "id, lead_id, profile_url, note, passed, fact_result, rules_problems, fact_reasons, sent_at, replied_at, reply_note, structure";
 
-/** The account's LinkedIn note tasks still open (no reply logged yet), oldest first, each with its business and contact's first name. */
-export async function loadNotes(supabase: Supabase, clientId: number): Promise<NoteRow[]> {
-  const notes = rowsOf<NoteDb>(await supabase.from("linkedin_notes").select(NOTE_COLUMNS).eq("client_id", clientId).is("replied_at", null).order("created_at").limit(200), "read the LinkedIn notes");
+/** The account's LinkedIn note tasks still open (no reply logged yet), oldest first, each with its business and contact's first name; or one
+ *  lead's note, replied or not (`leadId`). */
+export async function loadNotes(supabase: Supabase, clientId: number, leadId?: number): Promise<NoteRow[]> {
+  const query = supabase.from("linkedin_notes").select(NOTE_COLUMNS).eq("client_id", clientId);
+  const notes = rowsOf<NoteDb>(await (leadId === undefined ? query.is("replied_at", null) : query.eq("lead_id", leadId)).order("created_at").limit(200), "read the LinkedIn notes");
   if (notes.length === 0) return [];
   const leads = rowsOf<LeadRow & { contacts: { first_name: string | null } | { first_name: string | null }[] | null }>(
     await supabase.from("outbound_leads").select("id, run_id, state, email, contact_id, companies!outbound_leads_client_id_company_id_fkey(name), contacts!outbound_leads_client_id_contact_id_fkey(first_name)")

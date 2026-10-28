@@ -216,6 +216,8 @@ test.describe.serial("To review and the structured editor", () => {
     await page.getByLabel("What Ivy answered").fill("Sure, send what you found.");
     await page.getByRole("button", { name: "Save reply" }).click();
     await expect(page.getByText("Marlowe Cooling: reply logged.")).toBeVisible();
+    await expect(task).toContainText("Replied");
+    await expect(task).toContainText("They answered: Sure, send what you found.");
     expect(noteOf(drafts.passed.leadId)).toMatchObject({ passed: true, sent: true, reply_note: "Sure, send what you found.", profile_url: "https://www.linkedin.com/in/ivy-marlowe" });
   });
 

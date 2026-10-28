@@ -18,9 +18,9 @@ export default async function NotePage({ params }: PageProps<"/clients/[clientId
   const clientId = parseId(rawClient);
   const leadId = parseId(rawLead);
   const supabase = await createServerSupabase();
-  const [note, notes] = await Promise.all([loadNoteEditor(supabase, scopedDb(createAdminSupabase(), clientId), clientId, leadId), loadNotes(supabase, clientId)]);
+  const [note, notes] = await Promise.all([loadNoteEditor(supabase, scopedDb(createAdminSupabase(), clientId), clientId, leadId), loadNotes(supabase, clientId, leadId)]);
   const base = `/clients/${clientId}/prospecting/review`;
-  const task = notes.filter((n) => n.leadId === leadId);
+  const task = notes; // this lead's note, replied or not
   return (
     <div className="flex flex-col gap-6">
       <PageHeader back={{ href: base, label: "To review" }} title={`LinkedIn note to ${note.name}`}

@@ -124,9 +124,12 @@ export function StructuredEditor(props: Props) {
           setError(result.error);
           setStatus("");
         } else {
-          setSavedJson(JSON.stringify(s));
           setProblems(result.data.problems as Problem[]);
-          setStatus("Note saved.");
+          if (result.data.noteId === null) setStatus("Not saved: fix the problems marked above.");
+          else {
+            setSavedJson(JSON.stringify(s));
+            setStatus("Note saved.");
+          }
         }
       }
     } catch {

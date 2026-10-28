@@ -192,6 +192,9 @@ test("To review holds a first email a check flagged or a person edited; one that
 
   expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: editedCheck.checkId })).error).toBeNull();
   expect((await loadReviewQueue(owner.client, own)).some((q) => q.leadId === edited.leadId)).toBe(false);
+  // a lead a person skipped takes its flagged email out of To review
+  ok(await admin.from("outbound_leads").update({ state: "skipped" }).eq("id", flagged.leadId).select("id"), "skip the flagged lead");
+  expect((await loadReviewQueue(owner.client, own)).some((q) => q.leadId === flagged.leadId)).toBe(false);
 });
 
 test("a LinkedIn note is checked like an email: at most 300 characters, no email-only phrase; Mark sent only once passed, then Log reply", async () => {

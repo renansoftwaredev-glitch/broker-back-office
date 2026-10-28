@@ -13,7 +13,7 @@ import { markLinkedInNote } from "@/lib/actions/review";
 // passed; Log reply once it was sent. Nothing here sends anything: a person sends the note on LinkedIn themselves.
 export type NoteTask = {
   id: number; leadId: number; name: string; firstName: string | null; profileUrl: string; note: string; passed: boolean; fact: string | null; problems: string[];
-  factReasons: string[]; sentAt: string | null;
+  factReasons: string[]; sentAt: string | null; repliedAt: string | null; reply: string | null;
 };
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
@@ -66,7 +66,8 @@ export function LinkedInTasks({ clientId, notes, editHref, title = true }: { cli
         <ul aria-label="LinkedIn notes" className="flex flex-col gap-3">
           {notes.map((n) => {
             const who = n.firstName ?? n.name;
-            const state = n.sentAt ? <Chip tone="info"><Send aria-hidden="true" />Sent, waiting for a reply</Chip>
+            const state = n.repliedAt ? <Chip tone="success"><CircleCheck aria-hidden="true" />Replied</Chip>
+              : n.sentAt ? <Chip tone="info"><Send aria-hidden="true" />Sent, waiting for a reply</Chip>
               : n.passed ? <Chip tone="success"><CircleCheck aria-hidden="true" />Checks passed</Chip>
                 : n.problems.length ? <Chip tone="danger"><CircleAlert aria-hidden="true" />Rules check failed</Chip>
                   : n.fact === "unsupported" ? <Chip tone="danger"><CircleAlert aria-hidden="true" />Fact check: not supported</Chip>
@@ -89,12 +90,13 @@ export function LinkedInTasks({ clientId, notes, editHref, title = true }: { cli
                       <ExternalLink aria-hidden="true" className="size-4" />Open their profile<span className="sr-only"> (opens in a new tab)</span>
                     </a>
                     {!n.sentAt && n.passed && <Button type="button" size="sm" disabled={busy} onClick={() => mark(n, "sent")} aria-label={`Mark the note to ${who} sent`}>Mark sent</Button>}
-                    {n.sentAt && replying !== n.id && (
+                    {n.sentAt && !n.repliedAt && replying !== n.id && (
                       <Button type="button" variant="outline" size="sm" onClick={() => setReplying(n.id)} aria-label={`Log ${who}'s reply`}>Log reply</Button>
                     )}
                     {!n.sentAt && <Link href={`${editHref}/${n.leadId}`} className="text-sm underline underline-offset-4" aria-label={`Edit the note to ${who}`}>Edit note</Link>}
                   </div>
                   {!n.sentAt && !n.passed && <p className="meta">Mark sent comes once both checks pass.</p>}
+                  {n.reply && <p className="text-sm"><b>They answered:</b> {n.reply}</p>}
                   {replying === n.id && (
                     <form onSubmit={(e) => { e.preventDefault(); void mark(n, "reply"); }} className="flex max-w-xl flex-col gap-2">
                       <label htmlFor={`reply-${n.id}`} className="text-sm font-medium">What {who} answered</label>

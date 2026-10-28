@@ -79,8 +79,8 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$ select public.outreach_voice_save((select a from fx), (select good from voice)) $$, 'an owner saves 3 samples with do and don''t lines');
 reset role;
 select is((select outreach_voice from messaging_settings where client_id = (select a from fx)), (select good from voice), 'the voice is stored as given');
-select ok(exists (select 1 from audit_log where action = 'outreach.voice_set' and client_id = (select a from fx) and after ->> 'samples' = '3'
-                  and after::text not like '%Pat%'), 'audited with the count, never the samples'' words');
+select is((select after from audit_log where action = 'outreach.voice_set' and client_id = (select a from fx) order by id limit 1), '{"reset": false, "samples": 3}'::jsonb,
+          'audited with the count only, never the samples'' or the lines'' words');
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$ select public.outreach_voice_save((select a from fx), (select good from voice) || '{"do": []}') $$, 'an admin saves it too, with no do lines');
