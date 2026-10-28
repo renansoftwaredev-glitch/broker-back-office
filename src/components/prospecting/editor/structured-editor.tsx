@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Clock, Hourglass, Plus, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SkipDialog } from "@/components/prospecting/skip-dialog";
@@ -43,7 +44,8 @@ type Common = {
   fact: string | null; factReasons: string[]; passed: boolean;
 };
 type Props = Common & (
-  | { mode: "draft"; checkId: number; footer: string | null; baseHref: string; stale: boolean; skip: { id: number; name: string } | null }
+  // Task R6d-2: `answer`, an answer to a prospect's reply: it is sent from Replies (a person's Send is its approval), so no Approve here
+  | { mode: "draft"; checkId: number; footer: string | null; baseHref: string; stale: boolean; skip: { id: number; name: string } | null; answer?: { booking: string; repliesHref: string } }
   | { mode: "note"; profileUrl: string; noteMax: number; sent: boolean; saved: boolean }
 );
 
@@ -149,7 +151,8 @@ export function StructuredEditor(props: Props) {
   const saved = props.mode === "draft" || noteSaved;
   const pending = saved && !dirty && rulesOk && props.fact !== "supported" && props.fact !== "unsupported";
   const stale = props.mode === "draft" && props.stale;
-  const canApprove = props.mode === "draft" && !dirty && props.passed && rulesOk && !stale;
+  const answer = props.mode === "draft" ? props.answer : undefined;
+  const canApprove = props.mode === "draft" && !answer && !dirty && props.passed && rulesOk && !stale;
   const at = (i: number | "subject") => shown.filter((p) => p.at === i);
   const other = shown.filter((p) => p.at === "draft" || p.at === "footer");
 
@@ -279,7 +282,7 @@ export function StructuredEditor(props: Props) {
         <span className="meta">Rules run on every change. The Fact check runs on Save.</span>
       </div>
       {stale && (
-        <p className="flex items-start gap-2 rounded-lg border border-warning bg-warning-soft p-3 text-sm"><Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />{STALE_WORDS} Edit it to leave that fact out, or skip the lead.</p>
+        <p className="flex items-start gap-2 rounded-lg border border-warning bg-warning-soft p-3 text-sm"><Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />{STALE_WORDS} Edit it to leave that fact out{answer ? "." : ", or skip the lead."}</p>
       )}
 
       {props.mode === "draft" && s.subject && (
@@ -412,6 +415,7 @@ export function StructuredEditor(props: Props) {
 
       {rowProblems(other, reasons.email)}
       {props.mode === "note" && length !== null && <p className="meta">{length} of {props.noteMax} characters.</p>}
+      {answer && <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm [overflow-wrap:anywhere]"><b>Booking link, added when it sends (not editable):</b> {answer.booking}</p>}
       {props.mode === "draft" && (
         <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm [overflow-wrap:anywhere]">
           <b>Footer, added when it sends (not editable):</b> {footer ?? "It cannot be built yet: the sender, the postal address or the day we read the site is missing."}
@@ -430,7 +434,7 @@ export function StructuredEditor(props: Props) {
         <div className="flex flex-wrap items-start gap-3 rounded-lg border border-warning bg-warning-soft p-3 text-sm">
           <Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
           <p className="min-w-0 flex-1">
-            <b>{props.mode === "draft" ? PENDING_WORDS : NOTE_PENDING_WORDS}</b> The Fact check did not answer, so {props.mode === "draft" ? "Approve" : "Mark sent"} stays off until it passes.
+            <b>{props.mode === "draft" ? PENDING_WORDS : NOTE_PENDING_WORDS}</b> The Fact check did not answer, so {answer ? "Send" : props.mode === "draft" ? "Approve" : "Mark sent"} stays off until it passes.
             Nothing is sent meanwhile.
           </p>
           {!locked && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => save(true)}>Check again</Button>}
@@ -446,7 +450,9 @@ export function StructuredEditor(props: Props) {
             {props.mode === "draft" && props.skip && <Button type="button" variant="ghost" onClick={() => skipDialog.current?.showModal()}>Skip this lead</Button>}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {props.mode === "draft" && !canApprove && <span id="approve-why" className="meta">{dirty ? "Save first: Approve comes once both checks pass." : "Approve comes once both checks pass."}</span>}
+            {answer ? (
+              <span className="meta">{dirty ? "Save first. " : ""}It is sent from <Link href={answer.repliesHref} className="underline underline-offset-2">Replies</Link> once both checks pass.</span>
+            ) : props.mode === "draft" && !canApprove && <span id="approve-why" className="meta">{dirty ? "Save first: Approve comes once both checks pass." : "Approve comes once both checks pass."}</span>}
             <Button type="button" variant="outline" disabled={busy || (!dirty && props.mode === "draft") || blank.length > 0 || subjectBlank.length > 0} onClick={() => save()}>
               {props.mode === "draft" ? "Save" : "Save note"}
             </Button>

@@ -202,12 +202,15 @@ function editorBase(context: DraftContext, checked: ChecksResult, choices: { phr
   };
 }
 
-/** A draft as the editor opens it: its newest words and bindings, the Rules check run again now, its Fact check as stored. */
-export async function loadDraftEditor(supabase: Supabase, db: ScopedDb, clientId: number, checkId: number): Promise<DraftView> {
+/**
+ * A draft as the editor opens it: its newest words and bindings, the Rules check run again now, its Fact check as stored. Task R6d-2: with
+ * `kind` "answer", an answer to a prospect's reply instead (read-only once it went; approved only by a person's Send on Replies).
+ */
+export async function loadDraftEditor(supabase: Supabase, db: ScopedDb, clientId: number, checkId: number, kind: "draft" | "answer" = "draft"): Promise<DraftView> {
   const { data, error } = await supabase.from("outreach_checks").select(`${CHECK_COLUMNS}, kind`).eq("client_id", clientId).eq("id", checkId).maybeSingle();
   if (error) throw new Error(`could not read the draft (${error.code})`);
   const row = data as (CheckRow & { kind: string }) | null;
-  if (!row || row.kind !== "draft") notFound();
+  if (!row || row.kind !== kind) notFound();
   if (row.superseded_by !== null) return { kind: "superseded", newest: row.superseded_by };
   const [leads, stale, steps] = await Promise.all([
     supabase.from("outbound_leads").select(LEAD_COLUMNS).eq("client_id", clientId).eq("id", row.lead_id),
@@ -223,7 +226,7 @@ export async function loadDraftEditor(supabase: Supabase, db: ScopedDb, clientId
     const names = await senderNames(supabase, clientId, row.sender_id ? [row.sender_id] : []);
     return emailOf(row, row.sender_id ? (names.get(row.sender_id) ?? null) : null, stale.has(row.id));
   };
-  if (row.approved_at !== null || row.sent_by !== null) return { kind: "approved", ...shared, email: await readOnly() };
+  if (kind === "answer" ? await answerWent(supabase, clientId, row.id) : row.approved_at !== null || row.sent_by !== null) return { kind: "approved", ...shared, email: await readOnly() };
   if (row.step === 1 && lead && lead.state !== "ready" && lead.state !== "kept") return { kind: "closed", leadState: lead.state, ...shared, email: await readOnly() };
   const { context } = await draftForPerson(supabase, db, { clientId, checkId, structure: row.structure });
   const checked = await runChecks({ structure: row.structure, ...context });
@@ -232,6 +235,14 @@ export async function loadDraftEditor(supabase: Supabase, db: ScopedDb, clientId
     edited: row.edited_by !== null, structure: row.structure, fact: row.fact_result, factReasons: texts(row.fact_reasons, "reason"), checkedAt: row.created_at,
     passed: row.passed === true, stale: stale.has(row.id),
   };
+}
+
+// Task R6d-2: whether an answer went (or may have): a message of it that was not refused
+async function answerWent(supabase: Supabase, clientId: number, checkId: number): Promise<boolean> {
+  const { count, error } = await supabase.from("messages").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("check_id", checkId)
+    .in("status", ["sending", "sent", "delivered", "unknown", "demo"]);
+  if (error) throw new Error(`could not read whether the answer went (${error.code})`);
+  return (count ?? 0) > 0;
 }
 
 /** The Rules check of an edit, as the person types (no Fact check, nothing saved): its problems and the footer the send would add. */

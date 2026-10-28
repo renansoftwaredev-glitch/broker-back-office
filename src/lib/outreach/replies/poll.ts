@@ -11,6 +11,8 @@
 //  * else a reply: stored once with its mailbox, without control characters (outreach_reply_record: the new text only; mail answering no send
 //    of this mailbox is not kept), labelled by the stop words, else the model (labelReply), and settled (outreach_reply_settle: the label's
 //    blocks, the spam pause and message.replied, which ends the sequence). Nothing is ever sent here (C227: answers get their own gate path).
+//    Task R6d-2: then what the label starts (src/lib/outreach/answers.ts afterReplyLabel: a positive reply's deal, full audit and drafted
+//    answer, in Needs you within the poll; a "not now" or out-of-office reply's wait).
 // The cursor moves only past what was read: a failure (Gmail's 5xx, a 429 or 403 rate limit through asSlowDown) throws and keeps it, so the next
 // run reads the same records again (every write above holds once); a run that runs out of time keeps the cursor at the last record it finished.
 // Fix round 1 (Ruling EN468 Y1): a message that fails 3 polls in a row is passed over and recorded (its Gmail id and code), and the rest are
@@ -31,6 +33,7 @@ import { googleUrl } from "@/lib/connectors/google/oauth";
 import { providerFetch } from "@/lib/connectors/http";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
+import { afterReplyLabel } from "../answers";
 import { mailboxToken, unreadableOn } from "../mailboxes";
 import { type GmailMessage, googleWarning, type Mail, readDsn, readMail } from "./bounce";
 import { labelReply, stopRule, replyText } from "./labels";
@@ -250,4 +253,11 @@ async function act(db: ScopedDb, mailboxId: number, mail: Mail, now: Date, repor
   );
   report.read++;
   if (settled === "stop" || settled === "spam") report.stops++;
+  // Task R6d-2: what the label starts (a positive reply's deal, full audit and drafted answer; a "not now" or out-of-office wait), after the
+  // reply is stored and settled, so a failure here never loses the reply: it is logged by code, and the Replies board offers "Draft the answer"
+  try {
+    await afterReplyLabel(db, stored.message_id, typeof settled === "string" ? settled : null, { client: ai, now });
+  } catch (failure) {
+    console.error("mailbox poll: what the reply's label starts did not run", { code: codeOf(failure), mailboxId, messageId: stored.message_id });
+  }
 }

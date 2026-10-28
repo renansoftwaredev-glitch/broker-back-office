@@ -134,8 +134,41 @@ export async function mailboxToken(db: ScopedDb, mailboxId: number): Promise<str
   return accessFromRefresh(secret, "outreach").catch(unreadableOn(db, mailboxId));
 }
 
-/** An outreach email: one recipient, plain text (the footer is the body's last paragraph), and the lead's one-click unsubscribe address. */
-export type OutgoingEmail = { to: string; subject: string; body: string; unsubscribeUrl: string };
+/**
+ * An outreach email: one recipient, plain text (the footer is the body's last paragraph), and the lead's one-click unsubscribe address.
+ * Task R6d-2 (carry C227): an answer names the Gmail thread it goes in and the reply it answers (its Gmail id).
+ */
+export type OutgoingEmail = { to: string; subject: string; body: string; unsubscribeUrl: string; thread?: { id: string; replyTo: string | null } };
+
+const MESSAGE_ID = /^<[^<>\s]{1,250}>$/;
+// Task R6d-2: the Message-ID (and References) of the reply an answer answers, so the prospect's mail program shows it in the thread. Best
+// effort: Gmail keeps it in the thread by the thread's id either way, so a failure here never stops the answer.
+async function answeringHeaders(token: string, replyTo: string): Promise<Record<string, string>> {
+  try {
+    const response = await providerFetch(
+      "gmail",
+      `${googleUrl(GMAIL, `/gmail/v1/users/me/messages/${encodeURIComponent(replyTo)}`)}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References`,
+      { method: "GET", headers: { authorization: `Bearer ${token}`, accept: "application/json" } },
+      { mapError: gmailError },
+    );
+    const message = (await response.json()) as { payload?: { headers?: { name?: unknown; value?: unknown }[] } };
+    const header = (name: string) => {
+      const value = message.payload?.headers?.find((h) => typeof h.name === "string" && h.name.toLowerCase() === name)?.value;
+      return typeof value === "string" ? value.trim() : "";
+    };
+    const id = header("message-id");
+    if (!MESSAGE_ID.test(id)) return {};
+    // the thread's earlier ids, newest last, as many as fit one header line
+    let references = id;
+    for (const ref of header("references").split(/\s+/).filter((r) => MESSAGE_ID.test(r) && r !== id).reverse()) {
+      if (ref.length + 1 + references.length > 900) break;
+      references = `${ref} ${references}`;
+    }
+    return { "In-Reply-To": id, References: references };
+  } catch {
+    return {};
+  }
+}
 
 /**
  * Sends `email` from the mailbox `mailboxId` of the client of `db`, with that mailbox's own token (read from Vault for this call), From its
@@ -159,28 +192,38 @@ export async function sendFromMailbox(db: ScopedDb, mailboxId: number, email: Ou
   }
   const link = URL.canParse(email.unsubscribeUrl) ? new URL(email.unsubscribeUrl) : null;
   if (link?.protocol !== "https:" || link.href !== email.unsubscribeUrl) throw new ProviderError("MAILBOX_BAD_MESSAGE", 400, false, null);
+  if (email.thread && !/^[A-Za-z0-9_-]{1,100}$/.test(email.thread.id)) throw new ProviderError("MAILBOX_BAD_MESSAGE", 400, false, null);
 
-  let raw: string;
-  try {
-    raw = buildMime({
-      from: box.address,
-      fromName: `${box.first_name} ${box.last_name}`,
-      to: email.to,
-      subject: email.subject,
-      body: email.body,
-      headers: { "List-Unsubscribe": `<${email.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
-    });
-  } catch {
-    throw new ProviderError("MAILBOX_BAD_MESSAGE", 400, false, null);
-  }
-  if (raw.length > GMAIL_MAX_RAW) throw new ProviderError("MESSAGE_TOO_LARGE", 400, false, null);
+  const mime = (extra: Record<string, string> = {}) => {
+    let raw: string;
+    try {
+      raw = buildMime({
+        from: box.address!,
+        fromName: `${box.first_name} ${box.last_name}`,
+        to: email.to,
+        subject: email.subject,
+        body: email.body,
+        headers: { "List-Unsubscribe": `<${email.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click", ...extra },
+      });
+    } catch {
+      throw new ProviderError("MAILBOX_BAD_MESSAGE", 400, false, null);
+    }
+    if (raw.length > GMAIL_MAX_RAW) throw new ProviderError("MESSAGE_TOO_LARGE", 400, false, null);
+    return raw;
+  };
+  let raw = mime(); // checked before the mailbox's token is read
 
   const token = await mailboxToken(db, mailboxId);
+  if (email.thread?.replyTo) raw = mime(await answeringHeaders(token, email.thread.replyTo));
   const unreadable = unreadableOn(db, mailboxId);
   const response = await providerFetch(
     "gmail",
     googleUrl(GMAIL, "/gmail/v1/users/me/messages/send"),
-    { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ raw }) },
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ raw, ...(email.thread && { threadId: email.thread.id }) }),
+    },
     { mapError: gmailError },
   )
     .catch(unreadable)

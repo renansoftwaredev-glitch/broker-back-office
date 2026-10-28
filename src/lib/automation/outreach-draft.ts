@@ -24,7 +24,7 @@ import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
 import type { CheckCtx, RuleProblem } from "@/lib/outreach/rules-check";
 import { reusableFact } from "@/lib/outreach/review-rules";
-import { contentSha256, draftStructureSchema, type PreviousSend, type RenderCtx, type RenderedDraft } from "@/lib/outreach/structure";
+import { contentSha256, draftStructureSchema, MAX_SUBJECT, type PreviousSend, type RenderCtx, type RenderedDraft } from "@/lib/outreach/structure";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { findNode, parseDefinition } from "./definition";
 import { DbError } from "./errors";
@@ -434,12 +434,66 @@ export async function approvedFirstEmail(db: ScopedDb, leadId: number): Promise<
   return check && check.subject !== null && check.body !== null ? { checkId: check.id, subject: check.subject, body: check.body } : null;
 }
 
+// ---------------------------------------------------------------- Task R6d-2: an answer to a prospect's reply
+
+/** What an answer to a reply is written and checked with, its lead, and the subject of the email the reply answered. */
+export type AnswerDraft = { leadId: number; companyId: number | null; subject: { text: string; facts: string[] }; context: DraftContext };
+type ReplyRow = { id: number; contact_id: number; mailbox_id: number | null; body: string | null; created_at: string; direction: string };
+
+/**
+ * The answer to reply `messageId` (the poll's draft and a person's edit share it): its lead's sheet and the renderer's context as a
+ * follow-up's, from the mailbox that received the reply (its person signs it and its footer), the subject of the email the reply answered
+ * (its own fact-bound line, else its words), shown as "Re:", and the reply's words for the Rules check (EN428 C31).
+ */
+export async function answerDraftContext(db: ScopedDb, messageId: number, now = new Date()): Promise<AnswerDraft> {
+  const [reply] = rows<ReplyRow>(await db.select("messages", "id, contact_id, mailbox_id, body, created_at, direction").eq("id", messageId), "read the reply");
+  if (!reply || reply.direction !== "in" || reply.mailbox_id === null) throw new DbError("read the reply", "P0002");
+  const [lead] = rows<{ id: number; company_id: number | null }>(
+    await db.select("outbound_leads", "id, company_id, outbound_runs!inner(kind)").eq("contact_id", reply.contact_id).eq("outbound_runs.kind", "prospecting")
+      .order("id", { ascending: false }).limit(1),
+    "read the lead",
+  );
+  if (!lead) throw new DbError("read the lead", "P0002");
+  const [base, boxes, sends] = await Promise.all([
+    outreachContext(db, lead.id, 2, { now }),
+    db.select("sender_mailboxes", "person_id, first_name, last_name").eq("id", reply.mailbox_id),
+    db.select("messages", "subject, check_id").eq("contact_id", reply.contact_id).eq("mailbox_id", reply.mailbox_id).eq("purpose", "outreach").eq("direction", "out")
+      .lte("created_at", reply.created_at).order("created_at", { ascending: false }).limit(1),
+  ]);
+  const box = rows<{ person_id: string | null; first_name: string; last_name: string }>(boxes, "read the mailbox")[0];
+  const send = rows<{ subject: string | null; check_id: number | null }>(sends, "read the email it answers")[0];
+  const [carried] = send?.check_id
+    ? rows<{ structure: Json; subject: string | null }>(await db.select("outreach_checks", "structure, subject").eq("id", send.check_id), "read the email's check")
+    : [];
+  const stored = (carried?.structure as { subject?: { text?: unknown; facts?: unknown } } | undefined)?.subject;
+  const words = (carried?.subject ?? send?.subject ?? "").replace(/^\s*(?:(?:re|fwd?)\s*:\s*)+/i, "").trim().slice(0, MAX_SUBJECT);
+  const subject = typeof stored?.text === "string" && Array.isArray(stored.facts) ? { text: stored.text, facts: stored.facts as string[] } : { text: words || "Your reply", facts: [] };
+  return {
+    leadId: lead.id,
+    companyId: lead.company_id,
+    subject,
+    context: {
+      ...base,
+      ctx: { kind: "answer", step: 2, earlierStepSent: true, conversationOnRecord: true, names: [], replyText: reply.body },
+      render: {
+        ...base.render,
+        sender: box?.person_id ? { personId: box.person_id, firstName: box.first_name, name: `${box.first_name} ${box.last_name}` } : base.render.sender,
+        replying: true,
+      },
+    },
+  };
+}
+
 // ---------------------------------------------------------------- H5: a person's edit
 
-type DraftKeyRow = { lead_id: number; step: number | null; enrollment_id: number | null; node_id: string | null; visit_no: number | null; sender_id: string | null; previous_message_id: number | null };
+type DraftKeyRow = {
+  lead_id: number; step: number | null; enrollment_id: number | null; node_id: string | null; visit_no: number | null; sender_id: string | null; previous_message_id: number | null;
+  kind?: "draft" | "answer"; reply_message_id?: number | null;
+};
 /**
  * The draft a person opens or edits (H5 and R6b-4's editor): their own session asks outreach_draft_revise (membership, aal2, Trifecta's own
  * account, the newest revision of a draft not yet approved), then the context is read with the check's own step, sender and earlier email.
+ * Task R6d-2: an answer (until it went) is read with its reply's context (answerDraftContext), keyed by the reply.
  */
 export async function draftForPerson(
   people: SupabaseClient<Database>,
@@ -449,6 +503,10 @@ export async function draftForPerson(
   const { data, error } = await people.rpc("outreach_draft_revise", { p_client_id: input.clientId, p_check_id: input.checkId, p_structure: input.structure as Json });
   if (error || !data) throw new DbError("open the draft", error?.code);
   const key = data as DraftKeyRow;
+  if (key.kind === "answer" && typeof key.reply_message_id === "number") {
+    const answer = await answerDraftContext(db, key.reply_message_id);
+    return { leadId: key.lead_id, step: 2, key: { kind: "answer", replyMessageId: key.reply_message_id }, context: answer.context };
+  }
   const step = (key.step ?? (await engineStep(db, key.enrollment_id!, key.node_id!))) as OutreachStep;
   const context = await outreachContext(db, key.lead_id, step, { senderId: key.sender_id, previousMessageId: key.previous_message_id });
   const checkKey: CheckKey = key.enrollment_id === null ? { kind: "draft", step } : { kind: "draft", enrollmentId: key.enrollment_id, nodeId: key.node_id!, visitNo: key.visit_no! };

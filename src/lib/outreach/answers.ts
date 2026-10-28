@@ -4,24 +4,33 @@
 // audit with its person tasks the run owner's and optional (startFullAuditForReply, EN428 C28), and drafts the answer (draftAnswer): the
 // greeting, a thank-you, the three strongest findings as their own sentences, one offer phrase whose company fact exists and that answers a
 // finding it states, and the close, checked as kind 'answer' (the Rules check, then the Fact check) and kept as an outreach_checks revision of
-// the reply. It shows in Needs you. A person sends it (outreach_answer_send, src/lib/actions/replies.ts), with its one-time booking link as a
-// paragraph of its own above the footer (bookingParagraph), through the outreach gate (C227). Nothing here sends.
+// the reply. It shows in Needs you. A person sends it (sendAnswer: outreach_answer_send with their own session, then message_begin and the
+// mailbox), with its one-time booking link as a paragraph of its own above the footer (bookingParagraph), through the outreach gate (C227), in
+// the reply's Gmail thread. Nothing goes without a person's Send.
 // Also: answerDueAt, the 2-business-hour clock in Trifecta's own hours and zone (Screen decision 8); waitsUntil, the date a "not now" or
-// out-of-office reply asks us to wait until (or the default, said as not read).
+// out-of-office reply asks us to wait until (or the default, said as not read); afterReplyLabel, what a reply's label starts (the yes flow, or
+// the wait it asked for), for the poll and a person's label alike.
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
-import { outreachContext, serviceFactCheck } from "@/lib/automation/outreach-draft";
-import { DbError } from "@/lib/automation/errors";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { appUrl } from "@/lib/app-url";
+import { classify, DbError, ProviderError } from "@/lib/automation/errors";
+import { answerDraftContext, serviceFactCheck } from "@/lib/automation/outreach-draft";
 import { findingsV2, startFullAuditForReply } from "@/lib/business-audit/server";
 import { type ClosedDay, type HoursRange } from "@/lib/conversations/hours";
-import type { Json } from "@/lib/database.types";
+import type { Database, Json } from "@/lib/database.types";
+import { newLinkToken } from "@/lib/proposals/token";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { runChecks, saveCheck } from "./checks-pipeline";
+import { CompanyFactError } from "./company-facts";
 import type { FactSheet } from "./fact-sheet";
+import { sendFromMailbox } from "./mailboxes";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf } from "./phrases";
+import type { AnswerOutcome } from "./answer-words";
 import { answerDue } from "./replies/board";
-import type { CheckCtx } from "./rules-check";
-import { type DraftSentence, type DraftStructure, MAX_SUBJECT, type RenderCtx } from "./structure";
+import { POSITIVE, type ReplyLabel } from "./replies/labels";
+import { outreachFooter, OutreachSendError } from "./send";
+import type { DraftSentence, DraftStructure } from "./structure";
 
 // ---------------------------------------------------------------- the clock (Screen decision 8)
 
@@ -156,51 +165,6 @@ const rows = <T>({ data, error }: { data: unknown; error: { code?: string } | nu
   return (data ?? []) as T[];
 };
 
-type Reply = { id: number; contact_id: number; mailbox_id: number; body: string | null; created_at: string; direction: string };
-export type AnswerContext = { leadId: number; companyId: number | null; sheet: FactSheet; ctx: CheckCtx; render: RenderCtx; subject: { text: string; facts: string[] } };
-
-/**
- * What an answer to reply `messageId` is written and checked with (the poll's draft and a person's edit share it): its lead's sheet and the
- * renderer's context as a follow-up's, from the mailbox that received the reply (its person signs it and its footer), the subject of the
- * email the reply answered (its own fact-bound line, or its words), shown as "Re:", and the reply's words for the Rules check (EN428 C31).
- */
-export async function answerContext(db: ScopedDb, messageId: number, now = new Date()): Promise<AnswerContext> {
-  const [reply] = rows<Reply>(await db.select("messages", "id, contact_id, mailbox_id, body, created_at, direction").eq("id", messageId), "read the reply");
-  if (!reply || reply.direction !== "in" || reply.mailbox_id === null) throw new DbError("read the reply", "P0002");
-  const [lead] = rows<{ id: number; company_id: number | null }>(
-    await db.select("outbound_leads", "id, company_id, outbound_runs!inner(kind)").eq("contact_id", reply.contact_id).eq("outbound_runs.kind", "prospecting")
-      .order("id", { ascending: false }).limit(1),
-    "read the lead",
-  );
-  if (!lead) throw new DbError("read the lead", "P0002");
-  const [base, boxes, sends] = await Promise.all([
-    outreachContext(db, lead.id, 2, { now }),
-    db.select("sender_mailboxes", "person_id, first_name, last_name").eq("id", reply.mailbox_id),
-    db.select("messages", "subject, check_id").eq("contact_id", reply.contact_id).eq("mailbox_id", reply.mailbox_id).eq("purpose", "outreach").eq("direction", "out")
-      .lte("created_at", reply.created_at).order("created_at", { ascending: false }).limit(1),
-  ]);
-  const box = rows<{ person_id: string | null; first_name: string; last_name: string }>(boxes, "read the mailbox")[0];
-  const send = rows<{ subject: string | null; check_id: number | null }>(sends, "read the email it answers")[0];
-  const [carried] = send?.check_id
-    ? rows<{ structure: Json; subject: string | null }>(await db.select("outreach_checks", "structure, subject").eq("id", send.check_id), "read the email's check")
-    : [];
-  const stored = (carried?.structure as { subject?: { text?: unknown; facts?: unknown } } | undefined)?.subject;
-  const words = (carried?.subject ?? send?.subject ?? "").replace(/^\s*(?:(?:re|fwd?)\s*:\s*)+/i, "").trim().slice(0, MAX_SUBJECT);
-  const subject = typeof stored?.text === "string" && Array.isArray(stored.facts) ? { text: stored.text, facts: stored.facts as string[] } : { text: words || "Your reply", facts: [] };
-  return {
-    leadId: lead.id,
-    companyId: lead.company_id,
-    sheet: base.sheet,
-    ctx: { kind: "answer", step: 2, earlierStepSent: true, conversationOnRecord: true, names: [], replyText: reply.body },
-    render: {
-      ...base.render,
-      sender: box?.person_id ? { personId: box.person_id, firstName: box.first_name, name: `${box.first_name} ${box.last_name}` } : base.render.sender,
-      replying: true,
-    },
-    subject,
-  };
-}
-
 /**
  * The answer to reply `messageId`, drafted and checked once (asked again, it answers the reply's newest revision): its id. The Fact check as
  * the poll's (a demo agency's answers without the model; no AI for the account: unavailable, so it waits for Check again).
@@ -211,12 +175,13 @@ export async function draftAnswer(db: ScopedDb, messageId: number, opts: { clien
     "read the answer",
   );
   if (existing) return { checkId: existing.id };
-  const context = await answerContext(db, messageId, opts.now);
-  const findings = context.companyId === null ? [] : await findingsV2(db, context.companyId);
+  const answer = await answerDraftContext(db, messageId, opts.now);
+  const findings = answer.companyId === null ? [] : await findingsV2(db, answer.companyId);
   const severity = Object.fromEntries(findings.map((f) => [`finding:${f.id}`, f.severity]));
-  const structure = answerStructure(context.sheet, { subject: context.subject, severity });
-  const result = await runChecks({ structure, sheet: context.sheet, ctx: context.ctx, render: context.render, fact: await serviceFactCheck(db, context.leadId, opts.client) });
-  return { checkId: await saveCheck(db, { leadId: context.leadId, key: { kind: "answer", replyMessageId: messageId }, result }) };
+  const { sheet, ctx, render } = answer.context;
+  const structure = answerStructure(sheet, { subject: answer.subject, severity });
+  const result = await runChecks({ structure, sheet, ctx, render, fact: await serviceFactCheck(db, answer.leadId, opts.client) });
+  return { checkId: await saveCheck(db, { leadId: answer.leadId, key: { kind: "answer", replyMessageId: messageId }, result }) };
 }
 
 type YesStart = { lead_id: number; company_id: number | null; owner: string | null; opportunity_id: number | null; made: boolean; received_at: string };
@@ -243,4 +208,98 @@ export async function yesFlow(db: ScopedDb, messageId: number, opts: { client?: 
   }
   const { checkId } = await draftAnswer(db, messageId, opts);
   return { checkId, opportunityId: start.opportunity_id };
+}
+
+type ReplyZone = { body: string | null; created_at: string; contacts: { timezone: string | null; clients: { timezone: string } | null } | null };
+
+/**
+ * What a reply's label starts once it is stored (the poll's label, a person's label or lift): a positive label, the yes flow; "not now" and
+ * out of office, the day they asked us to wait until, read from the reply in the contact's zone (else the account's) and kept on it
+ * (outreach_reply_wait: the follow-ups wait until the day after; a "not now" gives the run's owner a task for that day); any other label clears
+ * a wait an earlier label set. Answers whether a date was read (null when the label asks for no wait).
+ */
+export async function afterReplyLabel(db: ScopedDb, messageId: number, label: string | null, opts: { client?: Anthropic; now?: Date } = {}): Promise<{ read: boolean | null }> {
+  if (label !== null && POSITIVE.has(label as ReplyLabel)) {
+    await yesFlow(db, messageId, opts);
+    return { read: null };
+  }
+  let wait: { day: string; read: boolean } | null = null;
+  if (label === "not_now" || label === "out_of_office") {
+    const [reply] = rows<ReplyZone>(await db.select("messages", "body, created_at, contacts(timezone, clients(timezone))").eq("id", messageId), "read the reply");
+    if (!reply) throw new DbError("read the reply", "P0002");
+    const zone = reply.contacts?.timezone ?? reply.contacts?.clients?.timezone ?? "America/New_York";
+    wait = waitsUntil(label, reply.body ?? "", new Date(reply.created_at), zone);
+  }
+  const { error } = await db.rpc("outreach_reply_wait", { p_message_id: messageId, p_until: (wait?.day ?? null) as string });
+  if (error) throw new DbError("keep the wait the reply asked for", error.code);
+  return { read: wait?.read ?? null };
+}
+
+// ---------------------------------------------------------------- a person's Send (Screen decision 7; carry C227)
+
+type AnswerSend = {
+  lead_id: number; contact_id: number | null; mailbox_id: number | null; subject: string | null; body: string | null; link: boolean; reply_provider_id: string | null;
+  thread_id: string | null; company_name: string;
+};
+
+// the send's outcome, recorded (the timeline line)
+async function finish(db: ScopedDb, messageId: number, status: "sent" | "failed" | "unknown", providerRef: string | null, code: string | null) {
+  const { error } = await db.rpc("message_finish", { p_message_id: messageId, p_status: status, p_provider_ref: providerRef as string, p_error_code: code as string });
+  if (error) throw new DbError("record the answer", error.code);
+}
+
+/**
+ * A person's Send on answer `checkId` (`userId` is theirs, `people` their own session: outreach_answer_send lets owners, admins, the run's
+ * reviewers and the mailbox's own person send an answer that passed both checks, quotes only current facts and has not gone). It makes the
+ * one-time booking link (its token here, only its hash stored), puts it and the footer under the checked text, and begins the send through
+ * message_begin, so the gate decides it (carry C227: the reply's contact, mailbox and thread; never the caps; every block and hold); the
+ * mailbox then sends it in the reply's Gmail thread. Throws DbError with outreach_answer_send's code, or for the database.
+ */
+export async function sendAnswer(
+  people: SupabaseClient<Database>,
+  db: ScopedDb,
+  input: { clientId: number; checkId: number; userId: string; requestId: string; now?: Date },
+): Promise<AnswerOutcome> {
+  const once = newLinkToken();
+  const { data, error } = await people.rpc("outreach_answer_send", { p_client_id: input.clientId, p_check_id: input.checkId, p_link_hash: once.hash });
+  if (error || !data) throw new DbError("send the answer", error?.code);
+  const answer = data as AnswerSend;
+  if (answer.contact_id === null || answer.mailbox_id === null || answer.subject === null || answer.body === null) return { status: "blocked", reason: "OUTREACH_ANSWER" };
+  let footer: Awaited<ReturnType<typeof outreachFooter>>;
+  try {
+    footer = await outreachFooter(db, { leadId: answer.lead_id, mailboxId: answer.mailbox_id, companyName: answer.company_name, now: input.now ?? new Date() });
+  } catch (failure) {
+    if (failure instanceof OutreachSendError || failure instanceof CompanyFactError) return { status: "blocked", reason: failure.code };
+    throw failure;
+  }
+  const body = answerBody(answer.body, answer.link ? appUrl(`/b/t/${once.token}`) : null, footer.footer);
+  const send = {
+    channel: "email", purpose: "outreach", provider: "gmail", subject: answer.subject, body, check_id: input.checkId, mailbox_id: answer.mailbox_id,
+    unsubscribe_token: footer.token, user_id: input.userId, thread_id: answer.thread_id, request_id: input.requestId,
+  };
+  const begun = await db.rpc("message_begin", { p_contact_id: answer.contact_id, p_send: send as Json });
+  if (begun.error) throw new DbError("check the sending rules", begun.error.code);
+  const gate = begun.data as { go?: boolean; existing?: string; message_id?: number; to?: string; decision?: string; reason?: string; until?: string };
+  if (gate.existing) return gate.existing === "failed" ? { status: "failed", reason: "ALREADY_FAILED" } : { status: gate.existing === "demo" ? "demo" : "sent", messageId: gate.message_id! };
+  if (gate.decision === "demo") return { status: "demo", messageId: gate.message_id! };
+  if (!gate.go) {
+    const reason = gate.reason ?? "GATE_ERROR";
+    return gate.decision === "hold" ? { status: "held", reason, until: gate.until ?? null } : { status: "blocked", reason };
+  }
+  const messageId = gate.message_id!;
+  let providerId: string;
+  try {
+    ({ providerId } = await sendFromMailbox(db, answer.mailbox_id, {
+      to: String(gate.to), subject: answer.subject, body, unsubscribeUrl: footer.unsubscribeUrl, thread: { id: answer.thread_id!, replyTo: answer.reply_provider_id },
+    }));
+  } catch (failure) {
+    const code = failure instanceof ProviderError && /^[A-Z0-9_]{1,64}$/.test(failure.code) ? failure.code : "UNEXPECTED";
+    console.error("answer: the mailbox's send failed", { code, messageId });
+    // one that may have gone is unknown and never sent again; anything else (a read before the send among them) was refused: nothing went
+    const status = !(failure instanceof DbError) && classify(failure, "at_most_once") === "unknown" ? "unknown" : "failed";
+    await finish(db, messageId, status, null, code);
+    return { status, reason: code };
+  }
+  await finish(db, messageId, "sent", providerId, null);
+  return { status: "sent", messageId };
 }

@@ -62,6 +62,20 @@ as $$
 $$;
 revoke execute on function private.outreach_answer_went(bigint, bigint) from public, anon, authenticated, service_role;
 
+-- The Gmail thread an answer to reply p_reply_id goes in (carry C227): the thread of the send that reply answered, from the reply's mailbox to
+-- its contact (the send's link's thread, else the send's own id: a first email starts its thread [A]); null when there is none. The gate and
+-- a person's Send read it alike.
+create function private.outreach_answer_thread(p_client_id bigint, p_reply_id bigint) returns text
+language sql stable set search_path = ''
+as $$
+  select coalesce((select l.thread_id from private.outreach_links l where l.client_id = p_client_id and l.message_id = s.id), s.provider_id)
+  from public.messages r
+  join public.contacts k on k.client_id = r.client_id and k.id = r.contact_id
+  cross join lateral private.outreach_answered_send(p_client_id, r.mailbox_id, k.email, null, r.created_at) s
+  where r.client_id = p_client_id and r.id = p_reply_id and r.direction = 'in' and s.id is not null;
+$$;
+revoke execute on function private.outreach_answer_thread(bigint, bigint) from public, anon, authenticated, service_role;
+
 -- ---------------------------------------------------------------- message_begin (re-created from 20261027064349_outreach_gate.sql)
 
 -- As there, with the answer's booking link paragraph and the guard for a person's own email to a prospect (OB053).
@@ -140,7 +154,7 @@ begin
     -- carry its one-time booking link as a paragraph of its own just above the footer (made when it is sent, so never checked or stored
     -- in the clear); the gate checks the link
     if v_check.kind = 'answer' then
-      v_parts := regexp_match(p_send ->> 'body', '^(.*)\n\n(If it helps to talk it through, pick a time that suits you: (https://[^[:space:]]+) \(this link works once\)\.)\n\n([^\n]*)$');
+      v_parts := regexp_match(p_send ->> 'body', '^(.*)\n\n(If it helps to talk it through, pick a time that suits you: (https?://[^[:space:]]+) \(this link works once\)\.)\n\n([^\n]*)$');
       if v_parts is not null then
         v_booking := v_parts[3];
         v_parts := array[v_parts[1], v_parts[4]];
@@ -261,8 +275,8 @@ declare
   v_link text;
   v_read text;
   v_reply public.messages;
-  v_answered public.messages;
   v_thread text;
+  v_booking text;
   v_wait date;
 begin
   if p_client_id is null or p_contact_id is null or p_at is null or p_channel is null or p_channel not in ('sms', 'email', 'voice')
@@ -321,20 +335,22 @@ begin
       return private.gate_result('hold', 'OB049', p_at + interval '1 hour', null, false);
     end if;
     -- Task R6d-2 (carry C227): an answer goes only to a reply from this contact, from the mailbox that received it, in the Gmail thread of
-    -- the send that reply answered (its link's thread, else the send's own id: a first email starts its thread), and its booking link is
-    -- an unused, unexpired one-time link of the run's calendar made for this contact
+    -- the send that reply answered (private.outreach_answer_thread), and its booking link is on the app's own address, an unused, unexpired
+    -- one-time link of the run's calendar made for this contact
     if v_check.kind = 'answer' then
       select * into v_reply from public.messages m where m.client_id = p_client_id and m.id = v_check.reply_message_id;
-      v_answered := private.outreach_answered_send(p_client_id, v_reply.mailbox_id, v_email, null, v_reply.created_at);
-      v_thread := coalesce((select l.thread_id from private.outreach_links l where l.client_id = p_client_id and l.message_id = v_answered.id), v_answered.provider_id);
+      v_thread := private.outreach_answer_thread(p_client_id, v_reply.id);
       if v_reply.direction is distinct from 'in' or v_reply.contact_id is distinct from p_contact_id or v_reply.mailbox_id is distinct from v_box.id
          or v_thread is null or (p_outreach ->> 'thread_id') is distinct from v_thread then
         return private.gate_result('block', 'OUTREACH_ANSWER', null, 'task', false);
       end if;
-      if p_outreach ->> 'booking_link' is not null and not exists (
-           select 1 from private.booking_once o
-           where o.client_id = p_client_id and o.contact_id = p_contact_id and o.calendar_id = v_run.calendar_id and o.used_at is null and o.expires_at > p_at
-             and o.token_hash = sha256(convert_to(substring(p_outreach ->> 'booking_link' from '^https://[^/[:space:]]+/b/t/([A-Za-z0-9_-]{43})$'), 'UTF8'))) then
+      v_booking := substring(p_outreach ->> 'booking_link' from '/b/t/([A-Za-z0-9_-]{43})$');
+      if p_outreach ->> 'booking_link' is not null
+         and (v_booking is null
+              or (p_outreach ->> 'booking_link') is distinct from (select ps.app_origin from private.platform_settings ps) || '/b/t/' || v_booking
+              or not exists (select 1 from private.booking_once o
+                             where o.client_id = p_client_id and o.contact_id = p_contact_id and o.calendar_id = v_run.calendar_id and o.used_at is null
+                               and o.expires_at > p_at and o.token_hash = sha256(convert_to(v_booking, 'UTF8')))) then
         return private.gate_result('block', 'OUTREACH_ANSWER', null, 'task', false);
       end if;
     end if;
@@ -651,7 +667,7 @@ grant execute on function public.outreach_yes_start(bigint, bigint) to service_r
 -- (CR007 for anyone else). It records them as the answer's approver (the first time) and sender, and makes its one-time booking link from
 -- p_link_hash (the server's token's sha256) for the run's calendar while its page books, for this contact, one booking or 7 days [A], as
 -- booking_once_make does. The service role then begins the send (message_begin and the gate). Answers {lead_id, contact_id, mailbox_id,
--- subject, body, link (whether a link was made), reply_provider_id}. Pressing Send again after the gate held it records the sender again
+-- subject, body, link (whether a link was made), reply_provider_id, thread_id (outreach_answer_thread), company_name}. Pressing Send again after the gate held it records the sender again
 -- and makes a new link (the unused one expires).
 create function public.outreach_answer_send(p_client_id bigint, p_check_id bigint, p_link_hash bytea) returns jsonb
 language plpgsql security definer set search_path = ''
@@ -704,7 +720,8 @@ begin
                         jsonb_build_object('lead_id', v.lead_id, 'reply_message_id', v.reply_message_id, 'link', v_link), v_me)
   from public.clients k where k.id = p_client_id;
   return jsonb_build_object('lead_id', v.lead_id, 'contact_id', v_lead.contact_id, 'mailbox_id', v_reply.mailbox_id, 'subject', v.subject, 'body', v.body,
-                            'link', v_link, 'reply_provider_id', v_reply.provider_id);
+                            'link', v_link, 'reply_provider_id', v_reply.provider_id, 'thread_id', private.outreach_answer_thread(p_client_id, v_reply.id),
+                            'company_name', v.company_name);
 end;
 $$;
 revoke execute on function public.outreach_answer_send(bigint, bigint, bytea) from public, anon;
@@ -731,7 +748,8 @@ begin
     raise exception 'reply not found' using errcode = '42501';
   end if;
   if v.reply_label in ('not_now', 'out_of_office') then
-    if p_until is null or p_until < (v.created_at at time zone v_zone)::date or p_until > (v.created_at at time zone v_zone)::date + 400 then
+    -- a day of slack either side: the date is read in the contact's zone, else the account's
+    if p_until is null or p_until < (v.created_at at time zone v_zone)::date - 1 or p_until > (v.created_at at time zone v_zone)::date + 401 then
       raise exception 'a day from the reply to 400 days after it' using errcode = '22023';
     end if;
     v_until := p_until;
@@ -772,9 +790,9 @@ $$;
 revoke execute on function private.outreach_appointment_deal() from public, anon, authenticated, service_role;
 create trigger outreach_appointment_deal before insert on public.appointments for each row execute function private.outreach_appointment_deal();
 
--- Then, on a prospect's deal (the deal their lead made): a booking gives the deal's owner a prep task with the full site check's findings
--- (on the deal); a completed call moves a deal before "Discovery held" there, with the task "Send the proposal" (its "Use audit findings"
--- is on the proposal). Each task once (its key).
+-- Then, on a prospect's deal (the deal their lead made): a booking gives the deal's owner a prep task (read the site check's findings); a
+-- completed call moves a deal before "Discovery held" there, with the task "Send the proposal" (its "Use audit findings" is on the proposal,
+-- once the full audit is reviewed). Each task once (its key).
 create function private.outreach_appointment_after() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -793,7 +811,7 @@ begin
   if tg_op = 'INSERT' and new.status in ('booked', 'confirmed') then
     insert into public.tasks (client_id, contact_id, opportunity_id, assignee_user_id, title, due_at, engine_key)
     values (new.client_id, new.contact_id, v_deal.id, v_deal.owner_user_id,
-            'Prepare for the discovery call with ' || v_name || ': the full site check''s findings are on the deal', new.starts_at, 'outreach_prep:' || new.id)
+            'Prepare for the discovery call with ' || v_name || ': read the site check''s findings first', new.starts_at, 'outreach_prep:' || new.id)
     on conflict (client_id, engine_key) do nothing;
   elsif tg_op = 'UPDATE' and new.status = 'completed' and old.status is distinct from 'completed' then
     select s.* into v_held from public.pipeline_stages s where s.client_id = new.client_id and s.pipeline_id = v_deal.pipeline_id and s.key = 'discovery_held';
@@ -801,7 +819,7 @@ begin
       update public.opportunities o set stage_id = v_held.id where o.id = v_deal.id;
     end if;
     insert into public.tasks (client_id, contact_id, opportunity_id, assignee_user_id, title, due_at, engine_key)
-    values (new.client_id, new.contact_id, v_deal.id, v_deal.owner_user_id, 'Send the proposal to ' || v_name || ': Use audit findings is ready on it',
+    values (new.client_id, new.contact_id, v_deal.id, v_deal.owner_user_id, 'Send the proposal to ' || v_name || ': Use audit findings on its proposal adds the reviewed site check',
             now() + interval '1 day', 'outreach_proposal:' || v_deal.id)
     on conflict (client_id, engine_key) do nothing;
   end if;

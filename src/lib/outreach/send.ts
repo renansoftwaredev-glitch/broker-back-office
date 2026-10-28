@@ -47,7 +47,9 @@ const one = <T>({ data, error }: { data: unknown; error: { code?: string } | nul
  * footer), OUTREACH_FOOTER (no postal address, site or day to write it with); CompanyFactError OB020 from the company facts.
  */
 export async function prepareOutreachSend(db: ScopedDb, input: { leadId: number; subject: string; body: string; now: Date }): Promise<PreparedOutreach> {
-  const hash = createHash("sha256").update(`${input.subject}\n\n${input.body}`, "utf8").digest("hex");
+  const hash = createHash("sha256").update(`${input.subject}
+
+${input.body}`, "utf8").digest("hex");
   const check = one<{ id: number; company_name: string; sent_by: string | null }>(
     await db.select("outreach_checks", "id, company_name, sent_by").eq("lead_id", input.leadId).eq("kind", "draft").eq("passed", true)
       .not("approved_at", "is", null).eq("content_sha256", hash).order("approved_at", { ascending: false }).limit(1),
@@ -56,11 +58,33 @@ export async function prepareOutreachSend(db: ScopedDb, input: { leadId: number;
   if (!check) throw new OutreachSendError("OUTREACH_NOT_APPROVED");
   const lead = one<{ mailbox_id: number | null }>(await db.select("outbound_leads", "mailbox_id").eq("id", input.leadId), "read the lead");
   if (!lead?.mailbox_id) throw new OutreachSendError("OB015");
+  const { footer, token, unsubscribeUrl } = await outreachFooter(db, { leadId: input.leadId, mailboxId: lead.mailbox_id, companyName: check.company_name, now: input.now });
+  return {
+    send: {
+      channel: "email", purpose: "outreach", provider: "gmail", subject: input.subject, body: `${input.body}
+
+${footer}`, check_id: check.id,
+      mailbox_id: lead.mailbox_id, unsubscribe_token: token, ...(check.sent_by && { user_id: check.sent_by }),
+    },
+    mailboxId: lead.mailbox_id,
+    unsubscribeUrl,
+  };
+}
+
+/**
+ * The footer of an email of lead `leadId` from mailbox `mailboxId` written under `companyName` (Task R6d-2: an answer's too), with a new
+ * token of its own in its link. Throws OutreachSendError OB020 (the sending name, or a word of the footer), OB015 (no such mailbox),
+ * OUTREACH_FOOTER (no postal address, site or day to write it with); CompanyFactError OB020 from the company facts.
+ */
+export async function outreachFooter(
+  db: ScopedDb,
+  input: { leadId: number; mailboxId: number; companyName: string; now: Date },
+): Promise<{ footer: string; token: string; unsubscribeUrl: string }> {
   const facts = loadCompanyFacts(input.now); // OB020 for a current sending name with a listed word
   const company = facts.find((f) => f.id === "company_name")?.value ?? null;
-  if (!company || company !== check.company_name || bannedWordIn(check.company_name) !== null) throw new OutreachSendError("OB020");
+  if (!company || company !== input.companyName || bannedWordIn(input.companyName) !== null) throw new OutreachSendError("OB020");
   const [boxRead, settingsRead, sheet] = await Promise.all([
-    db.select("sender_mailboxes", "first_name, last_name, sender_domains(domain, links_aligned_at)").eq("id", lead.mailbox_id),
+    db.select("sender_mailboxes", "first_name, last_name, sender_domains(domain, links_aligned_at)").eq("id", input.mailboxId),
     db.select("messaging_settings", "postal_address").limit(1),
     buildFactSheet(db, input.leadId, facts, input.now),
   ]);
@@ -77,17 +101,10 @@ export async function prepareOutreachSend(db: ScopedDb, input: { leadId: number;
   const unsubscribeUrl = domain.links_aligned_at ? `https://u.${domain.domain}/u/${token}` : appUrl(`/u/${token}`);
   let footer: string;
   try {
-    footer = renderFooter({ person: `${box.first_name} ${box.last_name}`, companyName: check.company_name, postal, site, date, link: unsubscribeUrl });
+    footer = renderFooter({ person: `${box.first_name} ${box.last_name}`, companyName: input.companyName, postal, site, date, link: unsubscribeUrl });
   } catch {
     throw new OutreachSendError("OUTREACH_FOOTER");
   }
   if (bannedWordIn(footer) !== null) throw new OutreachSendError("OB020"); // carry C217: the footer's words at send (the postal address, the site)
-  return {
-    send: {
-      channel: "email", purpose: "outreach", provider: "gmail", subject: input.subject, body: `${input.body}\n\n${footer}`, check_id: check.id,
-      mailbox_id: lead.mailbox_id, unsubscribe_token: token, ...(check.sent_by && { user_id: check.sent_by }),
-    },
-    mailboxId: lead.mailbox_id,
-    unsubscribeUrl,
-  };
+  return { footer, token, unsubscribeUrl };
 }

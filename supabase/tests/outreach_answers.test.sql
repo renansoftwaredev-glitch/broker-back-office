@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(65);
+select plan(68);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -140,10 +140,12 @@ select ok(has_function_privilege('service_role', 'public.outreach_reply_wait(big
           and not has_function_privilege('authenticated', 'public.outreach_reply_wait(bigint, bigint, date)', 'execute'), 'the wait is the service role''s');
 select ok(not has_function_privilege('authenticated', 'private.outreach_answered_only(bigint, bigint)', 'execute')
           and not has_function_privilege('service_role', 'private.outreach_lead_of(bigint, bigint)', 'execute')
-          and not has_function_privilege('service_role', 'private.outreach_answer_went(bigint, bigint)', 'execute'), 'the helpers are no role''s');
+          and not has_function_privilege('service_role', 'private.outreach_answer_went(bigint, bigint)', 'execute')
+          and not has_function_privilege('service_role', 'private.outreach_answer_thread(bigint, bigint)', 'execute'), 'the helpers are no role''s');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname in ('public', 'private') and p.proname in ('outreach_yes_start', 'outreach_answer_send', 'outreach_reply_wait', 'outreach_draft_revise',
-             'message_begin', 'send_gate', 'outreach_lead_of', 'outreach_answered_only', 'outreach_answer_went', 'outreach_appointment_deal', 'outreach_appointment_after')
+             'message_begin', 'send_gate', 'outreach_lead_of', 'outreach_answered_only', 'outreach_answer_went', 'outreach_answer_thread', 'outreach_appointment_deal',
+             'outreach_appointment_after')
              and not (coalesce(p.proconfig, '{}') @> array['search_path=""'])), 0, 'every function here pins an empty search path');
 
 -- ---------------------------------------------------------------- the deal (spec R6d 1)
@@ -181,6 +183,10 @@ union all select sha256(convert_to(pg_temp.token('nadia'), 'UTF8')), a, cal, pg_
 update private.booking_once set used_at = now() where token_hash = sha256(convert_to(pg_temp.token('used'), 'UTF8'));
 create function pg_temp.link(p_k text) returns jsonb language sql as $$ select jsonb_build_object('booking_link', 'https://app.example.test/b/t/' || pg_temp.token(p_k)) $$;
 select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('good')), 'send', 'with its one-time link');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), jsonb_build_object('booking_link', 'https://elsewhere.example.test/b/t/' || pg_temp.token('good'))),
+          'block:OUTREACH_ANSWER', 'never a link on another address');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), jsonb_build_object('booking_link', 'https://app.example.test/x/b/t/' || pg_temp.token('good'))),
+          'block:OUTREACH_ANSWER', 'nor on another path of ours');
 select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('used')), 'block:OUTREACH_ANSWER', 'never a used link');
 select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('late')), 'block:OUTREACH_ANSWER', 'nor an expired one');
 select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('nadia')), 'block:OUTREACH_ANSWER', 'nor one made for someone else');
@@ -279,6 +285,7 @@ select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 set local role authenticated;
 select is((outreach_answer_send((select a from fx), pg_temp.id('tara.answer1'), null) ->> 'mailbox_id')::bigint, (select priya from fx), 'the mailbox''s own person sends its answer');
 select is((outreach_draft_revise((select a from fx), pg_temp.id('tara.answer1'), '{}') ->> 'kind'), 'answer', 'the editor opens an answer that has not gone');
+select is(outreach_answer_send((select a from fx), pg_temp.id('tara.answer1'), null) ->> 'thread_id', 'th_tara', 'Send answers the thread the answer goes in');
 reset role;
 select pg_temp.answer('paula', (select old from fx), true, 2);
 update outreach_checks set superseded_by = pg_temp.id('paula.answer2') where id = pg_temp.id('paula.answer1');

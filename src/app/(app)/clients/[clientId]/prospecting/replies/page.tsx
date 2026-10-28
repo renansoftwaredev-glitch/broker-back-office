@@ -1,19 +1,24 @@
-import { Ban, CircleSlash, Clock, MailX, Pause, Plug, Reply, TriangleAlert } from "lucide-react";
+import { Ban, CircleCheck, CircleSlash, Clock, MailX, Pause, Plug, Reply, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { AnswerActions, DraftAnswerButton } from "@/components/prospecting/reply-answer";
 import { ReplyLabelForm, StopLiftForm } from "@/components/prospecting/reply-label";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } from "@/lib/data/load";
+import type { Json } from "@/lib/database.types";
 import { getClientTeam } from "@/lib/data/team";
-import { formatCount, formatDateTime } from "@/lib/format";
+import { dayWords, formatCount, formatDateTime } from "@/lib/format";
+import { answerState, BOOKING_NOTE, waitWords } from "@/lib/outreach/answer-words";
+import { waitsUntil } from "@/lib/outreach/answers";
 import { answerDue, type BoardGroup, clockWords, groupOf, needsLine } from "@/lib/outreach/replies/board";
 import { stopKeptWords } from "@/lib/outreach/lead-words";
-import { LABEL_DOES, LABEL_WORDS, REPLY_LABELS, type ReplyLabel } from "@/lib/outreach/replies/labels";
+import { LABEL_DOES, LABEL_WORDS, POSITIVE, REPLY_LABELS, type ReplyLabel } from "@/lib/outreach/replies/labels";
+import { staleChecks } from "@/lib/outreach/screens";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Replies" };
@@ -28,9 +33,23 @@ export const metadata = { title: "Replies" };
 // lifts a block the stop words wrote (Y4, Y6); a rejection reads as one (Y3); a chosen reply opens at its own place (Y15). Fix round 2 (Ruling
 // EN470 Z7): any reply whose stop-word block stands, relabelled or not, says "Blocked by the stop words", with the lift while nothing else
 // asks for the block.
+// Task R6d-2: the open reply in Needs you carries its drafted answer (the yes flow's: three findings, an offer whose fact exists, the
+// booking link at Send), with both checks' results; Send exists only there, on the opened answer, once both passed (Screen decisions 4 and
+// 7; EN418); Edit opens the structured editor; Check again while the Fact check could not run; "Draft the answer" when none was drafted. A
+// "not now" or out-of-office reply says the day it asked us to wait until, or that none could be read (R6d-1 not built 3).
 const INTRO = "Replies to prospecting email, read from the outreach mailboxes every 5 minutes. Replies from prospects are never answered automatically: a person answers each one.";
 
-type ReplyRead = { id: number; contact_id: number; mailbox_id: number; reply_label: ReplyLabel | null; label_by: string | null; subject: string | null; body: string | null; created_at: string };
+type ReplyRead = {
+  id: number; contact_id: number; mailbox_id: number; reply_label: ReplyLabel | null; label_by: string | null; subject: string | null; body: string | null; created_at: string;
+  waits_until: string | null;
+};
+type AnswerRead = {
+  id: number; lead_id: number; reply_message_id: number; revision: number; subject: string | null; body: string | null; structure: Json; rules_result: string;
+  rules_problems: Json; fact_result: string | null; fact_reasons: Json; passed: boolean | null; edited_by: string | null;
+};
+// the problems and reasons a check stored, as their words
+const textsOf = (value: Json, key: "message" | "reason"): string[] =>
+  (Array.isArray(value) ? value : []).map((p) => (typeof p === "string" ? p : p && typeof p === "object" && !Array.isArray(p) && typeof p[key] === "string" ? (p[key] as string) : "")).filter(Boolean);
 type SendRead = { id: number; contact_id: number; mailbox_id: number | null; subject: string | null; body: string | null; created_at: string; bounce_code: string | null; bounced_at: string | null };
 type OutRead = { contact_id: number; created_at: string; sent_by: string | null; step_run_id: number | null };
 type BoxRead = { id: number; address: string | null; first_name: string; last_name: string; status: string; readable: boolean; paused_kind: string | null; last_poll_at: string | null };
@@ -39,6 +58,7 @@ type Card = {
   business: string;
   first: string;
   email: string | null;
+  zone: string | null;
   answers: SendRead | null;
   group: BoardGroup;
   answer: OutRead | null;
@@ -78,7 +98,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     getClientPowers(clientId),
     getClientTeam(clientId),
     getUserId(),
-    supabase.from("messages").select("id, contact_id, mailbox_id, reply_label, label_by, subject, body, created_at")
+    supabase.from("messages").select("id, contact_id, mailbox_id, reply_label, label_by, subject, body, created_at, waits_until")
       .eq("client_id", clientId).eq("direction", "in").not("mailbox_id", "is", null).not("contact_id", "is", null).order("created_at", { ascending: false }).limit(300),
     supabase.from("messages").select("id, contact_id, mailbox_id, subject, body, created_at, bounce_code, bounced_at")
       .eq("client_id", clientId).eq("purpose", "outreach").in("bounce_code", ["GMAIL_BOUNCED", "GMAIL_REJECTED"]).order("bounced_at", { ascending: false }).limit(100),
@@ -101,14 +121,14 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const ids = [...new Set([...newest.keys(), ...bounces.map((b) => b.contact_id)])];
 
   const [contactRead, sendRead, outRead, apptRead] = ids.length === 0 ? [null, null, null, null] : await Promise.all([
-    supabase.from("contacts").select("id, first_name, last_name, email, company_id, companies(name)").eq("client_id", clientId).in("id", ids),
+    supabase.from("contacts").select("id, first_name, last_name, email, timezone, company_id, companies(name)").eq("client_id", clientId).in("id", ids),
     supabase.from("messages").select("id, contact_id, mailbox_id, subject, body, created_at, bounce_code, bounced_at").eq("client_id", clientId).eq("purpose", "outreach").eq("direction", "out")
       .in("contact_id", ids).order("created_at", { ascending: false }),
     supabase.from("messages").select("contact_id, created_at, sent_by, step_run_id").eq("client_id", clientId).eq("direction", "out").eq("channel", "email").in("contact_id", ids)
-      .order("created_at", { ascending: true }),
+      .in("status", ["sending", "sent", "delivered", "unknown", "demo"]).order("created_at", { ascending: true }),
     supabase.from("appointments").select("contact_id, starts_at, created_at").eq("client_id", clientId).neq("status", "cancelled").in("contact_id", ids),
   ]);
-  type ContactRead = { id: number; first_name: string | null; last_name: string | null; email: string | null; companies: { name: string } | { name: string }[] | null };
+  type ContactRead = { id: number; first_name: string | null; last_name: string | null; email: string | null; timezone: string | null; companies: { name: string } | { name: string }[] | null };
   const contacts = new Map((contactRead ? rows(contactRead, "load the prospects") as ContactRead[] : []).map((c) => [c.id, c]));
   const sends = sendRead ? (rows(sendRead, "load the emails they answered") as SendRead[]) : [];
   const outs = outRead ? (rows(outRead, "load the answers") as OutRead[]) : [];
@@ -118,7 +138,10 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const businessOf = (id: number) => {
     const c = contacts.get(id);
     const company = Array.isArray(c?.companies) ? c.companies[0] : c?.companies;
-    return { business: company?.name || [c?.first_name, c?.last_name].filter(Boolean).join(" ") || "A prospect", first: c?.first_name?.trim() || "They", email: c?.email ?? null };
+    return {
+      business: company?.name || [c?.first_name, c?.last_name].filter(Boolean).join(" ") || "A prospect", first: c?.first_name?.trim() || "They", email: c?.email ?? null,
+      zone: c?.timezone ?? null,
+    };
   };
   const nameOf = (userId: string | null) => (userId === null ? null : userId === me ? "you" : (team.find((m) => m.userId === userId)?.email ?? "a person"));
   const personOf = (mailboxId: number | null) => { const b = mailboxId === null ? null : boxes.get(mailboxId); return b ? `${b.first_name} ${b.last_name}` : "Our mailbox"; };
@@ -143,6 +166,28 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const closed = cards.filter((c) => c.group === "closed" && !spamPaused.includes(c));
   const late = needs.filter((c) => clockWords(c.due, now).late).length;
   const open = needs.find((c) => c.reply.id === chosen) ?? needs[0] ?? null;
+  // the open reply's drafted answer (its newest revision), whether it quotes a fact no longer current, and whether its run's calendar books
+  const answerRead = open ? await supabase.from("outreach_checks")
+    .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by")
+    .eq("client_id", clientId).eq("kind", "answer").eq("reply_message_id", open.reply.id).is("superseded_by", null).limit(1) : null;
+  const answer = answerRead ? ((rows(answerRead, "load the answer") as AnswerRead[])[0] ?? null) : null;
+  const [stale, runRead] = answer
+    ? await Promise.all([staleChecks(supabase, clientId, [answer]), supabase.from("outbound_leads").select("outbound_runs(calendar_id)").eq("client_id", clientId).eq("id", answer.lead_id)])
+    : [new Set<number>(), null];
+  type RunRead = { outbound_runs: { calendar_id: number | null } | { calendar_id: number | null }[] | null };
+  const run = runRead ? (rows(runRead, "load the run") as RunRead[])[0]?.outbound_runs : null;
+  const booking = (Array.isArray(run) ? run[0] : run)?.calendar_id != null;
+  const answerCheck = answer && answerState({
+    rulesResult: answer.rules_result, factResult: answer.fact_result, passed: answer.passed === true, stale: stale.has(answer.id),
+    problems: textsOf(answer.rules_problems, "message"), factReasons: textsOf(answer.fact_reasons, "reason"),
+  });
+  // the wait a "not now" or out-of-office reply asked for, and whether its day was read from the reply
+  const waitLine = (c: Card) => {
+    const label = c.reply.reply_label;
+    if (label !== "not_now" && label !== "out_of_office") return null;
+    const read = c.reply.waits_until !== null && waitsUntil(label, c.reply.body ?? "", new Date(c.reply.created_at), c.zone ?? zone).read;
+    return waitWords(label, c.reply.waits_until, read, dayWords);
+  };
   const unreadable = [...boxes.values()].filter((b) => b.status === "connected" && !b.readable);
   const options = REPLY_LABELS.map((value) => ({ value, label: LABEL_WORDS[value] }));
   const liftOptions = options.filter((o) => o.value !== "stop" && o.value !== "spam");
@@ -259,6 +304,32 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                       </p>
                       <p className="mt-2 text-[0.9375rem] leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{open.reply.body || "No text: open it in the mailbox."}</p>
                     </div>
+                    <section aria-labelledby="answer-title" className="flex min-w-0 flex-col gap-3 rounded-lg border p-4">
+                      <h4 id="answer-title" className="text-sm font-semibold">{answer ? `Your answer, from ${personOf(open.reply.mailbox_id)}` : "Your answer"}</h4>
+                      {answer && answerCheck ? (
+                        <>
+                          <p className="meta">{`Version ${answer.revision}${answer.edited_by ? ", edited" : ""}`}</p>
+                          <div className="flex min-w-0 flex-col gap-2 text-sm">
+                            <p className="font-medium [overflow-wrap:anywhere]">{answer.subject}</p>
+                            <p className="whitespace-pre-wrap leading-6 [overflow-wrap:anywhere]">{answer.body}</p>
+                          </div>
+                          <p className="meta">{booking ? BOOKING_NOTE.link : BOOKING_NOTE.none}</p>
+                          <p className={cn("flex items-start gap-2 text-sm", answerCheck.send ? "text-success" : "text-warning")}>
+                            {answerCheck.send ? <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> : <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
+                            <span className="[overflow-wrap:anywhere]">{answerCheck.words}</span>
+                          </p>
+                          <AnswerActions clientId={clientId} checkId={answer.id} business={open.business} structure={answer.structure} editHref={`${base}/replies/answer/${answer.id}`}
+                            send={answerCheck.send} checkAgain={answerCheck.checkAgain} />
+                        </>
+                      ) : open.reply.reply_label !== null && POSITIVE.has(open.reply.reply_label) ? (
+                        <>
+                          <p className="text-sm">No answer is drafted yet. Drafting it makes their deal in Sales and starts the full site check too.</p>
+                          <DraftAnswerButton clientId={clientId} messageId={open.reply.id} business={open.business} />
+                        </>
+                      ) : (
+                        <p className="text-sm">Choose a label first: an answer is drafted for a reply that is interested, wants a time or has a question.</p>
+                      )}
+                    </section>
                     <p className="meta">
                       {open.reply.reply_label === null ? "The reply has no label yet: choose one. " : ""}
                       Replies from prospects are never answered automatically. A person sends every answer.{" "}
@@ -274,7 +345,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
             <Rows empty="Nobody we answered is waiting." items={waiting.map((c) => ({
               key: c.reply.id, business: c.business, meta: c.first, label: c.reply.reply_label, contact: c.reply.contact_id,
               words: c.answer ? `Answer sent ${formatDateTime(c.answer.created_at, zone)}${nameOf(c.answer.sent_by) ? ` by ${nameOf(c.answer.sent_by)}` : ""}. No reply yet.`
-                : "Asked us to write again later. The sequence stopped; a person writes when they asked.",
+                : (waitLine(c) ?? "Asked us to write again later. The sequence stopped; a person writes when they asked."),
               more: (
                 <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
                   {labelForm(c)}
@@ -328,7 +399,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
             <Rows empty="No reply is closed yet." clientId={clientId} items={[
               ...closed.map((c) => ({
                 key: c.reply.id, business: c.business, meta: c.first, label: c.reply.reply_label, contact: c.reply.contact_id,
-                words: c.reply.reply_label ? LABEL_DOES[c.reply.reply_label] : "",
+                words: [c.reply.reply_label ? LABEL_DOES[c.reply.reply_label] : "", c.reply.reply_label === "out_of_office" && c.reply.waits_until ? waitLine(c) : null].filter(Boolean).join(" "),
                 more: (
                   <div className="flex min-w-0 flex-col gap-3">
                     {c.reply.reply_label === "stop" && (
