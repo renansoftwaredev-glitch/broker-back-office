@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { BLOCK_SOURCE_WORDS } from "@/lib/outreach/lead-words";
+import { BLOCK_SOURCE_WORDS, stopKeptWords } from "@/lib/outreach/lead-words";
 
 test("each block source the database allows has words, and only those", () => {
   const dir = join(process.cwd(), "supabase/migrations");
@@ -13,4 +13,13 @@ test("each block source the database allows has words, and only those", () => {
   expect(sources).toContain("not_interested");
   expect(Object.keys(BLOCK_SOURCE_WORDS).sort()).toEqual([...sources].sort());
   for (const words of Object.values(BLOCK_SOURCE_WORDS)) expect(words).toMatch(/^[A-Z][^.]*[a-z)]$/);
+});
+
+// EN472 W3: why a stop the stop words read has no lift (outreach_stop_blocks' kept_by: another block's source, the used link, another reply)
+test("says why a kept stop has no lift", () => {
+  expect(stopKeptWords("link")).toBe("No lift: this address is blocked for another reason too. Used the stop link in a prospecting email.");
+  expect(stopKeptWords("manual")).toBe("No lift: this address is blocked for another reason too. Added to Do not contact by a person.");
+  expect(stopKeptWords("erasure")).toBe("No lift: this address is blocked for another reason too. Erased on request.");
+  expect(stopKeptWords("reply")).toBe("No lift: this address is blocked for another reason too. Another reply from it asked to stop, called our email spam or said not interested.");
+  expect(stopKeptWords("something_new")).toBe("No lift: this address is blocked for another reason too.");
 });

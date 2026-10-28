@@ -153,6 +153,8 @@ describe("an ended lead (R6c-3's state ended)", () => {
       expect(words, code).not.toMatch(/_|\bob\d/i);
     }
     expect(endedWords("held_too_long:ob049")).toBe("Ended: it waited more than 5 business days to send, because its address source was stopped");
+    // EN472 W3: OB015 also holds a mailbox whose mail could not be read for 30 minutes
+    expect(endedWords("held_too_long:ob015")).toBe("Ended: it waited more than 5 business days to send, because its mailbox was not connected or its mail could not be read");
   });
   // R6c-4 merge gate (C232, EN465 N1): a Ready or approved lead whose address source is stopped says so; a lifted stop or a contacted lead does not
   it("says a lead's address source is stopped while the stop stands and its first email has not gone", () => {

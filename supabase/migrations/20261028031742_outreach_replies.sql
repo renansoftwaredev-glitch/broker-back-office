@@ -33,8 +33,12 @@
 --    message that fails 3 polls in a row is passed over and recorded (its Gmail id and the failure's code, never its content: the cursor moves
 --    past it), and a Health problem names the mailbox (private.health_check re-created below). Fix round 2 (EN470 Z6): a mailbox whose poll
 --    has failed for 30 minutes [A] in a row is held from sending (OB015) until a poll succeeds; it stays readable, so it needs no reconnect.
+--  * Before the merge gate (Ruling EN472): blocks carry the order they were written in (id), so outreach_blocked names a stable source (W2); a
+--    hold of more than 2 hours (failed polls, or the backlog: backlog_since) is a Health problem, and the board reads why a stop-word block is
+--    kept (W3).
 -- Re-created from their newest bodies, grants restated: public.ai_reply_handover (20261020000632_ai_replies.sql), public.sender_mailbox_connected
--- (20261027003258_sender_mailboxes.sql), private.outreach_blocks_kept (20261025192817_outbound_core.sql), private.mailbox_signals,
+-- (20261027003258_sender_mailboxes.sql), private.outreach_blocks_kept and (EN472 W2) private.outreach_blocked (20261025192817_outbound_core.sql),
+-- private.mailbox_signals,
 -- private.send_gate (10 arguments) and private.health_check (20261027124254_outreach_deliverability.sql). Called, not re-created:
 -- private.outreach_block_write (20261025192817), private.outreach_block_write_hashed (20261027064349), private.email_canonical,
 -- private.email_hash (20261013100629), public.engine_event_add (20261011050739), private.require_client_access, require_client_admin
@@ -48,7 +52,9 @@ alter table private.outreach_blocks drop constraint outreach_blocks_source_check
 -- was one per address and scope, the first source's: a later request wrote nothing, and lifting the first removed it too). The writers'
 -- "on conflict on constraint outreach_blocks_key do nothing" now keeps the first block of each source.
 alter table private.outreach_blocks drop constraint outreach_blocks_key,
-  add constraint outreach_blocks_key unique nulls not distinct (kind, value_sha256, client_id, source);
+  add constraint outreach_blocks_key unique nulls not distinct (kind, value_sha256, client_id, source),
+  -- EN472 W2: the order blocks were written in, so ties on created_at break the same way every time
+  add column id bigint generated always as identity;
 
 alter table public.conversations drop constraint conversations_ai_pause_check,
   add constraint conversations_ai_pause_check check (ai_pause in ('paused', 'person', 'unsure', 'checks', 'limit', 'topic', 'used_up', 'late', 'claim', 'blocked',
@@ -62,7 +68,25 @@ alter table public.sender_mailboxes
   -- fix round 2 (EN470 Z5): a re-read of the inbox and Spam after an out-of-date cursor, saved page by page so it resumes across runs: the
   -- window's start (null: none pending) and Gmail's token for its next page (null: the first)
   add column resync_after timestamptz,
-  add column resync_page text check (char_length(resync_page) <= 500);
+  add column resync_page text check (char_length(resync_page) <= 500),
+  -- EN472 W3: when the backlog hold began (null while there is none), for the Health problem of one that lasts
+  add column backlog_since timestamptz;
+
+-- EN472 W3: backlog_since follows backlog_pending, whoever writes it (the reconnect, the poll): set when the hold begins, kept while it is set
+-- again, cleared when it ends
+create function private.sender_mailbox_backlog_since() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  new.backlog_since := case when not new.backlog_pending then null
+                            when tg_op = 'UPDATE' and old.backlog_pending then coalesce(old.backlog_since, now())
+                            else now() end;
+  return new;
+end;
+$$;
+revoke execute on function private.sender_mailbox_backlog_since() from public, anon, authenticated, service_role;
+create trigger sender_mailbox_backlog_since before insert or update of backlog_pending on public.sender_mailboxes
+  for each row execute function private.sender_mailbox_backlog_since();
 -- the Gmail thread the send went in, stored when it went (fix round 1, review Y13)
 alter table private.outreach_links add column thread_id text check (thread_id ~ '^[A-Za-z0-9_-]{1,100}$');
 create index outreach_links_thread_idx on private.outreach_links (client_id, thread_id) where thread_id is not null;
@@ -115,6 +139,35 @@ begin
   return v_found;
 end;
 $$;
+
+-- EN472 W2: as in 20261025192817_outbound_core.sql, with a tie on created_at (one transaction writes several blocks of an address now: one
+-- per source) going to the first written (the lower id), so the source it names is stable.
+-- The source of a block that stops outreach to this address, domain (given, or the address's own) or number for p_client (its own blocks
+-- and the platform's), or null. A number must be E.164 (22023), as the writer stores it: a number in another form is a caller's mistake,
+-- never "not blocked".
+create or replace function private.outreach_blocked(p_client bigint, p_email text, p_domain text, p_phone text) returns text
+language plpgsql stable set search_path = ''
+as $$
+declare
+  v_email text := private.email_canonical(p_email);
+  v_domain text := regexp_replace(private.email_canonical(p_domain), '^www\.', '');
+  v_phone text := btrim(p_phone);
+begin
+  if v_phone !~ '^\+[1-9][0-9]{1,14}$' then
+    raise exception 'Check a number in E.164, like +12125550100.' using errcode = '22023';
+  end if;
+  return (select b.source
+          from private.outreach_blocks b
+          where (b.client_id is null or b.client_id = p_client)
+            and ((b.kind = 'email' and b.value_sha256 = private.email_hash(v_email))
+              or (b.kind = 'domain' and (b.value_sha256 = private.email_hash(v_domain)
+                                         or b.value_sha256 = private.email_hash(regexp_replace(substring(v_email from '@(.*)$'), '^www\.', ''))))
+              or (b.kind = 'phone' and b.value_sha256 = private.phone_hash(v_phone)))
+          order by b.created_at, b.id
+          limit 1);
+end;
+$$;
+revoke execute on function private.outreach_blocked(bigint, text, text, text) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the send a reply or a bounce answers
 
@@ -324,9 +377,10 @@ end;
 $$;
 
 -- Fix round 2 (EN470 Z1, Z7): the stop words' client block for reply p_message: null when there is none to lift (the reply is not a stop the
--- stop words read, now or before a person's relabel; a person labelled it stop again; or the block is gone); 'kept' while anything else asks
--- to block the address in the client: another block of it (its unsubscribe link, Do not contact, a bounce, another label's, an erasure), a
--- used unsubscribe link, or another reply of it labelled stop, spam or not interested; else 'open' (an owner or admin may lift it).
+-- stop words read, now or before a person's relabel; a person labelled it stop again; or the block is gone); while anything else asks to block
+-- the address in the client, what (EN472 W3: so the board says why there is no lift): another block of it, by its source (its unsubscribe
+-- link, Do not contact, a bounce, another label's, an erasure), 'link' (a used unsubscribe link), or 'reply' (another reply of it labelled
+-- stop, spam or not interested); else 'open' (an owner or admin may lift it).
 create function private.outreach_stop_block(p_client bigint, p_message bigint) returns text
 language sql stable set search_path = ''
 as $$
@@ -337,13 +391,14 @@ as $$
                               and a.object_id = m.id::text and a.before ->> 'label' = 'stop' and a.before ->> 'by' = 'rule')))
          or not exists (select 1 from private.outreach_blocks b where b.scope = 'client' and b.client_id = p_client and b.kind = 'email' and b.value_sha256 = x.hash
                         and b.source = 'stop_reply') then null
-    when exists (select 1 from private.outreach_blocks b where (b.client_id is null or b.client_id = p_client) and b.kind = 'email' and b.value_sha256 = x.hash
-                 and not (b.scope = 'client' and b.source = 'stop_reply'))
-      or exists (select 1 from private.outreach_links l where l.client_id = p_client and l.email_sha256 = x.hash and l.unsubscribed_at is not null)
-      or exists (select 1 from public.messages r join public.contacts c on c.client_id = r.client_id and c.id = r.contact_id
-                 where r.client_id = p_client and r.direction = 'in' and r.mailbox_id is not null and r.id <> m.id
-                   and r.reply_label in ('stop', 'spam', 'not_interested') and private.email_hash(private.email_canonical(c.email)) = x.hash) then 'kept'
-    else 'open' end
+    else coalesce(
+      (select b.source from private.outreach_blocks b where (b.client_id is null or b.client_id = p_client) and b.kind = 'email' and b.value_sha256 = x.hash
+         and not (b.scope = 'client' and b.source = 'stop_reply') order by b.created_at, b.id limit 1),
+      (select 'link' where exists (select 1 from private.outreach_links l where l.client_id = p_client and l.email_sha256 = x.hash and l.unsubscribed_at is not null)),
+      (select 'reply' where exists (select 1 from public.messages r join public.contacts c on c.client_id = r.client_id and c.id = r.contact_id
+                                    where r.client_id = p_client and r.direction = 'in' and r.mailbox_id is not null and r.id <> m.id
+                                      and r.reply_label in ('stop', 'spam', 'not_interested') and private.email_hash(private.email_canonical(c.email)) = x.hash)),
+      'open') end
   from public.messages m
   left join public.contacts k on k.client_id = m.client_id and k.id = m.contact_id
   cross join lateral (select private.email_hash(private.email_canonical(k.email)) as hash) x
@@ -351,16 +406,16 @@ as $$
 $$;
 
 -- Fix round 2 (EN470 Z7): the account's replies whose stop-word block stands, relabelled or not, and whether an owner or admin may lift it now
--- (Replies shows "Blocked by the stop words" and the lift). Any member who reaches Trifecta's own account. ponytail: one check per reply of
--- the account; a stop-block table if replies outgrow a page.
-create function public.outreach_stop_blocks(p_client_id bigint) returns table (message_id bigint, liftable boolean)
+-- (Replies shows "Blocked by the stop words" and the lift), else what keeps it (kept_by: EN472 W3, the board says why there is no lift). Any
+-- member who reaches Trifecta's own account. ponytail: one check per reply of the account; a stop-block table if replies outgrow a page.
+create function public.outreach_stop_blocks(p_client_id bigint) returns table (message_id bigint, liftable boolean, kept_by text)
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
   perform private.require_client_access(p_client_id);
   perform private.require_own_account(p_client_id);
   return query
-  select s.id, s.state = 'open'
+  select s.id, s.state = 'open', nullif(s.state, 'open')
   from (select m.id, private.outreach_stop_block(p_client_id, m.id) as state from public.messages m
         where m.client_id = p_client_id and m.direction = 'in' and m.mailbox_id is not null) s
   where s.state is not null;
@@ -909,7 +964,7 @@ end;
 $$;
 revoke execute on function private.send_gate(bigint, bigint, text, text, bigint, text, text, boolean, timestamptz, jsonb) from public, anon, authenticated, service_role;
 
--- As in 20261027124254, with the outreach_skipped problem.
+-- As in 20261027124254, with the outreach_skipped problem and (EN472 W3) the outreach_held problem.
 create or replace function private.health_check() returns integer
 language plpgsql security definer set search_path = ''
 as $$
@@ -1111,6 +1166,22 @@ begin
     from public.sender_mailboxes b join public.clients c on c.id = b.client_id
     cross join lateral (select max(x.skipped_at) as at from private.outreach_poll_failures x where x.client_id = b.client_id and x.mailbox_id = b.id) f
     where f.at > now() - interval '7 days' and c.deleted_at is null and private.is_trifecta_account(c.id)
+    union all
+    -- EN472 W3: an outreach mailbox the send gate has held more than 2 hours [A]: its polls failing (the hold begins 30 minutes in: OB015), or
+    -- the mail it missed still being read (OB052); it clears by itself once the mailbox is read
+    select 'outreach_held:' || b.id,
+           format('%s has been held from sending for more than 2 hours: %s.', left(b.address, 100),
+                  case when x.failing then 'its mail could not be read since ' || to_char(b.poll_failing_since at time zone c.timezone, 'Mon FMDD, FMHH12:MI AM')
+                       else 'it is still reading the mail it missed' end),
+           case when x.failing
+             then 'Open Settings, Sending, in Trifecta''s own account. The poll tries again every minute, and the mailbox sends again by itself once a read ' ||
+                  'works; if it says Broken: reconnect, reconnect it. This clears by itself once the mailbox is read.'
+             else 'Nothing to do yet: the poll reads the missed mail (up to 30 days back) a page at a time, and the mailbox sends again by itself once it ' ||
+                  'is read. If this lasts a day, check the mailbox on Settings, Sending. This clears by itself once the missed mail is read.' end
+    from public.sender_mailboxes b join public.clients c on c.id = b.client_id
+    cross join lateral (select coalesce(b.poll_failing_since <= now() - interval '150 minutes', false) as failing) x
+    where b.status = 'connected' and b.readable and c.deleted_at is null and private.is_trifecta_account(c.id)
+      and (x.failing or b.backlog_since <= now() - interval '2 hours')
   loop
     v_keys := v_keys || v_found.key;
     insert into public.health_problems as h (key, words, todo) values (v_found.key, left(v_found.words, 220), v_found.todo)

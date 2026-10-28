@@ -169,7 +169,7 @@ const ENDED: Record<string, string> = {
 // every hold that can end a prospecting lead (held_too_long:<code>, R6c-4's C226): the outreach gate's and the engine's (the merge's C232)
 const HELD: Record<string, string> = {
   ob011: "its mailbox was paused",
-  ob015: "no outreach mailbox was connected",
+  ob015: "its mailbox was not connected or its mail could not be read", // EN472 W3
   ob052: "its mailbox was reading the mail it missed first", // R6d-1 fix round 2 (EN470 Z5)
   ob029: "it was written for another sender than its mailbox",
   ob049: "its address source was stopped",
@@ -242,3 +242,13 @@ export const BLOCK_SOURCE_WORDS: Record<string, string> = {
   bounce: "The address does not exist (its email bounced)",
   not_interested: "Replied not interested",
 };
+
+/**
+ * EN472 W3: why a stop the stop words read has no lift (outreach_stop_blocks' kept_by): another block of the address (its source), the
+ * email's own stop link used ("link"), or another reply of the address ("reply").
+ */
+export function stopKeptWords(reason: string): string {
+  const why = reason === "reply" ? "Another reply from it asked to stop, called our email spam or said not interested"
+    : BLOCK_SOURCE_WORDS[reason === "link" ? "unsubscribe" : reason];
+  return `No lift: this address is blocked for another reason too.${why ? ` ${why}.` : ""}`;
+}

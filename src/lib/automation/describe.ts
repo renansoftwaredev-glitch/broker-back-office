@@ -401,7 +401,7 @@ export const REASON_TEXT: Record<string, string> = {
   // Task R6c-3: the gate's outreach branch (spec "The one gate"), the send and Send by hand
   OUTREACH_STOPPED: "Stop all prospecting email is on (Settings, Sending)",
   OUTREACH_BLOCKED: "this address or its domain asked not to get prospecting email, so it is never emailed again",
-  OB015: "prospecting email is off, or the lead's mailbox cannot be read or is not connected (Settings, Sending)",
+  OB015: "prospecting email is off, or the lead's mailbox is not connected or cannot be read, or its mail could not be read for 30 minutes (Settings, Sending)", // EN472 W3
   OB011: "the lead's mailbox is paused (Settings, Sending)",
   WAITING_FOR_SEND: "this run sends by hand: it waits for a person to press Send",
   OUTREACH_WINDOW: "prospecting email goes Monday to Friday, 9 a.m. to 5 p.m. where the business is",

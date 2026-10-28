@@ -538,3 +538,8 @@ test("a prospecting email held by a paused mailbox says why the mailbox is pause
   expect(describeEvent(held({ reason: "A reply called our email spam." }), ctx)).toBe("Held: the lead's mailbox is paused: A reply called our email spam, tries again 11:00 AM Tue (contact's zone America/New_York)");
   expect(describeEvent(held({}), ctx)).toBe("Held: the lead's mailbox is paused (Settings, Sending), tries again 11:00 AM Tue (contact's zone America/New_York)");
 });
+
+// R6d-1 EN472 W3: the gate's OB015 also holds a mailbox whose mail could not be read for 30 minutes
+test("OB015 says the mailbox's mail could not be read for 30 minutes", () => {
+  expect(reasonText("OB015")).toContain("its mail could not be read for 30 minutes");
+});

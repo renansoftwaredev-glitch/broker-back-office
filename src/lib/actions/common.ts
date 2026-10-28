@@ -257,7 +257,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // sender, Send by hand on an email no person approved, and runs that write prospecting email moved onto a version with no prospecting
   // email step. The next free code is OB032.
   OB011: "This mailbox is paused. A person resumes it on Settings → Sending.",
-  OB015: "Prospecting email is off until an outreach mailbox is connected.",
+  OB015: "Prospecting email is off, or the outreach mailbox is not connected, cannot be read, or its mail could not be read for the last 30 minutes.", // EN472 W3
   OB029: "This email was written for another sender than the mailbox it goes from. Write it again for this mailbox.",
   OB030: "Approve this email before you send it.",
   OB031: "These contacts are in a prospecting email sequence, and the published version has no prospecting email step. Publish a version with one before you move them.",

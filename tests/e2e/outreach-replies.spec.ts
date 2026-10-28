@@ -74,6 +74,7 @@ test.describe.serial("Replies", () => {
         ('Pinfish HVAC', 'Paul', 'out_of_office', 'dana', 500, 'I am out of the office until Monday.'),
         ('Bramble Pipe and Drain', 'Andre', 'stop', 'dana', 600, 'Stop.'),
         ('Mangrove Air', 'Rosa', 'not_now', 'dana', 700, 'Not now. Stop by the shop in spring.'),
+        ('Sandbar Heating', 'Hal', 'stop', 'dana', 800, 'Stop.'),
         ('Pinecrest Cooling', 'Pat', 'bounce', 'dana', 0, null)),
       co as (insert into public.companies (client_id, name, domain) select ${clientId}, v.company, lower(regexp_replace(v.company, '[^A-Za-z]', '', 'g')) || '.example' from v returning id, name, domain),
       k as (insert into public.contacts (client_id, first_name, email, company_id) select ${clientId}, v.first, lower(v.first) || '@' || co.domain, co.id from v join co on co.name = v.company
@@ -95,6 +96,9 @@ test.describe.serial("Replies", () => {
     localQuery(`select private.outreach_block_write('client', ${clientId}, 'email', 'andre@bramblepipeanddrain.example', 'stop_reply')`);
     // fix round 2 (EN470 Z7): the stop words read Rosa's reply as stop, and a person relabelled it Not now; the block stands
     localQuery(`select private.outreach_block_write('client', ${clientId}, 'email', 'rosa@mangroveair.example', 'stop_reply')`);
+    // EN472 W3: Hal's stop-word block, and a person's Do not contact on the same address: no lift, and the board says why
+    localQuery(`select private.outreach_block_write('client', ${clientId}, 'email', 'hal@sandbarheating.example', 'stop_reply'),
+      private.outreach_block_write('client', ${clientId}, 'email', 'hal@sandbarheating.example', 'manual')`);
     localQuery(`with m as (update public.messages set label_by = 'person' where client_id = ${clientId} and body = 'Not now. Stop by the shop in spring.' returning id)
       insert into public.audit_log (agency_id, client_id, action, object_type, object_id, before, after)
       select c.agency_id, c.id, 'outreach.reply_labelled', 'message', m.id::text, '{"label": "stop", "by": "rule"}', '{"label": "not_now"}' from m, public.clients c
@@ -111,7 +115,7 @@ test.describe.serial("Replies", () => {
     await expect(page.getByText("4 replies need an answer.")).toBeVisible();
     await expect(page.getByText("The aim is a person's answer within 2 business hours; 1 is past it.")).toBeVisible();
     const groups = page.getByRole("navigation", { name: "Reply groups" });
-    await expect(groups.getByRole("link")).toHaveText(["Needs you4", "Waiting on them3", "Booked0", "Closed6"]);
+    await expect(groups.getByRole("link")).toHaveText(["Needs you4", "Waiting on them3", "Booked0", "Closed7"]);
 
     // Needs you: the most urgent first, each with its clock; Banyan Comfort is past the 2 hours and open
     const list = page.getByRole("list", { name: "Replies that need an answer" });
@@ -153,6 +157,9 @@ test.describe.serial("Replies", () => {
     const bramble = closed.getByRole("listitem").filter({ hasText: "Bramble Pipe and Drain" });
     await expect(bramble).toContainText("Said stop. The address is blocked for good before the next send.");
     await expect(bramble).toContainText(/Andre replied .*, read as stop by the stop words/); // fix round 1 (EN468 Y6): a stop shows its text
+    const sandbar = closed.getByRole("listitem").filter({ hasText: "Sandbar Heating" });
+    await expect(sandbar).toContainText("No lift: this address is blocked for another reason too. Added to Do not contact by a person."); // EN472 W3
+    await expect(sandbar.getByRole("button", { name: "Not a stop? Lift the block" })).toHaveCount(0);
     await expect(spam.getByLabel("Label", { exact: true })).toHaveValue("spam"); // fix round 1 (EN468 Y4): the spam card's label form
     await expect(closed.getByRole("listitem").filter({ hasText: "Pinecrest Cooling" })).toContainText("The address no longer exists. Counted toward the mailbox's bounces");
     await axe(page);

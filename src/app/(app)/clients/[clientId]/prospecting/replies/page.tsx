@@ -12,6 +12,7 @@ import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } f
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { answerDue, type BoardGroup, clockWords, groupOf, needsLine } from "@/lib/outreach/replies/board";
+import { stopKeptWords } from "@/lib/outreach/lead-words";
 import { LABEL_DOES, LABEL_WORDS, REPLY_LABELS, type ReplyLabel } from "@/lib/outreach/replies/labels";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -91,8 +92,9 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const now = new Date();
   if (sentCount.error) throw new Error(`could not count the prospecting emails (${sentCount.error.code})`);
   const boxes = new Map((rows(boxRead, "load the mailboxes") as BoxRead[]).map((b) => [b.id, b]));
-  // the replies whose stop-word block stands: whether it may be lifted now (nothing else asks for it)
-  const stopBlocks = new Map((rows(stopRead, "load the stop-word blocks") as { message_id: number; liftable: boolean }[]).map((b) => [b.message_id, b.liftable]));
+  // the replies whose stop-word block stands: whether it may be lifted now (nothing else asks for it), else what keeps it (EN472 W3)
+  type StopRead = { message_id: number; liftable: boolean; kept_by: string | null };
+  const stopBlocks = new Map((rows(stopRead, "load the stop-word blocks") as StopRead[]).map((b) => [b.message_id, b]));
   const newest = new Map<number, ReplyRead>();
   for (const r of rows(replyRead, "load the replies") as ReplyRead[]) if (!newest.has(r.contact_id)) newest.set(r.contact_id, r);
   const bounces = (rows(bounceRead, "load the bounces") as SendRead[]).filter((b) => !newest.has(b.contact_id));
@@ -145,8 +147,12 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const options = REPLY_LABELS.map((value) => ({ value, label: LABEL_WORDS[value] }));
   const liftOptions = options.filter((o) => o.value !== "stop" && o.value !== "spam");
   const labelForm = (c: Card) => <ReplyLabelForm key={c.reply.id} clientId={clientId} messageId={c.reply.id} label={c.reply.reply_label} business={c.business} options={options} />;
-  const stopLift = (c: Card) =>
-    powers.admin && stopBlocks.get(c.reply.id) === true && <StopLiftForm clientId={clientId} messageId={c.reply.id} business={c.business} options={liftOptions} />;
+  // the lift while nothing else asks for the block; else why there is none (EN472 W3)
+  const stopLift = (c: Card) => {
+    const block = stopBlocks.get(c.reply.id);
+    if (block?.kept_by) return <p className="meta max-w-prose">{stopKeptWords(block.kept_by)}</p>;
+    return powers.admin && block?.liftable && <StopLiftForm clientId={clientId} messageId={c.reply.id} business={c.business} options={liftOptions} />;
+  };
   // a reply relabelled after the stop words read it as stop, whose block stands (EN470 Z7)
   const stopChip = (c: Card) =>
     stopBlocks.has(c.reply.id) && c.reply.reply_label !== "stop" && <Chip tone="danger"><Ban aria-hidden="true" />Blocked by the stop words</Chip>;

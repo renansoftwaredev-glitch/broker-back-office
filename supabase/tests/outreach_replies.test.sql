@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(146);
+select plan(152);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -509,11 +509,14 @@ set local role authenticated;
 select lives_ok($$select outreach_reply_relabel((select a from fx), pg_temp.id('againstop_reply'), 'interested'), outreach_reply_relabel((select a from fx), pg_temp.id('againstop_reply'), 'stop'),
                          outreach_reply_relabel((select a from fx), pg_temp.id('relabelstop_reply'), 'not_now')$$,
                 'staff relabel two rule stops; one of them is labelled stop again');
--- Z7: the board reads every reply whose stop-word block stands, and whether it may be lifted
-select is((select array_agg(i.k || ':' || s.liftable order by i.k) from outreach_stop_blocks((select a from fx)) s join ids i on i.id = s.message_id
-           where i.k in ('linkstop_reply', 'dncstop_reply', 'erasestop_reply', 'twostop_reply', 'nopestop_reply2', 'againstop_reply', 'relabelstop_reply', 'falsestop_reply', 'falsestop2_reply')),
-          array['dncstop_reply:false', 'erasestop_reply:false', 'linkstop_reply:false', 'nopestop_reply2:false', 'relabelstop_reply:true', 'twostop_reply:false'],
-          'Z7: the board reads each reply whose stop-word block stands (relabelled or not), and which may be lifted; not one a person labelled stop again, nor a lifted one');
+-- Z7: the board reads every reply whose stop-word block stands, and whether it may be lifted; EN472 W3: and what else keeps it (another
+-- block's source, the used link, or another reply)
+select is((select array_agg(i.k || ':' || s.liftable || ':' || coalesce(s.kept_by, '') order by i.k) from outreach_stop_blocks((select a from fx)) s join ids i on i.id = s.message_id
+           where i.k in ('linkstop_reply', 'dncstop_reply', 'erasestop_reply', 'twostop_reply', 'nopestop_reply2', 'againstop_reply', 'relabelstop_reply', 'falsestop_reply',
+                         'falsestop2_reply', 'oldlink_reply')),
+          array['dncstop_reply:false:manual', 'erasestop_reply:false:erasure', 'linkstop_reply:false:unsubscribe', 'nopestop_reply2:false:reply', 'oldlink_reply:false:link',
+                'relabelstop_reply:true:', 'twostop_reply:false:reply'],
+          'Z7: the board reads each reply whose stop-word block stands (relabelled or not), whether it may be lifted and what else keeps it; not one a person labelled stop again, nor a lifted one');
 select throws_ok($$select outreach_stop_blocks((select x from fx))$$, 'OB001', null, 'Trifecta''s own account''s only');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('linkstop_reply'), 'interested')$$, 'OB051', null, 'Z1: refused while the address''s own unsubscribe link stands');
@@ -554,6 +557,39 @@ select private.health_check();
 select is((select array[words ~ 'was passed over on [A-Z][a-z]{2} [0-9]{1,2},', todo ~ 'read its mail from', todo ~ 'before then'] from health_problems
            where key = 'outreach_skipped:' || (select b1 from fx) and resolved_at is null), array[true, false, true],
           'Z9: the date is when the message was passed over, and the mail to read is what came before then');
+
+-- ================================================================ before the merge gate (Ruling EN472)
+
+-- ---------------------------------------------------------------- W2: the block check names a stable source
+
+-- two blocks of one address written in one transaction (the same created_at): the lower id is named, whatever their order on disk
+insert into private.outreach_blocks (id, scope, client_id, kind, value_sha256, source) overriding system value
+  select 2000000000, 'client', a, 'email', private.email_hash('tie@harborair.example'), 'unsubscribe' from fx;
+select private.outreach_block_write('client', (select a from fx), 'email', 'tie@harborair.example', 'manual');
+select is(private.outreach_blocked((select a from fx), 'tie@harborair.example', null, null), 'manual', 'W2: a tie on created_at goes to the lower id, never to the order on disk');
+
+-- ---------------------------------------------------------------- W3: a hold that lasts more than 2 hours is a Health problem
+
+update sender_mailboxes set backlog_pending = true where id = (select b2 from fx);
+select ok((select backlog_since > now() - interval '1 minute' from sender_mailboxes where id = (select b2 from fx)), 'W3: a backlog hold records when it started');
+update sender_mailboxes set backlog_pending = true where id = (select b2 from fx);
+update sender_mailboxes set backlog_since = now() - interval '3 hours' where id = (select b2 from fx);
+update sender_mailboxes set backlog_pending = true where id = (select b2 from fx);
+select ok((select backlog_since < now() - interval '2 hours' from sender_mailboxes where id = (select b2 from fx)), 'and a hold set again keeps its start');
+update sender_mailboxes set readable = true, poll_failing_since = now() - interval '3 hours', backlog_pending = false where id = (select b1 from fx);
+select private.health_check();
+select is((select array_agg(h.words ~ v.address and h.words ~ v.why and h.todo ~ v.does order by v.address)
+           from health_problems h join (values ((select b1 from fx), 'dana@t1.example', 'could not be read since', 'tries again every minute'),
+                                               ((select b2 from fx), 'priya@t1.example', 'still reading the mail it missed', 'reads the missed mail')) v (id, address, why, does)
+             on h.key = 'outreach_held:' || v.id and h.resolved_at is null),
+          array[true, true], 'W3: a mailbox held more than 2 hours by failed polls, or by the mail it missed, is a Health problem naming it and why');
+update sender_mailboxes set poll_failing_since = now() - interval '2 hours' where id = (select b1 from fx); -- held 1.5 hours
+update sender_mailboxes set backlog_since = now() - interval '1 hour' where id = (select b2 from fx);
+select private.health_check();
+select is((select count(*) from health_problems where key in ('outreach_held:' || (select b1 from fx), 'outreach_held:' || (select b2 from fx)) and resolved_at is null), 0::bigint,
+          'held less than 2 hours: no problem, and the earlier ones clear by themselves');
+update sender_mailboxes set backlog_pending = false where id = (select b2 from fx);
+select is((select backlog_since from sender_mailboxes where id = (select b2 from fx)), null, 'a backlog read ends its start');
 
 select * from finish();
 rollback;
