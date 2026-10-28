@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(102);
+select plan(103);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -326,11 +326,13 @@ create function pg_temp.lead_fact(p_name text, p_lead text, p_expires interval) 
     select fx.a, pg_temp.id(p_lead), 'person_note', '{"text": "Still no form on the site."}', 'person', now() - interval '31 days', now() + p_expires from fx returning id)
   insert into ids select p_name, id from f returning id;
 $$;
-create function pg_temp.bound(p_fact text) returns jsonb language sql as $$
-  select jsonb_build_object('subject', jsonb_build_object('phrase', 'subject_site', 'slots', '[]'::jsonb),
-                            'sentences', jsonb_build_array(jsonb_build_object('text', 'x', 'facts', jsonb_build_array(p_fact))));
+create function pg_temp.bound(p_fact text, p_in_subject boolean default false) returns jsonb language sql as $$
+  select case when p_in_subject
+    then jsonb_build_object('subject', jsonb_build_object('text', 'x', 'facts', jsonb_build_array(p_fact)), 'sentences', jsonb_build_array(jsonb_build_object('text', 'y', 'facts', '[]'::jsonb)))
+    else jsonb_build_object('subject', jsonb_build_object('phrase', 'subject_site', 'slots', '[]'::jsonb),
+                            'sentences', jsonb_build_array(jsonb_build_object('text', 'x', 'facts', jsonb_build_array(p_fact)))) end;
 $$;
-select pg_temp.lead_with(k, 'ready') from unnest(array['AF', 'AS', 'AD', 'AN', 'AP', 'AQ', 'AC', 'AX']) k;
+select pg_temp.lead_with(k, 'ready') from unnest(array['AF', 'AS', 'AD', 'AN', 'AP', 'AQ', 'AC', 'AX', 'AE', 'AR']) k;
 select pg_temp.lead_with('AK', 'skipped');
 select pg_temp.finding('fin-AF', pg_temp.audit_for('AF', 'light', 'auto_done', interval '1 hour'), 'no_online_booking', interval '1 day', 'open');
 select pg_temp.finding('fin-AS', pg_temp.audit_for('AS', 'light', 'auto_done', interval '1 hour'), 'no_web_form', interval '31 days', 'open');
@@ -342,10 +344,17 @@ select pg_temp.finding('fin-AN', pg_temp.audit_for('AN', 'light', 'auto_done', i
 -- N4: a person's fact that expired yesterday, and one still current
 select pg_temp.lead_fact('fact-AP', 'AP', interval '-1 day');
 select pg_temp.lead_fact('fact-AQ', 'AQ', interval '1 day');
+select pg_temp.lead_fact('fact-AR', 'AR', interval '1 day');
+update lead_facts set personal = true where id = pg_temp.id('fact-AR'); -- a personal address never reaches the sheet
 select pg_temp.check_for(c, l, 'supported', null, interval '1 hour', pg_temp.bound(f)) from (values
   ('aF', 'AF', 'finding:' || pg_temp.id('fin-AF')), ('aS', 'AS', 'finding:' || pg_temp.id('fin-AS')), ('aD', 'AD', 'finding:' || pg_temp.id('fin-AD')),
   ('aK', 'AK', 'finding:' || pg_temp.id('fin-AK')), ('aN', 'AN', 'finding:' || pg_temp.id('fin-AN')), ('aP', 'AP', 'fact:' || pg_temp.id('fact-AP')),
-  ('aQ', 'AQ', 'fact:' || pg_temp.id('fact-AQ')), ('aC', 'AC', 'company_name'), ('aX', 'AX', 'offers:booking')) v (c, l, f);
+  ('aQ', 'AQ', 'fact:' || pg_temp.id('fact-AQ')), ('aC', 'AC', 'company_name'), ('aX', 'AX', 'offers:booking'), ('aE', 'AE', 'offers:answering'), ('aR', 'AR', 'fact:' || pg_temp.id('fact-AR'))) v (c, l, f);
+-- the expired person's fact is bound in the subject, so the subject's facts are judged too
+update outreach_checks set structure = pg_temp.bound('fact:' || pg_temp.id('fact-AP'), true) where id = pg_temp.id('aP');
+-- a company fact past its last day (a stand-in list, inside this file's transaction) is not current
+create or replace function private.outreach_company_facts() returns table (id text, expires_on date) language sql stable set search_path = ''
+as $$ values ('company_name', null::date), ('offers:answering', (now() at time zone 'UTC')::date - 1) $$;
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 -- the screens ask the same rule (To review, Leads, the drawer, the editor)
@@ -353,6 +362,8 @@ select is(public.outreach_checks_stale((select a from fx), array[pg_temp.id('aF'
                                                                pg_temp.id('aC'), pg_temp.id('aX')]),
           array[pg_temp.id('aS'), pg_temp.id('aD'), pg_temp.id('aN'), pg_temp.id('aP'), pg_temp.id('aX')],
           'the screens read which emails quote a fact no longer current, by the same rule');
+select is(public.outreach_checks_stale((select a from fx), array[pg_temp.id('aE'), pg_temp.id('aC'), pg_temp.id('aR')]), array[pg_temp.id('aE'), pg_temp.id('aR')],
+          'a company fact past its last day is not current, nor a personal fact');
 select throws_ok($$ select public.outreach_checks_stale((select b from fx), array[1::bigint]) $$, 'OB001', null, 'another account has no emails to judge');
 select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aS')) $$, 'OB033', null,
                  'an email that quotes a finding measured more than 30 days ago is not approved');
