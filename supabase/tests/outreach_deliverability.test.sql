@@ -402,12 +402,14 @@ select is((select array_agg(k || ':' || e.status || ':' || coalesce(e.error_code
           'any hold (a paused mailbox, waiting for Send); never one held less, a wait, the wait a reply asked for, another workflow, a win-back run, or a run the engine holds now');
 delete from enrollments where id = pg_temp.id('h_ooo.run'); -- Task R6d-2: out of the way of the moves below
 delete from outbound_leads where id = pg_temp.id('h_ooo.lead');
--- R6d-2 fix round (EN479 I1): the wait a reply asked for is a boundary. Held OB054 from Sep 27 for 30 days, then held by the window from
--- Oct 27 00:00 New York once the wait lifted: its hold counts from Oct 27, so it is not ended now and ends 5 business days after the wait
+-- R6d-2 fix round (EN479 I1): the wait a reply asked for is a boundary. Held by the window on Sep 27, then OB054 from Sep 27 for 30 days,
+-- then by the window from Oct 27 00:00 New York once the wait lifted: its hold counts from Oct 27, so it is not ended now and ends 5
+-- business days after the wait
 select pg_temp.held('h_after', 'contacted', 'priya@t1.example', 'n_psend002', 'OUTREACH_WINDOW', '2026-10-27 04:00+00');
 update enrollment_events set created_at = '2026-09-27 13:00+00' where enrollment_id = pg_temp.id('h_after.run') and kind = 'step_done';
 insert into enrollment_events (client_id, enrollment_id, workflow_id, node_id, kind, reason_code, created_at)
-  select client_id, id, workflow_id, node_id, 'held', 'OB054', s from enrollments, unnest(array['2026-09-27 14:00+00', '2026-10-26 14:00+00']::timestamptz[]) s
+  select client_id, id, workflow_id, node_id, 'held', v.code, v.at from enrollments,
+         (values ('OUTREACH_WINDOW', '2026-09-27 13:30+00'::timestamptz), ('OB054', '2026-09-27 14:00+00'), ('OB054', '2026-10-26 14:00+00')) v (code, at)
   where id = pg_temp.id('h_after.run');
 set local role service_role;
 select is(outbound_held_end((select t from fx)), 0, 'held 30 days for the wait a reply asked for, then by the window: nothing ends');

@@ -882,7 +882,7 @@ as $$
   from public.clients c
   cross join lateral (
     select min(ev.created_at) as since from public.enrollment_events ev
-    where ev.client_id = p_client and ev.enrollment_id = p_enrollment and ev.kind = 'held' and ev.reason_code is distinct from 'OB054'
+    where ev.client_id = p_client and ev.enrollment_id = p_enrollment and ev.kind = 'held'
       and ev.created_at > coalesce((select max(x.created_at) from public.enrollment_events x
                                     where x.client_id = p_client and x.enrollment_id = p_enrollment
                                       and (x.kind <> 'held' or x.reason_code = 'OB054')), '-infinity')) h

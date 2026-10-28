@@ -136,6 +136,8 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     expect(read("out_of_office", "Out until Dec 18, back for good Jan 4.")).toEqual({ day: "2026-12-18", read: true });
     expect(read("out_of_office", "Back 12/28, or Jan 4 at the latest.")).toEqual({ day: "2026-12-28", read: true });
   });
+  test("through decides even when a later date follows", () =>
+    expect(waitsUntil("out_of_office", "Out through Nov 2, all caught up by Nov 9.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-02", read: true }));
   test("with no such word, the latest date", () => expect(read("out_of_office", "Away Dec 15, Dec 16 and Dec 17.")).toEqual({ day: "2026-12-17", read: true }));
   // fix round (EN479 I2): the review's three out-of-office texts, received Wednesday, Oct 28, 2026 (a range's end, never its start)
   test.each([

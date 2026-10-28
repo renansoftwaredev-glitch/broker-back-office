@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(83);
+select plan(84);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -339,6 +339,15 @@ update outbound_runs set workflow_id = (select id from workflows where name = 'P
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
   select w.client_id, w.id, w.current_version_id, pg_temp.id(v.k || '.contact'), 'contact', pg_temp.id(v.k || '.contact'), 'active', 'n_send2', v.code, '2027-02-02 05:00+00'
   from workflows w, (values ('uma', 'OB054'), ('olga', 'OB054'), ('paula', 'OUTREACH_WINDOW')) v (k, code) where w.name = 'Prospecting';
+-- and uma held by the window in a second prospecting run's workflow: never woken (only a wait's hold is)
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Prospecting 2', '{}', true, '{manual}' from fx;
+insert into workflow_versions (client_id, workflow_id, version, definition) select a, (select id from workflows where name = 'Prospecting 2'), 1, '{"nodes": []}' from fx;
+update workflows set current_version_id = (select v.id from workflow_versions v where v.workflow_id = workflows.id) where name = 'Prospecting 2';
+insert into outbound_runs (client_id, kind, name, status, email_mode, created_by, workflow_id)
+  select a, 'prospecting', 'run 2', 'running', 'automatic', '11111111-1111-1111-1111-111111111111', (select id from workflows where name = 'Prospecting 2') from fx;
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
+  select w.client_id, w.id, w.current_version_id, pg_temp.id('uma.contact'), 'contact', pg_temp.id('uma.contact'), 'active', 'n_send2', 'OUTREACH_WINDOW', '2027-02-02 05:00+00'
+  from workflows w where w.name = 'Prospecting 2';
 -- and uma in a workflow no prospecting run uses, held with the same code: never woken
 insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Other', '{}', true, '{manual}' from fx;
 insert into workflow_versions (client_id, workflow_id, version, definition) select a, (select id from workflows where name = 'Other'), 1, '{"nodes": []}' from fx;
@@ -348,6 +357,9 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
   from workflows w where w.name = 'Other';
 create function pg_temp.woken(p_k text) returns boolean language sql as $$
   select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id(p_k || '.contact') and w.name = 'Prospecting'
+$$;
+create function pg_temp.window_woken() returns boolean language sql as $$
+  select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id('uma.contact') and w.name = 'Prospecting 2'
 $$;
 create function pg_temp.other_woken() returns boolean language sql as $$
   select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id('uma.contact') and w.name = 'Other'
@@ -369,6 +381,7 @@ select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), (
 select is(pg_temp.woken('uma'), true, 'a changed day wakes their follow-up held for the wait');
 select is(pg_temp.woken('olga') or pg_temp.woken('paula'), false, 'and no one else''s, nor a hold of another kind');
 select is(pg_temp.other_woken(), false, 'nor theirs in a workflow no prospecting run uses');
+select is(pg_temp.window_woken(), false, 'nor theirs held by something other than the wait');
 select is((select done_at is null and (due_at at time zone 'America/New_York')::date = (now() at time zone 'America/New_York')::date from tasks
            where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply')), true, 'and opens its task again on the new day');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
