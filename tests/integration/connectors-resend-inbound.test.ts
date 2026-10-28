@@ -299,7 +299,7 @@ test("a reply from another address finds the contact by the reply address it was
 test("a rate limit, an outage or no answer on Check again keeps replies as they were", async () => {
   const c = await resendClient("Inbound outage");
   const reply = domainOf(c.account, c.replyDomain);
-  const failures = [{ status: 429, body: { statusCode: 429, name: "rate_limit_exceeded", message: "Too many requests" } }, { status: 503, body: {} }, { status: 200, body: "not an object" }, "drop"] as const;
+  const failures = [{ status: 429, body: { statusCode: 429, name: "rate_limit_exceeded", message: "Too many requests" } }, { status: 503, body: {} }, { status: 408, body: {} }, { status: 200, body: "not an object" }, "drop"] as const; // EN478 R4: 408 too
   for (const answer of failures) {
     resend.failNext = [{ method: "GET", path: new RegExp(`^/domains/${reply.id}$`), answer }];
     const checked = await as(owner, () => checkResendDomain({ client_id: c.clientId }));
