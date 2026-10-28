@@ -10,7 +10,7 @@ A local workspace to show prospects: six sample businesses filled with realistic
 2. Add a check to `tests/unit/scripts/demo-data.test.ts`.
 3. Add a line to "What each client shows today" below.
 
-Not in the demo because it is not built or cannot be shown honestly: receiving email, playing a call's recording or voicemail, the AI agents themselves, forms and websites, and the GoHighLevel sync (it needs a real GHL account, so no connection or sync job is faked). Nothing leaves the demo either: its workflows run like any client's, but every email, text or webhook a step would send is recorded instead, shown in the run log as "Demo: not sent" (see "Workflows" below).
+Not in the demo because it is not built or cannot be shown honestly: playing a call's recording or voicemail, the AI agents themselves, forms and websites, and the GoHighLevel sync (it needs a real GHL account, so no connection or sync job is faked). Replies to email into Conversations (Resend, Task R6d-3) are built but not shown in the demo: they need a real Resend account and its DNS record, so none is faked. Nothing leaves the demo either: its workflows run like any client's, but every email, text or webhook a step would send is recorded instead, shown in the run log as "Demo: not sent" (see "Workflows" below).
 
 ## Seed, reset, sign in
 
