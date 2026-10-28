@@ -2055,6 +2055,32 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"linkedin_notes": {
+                  Row: {
+                    "client_id": number,"created_at": string,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"lead_id": number,"note": string,"passed": boolean | null,"profile_url": string,"replied_at": string | null,"reply_by": string | null,"reply_note": string | null,"rules_problems": NonNullable<Json>,"saved_by": string | null,"sent_at": string | null,"sent_by": string | null,"structure": NonNullable<Json>,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"lead_id": number,"note": string,"passed"?: never,"profile_url": string,"replied_at"?: string | null,"reply_by"?: string | null,"reply_note"?: string | null,"rules_problems"?: NonNullable<Json>,"saved_by"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"structure": NonNullable<Json>,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"lead_id"?: number,"note"?: string,"passed"?: never,"profile_url"?: string,"replied_at"?: string | null,"reply_by"?: string | null,"reply_note"?: string | null,"rules_problems"?: NonNullable<Json>,"saved_by"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"structure"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "linkedin_notes_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "linkedin_notes_client_id_lead_id_fkey"
+      columns: ["client_id","lead_id"]
+isOneToOne: true
+      referencedRelation: "outbound_leads"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"locations": {
                   Row: {
                     "address": string | null,"client_id": number,"created_at": string,"id": number,"name": string,"phone": string | null,"timezone": string | null,"updated_at": string
@@ -2115,14 +2141,14 @@ isOneToOne: false
                   ]
                 },"messaging_settings": {
                   Row: {
-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"created_at": string,"email_provider": string | null,"google_warning_handled_at": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"outreach_email_mode": string,"outreach_stopped": boolean,"paused_reason": string | null,"postal_address": string | null,"quiet_end": string,"quiet_start": string,"rate_cents_per_hour": number,"sms_per_day": number,"sms_provider": string,"state_settings": NonNullable<Json>,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"created_at": string,"email_provider": string | null,"google_warning_handled_at": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"outreach_email_mode": string,"outreach_stopped": boolean,"outreach_voice": Json | null,"paused_reason": string | null,"postal_address": string | null,"quiet_end": string,"quiet_start": string,"rate_cents_per_hour": number,"sms_per_day": number,"sms_provider": string,"state_settings": NonNullable<Json>,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2351,14 +2377,14 @@ isOneToOne: false
                   ]
                 },"outreach_checks": {
                   Row: {
-                    "approved_at": string | null,"approved_by": string | null,"body": string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at": string,"enrollment_id": number | null,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"kind": string,"lead_id": number,"node_id": string | null,"passed": boolean | null,"previous_message_id": number | null,"reply_message_id": number | null,"revision": number,"rules_problems": NonNullable<Json>,"rules_result": string,"sender_id": string | null,"sent_by": string | null,"step": number | null,"structure": NonNullable<Json>,"subject": string | null,"superseded_by": number | null,"updated_at": string,"visit_no": number | null
+                    "approved_at": string | null,"approved_by": string | null,"body": string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at": string,"edited_by": string | null,"enrollment_id": number | null,"fact_input_sha256": string | null,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"kind": string,"lead_id": number,"node_id": string | null,"passed": boolean | null,"previous_message_id": number | null,"reply_message_id": number | null,"revision": number,"rules_problems": NonNullable<Json>,"rules_result": string,"sender_id": string | null,"sent_by": string | null,"step": number | null,"structure": NonNullable<Json>,"subject": string | null,"superseded_by": number | null,"updated_at": string,"visit_no": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind": string,"lead_id": number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision": number,"rules_problems"?: NonNullable<Json>,"rules_result": string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure": NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at"?: string,"edited_by"?: string | null,"enrollment_id"?: number | null,"fact_input_sha256"?: string | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind": string,"lead_id": number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision": number,"rules_problems"?: NonNullable<Json>,"rules_result": string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure": NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
                   }
                   Update: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id"?: number,"company_name"?: string,"content_sha256"?: string,"created_at"?: string,"enrollment_id"?: number | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind"?: string,"lead_id"?: number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision"?: number,"rules_problems"?: NonNullable<Json>,"rules_result"?: string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure"?: NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id"?: number,"company_name"?: string,"content_sha256"?: string,"created_at"?: string,"edited_by"?: string | null,"enrollment_id"?: number | null,"fact_input_sha256"?: string | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind"?: string,"lead_id"?: number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision"?: number,"rules_problems"?: NonNullable<Json>,"rules_result"?: string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure"?: NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
                   }
                   Relationships: [
                     {
@@ -4987,6 +5013,9 @@ isOneToOne: false
 "is_trifecta_account":
 { Args: { "p_client_id": number }; Returns: boolean
                            },
+"lead_fact_add":
+{ Args: { "p_client_id": number,"p_lead_id": number,"p_note": string,"p_seen_on": string,"p_text": string }; Returns: number
+                           },
 "lead_signal_add":
 { Args: { "p_client_id": number,"p_finding_id": number,"p_kind": string,"p_lead_id": number,"p_strength": number }; Returns: number
                            },
@@ -5018,6 +5047,12 @@ isOneToOne: false
                            },
 "link_offer_choice":
 { Args: { "p_choice": string,"p_client_id": number,"p_offer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                           },
+"linkedin_note_mark":
+{ Args: { "p_client_id": number,"p_kind": string,"p_note_id": number,"p_reply": string }; Returns: undefined
+                           },
+"linkedin_note_save":
+{ Args: { "p_client_id": number,"p_fact_reasons": Json,"p_fact_result": string,"p_lead_id": number,"p_note": string,"p_profile_url": string,"p_rules_problems": Json,"p_saved_by": string,"p_structure": Json }; Returns: number
                            },
 "message_begin":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_send": Json }; Returns: Json
@@ -5166,7 +5201,10 @@ isOneToOne: false
             }[]
                            },
 "outreach_check_save":
-{ Args: { "p_body": string,"p_client_id": number,"p_company_name": string,"p_content_sha256": string,"p_enrollment_id": number,"p_fact_reasons": Json,"p_fact_result": string,"p_kind": string,"p_lead_id": number,"p_node_id": string,"p_previous_message_id": number,"p_reply_message_id": number,"p_rules_problems": Json,"p_rules_result": string,"p_sender_id": string,"p_step": number,"p_structure": Json,"p_subject": string,"p_visit_no": number }; Returns: number
+{ Args: { "p_body": string,"p_client_id": number,"p_company_name": string,"p_content_sha256": string,"p_edited_by"?: string,"p_enrollment_id": number,"p_fact_input_sha256"?: string,"p_fact_reasons": Json,"p_fact_result": string,"p_kind": string,"p_lead_id": number,"p_node_id": string,"p_previous_message_id": number,"p_reply_message_id": number,"p_rules_problems": Json,"p_rules_result": string,"p_sender_id": string,"p_step": number,"p_structure": Json,"p_subject": string,"p_visit_no": number }; Returns: number
+                           },
+"outreach_checks_stale":
+{ Args: { "p_check_ids": (number)[],"p_client_id": number }; Returns: (number)[]
                            },
 "outreach_domain_keep":
 { Args: { "p_client_id": number,"p_domain_id": number }; Returns: undefined
@@ -5234,6 +5272,9 @@ isOneToOne: false
 "outreach_reply_settle":
 { Args: { "p_client_id": number,"p_label": string,"p_label_by": string,"p_message_id": number }; Returns: string
                            },
+"outreach_review_queue":
+{ Args: { "p_client_id": number,"p_limit"?: number }; Returns: Json
+                           },
 "outreach_senders":
 { Args: { "p_client_id": number,"p_user_ids": (string)[] }; Returns: {
               "first_name": string,"name": string,"user_id": string
@@ -5263,6 +5304,9 @@ isOneToOne: false
                            },
 "outreach_unsubscribe":
 { Args: { "p_token": string }; Returns: undefined
+                           },
+"outreach_voice_save":
+{ Args: { "p_client_id": number,"p_voice": Json }; Returns: undefined
                            },
 "outreach_warning_fallback":
 { Args: { "p_client_id": number }; Returns: boolean
@@ -5864,6 +5908,9 @@ isOneToOne: false
                            },
 "winback_preview":
 { Args: { "p_client_id": number,"p_filter": Json }; Returns: Json
+                           },
+"winback_running":
+{ Args: { "p_client_id": number }; Returns: Json
                            },
 "winback_start":
 { Args: { "p_client_id": number,"p_definition": Json,"p_filter": Json,"p_name": string,"p_needs": (string)[],"p_started_by": string,"p_template_key": string }; Returns: Json

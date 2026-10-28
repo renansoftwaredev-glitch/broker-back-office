@@ -278,9 +278,6 @@ export const CODE_MESSAGES: Record<string, string> = {
   // R6b-4 fix round 1 (EN467): B4, Q3 a finding past 30 days; B11 a lead no longer waiting (lane 2's next free code is OB035)
   OB033: "This email quotes a fact that is out of date or no longer open, so it cannot be approved. Edit it to leave that fact out, or skip the lead.",
   OB034: "This lead is not waiting for its email any more: it was skipped, ended or already contacted. Reload to see where it is.",
-  // Task R6d-1 (spec R6d "Reading"): a person's label on a reply. The next free lane 1 code is OB051.
-  // Task R6d-1 (spec R6d "Reading"): a person's label on a reply; fix round 1 (EN468 Y6): lifting a stop the stop words read. The next free lane
-  // 1 code is OB052.
   // Task R6d-1 (spec R6d "Reading"): a person's label on a reply; fix round 1 (EN468 Y6): lifting a stop the stop words read; fix round 2
   // (EN470 Z1, Z5): a lift only while nothing else asks for the block, and a mailbox reading the mail it missed. The next free lane 1 code is
   // OB053.
