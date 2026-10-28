@@ -520,10 +520,13 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
 // time included: gone ends the run (NO_INVOICE), paid or closed ends it (INVOICE_CLOSED; whatever the offset: nothing is chased after it
 // is paid), no due date ends it (NO_DUE_DATE), and a due date moved later waits for its new time. Nothing wakes it early: a payment is
 // read at the time. The on-time margin and the hard bound (the step's max_days, WAIT_MAX) are the appointment wait's (EN116).
+// C238: the offset moves the clock reading, not the instant: three days before is 9:00 on the client's clock three calendar days before the
+// due day, whatever daylight-saving change lies between (wallClockToIso's rule for a time the clocks skip or repeat).
 const DUE_AT = "09:00"; // [A]
-function dueTime(dueOn: string, zone: string): number {
+function dueTime(dueOn: string, offsetMinutes: number, zone: string): number {
   try {
-    const at = wallClockToIso(`${dueOn}T${DUE_AT}`, zone);
+    const wall = new Date(Date.parse(`${dueOn}T${DUE_AT}Z`) + offsetMinutes * MINUTE).toISOString().slice(0, 16); // the reading, as UTC arithmetic
+    const at = wallClockToIso(wall, zone);
     return at ? Date.parse(at) : Number.NaN;
   } catch {
     return Number.NaN; // a zone the runtime does not know
@@ -535,7 +538,7 @@ async function runInvoiceWait(ctx: StepContext, node: WaitNode, w: Extract<WaitN
   if (!invoice) return void (await stop(ctx, "exited", "NO_INVOICE"));
   if (!invoiceOpen(invoice)) return void (await stop(ctx, "exited", "INVOICE_CLOSED"));
   if (!invoice.due_on) return void (await stop(ctx, "exited", "NO_DUE_DATE"));
-  const until = dueTime(invoice.due_on, ctx.client.timezone) + w.offset_minutes * MINUTE;
+  const until = dueTime(invoice.due_on, w.offset_minutes, ctx.client.timezone);
   if (Number.isNaN(until)) return void (await stop(ctx, "failed", "INVALID_DEFINITION"));
   const next = () => apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) });
   const arm = (quiet: boolean) => {

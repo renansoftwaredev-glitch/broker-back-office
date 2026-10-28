@@ -460,6 +460,24 @@ describe("a time around the invoice's due date", () => {
     expect(db.lines).toEqual([expect.objectContaining({ kind: "waiting", detail: { until: DAY_BEFORE } })]);
   });
 
+  // C238: the offset's days are days on the client's clock, not 24-hour blocks, so "3 days before" is 9:00 local three calendar days before
+  // the due day whatever daylight-saving change lies between (Chicago falls back on 2026-11-01 and springs forward on 2027-03-14; Phoenix
+  // has no change).
+  test("the days before or after the due day count on the client's clock, across a daylight-saving change", async () => {
+    for (const [zone, dueOn, offset, now, until] of [
+      ["America/Chicago", "2026-11-03", -4320, NOW, "2026-10-31T14:00:00.000Z"], // 9:00 CDT, before the clocks go back
+      ["America/Chicago", "2026-10-30", 4320, NOW, "2026-11-02T15:00:00.000Z"], // 9:00 CST, after it
+      ["America/Chicago", "2026-11-03", -4380, NOW, "2026-10-31T13:00:00.000Z"], // an hour more is 8:00 CDT on that clock
+      ["America/Chicago", "2027-03-16", -4320, Date.parse("2027-03-01T15:00:00.000Z"), "2027-03-13T15:00:00.000Z"], // 9:00 CST, before they go forward
+      ["America/Phoenix", "2026-11-03", -4320, NOW, "2026-10-31T16:00:00.000Z"], // 9:00 MST, no change
+    ] as const) {
+      const db = stub({}, null, null, invoice(dueOn));
+      const ctx = context(db.db, [dueWait(offset), after], forInvoice);
+      await runStep({ ...ctx, now, client: { ...ctx.client, timezone: zone } });
+      expect.soft(db.call("engine_apply"), `${zone} ${dueOn} ${offset}`).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: until, wait: { until } } });
+    }
+  });
+
   test("no invoice, a paid or closed one, or no due date ends the run", async () => {
     for (const [record, reason] of [
       [invoice(null).invoices, "NO_DUE_DATE"],
