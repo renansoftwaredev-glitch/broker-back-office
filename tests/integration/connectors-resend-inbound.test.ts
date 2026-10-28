@@ -260,7 +260,7 @@ test("a reply from another address finds the contact by the reply address it was
 
 test("mail to other addresses of the account is not read; an automatic reply is stored but ends nothing", async () => {
   const c = await resendClient("Inbound others");
-  const ana = await contactIn(c.clientId);
+  const ana = await contactIn(c.clientId, "Ana@Example.test"); // saved as typed: found by its lower-case key, not its text
   const { event } = resend.receive(c.account, { from: "ana@example.test", to: ["support@other-domain.example.test"] });
   expect(await post(c, event)).toBe(200);
   expect(reads(c.account)).toEqual([]);
