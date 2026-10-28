@@ -132,8 +132,19 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     expect(read("not_now", "Write again on March 1, 2029.")).toEqual({ day: "2027-01-13", read: false });
   });
   test("a number that is no date is not one", () => expect(read("out_of_office", "Call 813 555 0100 if urgent.").read).toBe(false));
-  test("the first date wins", () => {
+  test("the date after until, back and the like wins, whatever way each is written", () => {
     expect(read("out_of_office", "Out until Dec 18, back for good Jan 4.")).toEqual({ day: "2026-12-18", read: true });
-    expect(read("out_of_office", "Back 12/28, or Jan 4 at the latest.")).toEqual({ day: "2026-12-28", read: true }); // whatever way each is written
+    expect(read("out_of_office", "Back 12/28, or Jan 4 at the latest.")).toEqual({ day: "2026-12-28", read: true });
+  });
+  test("with no such word, the latest date", () => expect(read("out_of_office", "Away Dec 15, Dec 16 and Dec 17.")).toEqual({ day: "2026-12-17", read: true }));
+  // fix round (EN479 I2): the review's three out-of-office texts, received Wednesday, Oct 28, 2026 (a range's end, never its start)
+  test.each([
+    ["I am out of the office from October 27 until November 3.", "2026-11-03"],
+    ["I'm out of the office Oct 28 - Nov 3, returning Nov 4.", "2026-11-03"],
+    ["on vacation from 10/26 through 11/2", "2026-11-02"],
+  ])("%j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  test("a day with no year that passed within 60 days is past, so not read", () => {
+    expect(waitsUntil("out_of_office", "Back Oct 20.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-04", read: false });
+    expect(waitsUntil("not_now", "Try again Aug 1.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2027-08-01", read: true }); // 88 days ago: next year's
   });
 });

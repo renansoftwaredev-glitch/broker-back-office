@@ -103,14 +103,19 @@ const utcDay = (y: number, m: number, d: number) => {
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 const monthOf = (word: string) => MONTHS.indexOf(word.slice(0, 3).toLowerCase());
 
-// A month and day with no year: this year's, else next year's when that day has passed.
+const RECENT_PAST_DAYS = 60; // [A] fix round (EN479 I2): a day with no year this many days back or fewer is that past day, not next year's
+// A month and day with no year: this year's; one that passed more than 60 days ago is next year's (a recent one stays past, so is not read).
 function nextOn(today: Date, month: number, day: number, year?: number): Date | null {
   if (year !== undefined) return utcDay(year, month, day);
   const date = utcDay(today.getUTCFullYear(), month, day);
-  return date && date < today ? utcDay(today.getUTCFullYear() + 1, month, day) : date;
+  return date && date < addDays(today, -RECENT_PAST_DAYS) ? utcDay(today.getUTCFullYear() + 1, month, day) : date;
 }
 
-// The explicit dates first (the earliest in the text wins), then a month, then a day said in words.
+// Fix round (EN479 I2): the words before a date that make it the day they are back or the wait's end ("until Nov 3", "Oct 28 - Nov 3",
+// "back on Monday, Dec 21", "returning Nov 4", "in the office Jan 4"), so a range reads as its end, never its start
+const ENDS = /(?:\b(?:until|through|thru|till|til|to|back|return|returns|returning|in the office)|[-–—])\s*(?:on\s+)?(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?$/i;
+
+// The explicit dates first (the first one after "until", "back" and the like; else the latest), then a month, then a day said in words.
 function readDay(text: string, today: Date): Date | null {
   const explicit: { at: number; date: Date | null }[] = [];
   for (const m of text.matchAll(new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`, "gi"))) {
@@ -124,8 +129,10 @@ function readDay(text: string, today: Date): Date | null {
     const year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : undefined;
     explicit.push({ at: m.index, date: nextOn(today, Number(m[1]) - 1, Number(m[2]), year) });
   }
-  const first = explicit.filter((e) => e.date !== null).sort((a, b) => a.at - b.at)[0];
-  if (first) return first.date;
+  const dated = explicit.filter((e): e is { at: number; date: Date } => e.date !== null);
+  const ends = dated.filter((e) => ENDS.test(text.slice(Math.max(0, e.at - 40), e.at))).sort((a, b) => a.at - b.at);
+  const chosen = ends[0] ?? dated.sort((a, b) => b.date.getTime() - a.date.getTime())[0];
+  if (chosen) return chosen.date;
   const lower = text.toLowerCase();
   const month = new RegExp(`\\b(?:in|until|after|by|around|early|mid|late|till|til)\\s+${MONTH}\\b`, "i").exec(lower);
   if (month) {
