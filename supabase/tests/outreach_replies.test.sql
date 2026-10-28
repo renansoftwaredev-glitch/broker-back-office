@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(123);
+select plan(125);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -114,6 +114,9 @@ select is(pg_temp.blocks('hard@harborair.example'), array['client:bounce'], 'and
 set local role service_role;
 select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "hard@harborair.example", "class": "hard"}'), false,
           'the same bounce read again records nothing');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "hard@harborair.example", "class": "soft"}'), false,
+          'a weaker reading later (soft, or a rejection) never replaces a hard bounce');
+select is(outreach_bounce_record((select a from fx), (select b1 from fx), '{"recipient": "hard@harborair.example", "class": "rejected"}'), false, 'nor a rejection');
 reset role;
 select is((select count(*) from private.email_suppressions where client_id = (select a from fx)), 1::bigint, 'and suppresses nothing again');
 

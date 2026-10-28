@@ -125,6 +125,13 @@ describe("readDsn", () => {
     expect(readDsn(mail)).toBeNull();
     expect(mail.text).toBe("Yes interested! FYI my old address bounced, see attached.");
   });
+  test("a bounce notice reads its own report, never one inside the original message it carries", () => {
+    const own = dsn({ action: "failed", status: "5.1.1" });
+    const nested: GmailPart = { mimeType: "message/rfc822", parts: [{ mimeType: "multipart/report", parts: [
+      leaf("message/delivery-status", "Reporting-MTA: dns; other.example\n\nFinal-Recipient: rfc822; old@harbor.example\nAction: delayed\nStatus: 4.4.7\n")] }] };
+    own.payload!.parts!.unshift(nested); // the carried message first, the notice's own report after it
+    expect(readDsn(readMail(own))).toEqual({ recipient: "maria@harbor.example", class: "hard" });
+  });
 });
 
 describe("googleWarning", () => {
@@ -140,6 +147,7 @@ describe("googleWarning", () => {
     expect(googleWarning(from("no-reply@accounts.google.com", "Security alert", "A new sign-in on Windows"))).toBe(false);
     expect(googleWarning(from("no-reply@accounts.google.com", "Security alert", "Google blocked someone from signing in to your account. If this was not you, your account may be restricted."))).toBe(false);
     expect(googleWarning(from("no-reply@accounts.google.com", "Critical security alert", "Sign-in attempt was blocked"))).toBe(false);
+    expect(googleWarning(from("no-reply@accounts.google.com", "Security alert", "After a sign-in from a new device, your account has been disabled for your safety."))).toBe(false);
     expect(googleWarning(from("workspace-noreply@google.com", "Storage limit", "Your storage is almost full: 90% of the limit used."))).toBe(false);
     expect(googleWarning(from("alerts@notgoogle.com", "Your account has been suspended"))).toBe(false);
     expect(googleWarning(from("support@google.com.evil.example", "Account suspended"))).toBe(false);
