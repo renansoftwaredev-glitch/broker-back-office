@@ -21,7 +21,7 @@ import { BeingSent, claimDraft } from "@/lib/payments/send";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
+import { addDays, DAY_MS, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
 import { AI_TIMEOUT_MS, AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { demoFactCheck } from "@/lib/outreach/fact-check";
@@ -462,15 +462,16 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
 async function endsBy(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "event" }>): Promise<number | null> {
   if (!w.ends_by) return null;
   const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
-  return appointment ? Date.parse(appointment.starts_at) + w.ends_by.offset_minutes * MINUTE : null;
+  return appointment ? onClock(Date.parse(appointment.starts_at), w.ends_by.offset_minutes, ctx.client.timezone) : null;
 }
 async function visitAhead(ctx: StepContext): Promise<boolean> {
   const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
   return !!appointment && appointmentOpen(appointment) && Date.parse(appointment.starts_at) > ctx.now;
 }
 
-// A time around the run's appointment (Task 22, EF18): its start plus the offset (-1440 is a day before), the appointment read as the
-// branches read it (the run's own, else the contact's next booked or confirmed one). The run waits for that time and for
+// A time around the run's appointment (Task 22, EF18): its start plus the offset (-1440 is a day before; C238: its days on the client's
+// clock, onClock), the appointment read as the branches read it (the run's own, else the contact's next booked or confirmed one). The run
+// waits for that time and for
 // appointment.changed (the matcher wakes a run waiting for an event of its contact or subject): a change comes back here as a new visit and
 // works the time out again from the new start, so a moved appointment moves its reminders. One already past follows if_passed.
 // Review I1: the appointment is read again at every visit, the time's own included, because some moves wake nothing (a quiet full sync, a
@@ -490,7 +491,8 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
   const appointment = kept === null ? await loadAppointment(ctx.db, ctx.run, ctx.now) : await loadAppointmentById(ctx.db, ctx.run.client_id, kept);
   if (!appointment) return void (await stop(ctx, "exited", "NO_APPOINTMENT"));
   if (closed(appointment, w.offset_minutes)) return void (await stop(ctx, "exited", "APPOINTMENT_CLOSED"));
-  const until = Date.parse(appointment.starts_at) + w.offset_minutes * MINUTE;
+  const until = onClock(Date.parse(appointment.starts_at), w.offset_minutes, ctx.client.timezone);
+  if (Number.isNaN(until)) return void (await stop(ctx, "failed", "INVALID_DEFINITION"));
   const arm = (quiet: boolean) => {
     const time = iso(until);
     if (!quiet) line(ctx, "waiting", null, { until: time });
@@ -520,16 +522,32 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
 // time included: gone ends the run (NO_INVOICE), paid or closed ends it (INVOICE_CLOSED; whatever the offset: nothing is chased after it
 // is paid), no due date ends it (NO_DUE_DATE), and a due date moved later waits for its new time. Nothing wakes it early: a payment is
 // read at the time. The on-time margin and the hard bound (the step's max_days, WAIT_MAX) are the appointment wait's (EN116).
-// C238: the offset moves the clock reading, not the instant: three days before is 9:00 on the client's clock three calendar days before the
-// due day, whatever daylight-saving change lies between (wallClockToIso's rule for a time the clocks skip or repeat).
+// C238: three days before is 9:00 on the client's clock three calendar days before the due day, whatever daylight-saving change lies
+// between (onClock).
 const DUE_AT = "09:00"; // [A]
 function dueTime(dueOn: string, offsetMinutes: number, zone: string): number {
   try {
-    const wall = new Date(Date.parse(`${dueOn}T${DUE_AT}Z`) + offsetMinutes * MINUTE).toISOString().slice(0, 16); // the reading, as UTC arithmetic
-    const at = wallClockToIso(wall, zone);
-    return at ? Date.parse(at) : Number.NaN;
+    const at = wallClockToIso(`${dueOn}T${DUE_AT}`, zone);
+    return at ? onClock(Date.parse(at), offsetMinutes, zone) : Number.NaN;
   } catch {
     return Number.NaN; // a zone the runtime does not know
+  }
+}
+
+// C238: a time around a record (an appointment's start, an invoice's due time) moved by a wait's offset: its whole days on the client's
+// clock (the same clock time that many calendar days away, whatever daylight-saving change lies between; a time the clocks skip is the
+// moment they change and one that happens twice its first, wallClockToIso's rule, as addBusinessDays), its hours and minutes in real time
+// ("1 hour before" is 60 minutes). NaN for a zone the runtime does not know.
+function onClock(at: number, offsetMinutes: number, zone: string): number {
+  const days = Math.trunc(offsetMinutes / 1_440);
+  const rest = (offsetMinutes - days * 1_440) * MINUTE;
+  if (days === 0) return at + rest;
+  try {
+    const wall = isoToWallClock(iso(at), zone); // "YYYY-MM-DDTHH:MM"
+    const moved = wallClockToIso(`${addDays(wall.slice(0, 10), days)}T${wall.slice(11)}`, zone);
+    return moved ? Date.parse(moved) + (at % MINUTE) + rest : Number.NaN;
+  } catch {
+    return Number.NaN;
   }
 }
 async function runInvoiceWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "record" }>, wait: RunWait) {

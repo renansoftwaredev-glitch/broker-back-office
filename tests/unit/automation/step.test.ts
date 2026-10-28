@@ -476,6 +476,10 @@ describe("a time around the invoice's due date", () => {
       await runStep({ ...ctx, now, client: { ...ctx.client, timezone: zone } });
       expect.soft(db.call("engine_apply"), `${zone} ${dueOn} ${offset}`).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: until, wait: { until } } });
     }
+    const db = stub({}, null, null, invoice("2026-11-03"));
+    const ctx = context(db.db, [dueWait(-4320), after], forInvoice);
+    await runStep({ ...ctx, client: { ...ctx.client, timezone: "Not/A_Zone" } });
+    expect.soft(db.call("engine_stop"), "an unknown zone").toMatchObject({ p_status: "failed", p_reason: "INVALID_DEFINITION" });
   });
 
   test("no invoice, a paid or closed one, or no due date ends the run", async () => {
@@ -683,6 +687,38 @@ describe("a time around the appointment", () => {
     const db = stub({}, null, null, appointment(NOW - 2 * 60_000));
     await runStep(context(db.db, [oneMinute(), remind, after], forAppointment));
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  // C238: the offset's whole days count on the client's clock, its hours and minutes in real time, so "3 days before" a 10:00 visit is 10:00
+  // three calendar days before, whatever daylight-saving change lies between (Chicago falls back on 2026-11-01 and springs forward on
+  // 2027-03-14; Phoenix has no change), and "1 hour before" is one real hour; the same for a wait for a reply bounded by the visit.
+  test("the days before or after the appointment count on the client's clock, across a daylight-saving change", async () => {
+    const around = (offset: number): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: offset }, max_days: 30 });
+    for (const [zone, startsAt, offset, now, until] of [
+      ["America/Chicago", "2026-11-03T16:00:00.000Z", -4320, NOW, "2026-10-31T15:00:00.000Z"], // 10:00 CST; 10:00 CDT three days before
+      ["America/Chicago", "2026-10-30T15:00:00.000Z", 4320, NOW, "2026-11-02T16:00:00.000Z"], // 10:00 CDT; 10:00 CST three days after
+      ["America/Chicago", "2026-11-03T16:00:00.000Z", -4440, NOW, "2026-10-31T13:00:00.000Z"], // three days and two hours: 8:00 CDT
+      ["America/Chicago", "2026-11-03T16:00:30.000Z", -4320, NOW, "2026-10-31T15:00:30.000Z"], // its seconds kept
+      ["America/Chicago", "2027-03-16T15:00:00.000Z", -4320, Date.parse("2027-03-01T15:00:00.000Z"), "2027-03-13T16:00:00.000Z"], // 10:00 CDT; 10:00 CST
+      ["America/Phoenix", "2026-11-03T17:00:00.000Z", -4320, NOW, "2026-10-31T17:00:00.000Z"], // 10:00 MST, no change
+      ["America/Chicago", "2026-11-01T07:30:00.000Z", -60, NOW, "2026-11-01T06:30:00.000Z"], // the second 1:30 CST: an hour before is one real hour
+      ["America/Chicago", "2026-11-02T09:00:00.000Z", -1560, NOW, "2026-11-01T07:00:00.000Z"], // 3:00 CST: a day before is 3:00, then two real hours (the second 1:00)
+    ] as const) {
+      const db = stub({}, null, null, appointment(Date.parse(startsAt)));
+      const ctx = context(db.db, [around(offset), after], forAppointment);
+      await runStep({ ...ctx, now, client: { ...ctx.client, timezone: zone } });
+      expect.soft(db.call("engine_apply"), `${zone} ${startsAt} ${offset}`).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: until, wait: { timeout_at: until } } });
+    }
+    const dayBefore = { ...replyWait(), wait: { ...(replyWait() as { wait: object }).wait, timeout_minutes: 28_800, ends_by: { field: "appointment.starts_at", offset_minutes: -1440 } }, max_days: 30 } as WorkflowNode;
+    const db = stub({}, null, null, appointment(Date.parse("2026-11-01T16:00:00.000Z"))); // 10:00 CST, the day the clocks go back
+    await runStep(context(db.db, [dayBefore, after], forAppointment));
+    expect.soft(db.call("engine_apply"), "a reply wait ends a day before").toMatchObject({ p_next: { node_id: "n_reply001", next_run_at: "2026-10-31T15:00:00.000Z" } }); // 10:00 CDT
+    // a zone the runtime does not know has no clock to count on: the run fails as a definition it cannot read, as the invoice's wait does
+    const unknown = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
+    const ctx = context(unknown.db, [around(-1440), after], forAppointment);
+    await runStep({ ...ctx, client: { ...ctx.client, timezone: "Not/A_Zone" } });
+    expect.soft(unknown.call("engine_stop"), "an unknown zone").toMatchObject({ p_status: "failed", p_reason: "INVALID_DEFINITION" });
+    expect.soft(unknown.call("engine_apply"), "an unknown zone").toBeUndefined();
   });
 
   test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {

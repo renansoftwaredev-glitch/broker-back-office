@@ -23,6 +23,7 @@ import { googleCalendar, readCursor } from "@/lib/connectors/google/calendar";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import type { TablesInsert } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { addDays, isoToWallClock, wallClockToIso } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type CalendarMock, startCalendarMock } from "./mocks/calendar";
@@ -71,6 +72,12 @@ const appointmentsOf = async (clientId: number) =>
 const runOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, node_id, next_run_at, wait").eq("workflow_id", workflowId).order("id"), "read the runs");
 const iso = (ms: number) => new Date(ms).toISOString();
 const minute = (ms: number) => Math.floor(ms / MINUTE) * MINUTE;
+// C238: a day before on the client's clock (its zone, America/Chicago), as the engine counts a wait's days, whatever daylight-saving change
+// lies between (24 hours is an hour off across one)
+const dayBefore = (ms: number) => {
+  const wall = isoToWallClock(iso(ms), "America/Chicago");
+  return Date.parse(wallClockToIso(`${addDays(wall.slice(0, 10), -1)}T${wall.slice(11)}`, "America/Chicago")!);
+};
 const booking = (id: string, start: number, extra: Record<string, unknown> = {}) => ({
   id,
   status: "confirmed",
@@ -148,7 +155,7 @@ test("a moved appointment moves its reminders", async () => {
   expect(appointment).toMatchObject({ contact_id: ana, title: "Kitchen estimate", source: "google", external_id: "kitchen001", status: "booked" });
   let [run] = await runOf(workflowId);
   expect(run).toMatchObject({ status: "active", node_id: "n_wait0001" });
-  expect(Date.parse(run!.next_run_at!)).toBe(start - DAY);
+  expect(Date.parse(run!.next_run_at!)).toBe(dayBefore(start));
 
   // moved two days later in Google Calendar: the next poll moves the appointment, and the reminder with it
   const later = start + 2 * DAY;
@@ -157,7 +164,7 @@ test("a moved appointment moves its reminders", async () => {
   expect(Date.parse((await appointmentsOf(c))[0]!.starts_at)).toBe(later);
   [run] = await runOf(workflowId);
   expect(run).toMatchObject({ status: "active", node_id: "n_wait0001" });
-  expect(Date.parse(run!.next_run_at!)).toBe(later - DAY);
+  expect(Date.parse(run!.next_run_at!)).toBe(dayBefore(later));
 });
 
 test("a 410 resets to a full sync", async () => {
@@ -302,7 +309,7 @@ test("a move a quiet full sync records still moves the reminder (review I1)", as
   calendar.put(booking("quiet00001", start));
   await poll(c);
   let [run] = await runOf(workflowId);
-  expect(Date.parse(run!.next_run_at!)).toBe(start - DAY);
+  expect(Date.parse(run!.next_run_at!)).toBe(dayBefore(start));
 
   // moved in Google while the sync token expired: the full sync records the move quietly, and the run is not woken
   const later = start + 2 * DAY;
@@ -312,7 +319,7 @@ test("a move a quiet full sync records still moves the reminder (review I1)", as
   expect(Date.parse((await appointmentsOf(c))[0]!.starts_at)).toBe(later);
   expect(fx.automationEvents({ id: c }, "appointment.changed")).toBe(0);
   [run] = await runOf(workflowId);
-  expect(Date.parse(run!.next_run_at!)).toBe(start - DAY);
+  expect(Date.parse(run!.next_run_at!)).toBe(dayBefore(start));
 
   // the old time comes: the wait reads the appointment again and waits for the new time; nothing goes out
   const due = async (at: number) =>
@@ -320,18 +327,18 @@ test("a move a quiet full sync records still moves the reminder (review I1)", as
       await admin.from("enrollments").update({ next_run_at: iso(Date.now() - 1_000), wait: { ...(run!.wait as Record<string, string>), timeout_at: iso(at) } }).eq("id", run!.id).select("id"),
       "make the wait due",
     );
-  await due(start - DAY);
+  await due(dayBefore(start));
   await tick();
   [run] = await runOf(workflowId);
   expect(run).toMatchObject({ status: "active", node_id: "n_wait0001" });
-  expect(Date.parse(run!.next_run_at!)).toBe(later - DAY);
+  expect(Date.parse(run!.next_run_at!)).toBe(dayBefore(later));
   // moved quietly once more, to tomorrow less a minute: when the wait's time comes it is the appointment's own (a day before), so it goes on
   const soon = minute(Date.now()) + DAY - MINUTE;
   calendar.put(booking("quiet00001", soon));
   calendar.expireSyncTokens();
   await poll(c);
   [run] = await runOf(workflowId);
-  await due(soon - DAY);
+  await due(dayBefore(soon));
   await tick();
   expect((await runOf(workflowId))[0]!.status).toBe("completed");
 });
