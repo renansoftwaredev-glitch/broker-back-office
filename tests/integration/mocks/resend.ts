@@ -47,7 +47,7 @@ export type ResendMock = {
   /** Task R6d-3: an email that reached the account's receiving domain, and the email.received event Resend posts about it. */
   receive(
     account: MockResendAccount,
-    mail: { from: string; name?: string; to: string[]; cc?: string[]; subject?: string; text?: string | null; html?: string | null; headers?: Record<string, string> },
+    mail: { from: string; name?: string; to: string[]; cc?: string[]; bcc?: string[]; subject?: string; text?: string | null; html?: string | null; headers?: Record<string, string> },
   ): { email: MockReceived; event: { type: "email.received"; created_at: string; data: Record<string, unknown> } };
   /** The next answers for a read of a received email instead of the email, one per read, in order. */
   failReceive: MockAnswer[];
@@ -110,7 +110,7 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
         created_at: created,
       };
       account.received.push(email);
-      const data = { email_id: email.id, created_at: created, from: email.from, to: email.to, cc: email.cc, bcc: [], received_for: [], message_id: email.message_id, subject: email.subject, attachments: [] };
+      const data = { email_id: email.id, created_at: created, from: email.from, to: email.to, cc: email.cc, bcc: mail.bcc ?? [], received_for: [], message_id: email.message_id, subject: email.subject, attachments: [] };
       return { email, event: { type: "email.received", created_at: created, data } };
     },
     failReceive: [],

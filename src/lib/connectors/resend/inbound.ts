@@ -142,7 +142,7 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
     throw error;
   }
   const replyDomain = replyDomainOf(connection.from.slice(connection.from.lastIndexOf("@") + 1));
-  const recipients = ["to", "cc", "received_for"].flatMap((field) => (Array.isArray(data[field]) ? (data[field] as unknown[]) : [])).filter((v): v is string => typeof v === "string");
+  const recipients = ["to", "cc", "bcc", "received_for"].flatMap((field) => (Array.isArray(data[field]) ? (data[field] as unknown[]) : [])).filter((v): v is string => typeof v === "string");
   const replyTo = recipients.map((a) => (/<([^>]+)>/.exec(a)?.[1] ?? a).trim()).filter((a) => a.toLowerCase().endsWith(`@${replyDomain}`));
   // Resend's webhooks cover the whole account, and another client may share it and the domain, now (EN477 I1) or before (EN478 R1: a holder
   // swap). The tag decides first: a reply address whose tag verifies for this client is its mail, even when it no longer holds `receiving`

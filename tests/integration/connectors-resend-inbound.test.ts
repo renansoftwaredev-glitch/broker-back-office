@@ -537,6 +537,15 @@ test("a reply files on its sender by the address key, even sent to another conta
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toHaveLength(2);
 });
 
+// EN483 M-b: a reply that reaches the reply address only as Bcc (Resend lists it under `bcc`) is read like one sent To it
+test("a reply address that is only Bcc'd is read", async () => {
+  const c = await resendClient("Inbound bcc");
+  const ana = await contactIn(c.clientId);
+  const { event } = resend.receive(c.account, { from: "ana@example.test", to: ["someone@elsewhere.example.test"], bcc: [replyAddress(c.clientId, ana, c.replyDomain, SECRET)!], text: "Copying you in." });
+  expect(await post(c, event)).toBe(200);
+  expect((await inbound(c.clientId)).map((m) => [m.contact_id, m.body])).toEqual([[ana, "Copying you in."]]);
+});
+
 test("mail to other addresses of the account is not read; an automatic reply is stored but ends nothing", async () => {
   const c = await resendClient("Inbound others");
   const ana = await contactIn(c.clientId, "Ana@Example.test"); // saved as typed: found by its lower-case key, not its text
