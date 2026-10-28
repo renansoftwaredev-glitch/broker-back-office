@@ -138,8 +138,9 @@ select is(
   (select array_agg(has_function_privilege(r, p.oid, 'execute') order by r) || array[count(*) over () = 1, bool_and(p.prosecdef), bool_and(coalesce(p.proconfig @> array['search_path=""'], false))]
    from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r where p.proname = 'outreach_check_save' and p.pronamespace = 'public'::regnamespace
    group by p.oid),
-  array[false, false, true, true, true, true], 'outreach_check_save: the service role''s only, one signature (19 arguments), definer, empty search_path');
-select is((select pronargs::int from pg_proc where proname = 'outreach_check_save' and pronamespace = 'public'::regnamespace), 19, 'with the subject and the body');
+  array[false, false, true, true, true, true], 'outreach_check_save: the service role''s only, one signature, definer, empty search_path');
+-- Task R6b-4 fix round 1 (EN467, B7, B9): 21 arguments, the editor and the Fact check's input hash after the subject and the body
+select is((select pronargs::int from pg_proc where proname = 'outreach_check_save' and pronamespace = 'public'::regnamespace), 21, 'with the subject and the body');
 set local role service_role;
 insert into ids select 'first', pg_temp.save((select a from fx), (select l1 from fx), 1, null, 'passed', null);
 select is((select array[subject, body] from outreach_checks where id = pg_temp.id('first')), array['About the site', 'Hello there.'], 'the subject and body are stored');
@@ -210,7 +211,8 @@ select is((select array[c.approved_by::text, (c.approved_at is not null)::text, 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('passed_first')) $$, '55000', null, 'approve: once');
-select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('check_lead')) $$, '55000', null,
+-- Task R6b-4 fix round 1 (EN467, B11): a lead that is not waiting for its email says so in its own words
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('check_lead')) $$, 'OB034', null,
   'approve: a lead still in Check these is not approved through its email');
 select throws_ok($$ select public.outreach_draft_revise((select a from fx), pg_temp.id('passed_first'), '{}') $$, '55000', null, 'revise: an approved email is not revised');
 select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('step')) $$, 'approve: an owner approves an engine step''s passed draft');
@@ -377,8 +379,8 @@ select is((select total from enrollment_jobs where workflow_id = pg_temp.id('win
 set local role service_role;
 select is(public.winback_start((select w from fx), 'winback_2', 'Win-back, 2 emails',
   '{"schema": 1, "triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}, "goals": [], "nodes": []}', array['google'],
-  '{"all": []}', '11111111-1111-1111-1111-111111111111'), jsonb_build_object('workflow_id', pg_temp.id('winback'), 'enrolled', 2, 'running', true),
-  'win-back: a second start while the first runs answers the first');
+  '{"all": []}', '11111111-1111-1111-1111-111111111111') - 'started_at', jsonb_build_object('workflow_id', pg_temp.id('winback'), 'enrolled', 2, 'running', true),
+  'win-back: a second start while the first runs answers the first (R6b-4 fix round 1: with the day it started)');
 reset role;
 select is((select count(*)::int from workflows where client_id = (select w from fx) and name = 'Win-back, 2 emails'), 1, 'and makes no second workflow');
 update workflows set enabled = false where id = pg_temp.id('winback');

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(77);
+select plan(94);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -265,6 +265,138 @@ set local role service_role;
 select is((public.winback_start((select k from fx), 'winback_2', 'Win-back, 2 emails',
              '{"schema": 1, "triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}, "goals": [], "nodes": []}',
              '{}', '{"all": []}', null) ->> 'enrolled')::int, 10000, 'exactly 10,000 start');
+reset role;
+
+-- ---------------------------------------------------------------- fix round 1 (Ruling EN467)
+
+-- B1: To review's queue is filtered in SQL before its limit: first emails of Ready or kept leads that a check flagged or a person edited;
+-- passed, untouched ones (they wait in Leads) and those of leads no longer waiting never use up the limit
+create function pg_temp.lead_with(p_k text, p_state text) returns bigint language sql as $$
+  with co as (insert into public.companies (client_id, name, domain) select fx.a, p_k || ' Co', lower(p_k) || '.example' from fx returning id),
+  l as (insert into public.outbound_leads (client_id, run_id, company_id, state) select fx.a, pg_temp.id('run-a'), co.id, p_state from fx, co returning id)
+  insert into ids select p_k, id from l returning id;
+$$;
+create function pg_temp.check_for(p_k text, p_lead text, p_fact text, p_editor text, p_age interval, p_structure jsonb default '{}') returns bigint language sql as $$
+  with c as (insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result, fact_result,
+                                                 edited_by, created_at, subject, body)
+    select fx.a, pg_temp.id(p_lead), 'draft', 1, 1, encode(sha256(convert_to('S' || chr(10) || chr(10) || 'B', 'UTF8')), 'hex'), p_structure, 'Trifecta', 'passed', p_fact,
+           p_editor::uuid, now() - p_age, 'S', 'B' from fx returning id)
+  insert into ids select p_k, id from c returning id;
+$$;
+select pg_temp.lead_with(k, 'ready') from unnest(array['QP1', 'QP2', 'QP3', 'QF', 'QE']) k;
+select pg_temp.lead_with('QS', 'skipped');
+select pg_temp.lead_with('QK', 'kept');
+select pg_temp.check_for('cP' || g, 'QP' || g, 'supported', null, interval '10 days') from generate_series(1, 3) g;
+select pg_temp.check_for('cF', 'QF', 'unsupported', null, interval '3 days');
+select pg_temp.check_for('cE', 'QE', 'supported', '44444444-4444-4444-4444-444444444444', interval '2 days');
+select pg_temp.check_for('cS', 'QS', 'unsupported', null, interval '5 days');
+select pg_temp.check_for('cK', 'QK', null, null, interval '1 day');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(public.outreach_review_queue((select a from fx), 200),
+          jsonb_build_object('total', 3, 'followups', 0, 'ids', jsonb_build_array(pg_temp.id('cF'), pg_temp.id('cE'), pg_temp.id('cK'))),
+          'To review holds the flagged, the edited and the kept lead''s drafts, oldest first; never a passed untouched one or a skipped lead''s');
+select is(public.outreach_review_queue((select a from fx), 1), jsonb_build_object('total', 3, 'followups', 0, 'ids', jsonb_build_array(pg_temp.id('cF'))),
+          'the limit comes after the filter, and the total still counts them all');
+select throws_ok($$ select public.outreach_review_queue((select b from fx), 200) $$, 'OB001', null, 'only Trifecta''s own account has To review');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select throws_ok($$ select public.outreach_review_queue((select a from fx), 200) $$, '42501', null, 'staff not assigned to the account do not read it');
+reset role;
+
+-- B4 (and Q3): an email that quotes a finding measured more than 30 days ago, or one no longer open, is not approved (OB033); a lead that is
+-- not waiting any more says so (OB034)
+insert into business_audits (client_id, company_id, url, mode, status)
+  select l.client_id, l.company_id, 'https://lead' || l.id || '.example/', 'light', 'auto_done' from outbound_leads l where l.id = pg_temp.id('QP1');
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at) select client_id, id, 'booking', 'page', url, now() from business_audits
+  where client_id = (select a from fx);
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at, status, dismissed_reason)
+  select e.client_id, e.audit_id, au.company_id, 'booking', v.k, 'lack', 3, 'We read the site: ' || v.k, array[e.id], now() - v.age, v.st, v.why
+  from business_audit_evidence e join business_audits au on au.id = e.audit_id
+  cross join (values ('no_online_booking', interval '1 day', 'open', null), ('no_web_form', interval '31 days', 'open', null),
+                     ('no_chat_or_text', interval '1 day', 'dismissed', 'They answer by phone')) v (k, age, st, why)
+  where e.client_id = (select a from fx);
+insert into ids select 'fin-' || key, id from business_audit_findings where client_id = (select a from fx);
+create function pg_temp.bound(p_finding text) returns jsonb language sql as $$
+  select jsonb_build_object('subject', jsonb_build_object('phrase', 'subject_site', 'slots', '[]'::jsonb),
+                            'sentences', jsonb_build_array(jsonb_build_object('text', 'x', 'facts', jsonb_build_array('finding:' || pg_temp.id(p_finding)))));
+$$;
+select pg_temp.lead_with(k, 'ready') from unnest(array['AF', 'AS', 'AD']) k;
+select pg_temp.lead_with('AK', 'skipped');
+select pg_temp.check_for('aF', 'AF', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_online_booking'));
+select pg_temp.check_for('aS', 'AS', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_web_form'));
+select pg_temp.check_for('aD', 'AD', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_chat_or_text'));
+select pg_temp.check_for('aK', 'AK', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_online_booking'));
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aS')) $$, 'OB033', null,
+                 'an email that quotes a finding measured more than 30 days ago is not approved');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aD')) $$, 'OB033', null, 'nor one that quotes a dismissed finding');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aK')) $$, 'OB034', null, 'a lead that is not waiting any more says so');
+select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aF')) $$, 'an email whose findings are fresh and open is approved');
+reset role;
+
+-- Q4: a person's fact is current for 30 days, as a finding is
+select is((select expires_at - fetched_at from lead_facts where id = pg_temp.id('f1')), interval '30 days', 'a person''s fact expires 30 days after the day it was seen');
+
+-- B18: samples of 3-byte characters within the function's limits save (the column holds what the function takes)
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select lives_ok($$ select public.outreach_voice_save((select a from fx), jsonb_build_object('samples', (select jsonb_agg(repeat(chr(8212), 2000)) from generate_series(1, 5)),
+                    'do', (select jsonb_agg(repeat(chr(8212), 200)) from generate_series(1, 10)), 'dont', (select jsonb_agg(repeat(chr(8212), 200)) from generate_series(1, 10)))) $$,
+                 'five 2,000-character samples of dashes and 20 full lines save');
+reset role;
+
+-- B19: a won deal with no close date, after a loss, still counts as won after the loss
+insert into contacts (client_id, first_name) select c, 'WonUndated' from fx;
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status, created_at, closed_at)
+  select s.client_id, s.pipeline_id, s.id, k.id, k.first_name, v.status, now() - v.made, now() - v.closed
+  from (values ('lost', interval '300 days', interval '200 days'), ('won', interval '100 days', null::interval)) v (status, made, closed)
+  join contacts k on k.first_name = 'WonUndated' and k.client_id = (select c from fx)
+  join pipeline_stages s on s.kind = v.status and s.client_id = k.client_id;
+select ok(exists (select 1 from contacts_in_segment((select c from fx), '{"all": [{"field": "won_after_lost", "op": "eq", "value": true}]}') k where k.first_name = 'WonUndated'),
+          'a won deal with no close date counts from when it was last changed');
+
+-- Q2: an owner or admin names a run's reviewers; anyone else's save keeps them
+create function pg_temp.save_reviewers(p_run bigint, p_reviewers jsonb) returns uuid[] language plpgsql as $$
+begin
+  perform public.outbound_run_save((select a from fx), jsonb_build_object('id', p_run, 'kind', 'prospecting', 'name', 'Reviewed', 'reviewers', p_reviewers));
+  return (select r.reviewers from public.outbound_runs r where r.id = p_run);
+end;
+$$;
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.save_reviewers(pg_temp.id('run-a'), '["44444444-4444-4444-4444-444444444444"]'), array['44444444-4444-4444-4444-444444444444']::uuid[],
+          'an owner names the run''s reviewers');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(pg_temp.save_reviewers(pg_temp.id('run-a'), '[]'), array['44444444-4444-4444-4444-444444444444']::uuid[], 'a staff member''s save keeps them');
+reset role;
+
+-- B7, B9: a revision keeps who edited it and a hash of what its Fact check read, in the one save
+set local role service_role;
+insert into ids select 'sv1', public.outreach_check_save(p_client_id => (select a from fx), p_lead_id => pg_temp.id('QP2'), p_kind => 'draft', p_step => 1,
+  p_enrollment_id => null, p_node_id => null, p_visit_no => null, p_reply_message_id => null,
+  p_content_sha256 => encode(sha256(convert_to('S' || chr(10) || chr(10) || 'B', 'UTF8')), 'hex'), p_structure => '{}', p_company_name => 'Trifecta', p_sender_id => null,
+  p_previous_message_id => null, p_rules_result => 'passed', p_rules_problems => '[]', p_fact_result => 'supported', p_fact_reasons => '[]', p_subject => 'S', p_body => 'B',
+  p_edited_by => '44444444-4444-4444-4444-444444444444', p_fact_input_sha256 => repeat('c', 64));
+select throws_ok($$ select public.outreach_check_save(p_client_id => (select a from fx), p_lead_id => pg_temp.id('QP2'), p_kind => 'draft', p_step => 1,
+  p_enrollment_id => null, p_node_id => null, p_visit_no => null, p_reply_message_id => null,
+  p_content_sha256 => encode(sha256(convert_to('S' || chr(10) || chr(10) || 'B', 'UTF8')), 'hex'),
+  p_structure => '{}', p_company_name => 'Trifecta', p_sender_id => null, p_previous_message_id => null, p_rules_result => 'passed', p_rules_problems => '[]',
+  p_fact_result => null, p_fact_reasons => '[]', p_subject => 'S', p_body => 'B', p_edited_by => '22222222-2222-2222-2222-222222222222', p_fact_input_sha256 => null) $$,
+  '22023', null, 'an editor who does not work on the account is refused');
+reset role;
+select is((select row(edited_by, fact_input_sha256, revision)::text from outreach_checks where id = pg_temp.id('sv1')),
+          row('44444444-4444-4444-4444-444444444444'::uuid, repeat('c', 64), 2)::text, 'the editor and the Fact check''s input hash are saved with the revision');
+
+-- B2: a running win-back is read as running, with its day and its count, and a second start answers it
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is((public.winback_running((select k from fx)) ->> 'enrolled')::int, 10000, 'the screen reads the running win-back and its count');
+reset role;
+set local role service_role;
+select ok((public.winback_start((select k from fx), 'winback_2', 'Win-back, 2 emails',
+             '{"schema": 1, "triggers": [{"id": "t_manual01", "kind": "manual", "params": {}}], "settings": {"subject": "contact"}, "goals": [], "nodes": []}',
+             '{}', '{"all": []}', null) ->> 'started_at') is not null, 'a second start answers the running one with the day it started');
 reset role;
 
 select * from finish();

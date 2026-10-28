@@ -19,6 +19,22 @@
 --    won_after_lost (a won deal closed after the contact's newest lost one; never missing), so "Lost more than 90 days ago" leaves out a
 --    customer who won after the loss. Grants restated.
 --  C222 (Start win-back refuses more than 10,000) is winback_start's own WF005 (20261027012626), pinned now by pgTAP; the screen says it.
+--  Fix round 1 (Ruling EN467; review task-r6b-4-review.md), edited in place (the file is not on feat yet):
+--  * B1: public.outreach_review_queue(client, limit): To review's drafts, filtered in SQL before the limit (first emails a check flagged or a
+--    person edited, of Ready or kept leads; follow-ups whose approval is waiting, private.approval_waiting's test, and the newest visit),
+--    with the total and the follow-ups' count.
+--  * B4, Q3: public.outreach_draft_approve re-created from its newest body (20261026162726_outreach_engine_hooks_fixes.sql): it refuses an
+--    email that quotes a finding measured more than 30 days ago or no longer open (OB033), and a lead no longer waiting says so (OB034).
+--  * B7, B9: outreach_checks.fact_input_sha256; public.outreach_check_save dropped and re-created from its newest body (same file) with
+--    p_edited_by and p_fact_input_sha256 (21 arguments, both defaulting to null): the editor and the Fact check's input hash go in the one
+--    save. Grants restated.
+--  * Q1: public.approvals_waiting re-created from its newest body (20261014130224_approvals_since.sql): it leaves out an approval of a
+--    prospecting email (one draft, one queue: To review). Grants restated.
+--  * B2: private.winback_running and public.winback_running (the screen's read); public.winback_start re-created from its newest body
+--    (20261027012626_winback_segments_fixes.sql) on the same test, its running answer with the day it started. Grants restated.
+--  * B12: linkedin_note_save's upsert changes a note only while it is not sent (under the row's lock). B18: the voice column holds 64,000
+--    bytes. B19: won_after_lost reads a deal with no close date at its last change. Q2: outbound_run_save keeps a run's reviewers unless an
+--    owner or admin names them. Q4: a person's fact expires 30 days after the day it was seen.
 
 -- ---------------------------------------------------------------- who edited a revision
 
@@ -30,7 +46,7 @@ create index outreach_checks_edited_by_idx on public.outreach_checks (edited_by)
 -- ---------------------------------------------------------------- the writing voice
 
 alter table public.messaging_settings
-  add column outreach_voice jsonb check (outreach_voice is null or (jsonb_typeof(outreach_voice) = 'object' and octet_length(outreach_voice::text) <= 16000));
+  add column outreach_voice jsonb check (outreach_voice is null or (jsonb_typeof(outreach_voice) = 'object' and octet_length(outreach_voice::text) <= 64000));
 comment on column public.messaging_settings.outreach_voice is
   'R6b-4 (EN428 C23): the prospecting writer''s voice, {samples, do, dont}; tone only. Written only by outreach_voice_save.';
 
@@ -84,6 +100,8 @@ declare
   v_text text := btrim(p_text);
   v_note text := nullif(btrim(p_note), '');
   v_today date := (now() at time zone 'America/New_York')::date;
+  v_at timestamptz := case when p_seen_on = (now() at time zone 'America/New_York')::date then now()
+                           else (p_seen_on + time '12:00') at time zone 'America/New_York' end;
   v_id bigint;
 begin
   perform private.require_client_access(p_client_id); -- 42501
@@ -100,11 +118,11 @@ begin
   if p_seen_on is null or p_seen_on > v_today or p_seen_on < v_today - 365 then
     raise exception 'Choose the day you saw it: today or a day in the last year.' using errcode = '22023';
   end if;
-  insert into public.lead_facts (client_id, lead_id, kind, value, source_kind, recorded_by, fetched_at)
+  -- fix round 1 (EN467, Q4): current for 30 days from the day it was seen, as a finding is
+  insert into public.lead_facts (client_id, lead_id, kind, value, source_kind, recorded_by, fetched_at, expires_at)
   values (p_client_id, p_lead_id, 'person_note',
           jsonb_build_object('text', v_text) || case when v_note is null then '{}'::jsonb else jsonb_build_object('note', v_note) end,
-          'person', (select auth.uid()),
-          case when p_seen_on = v_today then now() else (p_seen_on + time '12:00') at time zone 'America/New_York' end)
+          'person', (select auth.uid()), v_at, v_at + interval '30 days')
   returning id into v_id;
   return v_id;
 end;
@@ -175,15 +193,16 @@ begin
   if p_note is null or char_length(p_note) not between 1 and 300 then
     raise exception 'A LinkedIn note is at most 300 characters.' using errcode = '22023';
   end if;
-  if exists (select 1 from public.linkedin_notes n where n.client_id = p_client_id and n.lead_id = p_lead_id and n.sent_at is not null) then
-    raise exception 'This note was sent already.' using errcode = '55000';
-  end if;
   insert into public.linkedin_notes as n (client_id, lead_id, profile_url, structure, note, rules_problems, fact_result, fact_reasons, saved_by)
   values (p_client_id, p_lead_id, p_profile_url, p_structure, p_note, coalesce(p_rules_problems, '[]'), p_fact_result, coalesce(p_fact_reasons, '[]'), p_saved_by)
   on conflict (client_id, lead_id) do update set
     profile_url = excluded.profile_url, structure = excluded.structure, note = excluded.note, rules_problems = excluded.rules_problems,
     fact_result = excluded.fact_result, fact_reasons = excluded.fact_reasons, saved_by = excluded.saved_by
+  where n.sent_at is null -- fix round 1 (EN467, B12): a sent note never changes, decided under the row's lock
   returning n.id into v_id;
+  if v_id is null then
+    raise exception 'This note was sent already.' using errcode = '55000';
+  end if;
   return v_id;
 end;
 $$;
@@ -316,7 +335,8 @@ begin
     daily_cap = (p_run ->> 'daily_cap')::int,
     workflow_id = (p_run ->> 'workflow_id')::bigint,
     calendar_id = (p_run ->> 'calendar_id')::bigint,
-    reviewers = v_reviewers,
+    -- fix round 1 (EN467, Q2): an owner or admin names the reviewers; anyone else's save keeps them
+    reviewers = case when p_run ? 'reviewers' and private.is_client_admin(p_client_id) then v_reviewers else coalesce(v_old.reviewers, '{}') end,
     ends_on = (p_run ->> 'ends_on')::date
   where r.client_id = p_client_id and r.id = v_id;
   return v_id;
@@ -445,9 +465,10 @@ begin
                        v_today, v_zone);
       v_empty := format('%s is null', v_left);
     elsif v_field = 'won_after_lost' then
-      -- R6b-4 (C230): a won deal closed after the contact's newest lost one (a customer who came back); never missing: false with no loss
+      -- R6b-4 (C230): a won deal closed after the contact's newest lost one (a customer who came back); never missing: false with no loss;
+      -- fix round 1 (EN467, B19): a deal with no close date counts at its last change
       v_kind := 'boolean';
-      v_left := 'exists (select 1 from public.opportunities w where w.client_id = c.client_id and w.contact_id = c.id and w.status = ''won'' and w.closed_at > (select max(l.closed_at) from public.opportunities l where l.client_id = c.client_id and l.contact_id = c.id and l.status = ''lost''))';
+      v_left := 'exists (select 1 from public.opportunities w where w.client_id = c.client_id and w.contact_id = c.id and w.status = ''won'' and coalesce(w.closed_at, w.updated_at) > (select max(coalesce(l.closed_at, l.updated_at)) from public.opportunities l where l.client_id = c.client_id and l.contact_id = c.id and l.status = ''lost''))';
       v_empty := 'false';
     elsif v_field = 'days_since_heard' then
       -- fix round 1 (EN455, I2): the client's days since we last heard from the contact (its newest inbound message), or since it was made when
@@ -546,3 +567,381 @@ $$;
 
 revoke execute on function public.contacts_in_segment(bigint, jsonb, bigint) from public, anon;
 grant execute on function public.contacts_in_segment(bigint, jsonb, bigint) to authenticated;
+
+-- ---------------------------------------------------------------- fix round 1 (Ruling EN467)
+
+-- B7, B9: who edited a revision and what its Fact check read, written in the one save
+alter table public.outreach_checks add column fact_input_sha256 text check (fact_input_sha256 ~ '^[0-9a-f]{64}$');
+comment on column public.outreach_checks.fact_input_sha256 is
+  'R6b-4 fix round 1 (EN467, B7): SHA-256 of exactly what the Fact check read (the sheet as passed and the rendered draft); a save reuses an answer only on a match.';
+drop function public.outreach_check_save(bigint, bigint, text, int, bigint, text, int, bigint, text, jsonb, text, uuid, bigint, text, jsonb, text, jsonb, text, text);
+create function public.outreach_check_save(
+  p_client_id bigint, p_lead_id bigint, p_kind text, p_step int, p_enrollment_id bigint, p_node_id text, p_visit_no int, p_reply_message_id bigint,
+  p_content_sha256 text, p_structure jsonb, p_company_name text, p_sender_id uuid, p_previous_message_id bigint, p_rules_result text,
+  p_rules_problems jsonb, p_fact_result text, p_fact_reasons jsonb, p_subject text, p_body text, p_edited_by uuid default null,
+  p_fact_input_sha256 text default null
+) returns bigint
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_prev public.outreach_checks;
+  v_contact bigint;
+  v_state text;
+  v_id bigint;
+begin
+  perform private.require_own_account(p_client_id); -- OB001: prospecting is Trifecta's own account's only
+  if exists (select 1 from public.clients where id = p_client_id and deleted_at is not null) then
+    raise exception 'This account is in Deleted.' using errcode = '42501';
+  end if;
+  -- Task R6b-2: the text the hash is of (the table's CHECK binds them)
+  if p_subject is null or p_body is null then
+    raise exception 'A check keeps the text it checked.' using errcode = '22023';
+  end if;
+  select contact_id, state into v_contact, v_state from public.outbound_leads where client_id = p_client_id and id = p_lead_id;
+  if not found then
+    raise exception 'No such lead in this account.' using errcode = '42501';
+  end if;
+  -- review M6: an engine run or a replied message is this lead's contact's, never another's
+  if p_enrollment_id is not null and not exists (select 1 from public.enrollments
+                                                 where client_id = p_client_id and id = p_enrollment_id and contact_id = v_contact) then
+    raise exception 'This run is not this lead''s.' using errcode = '22023';
+  end if;
+  if p_reply_message_id is not null and not exists (select 1 from public.messages
+                                                    where client_id = p_client_id and id = p_reply_message_id and contact_id = v_contact) then
+    raise exception 'This message is not this lead''s.' using errcode = '22023';
+  end if;
+  -- fix round 2 (EN446, review N-6): the earlier message a follow-up stands on is an email this lead's contact was really sent, and the
+  -- sender is a person who reaches this account
+  if p_previous_message_id is not null and not exists (select 1 from public.messages
+                                                       where client_id = p_client_id and id = p_previous_message_id and contact_id = v_contact
+                                                         and direction = 'out' and status in ('sent', 'delivered')) then
+    raise exception 'The earlier message is not one this lead was sent.' using errcode = '22023';
+  end if;
+  if p_sender_id is not null and not exists (select 1 from private.client_ids_of(p_sender_id) c where c = p_client_id) then
+    raise exception 'The sender does not work on this account.' using errcode = '22023';
+  end if;
+  -- R6b-4 fix round 1 (EN467, B7, B9): the person whose edit this is, and a hash of exactly what the Fact check read
+  if p_edited_by is not null and not exists (select 1 from private.client_ids_of(p_edited_by) c where c = p_client_id) then
+    raise exception 'The editor does not work on this account.' using errcode = '22023';
+  end if;
+  if p_fact_input_sha256 is not null and p_fact_input_sha256 !~ '^[0-9a-f]{64}$' then
+    raise exception 'fact input hash' using errcode = '22023';
+  end if;
+  -- the key's newest revision, locked, so two saves of one key queue; the unique keys refuse a race for a key's first revision (23505)
+  select * into v_prev from public.outreach_checks c
+  where c.client_id = p_client_id
+    and case
+          when p_kind = 'answer' then c.reply_message_id = p_reply_message_id
+          when p_enrollment_id is not null then c.enrollment_id = p_enrollment_id and c.node_id = p_node_id and c.visit_no = p_visit_no
+          else c.lead_id = p_lead_id and c.step = p_step
+        end
+  order by c.revision desc
+  limit 1
+  for update;
+  if v_prev.id is not null and v_prev.lead_id <> p_lead_id then
+    raise exception 'This draft belongs to another lead.' using errcode = '22023';
+  end if;
+  -- fix round 1 (EN450, review M8): a new revision of a lead's approved email takes the approval away and puts the lead back to review;
+  -- once the lead was contacted, its approved email stands
+  if v_prev.approved_at is not null and v_prev.step is not null then
+    if v_state in ('contacted', 'done') then
+      raise exception 'This lead was emailed already.' using errcode = '55000';
+    end if;
+    update public.outreach_checks c set approved_by = null, approved_at = null where c.id = v_prev.id;
+    update public.outbound_leads l set state = 'ready' where l.client_id = p_client_id and l.id = p_lead_id and l.state = 'approved';
+    perform private.audit(k.agency_id, k.id, 'outreach.approval_cleared', 'outreach_check', v_prev.id::text, null,
+                          jsonb_build_object('lead_id', p_lead_id, 'step', v_prev.step, 'approved_by', v_prev.approved_by), null)
+    from public.clients k where k.id = p_client_id;
+  end if;
+
+  insert into public.outreach_checks (client_id, lead_id, kind, step, enrollment_id, node_id, visit_no, reply_message_id, revision, content_sha256,
+                                      structure, company_name, sender_id, previous_message_id, rules_result, rules_problems, fact_result, fact_reasons,
+                                      subject, body, edited_by, fact_input_sha256)
+  values (p_client_id, p_lead_id, p_kind, p_step, p_enrollment_id, p_node_id, p_visit_no, p_reply_message_id, coalesce(v_prev.revision, 0) + 1,
+          p_content_sha256, p_structure, p_company_name, p_sender_id, p_previous_message_id, p_rules_result, coalesce(p_rules_problems, '[]'),
+          p_fact_result, coalesce(p_fact_reasons, '[]'), p_subject, p_body, p_edited_by, p_fact_input_sha256)
+  returning id into v_id;
+  if v_prev.id is not null then
+    update public.outreach_checks set superseded_by = v_id where id = v_prev.id;
+  end if;
+  return v_id;
+end;
+$$;
+revoke execute on function public.outreach_check_save(bigint, bigint, text, int, bigint, text, int, bigint, text, jsonb, text, uuid, bigint, text, jsonb, text, jsonb, text, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.outreach_check_save(bigint, bigint, text, int, bigint, text, int, bigint, text, jsonb, text, uuid, bigint, text, jsonb, text, jsonb, text, text, uuid, text) to service_role;
+
+-- B4, Q3: no approval of an email that quotes a finding past 30 days or no longer open
+create or replace function public.outreach_draft_approve(p_client_id bigint, p_check_id bigint) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v public.outreach_checks;
+  v_lead public.outbound_leads;
+  r public.enrollments;
+  v_me uuid := (select auth.uid());
+  v_name text;
+  v_node jsonb;
+  v_reviewer boolean;
+begin
+  perform private.require_client_access(p_client_id); -- membership, then aal2
+  perform private.require_own_account(p_client_id);
+  select * into v from public.outreach_checks c where c.client_id = p_client_id and c.id = p_check_id and c.kind = 'draft' for update;
+  if not found then
+    raise exception 'check not found' using errcode = '42501';
+  end if;
+  select * into v_lead from public.outbound_leads l where l.client_id = p_client_id and l.id = v.lead_id for update;
+  v_reviewer := private.is_client_admin(p_client_id)
+                or v_me = any (coalesce((select o.reviewers from public.outbound_runs o where o.client_id = p_client_id and o.id = v_lead.run_id), '{}'));
+  if v.step is not null and not v_reviewer then
+    raise exception 'Only owners, admins and the run''s reviewers approve its emails.' using errcode = 'CR007';
+  end if;
+  if v.step is null then
+    select * into r from public.enrollments e where e.client_id = p_client_id and e.id = v.enrollment_id for update;
+    v_node := private.approval_node(r.version_id, r.node_id);
+    -- fix round 1 (EN450, review M6): an approval step that names a person is theirs, or an owner's or admin's
+    if v_node -> 'approver' ? 'user_id' then
+      if not private.is_client_admin(p_client_id) and v_node #>> '{approver,user_id}' is distinct from v_me::text then
+        raise exception 'only the person this step names can decide it' using errcode = 'AP002';
+      end if;
+    elsif not v_reviewer then
+      raise exception 'Only owners, admins and the run''s reviewers approve its emails.' using errcode = 'CR007';
+    end if;
+  end if;
+  if not v.passed or v.subject is null then
+    raise exception 'This email has not passed both checks.' using errcode = 'OB024';
+  end if;
+  -- R6b-4 fix round 1 (EN467, B4, Q3; spec "Stale proof"): every finding the email quotes is open and was measured in the last 30 days
+  if exists (select 1
+             from (select substr(f #>> '{}', 9)::bigint as id
+                   from jsonb_path_query(v.structure, '$.subject.facts[*] ? (@ like_regex "^finding:[0-9]{1,18}$")') f
+                   union all
+                   select substr(f #>> '{}', 9)::bigint
+                   from jsonb_path_query(v.structure, '$.sentences[*].facts[*] ? (@ like_regex "^finding:[0-9]{1,18}$")') f) q
+             left join public.business_audit_findings b on b.client_id = p_client_id and b.id = q.id
+             where b.id is null or b.status <> 'open' or b.measured_at < now() - interval '30 days') then
+    raise exception 'This email quotes a site check more than 30 days old, or one no longer open.' using errcode = 'OB033';
+  end if;
+  if v.approved_at is not null then
+    raise exception 'This email was approved already.' using errcode = '55000';
+  end if;
+
+  if v.step is not null then
+    if v_lead.state not in ('ready', 'kept', 'approved') then
+      raise exception 'This lead is not waiting for its email any more.' using errcode = 'OB034'; -- fix round 1 (EN467, B11): its own words
+    end if;
+    update public.outbound_leads l set state = 'approved' where l.id = v_lead.id;
+  else
+    -- the run waits at an approval that reviews this draft and its subject, and this check is of the draft step's newest visit
+    select jsonb_path_query_first(ver.definition, '$.** ? (@.id == $id && @.kind == "ai_draft" && @.params.mode == "outreach")',
+                                  jsonb_build_object('id', v.node_id)) #>> '{params,name}'
+      into v_name
+    from public.workflow_versions ver where ver.id = r.version_id;
+    if v_name is null or v_node is null or not private.approval_waiting(r, r.node_id)
+       or not ((v_node -> 'reviews') ? v_name and (v_node -> 'reviews') ? (v_name || '_subject'))
+       or exists (select 1 from public.outreach_checks x
+                  where x.client_id = p_client_id and x.enrollment_id = v.enrollment_id and x.node_id = v.node_id and x.visit_no > v.visit_no) then
+      raise exception 'this message is no longer waiting for approval' using errcode = 'AP001';
+    end if;
+    update public.enrollments e
+    set vars = e.vars || jsonb_build_object('draft_' || v_name, v.body, 'draft_' || v_name || '_subject', v.subject,
+                                            'approved', coalesce(e.vars -> 'approved', '{}') || jsonb_build_object(v_name, v.body, v_name || '_subject', v.subject)),
+        wait = e.wait || '{"fired": "approval.decided"}'::jsonb,
+        next_run_at = now(),
+        locked_until = null -- an executor that holds the run cannot write over the decision
+    where e.id = r.id;
+    update public.tasks t set done_at = now()
+    where t.client_id = p_client_id and t.engine_key like 'approval:' || r.id || ':%' and t.done_at is null;
+    perform private.engine_history(r.id, 'approved', null, v_me, jsonb_build_object('edited', 0, 'check_id', v.id));
+  end if;
+
+  update public.outreach_checks c set approved_by = v_me, approved_at = now() where c.id = v.id;
+  perform private.audit(k.agency_id, k.id, 'outreach.email_approved', 'outreach_check', v.id::text, null,
+                        jsonb_build_object('lead_id', v.lead_id, 'step', v.step, 'enrollment_id', v.enrollment_id), v_me)
+  from public.clients k where k.id = p_client_id;
+end;
+$$;
+revoke execute on function public.outreach_draft_approve(bigint, bigint) from public, anon;
+grant execute on function public.outreach_draft_approve(bigint, bigint) to authenticated;
+
+-- Q1: the Approvals page leaves prospecting emails to To review
+create or replace function public.approvals_waiting(p_client_id bigint default null)
+returns table (enrollment_id bigint, client_id bigint, workflow_id bigint, node_id text, contact_id bigint, subject_type text, subject_id bigint,
+               reviews jsonb, drafts jsonb, since timestamptz, timeout_at timestamptz)
+language sql stable security definer set search_path = ''
+as $$
+  select e.id, e.client_id, e.workflow_id, e.node_id, e.contact_id, e.subject_type, e.subject_id,
+         n.node -> 'reviews',
+         coalesce((select jsonb_object_agg(k, e.vars -> ('draft_' || k))
+                   from jsonb_array_elements_text(n.node -> 'reviews') k
+                   where jsonb_typeof(e.vars -> ('draft_' || k)) = 'string'), '{}'),
+         (e.wait ->> 'since')::timestamptz, (e.wait ->> 'timeout_at')::timestamptz
+  from public.enrollments e
+  cross join lateral (select private.approval_node(e.version_id, e.node_id) as node) n
+  where e.client_id = any (array(select private.accessible_client_ids()))
+    and (p_client_id is null or e.client_id = p_client_id)
+    and e.wait ->> 'event' = 'approval.decided'
+    and private.approval_waiting(e, e.node_id)
+    and n.node is not null
+    and private.approval_decider(e.client_id, n.node)
+    -- R6b-4 fix round 1 (EN467, Q1): a prospecting email is approved in To review only, where both checks show (one draft, one queue)
+    and not exists (select 1 from public.workflow_versions ver
+                    cross join lateral jsonb_path_query(ver.definition, '$.** ? (@.kind == "ai_draft" && @.params.mode == "outreach").params.name') nm
+                    cross join lateral jsonb_array_elements_text(n.node -> 'reviews') k
+                    where ver.id = e.version_id and k in (nm #>> '{}', (nm #>> '{}') || '_subject'))
+  order by e.id;
+$$;
+revoke execute on function public.approvals_waiting(bigint) from public, anon;
+grant execute on function public.approvals_waiting(bigint) to authenticated;
+
+-- B1: To review's queue, filtered before its limit. A first email waits when a check flagged it or a person edited it, and its lead is Ready
+-- or kept; a follow-up waits when its run waits at the approval that reviews it (private.approval_waiting) and it is its step's newest visit.
+-- Answers {total, followups, ids}: every waiting draft counted, the oldest `p_limit` ids (0: the counts only).
+create function public.outreach_review_queue(p_client_id bigint, p_limit int default 200) returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v jsonb;
+begin
+  perform private.require_client_access(p_client_id); -- 42501
+  perform private.require_own_account(p_client_id); -- OB001
+  with q as (
+    select c.id, c.created_at, c.enrollment_id is not null as followup
+    from public.outreach_checks c
+    where c.client_id = p_client_id and c.kind = 'draft' and c.superseded_by is null and c.approved_at is null and c.sent_by is null
+      and ((c.step = 1 and (c.passed is not true or c.edited_by is not null)
+            and exists (select 1 from public.outbound_leads l where l.client_id = c.client_id and l.id = c.lead_id and l.state in ('ready', 'kept')))
+        or (c.enrollment_id is not null
+            and exists (select 1 from public.enrollments e
+                        join public.workflow_versions ver on ver.id = e.version_id
+                        where e.client_id = c.client_id and e.id = c.enrollment_id and private.approval_waiting(e, e.node_id)
+                          and (private.approval_node(e.version_id, e.node_id) -> 'reviews')
+                              ? (jsonb_path_query_first(ver.definition, '$.** ? (@.id == $id && @.kind == "ai_draft" && @.params.mode == "outreach")',
+                                                        jsonb_build_object('id', c.node_id)) #>> '{params,name}'))
+            and not exists (select 1 from public.outreach_checks x
+                            where x.client_id = c.client_id and x.enrollment_id = c.enrollment_id and x.node_id = c.node_id and x.visit_no > c.visit_no)))
+  )
+  select jsonb_build_object(
+           'total', count(*),
+           'followups', count(*) filter (where q.followup),
+           'ids', coalesce((select jsonb_agg(t.id order by t.created_at, t.id)
+                            from (select q2.id, q2.created_at from q q2 order by q2.created_at, q2.id limit greatest(coalesce(p_limit, 200), 0)) t), '[]'))
+    into v
+  from q;
+  return v;
+end;
+$$;
+revoke execute on function public.outreach_review_queue(bigint, int) from public, anon;
+grant execute on function public.outreach_review_queue(bigint, int) to authenticated;
+
+-- B2: whether a client's win-back of a template still runs (switched on, not in Deleted, its job not cancelled, a run active or paused or an
+-- event not matched yet): the newest such start, its count and the day it started. The one test, for winback_start and the screen.
+create function private.winback_running(p_client_id bigint, p_template_key text)
+returns table (workflow_id bigint, total int, started_at timestamptz)
+language sql stable set search_path = ''
+as $$
+  select s.workflow_id, j.total, s.created_at
+  from private.winback_starts s
+  join public.workflows w on w.client_id = s.client_id and w.id = s.workflow_id
+  join public.enrollment_jobs j on j.client_id = s.client_id and j.id = s.job_id
+  where s.client_id = p_client_id and s.template_key = p_template_key and w.enabled and w.deleted_at is null and j.cancelled_at is null
+    and (exists (select 1 from public.enrollments e where e.client_id = s.client_id and e.workflow_id = s.workflow_id and e.status in ('active', 'paused'))
+         or exists (select 1 from private.automation_events a
+                    where a.client_id = s.client_id and a.source = 'job:' || s.job_id and a.processed_at is null and a.error_code is null))
+  order by s.created_at desc
+  limit 1;
+$$;
+revoke execute on function private.winback_running(bigint, text) from public, anon, authenticated, service_role;
+
+-- The Win-back screen's read: the running "Win-back, 2 emails" start, {workflow_id, enrolled, started_at}, or null (members, the campaigns module)
+create function public.winback_running(p_client_id bigint) returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  perform private.require_client_access(p_client_id); -- 42501
+  perform private.require_module(p_client_id, 'campaigns'); -- PL001
+  return (select jsonb_build_object('workflow_id', r.workflow_id, 'enrolled', r.total, 'started_at', r.started_at)
+          from private.winback_running(p_client_id, 'winback_2') r);
+end;
+$$;
+revoke execute on function public.winback_running(bigint) from public, anon;
+grant execute on function public.winback_running(bigint) to authenticated;
+
+create or replace function public.winback_start(p_client_id bigint, p_template_key text, p_name text, p_definition jsonb, p_needs text[], p_filter jsonb,
+                                     p_started_by uuid)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_ids bigint[];
+  v_total int;
+  v_workflow bigint;
+  v_version bigint;
+  v_job bigint;
+  v_stamp timestamptz;
+  v_started timestamptz;
+begin
+  if not exists (select 1 from public.clients c where c.id = p_client_id and c.deleted_at is null) then
+    raise exception 'client not found' using errcode = '42501';
+  end if;
+  perform private.require_module(p_client_id, 'campaigns'); -- PL001
+  if p_started_by is not null and not exists (select 1 from private.client_ids_of(p_started_by) c where c = p_client_id) then
+    raise exception 'This person does not work on this business.' using errcode = '22023';
+  end if;
+  if p_template_key is null or p_template_key !~ '^[a-z][a-z0-9_]{0,39}$'
+     or char_length(btrim(coalesce(p_name, ''))) not between 1 and 100 or jsonb_typeof(p_definition) is distinct from 'object'
+     or not jsonb_path_exists(p_definition, '$.triggers[*] ? (@.kind == "manual")')
+     or coalesce(p_definition #>> '{settings,subject}', 'contact') <> 'contact'
+     or p_needs is null or array_position(p_needs, null) is not null then
+    raise exception 'A win-back is a workflow started from a contact.' using errcode = '22023';
+  end if;
+
+  -- one start of a client's template at a time; a second (a double submit, a retried request) waits here, then finds the first running
+  perform pg_advisory_xact_lock(hashtextextended('winback_start:' || p_client_id || ':' || p_template_key, 0));
+  -- fix round 1 (EN467, B2): the one test of a running start (private.winback_running), answered with the day it started
+  select r.workflow_id, r.total, r.started_at into v_workflow, v_total, v_started from private.winback_running(p_client_id, p_template_key) r;
+  if v_workflow is not null then
+    return jsonb_build_object('workflow_id', v_workflow, 'enrolled', v_total, 'running', true, 'started_at', v_started);
+  end if;
+
+  v_ids := array(
+    select k.id from public.contacts_in_segment(p_client_id, p_filter) k
+    where private.winback_emailable(p_client_id, k.id, k.email) -- fix round 1 (EN455, I4): the one test, shared with winback_preview
+    order by k.id);
+  v_total := cardinality(v_ids);
+  if v_total > 10000 then
+    raise exception 'more than 10,000 contacts' using errcode = 'WF005';
+  end if;
+  if v_total = 0 then
+    raise exception 'no contact matches' using errcode = 'WF008';
+  end if;
+
+  insert into public.workflows (client_id, name, draft, created_by) values (p_client_id, btrim(p_name), p_definition, p_started_by)
+  returning id into v_workflow;
+  insert into public.workflow_versions (client_id, workflow_id, version, definition, needs, published_by)
+  values (p_client_id, v_workflow, 1, p_definition, p_needs, p_started_by)
+  returning id into v_version;
+  update public.workflows w
+  set current_version_id = v_version,
+      trigger_kinds = array(select distinct t ->> 'kind' from jsonb_array_elements(p_definition -> 'triggers') t order by 1),
+      enabled = true,
+      enabled_at = clock_timestamp()
+  where w.id = v_workflow;
+  -- stamped after the switch-on, never older than it (EN39)
+  v_stamp := clock_timestamp();
+  insert into public.enrollment_jobs (client_id, workflow_id, selection_label, total, start_at, created_by, created_at)
+  values (p_client_id, v_workflow, 'Win-back', v_total, v_stamp, p_started_by, v_stamp)
+  returning id into v_job;
+  insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload, not_before, created_at)
+  select p_client_id, 'manual', 'job:' || v_job, v_job || ':' || k.id, 'contact', k.id, k.id,
+         jsonb_build_object('match', jsonb_build_object('workflow_id', v_workflow), 'actor', p_started_by, 'job_id', v_job), v_stamp, v_stamp
+  from unnest(v_ids) as k (id);
+  insert into private.winback_starts (client_id, workflow_id, template_key, job_id) values (p_client_id, v_workflow, p_template_key, v_job);
+
+  perform private.audit(c.agency_id, c.id, 'winback.started', 'workflow', v_workflow::text, null,
+                        jsonb_build_object('job_id', v_job, 'contacts', v_total, 'template', p_template_key), p_started_by)
+  from public.clients c where c.id = p_client_id;
+  return jsonb_build_object('workflow_id', v_workflow, 'enrolled', v_total);
+end;
+$$;
+revoke execute on function public.winback_start(bigint, text, text, jsonb, text[], jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.winback_start(bigint, text, text, jsonb, text[], jsonb, uuid) to service_role;
