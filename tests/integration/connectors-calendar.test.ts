@@ -23,9 +23,8 @@ import { googleCalendar, readCursor } from "@/lib/connectors/google/calendar";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import type { TablesInsert } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { addDays, isoToWallClock, wallClockToIso } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
-import { publishWorkflow, tick } from "./engine-fixture";
+import { clockDays, publishWorkflow, tick } from "./engine-fixture";
 import { type CalendarMock, startCalendarMock } from "./mocks/calendar";
 
 const admin = localAdmin();
@@ -72,12 +71,8 @@ const appointmentsOf = async (clientId: number) =>
 const runOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, node_id, next_run_at, wait").eq("workflow_id", workflowId).order("id"), "read the runs");
 const iso = (ms: number) => new Date(ms).toISOString();
 const minute = (ms: number) => Math.floor(ms / MINUTE) * MINUTE;
-// C238: a day before on the client's clock (its zone, America/Chicago), as the engine counts a wait's days, whatever daylight-saving change
-// lies between (24 hours is an hour off across one)
-const dayBefore = (ms: number) => {
-  const wall = isoToWallClock(iso(ms), "America/Chicago");
-  return Date.parse(wallClockToIso(`${addDays(wall.slice(0, 10), -1)}T${wall.slice(11)}`, "America/Chicago")!);
-};
+// C238: a day before on the client's clock (its zone), as the engine counts a wait's days (24 hours is an hour off across a change)
+const dayBefore = (ms: number) => clockDays(ms, -1, "America/Chicago");
 const booking = (id: string, start: number, extra: Record<string, unknown> = {}) => ({
   id,
   status: "confirmed",

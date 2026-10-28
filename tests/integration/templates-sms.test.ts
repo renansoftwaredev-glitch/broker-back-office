@@ -13,7 +13,7 @@ import type { Json, TablesInsert } from "@/lib/database.types";
 import { loadAllPacks } from "@/lib/packs/load";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, ok } from "./db";
-import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
+import { clockDays, fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
 const PHONE = "+12125550188";
@@ -230,7 +230,8 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   const sms = fakeSms();
   const email = fakeEmail();
   const T0 = minute(Date.now());
-  const start = T0 + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
+  const start = T0 + 3 * DAY - 2 * HOUR; // Task 100c: inside the 3-day reminder's time (C238: by 2 hours, so a clock change leaves it passed)
+  const dayBefore = clockDays(start, -1, "America/Chicago"); // C238: the day before on the client's clock
   const visit = await appointment(c.id, ana, start);
 
   // booked: the confirmation is an email and a text (Task C200); a day before, the reminder asks for C or R
@@ -239,7 +240,7 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   expect(email.sent.map((m) => m.subject)).toEqual([expect.stringMatching(/^Your appointment with /)]);
   let run = await runOf(workflowId);
   await due(run.id);
-  await tick({ now: () => start - DAY, providers: { sms: sms.sender } });
+  await tick({ now: () => dayBefore, providers: { sms: sms.sender } });
   expect(sms.sent).toHaveLength(2);
   expect(sms.sent[1]!.body).toContain("Reply C to confirm or R to reschedule.");
   run = await runOf(workflowId);
@@ -250,7 +251,7 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   expect(await statusOf(visit)).toBe("confirmed");
   await inbound(c, "C");
   expect(kinds(c.id).filter((k) => k === "appointment.confirmed")).toHaveLength(1);
-  await tick({ now: () => start - DAY + MINUTE, providers: { sms: sms.sender } });
+  await tick({ now: () => dayBefore + MINUTE, providers: { sms: sms.sender } });
   run = await runOf(workflowId);
   expect(run.node_id).toBe("n_wait2h01");
   expect(await tasksOf(c.id)).toEqual([]);
@@ -265,7 +266,7 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   expect(kinds(c.id).filter((k) => k === "message.replied")).toHaveLength(3);
 
   // fix round 1 (EN147): the request to move it ends the reminders, so no "see you soon" for the old time goes
-  await tick({ now: () => start - DAY + 2 * MINUTE, providers: { sms: sms.sender } });
+  await tick({ now: () => dayBefore + 2 * MINUTE, providers: { sms: sms.sender } });
   run = await runOf(workflowId);
   expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
   await tick({ now: () => start - 2 * HOUR, providers: { sms: sms.sender } });
@@ -274,7 +275,7 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   // staff move the visit: one new run, whose confirmation states the new time
   const later = start + DAY;
   ok(await admin.from("appointments").update({ starts_at: iso(later), ends_at: iso(later + HOUR) }).eq("id", visit).select("id"), "move the visit");
-  await tick({ now: () => start - DAY + 3 * MINUTE, providers: { sms: sms.sender, email: email.sender } });
+  await tick({ now: () => dayBefore + 3 * MINUTE, providers: { sms: sms.sender, email: email.sender } });
   const runs = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).order("id"), "read the runs");
   expect(runs.map((r) => r.status)).toEqual(["exited", "active"]);
   expect(sms.sent).toHaveLength(3);
@@ -294,7 +295,7 @@ test("moving a cancelled, completed or past visit sends nothing", async () => {
   const T0 = minute(Date.now());
 
   // booked ahead: the confirmation; then cancelled (its goal ends the run); then moved: nothing more
-  const cancelled = await appointment(c.id, ana, T0 + 3 * DAY - HOUR); // Task 100c: inside the 3-day reminder's time
+  const cancelled = await appointment(c.id, ana, T0 + 3 * DAY - 2 * HOUR); // Task 100c: inside the 3-day reminder's time (C238: by 2 hours)
   await tick({ now: () => T0, providers });
   expect(sms.sent).toHaveLength(1);
   ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", cancelled).select("id"), "cancel it");

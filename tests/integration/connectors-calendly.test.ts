@@ -17,7 +17,7 @@ import { kickEngine } from "@/lib/automation/kick";
 import { CALENDLY_EVENTS, CALENDLY_INVALID_WORDS, calendlyCard } from "@/lib/connectors/calendly/spec";
 import { loadAllPacks } from "@/lib/packs/load";
 import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "./db";
-import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { clockDays, fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type CalendlyMock, inviteeUri, startCalendlyMock } from "./mocks/calendly";
 
 const admin = localAdmin();
@@ -144,7 +144,7 @@ test("a signed invitee.created makes a contact and an appointment and starts the
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, reminders);
   const email = fakeEmail();
   const T0 = minute(Date.now());
-  const start = T0 + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
+  const start = T0 + 3 * DAY - 2 * HOUR; // Task 100c: inside the 3-day reminder's time (C238: by 2 hours, so a clock change leaves it passed)
   const uri = inviteeUri();
   const d = calendly.deliver(s.account, "invitee.created", { uri, name: "Ana Lopez", email: "Ana@Example.test", text_reminder_number: "+1 312-555-0142", start: iso(start), end: iso(start + HOUR), event_name: "Estimate 123-45-6789" });
   const response = await post(s.hookKey, d);
@@ -164,7 +164,7 @@ test("a signed invitee.created makes a contact and an appointment and starts the
   await tick({ now: () => T0, providers: { email: email.sender } });
   expect(email.sent.map((m) => m.to)).toEqual(["Ana@Example.test"]);
   const run = await runOf(workflowId);
-  expect([run.status, Date.parse(run.next_run_at!)]).toEqual(["active", start - DAY]);
+  expect([run.status, Date.parse(run.next_run_at!)]).toEqual(["active", clockDays(start, -1, ZONE)]); // C238: days on the client's clock
 
   // a second booking by the same person finds the contact by email (any case), and changes nothing on it
   const again = calendly.deliver(s.account, "invitee.created", { name: "Someone Else", email: "ana@example.test", start: iso(start + DAY), end: iso(start + DAY + HOUR) });
@@ -177,7 +177,7 @@ test("a cancel cancels the appointment and ends its reminders", async () => {
   const s = await shop("Calendly cancel");
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, reminders);
   const email = fakeEmail();
-  const start = minute(Date.now()) + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
+  const start = minute(Date.now()) + 3 * DAY - 2 * HOUR; // Task 100c: inside the 3-day reminder's time (C238: by 2 hours, so a clock change leaves it passed)
   const uri = inviteeUri();
   expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   await tick({ providers: { email: email.sender } });
@@ -198,7 +198,7 @@ test("a reschedule moves the appointment and its reminders", async () => {
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, reminders);
   const email = fakeEmail();
   const T0 = minute(Date.now());
-  const start = T0 + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
+  const start = T0 + 3 * DAY - 2 * HOUR; // Task 100c: inside the 3-day reminder's time (C238: by 2 hours, so a clock change leaves it passed)
   const oldUri = inviteeUri();
   expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri: oldUri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   await tick({ now: () => T0, providers: { email: email.sender } });
@@ -218,7 +218,7 @@ test("a reschedule moves the appointment and its reminders", async () => {
   // the reminders move with it, and nothing more goes out
   await tick({ now: () => T0 + MINUTE, providers: { email: email.sender } });
   const run = await runOf(workflowId);
-  expect([run.status, Date.parse(run.next_run_at!)]).toEqual(["active", later - DAY]);
+  expect([run.status, Date.parse(run.next_run_at!)]).toEqual(["active", clockDays(later, -1, ZONE)]);
   expect(email.sent).toHaveLength(1);
 
   // the other order: the new invitee first, then the cancel marked rescheduled; still one appointment, at the new time

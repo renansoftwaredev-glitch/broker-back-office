@@ -5,6 +5,7 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { type EngineDeps, runEngine, type SmsSender } from "@/lib/automation/run";
 import type { EmailSender } from "@/lib/connectors/email";
 import type { Json } from "@/lib/database.types";
+import { addDays, isoToWallClock, wallClockToIso } from "@/lib/time";
 import { type Fixture, localAdmin, ok } from "./db";
 
 const admin = localAdmin();
@@ -37,6 +38,15 @@ export async function publishWorkflow(fx: Fixture, client: { id: number }, def: 
 
 /** One engine tick against the local database. */
 export const tick = (deps: Omit<EngineDeps, "admin"> = {}) => runEngine({ admin, ...deps });
+
+/**
+ * C238: `days` calendar days from `ms` at the same clock time in `zone` (negative: before), seconds kept, as the engine counts a wait's
+ * days around an appointment or a due date: 3 days before is an hour more or less than 72 hours across a daylight-saving change.
+ */
+export function clockDays(ms: number, days: number, zone: string): number {
+  const wall = isoToWallClock(new Date(ms).toISOString(), zone);
+  return Date.parse(wallClockToIso(`${addDays(wall.slice(0, 10), days)}T${wall.slice(11)}`, zone)!) + (ms % 60_000);
+}
 
 /** An email sender that sends nothing and records each message it was given. */
 export function fakeEmail(): { sender: EmailSender; sent: { to: string; subject: string; body: string }[] } {

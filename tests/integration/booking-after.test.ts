@@ -29,7 +29,7 @@ import { bookOnPage, cancelOnPage, changeView, confirmUse, leadOnPage, loadStamp
 import { BOOKING_WORDS, changePaths, isZone } from "@/lib/booking/words";
 import { loadAllPacks } from "@/lib/packs/load";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
-import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
+import { clockDays, fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
 const ZONE = "America/Chicago";
@@ -134,7 +134,7 @@ test("the booking's change links: in the engine's messages (masked when kept), a
   const runOf = async () =>
     ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", reminders.workflowId).eq("subject_id", ap!.id).single(), "read the run");
   expect(await runOf()).toMatchObject({ status: "active", node_id: "n_wait72h1" });
-  expect(Date.parse((await runOf()).next_run_at!)).toBe(start - 3 * DAY);
+  expect(Date.parse((await runOf()).next_run_at!)).toBe(clockDays(start, -3, ZONE));
 
   // the reschedule link's page reads the booking in the booker's zone; opening it changed nothing
   expect(await changeView(token)).toMatchObject({ cancel: "open", reschedule: "open", hours: 24, timeZone: "America/New_York", startsAt: iso(start) });
@@ -156,7 +156,7 @@ test("the booking's change links: in the engine's messages (masked when kept), a
   expect(await alerts(page.clientId)).toEqual([expect.stringMatching(/^New booking: /), expect.stringMatching(/^Appointment moved: Diagnostic visit, Bo Ray, now /)]);
   expect(changeHits(page.clientId)).toBe(1); // counted per IP
   await tick({ now: () => T0 + 60_000, providers: { email: email.sender } });
-  expect(Date.parse((await runOf()).next_run_at!)).toBe(later - 3 * DAY);
+  expect(Date.parse((await runOf()).next_run_at!)).toBe(clockDays(later, -3, ZONE));
 
   // a time taken since: the next free ones, and nothing moves
   await book(page, later + 2 * HOUR, { name: "Cy Fox", phone: "(773) 555-0144", email: "cy@example.test" });
@@ -261,7 +261,7 @@ test("the pack's confirmation and 3-day reminder emails carry each change link w
     const run = ok(await admin.from("enrollments").select("id, node_id").eq("workflow_id", workflowId).single(), "read the run");
     expect(run.node_id, c.name).toBe("n_wait72h1");
     ok(await admin.from("enrollments").update({ next_run_at: iso(Date.now() - 1_000) }).eq("id", run.id).select("id"), "make the run due");
-    await tick({ now: () => start - 3 * DAY, providers: { email: email.sender, sms: sms.sender } });
+    await tick({ now: () => clockDays(start, -3, ZONE), providers: { email: email.sender, sms: sms.sender } });
     const reminder = email.sent.filter((s) => s.to === to).slice(1);
     expect(reminder.map((s) => s.subject), c.name).toEqual([expect.stringMatching(/ is in 3 days$/)]);
     expect(lines(reminder[0]!.body), c.name).toEqual([c.reschedule, c.cancel, c.reschedule, c.cancel]);

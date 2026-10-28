@@ -26,7 +26,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok } from "./db";
-import { publishWorkflow, tick } from "./engine-fixture";
+import { clockDays, publishWorkflow, tick } from "./engine-fixture";
 import { type CalendarMock, startCalendarMock } from "./mocks/calendar";
 
 const admin = localAdmin();
@@ -147,36 +147,36 @@ test("reminders: confirmation now, 3 days, 24 h and 2 h before, and a moved appo
   expect(email.sent.map((s) => [s.to, s.subject])).toEqual([["ana@example.test", expect.stringContaining("appointment")]]);
   expect(email.sent[0]!.body).toContain(when(start));
   let run = await runOf(workflowId);
-  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait72h1", start - 3 * DAY]);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait72h1", clockDays(start, -3, ZONE)]); // C238: days on the client's clock
 
   // moved a day later through a real update: the reminders move with it, and nothing goes out
   const later = start + DAY;
   ok(await admin.from("appointments").update({ starts_at: iso(later), ends_at: iso(later + HOUR) }).eq("id", id).select("id"), "move the appointment");
   await tick({ now: () => T0 + MINUTE, providers: { email: email.sender } });
   run = await runOf(workflowId);
-  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait72h1", later - 3 * DAY]);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait72h1", clockDays(later, -3, ZONE)]);
   expect(email.sent).toHaveLength(1);
 
   // 3 days before: the reminder that the time is held, with the new time
   await due(run.id);
-  await tick({ now: () => later - 3 * DAY, providers: { email: email.sender } });
+  await tick({ now: () => clockDays(later, -3, ZONE), providers: { email: email.sender } });
   expect(email.sent).toHaveLength(2);
   expect(email.sent[1]!.body).toContain(when(later));
   expect(email.sent[1]!.body).toContain("someone else can have it");
   run = await runOf(workflowId);
-  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait24h1", later - DAY]);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait24h1", clockDays(later, -1, ZONE)]);
 
   // 24 hours before: the reminder; then it waits up to 5 hours for a reply
   await due(run.id);
-  await tick({ now: () => later - DAY, providers: { email: email.sender } });
+  await tick({ now: () => clockDays(later, -1, ZONE), providers: { email: email.sender } });
   expect(email.sent).toHaveLength(3);
   expect(email.sent[2]!.body).toContain(when(later));
   run = await runOf(workflowId);
-  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_reply001", later - DAY + 5 * HOUR]);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_reply001", clockDays(later, -1, ZONE) + 5 * HOUR]);
 
   // no reply in 5 hours: a task to call while the slot can still be filled, then the wait for 2 hours before
   await due(run.id);
-  await tick({ now: () => later - DAY + 5 * HOUR, providers: { email: email.sender } });
+  await tick({ now: () => clockDays(later, -1, ZONE) + 5 * HOUR, providers: { email: email.sender } });
   expect(await tasksOf(c)).toEqual(["Call Ana to confirm"]);
   run = await runOf(workflowId);
   expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait2h01", later - 2 * HOUR]);
@@ -201,9 +201,9 @@ test("reminders: a customer who missed a visit before gets a call task with the 
   await appointment(c, ana, start);
   await tick({ now: () => T0, providers: { email: email.sender } });
   let run = await runOf(workflowId);
-  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait24h1", start - DAY]); // the 3-day reminder's time had passed
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait24h1", clockDays(start, -1, ZONE)]); // the 3-day reminder's time had passed
   await due(run.id);
-  await tick({ now: () => start - DAY, providers: { email: email.sender } });
+  await tick({ now: () => clockDays(start, -1, ZONE), providers: { email: email.sender } });
   expect(await tasksOf(c)).toEqual(["Call Ana to confirm: they missed a visit before"]);
   run = await runOf(workflowId);
   expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait2h01", start - 2 * HOUR]);
@@ -243,7 +243,7 @@ test("reminders: a cancelled appointment ends them", async () => {
   const ana = await contact(c);
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
   const email = fakeEmail();
-  const id = await appointment(c, ana, minute(Date.now()) + 3 * DAY - HOUR); // Task 100c: inside the 3-day reminder's time
+  const id = await appointment(c, ana, minute(Date.now()) + 3 * DAY - 2 * HOUR); // Task 100c: inside the 3-day reminder's time (C238: by 2 hours, so a clock change leaves it passed)
   await tick({ providers: { email: email.sender } });
   expect(email.sent).toHaveLength(1);
   ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", id).select("id"), "cancel the appointment");
@@ -282,16 +282,16 @@ test("reminders: a move made in the calendar moves them too", async () => {
   });
   calendar.events.clear();
   await poll(); // the first poll reads the calendar quietly
-  const start = minute(Date.now()) + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
+  const start = minute(Date.now()) + 3 * DAY - 2 * HOUR; // Task 100c: inside the 3-day reminder's time (C238: by 2 hours, so a clock change leaves it passed)
   calendar.put(booking(start));
   await poll();
   expect(email.sent).toHaveLength(1); // the confirmation
-  expect(Date.parse((await runOf(workflowId)).next_run_at!)).toBe(start - DAY);
+  expect(Date.parse((await runOf(workflowId)).next_run_at!)).toBe(clockDays(start, -1, ZONE));
 
   calendar.put(booking(start + 2 * DAY));
   await poll();
   const run = await runOf(workflowId);
-  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait24h1", start + DAY]);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait24h1", clockDays(start + 2 * DAY, -1, ZONE)]);
   expect(email.sent).toHaveLength(1);
 });
 

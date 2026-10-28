@@ -21,7 +21,7 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { loadAllPacks } from "@/lib/packs/load";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
-import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { clockDays, fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
 const ZONE = "America/Chicago";
@@ -116,13 +116,13 @@ test("set up, read the free times, book, move and cancel through the actions; th
   expect(email.sent.map((s) => s.to)).toEqual(["ana@example.test"]);
   const runOf = async () => ok(await admin.from("enrollments").select("status, node_id, next_run_at").eq("workflow_id", workflowId).single(), "read the run");
   expect(await runOf()).toMatchObject({ status: "active", node_id: "n_wait72h1" });
-  expect(Date.parse((await runOf()).next_run_at!)).toBe(start - 3 * DAY);
+  expect(Date.parse((await runOf()).next_run_at!)).toBe(clockDays(start, -3, ZONE)); // C238: days on the client's clock
 
   // moved a day later through the action: the wait moves with it
   const later = start + DAY;
   expect(await as(owner, () => moveAppointment({ id, startsAt: iso(later) }))).toEqual({ ok: true, data: true });
   await tick({ now: () => T0 + 60_000, providers: { email: email.sender } });
-  expect(Date.parse((await runOf()).next_run_at!)).toBe(later - 3 * DAY);
+  expect(Date.parse((await runOf()).next_run_at!)).toBe(clockDays(later, -3, ZONE));
   expect(email.sent).toHaveLength(1);
 
   // cancelled: appointment.cancelled, with late false (4 days ahead), and the hour is free again
