@@ -2,7 +2,7 @@
 // rows 7-17 (domains) and 24-25 (webhooks). Nothing here is stored: the connect and check actions decide what to keep.
 import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
-import { domainState, type DomainView, REPLIES_NOT_SET_UP, REPLIES_UNREACHED, RESEND_EVENTS, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
+import { domainState, type DomainView, REPLIES_REFUSED, REPLIES_UNREACHED, RESEND_EVENTS, RESEND_REPLY_DOMAIN_REFUSED, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
 import { resendCall } from "./client";
 
 type Domain = { id: string; name: string; status: string; records?: unknown; capabilities?: unknown };
@@ -41,7 +41,8 @@ export async function replyDomainView(clientId: number, key: string, domain: str
     console.error("resend: reply domain not set up", { code: failure.code, clientId });
     // EN477 M2: a rate limit, an outage or no answer says nothing about the subdomain: receiving null keeps what is stored
     if (passing(failure)) return { domain: name, words: REPLIES_UNREACHED, receiving: null, records: [] };
-    return { domain: name, words: REPLIES_NOT_SET_UP, receiving: false, records: [] };
+    // M10: refused for good (a domain limit, a name another account holds): said so, and no record to add
+    return { domain: name, words: REPLIES_REFUSED, receiving: false, records: [], code: RESEND_REPLY_DOMAIN_REFUSED };
   }
 }
 const passing = (failure: ProviderError) =>

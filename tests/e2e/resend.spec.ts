@@ -97,7 +97,7 @@ test.describe.serial("resend", () => {
     await hydrated(page);
     const resendCard = card(page);
     await openConnection(resendCard);
-    await expect(resendCard).toContainText("Replies are not read yet. Add the record for replies at your domain host, then press Check again.");
+    await expect(resendCard).toContainText("Replies are not read yet. Press Check again to see the record for replies to add at your domain host.");
     await resendCard.getByRole("button", { name: "Check again" }).click();
     const record = resendCard.getByRole("list", { name: "DNS record for replies" }).getByRole("listitem");
     await expect(record).toHaveCount(1);

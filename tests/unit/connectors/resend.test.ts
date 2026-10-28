@@ -164,5 +164,9 @@ test("the card at rest says where replies go", () => {
   expect(repliesLine({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" })).toBe(
     "Replies to this client's email are not read here: another client sends from the same domain and reads them. This client's email goes out with no reply address, so replies go to its From address.",
   );
-  expect(repliesLine({ scopes: [], last_error_code: null })).toMatch(/^Replies are not read yet\./);
+  // EN477 M10: a subdomain Resend did not add has no record to add; any other wait sends the owner to Check again for the record
+  expect(repliesLine({ scopes: [], last_error_code: "RESEND_REPLY_DOMAIN_REFUSED" })).toBe(
+    "Replies are not read yet: Resend did not add the reply subdomain (the account may be at its plan's domain limit, or another Resend account holds it). Free a domain in Resend, then press Check again.",
+  );
+  expect(repliesLine({ scopes: [], last_error_code: null })).toBe("Replies are not read yet. Press Check again to see the record for replies to add at your domain host.");
 });

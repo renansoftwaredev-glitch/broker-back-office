@@ -34,7 +34,8 @@ export function keyWords(code: string, status: number | null): string | null {
 export type ResendRecord = { type: string; name: string; value: string; ttl: string; status: string; priority?: number };
 // Task R6d-3: the reply subdomain (receiving only), whether replies are read yet, and the record to add for it. EN477 M2: `receiving` is
 // null when Resend could not answer about it (a rate limit, an outage, no answer): nothing stored changes.
-export type ReplyView = { domain: string; words: string; receiving: boolean | null; records: ResendRecord[] };
+// EN477 M10: `code` is kept on the connected row (last_error_code) when the card must say more at rest (RESEND_REPLY_DOMAIN_REFUSED).
+export type ReplyView = { domain: string; words: string; receiving: boolean | null; records: ResendRecord[]; code?: string };
 // What the card shows after Connect or Check again.
 export type DomainView = { domain: string; status: string; words: string; sendable: boolean; records: ResendRecord[]; dmarc: string | null; replies: ReplyView | null };
 
@@ -82,8 +83,12 @@ export function replyState(domain: { status: string }): { receiving: boolean; wo
       return { receiving: false, words: `Resend says: ${domain.status.replace(/_/g, " ")}` };
   }
 }
-export const REPLIES_NOT_SET_UP = "Replies could not be set up in Resend yet. Press Check again.";
 export const REPLIES_UNREACHED = "Resend could not be reached about replies just now, so nothing changed for them. Press Check again later.";
+// EN477 M10: Resend refused to add the subdomain for good (a 4xx: an account at its plan's domain limit, or the name held by another Resend
+// account [A: Resend names neither case in its error]): no record to add until it is added.
+export const RESEND_REPLY_DOMAIN_REFUSED = "RESEND_REPLY_DOMAIN_REFUSED";
+export const REPLIES_REFUSED =
+  "Resend did not add this subdomain: the account may be at its plan's domain limit, or another Resend account holds it. Free a domain in Resend, then press Check again.";
 // EN477 I1: another client sends from the same domain and reads its replies (one client per reply domain); this one keeps sending, with no
 // reply address, so replies go to its From address. The code on the connected row (last_error_code), the words on the card.
 export const RESEND_REPLIES_ELSEWHERE = "RESEND_REPLIES_ELSEWHERE";
@@ -95,7 +100,10 @@ export function repliesLine(connection: { scopes?: string[] | null; last_error_c
   if (connection.last_error_code === RESEND_REPLIES_ELSEWHERE) {
     return "Replies to this client's email are not read here: another client sends from the same domain and reads them. This client's email goes out with no reply address, so replies go to its From address.";
   }
-  return "Replies are not read yet. Add the record for replies at your domain host, then press Check again.";
+  if (connection.last_error_code === RESEND_REPLY_DOMAIN_REFUSED) {
+    return "Replies are not read yet: Resend did not add the reply subdomain (the account may be at its plan's domain limit, or another Resend account holds it). Free a domain in Resend, then press Check again.";
+  }
+  return "Replies are not read yet. Press Check again to see the record for replies to add at your domain host.";
 }
 
 // A record's own status: only not_started is documented (row 16); the others we know are mapped, any other word is shown as it is.

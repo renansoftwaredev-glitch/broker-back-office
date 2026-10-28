@@ -14,7 +14,7 @@ import { checkResendDomain, connectResend } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { replyAddress } from "@/lib/connectors/resend/reply-address";
-import { REPLIES_ELSEWHERE, REPLIES_UNREACHED } from "@/lib/connectors/resend/spec";
+import { REPLIES_ELSEWHERE, REPLIES_REFUSED, REPLIES_UNREACHED } from "@/lib/connectors/resend/spec";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
@@ -295,6 +295,34 @@ test("a rate limit, an outage or no answer on Check again keeps replies as they 
     data: { replies: { domain: `reply.${moved}`, receiving: null } },
   });
   expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: null });
+});
+
+// EN477 M10: Resend refuses the reply subdomain for good (an account at its plan's domain limit, say: 403 [A: the refusal's shape]): the card
+// says so, lists no record, and keeps no receiving; once a domain is freed, Check again adds it and asks for its record.
+test("a reply subdomain Resend refuses is said in words, with no record to add, until Check again can add it", async () => {
+  const c = await client("Inbound refused");
+  const account = resend.addAccount();
+  const domain = `mail-${randomUUID().slice(0, 8)}.example.test`;
+  const limit = { statusCode: 403, name: "validation_error", message: "You have reached the maximum number of domains for your plan." };
+  resend.failNext = [{ method: "POST", path: /^\/domains$/, when: (body) => body.name === `reply.${domain}`, answer: { status: 403, body: limit } }];
+  const result = await as(owner, () => connectResend({ client_id: c, api_key: account.key, domain, from_email: `hello@${domain}` }));
+  expect(result).toMatchObject({ ok: true, data: { replies: { domain: `reply.${domain}`, receiving: false, words: REPLIES_REFUSED, records: [] } } });
+  expect(await repliesOf(c)).toEqual({ scopes: [], last_error_code: "RESEND_REPLY_DOMAIN_REFUSED" });
+  // still refused on Check again: the words stay
+  domainOf(account, domain).dnsAdded = true;
+  resend.failNext = [{ method: "POST", path: /^\/domains$/, when: (body) => body.name === `reply.${domain}`, answer: { status: 403, body: limit } }];
+  expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: false, words: REPLIES_REFUSED } } });
+  expect(await repliesOf(c)).toEqual({ scopes: [], last_error_code: "RESEND_REPLY_DOMAIN_REFUSED" });
+  // an outage on the next Check again keeps the refusal as it was
+  resend.failNext = [{ method: "POST", path: /^\/domains$/, when: (body) => body.name === `reply.${domain}`, answer: { status: 503, body: {} } }];
+  expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({ ok: true, data: { replies: { receiving: null } } });
+  expect(await repliesOf(c)).toEqual({ scopes: [], last_error_code: "RESEND_REPLY_DOMAIN_REFUSED" });
+  // a domain freed in Resend: Check again adds the subdomain and lists its record
+  expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({
+    ok: true,
+    data: { replies: { receiving: false, words: "Waiting for your DNS record", records: [expect.objectContaining({ type: "MX" })] } },
+  });
+  expect(await repliesOf(c)).toEqual({ scopes: [], last_error_code: null });
 });
 
 // EN477 I1: Resend's webhooks cover the whole account. Two clients connect one Resend account and one sending domain: the first to find the

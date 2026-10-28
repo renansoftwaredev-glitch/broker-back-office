@@ -52,7 +52,7 @@ import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
 import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
 import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, replyDomainView, verifyDomain } from "@/lib/connectors/resend/domains";
-import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords, REPLIES_ELSEWHERE, type ReplyView, RESEND_REPLIES_ELSEWHERE } from "@/lib/connectors/resend/spec";
+import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords, REPLIES_ELSEWHERE, type ReplyView, RESEND_REPLIES_ELSEWHERE, RESEND_REPLY_DOMAIN_REFUSED } from "@/lib/connectors/resend/spec";
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
 import { INVITE_STARTERS, type InviteProvider, invitePath } from "@/lib/connectors/invites";
 import { newLinkToken } from "@/lib/proposals/token";
@@ -1527,7 +1527,7 @@ async function dmarcOf(from: string, domain: string): Promise<string | null> {
 // (connections_resend_reply_domain_key): when another client already does, the database refuses `receiving` (23505), and this client keeps
 // sending with no Reply-To (scopes []), its card saying why (RESEND_REPLIES_ELSEWHERE). EN477 M2: when Resend could not answer about the
 // subdomain (receiving null), what is stored for replies stays (`keep`: the same sending domain as before; another domain starts from none).
-const REPLY_CODES = [RESEND_REPLIES_ELSEWHERE];
+const REPLY_CODES = [RESEND_REPLIES_ELSEWHERE, RESEND_REPLY_DOMAIN_REFUSED];
 async function saveResend(db: ScopedDb, change: TablesUpdate<"connections">, replies: ReplyView, action: string, keep: boolean): Promise<ReplyView> {
   if (replies.receiving === null && keep) {
     const saved = await db.update("connections", change).eq("provider", "resend");
@@ -1536,7 +1536,7 @@ async function saveResend(db: ScopedDb, change: TablesUpdate<"connections">, rep
     if (cleared.error) throw dbFailure(cleared.error, action);
     return replies;
   }
-  const saved = await db.update("connections", { ...change, scopes: replies.receiving ? ["receiving"] : [], last_error_code: null }).eq("provider", "resend");
+  const saved = await db.update("connections", { ...change, scopes: replies.receiving ? ["receiving"] : [], last_error_code: replies.code ?? null }).eq("provider", "resend");
   if (saved.error?.code === "23505" && replies.receiving) {
     const kept = await db.update("connections", { ...change, scopes: [], last_error_code: RESEND_REPLIES_ELSEWHERE }).eq("provider", "resend");
     if (kept.error) throw dbFailure(kept.error, action);
