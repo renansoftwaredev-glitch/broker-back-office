@@ -72,7 +72,7 @@ as $$
   from public.messages r
   join public.contacts k on k.client_id = r.client_id and k.id = r.contact_id
   cross join lateral private.outreach_answered_send(p_client_id, r.mailbox_id, k.email, null, r.created_at) s
-  where r.client_id = p_client_id and r.id = p_reply_id and r.direction = 'in' and s.id is not null;
+  where r.client_id = p_client_id and r.id = p_reply_id and s.id is not null; -- the gate checks it is a reply
 $$;
 revoke execute on function private.outreach_answer_thread(bigint, bigint) from public, anon, authenticated, service_role;
 

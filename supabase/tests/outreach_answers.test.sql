@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(69);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -173,6 +173,9 @@ update outreach_checks set reply_message_id = pg_temp.id('maria.send') where id 
 select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'block:OUTREACH_ANSWER', 'only to a reply (not our own email)');
 update outreach_checks set reply_message_id = pg_temp.id('nadia.reply') where id = pg_temp.id('maria.answer1');
 select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'block:OUTREACH_ANSWER', 'only to this contact''s reply');
+update private.outreach_links set thread_id = 'th_maria' where message_id = pg_temp.id('nadia.send');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'block:OUTREACH_ANSWER', 'never another contact''s reply, even one in its thread');
+update private.outreach_links set thread_id = 'th_nadia' where message_id = pg_temp.id('nadia.send');
 update outreach_checks set reply_message_id = pg_temp.id('maria.reply') where id = pg_temp.id('maria.answer1');
 -- the booking link: one of the run's calendar, for this contact, unused and unexpired
 insert into private.booking_once (token_hash, client_id, calendar_id, contact_id, expires_at)
