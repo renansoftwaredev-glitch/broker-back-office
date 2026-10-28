@@ -37,8 +37,6 @@ const filled = (c: { text: string; slots: { name: string; value: string }[] }) =
 const isFact = (row: Row | undefined): row is FactRow => row !== undefined && "text" in row;
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 const CHECK_DELAY_MS = 400; // C215: the Rules check waits for a pause in typing
-let made = 0;
-const newKey = () => `row-${++made}`;
 
 type Common = {
   clientId: number; leadId: number; structure: Structure; facts: EditorFact[]; phrases: Choice[]; subjects: Choice[]; notOffered?: NotOffered[]; problems: Problem[];
@@ -53,7 +51,11 @@ export function StructuredEditor(props: Props) {
   const router = useRouter();
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(props.structure));
   const [s, setS] = useState<Structure>(props.structure);
-  const [keys, setKeys] = useState<string[]>(() => props.structure.sentences.map(newKey));
+  // the first keys by place, so the server's HTML and the browser's agree (a module counter differed between them, and focus went astray);
+  // each added row then takes the next number of this editor's own
+  const [keys, setKeys] = useState<string[]>(() => props.structure.sentences.map((_, i) => `row-${i}`));
+  const made = useRef(props.structure.sentences.length);
+  const newKey = () => `row-${made.current++}`;
   const [facts, setFacts] = useState(props.facts);
   const [problems, setProblems] = useState<Problem[]>(props.problems);
   const [footer, setFooter] = useState(props.mode === "draft" ? props.footer : null);
@@ -389,7 +391,7 @@ export function StructuredEditor(props: Props) {
           );
         })}
       </ol>
-      {notOfferedElsewhere.length > 0 && <div aria-label="Not offered for this lead">{notOfferedElsewhere.map(notOfferedLine)}</div>}
+      {notOfferedElsewhere.length > 0 && <div role="group" aria-label="Not offered for this lead">{notOfferedElsewhere.map(notOfferedLine)}</div>}
 
       {!locked && (
         <div className="flex flex-wrap items-center gap-2">

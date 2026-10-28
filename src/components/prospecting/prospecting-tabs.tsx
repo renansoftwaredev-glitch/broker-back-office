@@ -17,7 +17,7 @@ export function ProspectingTabs({ clientId, current, toReview }: { clientId: num
         <Link key={t.key} href={t.href} aria-current={t.key === current ? "page" : undefined}
           className={cn("-mb-px border-b-2 px-3 py-2 text-sm font-medium", t.key === current ? "border-primary" : "border-transparent text-muted-foreground hover:text-foreground")}>
           {t.label}
-          {t.count !== null && <span className="ml-1.5 tabular-nums">{formatCount(t.count)}</span>}
+          {t.count !== null && <span className="ml-1.5 tabular-nums"> {formatCount(t.count)}</span>}
         </Link>
       ))}
     </nav>

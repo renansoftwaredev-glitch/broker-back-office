@@ -14,6 +14,7 @@ import { type DraftContext, draftForPerson, outreachContext, type PhraseChoice, 
 import type { Json } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { type ChecksResult, runChecks } from "./checks-pipeline";
+import { FACT_UNAVAILABLE } from "./fact-check";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf } from "./phrases";
 import type { RuleProblem } from "./rules-check";
 import { type CheckState, checkState, QUEUE_MAX } from "./review-rules";
@@ -92,6 +93,9 @@ export type Queue = { items: QueueItem[]; total: number; followups: number };
  */
 export async function loadReviewQueue(supabase: Supabase, clientId: number, limit = QUEUE_MAX): Promise<Queue> {
   const { data, error } = await supabase.rpc("outreach_review_queue", { p_client_id: clientId, p_limit: limit });
+  // another account has no To review (OB001): nothing to read. Its pages are the layout's 404, but Next renders a page beside its layout,
+  // so the page's read must not fail first
+  if (error?.code === "OB001") return { items: [], total: 0, followups: 0 };
   if (error) throw new Error(`could not read To review (${error.code})`);
   const queue = data as { total: number; followups: number; ids: number[] };
   if (queue.ids.length === 0) return { items: [], total: queue.total, followups: queue.followups };
@@ -343,13 +347,16 @@ export async function noteContext(supabase: Supabase, db: ScopedDb, clientId: nu
  * Saves a note with its checks, run here (the Rules check, then the Fact check as a person's save runs it). Fix round 1 (EN467, B3): a note
  * with no words, or over 300 characters, is not stored; its problems come back in words, and a note is never cut.
  */
+// a note is marked sent, not approved: the Fact check's "could not run" in a note's words (fix round 1, EN467 B8)
+export const NOTE_UNAVAILABLE = "The Fact check could not run, so this note cannot be marked sent yet. Check it again.";
 export async function saveNote(supabase: Supabase, db: ScopedDb, clientId: number, input: { leadId: number; profileUrl: string; sentences: NoteSentence[]; userId: string }) {
   const context = await noteContext(supabase, db, clientId, input.leadId);
   const checked = await checkNote(context, input.sentences, await saveFactCheck(supabase, db, clientId));
   if (!checked.note || checked.note.length > NOTE_MAX) return { noteId: null, problems: checked.problems };
   const { data, error } = await db.rpc("linkedin_note_save", {
     p_lead_id: input.leadId, p_profile_url: input.profileUrl, p_structure: { sentences: input.sentences } as Json, p_note: checked.note,
-    p_rules_problems: checked.problems as Json, p_fact_result: (checked.fact?.result ?? null) as string, p_fact_reasons: (checked.fact?.reasons ?? []) as Json, p_saved_by: input.userId,
+    p_rules_problems: checked.problems as Json, p_fact_result: (checked.fact?.result ?? null) as string,
+    p_fact_reasons: (checked.fact?.reasons ?? []).map((r) => (r === FACT_UNAVAILABLE ? NOTE_UNAVAILABLE : r)) as Json, p_saved_by: input.userId,
   });
   if (error || data === null) throw Object.assign(new Error("could not save the note"), { code: error?.code });
   return { noteId: data as number, problems: checked.problems };
