@@ -139,6 +139,12 @@ const ALLOWED = [
   // (outreach_check_save, linkedin_note_save, service role only). src/lib/outreach/review.ts takes the scopedDb from these and never holds it
   "src/lib/actions/review.ts",
   "src/app/(app)/clients/*/prospecting/review/**",
+  // Task R6d-2: the answer to a prospect's reply. The member's own session acts first (outreach_reply_relabel or outreach_stop_lift, the
+  // reply read through row-level security, outreach_answer_send, outreach_draft_revise: membership, aal2, Trifecta's own account); only then is
+  // that client reached through scopedDb, for what the label starts (afterReplyLabel: outreach_yes_start, the full audit, the drafted answer,
+  // outreach_reply_wait), the answer's footer and the send (message_begin, the mailbox, message_finish), and the answer's editor (its fact sheet)
+  "src/lib/actions/replies.ts",
+  "src/app/(app)/clients/*/prospecting/replies/answer/**",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
