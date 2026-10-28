@@ -274,6 +274,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB047: "This address source is not stopped, so there is nothing to lift.",
   OB048: "Only a domain that gate 1 stopped, and that is not retired, is kept or retired.",
   OB049: "Its address source is stopped, so its first email waits until an owner or admin lifts the stop on Sending today.", // fix round 3 (EN466 P1)
+  // Task R6b-4 (spec "Voice, LinkedIn"; lane 2's range OB032-OB039, EN461; next free OB033): a LinkedIn note is marked sent only once both checks passed
+  OB032: "This note can be marked sent once it passes the Rules check and the Fact check.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

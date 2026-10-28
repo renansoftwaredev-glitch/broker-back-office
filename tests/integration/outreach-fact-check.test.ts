@@ -38,6 +38,8 @@ const valid = (lead: Lead) => ({
     { phrase: "close_reply", slots: [] },
   ],
 });
+// Task R6b-4 (C215): a person's edit with other words (a save of the same words and bound facts keeps the last answer)
+const withWords = (lead: Lead, text: string) => ({ ...valid(lead), sentences: valid(lead).sentences.map((x) => ("text" in x ? { ...x, text } : x)) });
 const inputOf = (body: Body) => JSON.parse(body.messages[0]!.content.replace(/^<input>\n/, "").replace(/\n<\/input>$/, "")) as Record<string, unknown> & { items?: { item: number }[] };
 const reply = (body: Body, json: unknown, usage = { input_tokens: 1_500, output_tokens: 120 }) => ({
   status: 200,
@@ -202,14 +204,14 @@ test("a person's edit is checked again on save: the Fact check runs, and a suppo
   const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
   answers({});
   const before = mock.requests.length;
-  const edited = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId, structure: valid(lead) });
+  const edited = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId, structure: withWords(lead, "There is no way to book online on your site.") });
   expect(mock.requests.slice(before).map((r) => r.model)).toEqual([CHECKER, CHECKER]);
   const check = await checkOf(edited.checkId);
   expect([check.revision, check.rules_result, check.fact_result, check.passed]).toEqual([2, "passed", "supported", true]);
   // the account's AI taken away: the edit is saved, the Fact check does not run, and it is not passed
   ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
   try {
-    const again = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: edited.checkId, structure: valid(lead) });
+    const again = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: edited.checkId, structure: withWords(lead, "Your site has no way to book online yet.") });
     expect(mock.requests.length - before).toBe(2);
     const unchecked = await checkOf(again.checkId);
     expect([unchecked.fact_result, unchecked.fact_reasons, unchecked.passed]).toEqual(["unavailable", [FACT_UNAVAILABLE], false]);

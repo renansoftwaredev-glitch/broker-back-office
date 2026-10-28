@@ -133,6 +133,12 @@ const ALLOWED = [
   // first (membership, aal2, Trifecta's own account, the role where it needs one); only then does it ask the health job's check for that
   // account's own mailboxes (checkHealth: outreach_health_read for that client, sender_health_apply through scopedDb); pinned below
   "src/lib/actions/deliverability.ts",
+  // Task R6b-4: the structured editor, its Rules check as the person types and its Save, and the LinkedIn note. The member's own session opens
+  // the draft first (outreach_draft_revise: membership, aal2, Trifecta's own account) or reads the lead (row-level security) on Trifecta's own
+  // account (is_trifecta_account); only then is that client reached through scopedDb, for the lead's fact sheet and the save
+  // (outreach_check_save, linkedin_note_save, service role only). src/lib/outreach/review.ts takes the scopedDb from these and never holds it
+  "src/lib/actions/review.ts",
+  "src/app/(app)/clients/*/prospecting/review/**",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

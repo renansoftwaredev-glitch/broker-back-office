@@ -8,7 +8,8 @@
 //   The engine's ai_draft in outreach mode (step.ts runOutreach) writes steps 2 and 3 the same way, keyed by (run, step, visit), and step 1
 //   sends the lead's approved first email (approvedFirstEmail) without writing again.
 //   H5 reviseOutreachDraft: a person's edit, authorized by outreach_draft_revise (their own session), checked here and saved as the next revision.
-// Prompts, inputs and outputs are never logged. Voice samples are R6b-4's (EN428 C23): tone only, never on the fact sheet; none exist yet.
+// Prompts, inputs and outputs are never logged. Task R6b-4 (EN428 C23): the account's voice (Settings → Sending) is in the writer's input as
+// tone only, never on the fact sheet, so the Fact check never sees it.
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -21,7 +22,8 @@ import { demoFactCheck, FACT_UNAVAILABLE, type FactCheck, factCheck } from "@/li
 import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
 import type { CheckCtx, RuleProblem } from "@/lib/outreach/rules-check";
-import { draftStructureSchema, type PreviousSend, type RenderCtx } from "@/lib/outreach/structure";
+import { reusableFact } from "@/lib/outreach/review-rules";
+import { contentSha256, draftStructureSchema, type PreviousSend, type RenderCtx, type RenderedDraft } from "@/lib/outreach/structure";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { findNode, parseDefinition } from "./definition";
 import { DbError } from "./errors";
@@ -39,7 +41,9 @@ export class OutreachDraftError extends Error {
 
 type Log = Pick<Console, "info">;
 type Usage = { model: string; costMicrocents: number };
-export type DraftContext = { sheet: FactSheet; ctx: CheckCtx; render: RenderCtx };
+/** Task R6b-4 (EN428 C23): the account's writing voice, tone only (messaging_settings.outreach_voice). */
+export type Voice = { samples: string[]; do: string[]; dont: string[] };
+export type DraftContext = { sheet: FactSheet; ctx: CheckCtx; render: RenderCtx; voice?: Voice | null };
 
 const rows = <T>({ data, error }: { data: unknown; error: { code?: string } | null }, what: string): T[] => {
   if (error) throw new DbError(what, error.code);
@@ -75,7 +79,7 @@ export async function outreachContext(
   const sentQuery = db.select("messages", "id, sent_at, created_at").eq("contact_id", contact).eq("channel", "email").eq("direction", "out").in("status", ["sent", "delivered"]);
   const [runs, settings, sent, inbound, calls] = await Promise.all([
     db.select("outbound_runs", "created_by").eq("id", lead.run_id),
-    db.select("messaging_settings", "postal_address").limit(1), // Task R6c-3: the footer's postal address (Settings → Sending)
+    db.select("messaging_settings", "postal_address, outreach_voice").limit(1), // Task R6c-3: the footer's postal address; R6b-4: the voice
     opts.previousMessageId === undefined ? sentQuery.order("created_at", { ascending: false }).limit(1) : opts.previousMessageId === null ? { data: [], error: null } : sentQuery.eq("id", opts.previousMessageId),
     db.select("messages", "id").eq("contact_id", contact).eq("direction", "in").limit(1),
     db.select("calls", "id").eq("contact_id", contact).eq("answered", true).limit(1),
@@ -102,8 +106,10 @@ export async function outreachContext(
   const topic = sheet.facts.find((f) => f.id === boundFinding(carried?.structure))?.topic ?? null;
   const previous: PreviousSend | null =
     message && at && prior && topic ? { messageId: message.id, sentDay: SENT_DAY.format(new Date(at)), topic, senderPersonId: prior.user_id, senderFirstName: prior.first_name } : null;
+  const setting = rows<{ postal_address: string | null; outreach_voice: Json | null }>(settings, "read the postal address")[0];
   return {
     sheet,
+    voice: (setting?.outreach_voice ?? null) as Voice | null,
     ctx: {
       kind: "draft",
       step,
@@ -114,7 +120,7 @@ export async function outreachContext(
     },
     render: {
       sender: sender ? { personId: sender.user_id, firstName: sender.first_name, name: sender.name } : null,
-      postalAddress: rows<{ postal_address: string | null }>(settings, "read the postal address")[0]?.postal_address?.trim() || null,
+      postalAddress: setting?.postal_address?.trim() || null,
       unsubscribeLink: appUrl("/u/"),
       previous,
     },
@@ -163,6 +169,7 @@ function systemFor(step: OutreachStep, guardrails: string[]): string {
     "- At most 5 sentences of your own and 120 words in all; each sentence one line.",
     "- Never mention software, tools, vendors or how this email was written.",
     `- ${STEP_AIMS[step]}`,
+    "When input.voice is given, it is how this account writes: sample emails and do and don't lines. Take only the tone and style from it; never a fact, number, name, claim or sentence from it. Facts come only from input.facts.",
     "When input.problems is given, your last answer was refused for those reasons: answer again within the rules.",
   ].join("\n");
 }
@@ -188,8 +195,9 @@ const withSlots = (text: string, context: DraftContext) => {
   return slots.every((s) => s.value !== null) ? { text, slots } : null;
 };
 
-/** What the writer reads: the sheet's facts by id, the company facts, and only the phrases and subjects this lead can take, with their values. */
-function inputFor(context: DraftContext, step: OutreachStep, problems: RuleProblem[] | null): string {
+export type PhraseChoice = { id: string; text: string; slots: { name: string; value: string }[] };
+/** The phrases and subjects this lead can take, each with its one value per slot: what the writer is offered and what the editor offers. */
+export function phraseChoices(context: DraftContext): { phrases: PhraseChoice[]; subjects: PhraseChoice[] } {
   const { sheet, render } = context;
   const same = render.previous !== null && render.previous.senderPersonId === render.sender?.personId;
   const phrases = (Object.keys(PHRASES) as PhraseId[]).flatMap((id) => {
@@ -198,12 +206,19 @@ function inputFor(context: DraftContext, step: OutreachStep, problems: RuleProbl
     if (id === "intro" && !render.sender) return [];
     if (phrase.later && (!render.previous || (id === "followup") !== same)) return [];
     const filled = withSlots(phrase.text, context);
-    return filled ? [{ id, ...filled }] : [];
+    return filled ? [{ id, ...filled } as PhraseChoice] : [];
   });
   const subjects = Object.entries(SUBJECTS).flatMap(([id, subject]) => {
     const filled = withSlots(subject.text, context);
-    return filled ? [{ id, ...filled }] : [];
+    return filled ? [{ id, ...filled } as PhraseChoice] : [];
   });
+  return { phrases, subjects };
+}
+
+/** What the writer reads: the sheet's facts by id, the company facts, only the phrases and subjects this lead can take, and the voice. */
+function inputFor(context: DraftContext, step: OutreachStep, problems: RuleProblem[] | null): string {
+  const { sheet } = context;
+  const { phrases, subjects } = phraseChoices(context);
   return JSON.stringify({
     step,
     business: { name: sheet.business.name, city: sheet.business.city, county: sheet.business.county, state: sheet.business.state },
@@ -214,6 +229,7 @@ function inputFor(context: DraftContext, step: OutreachStep, problems: RuleProbl
     company_facts: sheet.company.map((f) => ({ id: f.id, value: f.value })),
     phrases,
     subjects,
+    ...(context.voice && { voice: { samples: context.voice.samples, do: context.voice.do, dont: context.voice.dont } }),
     ...(problems && { problems: problems.map((p) => ({ code: p.code, at: p.at, message: p.message })) }),
   });
 }
@@ -419,33 +435,71 @@ export async function approvedFirstEmail(db: ScopedDb, leadId: number): Promise<
 
 // ---------------------------------------------------------------- H5: a person's edit
 
+type DraftKeyRow = { lead_id: number; step: number | null; enrollment_id: number | null; node_id: string | null; visit_no: number | null; sender_id: string | null; previous_message_id: number | null };
 /**
- * H5 (EN428 C5): a person's edit of a draft (R6b-4's structured editor). Their own session asks outreach_draft_revise (membership, aal2,
- * Trifecta's own account, the newest revision of a draft not yet approved); then the edit is checked here with the context of the check it
- * revises (its step, sender and earlier email) and saved through the service role as the key's next revision, superseding it. Answers the
- * new check and the Rules check's problems; an edit outside the structure is refused (STRUCTURE) and stores nothing. Task R6b-3: the Fact
- * check runs on save (spec "the model check on Save") when the Rules check passes (saveFactCheck), so saving again checks again.
+ * The draft a person opens or edits (H5 and R6b-4's editor): their own session asks outreach_draft_revise (membership, aal2, Trifecta's own
+ * account, the newest revision of a draft not yet approved), then the context is read with the check's own step, sender and earlier email.
+ */
+export async function draftForPerson(
+  people: SupabaseClient<Database>,
+  db: ScopedDb,
+  input: { clientId: number; checkId: number; structure: unknown },
+): Promise<{ leadId: number; step: OutreachStep; key: CheckKey; context: DraftContext }> {
+  const { data, error } = await people.rpc("outreach_draft_revise", { p_client_id: input.clientId, p_check_id: input.checkId, p_structure: input.structure as Json });
+  if (error || !data) throw new DbError("open the draft", error?.code);
+  const key = data as DraftKeyRow;
+  const step = (key.step ?? (await engineStep(db, key.enrollment_id!, key.node_id!))) as OutreachStep;
+  const context = await outreachContext(db, key.lead_id, step, { senderId: key.sender_id, previousMessageId: key.previous_message_id });
+  const checkKey: CheckKey = key.enrollment_id === null ? { kind: "draft", step } : { kind: "draft", enrollmentId: key.enrollment_id, nodeId: key.node_id!, visitNo: key.visit_no! };
+  return { leadId: key.lead_id, step, key: checkKey, context };
+}
+
+// Each line's bound facts, in order (the subject first; null for a library line), from a stored structure or a rendered draft (C215)
+const storedBindings = (structure: Json): (string[] | null)[] => {
+  const s = (structure ?? {}) as { subject?: { facts?: string[] }; sentences?: { facts?: string[] }[] };
+  return [s.subject?.facts ?? null, ...(s.sentences ?? []).map((x) => x.facts ?? null)];
+};
+const renderedBindings = (r: RenderedDraft): (string[] | null)[] => [r.subjectFacts, ...r.sentences.map((x) => x.facts)];
+
+/**
+ * H5 (EN428 C5): a person's edit of a draft (R6b-4's structured editor), checked here with the context of the check it revises and saved
+ * through the service role as the key's next revision, superseding it. Answers the new check and the Rules check's problems; an edit
+ * outside the structure is refused (STRUCTURE) and stores nothing. Task R6b-3: the Fact check runs on save (spec "the model check on Save")
+ * when the Rules check passes, so saving again checks again ("Check again"). Task R6b-4: a save with the same words and the same bound facts
+ * as the revision it replaces keeps that revision's Fact check answer with no new call (C215; a check that could not run runs again), and
+ * the new revision records who edited it (`editedBy`), so To review holds it (Screen decision 2).
  */
 export async function reviseOutreachDraft(
   people: SupabaseClient<Database>,
   db: ScopedDb,
-  input: { clientId: number; checkId: number; structure: unknown },
+  input: { clientId: number; checkId: number; structure: unknown; editedBy?: string | null },
 ): Promise<{ checkId: number; rules: RuleProblem[] }> {
-  const { data, error } = await people.rpc("outreach_draft_revise", { p_client_id: input.clientId, p_check_id: input.checkId, p_structure: input.structure as Json });
-  if (error || !data) throw new DbError("open the draft", error?.code);
-  const key = data as { lead_id: number; step: number | null; enrollment_id: number | null; node_id: string | null; visit_no: number | null; sender_id: string | null; previous_message_id: number | null };
-  const step = (key.step ?? (await engineStep(db, key.enrollment_id!, key.node_id!))) as OutreachStep;
-  const context = await outreachContext(db, key.lead_id, step, { senderId: key.sender_id, previousMessageId: key.previous_message_id });
-  const result = await runChecks({ structure: input.structure, ...context, fact: await saveFactCheck(people, db, input.clientId) });
+  const { leadId, key, context } = await draftForPerson(people, db, input);
+  const [before] = rows<{ content_sha256: string; structure: Json; fact_result: string | null; fact_reasons: Json }>(
+    await db.select("outreach_checks", "content_sha256, structure, fact_result, fact_reasons").eq("id", input.checkId),
+    "read the draft",
+  );
+  const check = await saveFactCheck(people, db, input.clientId);
+  const fact: FactCheck = async (sheet, r) =>
+    (before && reusableFact(
+      { sha: before.content_sha256, bindings: storedBindings(before.structure), fact: before.fact_result, reasons: before.fact_reasons as string[] },
+      contentSha256(r),
+      renderedBindings(r),
+    )) ?? check(sheet, r);
+  const result = await runChecks({ structure: input.structure, ...context, fact });
   if (!result.structure) throw new OutreachDraftError("STRUCTURE");
-  const checkKey: CheckKey = key.enrollment_id === null ? { kind: "draft", step } : { kind: "draft", enrollmentId: key.enrollment_id, nodeId: key.node_id!, visitNo: key.visit_no! };
-  return { checkId: await saveCheck(db, { leadId: key.lead_id, key: checkKey, result }), rules: result.rules };
+  const checkId = await saveCheck(db, { leadId, key, result });
+  if (input.editedBy) {
+    const { error } = await db.update("outreach_checks", { edited_by: input.editedBy }).eq("id", checkId);
+    if (error) throw new DbError("record who edited the draft", error.code);
+  }
+  return { checkId, rules: result.rules };
 }
 
 // Task R6b-3: the Fact check of a person's save. A demo agency's calls no model (demoFactCheck, as runAi's demo text). With no AI for the
 // account, its healthcare flag or the dollar cap reached (ai_step_facts), it is unavailable and calls nothing (fail closed); with no key
 // factCheck itself calls nothing. Else on Trifecta's key, its cost added to the month (ai_usage_add).
-async function saveFactCheck(people: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<FactCheck> {
+export async function saveFactCheck(people: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<FactCheck> {
   const { data, error } = await people.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle();
   if (error) throw new DbError("read the account", error.code);
   const agency = (data as { agencies: { is_demo: boolean } | { is_demo: boolean }[] | null } | null)?.agencies;

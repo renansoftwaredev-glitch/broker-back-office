@@ -105,7 +105,7 @@ const factIdsOf = (structure: Json): string[] => {
 };
 
 // Each sender's outreach mailbox, as the email goes from it (R6c-3 binds a draft to its sender's mailbox): "Dana Reyes <dana@...>".
-async function senderNames(supabase: Supabase, clientId: number, ids: string[]): Promise<Map<string, string>> {
+export async function senderNames(supabase: Supabase, clientId: number, ids: string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const boxes = rowsOf<{ person_id: string; first_name: string; last_name: string; address: string | null }>(
     await supabase.from("sender_mailboxes").select("person_id, first_name, last_name, address").eq("client_id", clientId).in("person_id", ids).eq("status", "connected").order("id"),
