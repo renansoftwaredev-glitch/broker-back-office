@@ -47,9 +47,7 @@ const one = <T>({ data, error }: { data: unknown; error: { code?: string } | nul
  * footer), OUTREACH_FOOTER (no postal address, site or day to write it with); CompanyFactError OB020 from the company facts.
  */
 export async function prepareOutreachSend(db: ScopedDb, input: { leadId: number; subject: string; body: string; now: Date }): Promise<PreparedOutreach> {
-  const hash = createHash("sha256").update(`${input.subject}
-
-${input.body}`, "utf8").digest("hex");
+  const hash = createHash("sha256").update(`${input.subject}\n\n${input.body}`, "utf8").digest("hex");
   const check = one<{ id: number; company_name: string; sent_by: string | null }>(
     await db.select("outreach_checks", "id, company_name, sent_by").eq("lead_id", input.leadId).eq("kind", "draft").eq("passed", true)
       .not("approved_at", "is", null).eq("content_sha256", hash).order("approved_at", { ascending: false }).limit(1),
@@ -61,9 +59,7 @@ ${input.body}`, "utf8").digest("hex");
   const { footer, token, unsubscribeUrl } = await outreachFooter(db, { leadId: input.leadId, mailboxId: lead.mailbox_id, companyName: check.company_name, now: input.now });
   return {
     send: {
-      channel: "email", purpose: "outreach", provider: "gmail", subject: input.subject, body: `${input.body}
-
-${footer}`, check_id: check.id,
+      channel: "email", purpose: "outreach", provider: "gmail", subject: input.subject, body: `${input.body}\n\n${footer}`, check_id: check.id,
       mailbox_id: lead.mailbox_id, unsubscribe_token: token, ...(check.sent_by && { user_id: check.sent_by }),
     },
     mailboxId: lead.mailbox_id,
