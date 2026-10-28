@@ -116,7 +116,9 @@ test("the reply subdomain's status in plain words: only a verified one receives;
   expect(replyState({ status: "not_started" })).toEqual({ receiving: false, words: "Waiting for your DNS record" });
   expect(replyState({ status: "pending" })).toEqual({ receiving: null, words: "Waiting for your DNS record" });
   expect(replyState({ status: "failed" })).toEqual({ receiving: false, words: "Resend could not find the record; check it and press Check again" });
-  expect(replyState({ status: "partially_verified" })).toEqual({ receiving: false, words: "Resend says: partially verified" });
+  // EN483 M-c: a status we do not know (one Resend adds later) says nothing lasting either: it keeps what is stored
+  expect(replyState({ status: "partially_verified" })).toEqual({ receiving: null, words: "Resend says: partially verified" });
+  expect(replyState({ status: "some_new_status" })).toEqual({ receiving: null, words: "Resend says: some new status" });
   expect(replyState({ status: "temporary_failure" })).toEqual({ receiving: null, words: "Resend could not check right now; press Check again later" });
 });
 

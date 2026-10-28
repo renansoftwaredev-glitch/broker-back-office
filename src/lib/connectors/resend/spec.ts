@@ -69,7 +69,7 @@ export function domainState(domain: { status: string; capabilities?: unknown }):
 export const replyDomainOf = (domain: string) => `reply.${domain.toLowerCase()}`;
 // Its status in words: only verified receives [A: a receiving-only domain is verified when its MX record is found]. EN478 R2: pending (a
 // verify marks a domain pending while Resend checks, task-58-verify.md row 13) and temporary_failure (Resend could not check) say nothing
-// lasting: receiving null keeps what is stored. The others are off.
+// lasting: receiving null keeps what is stored; so does a status we do not know (EN483 M-c). not_started and failed are off.
 export function replyState(domain: { status: string }): { receiving: boolean | null; words: string } {
   switch (domain.status) {
     case "verified":
@@ -83,8 +83,8 @@ export function replyState(domain: { status: string }): { receiving: boolean | n
       return { receiving: false, words: "Resend could not find the record; check it and press Check again" };
     case "temporary_failure":
       return { receiving: null, words: "Resend could not check right now; press Check again later" };
-    default:
-      return { receiving: false, words: `Resend says: ${domain.status.replace(/_/g, " ")}` };
+    default: // EN483 M-c: a status we do not know says nothing lasting: keep what is stored
+      return { receiving: null, words: `Resend says: ${domain.status.replace(/_/g, " ")}` };
   }
 }
 export const REPLIES_UNREACHED = "Resend could not be reached about replies just now, so nothing changed for them. Press Check again later.";
