@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -25,6 +26,9 @@ let clientId = 0;
 let ownerBefore: number | null = null;
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6d-2"; // the ledger's design record: never staged
 const MEETING = "https://meet.example.test/trifecta-discovery";
+// a statement that returns no rows (a function re-created), as the superuser: localQuery reads rows as JSON (winback.spec.ts's)
+const localStatement = (sql: string) =>
+  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", sql], { encoding: "utf8", stdio: "pipe" });
 // the send window stood in for (open) for the answer's test, as the integration tests do, and put back after
 const WINDOW = readFileSync(join(process.cwd(), "supabase/migrations/20261027064349_outreach_gate.sql"), "utf8")
   .match(/create function private\.outreach_window_opens[\s\S]*?\r?\n\$\$;\r?\n/)![0]
@@ -249,7 +253,7 @@ test.describe.serial("Replies", () => {
       select k.id as contact, l.id as lead, r.id as reply from k, l, r`);
     // the footer's unsubscribe link on the domain's own alias (an https address: the app here is on http, which the gate never takes for a link)
     localQuery(`update public.sender_domains set links_aligned_at = now() where client_id = ${clientId} and domain = '${DOMAIN}' returning id`);
-    localQuery("create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select null::timestamptz $$");
+    localStatement("create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select null::timestamptz $$");
     localQuery(`update public.agencies set is_demo = true where id = ${agency} returning id`); // no model is called and nothing leaves: a demo's checks and sends
     try {
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -351,7 +355,7 @@ test.describe.serial("Replies", () => {
       await expect(page.getByRole("region", { name: /Booked/ }).getByRole("listitem").filter({ hasText: "Osprey Air" })).toContainText("Call booked for");
     } finally {
       localQuery(`update public.agencies set is_demo = false where id = ${agency} returning id`);
-      localQuery(WINDOW);
+      localStatement(WINDOW);
     }
   });
 
