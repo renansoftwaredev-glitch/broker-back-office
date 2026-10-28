@@ -7,6 +7,7 @@
 // only once both checks pass.
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { draftOutreachForLead, reviseOutreachDraft } from "@/lib/automation/outreach-draft";
+import { COMPANY_FACTS } from "@/lib/outreach/company-facts";
 import { loadReviewQueue, saveNote } from "@/lib/outreach/review";
 import { loadLead } from "@/lib/outreach/screens";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -227,6 +228,12 @@ test("To review holds a first email a check flagged or a person edited; one that
   // a lead a person skipped takes its flagged email out of To review
   ok(await admin.from("outbound_leads").update({ state: "skipped" }).eq("id", flagged.leadId).select("id"), "skip the flagged lead");
   expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === flagged.leadId)).toBe(false);
+});
+
+// merge gate (EN469, N3, N4): approval and the screens judge company facts by a copy of the code's list; the copy is the code's
+test("the company facts in SQL are the code's", () => {
+  const code = COMPANY_FACTS.filter((f) => f.source.trim() && f.confirmedBy.trim()).map((f) => ({ id: f.id, expires_on: f.expiresOn })).sort((x, y) => x.id.localeCompare(y.id));
+  expect(superuserQuery("select id, expires_on::text as expires_on from private.outreach_company_facts() order by id")).toEqual(code);
 });
 
 // fix round 1 (EN467, B1): the queue is filtered before its limit, so drafts that wait in Leads (or of leads gone) never crowd it out

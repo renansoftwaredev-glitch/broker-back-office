@@ -279,7 +279,7 @@ export function StructuredEditor(props: Props) {
         <span className="meta">Rules run on every change. The Fact check runs on Save.</span>
       </div>
       {stale && (
-        <p className="flex items-start gap-2 rounded-lg border border-warning bg-warning-soft p-3 text-sm"><Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />{STALE_WORDS} Edit it to leave that finding out, or skip the lead.</p>
+        <p className="flex items-start gap-2 rounded-lg border border-warning bg-warning-soft p-3 text-sm"><Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />{STALE_WORDS} Edit it to leave that fact out, or skip the lead.</p>
       )}
 
       {props.mode === "draft" && s.subject && (

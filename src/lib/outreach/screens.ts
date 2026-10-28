@@ -81,24 +81,14 @@ export type EmailCheck = {
 
 // R6b-4 fix round 1 (EN467, B4; spec "Stale proof"): the drafts that quote a finding measured more than 30 days ago, or one no longer open
 // (dismissed, or gone), as outreach_draft_approve refuses them (OB033). Read through the member's session.
-const FINDING_ID = /^finding:(\d{1,18})$/;
-const findingIdsOf = (structure: Json): number[] => {
-  const s = isObject(structure) ? structure : {};
-  const lines = [s.subject, ...(Array.isArray(s.sentences) ? s.sentences : [])];
-  return lines.flatMap((l) => (isObject(l) && Array.isArray(l.facts) ? l.facts : [])).flatMap((f) => {
-    const m = typeof f === "string" ? FINDING_ID.exec(f) : null;
-    return m ? [Number(m[1])] : [];
-  });
-};
-export async function staleChecks(supabase: Supabase, clientId: number, checks: { id: number; structure: Json }[], now = new Date()): Promise<Set<number>> {
-  const ids = [...new Set(checks.flatMap((c) => findingIdsOf(c.structure)))];
-  if (ids.length === 0) return new Set();
-  const rows = rowsOf<{ id: number; status: string; measured_at: string }>(
-    await supabase.from("business_audit_findings").select("id, status, measured_at").eq("client_id", clientId).in("id", ids),
-    "read the findings the emails quote",
-  );
-  const fresh = new Set(rows.filter((f) => f.status === "open" && now.getTime() - Date.parse(f.measured_at) <= STALE_MS).map((f) => f.id));
-  return new Set(checks.filter((c) => findingIdsOf(c.structure).some((id) => !fresh.has(id))).map((c) => c.id));
+/**
+ * Which of these drafts quote a fact no longer on their lead's sheet (fix round 1, B4; merge gate, EN469 N3, N4): the database's one rule,
+ * private.outreach_facts_not_current, the same that outreach_draft_approve refuses with (OB033).
+ */
+export async function staleChecks(supabase: Supabase, clientId: number, checks: { id: number }[]): Promise<Set<number>> {
+  if (checks.length === 0) return new Set();
+  return new Set(rowsOf<number>(await supabase.rpc("outreach_checks_stale", { p_client_id: clientId, p_check_ids: checks.map((c) => c.id) }),
+    "read which emails quote a fact no longer current"));
 }
 export type LeadCard = {
   id: number; name: string; domain: string | null; trade: string | null; city: string | null; state: string; strength: number | null; tier: string | null; reason: string | null;

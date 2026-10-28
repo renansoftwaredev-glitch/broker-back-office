@@ -30,7 +30,7 @@ let claude: AnthropicMock;
 let checkerDown = false;
 const drafts: Record<"flagged" | "pending" | "edited" | "passed" | "keys" | "skip" | "stale", SeededDraft> = {} as never;
 let runId = 0;
-const STALE = "Needs a fresh check: it quotes a site check more than 30 days old, or one no longer open.";
+const STALE = "Needs a fresh check: it quotes a fact that is out of date or no longer open.";
 
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6b-4"; // the ledger's design record: never staged
 const shot = (page: Page, name: string) =>
@@ -164,7 +164,7 @@ test.describe.serial("To review and the structured editor", () => {
     // B4 in the editor: the words, and no Approve
     await page.goto(`${review()}/${drafts.stale.checkId}`);
     await hydrated(page);
-    await expect(editorOf(page).getByText(`${STALE} Edit it to leave that finding out, or skip the lead.`)).toBeVisible();
+    await expect(editorOf(page).getByText(`${STALE} Edit it to leave that fact out, or skip the lead.`)).toBeVisible();
     await expect(editorOf(page).getByText("Fact check: passed")).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
   });

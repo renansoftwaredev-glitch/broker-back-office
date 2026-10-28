@@ -5200,6 +5200,9 @@ isOneToOne: false
 "outreach_check_save":
 { Args: { "p_body": string,"p_client_id": number,"p_company_name": string,"p_content_sha256": string,"p_edited_by"?: string,"p_enrollment_id": number,"p_fact_input_sha256"?: string,"p_fact_reasons": Json,"p_fact_result": string,"p_kind": string,"p_lead_id": number,"p_node_id": string,"p_previous_message_id": number,"p_reply_message_id": number,"p_rules_problems": Json,"p_rules_result": string,"p_sender_id": string,"p_step": number,"p_structure": Json,"p_subject": string,"p_visit_no": number }; Returns: number
                            },
+"outreach_checks_stale":
+{ Args: { "p_check_ids": (number)[],"p_client_id": number }; Returns: (number)[]
+                           },
 "outreach_domain_keep":
 { Args: { "p_client_id": number,"p_domain_id": number }; Returns: undefined
                            },

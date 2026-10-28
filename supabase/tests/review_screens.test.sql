@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(94);
+select plan(102);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -303,36 +303,70 @@ select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok($$ select public.outreach_review_queue((select a from fx), 200) $$, '42501', null, 'staff not assigned to the account do not read it');
 reset role;
 
--- B4 (and Q3): an email that quotes a finding measured more than 30 days ago, or one no longer open, is not approved (OB033); a lead that is
--- not waiting any more says so (OB034)
-insert into business_audits (client_id, company_id, url, mode, status)
-  select l.client_id, l.company_id, 'https://lead' || l.id || '.example/', 'light', 'auto_done' from outbound_leads l where l.id = pg_temp.id('QP1');
-insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at) select client_id, id, 'booking', 'page', url, now() from business_audits
-  where client_id = (select a from fx);
-insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at, status, dismissed_reason)
-  select e.client_id, e.audit_id, au.company_id, 'booking', v.k, 'lack', 3, 'We read the site: ' || v.k, array[e.id], now() - v.age, v.st, v.why
-  from business_audit_evidence e join business_audits au on au.id = e.audit_id
-  cross join (values ('no_online_booking', interval '1 day', 'open', null), ('no_web_form', interval '31 days', 'open', null),
-                     ('no_chat_or_text', interval '1 day', 'dismissed', 'They answer by phone')) v (k, age, st, why)
-  where e.client_id = (select a from fx);
-insert into ids select 'fin-' || key, id from business_audit_findings where client_id = (select a from fx);
-create function pg_temp.bound(p_finding text) returns jsonb language sql as $$
-  select jsonb_build_object('subject', jsonb_build_object('phrase', 'subject_site', 'slots', '[]'::jsonb),
-                            'sentences', jsonb_build_array(jsonb_build_object('text', 'x', 'facts', jsonb_build_array('finding:' || pg_temp.id(p_finding)))));
+-- B4 (and Q3); merge gate N3, N4 (Ruling EN469): approval judges every bound fact by the fact sheet's own rule (OB033): a finding on the
+-- lead company's current sheet (private.business_audit_findings_v2: open, never dismissed by a done audit, the newest of its key) and not
+-- stale; a lead fact not personal and not expired; a company fact current today. A lead that is not waiting any more says so (OB034).
+create function pg_temp.audit_for(p_lead text, p_mode text, p_status text, p_started interval) returns bigint language sql as $$
+  with a as (insert into business_audits (client_id, company_id, url, mode, status, started_at, reviewed_at)
+    select l.client_id, l.company_id, 'https://lead' || l.id || '.example/', p_mode, p_status, now() - p_started, case when p_status = 'done' then now() - p_started end
+    from outbound_leads l where l.id = pg_temp.id(p_lead) returning id, client_id),
+  e as (insert into business_audit_evidence (client_id, audit_id, check_key, kind, url, captured_at) select a.client_id, a.id, 'booking', 'page', 'https://x.example/', now() from a
+    returning audit_id)
+  select audit_id from e;
 $$;
-select pg_temp.lead_with(k, 'ready') from unnest(array['AF', 'AS', 'AD']) k;
+create function pg_temp.finding(p_name text, p_audit bigint, p_key text, p_age interval, p_status text) returns bigint language sql as $$
+  with f as (insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at, status, dismissed_reason)
+    select a.client_id, a.id, a.company_id, 'booking', p_key, 'lack', 3, 'We read the site: ' || p_key, array(select e.id from business_audit_evidence e where e.audit_id = a.id),
+           now() - p_age, p_status, case when p_status = 'dismissed' then 'They answer by phone' end
+    from business_audits a where a.id = p_audit returning id)
+  insert into ids select p_name, id from f returning id;
+$$;
+create function pg_temp.lead_fact(p_name text, p_lead text, p_expires interval) returns bigint language sql as $$
+  with f as (insert into lead_facts (client_id, lead_id, kind, value, source_kind, fetched_at, expires_at)
+    select fx.a, pg_temp.id(p_lead), 'person_note', '{"text": "Still no form on the site."}', 'person', now() - interval '31 days', now() + p_expires from fx returning id)
+  insert into ids select p_name, id from f returning id;
+$$;
+create function pg_temp.bound(p_fact text) returns jsonb language sql as $$
+  select jsonb_build_object('subject', jsonb_build_object('phrase', 'subject_site', 'slots', '[]'::jsonb),
+                            'sentences', jsonb_build_array(jsonb_build_object('text', 'x', 'facts', jsonb_build_array(p_fact))));
+$$;
+select pg_temp.lead_with(k, 'ready') from unnest(array['AF', 'AS', 'AD', 'AN', 'AP', 'AQ', 'AC', 'AX']) k;
 select pg_temp.lead_with('AK', 'skipped');
-select pg_temp.check_for('aF', 'AF', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_online_booking'));
-select pg_temp.check_for('aS', 'AS', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_web_form'));
-select pg_temp.check_for('aD', 'AD', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_chat_or_text'));
-select pg_temp.check_for('aK', 'AK', 'supported', null, interval '1 hour', pg_temp.bound('fin-no_online_booking'));
+select pg_temp.finding('fin-AF', pg_temp.audit_for('AF', 'light', 'auto_done', interval '1 hour'), 'no_online_booking', interval '1 day', 'open');
+select pg_temp.finding('fin-AS', pg_temp.audit_for('AS', 'light', 'auto_done', interval '1 hour'), 'no_web_form', interval '31 days', 'open');
+select pg_temp.finding('fin-AD', pg_temp.audit_for('AD', 'light', 'auto_done', interval '1 hour'), 'no_chat_or_text', interval '1 day', 'dismissed');
+select pg_temp.finding('fin-AK', pg_temp.audit_for('AK', 'light', 'auto_done', interval '1 hour'), 'no_online_booking', interval '1 day', 'open');
+-- N3: a done full audit dismissed the key; the later light audit's own row of it is still open
+select pg_temp.finding('fin-AN-done', pg_temp.audit_for('AN', 'full', 'done', interval '2 days'), 'no_online_booking', interval '2 days', 'dismissed');
+select pg_temp.finding('fin-AN', pg_temp.audit_for('AN', 'light', 'auto_done', interval '1 hour'), 'no_online_booking', interval '1 hour', 'open');
+-- N4: a person's fact that expired yesterday, and one still current
+select pg_temp.lead_fact('fact-AP', 'AP', interval '-1 day');
+select pg_temp.lead_fact('fact-AQ', 'AQ', interval '1 day');
+select pg_temp.check_for(c, l, 'supported', null, interval '1 hour', pg_temp.bound(f)) from (values
+  ('aF', 'AF', 'finding:' || pg_temp.id('fin-AF')), ('aS', 'AS', 'finding:' || pg_temp.id('fin-AS')), ('aD', 'AD', 'finding:' || pg_temp.id('fin-AD')),
+  ('aK', 'AK', 'finding:' || pg_temp.id('fin-AK')), ('aN', 'AN', 'finding:' || pg_temp.id('fin-AN')), ('aP', 'AP', 'fact:' || pg_temp.id('fact-AP')),
+  ('aQ', 'AQ', 'fact:' || pg_temp.id('fact-AQ')), ('aC', 'AC', 'company_name'), ('aX', 'AX', 'offers:booking')) v (c, l, f);
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+-- the screens ask the same rule (To review, Leads, the drawer, the editor)
+select is(public.outreach_checks_stale((select a from fx), array[pg_temp.id('aF'), pg_temp.id('aS'), pg_temp.id('aD'), pg_temp.id('aN'), pg_temp.id('aP'), pg_temp.id('aQ'),
+                                                               pg_temp.id('aC'), pg_temp.id('aX')]),
+          array[pg_temp.id('aS'), pg_temp.id('aD'), pg_temp.id('aN'), pg_temp.id('aP'), pg_temp.id('aX')],
+          'the screens read which emails quote a fact no longer current, by the same rule');
+select throws_ok($$ select public.outreach_checks_stale((select b from fx), array[1::bigint]) $$, 'OB001', null, 'another account has no emails to judge');
 select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aS')) $$, 'OB033', null,
                  'an email that quotes a finding measured more than 30 days ago is not approved');
 select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aD')) $$, 'OB033', null, 'nor one that quotes a dismissed finding');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aN')) $$, 'OB033', null,
+                 'nor one whose finding''s key a done audit dismissed (N3: it is not on the sheet)');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aP')) $$, 'OB033', null, 'nor one that quotes a person''s fact that expired (N4)');
+select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aX')) $$, 'OB033', null, 'nor one that quotes a company fact not current (N4)');
 select throws_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aK')) $$, 'OB034', null, 'a lead that is not waiting any more says so');
 select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aF')) $$, 'an email whose findings are fresh and open is approved');
+select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aQ')) $$, 'and one whose person''s fact is current');
+select lives_ok($$ select public.outreach_draft_approve((select a from fx), pg_temp.id('aC')) $$, 'and one that quotes a current company fact');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select throws_ok($$ select public.outreach_checks_stale((select a from fx), array[1::bigint]) $$, '42501', null, 'staff not assigned to the account do not read it');
 reset role;
 
 -- Q4: a person's fact is current for 30 days, as a finding is

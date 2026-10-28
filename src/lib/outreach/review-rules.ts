@@ -27,7 +27,8 @@ export const STATE_WORDS: Record<CheckState, string> = {
 export const PENDING_WORDS = "Can't approve yet: second check pending.";
 export const NOTE_PENDING_WORDS = "Can't mark sent yet: second check pending."; // fix round 1 (EN467, B8): a note is marked sent, not approved
 export const QUEUE_MAX = 200; // To review shows the oldest 200 waiting drafts, and says how many wait in all (fix round 1, B1)
-export const STALE_WORDS = "Needs a fresh check: it quotes a site check more than 30 days old, or one no longer open."; // fix round 1, B4
+// fix round 1, B4; merge gate (EN469, N3, N4): any bound fact no longer on the lead's sheet (a site check, a person's fact, a company fact)
+export const STALE_WORDS = "Needs a fresh check: it quotes a fact that is out of date or no longer open.";
 
 /** The Fact check's reasons by line: "Subject: …", "Sentence N: …" (to the row at N − 1), and the rest (the email as a whole). */
 export function reasonLines(reasons: string[]): { subject: string[]; sentences: Map<number, string[]>; email: string[] } {
@@ -47,7 +48,7 @@ export function reasonLines(reasons: string[]): { subject: string[]; sentences: 
 type FactOutcome = { result: "supported" | "unsupported"; reasons: string[] };
 /**
  * C215, fix round 1 (EN467, B7): a save keeps the revision's Fact check answer, with no new call, only when the Fact check would read exactly
- * the same: the hash of its input (the sheet as passed and the rendered draft, fact-check.ts factInputSha256) matches. Only an answer is
+ * the same: the hash of its input (the sheet as passed and the rendered draft, fact-input.ts factInputSha256) matches. Only an answer is
  * kept: a check that never ran, could not run ("Check again") or has no input hash runs again.
  */
 export function reusableFact(before: { inputSha: string | null; fact: string | null; reasons: string[] }, inputSha: string): FactOutcome | null {

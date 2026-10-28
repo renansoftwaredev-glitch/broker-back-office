@@ -35,6 +35,11 @@
 --  * B12: linkedin_note_save's upsert changes a note only while it is not sent (under the row's lock). B18: the voice column holds 64,000
 --    bytes. B19: won_after_lost reads a deal with no close date at its last change. Q2: outbound_run_save keeps a run's reviewers unless an
 --    owner or admin names them. Q4: a person's fact expires 30 days after the day it was seen.
+--  Merge gate (Ruling EN469; re-review N3, N4), edited in place: approval judges every bound fact by the fact sheet's own rule, in one
+--  private function, private.outreach_facts_not_current (a finding on the lead company's current sheet, private.business_audit_findings_v2,
+--  and not stale; a lead fact not personal, not a sheet field and not expired; a company fact current today, private.outreach_company_facts,
+--  a copy of src/lib/outreach/company-facts.ts that an integration test holds equal). outreach_draft_approve's OB033 asks it, and
+--  public.outreach_checks_stale(client, check ids) answers it for the screens.
 
 -- ---------------------------------------------------------------- who edited a revision
 
@@ -670,7 +675,49 @@ $$;
 revoke execute on function public.outreach_check_save(bigint, bigint, text, int, bigint, text, int, bigint, text, jsonb, text, uuid, bigint, text, jsonb, text, jsonb, text, text, uuid, text) from public, anon, authenticated;
 grant execute on function public.outreach_check_save(bigint, bigint, text, int, bigint, text, int, bigint, text, jsonb, text, uuid, bigint, text, jsonb, text, jsonb, text, text, uuid, text) to service_role;
 
--- B4, Q3: no approval of an email that quotes a finding past 30 days or no longer open
+-- Merge gate (EN469, N3, N4): the company facts the writer may use, as src/lib/outreach/company-facts.ts COMPANY_FACTS holds them (a sourced,
+-- confirmed fact; its last day, or null). ponytail: a copy of a code-owned list; the integration test "the company facts in SQL are the
+-- code's" fails when they part. A table once people confirm facts on a screen.
+create function private.outreach_company_facts()
+returns table (id text, expires_on date)
+language sql immutable set search_path = ''
+as $$
+  values ('company_name', null::date);
+$$;
+revoke execute on function private.outreach_company_facts() from public, anon, authenticated, service_role;
+
+-- The one rule (N3, N4): the facts bound in a draft's structure (its subject's and its sentences') that are not on its lead's fact sheet
+-- today, as src/lib/outreach/fact-sheet.ts builds it: a finding of the lead's company's current findings (open, never dismissed by a done
+-- audit, the newest of its key) not measured more than 30 days ago; a fact of the lead, not personal, not a sheet field (trade, area,
+-- location) and not expired; a company fact current today (its last day read in UTC, as loadCompanyFacts reads it). Not a definer: its
+-- definer callers checked access.
+create function private.outreach_facts_not_current(p_client_id bigint, p_lead_id bigint, p_structure jsonb)
+returns setof text
+language sql stable set search_path = ''
+as $$
+  with bound as (
+    select f #>> '{}' as id from jsonb_path_query(coalesce(p_structure, '{}'), '$.subject.facts[*]') f
+    union
+    select f #>> '{}' from jsonb_path_query(coalesce(p_structure, '{}'), '$.sentences[*].facts[*]') f
+  ), lead as (
+    select l.company_id from public.outbound_leads l where l.client_id = p_client_id and l.id = p_lead_id
+  )
+  select b.id from bound b
+  where not (
+    (b.id ~ '^finding:[0-9]{1,18}$'
+     and exists (select 1 from lead cross join lateral private.business_audit_findings_v2(p_client_id, lead.company_id) v
+                 where v.id = substr(b.id, 9)::bigint and not v.stale))
+    or (b.id ~ '^fact:[0-9]{1,18}$'
+        and exists (select 1 from public.lead_facts f
+                    where f.client_id = p_client_id and f.lead_id = p_lead_id and f.id = substr(b.id, 6)::bigint and not f.personal
+                      and f.kind not in ('trade', 'area', 'location') and (f.expires_at is null or f.expires_at > now())))
+    or exists (select 1 from private.outreach_company_facts() c
+               where c.id = b.id and (c.expires_on is null or c.expires_on >= (now() at time zone 'UTC')::date))
+  );
+$$;
+revoke execute on function private.outreach_facts_not_current(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
+
+-- B4, Q3: no approval of an email that quotes a fact no longer current (merge gate N3, N4: every bound fact, by the fact sheet's rule)
 create or replace function public.outreach_draft_approve(p_client_id bigint, p_check_id bigint) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -710,16 +757,9 @@ begin
   if not v.passed or v.subject is null then
     raise exception 'This email has not passed both checks.' using errcode = 'OB024';
   end if;
-  -- R6b-4 fix round 1 (EN467, B4, Q3; spec "Stale proof"): every finding the email quotes is open and was measured in the last 30 days
-  if exists (select 1
-             from (select substr(f #>> '{}', 9)::bigint as id
-                   from jsonb_path_query(v.structure, '$.subject.facts[*] ? (@ like_regex "^finding:[0-9]{1,18}$")') f
-                   union all
-                   select substr(f #>> '{}', 9)::bigint
-                   from jsonb_path_query(v.structure, '$.sentences[*].facts[*] ? (@ like_regex "^finding:[0-9]{1,18}$")') f) q
-             left join public.business_audit_findings b on b.client_id = p_client_id and b.id = q.id
-             where b.id is null or b.status <> 'open' or b.measured_at < now() - interval '30 days') then
-    raise exception 'This email quotes a site check more than 30 days old, or one no longer open.' using errcode = 'OB033';
+  -- R6b-4 fix round 1 (EN467, B4, Q3; spec "Stale proof"); merge gate (EN469, N3, N4): every fact the email quotes is on its lead's sheet today
+  if exists (select 1 from private.outreach_facts_not_current(p_client_id, v.lead_id, v.structure)) then
+    raise exception 'This email quotes a fact that is out of date or no longer open.' using errcode = 'OB033';
   end if;
   if v.approved_at is not null then
     raise exception 'This email was approved already.' using errcode = '55000';
@@ -762,6 +802,23 @@ end;
 $$;
 revoke execute on function public.outreach_draft_approve(bigint, bigint) from public, anon;
 grant execute on function public.outreach_draft_approve(bigint, bigint) to authenticated;
+
+-- Merge gate (EN469, N3, N4): which of these drafts quote a fact no longer current, by the same rule, for To review, Leads, the drawer and
+-- the editor (members of Trifecta's own account; another client's ids answer nothing)
+create function public.outreach_checks_stale(p_client_id bigint, p_check_ids bigint[]) returns bigint[]
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  perform private.require_client_access(p_client_id); -- 42501
+  perform private.require_own_account(p_client_id); -- OB001
+  return array(select c.id from public.outreach_checks c
+               where c.client_id = p_client_id and c.id = any (coalesce(p_check_ids, '{}'))
+                 and exists (select 1 from private.outreach_facts_not_current(p_client_id, c.lead_id, c.structure))
+               order by c.id);
+end;
+$$;
+revoke execute on function public.outreach_checks_stale(bigint, bigint[]) from public, anon;
+grant execute on function public.outreach_checks_stale(bigint, bigint[]) to authenticated;
 
 -- Q1: the Approvals page leaves prospecting emails to To review
 create or replace function public.approvals_waiting(p_client_id bigint default null)
