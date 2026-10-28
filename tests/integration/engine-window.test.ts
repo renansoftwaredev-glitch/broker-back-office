@@ -102,7 +102,7 @@ test("an email outside the send window waits for it, then sends once", async () 
   const c = await client("Weekdays");
   const sender = { from_name: "Ana at Northside", reply_to: "office@northside.example" };
   const { workflowId } = await publishWorkflow(fx, c, flow([mail], { sender }));
-  await contact(c.id, "America/Chicago");
+  const ana = await contact(c.id, "America/Chicago");
   const email = fakeEmail();
   await tick({ now: () => SATURDAY, providers: { email: email.sender } });
 
@@ -116,9 +116,10 @@ test("an email outside the send window waits for it, then sends once", async () 
   await due(held.id);
   await tick({ now: () => MONDAY, providers: { email: email.sender } });
   await tick({ now: () => MONDAY + 60_000, providers: { email: email.sender } });
-  // every send carries the step's idempotency key (Task 58; Gmail ignores it)
+  // every send carries the step's idempotency key (Task 58; Gmail ignores it) and names the run's contact (R6d-3 EN477 M7: a sender that
+  // reads replies puts her reply address in the Reply-To when the workflow gives none)
   expect(email.sent).toEqual([
-    { clientId: c.id, to: "ana@example.test", subject: "Your visit", body: "See you soon.", fromName: "Ana at Northside", replyTo: "office@northside.example", idempotencyKey: expect.stringMatching(/^trifecta-step-\d+-n_\w+-\d+$/) },
+    { clientId: c.id, to: "ana@example.test", subject: "Your visit", body: "See you soon.", fromName: "Ana at Northside", replyTo: "office@northside.example", idempotencyKey: expect.stringMatching(/^trifecta-step-\d+-n_\w+-\d+$/), contactId: ana },
   ]);
   const done = await runOf(workflowId);
   expect(done.status).toBe("completed");
