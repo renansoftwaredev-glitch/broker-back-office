@@ -39,12 +39,14 @@ Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-1
 - **The staging service_role key has shown in chat twice** (2026-10-15, and a screenshot on 2026-10-17). Rotate it before real client data lands on staging; give Renan steps when he asks. Production gets its own key.
 - `npm ci` in Staging reported "9 high severity vulnerabilities" (npm audit). Not looked at yet; a candidate for a lane-2 task (check what they are; no `--force`).
 
-## In flight at the handoff (check these FIRST) — updated 2026-10-26 ~08:35 (Renan: "Save and take a break")
-Read the end of the ledger (progress.md; the "BREAK 2026-10-26" line). Rulings through EN448; **next is EN449**. origin feat = **69a82733**.
-- **Merged since the last handoff (all on feat, each reviewed):** R5b-3, C200+C198, R5b-4 (Google write-back), R5c-1 (round robin, groups, C193), and the lead engine (R6, Renan approved the spec rev 8, EN426; plan `docs/superpowers/plans/2026-10-25-r6-lead-engine.md`): R6a-0 spike, R6a-1 data, R6a-2 import (live-checked on real Florida files), R6a-3 light audits, R6a-4 site finder, R6a-6 dialer test calls and phone rules, R6b-1 writing core. Also C184, C210, C212 (clock-dependent tests) fixed.
-- **Lane 2, R6b-2 (engine hooks):** commit 968f0d22 on `feat/lane2-r6b-2`, local, not pushed, not reviewed; its gate was stopped at 08:28. Resume: rebase onto origin feat, run the gate, check task-r6b-2-report.md exists, then review.
-- **Lane 1, R6a-5 (daily pipeline):** 3 local commits (1d74e298, 770ad7bd, 9077e8bb), not pushed; review Spec ❌ (task-r6a-5-review.md); fix round 1 per EN448 not started. Resume: fix round, scoped re-review, merge.
-- **e2e.lock:** none (the stale one from the stopped R6b-2 gate was removed after its leftover processes were stopped).
+## In flight at the handoff (check these FIRST) — updated 2026-10-27 ~21:30
+Read the end of the ledger (progress.md). Rulings through EN466; **next is EN467**; next carry **C235**. origin feat = **4e140a24**.
+- **Merged since 2026-10-26 (on feat, each reviewed):** R6a-5, R6b-2, R6b-3, R6a-8, R6c-1, R6c-2, R6c-3, **R6a-7** (merge-r6a-7-report.md), **R6c-4** (merge-r6c-4-report.md).
+- **Lane 2, R6b-4 (review screens, Voice, LinkedIn tasks, win-back Start; carries C215, C222, C228, C230, C231):** implementer dispatched on `feat/lane2-r6b-4` from 50321457 (brief task-r6b-4-brief.md); it must rebase onto 4e140a24 before its gate. Hand back for review.
+- **Lane 1, R6d-1 (reply reading, labels, Replies; the R6c-4 bounce/reply/warning contract):** implementer dispatched (brief task-r6d-1-brief.md), backup `origin/feat/lane1-r6d-1`. Hand back for review.
+- **Carries open:** C229 (R6a-9 paid), C233 (R6e-1 gate 2 choice + Pause a run), C227 (R6d-2 answers' gate path).
+- **Stale backup branches** (superseded by feat, left as they are; no force-push): origin/feat/lane2-r6a-7 (6910c4b8), origin/feat/lane1-r6c-4 (9629348a).
+- **Waiting on Renan:** Apollo Custom-plan decision (R6a-9), the R6b-3 live eval, "release to staging".
 - **Parked by Renan:** class booking (C211, brief kept), audit check automation (C205), credit repair.
 - **Staging:** unchanged; nothing to main or staging until Renan says ready (EN383). Hotfix 6.1 waits for the next release (EN375).
 - **Renan's steps before the lead engine goes live:** SAN (do-not-call list access), a voice number, the own_agency_id SQL line (go-live §5), Texas/Florida documents (both off until then), registering "Trifecta" under Fla. Stat. 865.09 (entity: decide later), the Google Maps logo OK, rotating the staging service-role key.
