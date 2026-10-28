@@ -125,8 +125,13 @@ test("a received email reads as its sender, name, subject and text; HTML only be
   // Auto-Submitted other than "no" (RFC 3834) is an automatic answer
   expect(readReceived({ ...base, headers: { ...base.headers, "auto-submitted": "auto-replied" } })!.automatic).toBe(true);
   expect(readReceived({ ...base, headers: { ...base.headers, "auto-submitted": "no" } })!.automatic).toBe(false);
-  // a body and a subject past their caps are cut; no sender address reads as nothing
-  expect(readReceived({ ...base, text: "a".repeat(30_000), subject: "s".repeat(400) })).toMatchObject({ body: "a".repeat(20_000), subject: "s".repeat(300) });
+  // only the reply's own words: the quoted thread (our email, already in the thread) is cut, as R6d-1's replies are (replyText); a reply
+  // that is all quote keeps its text
+  const quoted = "Yes, Friday works.\n\nOn Mon, Oct 26, 2026 at 9:00 AM Acme <hello@mail.acme.test> wrote:\n> We miss you. Come back soon.";
+  expect(readReceived({ ...base, text: quoted })!.body).toBe("Yes, Friday works.");
+  expect(readReceived({ ...base, text: "> We miss you." })!.body).toBe("> We miss you.");
+  // a body and a subject past their caps are cut (4,000 characters of the reply's own words, R6d-1's bound); no sender reads as nothing
+  expect(readReceived({ ...base, text: "a".repeat(30_000), subject: "s".repeat(400) })).toMatchObject({ body: "a".repeat(4_000), subject: "s".repeat(300) });
   expect(readReceived({ ...base, from: "not an address" })).toBeNull();
   expect(readReceived(null)).toBeNull();
 });

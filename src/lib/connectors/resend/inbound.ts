@@ -10,13 +10,14 @@ import { z } from "zod";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Json } from "@/lib/database.types";
+import { replyText } from "@/lib/outreach/replies/labels";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { replyDomainOf } from "./spec";
 import { resendCall, resendKey } from "./client";
 import { replyContactOf } from "./reply-address";
 
 const MAX_SUBJECT = 300; // [A] as the outreach replies (R6d-1)
-const MAX_BODY = 20_000; // [A] the messages body's own bound elsewhere (20,000)
+const MAX_BODY = 4_000; // [A] R6d-1's bound on a reply's own words (replyText)
 const EMAIL = z.email();
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : null);
@@ -65,7 +66,9 @@ export function readReceived(answer: unknown): Received | null {
   if (!EMAIL.safeParse(from).success) return null;
   const headers = isRecord(answer.headers) ? Object.fromEntries(Object.entries(answer.headers).map(([k, v]) => [k.toLowerCase(), text(v)])) : {};
   const raw = text(answer.text)?.trim() ? text(answer.text)! : text(answer.html) ? htmlText(text(answer.html)!) : "";
-  const body = raw.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_BODY);
+  const whole = raw.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  // the reply's own words above the quoted thread (R6d-1's replyText: our email is already in the thread); all quote keeps the text
+  const body = replyText(whole) || whole.slice(0, MAX_BODY);
   const subject = text(answer.subject)?.trim().slice(0, MAX_SUBJECT) || null;
   // RFC 3834: Auto-Submitted other than "no" is an automatic answer (an out-of-office): kept in the thread, ends nothing
   const auto = headers["auto-submitted"];
