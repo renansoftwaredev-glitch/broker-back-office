@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const conditionSchema = z
   .strictObject({
-    field: z.string().regex(/^(email|phone|source|tags|created_at|score|last_visit_at|last_won_at|last_lost_at|last_inbound_at|next_visit_at|last_open_deal_at|open_deal_age_days|days_since_heard|custom\.[a-z0-9_]+)$/),
+    field: z.string().regex(/^(email|phone|source|tags|created_at|score|last_visit_at|last_won_at|last_lost_at|last_inbound_at|next_visit_at|last_open_deal_at|open_deal_age_days|days_since_heard|won_after_lost|custom\.[a-z0-9_]+)$/),
     op: z.enum(["eq", "neq", "contains", "gte", "lte", "older_than_days", "newer_than_days", "is_empty", "not_empty"]),
     value: z.union([z.string(), z.number(), z.boolean()]).optional(),
   })
@@ -16,6 +16,10 @@ const conditionSchema = z
     if ((field === "days_since_heard" || field === "last_open_deal_at") && (op === "is_empty" || op === "not_empty")) return reject("This field always has a value", ["op"]);
     if ((field === "open_deal_age_days" || field === "days_since_heard") && (op === "older_than_days" || op === "newer_than_days" || (op !== "is_empty" && op !== "not_empty" && !Number.isInteger(value)))) {
       return reject("This field takes a whole number of days", ["value"]);
+    }
+    // Task R6b-4 (C230): whether a deal was won after the newest lost one, is or is not true or false (never missing)
+    if (field === "won_after_lost" && !((op === "eq" || op === "neq") && (typeof value === "boolean" || value === "true" || value === "false"))) {
+      return reject("This field is true or false", ["value"]);
     }
     if (op === "is_empty" || op === "not_empty") return;
     if (value === undefined) return reject(`op "${op}" needs a value`, ["value"]);

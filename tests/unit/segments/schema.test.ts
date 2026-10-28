@@ -37,6 +37,14 @@ describe("the win-back presets", () => {
       expect(filter.all.some((c) => c.field === "last_open_deal_at" && c.op === "older_than_days")).toBe(true);
     }
   });
+  // Task R6b-4 (C230): a customer who won a deal after the loss is not lost; a contact who never wrote counts from when it was added, and an
+  // imported one from its import date, which the help line says
+  test("\"Lost more than 90 days ago\" leaves out a win after the loss; the help lines say how an imported customer is counted", () => {
+    const lost = WINBACK_PRESETS.find((p) => p.key === "lost")!;
+    expect(lost.filter.all).toContainEqual({ field: "won_after_lost", op: "eq", value: false });
+    expect(lost.does).toMatch(/not won a deal since/);
+    for (const key of ["open_deal", "no_reply"]) expect(WINBACK_PRESETS.find((p) => p.key === key)!.does).toMatch(/An imported customer who never wrote counts from the day it was imported\./);
+  });
   test("their words name no tool, offer no funding and say deal, not estimate", () => {
     for (const { name, does } of WINBACK_PRESETS) expect(`${name} ${does}`).not.toMatch(/\b(AI|funding|fund|loans?|credit|financing|GoHighLevel|GHL|estimates?)\b/i);
   });

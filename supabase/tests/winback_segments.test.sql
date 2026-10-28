@@ -135,7 +135,7 @@ create function pg_temp.preset(p_key text) returns jsonb language sql as $$
   select case p_key
     when 'no_visit' then '{"all": [{"field": "last_visit_at", "op": "older_than_days", "value": 548}, {"field": "next_visit_at", "op": "is_empty"}, {"field": "last_open_deal_at", "op": "older_than_days", "value": 548}]}'
     when 'open_deal' then '{"all": [{"field": "open_deal_age_days", "op": "gte", "value": 31}, {"field": "days_since_heard", "op": "gte", "value": 31}, {"field": "next_visit_at", "op": "is_empty"}, {"field": "last_open_deal_at", "op": "older_than_days", "value": 30}]}'
-    when 'lost' then '{"all": [{"field": "last_lost_at", "op": "older_than_days", "value": 90}, {"field": "next_visit_at", "op": "is_empty"}, {"field": "last_open_deal_at", "op": "older_than_days", "value": 90}]}'
+    when 'lost' then '{"all": [{"field": "last_lost_at", "op": "older_than_days", "value": 90}, {"field": "won_after_lost", "op": "eq", "value": false}, {"field": "next_visit_at", "op": "is_empty"}, {"field": "last_open_deal_at", "op": "older_than_days", "value": 90}]}'
     when 'no_reply' then '{"all": [{"field": "days_since_heard", "op": "gte", "value": 91}, {"field": "next_visit_at", "op": "is_empty"}, {"field": "last_open_deal_at", "op": "older_than_days", "value": 90}]}'
   end::jsonb
 $$;
@@ -195,7 +195,15 @@ insert into grammar values
   ('{"field": "last_visit_at", "op": "older_than_days", "value": 0}', false),
   ('{"field": "last_won_at", "op": "older_than_days", "value": 1.5}', false),
   ('{"field": "last_inbound_at", "op": "contains", "value": "x"}', false),
-  ('{"field": "last_seen_at", "op": "is_empty"}', false);
+  ('{"field": "last_seen_at", "op": "is_empty"}', false),
+  -- Task R6b-4 (C230): won_after_lost is true or false, never missing
+  ('{"field": "won_after_lost", "op": "eq", "value": false}', true),
+  ('{"field": "won_after_lost", "op": "neq", "value": true}', true),
+  ('{"field": "won_after_lost", "op": "eq", "value": "maybe"}', false),
+  ('{"field": "won_after_lost", "op": "eq", "value": 1}', false),
+  ('{"field": "won_after_lost", "op": "is_empty"}', false),
+  ('{"field": "won_after_lost", "op": "gte", "value": true}', false),
+  ('{"field": "won_after_lost", "op": "older_than_days", "value": 30}', false);
 select is((select array_agg(g.cond::text order by g.cond::text) from grammar g where pg_temp.takes(g.cond) is distinct from g.ok), null,
   'contacts_in_segment takes exactly the listed conditions');
 

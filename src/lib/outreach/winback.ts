@@ -28,19 +28,20 @@ export const WINBACK_PRESETS = [
   {
     key: "open_deal",
     name: "Open deal older than 30 days with no reply",
-    does: "Deals still open after more than 30 days, from customers you have not heard from in 30 days, or ever. Anyone with a visit booked or a newer open deal is left out.",
+    does: "Deals still open after more than 30 days, from customers you have not heard from in 30 days, or ever. An imported customer who never wrote counts from the day it was imported. Anyone with a visit booked or a newer open deal is left out.",
     filter: { all: [{ field: "open_deal_age_days", op: "gte", value: 31 }, { field: "days_since_heard", op: "gte", value: 31 }, ...notComingBack(30)] },
   },
   {
     key: "lost",
     name: "Lost more than 90 days ago",
-    does: `Customers whose last lost deal closed more than 90 days ago. ${LEFT_OUT}`,
-    filter: { all: [{ field: "last_lost_at", op: "older_than_days", value: 90 }, ...notComingBack(90)] },
+    // Task R6b-4 (C230): a customer who won a deal after the loss came back, so is left out
+    does: `Customers whose last lost deal closed more than 90 days ago and who have not won a deal since. ${LEFT_OUT}`,
+    filter: { all: [{ field: "last_lost_at", op: "older_than_days", value: 90 }, { field: "won_after_lost", op: "eq", value: false }, ...notComingBack(90)] },
   },
   {
     key: "no_reply",
     name: "No reply in 90 days",
-    does: `Customers you have not heard from in 90 days, counted from when they were added if they never wrote. ${LEFT_OUT}`,
+    does: `Customers you have not heard from in 90 days, counted from when they were added if they never wrote. An imported customer who never wrote counts from the day it was imported. ${LEFT_OUT}`,
     filter: { all: [{ field: "days_since_heard", op: "gte", value: 91 }, ...notComingBack(90)] },
   },
 ] as const satisfies readonly WinbackPreset[];
