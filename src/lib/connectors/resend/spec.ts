@@ -89,23 +89,24 @@ export function replyState(domain: { status: string }): { receiving: boolean | n
 }
 export const REPLIES_UNREACHED = "Resend could not be reached about replies just now, so nothing changed for them. Press Check again later.";
 // EN477 M10: Resend refused to add the subdomain for good (a 4xx: an account at its plan's domain limit, or the name held by another Resend
-// account [A: Resend names neither case in its error]): no record to add until it is added.
+// account [A: Resend names neither case in its error]), or (EN478 R5) the account already has it, not for receiving: no record to add.
+// EN478 R6: the step to remove a domain is said for the domain-limit case only.
 export const RESEND_REPLY_DOMAIN_REFUSED = "RESEND_REPLY_DOMAIN_REFUSED";
 export const REPLIES_REFUSED =
-  "Resend did not add this subdomain: the account may be at its plan's domain limit, or another Resend account holds it. Free a domain in Resend, then press Check again.";
+  "Resend did not set this subdomain up for replies: the account may be at its plan's domain limit, another Resend account may hold the name, or this account may use it for sending. If the account is at its domain limit, remove a domain you no longer use in Resend, then press Check again.";
 // EN477 I1: another client sends from the same domain and reads its replies (one client per reply domain); this one keeps sending, with no
 // reply address, so replies go to its From address. The code on the connected row (last_error_code), the words on the card.
 export const RESEND_REPLIES_ELSEWHERE = "RESEND_REPLIES_ELSEWHERE";
-export const REPLIES_ELSEWHERE =
-  "Read by another client: it sends from the same domain. This client's email goes out with no reply address, so replies go to its From address. To read replies here, connect a sending domain only this client uses.";
+// EN478 R6: in a business owner's words, naming no other client
+const ELSEWHERE_LINE =
+  "Replies to this domain are read in another business's account in your agency, which sends from the same domain. This business's email goes out with no reply address, so replies go to its From address.";
+export const REPLIES_ELSEWHERE = `${ELSEWHERE_LINE} To read replies here, connect a sending domain only this business uses.`;
 // The card at rest (connections-panel.tsx), from connections.scopes and the replies code
 export function repliesLine(connection: { scopes?: string[] | null; last_error_code?: string | null }): string {
   if (connection.scopes?.includes("receiving")) return "Replies to this client's email arrive in Conversations.";
-  if (connection.last_error_code === RESEND_REPLIES_ELSEWHERE) {
-    return "Replies to this client's email are not read here: another client sends from the same domain and reads them. This client's email goes out with no reply address, so replies go to its From address.";
-  }
+  if (connection.last_error_code === RESEND_REPLIES_ELSEWHERE) return ELSEWHERE_LINE;
   if (connection.last_error_code === RESEND_REPLY_DOMAIN_REFUSED) {
-    return "Replies are not read yet: Resend did not add the reply subdomain (the account may be at its plan's domain limit, or another Resend account holds it). Free a domain in Resend, then press Check again.";
+    return "Replies are not read yet: Resend did not set the reply subdomain up (the account may be at its plan's domain limit, another Resend account may hold the name, or this account may use it for sending). If the account is at its domain limit, remove a domain you no longer use in Resend, then press Check again.";
   }
   return "Replies are not read yet. Press Check again to see the record for replies to add at your domain host.";
 }

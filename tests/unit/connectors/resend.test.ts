@@ -3,7 +3,7 @@ import { verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { resendError } from "@/lib/connectors/resend/client";
 import { readReceived } from "@/lib/connectors/resend/inbound";
 import { replyAddress, replyContactOf, replyShaped } from "@/lib/connectors/resend/reply-address";
-import { domainState, keyWords, RECORD_STATUS_WORDS, repliesLine, replyDomainOf, replyState } from "@/lib/connectors/resend/spec";
+import { domainState, keyWords, RECORD_STATUS_WORDS, REPLIES_ELSEWHERE, REPLIES_REFUSED, repliesLine, replyDomainOf, replyState } from "@/lib/connectors/resend/spec";
 
 // The client's own Resend account (engine Task 58): the Svix (Standard Webhooks) signature with the official test vector, the key errors
 // in words (EN137), the domain statuses in words (EN138) and Resend's errors by name (verify rows 5, 22, 42).
@@ -169,12 +169,20 @@ test("an automatic answer is read from Precedence and the X-Autoreply family; he
 // EN477 I1: the card at rest says whether replies arrive here, are read by another client on the same domain, or wait for the record
 test("the card at rest says where replies go", () => {
   expect(repliesLine({ scopes: ["receiving"], last_error_code: null })).toBe("Replies to this client's email arrive in Conversations.");
+  // EN478 R6: in a business owner's words, naming no other client
   expect(repliesLine({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" })).toBe(
-    "Replies to this client's email are not read here: another client sends from the same domain and reads them. This client's email goes out with no reply address, so replies go to its From address.",
+    "Replies to this domain are read in another business's account in your agency, which sends from the same domain. This business's email goes out with no reply address, so replies go to its From address.",
+  );
+  expect(REPLIES_ELSEWHERE).toBe(
+    "Replies to this domain are read in another business's account in your agency, which sends from the same domain. This business's email goes out with no reply address, so replies go to its From address. To read replies here, connect a sending domain only this business uses.",
   );
   // EN477 M10: a subdomain Resend did not add has no record to add; any other wait sends the owner to Check again for the record
+  // EN478 R6: the step to remove a domain only for the domain-limit case
   expect(repliesLine({ scopes: [], last_error_code: "RESEND_REPLY_DOMAIN_REFUSED" })).toBe(
-    "Replies are not read yet: Resend did not add the reply subdomain (the account may be at its plan's domain limit, or another Resend account holds it). Free a domain in Resend, then press Check again.",
+    "Replies are not read yet: Resend did not set the reply subdomain up (the account may be at its plan's domain limit, another Resend account may hold the name, or this account may use it for sending). If the account is at its domain limit, remove a domain you no longer use in Resend, then press Check again.",
+  );
+  expect(REPLIES_REFUSED).toBe(
+    "Resend did not set this subdomain up for replies: the account may be at its plan's domain limit, another Resend account may hold the name, or this account may use it for sending. If the account is at its domain limit, remove a domain you no longer use in Resend, then press Check again.",
   );
   expect(repliesLine({ scopes: [], last_error_code: null })).toBe("Replies are not read yet. Press Check again to see the record for replies to add at your domain host.");
 });
