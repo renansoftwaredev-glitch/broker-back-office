@@ -51,7 +51,7 @@ const MAX_FINDINGS = 3;
  * the newer day, then the sheet's order) each as its own stored sentence bound to it, the first offer of the library whose company fact exists
  * and that answers one of them, and "If it would help, just reply to this email." Pure.
  */
-export function answerStructure(sheet: FactSheet, input: { subject: { text: string; facts: string[] }; severity: Readonly<Record<string, number>> }): DraftStructure {
+export function answerStructure(sheet: FactSheet, input: { subject: DraftStructure["subject"]; severity: Readonly<Record<string, number>> }): DraftStructure {
   const findings = sheet.facts
     .map((f, i) => ({ f, i }))
     .filter(({ f }) => f.kind === "finding")

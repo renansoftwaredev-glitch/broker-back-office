@@ -29,6 +29,8 @@ export type SentMail = {
   headers: [string, string][];
   /** The body decoded from its base64, line ends as written (CRLF). */
   body: string;
+  /** Task R6d-2: the thread the send named (an answer goes in its reply's thread), or null. */
+  threadId: string | null;
 };
 
 export type GmailMock = GoogleMock & {
@@ -77,7 +79,7 @@ const decodeWords = (value: string) =>
     Buffer.concat([...run.matchAll(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/g)].map((m) => Buffer.from(m[1]!, "base64"))).toString("utf8"));
 
 /** The message Gmail would read from `raw`. */
-export function readRaw(raw: string): Omit<SentMail, "token" | "raw"> {
+export function readRaw(raw: string): Omit<SentMail, "token" | "raw" | "threadId"> {
   const text = Buffer.from(raw, "base64url").toString("utf8");
   const split = text.indexOf("\r\n\r\n");
   const headers = text
@@ -119,7 +121,9 @@ export async function startGmailMock(options: { port?: number; clientId: string;
     }
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    const raw = (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { raw?: unknown }).raw;
+    const sent = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { raw?: unknown; threadId?: unknown };
+    const raw = sent.raw;
+    const threadId = typeof sent.threadId === "string" ? sent.threadId : null;
     if (!/^application\/json/.test(request.headers["content-type"] ?? "") || typeof raw !== "string" || !/^[A-Za-z0-9_-]+=*$/.test(raw)) {
       json(400, { error: { code: 400, message: "Invalid value for ByteString", errors: [{ reason: "invalidArgument" }], status: "INVALID_ARGUMENT" } });
       return true;
@@ -129,9 +133,9 @@ export async function startGmailMock(options: { port?: number; clientId: string;
       json(fail.status, fail.body);
       return true;
     }
-    mock.sent.push({ token, raw, ...readRaw(raw) });
+    mock.sent.push({ token, raw, ...readRaw(raw), threadId });
     const id = randomBytes(8).toString("hex");
-    json(200, { id, threadId: mock.sendThreadId ?? id, labelIds: ["SENT"] });
+    json(200, { id, threadId: threadId ?? mock.sendThreadId ?? id, labelIds: ["SENT"] });
     return true;
   };
   holder.mock = Object.assign(await startGoogleMock({ ...options, route }), {
@@ -160,6 +164,7 @@ export async function startGmailMock(options: { port?: number; clientId: string;
         ...(payload.headers ?? []),
         ...(message.from ? [{ name: "From", value: message.from }] : []),
         ...(message.subject ? [{ name: "Subject", value: message.subject }] : []),
+        { name: "Message-ID", value: `<${id}@mail.example.test>` }, // Task R6d-2: an answer's In-Reply-To
       ];
       mock.inbox.set(id, { id, threadId: message.threadId ?? id, labelIds: message.labelIds ?? ["INBOX", "UNREAD"], internalDate: String((message.receivedAt ?? new Date()).getTime()), payload });
       mock.historyId = String(Number(mock.historyId) + 1);

@@ -55,6 +55,11 @@ describe("the drafted answer", () => {
   });
 
   test("the subject is the thread's, as Re:", () => expect(renderDraft(s, local, REPLYING).subject).toBe("Re: About the Harbor Air website"));
+  test("a library subject stays the library line with its slots, so the business's name in it is no unlisted name", () => {
+    const phrased = answerStructure(local, { subject: { phrase: "subject_site", slots: [{ name: "business_name", value: "Harbor Air" }] }, severity: SEVERITY });
+    expect(renderDraft(phrased, local, REPLYING).subject).toBe("Re: About the Harbor Air website");
+    expect(check(phrased)).toEqual([]);
+  });
 });
 
 describe("a person's free sentences (EN428 C31; Screen decision 7 as EN418 revised it)", () => {

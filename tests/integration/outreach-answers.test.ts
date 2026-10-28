@@ -1,0 +1,296 @@
+// Task R6d-2 (lead engine spec rev 8 R6d "The yes flow" and "Booking", Screen decisions 7 and 8; Rulings EN418, EN425; EN428 C28, C31; carries
+// C227, C236; R6d-1 concern 5 and not built 3) against the local Supabase, the Google mock with Gmail's inbox and the Claude mock: the engine
+// sends a prospecting run's first email from an outreach mailbox and the poll reads the reply. A positive reply makes the deal at "Replied /
+// Interested" (the run owner's), starts the full audit with its person tasks the run owner's and optional, and drafts the answer (the three
+// strongest findings, the thank-you, the close; checked as an answer, both checks) in Needs you. A person's Send sends it from the reply's
+// mailbox in its Gmail thread, with the one-time booking link (its hash only stored) and the footer; one answer per reply. A person's free
+// sentence with a number not on the sheet is refused and blocks the send; a plain thank-you passes. An out-of-office reply keeps its return
+// day; a "not now" with no date waits the default and gives the run's owner a task. The composer never emails a prospect who booked no call.
+// The send window is stood in for (open), as outreach-replies.test.ts does.
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/automation/kick", () => ({ kickEngine: () => {} })); // the tests tick the engine themselves
+
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { DbError } from "@/lib/automation/errors";
+import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
+import { reviseOutreachDraft } from "@/lib/automation/outreach-draft";
+import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
+import { BOOKING_LINE, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
+import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
+import { releaseLeads } from "@/lib/outreach/release";
+import { pollMailbox } from "@/lib/outreach/replies/poll";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
+import { type GmailMock, startGmailMock } from "./mocks/gmail";
+
+const admin = localAdmin();
+const APP = "https://app.example.test";
+const OUTREACH = { id: "integration-outreach-answers.apps.example.test", secret: "integration-outreach-answers-secret" };
+const DOMAIN = "trifectaanswers.example";
+const DAY = 86_400_000;
+const RUN = randomUUID().slice(0, 8);
+const MEETING = "https://meet.example.test/trifecta-discovery";
+let fx: Fixture;
+let owner: Member;
+let google: GmailMock;
+let claude: AnthropicMock;
+let ownerBefore: number | null;
+let own: number;
+let runId: number;
+let workflowId: number;
+let calendarId: number;
+let domainId: number;
+let mailboxId: number;
+let made = 0;
+
+const db = () => scopedDb(admin, own);
+const prospecting = (): WorkflowDefinition => JSON.parse(readFileSync(join(process.cwd(), "packs/overlays/ai-agency.json"), "utf8")).workflows.prospecting_3.definition;
+const WINDOW = readFileSync(join(process.cwd(), "supabase/migrations/20261027064349_outreach_gate.sql"), "utf8")
+  .match(/create function private\.outreach_window_opens[\s\S]*?\r?\n\$\$;\r?\n/)![0]
+  .replace("create function", "create or replace function");
+type Body = { model: string; system: unknown; messages: { content: string }[] };
+const inputOf = (body: Body) => JSON.parse(body.messages[0]!.content.replace(/^<input>\n/, "").replace(/\n<\/input>$/, "")) as { items?: { item: number }[] };
+const reply = (body: Body, json: unknown) => ({
+  status: 200,
+  body: { id: "msg_fact", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(json) }], stop_reason: "end_turn", stop_sequence: null,
+    usage: { input_tokens: 1_500, output_tokens: 120 } },
+});
+// the Fact check's two passes say "supported"; the labeller answers `label`
+function model(label: string) {
+  claude.answer = { label };
+  claude.reply = (raw) => {
+    const body = raw as unknown as Body;
+    if (!JSON.stringify(body.system ?? "").includes("Trifecta may say only what its facts support")) return null;
+    const input = inputOf(body);
+    return input.items ? reply(body, { verdicts: input.items.map((i) => ({ item: i.item, verdict: "supported", reason: "Its fact says this." })) })
+      : reply(body, { verdict: "supported", reason: "Every claim is in the facts." });
+  };
+}
+
+type Sent = { leadId: number; contactId: number; companyId: number; email: string; gmailId: string; n: number };
+// A lead of the run with its approved first email, released, started and sent by the engine from the outreach mailbox; its company has two
+// open findings (no online booking, severity 3; no chat or text, severity 2)
+async function sentLead(): Promise<Sent> {
+  const n = ++made;
+  const domain = `harbor-air-${RUN}-${n}.example`;
+  const email = `maria@${domain}`;
+  const companyId = ok(await admin.from("companies").insert({ client_id: own, name: `Harbor Air ${n}`, domain }).select("id").single(), "make the company").id;
+  const contactId = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Maria", email, phone: "+18135550100", company_id: companyId, timezone: "America/New_York" })
+    .select("id").single(), "make the contact").id;
+  const leadId = ok(await admin.from("outbound_leads").insert({ client_id: own, run_id: runId, company_id: companyId, contact_id: contactId, state: "approved", email, address_source: "site" })
+    .select("id").single(), "make the lead").id;
+  const audit = ok(await admin.from("business_audits").insert({ client_id: own, company_id: companyId, url: `https://${domain}/`, mode: "light", status: "auto_done" }).select("id").single(), "its light audit").id;
+  const evidence = ok(await admin.from("business_audit_evidence").insert({
+    client_id: own, audit_id: audit, check_key: "booking", kind: "pages_read", pages: [`https://${domain}/`], captured_at: new Date().toISOString(),
+  }).select("id").single(), "its evidence").id;
+  ok(await admin.from("business_audit_findings").insert([
+    { client_id: own, audit_id: audit, company_id: companyId, check_key: "booking", key: "no_online_booking", kind: "lack", severity: 3,
+      sentence: "We did not find a way to book online on the pages we read.", evidence_ids: [evidence], measured_at: new Date(Date.now() - DAY).toISOString() },
+    { client_id: own, audit_id: audit, company_id: companyId, check_key: "tools", key: "no_chat_or_text", kind: "lack", severity: 2,
+      sentence: "We did not find a chat or text option on the pages we read.", evidence_ids: [evidence], measured_at: new Date(Date.now() - DAY).toISOString() },
+  ]).select("id"), "its findings");
+  const subject = `About the Harbor Air ${n} website`;
+  const body = `Hi Maria,\n\nI'm Dana at Trifecta. Your site has no way to book online.\n\nIf it would help, just reply to this email. (${n})`;
+  ok(await admin.from("outreach_checks").insert({
+    client_id: own, lead_id: leadId, kind: "draft", step: 1, revision: 1, content_sha256: createHash("sha256").update(`${subject}\n\n${body}`, "utf8").digest("hex"),
+    structure: { subject: { phrase: "subject_site", slots: [{ name: "business_name", value: `Harbor Air ${n}` }] }, sentences: [{ phrase: "intro", slots: [{ name: "sender_first_name", value: "Dana" }, { name: "company_name", value: "Trifecta" }] }] },
+    company_name: "Trifecta", sender_id: owner.id, rules_result: "passed", fact_result: "supported", approved_by: owner.id, approved_at: new Date().toISOString(), subject, body,
+  }).select("id"), "its approved first email");
+  expect(await releaseLeads(admin, new Date())).toBe(1);
+  const mail = fakeEmail();
+  const sendOf = async () => (await admin.from("messages").select("provider_id, status").eq("contact_id", contactId).eq("purpose", "outreach").maybeSingle()).data;
+  for (let i = 0; i < 6 && !(await sendOf()); i++) {
+    for (let j = 0; j < 5 && (await admin.rpc("engine_match_events", { p_limit: 50 })).data; j++);
+    await tick({ providers: { email: mail.sender } });
+  }
+  const send = await sendOf();
+  if (!send) throw new Error(`not sent: ${JSON.stringify(superuserQuery(`select status, error_code, node_id from public.enrollments where contact_id = ${contactId}`))}`);
+  expect(send.status).toBe("sent");
+  return { leadId, contactId, companyId, email, gmailId: send.provider_id!, n };
+}
+// the prospect's reply in the send's thread, read by the poll; its message id
+async function replied(s: Sent, label: string, text: string): Promise<number> {
+  model(label);
+  const gmailId = google.deliver({ from: `Maria Lopez <${s.email}>`, subject: `Re: About the Harbor Air ${s.n} website`, text, threadId: s.gmailId });
+  expect(await pollMailbox(db(), mailboxId)).toMatchObject({ read: 1 });
+  return ok(await admin.from("messages").select("id").eq("provider", "gmail").eq("provider_id", gmailId).single(), "the reply").id;
+}
+const answerOf = async (replyId: number) =>
+  ok(await admin.from("outreach_checks").select("id, revision, subject, body, structure, rules_result, rules_problems, fact_result, passed, sender_id")
+    .eq("kind", "answer").eq("reply_message_id", replyId).is("superseded_by", null).single(), "the answer");
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  vi.stubEnv("OUTREACH_GOOGLE_CLIENT_ID", OUTREACH.id);
+  vi.stubEnv("OUTREACH_GOOGLE_CLIENT_SECRET", OUTREACH.secret);
+  google = await startGmailMock({ clientId: OUTREACH.id, clientSecret: OUTREACH.secret });
+  claude = await startAnthropicMock();
+  vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
+  vi.stubEnv("ANTHROPIC_API_KEY", "int-anthropic-mock-only");
+  superuserExec("create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select null::timestamptz $$");
+  fx = await Fixture.create(admin);
+  for (let i = 0; i < 100 && (await admin.rpc("engine_match_events", { p_limit: 50 })).data; i++);
+  own = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Trifecta ${randomUUID().slice(0, 6)}`, pack_key: "ai-agency", pack_version: 1, timezone: "America/New_York" })
+    .select("id").single(), "make the account").id;
+  await fx.ownAccount(own);
+  ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
+  expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull();
+  superuserExec(`update private.platform_settings set app_origin = '${APP}'`);
+  owner = await fx.owner();
+  ok(await admin.from("messaging_settings").insert({ client_id: own, email_provider: "gmail", postal_address: "PO Box 2210, Tampa, FL 33601", outreach_email_mode: "automatic" }).select("client_id"), "the sending settings");
+  ok(await admin.from("client_billing").upsert({ client_id: own, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "the account's AI");
+  // Sales, with the stages the yes flow and the booking move a deal to
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: own, key: "sales", name: "Sales", position: 0 }).select("id").single(), "Sales").id;
+  ok(await admin.from("pipeline_stages").insert([
+    { client_id: own, pipeline_id: pipeline, key: "contacted", name: "Contacted", kind: "open", position: 1 },
+    { client_id: own, pipeline_id: pipeline, key: "replied", name: "Replied / Interested", kind: "open", position: 2 },
+    { client_id: own, pipeline_id: pipeline, key: "discovery_held", name: "Discovery held", kind: "open", position: 4 },
+  ]).select("id"), "its stages");
+  // the run's calendar: a video discovery call whose location holds the fixed meeting link (EN425), its page on
+  const schedule = ok(await admin.from("availability_schedules").insert({ client_id: own, owner_user_id: owner.id, name: "Dana", timezone: "America/New_York" }).select("id").single(), "a schedule").id;
+  calendarId = ok(await admin.from("calendars").insert({
+    client_id: own, name: "Discovery call", slug: `discovery-${RUN}`, type: "personal", owner_user_id: owner.id, duration_min: 30, location_kind: "video", location_text: MEETING,
+  }).select("id").single(), "the calendar").id;
+  ok(await admin.from("calendar_members").insert({ client_id: own, calendar_id: calendarId, user_id: owner.id, schedule_id: schedule }).select("calendar_id"), "its person");
+  domainId = ok(await admin.from("sender_domains").insert({ client_id: own, domain: DOMAIN, records: { mx: true, spf: true, dkim: true, dmarc: "none" } }).select("id").single(), "the outreach domain").id;
+  // the mailbox, connected as the callback connects one
+  mailboxId = ok(await admin.from("sender_mailboxes").insert({ client_id: own, domain_id: domainId, person_id: owner.id, first_name: "Dana", last_name: "Reyes" }).select("id").single(), "the mailbox").id;
+  google.accountEmail = `dana@${DOMAIN}`;
+  const page = await fetch(mailboxAuthUrl("state-of-this-test"), { redirect: "manual" });
+  const exchanged = await exchangeGoogleCode(new URL(page.headers.get("location")!).searchParams.get("code")!, googleRedirectUri(), "outreach");
+  expect((await db().rpc("sender_mailbox_connected", { p_mailbox_id: mailboxId, p_address: `dana@${DOMAIN}`, p_history_id: google.historyId, p_user: owner.id, p_secret: exchanged.refreshToken })).error).toBeNull();
+  ok(await admin.from("sender_mailboxes").update({ cap_today: 25 }).eq("id", mailboxId).select("id"), "today's cap");
+  workflowId = (await publishWorkflow(fx, { id: own }, prospecting())).workflowId;
+  runId = ok(await admin.from("outbound_runs").insert({
+    client_id: own, kind: "prospecting", name: "Tampa HVAC", trades: ["hvac"], status: "running", email_mode: "automatic", created_by: owner.id, workflow_id: workflowId,
+    calendar_id: calendarId, coverage_plan: { areas: [{ key: "tampa-bay", name: "Tampa Bay", state: "FL" }], current: 0 },
+  }).select("id").single(), "the running run").id;
+}, 120_000);
+
+afterAll(async () => {
+  superuserExec(WINDOW);
+  if (ownerBefore !== undefined) expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull();
+  await fx?.cleanup();
+  await google?.close();
+  await claude?.close();
+  vi.unstubAllEnvs();
+}, 60_000);
+
+let yes: { s: Sent; replyId: number };
+
+test("a positive reply: the deal at Replied / Interested, the full audit with its person tasks the run owner's and optional, the drafted answer", async () => {
+  const s = await sentLead();
+  const replyId = await replied(s, "interested", "Yes, send it over. What did you find?");
+  yes = { s, replyId };
+  // the deal, on the lead, the run owner's, at Replied / Interested
+  const lead = ok(await admin.from("outbound_leads").select("opportunity_id").eq("id", s.leadId).single(), "the lead");
+  const deal = ok(await admin.from("opportunities").select("owner_user_id, contact_id, company_id, name, pipeline_stages(key)").eq("id", lead.opportunity_id!).single(), "the deal");
+  expect(deal).toMatchObject({ owner_user_id: owner.id, contact_id: s.contactId, company_id: s.companyId, name: `Harbor Air ${s.n}`, pipeline_stages: { key: "replied" } });
+  // the full audit (EN428 C28): its person tasks are the run owner's, and optional
+  const audit = ok(await admin.from("business_audits").select("id, mode, tasks_optional, requested_by").eq("company_id", s.companyId).eq("mode", "full").single(), "the full audit");
+  expect(audit).toMatchObject({ tasks_optional: true, requested_by: owner.id });
+  const tasks = ok(await admin.from("tasks").select("title, assignee_user_id").eq("client_id", own).like("title", `%(Harbor Air ${s.n})`), "its tasks");
+  expect(tasks.length).toBeGreaterThan(0);
+  expect(tasks.every((t) => t.title.startsWith("Audit (optional): ") && t.assignee_user_id === owner.id)).toBe(true);
+  // the drafted answer: the thread's subject as Re:, the greeting, the thank-you, the strongest findings as their own sentences, the close
+  const answer = await answerOf(replyId);
+  expect(answer).toMatchObject({ revision: 1, subject: `Re: About the Harbor Air ${s.n} website`, rules_result: "passed", fact_result: "supported", passed: true, sender_id: owner.id });
+  expect(answer.body).toMatch(/^Hi Maria,\n\nThanks for getting back to me\./);
+  expect(answer.body).toContain("We did not find a way to book online on the pages we read.");
+  expect(answer.body!.indexOf("book online")).toBeLessThan(answer.body!.indexOf("chat or text")); // the stronger finding first
+  expect(answer.body).toMatch(/If it would help, just reply to this email\.$/);
+  // read again, the poll makes no second deal, audit or answer
+  google.deliver({ from: `Maria Lopez <${s.email}>`, subject: "Re: x", text: "One more thing: we open at 7.", threadId: s.gmailId });
+  model("has a question");
+  await pollMailbox(db(), mailboxId);
+  expect(ok(await admin.from("business_audits").select("id").eq("company_id", s.companyId).eq("mode", "full"), "the audits")).toHaveLength(1);
+  expect(ok(await admin.from("opportunities").select("id").eq("contact_id", s.contactId), "the deals")).toHaveLength(1);
+}, 120_000);
+
+test("a person's Send: the answer goes from the reply's mailbox in its Gmail thread, with the one-time link and the footer; one answer per reply", async () => {
+  const { s, replyId } = yes;
+  const answer = await answerOf(replyId);
+  const sent = google.sent.length;
+  const outcome = await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() });
+  expect(outcome).toMatchObject({ status: "sent" });
+  expect(google.sent).toHaveLength(sent + 1);
+  const mail = google.sent.at(-1)!;
+  expect(mail).toMatchObject({ to: s.email, subject: `Re: About the Harbor Air ${s.n} website`, threadId: s.gmailId });
+  const header = (name: string) => mail.headers.find(([key]) => key.toLowerCase() === name)?.[1];
+  const reply = ok(await admin.from("messages").select("provider_id").eq("id", replyId).single(), "the reply");
+  expect(header("in-reply-to")).toBe(`<${reply.provider_id}@mail.example.test>`);
+  expect(header("references")).toBe(`<${reply.provider_id}@mail.example.test>`);
+  const paragraphs = mail.body.replace(/\r\n/g, "\n").split("\n\n");
+  const link = new RegExp(`^${BOOKING_LINE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("\\{link\\}", `${APP}/b/t/([A-Za-z0-9_-]{43})`)}$`).exec(paragraphs.at(-2)!);
+  expect(link).not.toBeNull();
+  expect(paragraphs.at(-1)).toMatch(/^Dana Reyes, Trifecta, PO Box 2210, Tampa, FL 33601\. This is a sales email from Trifecta\./);
+  expect(paragraphs.slice(0, -2).join("\n\n")).toBe(answer.body);
+  // the link books the run's calendar once, for this prospect; only its hash is kept, and the stored copy masks it
+  const token = link![1]!;
+  expect(superuserQuery(`select calendar_id, contact_id from private.booking_once where token_hash = sha256(convert_to('${token}', 'UTF8'))`)).toEqual([{ calendar_id: calendarId, contact_id: s.contactId }]);
+  const stored = ok(await admin.from("messages").select("status, purpose, mailbox_id, sent_by, check_id, body").eq("contact_id", s.contactId).eq("check_id", answer.id).single(), "the answer sent");
+  expect(stored).toMatchObject({ status: "sent", purpose: "outreach", mailbox_id: mailboxId, sent_by: owner.id });
+  expect(stored.body).toContain("[booking link]");
+  expect(stored.body).not.toContain(token);
+  expect(ok(await admin.from("outreach_checks").select("approved_by, sent_by").eq("id", answer.id).single(), "who sent it")).toEqual({ approved_by: owner.id, sent_by: owner.id });
+  // one answer per reply
+  await expect(sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() })).rejects.toMatchObject({ code: "55000" });
+}, 60_000);
+
+test("a person's free sentence with a number not on the sheet is refused and blocks the send; a plain thank-you passes (EN418, EN428 C31)", async () => {
+  const s = await sentLead();
+  const replyId = await replied(s, "has a question", "What did you see on our site?");
+  const answer = await answerOf(replyId);
+  type S = { subject: unknown; sentences: unknown[] };
+  const structure = answer.structure as S;
+  const withFree = (text: string): S => ({ ...structure, sentences: [...structure.sentences.slice(0, -1), { text, facts: [] }, structure.sentences.at(-1)] });
+  const refused = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: answer.id, structure: withFree("We cut missed calls 40%."), editedBy: owner.id });
+  expect(refused.rules.map((p) => p.code)).toEqual(expect.arrayContaining(["COMPANY_CLAIM", "UNLISTED"]));
+  const blocked = await answerOf(replyId);
+  expect(blocked).toMatchObject({ id: refused.checkId, revision: 2, rules_result: "refused", passed: false });
+  const failure = await sendAnswer(owner.client, db(), { clientId: own, checkId: refused.checkId, userId: owner.id, requestId: randomUUID() }).catch((e: unknown) => e);
+  expect(failure).toBeInstanceOf(DbError);
+  expect(failure).toMatchObject({ code: "OB024" });
+  const thanks = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: refused.checkId, structure: withFree("Thanks for getting back to me."), editedBy: owner.id });
+  expect(thanks.rules).toEqual([]);
+  expect(await answerOf(replyId)).toMatchObject({ id: thanks.checkId, revision: 3, rules_result: "passed", fact_result: "supported", passed: true });
+}, 120_000);
+
+test("an out-of-office reply keeps its return day; a not-now reply with no date waits the default and gives the run's owner a task", async () => {
+  const back = new Date(Date.now() + 10 * DAY);
+  const words = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" }).format(back);
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(back);
+  const away = await sentLead();
+  const awayId = await replied(away, "out of office", `I am out of the office until ${words} with no email.`);
+  expect(ok(await admin.from("messages").select("waits_until").eq("id", awayId).single(), "the reply").waits_until).toBe(day);
+  expect(ok(await admin.from("tasks").select("id").eq("engine_key", `outreach_wait:${awayId}`), "no task")).toEqual([]);
+  const later = await sentLead();
+  const laterId = await replied(later, "not now", "Not right now, maybe later.");
+  const stored = ok(await admin.from("messages").select("waits_until, body, created_at").eq("id", laterId).single(), "the reply");
+  const wait = waitsUntil("not_now", stored.body!, new Date(stored.created_at), "America/New_York");
+  expect(wait.read).toBe(false);
+  expect(stored.waits_until).toBe(wait.day);
+  const task = ok(await admin.from("tasks").select("title, assignee_user_id, due_at").eq("engine_key", `outreach_wait:${laterId}`).single(), "the task");
+  expect(task).toMatchObject({ title: `Write to Harbor Air ${later.n} again: they asked us to wait until now`, assignee_user_id: owner.id });
+  expect(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(new Date(task.due_at!))).toBe(`${wait.day}, 09:00`);
+}, 120_000);
+
+test("the composer never emails a prospect who booked no call from the account's own email (R6d-1 concern 5); once they book, the guard lets go", async () => {
+  const { s } = yes;
+  const to = (await readRecipient(owner.client, s.contactId))!;
+  const message = () => ({ channel: "email" as const, subject: "Following up", body: "Hello", requestId: randomUUID(), userId: owner.id });
+  expect(await oneOffAction(db(), to, message())).toEqual({ ok: false, error: CODE_MESSAGES.OB053 });
+  ok(await admin.from("appointments").insert({
+    client_id: own, contact_id: s.contactId, calendar_id: calendarId, title: "Discovery call", starts_at: new Date(Date.now() + 2 * DAY).toISOString(),
+    ends_at: new Date(Date.now() + 2 * DAY + 1_800_000).toISOString(), assigned_user_id: owner.id,
+  }).select("id"), "their booking");
+  expect(await oneOffAction(db(), to, message())).not.toEqual({ ok: false, error: CODE_MESSAGES.OB053 });
+}, 60_000);

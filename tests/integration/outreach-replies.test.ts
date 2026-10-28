@@ -197,8 +197,9 @@ test("a reply is labelled by the model within the AI caps, ends the sequence and
   const gmailId = google.deliver({ from: s.email, subject: "Re: About the website", text: "Sure, what did you find? We've been meaning to redo the website." });
   const usage = (await admin.from("ai_usage").select("calls").eq("client_id", own).maybeSingle()).data?.calls ?? 0;
   expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
-  expect(claude.requests.map((r) => r.model)).toEqual(["claude-haiku-5-5"]);
-  expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", own).single(), "the AI use").calls).toBe(usage + 1);
+  // the label, then (Task R6d-2) the drafted answer's Fact check, its two passes
+  expect(claude.requests.map((r) => r.model)).toEqual(["claude-haiku-5-5", "claude-haiku-5-5", "claude-haiku-5-5"]);
+  expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", own).single(), "the AI use").calls).toBe(usage + 3);
   expect(await replyOf(gmailId)).toMatchObject({ contact_id: s.contactId, reply_label: "question", label_by: "model" });
   expect(blocked(s.email)).toBeNull();
   for (let i = 0; i < 5 && (await admin.rpc("engine_match_events", { p_limit: 50 })).data; i++);
@@ -283,7 +284,9 @@ test("an out-of-date cursor reads the inbox's last 2 days again (each reply once
   expect(result.read).toBeGreaterThanOrEqual(1);
   expect((await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", own).eq("direction", "in")).count).toBe(before + 1); // only the new one
   expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
-  expect(claude.requests).toHaveLength(1); // the replies read again keep their labels: one model call, for the new one
+  // the replies read again keep their labels and their answers: one model call for the new one's label, and (Task R6d-2) its drafted
+  // answer's Fact check (two passes)
+  expect(claude.requests).toHaveLength(3);
   expect((await box(s.mailboxId)).history_id).toBe(google.historyId);
   claude.requests.length = 0;
 });

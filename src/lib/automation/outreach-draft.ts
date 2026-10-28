@@ -24,7 +24,7 @@ import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
 import type { CheckCtx, RuleProblem } from "@/lib/outreach/rules-check";
 import { reusableFact } from "@/lib/outreach/review-rules";
-import { contentSha256, draftStructureSchema, MAX_SUBJECT, type PreviousSend, type RenderCtx, type RenderedDraft } from "@/lib/outreach/structure";
+import { contentSha256, type DraftStructure, draftStructureSchema, MAX_SUBJECT, type PreviousSend, type RenderCtx, type RenderedDraft } from "@/lib/outreach/structure";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { findNode, parseDefinition } from "./definition";
 import { DbError } from "./errors";
@@ -437,7 +437,7 @@ export async function approvedFirstEmail(db: ScopedDb, leadId: number): Promise<
 // ---------------------------------------------------------------- Task R6d-2: an answer to a prospect's reply
 
 /** What an answer to a reply is written and checked with, its lead, and the subject of the email the reply answered. */
-export type AnswerDraft = { leadId: number; companyId: number | null; subject: { text: string; facts: string[] }; context: DraftContext };
+export type AnswerDraft = { leadId: number; companyId: number | null; subject: DraftStructure["subject"]; context: DraftContext };
 type ReplyRow = { id: number; contact_id: number; mailbox_id: number | null; body: string | null; created_at: string; direction: string };
 
 /**
@@ -465,9 +465,10 @@ export async function answerDraftContext(db: ScopedDb, messageId: number, now = 
   const [carried] = send?.check_id
     ? rows<{ structure: Json; subject: string | null }>(await db.select("outreach_checks", "structure, subject").eq("id", send.check_id), "read the email's check")
     : [];
-  const stored = (carried?.structure as { subject?: { text?: unknown; facts?: unknown } } | undefined)?.subject;
+  // the subject as the email it answers had it (its library line with its slots, or its fact-bound line), else its words as a line
+  const stored = draftStructureSchema.shape.subject.safeParse((carried?.structure as { subject?: unknown } | undefined)?.subject);
   const words = (carried?.subject ?? send?.subject ?? "").replace(/^\s*(?:(?:re|fwd?)\s*:\s*)+/i, "").trim().slice(0, MAX_SUBJECT);
-  const subject = typeof stored?.text === "string" && Array.isArray(stored.facts) ? { text: stored.text, facts: stored.facts as string[] } : { text: words || "Your reply", facts: [] };
+  const subject = stored.success ? stored.data : { text: words || "Your reply", facts: [] };
   return {
     leadId: lead.id,
     companyId: lead.company_id,
