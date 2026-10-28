@@ -148,6 +148,10 @@ test("Check again: a Fact check that could not run runs again when the same word
   expect(calledSince(before)).toEqual([CHECKER, CHECKER]);
   // fix round 1 (EN467, B9): no word changed, so the writer's draft stays the writer's (and returns to Leads once it passes)
   expect(await checkOf(again.checkId)).toMatchObject({ revision: 2, fact_result: "supported", passed: true, edited_by: null });
+  // the same words bound to one more fact: a person's edit, so theirs
+  const rebound = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: again.checkId,
+    structure: withWords(lead, "Your site has no way to book online.", [`finding:${lead.findingId}`, `fact:${lead.siteFactId}`]), editedBy: owner.id });
+  expect(await checkOf(rebound.checkId)).toMatchObject({ revision: 3, edited_by: owner.id });
 });
 
 // fix round 1 (EN467, B7): the key is everything the Fact check reads, so a fact added to the lead's sheet (bound to nothing) is checked again
@@ -217,6 +221,9 @@ test("To review holds a first email a check flagged or a person edited; one that
   expect((await loadReviewQueue(owner.client, own)).items.find((q) => q.leadId === flagged.leadId)!.email.stale).toBe(true);
   expect((await loadLead(owner.client, own, runId, flagged.leadId))!.email1!.stale).toBe(true);
   expect((await loadLead(owner.client, own, runId, passed.leadId))!.email1!.stale).toBe(false);
+  // a finding a person dismissed is stale too, however new
+  ok(await admin.from("business_audit_findings").update({ status: "dismissed", dismissed_reason: "They answer by phone" }).eq("id", passed.findingId).select("id"), "dismiss it");
+  expect((await loadLead(owner.client, own, runId, passed.leadId))!.email1!.stale).toBe(true);
   // a lead a person skipped takes its flagged email out of To review
   ok(await admin.from("outbound_leads").update({ state: "skipped" }).eq("id", flagged.leadId).select("id"), "skip the flagged lead");
   expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === flagged.leadId)).toBe(false);

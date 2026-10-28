@@ -76,6 +76,16 @@ const checkOf = async (id: number) =>
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const codes = (problems: Json) => (problems as { code: string }[]).map((p) => p.code);
 // sets the Fact check's result by hand (the mock's queue answers the writer; R6b-3's own tests answer the Fact check, outreach-fact-check.test.ts)
+// another check of the same run, as the engine would save it, with its node or visit changed
+async function copyCheck(id: number, change: { nodeId?: string; visitNo?: number }): Promise<number> {
+  const c = ok(await admin.from("outreach_checks").select("*").eq("id", id).single(), "read the check");
+  return ok(await admin.rpc("outreach_check_save", {
+    p_client_id: c.client_id, p_lead_id: c.lead_id!, p_kind: c.kind, p_step: c.step!, p_enrollment_id: c.enrollment_id!, p_node_id: change.nodeId ?? c.node_id!,
+    p_visit_no: change.visitNo ?? c.visit_no!, p_reply_message_id: null as never, p_content_sha256: c.content_sha256, p_structure: c.structure, p_company_name: c.company_name!,
+    p_sender_id: c.sender_id!, p_previous_message_id: c.previous_message_id!, p_rules_result: c.rules_result, p_rules_problems: c.rules_problems,
+    p_fact_result: c.fact_result!, p_fact_reasons: c.fact_reasons, p_subject: c.subject!, p_body: c.body!,
+  }), "save another check") as number;
+}
 const supported = async (id: number) => ok(await admin.from("outreach_checks").update({ fact_result: "supported" }).eq("id", id).select("id"), "the Fact check supports it");
 const runsOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, node_id, vars, wait, error_code, next_run_at").eq("workflow_id", workflowId).order("id"), "read the runs");
 const failedLines = async (workflowId: number) =>
@@ -519,7 +529,14 @@ test("R6b-4: a follow-up waiting at its approval is in To review (step 2 of 2), 
   answers(unbound, unbound);
   const late = await startStep2();
   await tick({ providers: { email: fakeEmail().sender } });
-  expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === late.lead.leadId)).toBe(true);
+  const lateItem = (await loadReviewQueue(owner.client, own)).items.find((q) => q.leadId === late.lead.leadId);
+  expect(lateItem).toBeDefined();
+  // only the newest visit of the draft the approval reviews: a later visit's draft replaces it, and a draft of a node the approval does not
+  // review (here the first email's) never joins
+  const visit2 = await copyCheck(lateItem!.checkId, { visitNo: 2 });
+  const other = await copyCheck(lateItem!.checkId, { nodeId: "n_pdraft01" });
+  const ids = (await loadReviewQueue(owner.client, own)).items.map((q) => q.checkId);
+  expect([ids.includes(lateItem!.checkId), ids.includes(visit2), ids.includes(other)]).toEqual([false, true, false]);
   const [waiting] = await runsOf(late.workflowId);
   ok(await admin.from("enrollments").update({ wait: { ...(waiting!.wait as object), timeout_at: new Date(Date.now() - 60_000).toISOString() } }).eq("id", waiting!.id).select("id"),
     "its approval timed out");
