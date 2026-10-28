@@ -43,7 +43,7 @@ describe("clientMenu", () => {
   it("shows Find customers with Prospecting after Customers only in Trifecta's own account (Task R6a-7, EN458)", () => {
     const groups = clientMenu(7, { funding: false, prospecting: true });
     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Find customers", "Automate", "Get paid"]);
-    expect(groups[2]!.items).toEqual([expect.objectContaining({ href: "/clients/7/prospecting", label: "Prospecting", below: true })]);
+    expect(groups[2]!.items).toEqual([expect.objectContaining({ href: "/clients/7/prospecting", label: "Prospecting", below: true, count: "prospecting" })]);
     expect(labels(clientMenu(7, { funding: false, audits: true }))).not.toContain("Prospecting");
     expect(clientMenu(7, { funding: false }).map((g) => g.label)).not.toContain("Find customers");
   });

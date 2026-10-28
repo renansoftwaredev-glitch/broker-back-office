@@ -11,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, type NavItem } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, monogram, type SidebarClient } from "@/lib/shell";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
-import { askAttention, askUnread } from "@/lib/shell-client";
+import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
@@ -45,7 +45,9 @@ const refreshedFor = new Set<number>();
 // countNeedsAttention, EN205) and the unread conversations (Task R4a-1: also read again when the inbox changes one, its
 // "conversations:changed" event). A failed read shows no count, never a wrong one.
 const asked = new Map<string, { key: string; count: Promise<number> }>();
-function useShellCount(what: "attention" | "unread", id: number | undefined, pathname: string): number {
+// Task R6b-4 (carry C231): the Prospecting count, asked only in Trifecta's own account (`on`)
+const ASK = { attention: askAttention, unread: askUnread, prospecting: askProspecting } as const;
+function useShellCount(what: keyof typeof ASK, id: number | undefined, pathname: string, on = true): number {
   const [count, setCount] = useState<{ id: number; n: number } | null>(null);
   const [changed, setChanged] = useState(0);
   useEffect(() => {
@@ -55,11 +57,11 @@ function useShellCount(what: "attention" | "unread", id: number | undefined, pat
     return () => window.removeEventListener(CONVERSATIONS_CHANGED, bump);
   }, [what]);
   useEffect(() => {
-    if (id === undefined) return;
+    if (id === undefined || !on) return;
     const key = `${id} ${pathname} ${changed}`;
     let entry = asked.get(what);
     if (entry?.key !== key) {
-      entry = { key, count: (what === "unread" ? askUnread(id) : askAttention(id)).catch(() => 0) };
+      entry = { key, count: ASK[what](id).catch(() => 0) };
       asked.set(what, entry);
     }
     let live = true;
@@ -70,8 +72,8 @@ function useShellCount(what: "attention" | "unread", id: number | undefined, pat
     return () => {
       live = false;
     };
-  }, [what, id, pathname, changed]);
-  return count && count.id === id ? count.n : 0;
+  }, [what, id, pathname, changed, on]);
+  return on && count && count.id === id ? count.n : 0;
 }
 
 export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[]; rail: boolean; offer: boolean; owner: boolean }) {
@@ -82,6 +84,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const client = currentClient(pathname, clients);
   const attentionCount = useShellCount("attention", id, pathname);
   const unreadCount = useShellCount("unread", id, pathname);
+  const prospectingCount = useShellCount("prospecting", id, pathname, client?.trifecta === true);
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
   // brings the list, and with it the name in the switcher.
@@ -95,7 +98,8 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
     label: item.label,
     icon: item.icon,
     current: currentOf(item, pathname),
-    count: item.count === "approvals" ? (client?.approvals ?? 0) : item.count === "attention" ? attentionCount : item.count === "unread" ? unreadCount : 0,
+    count: item.count === "approvals" ? (client?.approvals ?? 0) : item.count === "attention" ? attentionCount : item.count === "unread" ? unreadCount
+      : item.count === "prospecting" ? prospectingCount : 0,
     countWords: item.count === "attention" ? "need attention" : item.count === "unread" ? "unread" : "waiting",
   });
   // Inside a client: its groups, each with only what the client's plan holds (clientNav); a group left empty is not drawn.

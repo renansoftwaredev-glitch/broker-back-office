@@ -93,6 +93,13 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
             <EmailView email={lead.email1} to={lead.email} sends={sends} numbers={numbers} />
             {lead.state === "ready" && lead.email1.passed && lead.email1.approvedAt === null && <ApproveEmail clientId={clientId} checkId={lead.email1.id} name={lead.name} />}
             {lead.email1.approvedAt && <p className="text-sm">Approved {formatDateTime(lead.email1.approvedAt, zone)}.</p>}
+            {/* Task R6b-4: the structured editor; an email a check flagged or a person edited waits in To review (Screen decision 2) */}
+            {!lead.email1.approvedAt && (
+              <p className="text-sm">
+                {lead.toReview && "Its email is in To review. "}
+                <Link href={`/clients/${clientId}/prospecting/review/${lead.email1.id}`} className="underline underline-offset-4">{lead.toReview ? "Review it" : "Edit email"}</Link>
+              </p>
+            )}
           </>
         ) : (
           <p className="meta">{firstEmailWords(lead.state, lead.emailFailed)}</p>
@@ -134,6 +141,19 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
         <section aria-labelledby="google-title" className="card flex flex-col gap-3 p-5 max-md:p-4">
           <h3 id="google-title" className="section-title">On Google</h3>
           <GooglePanel clientId={clientId} leadId={lead.id} hasPlace={lead.placeId !== null} />
+        </section>
+
+        {/* Task R6b-4 (spec "Voice, LinkedIn"): a note a person sends on LinkedIn themselves, built and checked like the email */}
+        <section aria-labelledby="linkedin-title" className="card flex flex-col gap-2 p-5 max-md:p-4">
+          <h3 id="linkedin-title" className="section-title">LinkedIn</h3>
+          {lead.contactId !== null ? (
+            <>
+              <p className="meta">A short note you send on LinkedIn yourself, from phrases and sentences tied to these facts. We never send on LinkedIn.</p>
+              <Link href={`/clients/${clientId}/prospecting/review/note/${lead.id}`} className="w-fit text-sm underline underline-offset-4">Write a LinkedIn note</Link>
+            </>
+          ) : (
+            <p className="meta">A LinkedIn note can be written once this lead has its contact, at Ready to approve.</p>
+          )}
         </section>
       </div>
 

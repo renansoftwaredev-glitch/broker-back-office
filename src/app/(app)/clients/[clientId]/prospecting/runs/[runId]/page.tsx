@@ -56,6 +56,8 @@ export default async function RunPage({ params }: PageProps<"/clients/[clientId]
           <>
             <Link href={`${base}/runs/${runId}/leads`} className={buttonVariants({ variant: "outline" })}>Leads</Link>
             {(run.status === "draft" || run.status === "review") && <Link href={`${base}/new?run=${runId}`} className={buttonVariants({ variant: "outline" })}>Edit setup</Link>}
+            {/* Task R6b-4 (carry C231; spec "How a run moves", Done): a new draft with this run's settings; nothing is saved until its first Next */}
+            <Link href={`${base}/new?from=${runId}`} className={buttonVariants({ variant: "outline" })}>Duplicate run</Link>
             <RunControls clientId={clientId} runId={runId} status={run.status} admin={powers.admin} />
           </>
         }

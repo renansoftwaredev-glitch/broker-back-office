@@ -19,7 +19,7 @@ export type NavItem = {
   below?: boolean;
   also?: string[];
   module?: ModuleKey;
-  count?: "approvals" | "attention" | "unread";
+  count?: "approvals" | "attention" | "unread" | "prospecting";
 };
 export type NavGroup = { label: string | null; items: NavItem[] };
 
@@ -71,7 +71,8 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
       ],
     },
     // local businesses found each weekday, each with its first email (Task R6a-7, lead engine spec "Screens"): Trifecta's own account only
-    ...(prospecting ? [{ label: "Find customers", items: [{ href: `${base}/prospecting`, label: "Prospecting", icon: Crosshair, below: true }] }] : []),
+    // Task R6b-4 (carry C231): its count is what waits for a person: Ready leads and the follow-ups in To review
+    ...(prospecting ? [{ label: "Find customers", items: [{ href: `${base}/prospecting`, label: "Prospecting", icon: Crosshair, below: true, count: "prospecting" as const }] }] : []),
     {
       label: "Automate",
       items: [

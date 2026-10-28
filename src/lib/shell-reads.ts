@@ -4,6 +4,7 @@ import { begin, dbFailure, recordId } from "@/lib/actions/common";
 import { countNeedsAttention } from "@/lib/automation/attention";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { formatMoney } from "@/lib/format";
+import { loadReviewQueue } from "@/lib/outreach/review";
 import type { PaletteEntry } from "@/lib/palette";
 
 // The app shell's reads (Task 96): the sidebar's counts on Workflows and Conversations (Task R4a-1), and the find-anything palette's workflows and search. They are served by
@@ -15,6 +16,7 @@ import type { PaletteEntry } from "@/lib/palette";
 export const shellRequest = z.discriminatedUnion("what", [
   z.object({ what: z.literal("attention"), clientId: recordId() }),
   z.object({ what: z.literal("unread"), clientId: recordId() }),
+  z.object({ what: z.literal("prospecting"), clientId: recordId() }),
   z.object({ what: z.literal("workflows"), clientId: recordId() }),
   z.object({ what: z.literal("search"), clientId: recordId().nullable(), q: z.string().trim().min(2).max(100) }),
 ]);
@@ -32,6 +34,20 @@ async function unread(clientId: number): Promise<number> {
   const { data, error } = await supabase.rpc("conversation_counts", { p_client: clientId });
   if (error) throw dbFailure({ code: error.code }, "count the unread conversations");
   return Number((data as { all?: number } | null)?.all ?? 0);
+}
+
+/**
+ * Task R6b-4 (carry C231): what waits for a person in Prospecting: the Ready leads (each with its first email, wherever that email is
+ * reviewed) and the follow-ups in To review. Only Trifecta's own account has leads; any other account counts nothing (row-level security).
+ */
+async function prospecting(clientId: number): Promise<number> {
+  const { supabase } = await begin(z.object({}), {});
+  const [ready, queue] = await Promise.all([
+    supabase.from("outbound_leads").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("state", "ready"),
+    loadReviewQueue(supabase, clientId),
+  ]);
+  if (ready.error) throw dbFailure({ code: ready.error.code }, "count the leads waiting");
+  return (ready.count ?? 0) + queue.filter((q) => !q.first).length;
 }
 
 /** The client's workflows not in the trash, by name: the palette matches them in the browser. */
@@ -76,6 +92,7 @@ async function search(clientId: number | null, q: string): Promise<PaletteEntry[
 export async function readShell(request: z.output<typeof shellRequest>) {
   if (request.what === "attention") return { count: await attention(request.clientId) };
   if (request.what === "unread") return { count: await unread(request.clientId) };
+  if (request.what === "prospecting") return { count: await prospecting(request.clientId) };
   if (request.what === "workflows") return { workflows: await workflows(request.clientId) };
   return { entries: await search(request.clientId, request.q) };
 }

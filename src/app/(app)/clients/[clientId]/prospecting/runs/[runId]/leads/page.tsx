@@ -70,7 +70,11 @@ export default async function LeadsPage({ params, searchParams }: PageProps<"/cl
   const readyLeads: ReadyLead[] = data.ready.map((l) => ({
     id: l.id, name: l.name, meta: meta(l), why: l.tier ? (WHY[l.tier] ?? null) : null, strength: l.strength === null ? "Strength not set" : strengthWords(l.strength, l.tier),
     email1: l.email1, to: l.email, emailFailed: l.emailFailed, sourceStopped: l.sourceStopped,
+    // Task R6b-4 (Screen decision 2; carry C231): its email in To review, and what the filters read
+    toReview: l.toReview, level: l.strength, trade: tradeName(l.trade), area: l.county ?? l.city,
   }));
+  // Task R6b-4 (carry C231): the banner's count of first emails approved today, in the account's zone
+  const approvedToday = data.approved.filter((l) => l.email1?.approvedAt && localDate(new Date(l.email1.approvedAt), client.timezone) === today).length;
   const checkLeads: CheckLead[] = data.check.map((l) => ({ id: l.id, name: l.name, meta: meta(l), why: l.why }));
   const rows = didntRows(data.didnt, data.byPerson);
   // fix round 1 (EN462, R2): what Erase removed and what stayed, and why (its reason codes in the query, never an address)
@@ -99,7 +103,7 @@ export default async function LeadsPage({ params, searchParams }: PageProps<"/cl
 
       {tab === "ready" && (
         <>
-          <ReadyList clientId={clientId} leadsHref={backHref} leads={readyLeads} sends={sends} />
+          <ReadyList clientId={clientId} leadsHref={backHref} reviewHref={`/clients/${clientId}/prospecting/review`} leads={readyLeads} sends={sends} approvedToday={approvedToday} />
           {data.approved.length > 0 && (
             <section aria-labelledby="approved-title" className="flex flex-col gap-2">
               <h2 id="approved-title" className="section-title">Approved, waiting to go</h2>

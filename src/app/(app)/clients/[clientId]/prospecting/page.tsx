@@ -9,6 +9,7 @@ import { DataList } from "@/components/ui/data-list";
 import { getClient, parseId } from "@/lib/data/load";
 import { formatCount, plural } from "@/lib/format";
 import { yieldWords } from "@/lib/outreach/lead-words";
+import { loadReviewQueue } from "@/lib/outreach/review";
 import { loadRuns, planOf, type RunCard, todayOf } from "@/lib/outreach/screens";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -21,10 +22,11 @@ export const metadata = { title: "Prospecting" };
 export default async function ProspectingPage({ params }: PageProps<"/clients/[clientId]/prospecting">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
-  const [client, runs, states] = await Promise.all([
+  const [client, runs, states, queue] = await Promise.all([
     getClient(clientId),
     loadRuns(supabase, clientId),
     supabase.rpc("outbound_state_settings", { p_client_id: clientId }),
+    loadReviewQueue(supabase, clientId), // Task R6b-4: what waits in To review
   ]);
   const texas = (states.data as { texas_prospecting?: boolean } | null)?.texas_prospecting === true;
   const base = `/clients/${clientId}/prospecting`;
@@ -38,7 +40,12 @@ export default async function ProspectingPage({ params }: PageProps<"/clients/[c
       <PageHeader
         title="Prospecting"
         intro="Local businesses found for you each weekday, checked against their own websites, each with a first email. Nothing goes out until a person approves it."
-        actions={<Link href={`${base}/new`} className={buttonVariants()}><Plus aria-hidden="true" />New run</Link>}
+        actions={
+          <>
+            <Link href={`${base}/review`} className={buttonVariants({ variant: "outline" })}>To review ({formatCount(queue.length)})</Link>
+            <Link href={`${base}/new`} className={buttonVariants()}><Plus aria-hidden="true" />New run</Link>
+          </>
+        }
       />
 
       {runs.length > 0 && (

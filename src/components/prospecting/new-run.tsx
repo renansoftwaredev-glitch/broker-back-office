@@ -12,6 +12,7 @@ import { type Area } from "@/lib/outreach/areas";
 import { didntRows, strengthWords, TRADES } from "@/lib/outreach/lead-words";
 import type { Preview } from "@/lib/outreach/preview";
 import type { RUN_SOURCES } from "@/lib/outreach/types";
+import { cappedMode, type EmailMode, modeCeilingWords } from "@/lib/outreach/review-rules";
 
 // New run (Task R6a-7; lead engine spec rev 8 "How a run moves" (Draft), Screen decision 5; the mock design/mocks/r6/new-run.html): six steps,
 // each Next saving the run as a draft (R6a-1's saveRun; nothing runs until Start). Step 2 refuses a Texas area while Texas is off, in words
@@ -28,9 +29,9 @@ const STEPS = ["Kind", "Trades, area and schedule", "Sources", "Evidence and tar
 const NEXT = ["Next: Trades and area", "Next: Sources", "Next: Evidence and target", "Next: Sending and caps", "Next: Preview"] as const;
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
-export function NewRun({ clientId, draft: start, choices, areas: known, workflows, calendars, canStart, texas }: {
+export function NewRun({ clientId, draft: start, choices, areas: known, workflows, calendars, canStart, texas, ceiling }: {
   clientId: number; draft: Draft; choices: Choice[]; areas: Area[]; workflows: { id: number; name: string }[]; calendars: { id: number; name: string }[];
-  canStart: boolean; texas: boolean;
+  canStart: boolean; texas: boolean; ceiling: EmailMode;
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState(start);
@@ -277,12 +278,14 @@ export function NewRun({ clientId, draft: start, choices, areas: known, workflow
                 <legend className="text-sm font-medium">How its email goes</legend>
                 {[["by_hand", "By hand", "A person presses Send on each approved email, in Sending today."], ["automatic", "Automatic", "Approved emails send by themselves in the send window, under the caps."],
                   ["off", "Off", "No email. Leads become test-call tasks."]].map(([value, label, does]) => (
-                  <label key={value} className="flex items-start gap-3 rounded-lg border p-3 has-checked:border-primary">
-                    <input type="radio" name="mode" checked={draft.emailMode === value} onChange={() => set({ emailMode: value as Draft["emailMode"] })} className="mt-1" />
+                  <label key={value} className="flex items-start gap-3 rounded-lg border p-3 has-checked:border-primary has-disabled:opacity-60">
+                    <input type="radio" name="mode" checked={draft.emailMode === value} disabled={cappedMode(ceiling, value as EmailMode) !== value}
+                      onChange={() => set({ emailMode: value as Draft["emailMode"] })} className="mt-1" />
                     <span className="flex flex-col gap-0.5"><span className="font-medium">{label}</span><span className="meta">{does}</span></span>
                   </label>
                 ))}
-                <p className="meta">The account&apos;s own mode in Settings, Sending is a ceiling: a run never sends more freely than it.</p>
+                {/* Task R6b-4 (Screen decision 6, carry C228): the ceiling said; the database caps a run's mode the same way when it saves */}
+                <p className="meta">{modeCeilingWords(ceiling) ?? "The account's own mode in Settings, Sending is a ceiling: a run never sends more freely than it."}</p>
               </fieldset>
               <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
                 <div className="flex min-w-0 flex-col gap-1.5">
