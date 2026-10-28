@@ -138,3 +138,18 @@ test("a group's view: the business, the group and each calendar it books, with a
     ],
   });
 });
+
+// Task R6d-2 (spec R6d "Booking"; Ruling EN425): a discovery call booked from prospecting is a video meeting, or the prospect calls us
+test("a prospecting calendar's confirmation: the video link and \"or call us at\" our number", async () => {
+  const { meetingLink, outreachPlace } = await import("@/lib/booking/words");
+  expect(placeWords("video", "https://meet.example.test/trifecta", { phone: "+18135550100" })).toBe("Video call: https://meet.example.test/trifecta, or call us at (813) 555-0100");
+  expect(placeWords("video", "https://meet.example.test/trifecta", { phone: null })).toBe("Video call: https://meet.example.test/trifecta");
+  expect(outreachPlace(null, "+18135550100")).toBe("Video call, or call us at (813) 555-0100");
+  // only one https link is a meeting link
+  expect([meetingLink("http://meet.example.test/x"), meetingLink("Zoom, see email"), meetingLink(" https://meet.example.test/x "), meetingLink(null)]).toEqual([
+    null, null, "https://meet.example.test/x", null,
+  ]);
+  // any other calendar's place is as before
+  expect(placeWords("video", "https://meet.example.test/trifecta")).toBe("Video call");
+  expect(claimProblems(outreachPlace("https://meet.example.test/trifecta", "+18135550100"))).toEqual([]);
+});

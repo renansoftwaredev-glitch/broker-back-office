@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { bookTime, moveTime, startedBooking } from "@/lib/booking/actions";
 import {
   type BookAnswer, bookingEvent, type BookingQuestion, BOOKING_WORDS, CALENDAR_APPS, changePaths, type ConsentWords, dayName, googleCalendarUrl, groupTimes, icsText,
-  isZone, minutesWords, MONTH_TITLE, monthWeeks, placeWords, priceAmount, priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
+  isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, placeWords, priceAmount, priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
 import { clock, dayLong, dayShort } from "@/lib/calendars/board";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
@@ -25,6 +25,7 @@ type Service = {
   name: string; description: string | null; durationMin: number; priceCents: number | null; locationKind: string; locationText: string | null;
   business: string; phone: string | null; questions: BookingQuestion[]; startedLeads: boolean; confirmNewBookers: boolean;
   allowCancel: boolean; allowReschedule: boolean; changeHours: number;
+  outreach?: boolean; // Task R6d-2: a prospecting run's calendar: a video meeting, or they call us
 };
 type Change = { token: string; startsAt: string; endsAt: string; cancelHref: string | null };
 type Props = {
@@ -213,7 +214,7 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
   const facts = [
     { icon: Clock, text: minutesWords(service.durationMin) },
     ...(priceWords(service.priceCents) ? [{ icon: Receipt, text: priceWords(service.priceCents)! }] : []),
-    { icon: MapPin, text: placeWords(service.locationKind, service.locationText) },
+    { icon: MapPin, text: placeWords(service.locationKind, service.locationText, service.outreach ? { phone: service.phone } : undefined) },
   ];
   const zones = useMemo(() => (zoneOpen ? [...ZONES].map((z) => ({ z, label: zoneLabel(z) })).sort((a, b) => a.label.localeCompare(b.label)) : []), [zoneOpen]);
   const shown = day ? (times.days[day] ?? []).filter((s) => !gone.includes(s)) : [];
@@ -520,10 +521,11 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceAmount(service.priceCents)].filter(Boolean).join(", ")}</Row>
               {/* Task R5c-1: who took it, said only now (a round robin calendar's person is chosen at booking) */}
               {booked.with && <Row term={BOOKING_WORDS.withLabel}>{booked.with}</Row>}
-              <Row term={BOOKING_WORDS.whereLabel}>{service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}</Row>
+              <Row term={BOOKING_WORDS.whereLabel}>{service.outreach ? <OutreachWhere service={service} /> : service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}</Row>
               {booked.reminders && <Row term={BOOKING_WORDS.remindersLabel}>{booked.reminders === "text" ? BOOKING_WORDS.remindersText : BOOKING_WORDS.remindersEmail}</Row>}
             </dl>
-            <AfterBooking booked={booked} service={service} place={service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)} />
+            <AfterBooking booked={booked} service={service}
+              place={service.locationKind === "customer_address" && form.address && !service.outreach ? form.address : placeWords(service.locationKind, service.locationText, service.outreach ? { phone: service.phone } : undefined)} />
             {service.confirmNewBookers && !change && <p className="flex items-start gap-2 rounded-lg bg-info-soft p-3.5 text-sm leading-[1.375rem] text-info"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{BOOKING_WORDS.confirmMaybe}</p>}
             {service.phone && (
               <a href={`tel:${service.phone}`} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 w-full")}>
@@ -539,6 +541,17 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
         {service.phone && <a href={`tel:${service.phone}`} className="underline underline-offset-[3px]">{formatPhone(service.phone)}</a>}
       </footer>
     </main>
+  );
+}
+
+// Task R6d-2 (EN425): where a discovery call booked from prospecting happens: the video link (the calendar's fixed meeting link), or our number
+function OutreachWhere({ service }: { service: Service }) {
+  const link = meetingLink(service.locationText);
+  return (
+    <span className="[overflow-wrap:anywhere]">
+      {link ? <>Video call: <a href={link} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">{link}</a></> : "Video call"}
+      {service.phone && <>, or call us at <a href={`tel:${service.phone}`} className="underline underline-offset-[3px]">{formatPhone(service.phone)}</a></>}
+    </span>
   );
 }
 

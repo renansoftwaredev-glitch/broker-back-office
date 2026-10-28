@@ -195,11 +195,26 @@ export function priceAmount(cents: number | null): string | null {
 
 export const priceWords = (cents: number | null): string | null => (cents === null || cents === 0 ? priceAmount(cents) : `${priceAmount(cents)}, nothing to pay now`);
 
-export function placeWords(kind: string, text: string | null): string {
+export function placeWords(kind: string, text: string | null, outreach?: { phone: string | null }): string {
+  if (outreach) return outreachPlace(meetingLink(text), outreach.phone);
   if (kind === "customer_address") return "At your address";
   if (kind === "phone") return "By phone";
   if (kind === "video") return "Video call";
   return text?.trim() || "In person";
+}
+
+/** The calendar's location when it is one https link (a video meeting's), else null. */
+export function meetingLink(text: string | null): string | null {
+  const t = text?.trim() ?? "";
+  return URL.canParse(t) && new URL(t).protocol === "https:" && !/\s/.test(t) ? t : null;
+}
+
+/**
+ * Task R6d-2 (Ruling EN425): a discovery call booked from prospecting is a video meeting, or the prospect calls us (we never dial them while
+ * Florida sales calls are off): "Video call: <link>, or call us at <number>". The calendar's location holds the fixed meeting link.
+ */
+export function outreachPlace(link: string | null, phone: string | null): string {
+  return [link ? `Video call: ${link}` : "Video call", phone ? `or call us at ${formatPhone(phone)}` : null].filter(Boolean).join(", ");
 }
 
 export const minutesWords = (n: number) => (n % 60 === 0 && n >= 60 ? `${n / 60} hour${n === 60 ? "" : "s"}` : `${n} minutes`);

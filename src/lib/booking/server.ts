@@ -46,6 +46,7 @@ export type BookingView = {
   searchListed: boolean;
   startedLeads: boolean;
   confirmNewBookers: boolean;
+  outreach: boolean; // Task R6d-2: a prospecting run's calendar (a discovery call: a video meeting, or they call us)
   questions: BookingQuestion[];
   allowCancel: boolean; // Task R5b-3: the calendar's change policy, so the booked step offers only the links it allows
   allowReschedule: boolean;
@@ -75,6 +76,7 @@ export function parseView(v: unknown): BookingView | null {
     searchListed: v.search_listed === true,
     startedLeads: v.started_leads === true,
     confirmNewBookers: v.confirm_new_bookers === true,
+    outreach: false,
     allowCancel: v.allow_cancel !== false,
     allowReschedule: v.allow_reschedule !== false,
     changeHours: whole(v.change_hours) ?? 24,
@@ -92,7 +94,12 @@ export const bookingView = cache(async (client: string, calendar: string): Promi
   const admin = createAdminSupabase();
   const { data, error } = await admin.rpc("booking_page_view", { p_client: client, p_calendar: calendar });
   if (error) throw Object.assign(new Error("Could not read the booking page"), { code: error.code });
-  return parseView(data);
+  const view = parseView(data);
+  if (!view) return null;
+  // Task R6d-2 (spec R6d "Booking"): a prospecting run books this calendar, so its confirmation carries the video link and our number
+  const runs = await scopedDb(admin, view.clientId).select("outbound_runs", "id").eq("calendar_id", view.calendarId).eq("kind", "prospecting").limit(1);
+  if (runs.error) throw Object.assign(new Error("Could not read the booking page"), { code: runs.error.code });
+  return { ...view, outreach: (runs.data ?? []).length > 0 };
 });
 
 export type MonthTimes = { days: Record<string, string[]>; reasons: Record<string, string> };
@@ -570,4 +577,5 @@ export const serviceOf = (view: BookingView) => ({
   name: view.name, description: view.description, durationMin: view.durationMin, priceCents: view.priceCents, locationKind: view.locationKind,
   locationText: view.locationText, business: view.business, phone: view.phone, questions: view.questions, startedLeads: view.startedLeads,
   confirmNewBookers: view.confirmNewBookers, allowCancel: view.allowCancel, allowReschedule: view.allowReschedule, changeHours: view.changeHours,
+  outreach: view.outreach,
 });
