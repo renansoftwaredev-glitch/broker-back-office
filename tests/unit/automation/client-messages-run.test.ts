@@ -53,7 +53,7 @@ test("a busy tick still claims client messages, no more than its time left allow
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     const { admin, rpcs } = fakeAdmin(row(0));
-    const busy = admin.rpc.bind(admin);
+    const busy = (admin.rpc as (...args: unknown[]) => unknown).bind(admin); // a plain function: bind over the generated rpc types is too deep for tsc
     (admin as unknown as { rpc: unknown }).rpc = async (name: string, args: Record<string, unknown>) => {
       if (name !== "engine_claim") return busy(name as never, args as never);
       rpcs.push({ name, args });

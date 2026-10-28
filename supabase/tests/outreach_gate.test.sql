@@ -587,7 +587,7 @@ select pg_temp.lead('old');
 select pg_temp.lead('emailed');
 update outbound_leads set expires_at = now() - interval '1 day' where id in (pg_temp.id('old'), pg_temp.id('emailed'));
 insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256)
-  select a, pg_temp.id('emailed.contact'), 'email', 'out', 'outreach', 'failed', 'S', 'B', pg_temp.box('dana@t1.example'), repeat('b', 64) from fx;
+  select a, pg_temp.id('emailed.contact'), 'email', 'out', 'outreach', 'sent', 'S', 'B', pg_temp.box('dana@t1.example'), repeat('b', 64) from fx; -- C234: one that went (a failed one never left)
 set local role service_role;
 select ok(outbound_expire() >= 1, 'expiry runs');
 reset role;
