@@ -124,7 +124,6 @@ export async function sendAnswer(input: { client_id: number; check_id: number; r
       if (error instanceof DbError) throw dbFailure(error, "send the answer");
       throw error;
     }
-    refresh();
     const words = answerOutcomeWords(outcome, (until) => formatDateTime(until, client?.timezone ?? "America/New_York"));
     return outcome.status === "sent" || outcome.status === "demo" ? { ok: true, data: { status: outcome.status, words } } : { ok: false, error: words };
   });

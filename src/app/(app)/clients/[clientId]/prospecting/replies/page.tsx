@@ -51,7 +51,7 @@ type AnswerRead = {
 const textsOf = (value: Json, key: "message" | "reason"): string[] =>
   (Array.isArray(value) ? value : []).map((p) => (typeof p === "string" ? p : p && typeof p === "object" && !Array.isArray(p) && typeof p[key] === "string" ? (p[key] as string) : "")).filter(Boolean);
 type SendRead = { id: number; contact_id: number; mailbox_id: number | null; subject: string | null; body: string | null; created_at: string; bounce_code: string | null; bounced_at: string | null };
-type OutRead = { contact_id: number; created_at: string; sent_by: string | null; step_run_id: number | null };
+type OutRead = { contact_id: number; created_at: string; sent_by: string | null; step_run_id: number | null; provider: string | null };
 type BoxRead = { id: number; address: string | null; first_name: string; last_name: string; status: string; readable: boolean; paused_kind: string | null; last_poll_at: string | null };
 type Card = {
   reply: ReplyRead;
@@ -91,7 +91,9 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const clientId = parseId((await params).clientId);
   // the layout answers 404 for any other account; the page and the layout render side by side, so the page asks too (cached) before reading
   if (!(await getOwnAccount(clientId, (await getClient(clientId)).pack_key))) notFound();
-  const chosen = Number((await searchParams).reply);
+  const query = await searchParams;
+  const chosen = Number(query.reply);
+  const answered = Number(query.answered); // Task R6d-2: the reply a person's Send just answered
   const supabase = await createServerSupabase();
   const [client, powers, team, me, replyRead, bounceRead, sentCount, boxRead, hoursRead, closedRead, stopRead] = await Promise.all([
     getClient(clientId),
@@ -124,7 +126,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     supabase.from("contacts").select("id, first_name, last_name, email, timezone, company_id, companies(name)").eq("client_id", clientId).in("id", ids),
     supabase.from("messages").select("id, contact_id, mailbox_id, subject, body, created_at, bounce_code, bounced_at").eq("client_id", clientId).eq("purpose", "outreach").eq("direction", "out")
       .in("contact_id", ids).order("created_at", { ascending: false }),
-    supabase.from("messages").select("contact_id, created_at, sent_by, step_run_id").eq("client_id", clientId).eq("direction", "out").eq("channel", "email").in("contact_id", ids)
+    supabase.from("messages").select("contact_id, created_at, sent_by, step_run_id, provider").eq("client_id", clientId).eq("direction", "out").eq("channel", "email").in("contact_id", ids)
       .in("status", ["sending", "sent", "delivered", "unknown", "demo"]).order("created_at", { ascending: true }),
     supabase.from("appointments").select("contact_id, starts_at, created_at").eq("client_id", clientId).neq("status", "cancelled").in("contact_id", ids),
   ]);
@@ -203,6 +205,8 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     stopBlocks.has(c.reply.id) && c.reply.reply_label !== "stop" && <Chip tone="danger"><Ban aria-hidden="true" />Blocked by the stop words</Chip>;
   const base = `/clients/${clientId}/prospecting`;
   const nothing = cards.length === 0 && bounces.length === 0;
+  // what a person's Send did, from what the database now holds: the reply has its answer
+  const sent = cards.find((c) => c.reply.id === answered && c.answer !== null);
   const [head, ...rest] = needsLine(needs.length, late).split(/(?<=\.) /);
 
   return (
@@ -212,6 +216,15 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
         intro={INTRO}
         actions={<Link href={`${base}/sending`} className={buttonVariants({ variant: "outline" })}>Sending today</Link>}
       />
+
+      {sent && (
+        <p id="answered" role="status" className="card flex items-start gap-2 p-4 text-sm font-medium">
+          <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
+          {sent.answer!.provider === "demo"
+            ? `Answer to ${sent.business} recorded as sent. This is demo data, so nothing left the app.`
+            : `Answer to ${sent.business} sent. It is in Waiting on them.`}
+        </p>
+      )}
 
       {unreadable.map((b) => (
         <div key={b.id} role="status" className="card flex min-w-0 flex-col gap-3 border-destructive/40 bg-destructive/5 p-4 text-sm md:flex-row md:items-center md:justify-between">
@@ -318,7 +331,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                             {answerCheck.send ? <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> : <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
                             <span className="[overflow-wrap:anywhere]">{answerCheck.words}</span>
                           </p>
-                          <AnswerActions clientId={clientId} checkId={answer.id} business={open.business} structure={answer.structure} editHref={`${base}/replies/answer/${answer.id}`}
+                          <AnswerActions clientId={clientId} checkId={answer.id} replyId={open.reply.id} business={open.business} structure={answer.structure} editHref={`${base}/replies/answer/${answer.id}`}
                             send={answerCheck.send} checkAgain={answerCheck.checkAgain} />
                         </>
                       ) : open.reply.reply_label !== null && POSITIVE.has(open.reply.reply_label) ? (

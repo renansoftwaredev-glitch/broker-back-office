@@ -11,11 +11,12 @@ import { saveDraft } from "@/lib/actions/review";
 
 // Task R6d-2 (lead engine spec rev 8 R6d "The yes flow"; Screen decisions 4 and 7; EN418): the drafted answer's buttons in Needs you. Edit opens
 // the structured editor; Check again saves the same words so the Fact check runs again (while it could not run); Send exists only on the
-// opened answer once both checks passed, and a person's Send is their approval. What Send did is said in a live region: sent, or held or
-// refused with the reason.
-export function AnswerActions({ clientId, checkId, business, structure, editHref, send, checkAgain }: {
+// opened answer once both checks passed, and a person's Send is their approval. Sent, the board opens again with the reply in Waiting on
+// them and says so (?answered=); held or refused, the reason is said here.
+export function AnswerActions({ clientId, checkId, replyId, business, structure, editHref, send, checkAgain }: {
   clientId: number;
   checkId: number;
+  replyId: number;
   business: string;
   structure: unknown;
   editHref: string;
@@ -26,16 +27,16 @@ export function AnswerActions({ clientId, checkId, business, structure, editHref
   const { formRef, busy, error, submit } = useSubmit();
   const [status, setStatus] = useState("");
   const errorId = useId();
-  // one request id per opened answer, so a second press of Send is the same send (message_begin answers the first)
-  const [requestId] = useState(() => crypto.randomUUID());
 
   async function onSend(event: FormEvent) {
     event.preventDefault();
     setStatus("");
-    const sent = await submit(() => sendAnswer({ client_id: clientId, check_id: checkId, request_id: requestId }));
+    // each press is its own attempt: one that went is never sent again (outreach_answer_send's once, and the gate's same-day duplicate
+    // check under the contact's lock)
+    const sent = await submit(() => sendAnswer({ client_id: clientId, check_id: checkId, request_id: crypto.randomUUID() }), true);
     if (sent) {
       setStatus(sent.words);
-      router.refresh();
+      router.replace(`?answered=${replyId}#answered`);
     }
   }
   async function again() {

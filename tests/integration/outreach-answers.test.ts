@@ -142,7 +142,6 @@ beforeAll(async () => {
   await fx.ownAccount(own);
   ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
   expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull();
-  superuserExec(`update private.platform_settings set app_origin = '${APP}'`);
   owner = await fx.owner();
   ok(await admin.from("messaging_settings").insert({ client_id: own, email_provider: "gmail", postal_address: "PO Box 2210, Tampa, FL 33601", outreach_email_mode: "automatic" }).select("client_id"), "the sending settings");
   ok(await admin.from("client_billing").upsert({ client_id: own, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "the account's AI");

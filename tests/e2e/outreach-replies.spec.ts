@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { APP_URL } from "./app-url";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, makePlatformOwner, putOnPlan, restorePlatformOwner } from "./users";
 
@@ -8,6 +11,12 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // clock (no business hours: 2 hours flat), the email each answers and the reply; a person's label, which acts at once (not interested blocks
 // the address) and moves the reply to Closed; Waiting on them; a spam reply that paused a mailbox; Closed with what each label did and an
 // address that bounced. axe at 1440 and 390 px, nothing sideways at 390. 404 in an account that is not Trifecta's own.
+// Task R6d-2: the yes flow on a prospect's positive reply: "Draft the answer" makes the deal at Replied / Interested and the full audit with
+// optional tasks, and drafts the answer (both checks; the agency is a demo for that test, so no model is called and nothing leaves); the
+// answer in Needs you with Send only once both passed; its editor (no Approve: it is sent from Replies); Send through the gate in the reply's
+// thread, which moves the reply to Waiting on them; then the prospect books with a one-time link and the booked step says "Video call:
+// <link>, or call us at <number>" (EN425), and the board shows it Booked. A "not now" reply says the day it asked us to wait until.
+// Screenshots of the answer in Needs you, its editor and the booking confirmation at 1440 and 390 (the ledger's design record).
 const ownerEmail = "e2e-outreach-replies-owner@example.com";
 const OWN = "E2E Replies Trifecta";
 const OTHER = "E2E Replies AI Agency Client";
@@ -15,6 +24,12 @@ const DOMAIN = "e2e-replies-outreach.example";
 let owner: Credentials;
 let clientId = 0;
 let ownerBefore: number | null = null;
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6d-2"; // the ledger's design record: never staged
+const MEETING = "https://meet.example.test/trifecta-discovery";
+// the send window stood in for (open) for the answer's test, as the integration tests do, and put back after
+const WINDOW = readFileSync(join(process.cwd(), "supabase/migrations/20261027064349_outreach_gate.sql"), "utf8")
+  .match(/create function private\.outreach_window_opens[\s\S]*?\r?\n\$\$;\r?\n/)![0]
+  .replace("create function", "create or replace function");
 
 const noSidewaysScroll = async (page: Page) =>
   expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: "the Replies board does not scroll sideways at 390 px" }).toBe(true);
@@ -193,6 +208,160 @@ test.describe.serial("Replies", () => {
     await expect(list.getByRole("link", { name: /Bramble Pipe and Drain/ })).toBeVisible();
     expect(localQuery<{ source: string | null }>(`select private.outreach_blocked(${clientId}, 'andre@bramblepipeanddrain.example', null, '+12125550100') as source`)[0]!.source).toBeNull();
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.audit_log where client_id = ${clientId} and action = 'outreach.stop_lifted'`)[0]!.n).toBe(1);
+  });
+
+  test("the yes flow: the drafted answer in Needs you, its editor, Send in the thread, and the booked call's confirmation; axe at 1440 and 390", async ({ page }) => {
+    test.setTimeout(240_000);
+    const me = localQuery<{ id: string }>(`select id from auth.users where email = '${ownerEmail}'`)[0]!.id;
+    const agency = localQuery<{ id: number }>(`select agency_id as id from public.clients where id = ${clientId}`)[0]!.id;
+    const origin = localQuery<{ origin: string | null }>("select app_origin as origin from private.platform_settings")[0]!.origin;
+    // the account: its booking slug, its number, its postal address; Dana's mailbox is the owner's; a discovery calendar (video, its fixed
+    // meeting link) bookable every day; a running run that books it; and a prospect, Osprey Air, emailed from Dana's mailbox, who replied
+    localQuery(`update public.clients set booking_slug = 'e2e-replies-trifecta' where id = ${clientId} returning id`);
+    localQuery(`update public.locations set phone = '+18135550142' where client_id = ${clientId} returning id`);
+    localQuery(`insert into public.messaging_settings (client_id, postal_address) values (${clientId}, '100 Main St, Tampa, FL 33602')
+      on conflict (client_id) do update set postal_address = excluded.postal_address returning client_id`);
+    localQuery(`update public.sender_mailboxes set person_id = '${me}' where client_id = ${clientId} and address = 'dana@${DOMAIN}' returning id`);
+    const schedule = localQuery<{ id: number }>(`insert into public.availability_schedules (client_id, owner_user_id, name, timezone) values (${clientId}, '${me}', 'Week', 'America/New_York') returning id`)[0]!.id;
+    localQuery(`insert into public.availability_rules (client_id, schedule_id, weekday, opens, closes) select ${clientId}, ${schedule}, d, '00:00', '23:30' from generate_series(0, 6) d returning id`);
+    const calendar = localQuery<{ id: number }>(`insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind, location_text)
+      values (${clientId}, 'Discovery call', 'discovery-call', 'personal', '${me}', 30, 30, 0, 30, 'video', '${MEETING}') returning id`)[0]!.id;
+    localQuery(`insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) values (${clientId}, ${calendar}, '${me}', ${schedule}) returning calendar_id`);
+    const run = localQuery<{ id: number }>(`insert into public.outbound_runs (client_id, kind, name, status, email_mode, created_by, calendar_id)
+      values (${clientId}, 'prospecting', 'Tampa HVAC', 'running', 'by_hand', '${me}', ${calendar}) returning id`)[0]!.id;
+    const [osprey] = localQuery<{ contact: number; lead: number; reply: number }>(`
+      with co as (insert into public.companies (client_id, name, domain) values (${clientId}, 'Osprey Air', 'ospreyair.example') returning id),
+      k as (insert into public.contacts (client_id, first_name, email, timezone, company_id) select ${clientId}, 'Nell', 'nell@ospreyair.example', 'America/New_York', co.id from co returning id, company_id),
+      b as (select id from public.sender_mailboxes where client_id = ${clientId} and address = 'dana@${DOMAIN}'),
+      l as (insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email, address_source, mailbox_id)
+            select ${clientId}, ${run}, k.company_id, k.id, 'contacted', 'nell@ospreyair.example', 'site', b.id from k, b returning id, contact_id),
+      a as (insert into public.business_audits (client_id, company_id, url, mode, status) select ${clientId}, k.company_id, 'https://ospreyair.example/', 'light', 'auto_done' from k returning id, company_id),
+      e as (insert into public.business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
+            select ${clientId}, a.id, 'booking', 'pages_read', array['https://ospreyair.example/'], now() - interval '1 day' from a returning id, audit_id),
+      f as (insert into public.business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+            select ${clientId}, a.id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the pages we read.', array[e.id], now() - interval '1 day'
+            from a join e on e.audit_id = a.id returning id),
+      s as (insert into public.messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, created_at)
+            select ${clientId}, k.id, 'email', 'out', 'outreach', 'sent', 'gmail', 'e2e-osprey-send', 'About the Osprey Air website', 'Hi Nell,', b.id,
+                   encode(sha256(convert_to('e2e-osprey', 'UTF8')), 'hex'), now() - interval '2 days' from k, b returning id),
+      r as (insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
+            select ${clientId}, k.id, 'email', 'in', 'received', 'gmail', 'e2e-osprey-reply', 'Re: About the Osprey Air website', 'Yes, please send what you found. Mornings work best.', b.id,
+                   'interested', 'model', now() - interval '20 minutes' from k, b, s returning id),
+      _ as (select count(*) from f)
+      select k.id as contact, l.id as lead, r.id as reply from k, l, r`);
+    localQuery(`update private.platform_settings set app_origin = '${new URL(APP_URL).origin}' returning own_agency_id`);
+    localQuery("create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select null::timestamptz $$");
+    localQuery(`update public.agencies set is_demo = true where id = ${agency} returning id`); // no model is called and nothing leaves: a demo's checks and sends
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginWithMfa(page, owner);
+      await page.goto(`/clients/${clientId}/prospecting/replies?reply=${osprey!.reply}#open-reply`);
+      await hydrated(page);
+      const open = page.getByRole("article", { name: "Osprey Air" });
+      const answer = open.getByRole("region", { name: /^Your answer/ });
+      await expect(answer).toContainText("No answer is drafted yet. Drafting it makes their deal in Sales and starts the full site check too.");
+      await answer.getByRole("button", { name: "Draft the answer" }).click();
+      await expect(answer.getByText("Both checks passed.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+      await expect(answer).toContainText("Your answer, from Dana Reyes");
+      await expect(answer).toContainText("Re: About the Osprey Air website");
+      await expect(answer).toContainText("Hi Nell,");
+      await expect(answer).toContainText("Thanks for getting back to me.");
+      await expect(answer).toContainText("We did not find a way to book online on the pages we read.");
+      await expect(answer).toContainText("Send adds a link that books one call on the run's calendar (it works once, for 7 days), then the footer.");
+      // the deal at Replied / Interested, the owner's; the full audit's person tasks the owner's and optional (EN428 C28)
+      expect(localQuery<{ stage: string; owner: string }>(`select s.key as stage, o.owner_user_id::text as owner from public.outbound_leads l join public.opportunities o on o.id = l.opportunity_id
+        join public.pipeline_stages s on s.id = o.stage_id where l.id = ${osprey!.lead}`)).toEqual([{ stage: "replied", owner: me }]);
+      expect(localQuery<{ optional: boolean; by: string }>(`select tasks_optional as optional, requested_by::text as by from public.business_audits
+        where client_id = ${clientId} and mode = 'full' and company_id = (select company_id from public.outbound_leads where id = ${osprey!.lead})`)).toEqual([{ optional: true, by: me }]);
+      await axe(page);
+      await open.screenshot({ path: `${SHOTS}/answer-needs-you-1440.png` });
+
+      // its editor: R6b-4's rows, the booking link and the footer added at Send, no Approve
+      await answer.getByRole("link", { name: "Edit" }).click();
+      await expect(page.getByRole("heading", { name: "Answer to Osprey Air", level: 1 })).toBeVisible({ timeout: PAGE_LOAD_MS });
+      await hydrated(page);
+      await expect(page.getByText("Booking link, added when it sends (not editable):")).toBeVisible();
+      await expect(page.getByText(/It is sent from Replies once both checks pass\./)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+      await axe(page);
+      await page.screenshot({ path: `${SHOTS}/answer-editor-1440.png`, fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await noSidewaysScroll(page);
+      await axe(page);
+      await page.screenshot({ path: `${SHOTS}/answer-editor-390.png`, fullPage: true });
+      await page.getByRole("link", { name: "Replies", exact: true }).first().click();
+      await expect(open).toBeVisible({ timeout: PAGE_LOAD_MS });
+      await hydrated(page);
+      await noSidewaysScroll(page);
+      await axe(page);
+      await open.screenshot({ path: `${SHOTS}/answer-needs-you-390.png` });
+
+      // Send: through the gate, in the reply's thread; the reply moves to Waiting on them
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await answer.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Answer to Osprey Air recorded as sent. This is demo data, so nothing left the app." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+      const waiting = page.getByRole("region", { name: /Waiting on them/ });
+      await expect(waiting.getByRole("listitem").filter({ hasText: "Osprey Air" })).toContainText(/Answer sent .* by you\. No reply yet\./, { timeout: PAGE_LOAD_MS });
+      expect(localQuery<{ n: number }>(`select count(*)::int as n from public.messages m join public.outreach_checks c on c.id = m.check_id
+        where m.contact_id = ${osprey!.contact} and m.purpose = 'outreach' and m.status = 'sent' and c.kind = 'answer' and m.body like '%[booking link]%'`)).toEqual([{ n: 1 }]);
+      expect(localQuery<{ n: number }>(`select count(*)::int as n from private.booking_once where contact_id = ${osprey!.contact} and calendar_id = ${calendar}`)).toEqual([{ n: 1 }]);
+
+      // the prospect books with a one-time link of the run's calendar: the confirmation is a video call, or they call us (EN425)
+      const token = "e2eRepliesOspreyBookingLink0123456789abcdef"; // 43 characters, as the server's are
+      localQuery(`insert into private.booking_once (token_hash, client_id, calendar_id, contact_id, expires_at)
+        values (sha256(convert_to('${token}', 'UTF8')), ${clientId}, ${calendar}, ${osprey!.contact}, now() + interval '7 days') returning client_id`);
+      localQuery("delete from private.booking_hits returning id");
+      await page.goto(`/b/t/${token}`);
+      await hydrated(page);
+      const loaded = Date.now();
+      await page.getByRole("grid").getByRole("button", { name: /, (open|selected)$/ }).first().click();
+      const time = page.getByRole("group", { name: /Morning|Afternoon|Evening/ }).first().getByRole("button").first();
+      const label = (await time.innerText()).trim();
+      await time.click();
+      await page.getByRole("button", { name: `Continue with ${label}` }).click();
+      await page.getByLabel("Full name").fill("Nell Hart");
+      await page.getByLabel("Mobile phone").fill("(813) 555-0177");
+      await page.getByLabel("Email", { exact: true }).fill("nell@ospreyair.example");
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 3_000 - (Date.now() - loaded))));
+      await page.getByRole("button", { name: "Book this time" }).click();
+      await expect(page.getByRole("heading", { name: "You're booked" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+      const where = page.locator("dl").filter({ hasText: "Where" });
+      await expect(where).toContainText(`Video call: ${MEETING}, or call us at (813) 555-0142`);
+      await expect(where.getByRole("link", { name: MEETING })).toHaveAttribute("href", MEETING);
+      await axe(page);
+      await page.screenshot({ path: `${SHOTS}/booking-confirmation-1440.png`, fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await axe(page);
+      await page.screenshot({ path: `${SHOTS}/booking-confirmation-390.png`, fullPage: true });
+      // the call is on their deal, with a prep task for its owner; the board shows it Booked
+      expect(localQuery<{ on: boolean; prep: number }>(`select a.opportunity_id = l.opportunity_id as on,
+          (select count(*)::int from public.tasks t where t.engine_key = 'outreach_prep:' || a.id and t.assignee_user_id = '${me}') as prep
+        from public.appointments a, public.outbound_leads l where a.contact_id = ${osprey!.contact} and l.id = ${osprey!.lead}`)).toEqual([{ on: true, prep: 1 }]);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/clients/${clientId}/prospecting/replies`);
+      await hydrated(page);
+      await expect(page.getByRole("region", { name: /Booked/ }).getByRole("listitem").filter({ hasText: "Osprey Air" })).toContainText("Call booked for");
+    } finally {
+      localQuery(`update public.agencies set is_demo = false where id = ${agency} returning id`);
+      localQuery(WINDOW);
+      localQuery(`update private.platform_settings set app_origin = ${origin === null ? "null" : `'${origin}'`} returning own_agency_id`);
+    }
+  });
+
+  test("a not-now reply says the day it asked us to wait until, or that no date could be read (R6d-1 not built 3)", async ({ page }) => {
+    // Wade's reply named February; Rosa's named no date (what the poll or a person's label stores: the day, read or the default)
+    localQuery(`update public.messages set waits_until = make_date(extract(year from now())::int + 1, 2, 1) where client_id = ${clientId} and body = 'Write again in February.' returning id`);
+    localQuery(`update public.messages set waits_until = (created_at at time zone 'America/New_York')::date + 30 where client_id = ${clientId} and body = 'Not now. Stop by the shop in spring.' returning id`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/prospecting/replies`);
+    await hydrated(page);
+    const waiting = page.getByRole("region", { name: /Waiting on them/ });
+    const next = new Date().getFullYear() + 1;
+    await expect(waiting.getByRole("listitem").filter({ hasText: "Bayou Bend Plumbing" }))
+      .toContainText(`Asked us to wait until Feb 1, ${next}: nothing goes before Feb 2, ${next}, and the run's owner has a task that day to write again.`);
+    await expect(waiting.getByRole("listitem").filter({ hasText: "Mangrove Air" })).toContainText("We could not read a date in the reply, so it waits the usual 30 days: nothing goes before");
   });
 
   test("an AI agency account that is not Trifecta's own has no Replies: 404 at its address", async ({ page }) => {
