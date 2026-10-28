@@ -467,6 +467,9 @@ update outbound_runs set email_mode = 'automatic';
 
 -- ---------------------------------------------------------------- Send by hand, Waiting for Send
 
+-- R6d-1 (clock): the email message_begin wrote above is dated at the real now(); this file's sends run on its own clock (t), so it is dated
+-- there too, or from 2026-10-28 on (the day after t) it reads as the same day's duplicate of the by-hand send below
+update messages set created_at = (select t from fx) where id = (select (r ->> 'message_id')::bigint from begun);
 select pg_temp.lead('hand');
 update outbound_leads set released_at = (select t from fx), mailbox_id = pg_temp.box('dana@t1.example') where id = pg_temp.id('hand');
 select pg_temp.lead('unreleased');
