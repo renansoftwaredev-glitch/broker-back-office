@@ -170,6 +170,7 @@ const ENDED: Record<string, string> = {
 const HELD: Record<string, string> = {
   ob011: "its mailbox was paused",
   ob015: "no outreach mailbox was connected",
+  ob052: "its mailbox was reading the mail it missed first", // R6d-1 fix round 2 (EN470 Z5)
   ob029: "it was written for another sender than its mailbox",
   ob049: "its address source was stopped",
   outreach_stopped: "all prospecting email was stopped",

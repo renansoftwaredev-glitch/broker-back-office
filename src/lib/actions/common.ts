@@ -281,8 +281,12 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task R6d-1 (spec R6d "Reading"): a person's label on a reply. The next free lane 1 code is OB051.
   // Task R6d-1 (spec R6d "Reading"): a person's label on a reply; fix round 1 (EN468 Y6): lifting a stop the stop words read. The next free lane
   // 1 code is OB052.
+  // Task R6d-1 (spec R6d "Reading"): a person's label on a reply; fix round 1 (EN468 Y6): lifting a stop the stop words read; fix round 2
+  // (EN470 Z1, Z5): a lift only while nothing else asks for the block, and a mailbox reading the mail it missed. The next free lane 1 code is
+  // OB053.
   OB050: "This is not one of this account's prospecting replies, so it has no label to change.",
-  OB051: "Only a block the stop words wrote can be lifted here. A request to stop that a person labelled, or one from the email's own link, stays.",
+  OB051: "This block stays. Only a stop the stop words read is lifted here, and only while nothing else asks to block the address: its unsubscribe link, another reply asking to stop, Do not contact, a bounce or an erasure. A stop a person labelled stays too.",
+  OB052: "This mailbox is reading the mail it missed first. Sending from it starts again once that is done.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

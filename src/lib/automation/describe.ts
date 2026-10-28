@@ -426,7 +426,9 @@ export const REASON_TEXT: Record<string, string> = {
   OB045: "only a paused mailbox is resumed",
   OB049: "its address source is stopped: its first email waits until an owner or admin lifts the stop on Sending today",
   OB050: "only one of the account's prospecting replies takes a label", // Task R6d-1
-  OB051: "only a block the stop words wrote is lifted here", // Task R6d-1 fix round 1 (EN468 Y6)
+  // Task R6d-1 fix round 1 (EN468 Y6); fix round 2 (EN470 Z1, Z5)
+  OB051: "only a stop the stop words read is lifted here, and only while nothing else asks to block the address: its unsubscribe link, another reply, Do not contact, a bounce or an erasure",
+  OB052: "the lead's mailbox is reading the mail it missed first (Settings, Sending)",
   OB046: "gate 1 stopped the mailbox's domain, or an owner retired it: an owner decides on Sending today",
   OB047: "only a stopped address source is lifted",
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",

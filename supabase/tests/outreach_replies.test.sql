@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(125);
+select plan(146);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -85,18 +85,19 @@ select is(
                     order by p.proname)
    from pg_proc p where p.pronamespace = 'public'::regnamespace
      and p.proname in ('outreach_bounce_record', 'outreach_reply_record', 'outreach_reply_settle', 'outreach_reply_relabel', 'ai_reply_handover', 'sender_mailbox_connected', 'outreach_poll_due',
-                       'outreach_poll_message_failed', 'outreach_poll_failed', 'outreach_stop_lift', 'outreach_link_thread')),
+                       'outreach_poll_message_failed', 'outreach_poll_failed', 'outreach_stop_lift', 'outreach_link_thread', 'outreach_stop_blocks')),
   array['ai_reply_handover:false,false,true,true,true', 'outreach_bounce_record:false,false,true,true,true', 'outreach_link_thread:false,false,true,true,true',
         'outreach_poll_due:false,false,true,true,true', 'outreach_poll_failed:false,false,true,true,true', 'outreach_poll_message_failed:false,false,true,true,true',
         'outreach_reply_record:false,false,true,true,true', 'outreach_reply_relabel:false,true,false,true,true', 'outreach_reply_settle:false,false,true,true,true',
-        'outreach_stop_lift:false,true,false,true,true', 'sender_mailbox_connected:false,false,true,true,true'],
+        'outreach_stop_blocks:false,true,false,true,true', 'outreach_stop_lift:false,true,false,true,true', 'sender_mailbox_connected:false,false,true,true,true'],
   'the poll''s three functions are the service role''s, a person''s label is a member''s; definers with an empty search path');
 select is(
   (select array_agg(p.proname || ':' || has_function_privilege(r, p.oid, 'execute') order by p.proname, r)
    from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
-   where p.pronamespace = 'private'::regnamespace and p.proname in ('outreach_answered_send', 'outreach_reply_effects', 'outreach_block_lift')),
+   where p.pronamespace = 'private'::regnamespace and p.proname in ('outreach_answered_send', 'outreach_reply_effects', 'outreach_block_lift', 'outreach_stop_block')),
   array['outreach_answered_send:false', 'outreach_answered_send:false', 'outreach_answered_send:false', 'outreach_block_lift:false', 'outreach_block_lift:false',
-        'outreach_block_lift:false', 'outreach_reply_effects:false', 'outreach_reply_effects:false', 'outreach_reply_effects:false'],
+        'outreach_block_lift:false', 'outreach_reply_effects:false', 'outreach_reply_effects:false', 'outreach_reply_effects:false',
+        'outreach_stop_block:false', 'outreach_stop_block:false', 'outreach_stop_block:false'],
   'the private helpers are no role''s');
 
 -- ---------------------------------------------------------------- bounces: on the send, never its status (EN463 D2)
@@ -376,7 +377,7 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 set local role authenticated;
 select lives_ok($$select outreach_reply_relabel((select a from fx), (select id from messages where provider_id = 'r_spam'), 'stop')$$, 'a spam reply relabelled stop');
 reset role;
-select is(pg_temp.blocks('spammy@harborair.example'), array['client:complaint'], 'its platform block is lifted; its client block stays');
+select is(pg_temp.blocks('spammy@harborair.example'), array['client:complaint', 'client:stop_reply'], 'its platform block is lifted; its client block stays (and stop writes its own)');
 select is((select array[action, before ->> 'scope', before ->> 'source'] from audit_log where action = 'outreach.block_lifted'
            and object_id = (select id from messages where provider_id = 'r_spam')::text), array['outreach.block_lifted', 'platform', 'complaint'], 'and the lift is audited');
 select is((select (r.signals ->> 'spam_replies')::int from outreach_health_read(now(), (select a from fx)) r where r.mailbox_id = (select b1 from fx)), 1,
@@ -390,7 +391,7 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 set local role authenticated;
 select lives_ok($$select outreach_reply_relabel((select a from fx), (select id from messages where provider_id = 'r_spam2'), 'not_interested')$$, 'a second spam reply relabelled');
 reset role;
-select is(pg_temp.blocks('spammy2@harborair.example'), array['client:complaint', 'platform:complaint'], 'its platform block stays: another account''s reply still says spam');
+select is(pg_temp.blocks('spammy2@harborair.example'), array['client:complaint', 'client:not_interested', 'platform:complaint'], 'its platform block stays: another account''s reply still says spam');
 
 -- ---------------------------------------------------------------- Y6 + Q2: an owner or admin lifts a stop the stop words wrote
 
@@ -450,9 +451,13 @@ select is((select array[(poll_failing_since is not null)::text, readable::text, 
           array['true', 'true', 'true'], 'failing since now, its lease let go for the next minute');
 update sender_mailboxes set poll_failing_since = now() - interval '31 minutes' where id = (select b1 from fx);
 set local role service_role;
-select is(outreach_poll_failed((select a from fx), (select b1 from fx), 'GMAIL_HTTP_500'), true, '30 minutes of failed polls');
+select is(outreach_poll_failed((select a from fx), (select b1 from fx), 'GMAIL_HTTP_500'), true, '30 minutes of failed polls: the mailbox is held from sending (the gate''s OB015)');
 reset role;
-select is((select readable from sender_mailboxes where id = (select b1 from fx)), false, 'make the mailbox unreadable: sending stops, "Broken: reconnect"');
+select is((select array[readable::text, (poll_failing_since is not null)::text] from sender_mailboxes where id = (select b1 from fx)), array['true', 'true'],
+          'fix round 2 (EN470 Z6): still readable, so the poll keeps trying and a poll that works lets it send again');
+set local role service_role;
+select is((select count(*) from outreach_poll_due(now()) d where d.mailbox_id = (select b1 from fx)), 1::bigint, 'and it stays on the poll''s list');
+reset role;
 
 -- ---------------------------------------------------------------- Y11: a reconnect reads its backlog before sending resumes
 
@@ -463,6 +468,92 @@ reset role;
 select is((select array[history_id, (last_poll_at is null)::text, backlog_pending::text, (poll_failing_since is null)::text] from sender_mailboxes where id = (select b1 from fx)),
           array['555', 'true', 'true', 'true'], 'a reconnect keeps the cursor, is due at once, and holds sending until its backlog is read');
 select is((select backlog_pending from sender_mailboxes where address = 'jo@t1.example'), false, 'a first connect has no backlog');
+
+-- ================================================================ fix round 2 (Ruling EN470)
+
+-- ---------------------------------------------------------------- Z1: a lift never removes another request to stop
+
+-- each request keeps its own block (one per source): a rule stop, then the address's own unsubscribe link
+select pg_temp.lead('linkstop', (select b1 from fx));
+insert into ids select 'linkstop_reply', pg_temp.reply((select b1 from fx), 'linkstop@harborair.example', 'r_linkstop', 'stop', 'rule');
+insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+  select sha256(convert_to(rpad('linkstop', 43, 'x'), 'UTF8')), a, pg_temp.id('linkstop_send'), private.email_hash('linkstop@harborair.example') from fx;
+select outreach_unsubscribe(rpad('linkstop', 43, 'x'));
+select is(pg_temp.blocks('linkstop@harborair.example'), array['client:stop_reply', 'client:unsubscribe'], 'a rule stop, then the email''s own link: each keeps its block');
+-- a rule stop, then Do not contact; an erasure; another reply asking to stop; another reply saying not interested
+select pg_temp.lead('dncstop', (select b1 from fx));
+insert into ids select 'dncstop_reply', pg_temp.reply((select b1 from fx), 'dncstop@harborair.example', 'r_dncstop', 'stop', 'rule');
+select private.outreach_block_write('client', (select a from fx), 'email', 'dncstop@harborair.example', 'manual');
+select pg_temp.lead('erasestop', (select b1 from fx));
+insert into ids select 'erasestop_reply', pg_temp.reply((select b1 from fx), 'erasestop@harborair.example', 'r_erasestop', 'stop', 'rule');
+select private.outreach_block_write('platform', null, 'email', 'erasestop@harborair.example', 'erasure');
+select pg_temp.lead('twostop', (select b1 from fx));
+insert into ids select 'twostop_reply', pg_temp.reply((select b1 from fx), 'twostop@harborair.example', 'r_twostop', 'stop', 'rule');
+select pg_temp.reply((select b1 from fx), 'twostop@harborair.example', 'r_twostop2', 'stop', 'model');
+select pg_temp.lead('nopestop', (select b1 from fx));
+insert into ids select 'nopestop_reply', pg_temp.reply((select b1 from fx), 'nopestop@harborair.example', 'r_nopestop', 'stop', 'rule');
+update messages set reply_label = 'not_interested', label_by = 'person' where provider_id = 'r_nopestop'; -- (stands in for an older reply's label)
+insert into ids select 'nopestop_reply2', pg_temp.reply((select b1 from fx), 'nopestop@harborair.example', 'r_nopestop2', 'stop', 'rule');
+-- a link used before each request kept its own row (its block collided with the stop's): the link's use still counts
+select pg_temp.lead('oldlink', (select b1 from fx));
+insert into ids select 'oldlink_reply', pg_temp.reply((select b1 from fx), 'oldlink@harborair.example', 'r_oldlink', 'stop', 'rule');
+update private.outreach_links set unsubscribed_at = now() where message_id = pg_temp.id('oldlink_send');
+-- a rule stop a person relabelled, then labelled stop again
+select pg_temp.lead('againstop', (select b1 from fx));
+insert into ids select 'againstop_reply', pg_temp.reply((select b1 from fx), 'againstop@harborair.example', 'r_againstop', 'stop', 'rule');
+-- a rule stop a person relabelled, nothing else asking for its block (the board's lift, Z7)
+select pg_temp.lead('relabelstop', (select b1 from fx));
+insert into ids select 'relabelstop_reply', pg_temp.reply((select b1 from fx), 'relabelstop@harborair.example', 'r_relabelstop', 'stop', 'rule');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select lives_ok($$select outreach_reply_relabel((select a from fx), pg_temp.id('againstop_reply'), 'interested'), outreach_reply_relabel((select a from fx), pg_temp.id('againstop_reply'), 'stop'),
+                         outreach_reply_relabel((select a from fx), pg_temp.id('relabelstop_reply'), 'not_now')$$,
+                'staff relabel two rule stops; one of them is labelled stop again');
+-- Z7: the board reads every reply whose stop-word block stands, and whether it may be lifted
+select is((select array_agg(i.k || ':' || s.liftable order by i.k) from outreach_stop_blocks((select a from fx)) s join ids i on i.id = s.message_id
+           where i.k in ('linkstop_reply', 'dncstop_reply', 'erasestop_reply', 'twostop_reply', 'nopestop_reply2', 'againstop_reply', 'relabelstop_reply', 'falsestop_reply', 'falsestop2_reply')),
+          array['dncstop_reply:false', 'erasestop_reply:false', 'linkstop_reply:false', 'nopestop_reply2:false', 'relabelstop_reply:true', 'twostop_reply:false'],
+          'Z7: the board reads each reply whose stop-word block stands (relabelled or not), and which may be lifted; not one a person labelled stop again, nor a lifted one');
+select throws_ok($$select outreach_stop_blocks((select x from fx))$$, 'OB001', null, 'Trifecta''s own account''s only');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('linkstop_reply'), 'interested')$$, 'OB051', null, 'Z1: refused while the address''s own unsubscribe link stands');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('dncstop_reply'), 'interested')$$, 'OB051', null, 'refused while Do not contact stands');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('erasestop_reply'), 'interested')$$, 'OB051', null, 'refused while an erasure stands');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('twostop_reply'), 'interested')$$, 'OB051', null, 'refused while another reply asked to stop');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('nopestop_reply2'), 'interested')$$, 'OB051', null, 'refused while another reply said not interested');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('oldlink_reply'), 'interested')$$, 'OB051', null, 'refused while a used link stands, block row or not');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('againstop_reply'), 'interested')$$, 'OB051', null, 'refused for a reply a person labelled stop again');
+select throws_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('falsestop2_reply'), 'interested')$$, 'OB051', null, 'refused once its block is gone (lifted before)');
+reset role;
+select is(pg_temp.blocks('linkstop@harborair.example') || pg_temp.blocks('dncstop@harborair.example') || pg_temp.blocks('erasestop@harborair.example')
+          || pg_temp.blocks('twostop@harborair.example') || pg_temp.blocks('againstop@harborair.example'),
+          array['client:stop_reply', 'client:unsubscribe', 'client:manual', 'client:stop_reply', 'client:stop_reply', 'platform:erasure', 'client:stop_reply', 'client:stop_reply'],
+          'every block stays');
+select is((select array[reply_label, label_by] from messages where id = pg_temp.id('linkstop_reply')), array['stop', 'rule'], 'and a refused lift changes no label');
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+set local role authenticated;
+select lives_ok($$select outreach_stop_lift((select a from fx), pg_temp.id('relabelstop_reply'), 'not_now')$$, 'Z7: a relabelled rule stop with nothing else asking for its block is lifted');
+reset role;
+select is(pg_temp.blocks('relabelstop@harborair.example'), '{}'::text[], 'lifted');
+
+-- relabelling spam keeps the platform block while an erasure of the address stands
+select pg_temp.lead('spamerase', (select b1 from fx));
+select pg_temp.reply((select b1 from fx), 'spamerase@harborair.example', 'r_spamerase', 'spam');
+select private.outreach_block_write('platform', null, 'email', 'spamerase@harborair.example', 'erasure');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select lives_ok($$select outreach_reply_relabel((select a from fx), (select id from messages where provider_id = 'r_spamerase'), 'interested')$$, 'a spam reply relabelled interested');
+reset role;
+select is(pg_temp.blocks('spamerase@harborair.example'), array['client:complaint', 'platform:complaint', 'platform:erasure'], 'Z1: its platform block stays while an erasure stands');
+select is((select count(*) from audit_log where action = 'outreach.block_lifted' and object_id = (select id from messages where provider_id = 'r_spamerase')::text), 0::bigint,
+          'and no lift is audited');
+
+-- ---------------------------------------------------------------- Z9: the passed-over message's Health words
+
+select private.health_check();
+select is((select array[words ~ 'was passed over on [A-Z][a-z]{2} [0-9]{1,2},', todo ~ 'read its mail from', todo ~ 'before then'] from health_problems
+           where key = 'outreach_skipped:' || (select b1 from fx) and resolved_at is null), array[true, false, true],
+          'Z9: the date is when the message was passed over, and the mail to read is what came before then');
 
 select * from finish();
 rollback;

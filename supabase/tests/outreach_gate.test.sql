@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(193);
+select plan(195);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -225,8 +225,13 @@ update sender_mailboxes set readable = false where address = 'dana@t1.example';
 select is(pg_temp.said('maria'), 'hold:OB015', 'a mailbox the app cannot read: OB015');
 -- R6d-1 fix round 1 (EN468, review Y11): a reconnected mailbox sends again only once the poll read the mail it missed
 update sender_mailboxes set readable = true, backlog_pending = true where address = 'dana@t1.example';
-select is(pg_temp.said('maria'), 'hold:OB015', 'a reconnected mailbox whose backlog is not read yet: OB015');
-update sender_mailboxes set backlog_pending = false where address = 'dana@t1.example';
+select is(pg_temp.said('maria'), 'hold:OB052', 'a mailbox reading the mail it missed first holds with its own words (fix round 2, EN470 Z5: OB052)');
+-- fix round 2 (EN470 Z6): a mailbox whose poll has failed for 30 minutes is held from sending, still readable, until a poll succeeds
+update sender_mailboxes set backlog_pending = false, poll_failing_since = (select t from fx) - interval '30 minutes' where address = 'dana@t1.example';
+select is(pg_temp.said('maria'), 'hold:OB015', 'a readable mailbox whose poll has failed for 30 minutes: OB015');
+update sender_mailboxes set poll_failing_since = (select t from fx) - interval '29 minutes' where address = 'dana@t1.example';
+select isnt(pg_temp.said('maria'), 'hold:OB015', 'failing for less than 30 minutes: not held by it');
+update sender_mailboxes set poll_failing_since = null where address = 'dana@t1.example';
 update sender_mailboxes set readable = true, paused_reason = 'A reply called our email spam.' where address = 'dana@t1.example';
 select is(pg_temp.said('maria'), 'hold:OB011', 'EN428 C32: a paused mailbox holds with OB011');
 select is((pg_temp.gate('maria') ->> 'until')::timestamptz, (select t from fx) + interval '1 hour', 'an hour at a time, until a person resumes it');
