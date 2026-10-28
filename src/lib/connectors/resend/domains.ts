@@ -2,11 +2,13 @@
 // rows 7-17 (domains) and 24-25 (webhooks). Nothing here is stored: the connect and check actions decide what to keep.
 import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
-import { domainState, type DomainView, RESEND_EVENTS, type ResendRecord } from "./spec";
+import { domainState, type DomainView, REPLIES_NOT_SET_UP, RESEND_EVENTS, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
 import { resendCall } from "./client";
 
 type Domain = { id: string; name: string; status: string; records?: unknown; capabilities?: unknown };
-type Webhook = { id: string; endpoint?: unknown; signing_secret?: unknown };
+type Webhook = { id: string; endpoint?: unknown; signing_secret?: unknown; events?: unknown };
+// Task R6d-3: the reply subdomain receives only (create-domain's capabilities; at least one must be enabled)
+const RECEIVING_ONLY = { sending: "disabled", receiving: "enabled" } as const;
 
 // ponytail: the first page of the account's domains (Free 3, Pro 10, row 43); an account with more than a page may add the name again,
 // which Resend refuses as "registered already". Page through `has_more` if Scale clients appear.
@@ -14,11 +16,30 @@ type Webhook = { id: string; endpoint?: unknown; signing_secret?: unknown };
  * The domain's id in the client's account: the one already there with this name (connecting again), else a new one (row 17: a domain is
  * active on one Resend team at a time, so a name another account holds is refused there, 403).
  */
-export async function findOrAddDomain(clientId: number, key: string, name: string): Promise<string> {
+export async function findOrAddDomain(clientId: number, key: string, name: string, capabilities?: typeof RECEIVING_ONLY): Promise<string> {
   const listed = await resendCall<{ data?: Domain[] }>(clientId, key, "/domains");
   const found = (Array.isArray(listed.data) ? listed.data : []).find((d) => d.name === name);
   if (found) return found.id;
-  return (await resendCall<Domain>(clientId, key, "/domains", { method: "POST", body: { name } })).id;
+  return (await resendCall<Domain>(clientId, key, "/domains", { method: "POST", body: { name, ...(capabilities && { capabilities }) } })).id;
+}
+
+/**
+ * Task R6d-3: the client's reply subdomain (reply.<domain>) in its Resend account, added for receiving only when it is not there yet
+ * (connecting before this release, or a Check again after a failed add), then checked when `verify`; its status in words and its record
+ * (the MX to add at the domain host). Any Resend failure here reads as "not set up yet": it never stops the domain's own connection.
+ */
+export async function replyDomainView(clientId: number, key: string, domain: string, opts: { verify: boolean }): Promise<ReplyView> {
+  const name = replyDomainOf(domain);
+  try {
+    const id = await findOrAddDomain(clientId, key, name, RECEIVING_ONLY);
+    if (opts.verify) await verifyDomain(clientId, key, id);
+    const read = await readDomain(clientId, key, id);
+    return { domain: name, ...replyState(read), records: read.records };
+  } catch (failure) {
+    if (!(failure instanceof ProviderError)) throw failure;
+    console.error("resend: reply domain not set up", { code: failure.code, clientId });
+    return { domain: name, words: REPLIES_NOT_SET_UP, receiving: false, records: [] };
+  }
 }
 
 /** The domain's id by name; null when the client's account no longer has it. */
@@ -31,7 +52,7 @@ export async function domainIdOf(clientId: number, key: string, name: string): P
 export const verifyDomain = (clientId: number, key: string, id: string) => resendCall<unknown>(clientId, key, `/domains/${encodeURIComponent(id)}/verify`, { method: "POST" });
 
 /** The domain as the card shows it: its status in words and every record exactly as Resend gave it (carry 6). */
-export async function readDomain(clientId: number, key: string, id: string): Promise<Omit<DomainView, "dmarc">> {
+export async function readDomain(clientId: number, key: string, id: string): Promise<Omit<DomainView, "dmarc" | "replies">> {
   const domain = await resendCall<Domain>(clientId, key, `/domains/${encodeURIComponent(id)}`);
   const records = (Array.isArray(domain.records) ? domain.records : []).filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null).map(
     (r): ResendRecord => ({
@@ -53,6 +74,11 @@ export async function readDomain(clientId: number, key: string, id: string): Pro
 export async function ensureWebhook(clientId: number, key: string, endpoint: string): Promise<string> {
   const listed = await resendCall<{ data?: Webhook[] }>(clientId, key, "/webhooks");
   const found = (Array.isArray(listed.data) ? listed.data : []).find((w) => w.endpoint === endpoint && typeof w.signing_secret === "string");
+  // Task R6d-3: a webhook made before email.received was asked for hears it from the next connect on (update-webhook: PATCH its events)
+  const events = Array.isArray(found?.events) ? found.events : [];
+  if (found && RESEND_EVENTS.some((e) => !events.includes(e))) {
+    await resendCall<unknown>(clientId, key, `/webhooks/${encodeURIComponent(found.id)}`, { method: "PATCH", body: { events: RESEND_EVENTS } });
+  }
   const secret = found?.signing_secret ?? (await resendCall<Webhook>(clientId, key, "/webhooks", { method: "POST", body: { endpoint, events: RESEND_EVENTS } })).signing_secret;
   if (typeof secret !== "string" || !/^whsec_[A-Za-z0-9+/=]+$/.test(secret)) throw new ProviderError("RESEND_ANSWER_INVALID", 200, true, null);
   return secret;

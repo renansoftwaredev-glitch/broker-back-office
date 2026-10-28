@@ -8,14 +8,15 @@ import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 export const resendCard: ConnectorCard = {
   key: "resend",
   label: "Resend email",
-  does: "Sends workflow and bulk email from the client's own domain through its own Resend account, and shows bounces and spam reports.",
+  does: "Sends workflow and bulk email from the client's own domain through its own Resend account, shows bounces and spam reports, and brings replies into Conversations.",
   outsideWait: "First: a Resend account, an API key with Full access made there, and the DNS records shown here added at your domain host.",
   billedBy: "Emails are billed by Resend to your Resend account.",
   afterDisconnect: "Disconnected. We deleted the saved key. Delete it in Resend too.",
 };
 
-// The webhook events Trifecta asks Resend for (verify rows 26-30): what happened to each email it sent.
-export const RESEND_EVENTS = ["email.delivered", "email.delivery_delayed", "email.bounced", "email.complained", "email.failed", "email.suppressed"] as const;
+// The webhook events Trifecta asks Resend for (verify rows 26-30): what happened to each email it sent, and (Task R6d-3) each email that
+// reached the client's reply subdomain.
+export const RESEND_EVENTS = ["email.delivered", "email.delivery_delayed", "email.bounced", "email.complained", "email.failed", "email.suppressed", "email.received"] as const;
 
 // EN137: adding a domain and the webhook needs a Full access key (rows 1, 3); a sending-only key answers 401 restricted_api_key, a key
 // turned off or suspended 403 (row 5). Resend's own message is never shown.
@@ -31,8 +32,10 @@ export function keyWords(code: string, status: number | null): string | null {
 
 // A record exactly as Resend returns it (carry 6: never assumed TXT or MX; newer domains may get CNAME records, row 10).
 export type ResendRecord = { type: string; name: string; value: string; ttl: string; status: string; priority?: number };
+// Task R6d-3: the reply subdomain (receiving only), whether replies are read yet, and the record to add for it.
+export type ReplyView = { domain: string; words: string; receiving: boolean; records: ResendRecord[] };
 // What the card shows after Connect or Check again.
-export type DomainView = { domain: string; status: string; words: string; sendable: boolean; records: ResendRecord[]; dmarc: string | null };
+export type DomainView = { domain: string; status: string; words: string; sendable: boolean; records: ResendRecord[]; dmarc: string | null; replies: ReplyView | null };
 
 // EN138: a domain's status in plain words; only one that can send counts as connected. partially_verified sends only when its sending
 // capability is verified (row 15) [A: read as capabilities.sending = "verified"]. No verification time is promised (row 18).
@@ -58,6 +61,31 @@ export function domainState(domain: { status: string; capabilities?: unknown }):
       return { sendable: false, words: `Resend says: ${domain.status.replace(/_/g, " ")}` };
   }
 }
+// Task R6d-3: replies come to a subdomain of the sending domain, so the domain's own mail (its MX, if it has one) is never touched; Resend
+// receives any address there once its MX record is found (Resend's receiving docs: "create a subdomain ... and add the MX record there").
+export const replyDomainOf = (domain: string) => `reply.${domain.toLowerCase()}`;
+// Its status in words: only verified receives [A: a receiving-only domain is verified when its MX record is found]; anything else waits.
+export function replyState(domain: { status: string }): { receiving: boolean; words: string } {
+  switch (domain.status) {
+    case "verified":
+      return { receiving: true, words: "Replies arrive in Conversations" };
+    case "not_started":
+    case "pending":
+      return { receiving: false, words: "Waiting for your DNS record" };
+    case "failed":
+    case "partially_failed":
+      return { receiving: false, words: "Resend could not find the record; check it and press Check again" };
+    case "temporary_failure":
+      return { receiving: false, words: "Resend could not check right now; press Check again later" };
+    default:
+      return { receiving: false, words: `Resend says: ${domain.status.replace(/_/g, " ")}` };
+  }
+}
+export const REPLIES_NOT_SET_UP = "Replies could not be set up in Resend yet. Press Check again.";
+// The card at rest (connections-panel.tsx), from connections.scopes
+export const repliesLine = (receiving: boolean) =>
+  receiving ? "Replies to this client's email arrive in Conversations." : "Replies are not read yet. Add the record for replies at your domain host, then press Check again.";
+
 // A record's own status: only not_started is documented (row 16); the others we know are mapped, any other word is shown as it is.
 export const RECORD_STATUS_WORDS: Readonly<Record<string, string>> = { not_started: "Not found yet", pending: "Checking", verified: "Found", failed: "Not found" };
 

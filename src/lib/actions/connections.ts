@@ -51,7 +51,7 @@ import { setNumberVoice, type VoiceBefore } from "@/lib/connectors/twilio/voice"
 import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
 import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
 import { resendKey } from "@/lib/connectors/resend/client";
-import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
+import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, replyDomainView, verifyDomain } from "@/lib/connectors/resend/domains";
 import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } from "@/lib/connectors/resend/spec";
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
 import { INVITE_STARTERS, type InviteProvider, invitePath } from "@/lib/connectors/invites";
@@ -1554,7 +1554,7 @@ export async function connectResend(input: { client_id: number; api_key: string;
     }
     const db = clientDb(client);
     const key = data.api_key;
-    let view: Omit<DomainView, "dmarc">;
+    let view: Omit<DomainView, "dmarc" | "replies">;
     try {
       view = await readDomain(client, key, await findOrAddDomain(client, key, data.domain));
     } catch (failure) {
@@ -1585,6 +1585,8 @@ export async function connectResend(input: { client_id: number; api_key: string;
       }
       return resendFailed(failure, client, "make the webhook");
     }
+    // Task R6d-3: the reply subdomain for replies, added in the client's account (a failure there never stops the connection)
+    const replies = await replyDomainView(client, key, data.domain, { verify: false });
 
     // then Vault and the connection (a new row stays 'pending' until the end, and its delete removes the key)
     const hookSecret = await db.rpc("connection_secret_store", { p_name: `conn_hook_${endpoint.id}`, p_secret: signing });
@@ -1595,11 +1597,11 @@ export async function connectResend(input: { client_id: number; api_key: string;
     const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: key });
     if (stored.error) throw dbFailure(stored.error, "connect Resend");
     const saved = await db
-      .update("connections", { status: view.sendable ? "connected" : "pending", account_ref: data.from_email, last_error_code: null, connected_by: userId })
+      .update("connections", { status: view.sendable ? "connected" : "pending", account_ref: data.from_email, last_error_code: null, connected_by: userId, scopes: replies.receiving ? ["receiving"] : [] })
       .eq("provider", "resend");
     if (saved.error) throw dbFailure(saved.error, "connect Resend");
     if (view.sendable) await resendVerified(db, client);
-    return { ok: true, data: { ...view, dmarc: await dmarcOf(data.from_email, data.domain) } };
+    return { ok: true, data: { ...view, dmarc: await dmarcOf(data.from_email, data.domain), replies } };
   });
 }
 
@@ -1621,7 +1623,7 @@ export async function checkResendDomain(input: { client_id: number }): Promise<A
       return resendFailed(failure, client, "read the connection");
     }
     const domain = saved.from.slice(saved.from.lastIndexOf("@") + 1).toLowerCase();
-    let view: Omit<DomainView, "dmarc">;
+    let view: Omit<DomainView, "dmarc" | "replies">;
     try {
       const id = await domainIdOf(client, saved.key, domain);
       if (!id) throw fail(RESEND_DOMAIN_GONE);
@@ -1636,15 +1638,17 @@ export async function checkResendDomain(input: { client_id: number }): Promise<A
       }
       return resendFailed(failure, client, "check the domain");
     }
+    // Task R6d-3: the reply subdomain checked too (added if it is missing); its MX record found turns the Reply-To on
+    const replies = await replyDomainView(client, saved.key, domain, { verify: true });
     // the first time it can send, the member is written too: the connections trigger audits connection.connected (provider only) with
     // them, once (review I1)
     const first = view.sendable && saved.status !== "connected";
     const updated = await db
-      .update("connections", { status: view.sendable ? "connected" : "pending", last_error_code: null, ...(first && { connected_by: userId }) })
+      .update("connections", { status: view.sendable ? "connected" : "pending", last_error_code: null, scopes: replies.receiving ? ["receiving"] : [], ...(first && { connected_by: userId }) })
       .eq("provider", "resend");
     if (updated.error) throw dbFailure(updated.error, "check Resend");
     if (view.sendable) await resendVerified(db, client);
-    return { ok: true, data: { ...view, dmarc: await dmarcOf(saved.from, domain) } };
+    return { ok: true, data: { ...view, dmarc: await dmarcOf(saved.from, domain), replies } };
   });
 }
 

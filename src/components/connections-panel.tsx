@@ -15,7 +15,7 @@ import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/s
 import { ANET_INVALID_WORDS, ANET_WEBHOOK_INACTIVE, ANET_WEBHOOK_INACTIVE_STATUS, ANET_WEBHOOK_INACTIVE_WORDS } from "@/lib/connectors/authorizenet/spec";
 import { CALENDLY_INVALID_WORDS, CALENDLY_TEXTS } from "@/lib/connectors/calendly/spec";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
-import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
+import { RESEND_INVALID_WORDS, repliesLine } from "@/lib/connectors/resend/spec";
 import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
 import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 import { CALLS_BILLED, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
@@ -209,6 +209,7 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
           {rest && <p className="max-w-prose text-sm">{rest}</p>}
           {allowed && <p className="text-sm">{allowed}</p>}
           {notAllowed && <p className="text-sm">{notAllowed}</p>}
+          {card.key === "resend" && connection?.status === "connected" && <p className="text-sm">{repliesLine(!!connection.scopes?.includes("receiving"))}</p>}
           {card.key === "calendly" && connection?.status === "connected" && (
             <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
           )}

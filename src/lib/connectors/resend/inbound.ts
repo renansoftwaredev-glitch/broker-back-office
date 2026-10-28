@@ -1,0 +1,163 @@
+// Replies to the client's email through its own Resend account (Task R6d-3; spec R6d "Reading"; EN428 C27). The client's mail carries a
+// Reply-To on its reply subdomain (reply-address.ts, set by the sender in client.ts); Resend receives the reply and posts email.received to
+// the client's own webhook (webhook.ts checks the signature first). The event holds metadata only, so the email is read once through Resend's
+// Receiving API (GET /emails/receiving/{id}) with the client's own key. It is stored as an inbound email of the contact the sender's address
+// belongs to, else the contact its reply address names, else a new contact (an unknown sender is a normal inbound thread, never dropped;
+// EN428 C27); then message.replied once, so a sequence set to stop on a reply ends. Only the sender, the subject and the text are kept (the
+// Conversations thread); no payload, header or address goes into a log (codes and the client's id only).
+import "server-only";
+import { z } from "zod";
+import { DbError, ProviderError } from "@/lib/automation/errors";
+import { prepareImportRows } from "@/lib/contacts/prepare-import";
+import type { Json } from "@/lib/database.types";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { replyDomainOf } from "./spec";
+import { resendCall, resendKey } from "./client";
+import { replyContactOf } from "./reply-address";
+
+const MAX_SUBJECT = 300; // [A] as the outreach replies (R6d-1)
+const MAX_BODY = 20_000; // [A] the messages body's own bound elsewhere (20,000)
+const EMAIL = z.email();
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown) => (typeof value === "string" ? value : null);
+
+export type Received = { from: string; first: string | null; last: string | null; subject: string | null; body: string; automatic: boolean };
+
+// ponytail: a plain HTML-to-text pass (scripts, styles and the head out, a line per block or break, five entities); a mail with only an
+// HTML part is rare from a person's reply. Use a parser if HTML-only replies read badly.
+function htmlText(html: string): string {
+  let page = html;
+  const uri = /^data:([^,]*),/i.exec(page);
+  if (uri) {
+    const payload = page.slice(uri[0].length);
+    try {
+      page = /;base64$/i.test(uri[1]!) ? Buffer.from(payload, "base64").toString("utf8") : decodeURIComponent(payload);
+    } catch {
+      return "";
+    }
+  }
+  return page
+    .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+// The display name of a From header ("Ana Lopez" <ana@example.test>), first word and the rest; none when it is only the address.
+function nameOf(header: string | null): { first: string | null; last: string | null } {
+  const display = header && header.includes("<") ? header.slice(0, header.indexOf("<")).trim().replace(/^"|"$/g, "").trim() : "";
+  if (!display || display.includes("@")) return { first: null, last: null };
+  const [first, ...rest] = display.split(/\s+/);
+  return { first: first!.slice(0, 100), last: rest.length ? rest.join(" ").slice(0, 100) : null };
+}
+
+/** A received email as Resend's Receiving API gives it, read as what Conversations keeps; null without a sender address. */
+export function readReceived(answer: unknown): Received | null {
+  if (!isRecord(answer)) return null;
+  const given = text(answer.from) ?? ""; // the bare address (Resend's docs); "Name <address>" read too, should it come
+  const from = (/<([^>]+)>/.exec(given)?.[1] ?? given).trim().toLowerCase();
+  if (!EMAIL.safeParse(from).success) return null;
+  const headers = isRecord(answer.headers) ? Object.fromEntries(Object.entries(answer.headers).map(([k, v]) => [k.toLowerCase(), text(v)])) : {};
+  const raw = text(answer.text)?.trim() ? text(answer.text)! : text(answer.html) ? htmlText(text(answer.html)!) : "";
+  const body = raw.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_BODY);
+  const subject = text(answer.subject)?.trim().slice(0, MAX_SUBJECT) || null;
+  // RFC 3834: Auto-Submitted other than "no" is an automatic answer (an out-of-office): kept in the thread, ends nothing
+  const auto = headers["auto-submitted"];
+  return { from, ...nameOf(headers.from ?? null), subject, body, automatic: !!auto && auto.trim().toLowerCase() !== "no" };
+}
+
+export type InboundOutcome = "stored" | "duplicate" | "ignored" | "unreadable";
+
+// The client's contact for a reply: by the sender's address (contacts.email_key, the stored lower-case address and its index), else by the
+// reply address it was sent to, else a new contact (a lead from "Email", made as the inbound text's are: fill-only import, then a lead).
+async function contactFor(db: ScopedDb, clientId: number, mail: Received, replyTo: string[], replyDomain: string): Promise<number | null> {
+  const byAddress = await db.select("contacts", "id").eq("email_key", mail.from).order("id").limit(1).maybeSingle();
+  if (byAddress.error) throw new DbError("find the contact", byAddress.error.code);
+  if (byAddress.data) return (byAddress.data as { id: number }).id;
+  for (const address of replyTo) {
+    const named = replyContactOf(address, clientId, replyDomain);
+    if (named === null) continue;
+    const found = await db.select("contacts", "id").eq("id", named).maybeSingle();
+    if (found.error) throw new DbError("find the contact", found.error.code);
+    if (found.data) return named;
+  }
+  const row = prepareImportRows([{ email: mail.from, first_name: mail.first ?? undefined, last_name: mail.last ?? undefined, source: "Email" }], []).rows[0];
+  if (!row?.email) return null;
+  const imported = await db.rpc("import_contacts", { p_rows: [row] as unknown as Json, p_fill_only: true });
+  if (imported.error) throw new DbError("save the contact", imported.error.code);
+  const made = imported.data?.[0];
+  if (!made?.contact_id) return null;
+  if (made.created) {
+    const lead = await db.update("contacts", { imported_at: null }).eq("id", made.contact_id);
+    if (lead.error) throw new DbError("mark the lead", lead.error.code);
+  }
+  return made.contact_id;
+}
+
+/**
+ * One email.received event of the client (its signature already checked). Mail to no address on the client's reply subdomain is not ours
+ * ("ignored", nothing read). A read Resend refuses for good (a 4xx: the email or the key is gone) is "unreadable", logged by code (a retry
+ * would fail the same way); a Resend outage throws, so the route answers 500 and Resend tries again. Stored once per email (messages'
+ * provider id); a delivery that finds it stored still queues its message.replied, so a retry after a failure never loses it.
+ */
+export async function receiveResendInbound(db: ScopedDb, clientId: number, emailId: string, data: Record<string, unknown>): Promise<InboundOutcome> {
+  const unreadable = (code: string) => {
+    console.error("resend inbound: not read", { code, clientId });
+    return "unreadable" as const;
+  };
+  let connection: { key: string; from: string };
+  try {
+    connection = await resendKey(db, { connected: false });
+  } catch (error) {
+    if (error instanceof ProviderError && error.code === "RESEND_NOT_CONNECTED") return unreadable(error.code);
+    throw error;
+  }
+  const replyDomain = replyDomainOf(connection.from.slice(connection.from.lastIndexOf("@") + 1));
+  const recipients = ["to", "cc", "received_for"].flatMap((field) => (Array.isArray(data[field]) ? (data[field] as unknown[]) : [])).filter((v): v is string => typeof v === "string");
+  const replyTo = recipients.map((a) => (/<([^>]+)>/.exec(a)?.[1] ?? a).trim()).filter((a) => a.toLowerCase().endsWith(`@${replyDomain}`));
+  if (replyTo.length === 0) return "ignored";
+
+  let answer: unknown;
+  try {
+    answer = await resendCall<unknown>(clientId, connection.key, `/emails/receiving/${encodeURIComponent(emailId)}`);
+  } catch (error) {
+    const lasting = error instanceof ProviderError && error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+    if (lasting) return unreadable(error.code);
+    throw error;
+  }
+  const mail = readReceived(answer);
+  if (!mail) return unreadable("RESEND_INBOUND_NO_SENDER");
+  const contactId = await contactFor(db, clientId, mail, replyTo, replyDomain);
+  if (contactId === null) return unreadable("RESEND_INBOUND_NO_CONTACT");
+
+  const stored = await db.insert("messages", { contact_id: contactId, channel: "email", direction: "in", status: "received", provider: "resend", provider_id: emailId, subject: mail.subject, body: mail.body });
+  let outcome: InboundOutcome = "stored";
+  let replier = contactId;
+  if (stored.error?.code === "23505") {
+    const earlier = await db.select("messages", "contact_id").eq("provider", "resend").eq("provider_id", emailId).eq("direction", "in").maybeSingle();
+    if (earlier.error) throw new DbError("read the stored reply", earlier.error.code);
+    const was = (earlier.data as { contact_id: number | null } | null)?.contact_id;
+    if (!was) return "duplicate"; // that id is another row's: nothing more
+    [outcome, replier] = ["duplicate", was];
+  } else if (stored.error) throw new DbError("store the reply", stored.error.code);
+
+  if (!mail.automatic) {
+    const added = await db.rpc("engine_event_add", {
+      p_kind: "message.replied",
+      p_source: "resend",
+      p_external_id: emailId,
+      p_subject_type: "contact",
+      p_subject_id: replier,
+      p_contact_id: replier,
+      p_payload: { match: { channel: "email" } },
+    });
+    if (added.error) throw new DbError("queue the reply", added.error.code);
+  }
+  return outcome;
+}

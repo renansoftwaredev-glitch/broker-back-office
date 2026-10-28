@@ -154,6 +154,7 @@ function Records({ view }: { view: DomainView }) {
       setCopied("Copy did not work here: select the value and copy it.");
     }
   }
+  const replies = view.replies;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <p className="text-sm font-medium">
@@ -163,23 +164,42 @@ function Records({ view }: { view: DomainView }) {
       {!view.sendable && (
         <p className="meta">Add each record at the company that hosts your domain&apos;s DNS. It can take a while before Resend finds them; press Check again.</p>
       )}
-      <ul aria-label="DNS records to add" className="flex flex-col gap-3">
-        {view.records.map((r) => (
-          <li key={`${r.type} ${r.name} ${r.value}`} className="flex min-w-0 flex-col gap-1 rounded-md border p-3 text-sm">
-            <p className="font-medium">
-              {r.type} · {r.name}
-              {r.priority !== undefined && ` · Priority ${r.priority}`}
-              {r.ttl && ` · TTL ${r.ttl}`}
-            </p>
-            <p className="font-mono text-xs break-all">{r.value}</p>
-            <p className="meta">{RECORD_STATUS_WORDS[r.status] ?? r.status}</p>
-            <div>
-              <Button type="button" variant="outline" size="sm" onClick={() => copy(r)} aria-label={`Copy the value of ${recordName(r)}`}>Copy</Button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      <RecordList label="DNS records to add" records={view.records} onCopy={copy} />
+      {/* Task R6d-3: the reply subdomain, where replies to the client's email come back into Conversations */}
+      {replies && (
+        <>
+          <p className="text-sm font-medium">
+            Replies, {replies.domain}: {replies.words}
+          </p>
+          {!replies.receiving && replies.records.length > 0 && (
+            <p className="meta">Add this record too, at the same DNS host, so replies to your email come back into Conversations. Then press Check again.</p>
+          )}
+          <RecordList label="DNS record for replies" records={replies.records} onCopy={copy} />
+        </>
+      )}
       <p role="status" className="min-h-5 text-sm">{copied}</p>
     </div>
+  );
+}
+
+function RecordList({ label, records, onCopy }: { label: string; records: ResendRecord[]; onCopy(record: ResendRecord): void }) {
+  if (records.length === 0) return null;
+  return (
+    <ul aria-label={label} className="flex flex-col gap-3">
+      {records.map((r) => (
+        <li key={`${r.type} ${r.name} ${r.value}`} className="flex min-w-0 flex-col gap-1 rounded-md border p-3 text-sm">
+          <p className="font-medium">
+            {r.type} · {r.name}
+            {r.priority !== undefined && ` · Priority ${r.priority}`}
+            {r.ttl && ` · TTL ${r.ttl}`}
+          </p>
+          <p className="font-mono text-xs break-all">{r.value}</p>
+          <p className="meta">{RECORD_STATUS_WORDS[r.status] ?? r.status}</p>
+          <div>
+            <Button type="button" variant="outline" size="sm" onClick={() => onCopy(r)} aria-label={`Copy the value of ${recordName(r)}`}>Copy</Button>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }

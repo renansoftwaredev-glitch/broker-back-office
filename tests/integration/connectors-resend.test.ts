@@ -20,7 +20,7 @@ import { type MockResendAccount, type ResendMock, startResendMock } from "./mock
 
 const admin = localAdmin();
 const APP = "http://app.example.test";
-const EVENTS = ["email.delivered", "email.delivery_delayed", "email.bounced", "email.complained", "email.failed", "email.suppressed"];
+const EVENTS = ["email.delivered", "email.delivery_delayed", "email.bounced", "email.complained", "email.failed", "email.suppressed", "email.received"];
 let fx: Fixture;
 let owner: Member;
 let staff: Member;
@@ -192,7 +192,7 @@ test("connect stores the client's key in Vault and never returns or logs it", as
   expect(JSON.stringify(result)).not.toContain(secretOf(account));
   // connecting again reuses the domain and the webhook in the client's account, and the address stays the same
   expect(await connect(c, account, domain)).toMatchObject({ ok: true });
-  expect(account.domains).toHaveLength(1);
+  expect(account.domains.map((d) => d.name)).toEqual([domain, `reply.${domain}`]); // the domain and its reply subdomain (Task R6d-3), each once
   expect(account.webhooks).toHaveLength(1);
   expect((await endpointOf(c)).public_id).toBe(endpoint.public_id);
   // the audit row names the provider only (Task 20's trigger)

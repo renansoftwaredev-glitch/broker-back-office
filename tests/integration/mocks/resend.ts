@@ -4,7 +4,12 @@
 //   GET  /domains                  the account's domains           POST /domains {name}          add one (its DNS records, not_started)
 //   GET  /domains/{id}             one domain with its records     POST /domains/{id}/verify     start a check ({object, id} only, row 13)
 //   GET  /webhooks                 the account's webhooks          POST /webhooks {endpoint, events}   add one (its signing_secret, row 25)
+//   PATCH /webhooks/{id} {events}  change its events ({object, id})
 //   POST /emails                   send (from, to, subject, text, headers, reply_to; the Idempotency-Key header, row 22)
+//   GET  /emails/receiving/{id}    one received email (Task R6d-3: from, to, cc, subject, text, html, headers, message_id)
+// Task R6d-3: POST /domains takes `capabilities` ({sending, receiving}); a domain for receiving only gets one MX record [mock: its name and
+// value are the mock's own; the app shows whatever Resend gives]. `receive()` puts a received email in an account and returns the
+// email.received event Resend would post (metadata only: no body, no headers); `failReceive` answers the next reads instead.
 // Every request needs `Authorization: Bearer <key>` of an account's key: an unknown key 401, a key turned off 403 restricted_api_key ("API key
 // is not active"), a sending-only key 401 restricted_api_key on anything but a send (rows 1, 3, 5). A verify moves a domain to verified once
 // the test says the owner added the records (`domain.dnsAdded`), else to pending. A send from a domain that is not verified in that account is
@@ -15,9 +20,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 
 export type MockRecord = { record: string; name: string; type: string; value: string; ttl: string; status: string; priority?: number };
-export type MockDomain = { id: string; name: string; status: string; records: MockRecord[]; dnsAdded: boolean; verifyCalls: number; capabilities?: { sending: string } };
+export type MockDomain = { id: string; name: string; status: string; records: MockRecord[]; dnsAdded: boolean; verifyCalls: number; capabilities?: { sending: string; receiving?: string } };
 export type MockWebhook = { id: string; endpoint: string; events: string[]; signing_secret: string };
 export type MockEmail = { id: string; from: string; to: string[]; subject: string; text: string; headers: Record<string, string>; reply_to?: string; key: string | null; body: string };
+export type MockReceived = { id: string; from: string; to: string[]; cc: string[]; subject: string; text: string | null; html: string | null; headers: Record<string, string>; message_id: string; created_at: string };
 export type MockResendAccount = {
   key: string;
   permission: "full_access" | "sending_access";
@@ -25,6 +31,7 @@ export type MockResendAccount = {
   domains: MockDomain[];
   webhooks: MockWebhook[];
   emails: MockEmail[];
+  received: MockReceived[];
 };
 export type MockAnswer = { status: number; body?: unknown };
 
@@ -35,6 +42,13 @@ export type ResendMock = {
   addAccount(options?: Partial<Pick<MockResendAccount, "permission" | "active">>): MockResendAccount;
   /** The next answers for a send instead of accepting it, one per send, in order (a 5xx still sends when `sent` is true). */
   failSend: (MockAnswer & { sent?: boolean })[];
+  /** Task R6d-3: an email that reached the account's receiving domain, and the email.received event Resend posts about it. */
+  receive(
+    account: MockResendAccount,
+    mail: { from: string; name?: string; to: string[]; cc?: string[]; subject?: string; text?: string | null; html?: string | null; headers?: Record<string, string> },
+  ): { email: MockReceived; event: { type: "email.received"; created_at: string; data: Record<string, unknown> } };
+  /** The next answers for a read of a received email instead of the email, one per read, in order. */
+  failReceive: MockAnswer[];
   /** Every request: method, path, the account's key (or null), the Idempotency-Key header and the JSON body. */
   requests: { method: string; path: string; key: string | null; idempotencyKey: string | null; body: unknown }[];
   close(): Promise<void>;
@@ -71,11 +85,30 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
     url: "",
     accounts: new Map(),
     addAccount({ permission = "full_access", active = true } = {}) {
-      const account: MockResendAccount = { key: `re_${randomBytes(16).toString("hex")}`, permission, active, domains: [], webhooks: [], emails: [] };
+      const account: MockResendAccount = { key: `re_${randomBytes(16).toString("hex")}`, permission, active, domains: [], webhooks: [], emails: [], received: [] };
       mock.accounts.set(account.key, account);
       return account;
     },
     failSend: [],
+    receive(account, mail) {
+      const created = new Date().toISOString();
+      const email: MockReceived = {
+        id: randomUUID(),
+        from: mail.from,
+        to: mail.to,
+        cc: mail.cc ?? [],
+        subject: mail.subject ?? "Re: Your visit",
+        text: mail.text === undefined ? "Yes, please call me." : mail.text,
+        html: mail.html ?? null,
+        headers: { from: mail.name ? `${mail.name} <${mail.from}>` : mail.from, "mime-version": "1.0", ...mail.headers },
+        message_id: `<${randomUUID()}@mail.example.test>`,
+        created_at: created,
+      };
+      account.received.push(email);
+      const data = { email_id: email.id, created_at: created, from: email.from, to: email.to, cc: email.cc, bcc: [], received_for: [], message_id: email.message_id, subject: email.subject, attachments: [] };
+      return { email, event: { type: "email.received", created_at: created, data } };
+    },
+    failReceive: [],
     requests: [],
     close: () => new Promise((resolve, reject) => holder.server!.close((error) => (error ? reject(error) : resolve()))),
   };
@@ -99,7 +132,7 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const path = new URL(request.url ?? "/", "http://mock").pathname;
     const method = request.method ?? "GET";
-    const { body } = method === "POST" ? await readJson(request) : { body: null };
+    const { body } = method === "POST" || method === "PATCH" ? await readJson(request) : { body: null };
     const key = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1] ?? null;
     const idempotencyKey = typeof request.headers["idempotency-key"] === "string" ? request.headers["idempotency-key"] : null;
     mock.requests.push({ method, path, key, idempotencyKey, body });
@@ -117,7 +150,15 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
       const name = typeof input.name === "string" ? input.name : "";
       if (!name) return send(response, ERROR(422, "missing_required_field", "Missing `name` field."));
       if (domainOwner(name)) return send(response, ERROR(403, "validation_error", `The ${name} domain has been registered already.`));
-      const domain: MockDomain = { id: randomUUID(), name, status: "not_started", records: recordsFor(), dnsAdded: false, verifyCalls: 0 };
+      const asked = (input.capabilities ?? {}) as { sending?: unknown; receiving?: unknown };
+      const sending = asked.sending === "disabled" ? "disabled" : "enabled";
+      const receiving = asked.receiving === "enabled" ? "enabled" : "disabled";
+      if (sending === "disabled" && receiving === "disabled") return send(response, ERROR(422, "validation_error", "At least one capability must be enabled."));
+      const records = [
+        ...(sending === "enabled" ? recordsFor() : []),
+        ...(receiving === "enabled" ? [{ record: "Receiving", name, type: "MX", value: "inbound-smtp.us-east-1.amazonaws.com", ttl: "Auto", status: "not_started", priority: 10 }] : []),
+      ];
+      const domain: MockDomain = { id: randomUUID(), name, status: "not_started", records, dnsAdded: false, verifyCalls: 0, ...(input.capabilities !== undefined && { capabilities: { sending, receiving } }) };
       account.domains.push(domain);
       return ok(response, domainJson(domain), 201);
     }
@@ -138,6 +179,20 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
       const webhook: MockWebhook = { id: randomUUID(), endpoint: input.endpoint, events: input.events as string[], signing_secret: `whsec_${randomBytes(24).toString("base64")}` };
       account.webhooks.push(webhook);
       return ok(response, { object: "webhook", id: webhook.id, signing_secret: webhook.signing_secret }, 201);
+    }
+    if ((m = /^\/webhooks\/([0-9a-f-]{36})$/.exec(path)) && method === "PATCH") {
+      const webhook = account.webhooks.find((w) => w.id === m![1]);
+      if (!webhook) return send(response, ERROR(404, "not_found", "Webhook not found"));
+      if (input.events !== undefined && !Array.isArray(input.events)) return send(response, ERROR(422, "validation_error", "Invalid webhook."));
+      if (Array.isArray(input.events)) webhook.events = input.events as string[];
+      return ok(response, { object: "webhook", id: webhook.id });
+    }
+    if ((m = /^\/emails\/receiving\/([^/]+)$/.exec(path)) && method === "GET") {
+      const fail = mock.failReceive.shift();
+      if (fail) return send(response, fail);
+      const email = account.received.find((e) => e.id === decodeURIComponent(m![1]!));
+      if (!email) return send(response, ERROR(404, "not_found", "Email not found"));
+      return ok(response, { object: "email", ...email, bcc: [], reply_to: [], received_for: [], authentication: { spf: "pass", dkim: "pass", dmarc: "pass" }, attachments: [] });
     }
     if (isSend) {
       const from = typeof input.from === "string" ? input.from : "";

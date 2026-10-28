@@ -1,4 +1,5 @@
 import { DbError } from "@/lib/automation/errors";
+import { kickEngine } from "@/lib/automation/kick";
 import { readEvent, receiveResendEvent } from "@/lib/connectors/resend/webhook";
 import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -12,7 +13,8 @@ import { failureCode } from "@/lib/sync/worker";
 // switch the webhook off). Then the Svix signature is checked with this endpoint's own secret before anything is written (else 401).
 // Outside the proxy's session check (src/proxy.ts): the signature guards it. The body and the secret are never logged; logs hold codes and
 // ids only. Never cached. Health: a failure counts under "app" (watched()); only this route's own answer to a well-signed delivery clears
-// it (Task 92, the Task 89 re-review 2 R2-1 shape: the 200s above never do).
+// it (Task 92, the Task 89 re-review 2 R2-1 shape: the 200s above never do). Task R6d-3: the same webhook also posts email.received (a reply
+// to the client's reply subdomain), read through Resend's Receiving API inside the 20 seconds (connectors/resend/inbound.ts).
 export const maxDuration = 20;
 
 const PUBLIC_ID = /^[A-Za-z0-9_-]{24}$/;
@@ -38,7 +40,9 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/resen
       matched = ok;
       noteWebhook("resend", String(data.client_id), !ok);
     };
-    const status = await receiveResendEvent(scopedDb(admin, data.client_id), data.id, request.headers, raw, Math.floor(Date.now() / 1000), onCheck);
+    // Task R6d-3: a reply (email.received) is read with the client's key; a stored one resumes or stops runs within the minute
+    const inbound = { clientId: data.client_id, onReply: kickEngine };
+    const status = await receiveResendEvent(scopedDb(admin, data.client_id), data.id, request.headers, raw, Math.floor(Date.now() / 1000), onCheck, inbound);
     if (status === null) return nothingHere(); // its secret is gone
     if (matched && status === 200) noteWebhook("resend", "app", false); // its own 200 to a well-signed delivery clears the "app" streak (R2-1)
     return reply(status);

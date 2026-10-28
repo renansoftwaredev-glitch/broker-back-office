@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { resendError } from "@/lib/connectors/resend/client";
-import { domainState, keyWords, RECORD_STATUS_WORDS } from "@/lib/connectors/resend/spec";
+import { readReceived } from "@/lib/connectors/resend/inbound";
+import { replyAddress, replyContactOf } from "@/lib/connectors/resend/reply-address";
+import { domainState, keyWords, RECORD_STATUS_WORDS, replyDomainOf, replyState } from "@/lib/connectors/resend/spec";
 
 // The client's own Resend account (engine Task 58): the Svix (Standard Webhooks) signature with the official test vector, the key errors
 // in words (EN137), the domain statuses in words (EN138) and Resend's errors by name (verify rows 5, 22, 42).
@@ -77,4 +79,54 @@ test("Resend's errors by name: limits wait, quotas hold, a reused key is never s
   expect(resendError(401, { name: "missing_api_key" })).toBeNull(); // RESEND_HTTP_401: auth, the connection waits for the owner
   expect(resendError(422, { name: "validation_error" })).toBeNull(); // RESEND_HTTP_422 from providerFetch
   expect(resendError(500, "<html>")).toBeNull();
+});
+
+// Task R6d-3: the reply address names the contact a reply belongs to, signed for the client; only the app's own secret makes or reads one.
+test("a reply address names the contact, signed for its client; any other tag, client, domain or secret reads as nobody", () => {
+  const secret = "unit-reply-secret-0123456789abcdefghij";
+  const address = replyAddress(7, 1234, "reply.mail.acme.test", secret)!;
+  expect(address).toMatch(/^r-ya-[0-9a-f]{20}@reply\.mail\.acme\.test$/); // 1234 in base 36, then an 80-bit tag, all lower case
+  expect(address.length).toBeLessThanOrEqual(64 + 1 + "reply.mail.acme.test".length);
+  expect(replyContactOf(address, 7, "reply.mail.acme.test", secret)).toBe(1234);
+  expect(replyContactOf(address.toUpperCase(), 7, "reply.mail.acme.test", secret)).toBe(1234); // a server that changes the case
+  expect(replyContactOf(address, 8, "reply.mail.acme.test", secret)).toBeNull(); // another client
+  expect(replyContactOf(address, 7, "reply.other.test", secret)).toBeNull(); // another domain
+  expect(replyContactOf(address, 7, "reply.mail.acme.test", `${secret}x`)).toBeNull(); // another secret
+  const tag = /-([0-9a-f]{20})@/.exec(address)![1]!;
+  expect(replyContactOf(address.replace(tag, `${tag.slice(0, 19)}${tag.at(-1) === "0" ? "1" : "0"}`), 7, "reply.mail.acme.test", secret)).toBeNull();
+  expect(replyContactOf(address.replace("r-ya-", "r-yb-"), 7, "reply.mail.acme.test", secret)).toBeNull(); // another contact, same tag
+  expect(replyContactOf("reply@reply.mail.acme.test", 7, "reply.mail.acme.test", secret)).toBeNull();
+  // without a usable secret nothing is made or read
+  expect(replyAddress(7, 1234, "reply.mail.acme.test", "short")).toBeNull();
+  expect(replyAddress(7, 1234, "reply.mail.acme.test", undefined)).toBeNull();
+  expect(replyContactOf(address, 7, "reply.mail.acme.test", undefined)).toBeNull();
+  expect(replyDomainOf("Mail.Acme.test")).toBe("reply.mail.acme.test");
+});
+
+test("the reply subdomain's status in plain words: only a verified one receives", () => {
+  expect(replyState({ status: "verified" })).toEqual({ receiving: true, words: "Replies arrive in Conversations" });
+  expect(replyState({ status: "not_started" })).toEqual({ receiving: false, words: "Waiting for your DNS record" });
+  expect(replyState({ status: "pending" })).toEqual({ receiving: false, words: "Waiting for your DNS record" });
+  expect(replyState({ status: "failed" })).toEqual({ receiving: false, words: "Resend could not find the record; check it and press Check again" });
+  expect(replyState({ status: "partially_verified" })).toEqual({ receiving: false, words: "Resend says: partially verified" });
+  expect(replyState({ status: "temporary_failure" })).toEqual({ receiving: false, words: "Resend could not check right now; press Check again later" });
+});
+
+test("a received email reads as its sender, name, subject and text; HTML only becomes text; an automatic answer says so", () => {
+  const base = { from: "Ana@Example.test", subject: "Re: Hi", text: "Yes please.\r\n", html: null, headers: { from: '"Ana Lopez" <ana@example.test>' } };
+  expect(readReceived(base)).toEqual({ from: "ana@example.test", first: "Ana", last: "Lopez", subject: "Re: Hi", body: "Yes please.", automatic: false });
+  expect(readReceived({ ...base, headers: { from: "ana@example.test" } })).toMatchObject({ first: null, last: null });
+  expect(readReceived({ ...base, from: "Ana <Ana@Example.test>" })).toMatchObject({ from: "ana@example.test" });
+  expect(readReceived({ ...base, headers: { from: "Cher <ana@example.test>" } })).toMatchObject({ first: "Cher", last: null });
+  // no text part: the HTML as text (tags, styles and scripts out, entities read, a line per paragraph or break)
+  const html = "<html><head><style>p{color:red}</style></head><body><p>Yes &amp; thanks</p><div>Call me<br>at 3</div><script>x()</script></body></html>";
+  expect(readReceived({ ...base, text: null, html })!.body).toBe("Yes & thanks\nCall me\nat 3");
+  expect(readReceived({ ...base, text: null, html: `data:text/html;base64,${Buffer.from("<p>Hi there</p>").toString("base64")}` })!.body).toBe("Hi there");
+  // Auto-Submitted other than "no" (RFC 3834) is an automatic answer
+  expect(readReceived({ ...base, headers: { ...base.headers, "auto-submitted": "auto-replied" } })!.automatic).toBe(true);
+  expect(readReceived({ ...base, headers: { ...base.headers, "auto-submitted": "no" } })!.automatic).toBe(false);
+  // a body and a subject past their caps are cut; no sender address reads as nothing
+  expect(readReceived({ ...base, text: "a".repeat(30_000), subject: "s".repeat(400) })).toMatchObject({ body: "a".repeat(20_000), subject: "s".repeat(300) });
+  expect(readReceived({ ...base, from: "not an address" })).toBeNull();
+  expect(readReceived(null)).toBeNull();
 });

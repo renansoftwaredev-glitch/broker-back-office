@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa, openConnection } from "./helpers";
@@ -83,5 +84,46 @@ test.describe.serial("resend", () => {
     expect(violations.map((v) => v.id)).toEqual([]);
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the card does not scroll sideways").toBe(true);
+  });
+
+  // Task R6d-3: the reply subdomain's MX record on the card; once Resend finds it, a reply from someone the client never had lands in
+  // Conversations as a new inbound thread (EN428 C27). The reply is the mock's email.received, signed with the webhook's own secret and
+  // posted to the address the app gave Resend.
+  test("the card lists the record for replies, and a reply from a new sender opens a thread in Conversations", async ({ page, request }) => {
+    const [account] = resend.accounts.values();
+    const replies = account!.domains.find((d) => d.name === `reply.${DOMAIN}`)!;
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/connections`);
+    await hydrated(page);
+    const resendCard = card(page);
+    await openConnection(resendCard);
+    await expect(resendCard).toContainText("Replies are not read yet. Add the record for replies at your domain host, then press Check again.");
+    await resendCard.getByRole("button", { name: "Check again" }).click();
+    const record = resendCard.getByRole("list", { name: "DNS record for replies" }).getByRole("listitem");
+    await expect(record).toHaveCount(1);
+    await expect(record).toContainText("MX");
+    await expect(resendCard).toContainText(`Replies, reply.${DOMAIN}: Waiting for your DNS record`);
+    replies.dnsAdded = true;
+    await resendCard.getByRole("button", { name: "Check again" }).click();
+    await expect(resendCard).toContainText(`Replies, reply.${DOMAIN}: Replies arrive in Conversations`);
+    await expect(resendCard).toContainText("Replies to this client's email arrive in Conversations.");
+
+    const { event } = resend.receive(account!, { from: "sam.e2e@newcomer.example.test", name: "Sam Rivera", to: [`reply@reply.${DOMAIN}`], subject: "Do you do roofs?", text: "Hi, do you do roofs?" });
+    const [hook] = account!.webhooks;
+    const raw = JSON.stringify(event);
+    const id = `msg_${Date.now()}e2e`;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const posted = await request.post(hook!.endpoint, {
+      headers: { "content-type": "application/json", "svix-id": id, "svix-timestamp": String(timestamp), "svix-signature": signStandardWebhook(hook!.signing_secret, id, timestamp, raw) },
+      data: raw,
+    });
+    expect(posted.status()).toBe(200);
+    await page.goto(`/clients/${clientId}/conversations`);
+    await hydrated(page);
+    const row = page.getByRole("list", { name: "Conversations" }).getByRole("link", { name: /^Sam Rivera, unread, Email/ });
+    await expect(row).toContainText("Hi, do you do roofs?");
+    await row.click();
+    const thread = page.getByRole("region", { name: /^Messages and calls with Sam Rivera/ });
+    await expect(thread).toContainText("Hi, do you do roofs?");
   });
 });
