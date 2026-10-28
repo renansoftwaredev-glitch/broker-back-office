@@ -228,3 +228,16 @@ const AND = new Intl.ListFormat("en-US", { type: "conjunction" });
 /** Which of the lead's numbered facts an email states (fix round 1, EN462, R8): "fact 2", "facts 2 and 3"; null for none. */
 export const statedWords = (numbers: number[]): string | null =>
   numbers.length === 0 ? null : `It states ${numbers.length === 1 ? "fact" : "facts"} ${AND.format(numbers.map(String))} of this lead.`;
+
+// Task R6d-1 fix round 1 (Ruling EN468 Q6): why an address, domain or number is blocked, by its block's source (private.outreach_blocks.source),
+// for any page that says so; the reply sources R6d-1 added included
+export const BLOCK_SOURCE_WORDS: Record<string, string> = {
+  unsubscribe: "Used the stop link in a prospecting email",
+  stop_reply: "Replied asking us to stop",
+  complaint: "Called our email spam or abuse",
+  manual: "Added to Do not contact by a person",
+  erasure: "Erased on request",
+  do_not_call: "Asked not to be called",
+  bounce: "The address does not exist (its email bounced)",
+  not_interested: "Replied not interested",
+};

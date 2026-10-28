@@ -11,7 +11,8 @@
 //    ai_usage_add); a reply that passes every check (and names no day or time the thread lacks) goes through the one-off send and every
 //    gate (message_begin: consent, quiet hours, DND, opt-out, caps; the request id is the burst's, so a retried claim never sends twice),
 //    marked ai_assist 'auto' with what it used (the input keys and the thread's message ids, never the prompt); anything else hands over.
-//  * Task R6d-1: a contact who is an outreach lead (a run found them) is always handed over, before any AI call.
+//  * Task R6d-1: a contact who is a prospecting lead (a prospecting run found them; never a win-back contact) is always handed over, before any
+//    AI call; fix round 1 (EN468 Q5): Auto-suggest calls no model for one either.
 //  * Auto-suggest (the switch on, and Auto-pilot not answering): one "reply" suggestion for the composer, stored with its nonce; nothing sent.
 // Logs are codes and ids only.
 import "server-only";
@@ -148,6 +149,11 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   const pause = conversation.data as { ai_pause: string | null; ai_paused_at: string | null };
   const lastStaffAt = (staff.data?.[0] as { created_at: string } | undefined)?.created_at ?? null;
   const state = hoursState({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now });
+  // Task R6d-1 fix round 1 (Ruling EN468 Q5): a prospecting lead (never a client account's win-back contact): Auto-pilot hands it over, and
+  // Auto-suggest calls no model for it until R6d-2's answers (C227)
+  const runIds = (must(await db.select("outbound_leads", "run_id").eq("contact_id", contactId), "check for an outreach lead") as { run_id: number }[]).map((l) => l.run_id);
+  const prospect = runIds.length > 0
+    && (must(await db.select("outbound_runs", "id").in("id", runIds).eq("kind", "prospecting").limit(1), "check the lead's run") as unknown[]).length > 0;
   if (switches.auto_pilot && pauseOf({ aiPause: pause.ai_pause, aiPausedAt: pause.ai_paused_at, lastStaffAt, now }) === null) {
     const handover = async (reason: HandoverReason): Promise<Outcome> => {
       must(
@@ -157,8 +163,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       return "handover";
     };
     // Task R6d-1 (spec R6d): a prospect a run found is never answered by Auto-pilot: handed to a person before anything else
-    const prospect = must(await db.select("outbound_leads", "id").eq("contact_id", contactId).limit(1), "check for an outreach lead") as unknown[];
-    if (prospect.length > 0) return handover("outreach");
+    if (prospect) return handover("outreach");
     if (row.late) return handover("late");
     if (crossed) return handover("crossed");
     if (!state.open || row.quiet_until) {
@@ -215,7 +220,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     return handover(UNSENT.has(result.code) ? "unsent" : "blocked");
   }
 
-  if (!switches.auto_suggest || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
+  if (!switches.auto_suggest || prospect || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
   let out: Awaited<ReturnType<typeof runAiStep>>;
   try {
     out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });

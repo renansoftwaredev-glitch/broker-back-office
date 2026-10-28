@@ -316,6 +316,28 @@ test("an outreach contact is handed over: a task for the owner, the tag, the pau
   expect(await handedOver(c)).toEqual({ pause: "outreach", tags: ["needs_a_person"], tasks: [{ title: "Reply to Ana: the contact is a prospect from outreach, and a person answers every prospect", assignee_user_id: owner.id }] });
 });
 
+// R6d-1 fix round 1 (Ruling EN468 Q5): no Auto-suggest model call for a prospecting lead until R6d-2's answers (C227); and the handover is a
+// prospecting lead's only: a client account's win-back contact is answered as any contact is
+test("auto-suggest makes no model call for a prospecting lead", async () => {
+  const c = await client("Prospect suggest", { autoPilot: false, autoSuggest: true });
+  const run = ok(await admin.from("outbound_runs").insert({ client_id: c.clientId, kind: "prospecting", name: "Tampa HVAC", status: "running", email_mode: "by_hand" }).select("id").single(), "a run").id;
+  const company = ok(await admin.from("companies").insert({ client_id: c.clientId, name: "Harbor Air" }).select("id").single(), "Ana's business").id;
+  ok(await admin.from("outbound_leads").insert({ client_id: c.clientId, run_id: run, company_id: company, contact_id: c.contactId, state: "contacted" }).select("id"), "Ana is a lead");
+  await textIn(c, "Thanks, what did you find on our website?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(ok(await admin.from("conversation_suggestions").select("body").eq("conversation_id", c.conversationId), "the suggestion")).toEqual([]);
+});
+
+test("a client account's win-back contact is not handed over as a prospect", async () => {
+  const c = await client("Winback");
+  const run = ok(await admin.from("outbound_runs").insert({ client_id: c.clientId, kind: "winback", name: "Lapsed customers", status: "running", email_mode: "by_hand" }).select("id").single(), "a win-back run").id;
+  ok(await admin.from("outbound_leads").insert({ client_id: c.clientId, run_id: run, contact_id: c.contactId, state: "contacted" }).select("id"), "Ana is in it");
+  await textIn(c, "Thanks, what did you find on our website?");
+  expect(await sweep()).toBe(1);
+  expect((await conversation(c)).ai_pause).toBeNull();
+});
+
 // Review I1: an answer naming AI or a tool, or making a claim (claimProblems), is never sent: handed over with the reason in the task; an
 // auto-suggestion like it is never stored
 test("an answer that names AI or a tool, or makes a claim: handed over with the reason in the task, nothing sent", async () => {
