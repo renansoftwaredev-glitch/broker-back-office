@@ -57,6 +57,7 @@ export type RenderCtx = {
   postalAddress: string | null;
   unsubscribeLink: string;
   previous: PreviousSend | null; // the newest step this lead was really sent, if any
+  replying?: true; // Task R6d-2: an answer to a reply, in its thread: the subject is shown as "Re: {subject}"
 };
 
 export type RenderedDraft = {
@@ -92,7 +93,7 @@ function footer(sheet: FactSheet, ctx: RenderCtx, company: string | null): strin
 
 /** Builds the email in NFC: slots filled as given (the Rules check judges them), a greeting and a close in paragraphs of their own, the footer. */
 export function renderDraft(s: DraftStructure, sheet: FactSheet, ctx: RenderCtx): RenderedDraft {
-  const subject = ("phrase" in s.subject ? fill(subjectOf(s.subject.phrase)?.text ?? "", slotMap(s.subject.slots)) : s.subject.text).normalize("NFC");
+  const subject = `${ctx.replying ? "Re: " : ""}${"phrase" in s.subject ? fill(subjectOf(s.subject.phrase)?.text ?? "", slotMap(s.subject.slots)) : s.subject.text}`.normalize("NFC");
   let paragraph = 0;
   let previous: Phrase | null = null;
   const sentences = s.sentences.map((sentence, i) => {

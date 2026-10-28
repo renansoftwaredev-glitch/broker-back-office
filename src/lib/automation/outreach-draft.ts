@@ -505,6 +505,14 @@ export async function saveFactCheck(people: SupabaseClient<Database>, db: Scoped
   return (sheet, r) => factCheck(sheet, r, { spend: spendOn(db) });
 }
 
+// Task R6d-2: the Fact check of a draft no person saved (the poll's drafted answer), as draftOutreachForLead's: a demo agency's calls no
+// model; no AI for the account (or its cap) is unavailable and calls nothing; else on Trifecta's key (no key: factCheck calls nothing).
+export async function serviceFactCheck(db: ScopedDb, leadId: number, client?: Anthropic): Promise<FactCheck> {
+  if (await isDemo(db, leadId)) return demoFactCheck;
+  if (aiBlocked(false, await aiFacts(db))) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
+  return (sheet, r) => factCheck(sheet, r, { spend: spendOn(db), ...(client && { client }) });
+}
+
 // An engine draft's step: its ai_draft node's, in the run's version.
 async function engineStep(db: ScopedDb, enrollmentId: number, nodeId: string): Promise<number> {
   const [run] = rows<{ version_id: number }>(await db.select("enrollments", "version_id").eq("id", enrollmentId), "read the run");
