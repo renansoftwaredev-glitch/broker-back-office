@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { winbackJobs } from "./review-fixtures";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, putOnPlan } from "./users";
 
 // Task R6a-8 (lead engine spec rev 8 "Win-back audiences"; EN426 Q9; EN428 C17; fix round 1, EN455): the Win-back screen in a client
@@ -10,13 +11,15 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // consent), Ben (an address and a phone, no consent), Bo (a phone only), Cy (no address, no phone) and Eve (consent, but a visit booked next
 // week), and Dee (17 months, consent). The owner picks "No visit in 18 months" and sees 4 match, 1 can be emailed, 2 can be called and 1 can't
 // be reached, at 1440 and 390 px with axe; when the count fails the screen says so (M2). The second client (no plan) shows no Win-back; staff
-// of the second client get a 404 at the first client's Win-back.
+// of the second client get a 404 at the first client's Win-back. Task R6b-4 (EN428 C17): the owner starts the win-back, and only the one
+// emailable customer (Ana) is enrolled, in one bulk start.
 const ownerEmail = "e2e-winback-owner@example.com";
 const otherEmail = "e2e-winback-other@example.com";
 const CLIENT = "E2E Winback Heating";
 const OTHER = "E2E Winback Other";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6a-8"; // the ledger's design record: never staged
 const PREVIEW = "public.winback_preview(bigint, jsonb)";
+const START_SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6b-4"; // Task R6b-4's Start; never staged
 // a statement that returns no rows (a grant), as the superuser: localQuery reads rows as JSON
 const localStatement = (sql: string) =>
   execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", sql], { encoding: "utf8", stdio: "pipe" });
@@ -128,5 +131,31 @@ test.describe.serial("win-back", () => {
     expect(response?.status()).toBe(404);
     await expect(page.getByText("This page could not be found.")).toBeVisible();
     await expect(page.getByText("can be emailed")).toHaveCount(0);
+  });
+
+  test("Start win-back enrols the customers who can be emailed, after a question that says how many (EN428 C17)", async ({ page }) => {
+    await page.context().clearCookies();
+    await loginWithMfa(page, owner);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/clients/${clientId}/win-back?audience=no_visit`);
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "Who it reaches" })).toContainText("1 can be emailed.");
+    for (const [width, height] of [[390, 844], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByRole("button", { name: "Start win-back" })).toBeEnabled();
+      await expect(page.locator("html")).toHaveJSProperty("scrollWidth", width);
+      await axe(page);
+      await page.screenshot({ path: `${START_SHOTS}/winback-start-${width}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+    }
+    await page.getByRole("button", { name: "Start win-back" }).click();
+    const dialog = page.getByRole("dialog", { name: "Start the win-back for 1 customer?" });
+    await expect(dialog).toContainText("It emails only the customers who said yes to marketing email");
+    await axe(page);
+    await dialog.getByRole("button", { name: "Start" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Started for 1 customer." })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open the workflow" })).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/[0-9]+$`));
+    await expect(page.getByRole("button", { name: "Start win-back" })).toBeDisabled();
+    expect(winbackJobs(clientId)).toEqual([{ total: 1, selection_label: "Win-back" }]);
+    await page.screenshot({ path: `${START_SHOTS}/winback-started-1440.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
   });
 });

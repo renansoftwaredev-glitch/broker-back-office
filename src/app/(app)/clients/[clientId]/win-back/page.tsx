@@ -4,8 +4,10 @@ import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
-import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/lib/data/load";
+import { WinbackStart } from "@/components/winback-start";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { formatCount } from "@/lib/format";
+import { winbackStart } from "@/lib/outreach/review-rules";
 import { previewSentence, WINBACK_PRESETS, type WinbackSplit, winbackPreview } from "@/lib/outreach/winback";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -16,11 +18,13 @@ export const metadata = { title: "Win-back" };
 // four audiences (?audience=<key>, so a link opens the same one) and see the split, counted through the person's own session
 // (winback_preview: members of the client, the campaigns module). Only customers with email marketing consent are emailed (EN426 Q9); the
 // others with a phone and no Do not disturb for calls are the call list; the rest can't be reached (fix round 1, EN455 I3). A count that
-// fails shows the mock's "couldn't count" state (M2). The Start button is R6b-4's, on R6b-2's startWinback (EN428 C17).
+// fails shows the mock's "couldn't count" state (M2). Task R6b-4 (EN428 C17; carry C222): owners and admins Start the win-back for the
+// emailable customers (R6b-2's startWinbackAction); more than 10,000, or nobody, and Start is off with the reason in words.
 export default async function WinbackPage({ params, searchParams }: PageProps<"/clients/[clientId]/win-back">) {
   const client = await getClient(parseId((await params).clientId));
   if (!(await moduleOn(client.id, "campaigns"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const audience = param((await searchParams).audience);
+  const powers = await getClientPowers(client.id);
   const chosen = WINBACK_PRESETS.find((preset) => preset.key === audience);
   let split: WinbackSplit | null = null;
   let failed = false;
@@ -76,6 +80,11 @@ export default async function WinbackPage({ params, searchParams }: PageProps<"/
               </div>
             ))}
           </dl>
+          {powers.admin ? (
+            <WinbackStart clientId={client.id} audience={chosen!.name} filter={chosen!.filter} emailable={split.emailable} why={winbackStart(split.emailable).why} />
+          ) : (
+            <p className="meta">Owners and admins start a win-back.</p>
+          )}
           <p className="meta">
             {split.match === 0
               ? "No customer fits this audience yet. Visits come from completed appointments, deals from Deals, replies from Conversations."
