@@ -14,7 +14,7 @@ import { checkResendDomain, connectResend } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { replyAddress } from "@/lib/connectors/resend/reply-address";
-import { REPLIES_ELSEWHERE } from "@/lib/connectors/resend/spec";
+import { REPLIES_ELSEWHERE, REPLIES_UNREACHED } from "@/lib/connectors/resend/spec";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
@@ -86,6 +86,7 @@ beforeAll(async () => {
 beforeEach(() => {
   logged = [];
   resend.failReceive = [];
+  resend.failNext = [];
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(async () => {
@@ -255,6 +256,45 @@ test("a reply from another address finds the contact by the reply address it was
   const { event: forwarded } = resend.receive(c.account, { from: "bea@example.test", to: [replyAddress(c.clientId, ana, c.replyDomain, SECRET)!] });
   expect(await post(c, forwarded)).toBe(200);
   expect((await inbound(c.clientId)).at(-1)!.contact_id).toBe(bea);
+});
+
+// EN477 M2: Check again during a Resend rate limit, an outage or a dropped connection says nothing about the reply subdomain: replies that
+// work stay on (scopes as stored), and the card says Resend could not be reached; the next good Check again reads it again.
+test("a rate limit, an outage or no answer on Check again keeps replies as they were", async () => {
+  const c = await resendClient("Inbound outage");
+  const reply = domainOf(c.account, c.replyDomain);
+  const failures = [{ status: 429, body: { statusCode: 429, name: "rate_limit_exceeded", message: "Too many requests" } }, { status: 503, body: {} }, { status: 200, body: "not an object" }, "drop"] as const;
+  for (const answer of failures) {
+    resend.failNext = [{ method: "POST", path: new RegExp(`^/domains/${reply.id}/verify$`), answer }];
+    const checked = await as(owner, () => checkResendDomain({ client_id: c.clientId }));
+    expect(checked, JSON.stringify(answer)).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: null, words: REPLIES_UNREACHED } } });
+    expect(await repliesOf(c.clientId), JSON.stringify(answer)).toEqual({ scopes: ["receiving"], last_error_code: null });
+  }
+  // a code that is not about replies (an old key problem) is cleared as before
+  ok(await admin.from("connections").update({ last_error_code: "RESEND_KEY_OFF" }).eq("client_id", c.clientId).eq("provider", "resend").select("id"), "an old code");
+  resend.failNext = [{ method: "POST", path: new RegExp(`^/domains/${reply.id}/verify$`), answer: { status: 502, body: {} } }];
+  expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: null } } });
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: ["receiving"], last_error_code: null });
+  // and replies read by another client stay so (its code kept), until a good check reads the domain again
+  ok(await admin.from("connections").update({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" }).eq("client_id", c.clientId).eq("provider", "resend").select("id"), "mark it");
+  resend.failNext = [{ method: "POST", path: new RegExp(`^/domains/${reply.id}/verify$`), answer: { status: 500, body: {} } }];
+  expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: null } } });
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" });
+  expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: true } } });
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: ["receiving"], last_error_code: null });
+  // connecting again on the same domain while Resend cannot answer about the reply subdomain keeps them too
+  resend.failNext = [{ method: "GET", path: new RegExp(`^/domains/${reply.id}$`), answer: { status: 503, body: {} } }];
+  const again = await as(owner, () => connectResend({ client_id: c.clientId, api_key: c.account.key, domain: c.domain, from_email: `hello@${c.domain}` }));
+  expect(again).toMatchObject({ ok: true, data: { replies: { receiving: null, words: REPLIES_UNREACHED } } });
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: ["receiving"], last_error_code: null });
+  // on another domain they cannot carry over: the new reply subdomain is not read until it is found
+  const moved = `mail-${randomUUID().slice(0, 8)}.example.test`;
+  resend.failNext = [{ method: "POST", path: /^\/domains$/, when: (body) => body.name === `reply.${moved}`, answer: { status: 503, body: {} } }];
+  expect(await as(owner, () => connectResend({ client_id: c.clientId, api_key: c.account.key, domain: moved, from_email: `hello@${moved}` }))).toMatchObject({
+    ok: true,
+    data: { replies: { domain: `reply.${moved}`, receiving: null } },
+  });
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: null });
 });
 
 // EN477 I1: Resend's webhooks cover the whole account. Two clients connect one Resend account and one sending domain: the first to find the

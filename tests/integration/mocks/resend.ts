@@ -49,6 +49,9 @@ export type ResendMock = {
   ): { email: MockReceived; event: { type: "email.received"; created_at: string; data: Record<string, unknown> } };
   /** The next answers for a read of a received email instead of the email, one per read, in order. */
   failReceive: MockAnswer[];
+  /** EN477 M2: the answer for the next request whose method and path match, instead of handling it, once; "drop" closes the connection
+   *  with no answer (a network failure). */
+  failNext: { method: string; path: RegExp; when?: (body: Record<string, unknown>) => boolean; answer: MockAnswer | "drop" }[];
   /** Every request: method, path, the account's key (or null), the Idempotency-Key header and the JSON body. */
   requests: { method: string; path: string; key: string | null; idempotencyKey: string | null; body: unknown }[];
   close(): Promise<void>;
@@ -109,6 +112,7 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
       return { email, event: { type: "email.received", created_at: created, data } };
     },
     failReceive: [],
+    failNext: [],
     requests: [],
     close: () => new Promise((resolve, reject) => holder.server!.close((error) => (error ? reject(error) : resolve()))),
   };
@@ -143,6 +147,12 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
     const isSend = path === "/emails" && method === "POST";
     if (!isSend && account.permission !== "full_access") return send(response, ERROR(401, "restricted_api_key", "This API key is restricted to only send emails"));
     const input = (body ?? {}) as Record<string, unknown>;
+    const planned = mock.failNext.findIndex((f) => f.method === method && f.path.test(path) && (!f.when || f.when(input)));
+    if (planned >= 0) {
+      const { answer } = mock.failNext.splice(planned, 1)[0]!;
+      if (answer === "drop") return void request.socket.destroy();
+      return send(response, answer);
+    }
     let m: RegExpExecArray | null;
 
     if (path === "/domains" && method === "GET") return ok(response, { object: "list", has_more: false, data: account.domains.map((d) => ({ id: d.id, name: d.name, status: d.status, region: "us-east-1" })) });

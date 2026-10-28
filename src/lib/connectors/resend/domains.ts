@@ -2,7 +2,7 @@
 // rows 7-17 (domains) and 24-25 (webhooks). Nothing here is stored: the connect and check actions decide what to keep.
 import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
-import { domainState, type DomainView, REPLIES_NOT_SET_UP, RESEND_EVENTS, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
+import { domainState, type DomainView, REPLIES_NOT_SET_UP, REPLIES_UNREACHED, RESEND_EVENTS, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
 import { resendCall } from "./client";
 
 type Domain = { id: string; name: string; status: string; records?: unknown; capabilities?: unknown };
@@ -39,9 +39,13 @@ export async function replyDomainView(clientId: number, key: string, domain: str
   } catch (failure) {
     if (!(failure instanceof ProviderError)) throw failure;
     console.error("resend: reply domain not set up", { code: failure.code, clientId });
+    // EN477 M2: a rate limit, an outage or no answer says nothing about the subdomain: receiving null keeps what is stored
+    if (passing(failure)) return { domain: name, words: REPLIES_UNREACHED, receiving: null, records: [] };
     return { domain: name, words: REPLIES_NOT_SET_UP, receiving: false, records: [] };
   }
 }
+const passing = (failure: ProviderError) =>
+  failure.status === null || failure.status === 408 || failure.status === 429 || failure.status >= 500 || failure.code === "RESEND_ANSWER_INVALID";
 
 /** The domain's id by name; null when the client's account no longer has it. */
 export async function domainIdOf(clientId: number, key: string, name: string): Promise<string | null> {

@@ -32,8 +32,9 @@ export function keyWords(code: string, status: number | null): string | null {
 
 // A record exactly as Resend returns it (carry 6: never assumed TXT or MX; newer domains may get CNAME records, row 10).
 export type ResendRecord = { type: string; name: string; value: string; ttl: string; status: string; priority?: number };
-// Task R6d-3: the reply subdomain (receiving only), whether replies are read yet, and the record to add for it.
-export type ReplyView = { domain: string; words: string; receiving: boolean; records: ResendRecord[] };
+// Task R6d-3: the reply subdomain (receiving only), whether replies are read yet, and the record to add for it. EN477 M2: `receiving` is
+// null when Resend could not answer about it (a rate limit, an outage, no answer): nothing stored changes.
+export type ReplyView = { domain: string; words: string; receiving: boolean | null; records: ResendRecord[] };
 // What the card shows after Connect or Check again.
 export type DomainView = { domain: string; status: string; words: string; sendable: boolean; records: ResendRecord[]; dmarc: string | null; replies: ReplyView | null };
 
@@ -82,6 +83,7 @@ export function replyState(domain: { status: string }): { receiving: boolean; wo
   }
 }
 export const REPLIES_NOT_SET_UP = "Replies could not be set up in Resend yet. Press Check again.";
+export const REPLIES_UNREACHED = "Resend could not be reached about replies just now, so nothing changed for them. Press Check again later.";
 // EN477 I1: another client sends from the same domain and reads its replies (one client per reply domain); this one keeps sending, with no
 // reply address, so replies go to its From address. The code on the connected row (last_error_code), the words on the card.
 export const RESEND_REPLIES_ELSEWHERE = "RESEND_REPLIES_ELSEWHERE";
