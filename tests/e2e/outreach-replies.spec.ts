@@ -213,7 +213,7 @@ test.describe.serial("Replies", () => {
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.audit_log where client_id = ${clientId} and action = 'outreach.stop_lifted'`)[0]!.n).toBe(1);
   });
 
-  test("the yes flow: the drafted answer in Needs you, its editor, Send in the thread, and the booked call's confirmation; axe at 1440 and 390", async ({ page }) => {
+  test("the yes flow: the drafted answer in Needs you, its editor, Send in the thread, and the booked call's confirmation; axe at 1440 and 390", async ({ page, browser }) => {
     test.setTimeout(240_000);
     const me = localQuery<{ id: string }>(`select id from auth.users where email = '${ownerEmail}'`)[0]!.id;
     const agency = localQuery<{ id: number }>(`select agency_id as id from public.clients where id = ${clientId}`)[0]!.id;
@@ -322,34 +322,41 @@ test.describe.serial("Replies", () => {
       localQuery(`insert into private.booking_once (token_hash, client_id, calendar_id, contact_id, expires_at)
         values (sha256(convert_to('${token}', 'UTF8')), ${clientId}, ${calendar}, ${osprey!.contact}, now() + interval '7 days') returning client_id`);
       localQuery("delete from private.booking_hits returning id");
-      await page.goto(`/b/t/${token}`);
-      await hydrated(page);
-      const loaded = Date.now();
-      await page.getByRole("grid").getByRole("button", { name: /, (open|selected)$/ }).first().click();
-      const time = page.getByRole("group", { name: /Morning|Afternoon|Evening/ }).first().getByRole("button").first();
-      const label = (await time.innerText()).trim();
-      await time.click();
-      await page.getByRole("button", { name: `Continue with ${label}` }).click();
-      await page.getByLabel("Full name").fill("Nell Hart");
-      await page.getByLabel("Mobile phone").fill("(813) 555-0177");
-      await page.getByLabel("Email", { exact: true }).fill("nell@ospreyair.example");
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 3_000 - (Date.now() - loaded))));
-      await page.getByRole("button", { name: "Book this time" }).click();
-      await expect(page.getByRole("heading", { name: "You're booked" })).toBeVisible({ timeout: PAGE_LOAD_MS });
-      const where = page.locator("dl").filter({ hasText: "Where" });
-      await expect(where).toContainText(`Video call: ${MEETING}, or call us at (813) 555-0142`);
-      await expect(where.getByRole("link", { name: MEETING })).toHaveAttribute("href", MEETING);
-      await axe(page);
-      await page.screenshot({ path: `${SHOTS}/booking-confirmation-1440.png`, fullPage: true });
-      await page.setViewportSize({ width: 390, height: 844 });
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await axe(page);
-      await page.screenshot({ path: `${SHOTS}/booking-confirmation-390.png`, fullPage: true });
+      // the prospect's own browser (signed out, in New York), as booking-after.spec.ts books
+      const visitor = await browser.newContext({ timezoneId: "America/New_York", viewport: { width: 1440, height: 900 } });
+      try {
+        const book = await visitor.newPage();
+        await book.goto(`${new URL(page.url()).origin}/b/t/${token}`);
+        await expect(book).toHaveURL(/tz=America%2FNew_York/);
+        await hydrated(book);
+        const loaded = Date.now();
+        await book.getByRole("grid").getByRole("button", { name: /, (open|selected)$/ }).first().click();
+        const time = book.getByRole("group", { name: /Morning|Afternoon|Evening/ }).first().getByRole("button").first();
+        const label = (await time.innerText()).trim();
+        await time.click();
+        await book.getByRole("button", { name: `Continue with ${label}` }).click();
+        await book.getByLabel("Full name").fill("Nell Hart");
+        await book.getByLabel("Mobile phone").fill("(813) 555-0177");
+        await book.getByLabel("Email", { exact: true }).fill("nell@ospreyair.example");
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, 3_000 - (Date.now() - loaded))));
+        await book.getByRole("button", { name: "Book this time" }).click();
+        await expect(book.getByRole("heading", { name: "You're booked" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+        const where = book.locator("dl").filter({ hasText: "Where" });
+        await expect(where).toContainText(`Video call: ${MEETING}, or call us at (813) 555-0142`);
+        await expect(where.getByRole("link", { name: MEETING })).toHaveAttribute("href", MEETING);
+        await axe(book);
+        await book.screenshot({ path: `${SHOTS}/booking-confirmation-1440.png`, fullPage: true });
+        await book.setViewportSize({ width: 390, height: 844 });
+        await expect.poll(() => book.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await axe(book);
+        await book.screenshot({ path: `${SHOTS}/booking-confirmation-390.png`, fullPage: true });
+      } finally {
+        await visitor.close();
+      }
       // the call is on their deal, with a prep task for its owner; the board shows it Booked
       expect(localQuery<{ on: boolean; prep: number }>(`select a.opportunity_id = l.opportunity_id as on,
           (select count(*)::int from public.tasks t where t.engine_key = 'outreach_prep:' || a.id and t.assignee_user_id = '${me}') as prep
         from public.appointments a, public.outbound_leads l where a.contact_id = ${osprey!.contact} and l.id = ${osprey!.lead}`)).toEqual([{ on: true, prep: 1 }]);
-      await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`/clients/${clientId}/prospecting/replies`);
       await hydrated(page);
       await expect(page.getByRole("region", { name: /Booked/ }).getByRole("listitem").filter({ hasText: "Osprey Air" })).toContainText("Call booked for");
