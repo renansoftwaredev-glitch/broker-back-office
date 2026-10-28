@@ -49,7 +49,7 @@ test.describe.serial("Replies", () => {
     await page.goto(`/clients/${clientId}/prospecting/replies`);
     await hydrated(page);
     await expect(page.getByRole("heading", { name: "Replies", level: 1 })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "No replies yet" })).toBeVisible();
+    await expect(page.getByText("No replies yet", { exact: true })).toBeVisible();
     await expect(page.getByText("0 prospecting emails sent so far. Replies, bounces and stop requests show here within 5 minutes of arriving.")).toBeVisible();
     const alert = page.getByRole("alert").filter({ hasText: `jordan@${DOMAIN}` });
     await expect(alert).toContainText(`We can't read jordan@${DOMAIN} since Oct 27, 2026`);
@@ -122,7 +122,7 @@ test.describe.serial("Replies", () => {
     await expect(open).toContainText("Question about booking at Copperline Mechanical");
     await expect(open).toContainText("Sure, what did you find? We've been meaning to redo the website before spring.");
     await expect(open).toContainText("Replies from prospects are never answered automatically. A person sends every answer.");
-    await expect(open.getByLabel("Label")).toHaveValue("question");
+    await expect(open.getByLabel("Label", { exact: true })).toHaveValue("question");
 
     // Waiting on them, the spam pause, Closed
     const waiting = page.getByRole("region", { name: /Waiting on them/ });
@@ -144,7 +144,7 @@ test.describe.serial("Replies", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // a person's label acts at once: not interested blocks the address for every run, and the reply moves to Closed
-    await open.getByLabel("Label").selectOption("not_interested");
+    await open.getByLabel("Label", { exact: true }).selectOption("not_interested");
     await open.getByRole("button", { name: "Save label" }).click();
     await expect(page.getByText("3 replies need an answer.")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(closed.getByRole("listitem").filter({ hasText: "Copperline Mechanical" })).toContainText("Never emailed again by any run.");
