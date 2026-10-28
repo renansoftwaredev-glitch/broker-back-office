@@ -433,7 +433,8 @@ export const REASON_TEXT: Record<string, string> = {
   // prospect, the date a reply asked us to wait until
   OUTREACH_ANSWER: "an answer goes only to a reply from this prospect, from the mailbox that got it, in its thread, with a one-time link of the run's calendar",
   OB033: "the email quotes a fact more than 30 days old or no longer open, so it waits for a fresh check",
-  OB053: "a prospect who booked no call is answered from Prospecting, Replies",
+  OB053: "a prospect who booked no call is answered from Prospecting, Replies (one who booked and then cancelled cannot be written to yet)",
+  OB055: "an answer goes only to a reply that is interested, wants a time or has a question, or to a not-now reply from the day it gave",
   OB054: "their reply asked us to wait, so the follow-up waits until the day after the date they gave",
   OB046: "gate 1 stopped the mailbox's domain, or an owner retired it: an owner decides on Sending today",
   OB047: "only a stopped address source is lifted",

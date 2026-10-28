@@ -11,6 +11,7 @@ import { getUserId, one, param, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
+import { taskReplyLink } from "@/lib/outreach/answer-words";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { INTROS } from "@/lib/page-intros";
@@ -29,7 +30,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
 
   let tasksQuery = supabase
     .from("tasks")
-    .select("id, title, due_at, assignee_user_id, client_id, contact_id, opportunity_id, clients(name, timezone), contacts(first_name, last_name, email, phone), opportunities(name)")
+    .select("id, title, due_at, assignee_user_id, client_id, contact_id, opportunity_id, engine_key, clients(name, timezone), contacts(first_name, last_name, email, phone), opportunities(name)")
     .eq("assignee_user_id", userId)
     .is("done_at", null);
   if (clientId) tasksQuery = tasksQuery.eq("client_id", clientId);
@@ -71,6 +72,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
             const contact = one(task.contacts);
             const deal = one(task.opportunities);
             const overdue = task.due_at !== null && isPast(task.due_at);
+            const reply = taskReplyLink(task.engine_key, task.client_id); // Task R6d-2 fix round (EN479 I3): write again from Replies
             return (
               <li key={task.id} className="card flex items-start justify-between gap-4 p-4">
                 <div className="flex min-w-0 flex-col gap-1">
@@ -83,6 +85,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                     {client && <AppLink href={`/clients/${task.client_id}`} className="break-words">{client.name}</AppLink>}
                     {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`} className="break-words">{contactName(contact)}</AppLink>}
                     {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`} className="break-words">{deal.name}</AppLink>}
+                    {reply && <AppLink href={reply} className="break-words">Write it on Replies</AppLink>}
                   </p>
                   <Collapsible flat title="Edit" label={`Edit ${task.title}`}>
                     <TaskEditForm clientId={task.client_id} task={task} timeZone={client?.timezone ?? "UTC"} team={teams.get(task.client_id) ?? []} />

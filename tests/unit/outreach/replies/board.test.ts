@@ -49,6 +49,11 @@ describe("groupOf", () => {
   });
   test("not now waits on them; every other label is closed", () => {
     expect(groupOf("not_now", { answered: false, booked: false })).toBe("waiting");
+    // fix round (EN479 I3): once the day they gave has come, a person writes again from Needs you, until they did or a call is booked
+    expect(groupOf("not_now", { answered: false, booked: false, waitCame: true })).toBe("needs");
+    expect(groupOf("not_now", { answered: true, booked: false, waitCame: true })).toBe("waiting");
+    expect(groupOf("not_now", { answered: false, booked: true, waitCame: true })).toBe("booked");
+    expect(groupOf("out_of_office", { answered: false, booked: false, waitCame: true })).toBe("closed");
     for (const label of ["not_interested", "wrong_person", "out_of_office", "auto_reply", "spam", "stop"] as const) {
       expect(groupOf(label, { answered: false, booked: false })).toBe("closed");
       expect(groupOf(label, { answered: true, booked: true })).toBe("closed");

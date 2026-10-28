@@ -13,8 +13,13 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: () => {} })); // the tests tick the engine themselves
+// fix round (EN479): the Replies actions run with a member's own session (the client the test gives), outside a request
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("next/cache", async (original) => ({ ...(await original<typeof import("next/cache")>()), refresh: () => {} }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
+import { draftReplyAnswer } from "@/lib/actions/replies";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { DbError } from "@/lib/automation/errors";
 import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
@@ -38,6 +43,7 @@ const DAY = 86_400_000;
 const RUN = randomUUID().slice(0, 8);
 const MEETING = "https://meet.example.test/trifecta-discovery";
 let fx: Fixture;
+let other: Fixture;
 let owner: Member;
 let google: GmailMock;
 let claude: AnthropicMock;
@@ -177,6 +183,7 @@ afterAll(async () => {
   superuserExec(WINDOW);
   if (ownerBefore !== undefined) expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull();
   await fx?.cleanup();
+  await other?.cleanup();
   await google?.close();
   await claude?.close();
   vi.unstubAllEnvs();
@@ -293,3 +300,55 @@ test("the composer never emails a prospect who booked no call from the account's
   }).select("id"), "their booking");
   expect(await oneOffAction(db(), to, message())).not.toEqual({ ok: false, error: CODE_MESSAGES.OB053 });
 }, 60_000);
+
+// fix round (EN481): the reply-started full audit runs once per lead per 30 days [A]: a later positive reply within them starts none, even
+// once the first audit is no longer running; after them it starts one
+test("a reply-started full audit runs once per lead per 30 days", async () => {
+  const s = await sentLead();
+  await replied(s, "interested", "Yes, send it over.");
+  const audits = async () => ok(await admin.from("business_audits").select("id, started_at").eq("company_id", s.companyId).eq("mode", "full").order("id"), "the full audits");
+  const [first] = await audits();
+  expect(first).toBeDefined();
+  ok(await admin.from("business_audits").update({ status: "review" }).eq("id", first!.id).select("id"), "the first audit no longer running");
+  await replied(s, "has a question", "And what would it cost?");
+  expect(await audits()).toHaveLength(1);
+  ok(await admin.from("business_audits").update({ started_at: new Date(Date.now() - 31 * DAY).toISOString() }).eq("id", first!.id).select("id"), "31 days ago");
+  await replied(s, "wants a time", "Can we talk Thursday?");
+  expect(await audits()).toHaveLength(2);
+}, 120_000);
+
+// fix round (EN479 I3, M2): Replies drafts the answer to a not-now reply once its day has come, with no deal and no audit, and it goes
+// through the gate; "Draft the answer" refuses a reply the member's own session cannot read, a not-now reply before its day, and a reply
+// that asks for no answer
+test("a not-now reply: from its day, its answer is drafted and sent with no deal and no audit; the draft action's refusals", async () => {
+  const s = await sentLead();
+  const replyId = await replied(s, "not now", "Not right now, maybe later.");
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  const answers = async () => ok(await admin.from("outreach_checks").select("id").eq("kind", "answer").eq("reply_message_id", replyId), "the answers");
+  // before its day: refused in words, nothing drafted
+  session.client = owner.client;
+  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({
+    ok: false, error: "An answer is drafted for a reply labelled interested, wants a time or has a question, or for a not-now reply once the day it gave has come.",
+  });
+  expect(await answers()).toEqual([]);
+  ok(await admin.from("messages").update({ waits_until: today }).eq("id", replyId).select("id"), "its day has come");
+  // a member of another agency: their own session cannot read the reply, so nothing is drafted for them (M2)
+  other = await Fixture.create(admin);
+  session.client = (await other.owner()).client;
+  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: false, error: "This is not one of this account's prospecting replies." });
+  expect(await answers()).toEqual([]);
+  // the owner, from its day: the answer only
+  session.client = owner.client;
+  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
+  expect(await answers()).toHaveLength(1);
+  expect(ok(await admin.from("outbound_leads").select("opportunity_id").eq("id", s.leadId).single(), "the lead").opportunity_id).toBeNull();
+  expect(ok(await admin.from("business_audits").select("id").eq("company_id", s.companyId).eq("mode", "full"), "no full audit")).toEqual([]);
+  const answer = await answerOf(replyId);
+  expect(answer).toMatchObject({ passed: true });
+  expect(await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() })).toMatchObject({ status: "sent" });
+  // a reply that asks for no answer (M2's POSITIVE check): refused, nothing drafted
+  const t = await sentLead();
+  const no = await replied(t, "not interested", "Thanks, not for us.");
+  expect(await draftReplyAnswer({ client_id: own, message_id: no })).toMatchObject({ ok: false });
+  expect(ok(await admin.from("outreach_checks").select("id").eq("kind", "answer").eq("reply_message_id", no), "no answer")).toEqual([]);
+}, 120_000);

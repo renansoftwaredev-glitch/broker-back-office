@@ -2,7 +2,7 @@
 // the Replies board. A failed Rules or Fact check blocks the send (never a warning); Check again only while the Fact check could not run; a
 // fact no longer current blocks it too. What a person's Send did, and the wait a "not now" or out-of-office reply asked for.
 import { describe, expect, test } from "vitest";
-import { answerOutcomeWords, answerState, waitWords } from "@/lib/outreach/answer-words";
+import { answerOutcomeWords, answerState, taskReplyLink, waitCame, waitWords } from "@/lib/outreach/answer-words";
 import { claimProblems } from "@/lib/funding/claims";
 
 const passed = { rulesResult: "passed", factResult: "supported", passed: true, stale: false, problems: [], factReasons: [] };
@@ -60,6 +60,29 @@ describe("waitWords (R6d-1 not built 3)", () => {
   test("an out-of-office return day", () => expect(waitWords("out_of_office", "2026-12-21", true, day)).toBe("Away until <2026-12-21>: nothing goes before <2026-12-22>."));
   test("the month's end rolls over", () => expect(waitWords("out_of_office", "2026-12-31", true, day)).toContain("nothing goes before <2027-01-01>"));
   test("no wait stored", () => expect(waitWords("not_now", null, false, day)).toBe("Asked us to write again later. The sequence stopped; a person writes when they asked."));
+});
+
+// fix round (EN479 I3): the day a not-now reply gave has come in the account's zone (that day, not the day after); the task to write again
+// links to the reply on Replies
+describe("waitCame and the task's link", () => {
+  const ny = "America/New_York";
+  test("from the day itself, in the account's zone", () => {
+    expect(waitCame("2026-11-02", new Date("2026-11-02T04:30:00Z"), ny)).toBe(false); // 11:30 PM Nov 1 in New York
+    expect(waitCame("2026-11-02", new Date("2026-11-02T05:30:00Z"), ny)).toBe(true);
+    expect(waitCame("2026-11-02", new Date("2026-12-01T05:30:00Z"), ny)).toBe(true);
+    expect(waitCame(null, new Date("2026-12-01T05:30:00Z"), ny)).toBe(false);
+  });
+  test("a write-again task opens its reply on Replies; any other task has no such link", () => {
+    expect(taskReplyLink("outreach_wait:812", 7)).toBe("/clients/7/prospecting/replies?reply=812#open-reply");
+    expect(taskReplyLink("outreach_prep:9", 7)).toBeNull();
+    expect(taskReplyLink("outreach_wait:812; drop", 7)).toBeNull();
+    expect(taskReplyLink(null, 7)).toBeNull();
+  });
+});
+
+describe("a double press of Send (EN479 M13)", () => {
+  test("an answer already gone today says so, never to press Send again", () =>
+    expect(answerOutcomeWords({ status: "held", reason: "OUTREACH_DUPLICATE", until: "2026-10-29T04:00:00Z" }, when)).toBe("Already sent today."));
 });
 
 test("every word here makes no claim", () => {

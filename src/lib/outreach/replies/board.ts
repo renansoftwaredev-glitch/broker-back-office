@@ -9,9 +9,12 @@ type Label = "interested" | "wants_time" | "question" | "not_now" | "not_interes
 
 const ANSWER_WITHIN_MS = 2 * 3_600_000; // [A] spec R6d: 2 business hours
 
-/** The group of a prospect's newest reply: its label, whether an answer went to them after it, and whether a call was booked after it. */
-export function groupOf(label: Label | null, after: { answered: boolean; booked: boolean }): BoardGroup {
-  if (label === null || label === "interested" || label === "wants_time" || label === "question") {
+/**
+ * The group of a prospect's newest reply: its label, whether an answer went to them after it, and whether a call was booked after it. Fix
+ * round (EN479 I3): a "not now" reply whose day has come (waitCame) needs a person's answer too, until they wrote or a call is booked.
+ */
+export function groupOf(label: Label | null, after: { answered: boolean; booked: boolean; waitCame?: boolean }): BoardGroup {
+  if (label === null || label === "interested" || label === "wants_time" || label === "question" || (label === "not_now" && after.waitCame)) {
     return after.booked ? "booked" : after.answered ? "waiting" : "needs";
   }
   return label === "not_now" ? "waiting" : "closed";

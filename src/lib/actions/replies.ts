@@ -10,8 +10,9 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { DbError } from "@/lib/automation/errors";
+import { waitCame } from "@/lib/outreach/answer-words";
 import { formatDateTime } from "@/lib/format";
-import { afterReplyLabel, sendAnswer as sendTheAnswer } from "@/lib/outreach/answers";
+import { afterReplyLabel, draftAnswer, sendAnswer as sendTheAnswer } from "@/lib/outreach/answers";
 import { answerOutcomeWords } from "@/lib/outreach/answer-words";
 import { POSITIVE, REPLY_LABELS, type ReplyLabel } from "@/lib/outreach/replies/labels";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -67,27 +68,33 @@ async function labelled(clientId: number, messageId: number, label: string) {
   }
 }
 
-// The reply as the member's own session reads it (row-level security): one of this account's prospecting replies
+// The reply as the member's own session reads it (row-level security): one of this account's prospecting replies, with the account's zone
 async function replyOf(supabase: Supabase, clientId: number, messageId: number) {
-  const { data, error } = await supabase.from("messages").select("reply_label").eq("client_id", clientId).eq("id", messageId).eq("direction", "in")
-    .not("mailbox_id", "is", null).maybeSingle();
+  const { data, error } = await supabase.from("messages").select("reply_label, waits_until, clients(timezone)").eq("client_id", clientId).eq("id", messageId)
+    .eq("direction", "in").not("mailbox_id", "is", null).maybeSingle();
   if (error) throw dbFailure(error, "read the reply");
   if (!data) throw fail("This is not one of this account's prospecting replies.");
-  return data as { reply_label: string | null };
+  return data as unknown as { reply_label: string | null; waits_until: string | null; clients: { timezone: string } | null };
 }
 
 const replySchema = z.object({ client_id: recordId("Choose a client"), message_id: recordId("Choose a reply") });
 
-/** "Draft the answer": the yes flow for a positive reply with no drafted answer (the poll's did not run, or the reply came before it). */
+/**
+ * "Draft the answer": the yes flow for a positive reply with no drafted answer (the poll's did not run, or the reply came before it); fix
+ * round (EN479 I3): for a "not now" reply once its day has come, the answer only (no deal, no audit).
+ */
 export async function draftReplyAnswer(input: { client_id: number; message_id: number }): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(replySchema, input);
     const reply = await replyOf(supabase, data.client_id, data.message_id);
-    if (!reply.reply_label || !POSITIVE.has(reply.reply_label as ReplyLabel)) {
-      throw fail("An answer is drafted for a reply labelled interested, wants a time or has a question. Choose its label first.");
+    const later = reply.reply_label === "not_now" && waitCame(reply.waits_until, new Date(), reply.clients?.timezone ?? "America/New_York");
+    if (!later && (!reply.reply_label || !POSITIVE.has(reply.reply_label as ReplyLabel))) {
+      throw fail("An answer is drafted for a reply labelled interested, wants a time or has a question, or for a not-now reply once the day it gave has come.");
     }
     try {
-      await afterReplyLabel(scopedDb(createAdminSupabase(), data.client_id), data.message_id, reply.reply_label);
+      const db = scopedDb(createAdminSupabase(), data.client_id);
+      if (later) await draftAnswer(db, data.message_id);
+      else await afterReplyLabel(db, data.message_id, reply.reply_label);
     } catch (error) {
       if (error instanceof DbError) throw dbFailure(error, "draft the answer");
       throw error;
@@ -102,6 +109,7 @@ const sendSchema = z.object({ client_id: recordId("Choose a client"), check_id: 
 const SEND_WORDS: Record<string, string> = {
   OB024: "This answer can be sent once it passes the Rules check and the Fact check.",
   OB033: "This answer quotes a fact that is out of date or no longer open. Edit it to leave that fact out.",
+  OB055: "This reply asks for no answer now: an answer goes to a reply that is interested, wants a time or has a question, or to a not-now reply from the day it gave.",
   "55000": "This answer changed or was sent already. Reload to see it.",
   "42501": "This answer was not found. Reload to see the newest.",
   CR007: "Only owners, admins, the run's reviewers and the person whose mailbox got the reply send its answer.",

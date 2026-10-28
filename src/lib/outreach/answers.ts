@@ -192,10 +192,11 @@ export async function draftAnswer(db: ScopedDb, messageId: number, opts: { clien
   return { checkId: await saveCheck(db, { leadId: answer.leadId, key: { kind: "answer", replyMessageId: messageId }, result }) };
 }
 
+const AUDIT_EVERY_DAYS = 30; // [A] Ruling EN481: a lead's reply-started full audit at most once in this many days
 type YesStart = { lead_id: number; company_id: number | null; owner: string | null; opportunity_id: number | null; made: boolean; received_at: string };
 
 /**
- * The "yes" flow for a positive reply (spec R6d 1 to 3): the deal, the full audit (once per reply; one already running is left to run), the
+ * The "yes" flow for a positive reply (spec R6d 1 to 3): the deal, the full audit (once per lead per 30 days [A], Ruling EN481), the
  * drafted answer. Null for a reply that is not positive or has no prospecting lead. A refusal of the audit (a site that asked not to be read,
  * the month's audits used up) is logged by code and the answer is still drafted.
  */
@@ -205,7 +206,8 @@ export async function yesFlow(db: ScopedDb, messageId: number, opts: { client?: 
   const start = data as YesStart | null;
   if (!start) return null;
   if (start.company_id !== null && start.owner !== null) {
-    const started = rows(await db.select("business_audits", "id").eq("company_id", start.company_id).eq("mode", "full").gte("started_at", start.received_at).limit(1), "read the audits");
+    const since = new Date((opts.now ?? new Date()).getTime() - AUDIT_EVERY_DAYS * 86_400_000).toISOString();
+    const started = rows(await db.select("business_audits", "id").eq("company_id", start.company_id).eq("mode", "full").gte("started_at", since).limit(1), "read the audits");
     if (started.length === 0) {
       try {
         await startFullAuditForReply(db, start.company_id, start.owner);

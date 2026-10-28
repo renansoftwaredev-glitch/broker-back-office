@@ -13,13 +13,14 @@ import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } f
 import type { Json } from "@/lib/database.types";
 import { getClientTeam } from "@/lib/data/team";
 import { dayWords, formatCount, formatDateTime } from "@/lib/format";
-import { answerState, BOOKING_NOTE, waitWords } from "@/lib/outreach/answer-words";
+import { answerState, BOOKING_NOTE, waitCame, waitWords } from "@/lib/outreach/answer-words";
 import { waitsUntil } from "@/lib/outreach/answers";
 import { answerDue, type BoardGroup, clockWords, groupOf, needsLine } from "@/lib/outreach/replies/board";
 import { stopKeptWords } from "@/lib/outreach/lead-words";
 import { LABEL_DOES, LABEL_WORDS, POSITIVE, REPLY_LABELS, type ReplyLabel } from "@/lib/outreach/replies/labels";
 import { staleChecks } from "@/lib/outreach/screens";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { wallClockToIso } from "@/lib/time";
 
 export const metadata = { title: "Replies" };
 
@@ -36,7 +37,9 @@ export const metadata = { title: "Replies" };
 // Task R6d-2: the open reply in Needs you carries its drafted answer (the yes flow's: three findings, an offer whose fact exists, the
 // booking link at Send), with both checks' results; Send exists only there, on the opened answer, once both passed (Screen decisions 4 and
 // 7; EN418); Edit opens the structured editor; Check again while the Fact check could not run; "Draft the answer" when none was drafted. A
-// "not now" or out-of-office reply says the day it asked us to wait until, or that none could be read (R6d-1 not built 3).
+// "not now" or out-of-office reply says the day it asked us to wait until, or that none could be read (R6d-1 not built 3). Fix round (Ruling
+// EN479 I3): once a "not now" reply's day has come (the account's zone), it is in Needs you, its clock from 9 a.m. that day (its task's
+// time), and its answer is drafted with no deal and no audit.
 const INTRO = "Replies to prospecting email, read from the outreach mailboxes every 5 minutes. Replies from prospects are never answered automatically: a person answers each one.";
 
 type ReplyRead = {
@@ -153,12 +156,14 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     // an answer is an email a person (or R6d-2's answer path) sent after the reply; a sequence's own step is not one
     const answer = outs.find((o) => o.contact_id === reply.contact_id && Date.parse(o.created_at) > at && o.step_run_id === null) ?? null;
     const booked = appts.find((a) => a.contact_id === reply.contact_id && Date.parse(a.created_at) >= at) ?? null;
+    const came = reply.reply_label === "not_now" && waitCame(reply.waits_until, now, zone);
+    const from = came ? wallClockToIso(`${reply.waits_until}T09:00`, zone) : null; // the write-again task's time
     return {
       reply, ...businessOf(reply.contact_id),
       answers: sends.find((s) => s.contact_id === reply.contact_id && Date.parse(s.created_at) <= at) ?? null,
-      group: groupOf(reply.reply_label, { answered: answer !== null, booked: booked !== null }),
+      group: groupOf(reply.reply_label, { answered: answer !== null, booked: booked !== null, waitCame: came }),
       answer, booked,
-      due: answerDue(new Date(reply.created_at), hours, closedDays, zone),
+      due: answerDue(new Date(from ?? reply.created_at), hours, closedDays, zone),
     };
   });
   const needs = cards.filter((c) => c.group === "needs").sort((a, b) => a.due.getTime() - b.due.getTime());
@@ -168,17 +173,17 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const closed = cards.filter((c) => c.group === "closed" && !spamPaused.includes(c));
   const late = needs.filter((c) => clockWords(c.due, now).late).length;
   const open = needs.find((c) => c.reply.id === chosen) ?? needs[0] ?? null;
-  // the open reply's drafted answer (its newest revision), whether it quotes a fact no longer current, and whether its run's calendar books
+  // the open reply's drafted answer (its newest revision), whether it quotes a fact no longer current, and whether Send adds a link (fix round,
+  // EN479 M4: the database's answer, outreach_answer_link: the run's calendar books now)
   const answerRead = open ? await supabase.from("outreach_checks")
     .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by")
     .eq("client_id", clientId).eq("kind", "answer").eq("reply_message_id", open.reply.id).is("superseded_by", null).limit(1) : null;
   const answer = answerRead ? ((rows(answerRead, "load the answer") as AnswerRead[])[0] ?? null) : null;
-  const [stale, runRead] = answer
-    ? await Promise.all([staleChecks(supabase, clientId, [answer]), supabase.from("outbound_leads").select("outbound_runs(calendar_id)").eq("client_id", clientId).eq("id", answer.lead_id)])
+  const [stale, linkRead] = answer
+    ? await Promise.all([staleChecks(supabase, clientId, [answer]), supabase.rpc("outreach_answer_link", { p_client_id: clientId, p_check_id: answer.id })])
     : [new Set<number>(), null];
-  type RunRead = { outbound_runs: { calendar_id: number | null } | { calendar_id: number | null }[] | null };
-  const run = runRead ? (rows(runRead, "load the run") as RunRead[])[0]?.outbound_runs : null;
-  const booking = (Array.isArray(run) ? run[0] : run)?.calendar_id != null;
+  if (linkRead?.error) throw new Error(`could not read whether Send adds a link (${linkRead.error.code})`);
+  const booking = linkRead?.data === true;
   const answerCheck = answer && answerState({
     rulesResult: answer.rules_result, factResult: answer.fact_result, passed: answer.passed === true, stale: stale.has(answer.id),
     problems: textsOf(answer.rules_problems, "message"), factReasons: textsOf(answer.fact_reasons, "reason"),
@@ -337,6 +342,11 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                       ) : open.reply.reply_label !== null && POSITIVE.has(open.reply.reply_label) ? (
                         <>
                           <p className="text-sm">No answer is drafted yet. Drafting it makes their deal in Sales and starts the full site check too.</p>
+                          <DraftAnswerButton clientId={clientId} messageId={open.reply.id} business={open.business} />
+                        </>
+                      ) : open.reply.reply_label === "not_now" && open.reply.waits_until ? (
+                        <>
+                          <p className="text-sm">{`They asked us to write again on ${dayWords(open.reply.waits_until)}, and that day has come. No answer is drafted yet.`}</p>
                           <DraftAnswerButton clientId={clientId} messageId={open.reply.id} business={open.business} />
                         </>
                       ) : (
