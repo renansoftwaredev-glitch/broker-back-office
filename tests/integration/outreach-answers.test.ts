@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("next/cache", async (original) => ({ ...(await original<typeof import("next/cache")>()), refresh: () => {} }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { draftReplyAnswer } from "@/lib/actions/replies";
+import { draftReplyAnswer, relabelReply } from "@/lib/actions/replies";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { DbError } from "@/lib/automation/errors";
 import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
@@ -434,3 +434,39 @@ test("bookingView marks only a video calendar a prospecting run books", async ()
   expect((await bookingView(slug, `visit-${RUN}`))?.outreach).toBe(false);
   expect((await bookingView(slug, `loose-${RUN}`))?.outreach).toBe(false);
 }, 60_000);
+
+// EN484 C-3: a positive reply's answer was drafted, then the reply was relabelled not now; on its day "Draft the answer" replaces that
+// unsent answer with a fresh not-now draft (the send path is unchanged)
+test("on a not-now reply's day, an unsent answer drafted for its positive label is replaced by a not-now draft", async () => {
+  const s = await sentLead();
+  const replyId = await replied(s, "interested", "Yes, send it over.");
+  const first = await answerOf(replyId);
+  expect(first.body).toContain("Thanks for getting back to me.");
+  session.client = owner.client;
+  expect(await relabelReply({ client_id: own, message_id: replyId, label: "not_now" })).toMatchObject({ ok: true });
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  ok(await admin.from("messages").update({ waits_until: today }).eq("id", replyId).select("id"), "its day has come");
+  ok(await admin.from("outreach_checks").update({ created_at: new Date(Date.now() - 2 * DAY).toISOString() }).eq("id", first.id).select("id"), "drafted days before");
+  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
+  const fresh = await answerOf(replyId);
+  expect(fresh.id).not.toBe(first.id);
+  expect(fresh.revision).toBe(2);
+  expect(fresh.body).toContain("You asked to hear back around now.");
+  expect(ok(await admin.from("outreach_checks").select("superseded_by").eq("id", first.id).single(), "the first").superseded_by).toBe(fresh.id);
+  // drafted on the day: asked again, it stays
+  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
+  expect((await answerOf(replyId)).id).toBe(fresh.id);
+  // an answer that went is never drafted again, whenever it was drafted
+  const t = await sentLead();
+  const sentReply = await replied(t, "interested", "Yes, send it over.");
+  const gone = await answerOf(sentReply);
+  ok(await admin.from("messages").insert({
+    client_id: own, contact_id: t.contactId, channel: "email", direction: "out", purpose: "outreach", status: "sent", subject: "Re: x", body: "B", mailbox_id: mailboxId,
+    check_id: gone.id, content_sha256: createHash("sha256").update(`gone ${t.n}`).digest("hex"),
+  }).select("id"), "the answer went");
+  expect(await relabelReply({ client_id: own, message_id: sentReply, label: "not_now" })).toMatchObject({ ok: true });
+  ok(await admin.from("messages").update({ waits_until: today }).eq("id", sentReply).select("id"), "its day has come");
+  ok(await admin.from("outreach_checks").update({ created_at: new Date(Date.now() - 2 * DAY).toISOString() }).eq("id", gone.id).select("id"), "drafted days before");
+  await draftReplyAnswer({ client_id: own, message_id: sentReply });
+  expect((await answerOf(sentReply)).id).toBe(gone.id);
+}, 120_000);

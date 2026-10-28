@@ -26,7 +26,7 @@ import { CompanyFactError } from "./company-facts";
 import type { FactSheet } from "./fact-sheet";
 import { sendFromMailbox } from "./mailboxes";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf } from "./phrases";
-import type { AnswerOutcome } from "./answer-words";
+import { type AnswerOutcome, draftedBeforeDay, waitCame } from "./answer-words";
 import { answerDue } from "./replies/board";
 import { POSITIVE, type ReplyLabel, stopText } from "./replies/labels";
 import { outreachFooter, OutreachSendError } from "./send";
@@ -217,11 +217,11 @@ const rows = <T>({ data, error }: { data: unknown; error: { code?: string } | nu
  * the poll's (a demo agency's answers without the model; no AI for the account: unavailable, so it waits for Check again).
  */
 export async function draftAnswer(db: ScopedDb, messageId: number, opts: { client?: Anthropic; now?: Date } = {}): Promise<{ checkId: number }> {
-  const [existing] = rows<{ id: number }>(
-    await db.select("outreach_checks", "id").eq("kind", "answer").eq("reply_message_id", messageId).is("superseded_by", null).limit(1),
+  const [existing] = rows<{ id: number; created_at: string }>(
+    await db.select("outreach_checks", "id, created_at").eq("kind", "answer").eq("reply_message_id", messageId).is("superseded_by", null).limit(1),
     "read the answer",
   );
-  if (existing) return { checkId: existing.id };
+  if (existing && !(await replacedOnItsDay(db, messageId, existing, opts.now ?? new Date()))) return { checkId: existing.id };
   const answer = await answerDraftContext(db, messageId, opts.now);
   const findings = answer.companyId === null ? [] : await findingsV2(db, answer.companyId);
   const severity = Object.fromEntries(findings.map((f) => [`finding:${f.id}`, f.severity]));
@@ -232,6 +232,19 @@ export async function draftAnswer(db: ScopedDb, messageId: number, opts: { clien
 }
 
 const AUDIT_EVERY_DAYS = 30; // [A] Ruling EN481: a lead's reply-started full audit at most once in this many days
+// EN484 C-3: on a not-now reply's day, an answer drafted before that day (for its earlier positive label) and not sent is drafted again as a
+// not-now answer (saveCheck makes the new one its next revision); any other answer stays
+async function replacedOnItsDay(db: ScopedDb, messageId: number, answer: { id: number; created_at: string }, now: Date): Promise<boolean> {
+  const [reply] = rows<{ reply_label: string | null; waits_until: string | null; clients: { timezone: string } | null }>(
+    await db.select("messages", "reply_label, waits_until, clients(timezone)").eq("id", messageId), "read the reply");
+  const zone = reply?.clients?.timezone ?? "America/New_York";
+  if (reply?.reply_label !== "not_now" || !reply.waits_until || !waitCame(reply.waits_until, now, zone) || !draftedBeforeDay(answer.created_at, reply.waits_until, zone)) {
+    return false;
+  }
+  const went = rows(await db.select("messages", "id").eq("check_id", answer.id).in("status", ["sending", "sent", "delivered", "unknown", "demo"]).limit(1), "read whether it went");
+  return went.length === 0;
+}
+
 type YesStart = { lead_id: number; company_id: number | null; owner: string | null; opportunity_id: number | null; made: boolean; received_at: string };
 
 /**

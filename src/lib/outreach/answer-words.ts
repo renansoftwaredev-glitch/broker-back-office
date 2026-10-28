@@ -2,6 +2,7 @@
 // pure (the page, the actions and the tests share them). What a drafted answer's checks allow (Send only once both passed and it quotes only
 // current facts; Check again while the Fact check could not run), what a person's Send did, and the wait a "not now" reply asked for.
 import { reasonText } from "@/lib/automation/describe";
+import { wallClockToIso } from "@/lib/time";
 
 /** What a person's Send on an answer did: it went (or a demo agency recorded it), the gate held or blocked it, or the mailbox's send failed. */
 export type AnswerOutcome =
@@ -77,4 +78,14 @@ export function waitCame(waitsUntil: string | null, now: Date, timeZone: string)
 export function taskReplyLink(engineKey: string | null, clientId: number): string | null {
   const reply = /^outreach_wait:([1-9][0-9]{0,17})$/.exec(engineKey ?? "")?.[1];
   return reply ? `/clients/${clientId}/prospecting/replies?reply=${reply}#open-reply` : null;
+}
+
+/**
+ * EN484 C-3: whether an answer (its newest revision, created at `createdAt`) was drafted before the day a "not now" reply gave began in the
+ * account's zone: drafted for the reply's earlier positive label, so on the day it is replaced by a not-now draft. One drafted on the day or
+ * after (a person's edit included) stays.
+ */
+export function draftedBeforeDay(createdAt: string, waitsUntil: string, timeZone: string): boolean {
+  const start = wallClockToIso(`${waitsUntil}T00:00`, timeZone);
+  return start !== null && Date.parse(createdAt) < Date.parse(start);
 }

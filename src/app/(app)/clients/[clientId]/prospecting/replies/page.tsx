@@ -13,7 +13,7 @@ import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } f
 import type { Json } from "@/lib/database.types";
 import { getClientTeam } from "@/lib/data/team";
 import { dayWords, formatCount, formatDateTime } from "@/lib/format";
-import { answerState, BOOKING_NOTE, waitCame, waitWords } from "@/lib/outreach/answer-words";
+import { answerState, BOOKING_NOTE, draftedBeforeDay, waitCame, waitWords } from "@/lib/outreach/answer-words";
 import { waitsUntil } from "@/lib/outreach/answers";
 import { answerDue, type BoardGroup, clockWords, groupOf, needsLine } from "@/lib/outreach/replies/board";
 import { stopKeptWords } from "@/lib/outreach/lead-words";
@@ -48,7 +48,7 @@ type ReplyRead = {
 };
 type AnswerRead = {
   id: number; lead_id: number; reply_message_id: number; revision: number; subject: string | null; body: string | null; structure: Json; rules_result: string;
-  rules_problems: Json; fact_result: string | null; fact_reasons: Json; passed: boolean | null; edited_by: string | null;
+  rules_problems: Json; fact_result: string | null; fact_reasons: Json; passed: boolean | null; edited_by: string | null; created_at: string;
 };
 // the problems and reasons a check stored, as their words
 const textsOf = (value: Json, key: "message" | "reason"): string[] =>
@@ -176,9 +176,13 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   // the open reply's drafted answer (its newest revision), whether it quotes a fact no longer current, and whether Send adds a link (fix round,
   // EN479 M4: the database's answer, outreach_answer_link: the run's calendar books now)
   const answerRead = open ? await supabase.from("outreach_checks")
-    .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by")
+    .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by, created_at")
     .eq("client_id", clientId).eq("kind", "answer").eq("reply_message_id", open.reply.id).is("superseded_by", null).limit(1) : null;
-  const answer = answerRead ? ((rows(answerRead, "load the answer") as AnswerRead[])[0] ?? null) : null;
+  const drafted = answerRead ? ((rows(answerRead, "load the answer") as AnswerRead[])[0] ?? null) : null;
+  // EN484 C-3: on a not-now reply's day, an answer drafted before it (for its earlier positive label) is not offered: "Draft the answer"
+  // replaces it with a not-now draft
+  const answer = drafted && open?.reply.reply_label === "not_now" && open.reply.waits_until && draftedBeforeDay(drafted.created_at, open.reply.waits_until, zone)
+    ? null : drafted;
   const [stale, linkRead] = answer
     ? await Promise.all([staleChecks(supabase, clientId, [answer]), supabase.rpc("outreach_answer_link", { p_client_id: clientId, p_check_id: answer.id })])
     : [new Set<number>(), null];

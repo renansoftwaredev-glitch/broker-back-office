@@ -2,7 +2,7 @@
 // the Replies board. A failed Rules or Fact check blocks the send (never a warning); Check again only while the Fact check could not run; a
 // fact no longer current blocks it too. What a person's Send did, and the wait a "not now" or out-of-office reply asked for.
 import { describe, expect, test } from "vitest";
-import { answerOutcomeWords, answerState, taskReplyLink, waitCame, waitWords } from "@/lib/outreach/answer-words";
+import { answerOutcomeWords, answerState, draftedBeforeDay, taskReplyLink, waitCame, waitWords } from "@/lib/outreach/answer-words";
 import { claimProblems } from "@/lib/funding/claims";
 
 const passed = { rulesResult: "passed", factResult: "supported", passed: true, stale: false, problems: [], factReasons: [] };
@@ -77,6 +77,17 @@ describe("waitCame and the task's link", () => {
     expect(taskReplyLink("outreach_prep:9", 7)).toBeNull();
     expect(taskReplyLink("outreach_wait:812; drop", 7)).toBeNull();
     expect(taskReplyLink(null, 7)).toBeNull();
+  });
+});
+
+// EN484 C-3: an answer drafted before a not-now reply's day (for its earlier positive label) is replaced on that day; one drafted on the day
+// or after, a person's included, stays
+describe("draftedBeforeDay", () => {
+  const ny = "America/New_York";
+  test("before midnight of the day, in the account's zone", () => {
+    expect(draftedBeforeDay("2026-11-02T03:59:00Z", "2026-11-02", ny)).toBe(true); // 11:59 PM Nov 1 in New York
+    expect(draftedBeforeDay("2026-11-02T05:00:00Z", "2026-11-02", ny)).toBe(false); // 12:00 AM Nov 2 (EST)
+    expect(draftedBeforeDay("2026-11-05T15:00:00Z", "2026-11-02", ny)).toBe(false);
   });
 });
 
