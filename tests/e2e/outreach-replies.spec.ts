@@ -314,7 +314,7 @@ test.describe.serial("Replies", () => {
       const waiting = page.getByRole("region", { name: /Waiting on them/ });
       await expect(waiting.getByRole("listitem").filter({ hasText: "Osprey Air" })).toContainText(/Answer sent .* by you\. No reply yet\./, { timeout: PAGE_LOAD_MS });
       expect(localQuery<{ n: number }>(`select count(*)::int as n from public.messages m join public.outreach_checks c on c.id = m.check_id
-        where m.contact_id = ${osprey!.contact} and m.purpose = 'outreach' and m.status = 'sent' and c.kind = 'answer'`)).toEqual([{ n: 1 }]);
+        where m.contact_id = ${osprey!.contact} and m.purpose = 'outreach' and m.status = 'demo' and c.kind = 'answer'`)).toEqual([{ n: 1 }]); // a demo agency's send: recorded, never handed to Gmail
       localQuery(`update public.outbound_runs set calendar_id = ${calendar} where id = ${run} returning id`); // the run books this calendar again
 
       // the prospect books with a one-time link of the run's calendar: the confirmation is a video call, or they call us (EN425)
