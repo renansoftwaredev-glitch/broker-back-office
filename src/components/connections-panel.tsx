@@ -209,7 +209,7 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
           {rest && <p className="max-w-prose text-sm">{rest}</p>}
           {allowed && <p className="text-sm">{allowed}</p>}
           {notAllowed && <p className="text-sm">{notAllowed}</p>}
-          {card.key === "resend" && connection?.status === "connected" && <p className="text-sm">{repliesLine(!!connection.scopes?.includes("receiving"))}</p>}
+          {card.key === "resend" && connection?.status === "connected" && <p className="text-sm">{repliesLine(connection)}</p>}
           {card.key === "calendly" && connection?.status === "connected" && (
             <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
           )}

@@ -3,7 +3,7 @@ import { verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { resendError } from "@/lib/connectors/resend/client";
 import { readReceived } from "@/lib/connectors/resend/inbound";
 import { replyAddress, replyContactOf } from "@/lib/connectors/resend/reply-address";
-import { domainState, keyWords, RECORD_STATUS_WORDS, replyDomainOf, replyState } from "@/lib/connectors/resend/spec";
+import { domainState, keyWords, RECORD_STATUS_WORDS, repliesLine, replyDomainOf, replyState } from "@/lib/connectors/resend/spec";
 
 // The client's own Resend account (engine Task 58): the Svix (Standard Webhooks) signature with the official test vector, the key errors
 // in words (EN137), the domain statuses in words (EN138) and Resend's errors by name (verify rows 5, 22, 42).
@@ -156,4 +156,13 @@ test("an automatic answer is read from Precedence and the X-Autoreply family; he
     automatic: true,
   });
   expect(readReceived({ ...base, headers: [null, { name: 5, value: "x" }, "From: x", { name: "From", value: "Bo Ray <bo@example.test>" }] })).toMatchObject({ first: "Bo", automatic: false });
+});
+
+// EN477 I1: the card at rest says whether replies arrive here, are read by another client on the same domain, or wait for the record
+test("the card at rest says where replies go", () => {
+  expect(repliesLine({ scopes: ["receiving"], last_error_code: null })).toBe("Replies to this client's email arrive in Conversations.");
+  expect(repliesLine({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" })).toBe(
+    "Replies to this client's email are not read here: another client sends from the same domain and reads them. This client's email goes out with no reply address, so replies go to its From address.",
+  );
+  expect(repliesLine({ scopes: [], last_error_code: null })).toMatch(/^Replies are not read yet\./);
 });

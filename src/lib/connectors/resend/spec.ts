@@ -82,9 +82,19 @@ export function replyState(domain: { status: string }): { receiving: boolean; wo
   }
 }
 export const REPLIES_NOT_SET_UP = "Replies could not be set up in Resend yet. Press Check again.";
-// The card at rest (connections-panel.tsx), from connections.scopes
-export const repliesLine = (receiving: boolean) =>
-  receiving ? "Replies to this client's email arrive in Conversations." : "Replies are not read yet. Add the record for replies at your domain host, then press Check again.";
+// EN477 I1: another client sends from the same domain and reads its replies (one client per reply domain); this one keeps sending, with no
+// reply address, so replies go to its From address. The code on the connected row (last_error_code), the words on the card.
+export const RESEND_REPLIES_ELSEWHERE = "RESEND_REPLIES_ELSEWHERE";
+export const REPLIES_ELSEWHERE =
+  "Read by another client: it sends from the same domain. This client's email goes out with no reply address, so replies go to its From address. To read replies here, connect a sending domain only this client uses.";
+// The card at rest (connections-panel.tsx), from connections.scopes and the replies code
+export function repliesLine(connection: { scopes?: string[] | null; last_error_code?: string | null }): string {
+  if (connection.scopes?.includes("receiving")) return "Replies to this client's email arrive in Conversations.";
+  if (connection.last_error_code === RESEND_REPLIES_ELSEWHERE) {
+    return "Replies to this client's email are not read here: another client sends from the same domain and reads them. This client's email goes out with no reply address, so replies go to its From address.";
+  }
+  return "Replies are not read yet. Add the record for replies at your domain host, then press Check again.";
+}
 
 // A record's own status: only not_started is documented (row 16); the others we know are mapped, any other word is shown as it is.
 export const RECORD_STATUS_WORDS: Readonly<Record<string, string>> = { not_started: "Not found yet", pending: "Checking", verified: "Found", failed: "Not found" };

@@ -134,13 +134,16 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
     console.error("resend inbound: not read", { code, clientId });
     return "unreadable" as const;
   };
-  let connection: { key: string; from: string };
+  let connection: { key: string; from: string; receiving: boolean };
   try {
     connection = await resendKey(db, { connected: false });
   } catch (error) {
     if (error instanceof ProviderError && error.code === "RESEND_NOT_CONNECTED") return unreadable(error.code);
     throw error;
   }
+  // EN477 I1: Resend's webhooks cover the whole account, and another client may share it and the domain; only the client that holds
+  // `receiving` for the reply domain (one per domain, connections_resend_reply_domain_key) reads its mail, so a reply is filed once
+  if (!connection.receiving) return "ignored";
   const replyDomain = replyDomainOf(connection.from.slice(connection.from.lastIndexOf("@") + 1));
   const recipients = ["to", "cc", "received_for"].flatMap((field) => (Array.isArray(data[field]) ? (data[field] as unknown[]) : [])).filter((v): v is string => typeof v === "string");
   const replyTo = recipients.map((a) => (/<([^>]+)>/.exec(a)?.[1] ?? a).trim()).filter((a) => a.toLowerCase().endsWith(`@${replyDomain}`));

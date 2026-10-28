@@ -14,6 +14,7 @@ import { checkResendDomain, connectResend } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { replyAddress } from "@/lib/connectors/resend/reply-address";
+import { REPLIES_ELSEWHERE } from "@/lib/connectors/resend/spec";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
@@ -72,6 +73,8 @@ const inbound = async (clientId: number) =>
   );
 const replied = (clientId: number) => fx.automationEventRows({ id: clientId }).filter((e) => e.kind === "message.replied");
 const reads = (account: MockResendAccount) => resend.requests.filter((r) => r.key === account.key && r.path.startsWith("/emails/receiving/"));
+const repliesOf = async (clientId: number) =>
+  ok(await admin.from("connections").select("scopes, last_error_code").eq("client_id", clientId).eq("provider", "resend").single(), "read the connection");
 
 beforeAll(async () => {
   vi.stubEnv("APP_URL", APP);
@@ -237,25 +240,68 @@ test("a reply from another address finds the contact by the reply address it was
   expect(await post(c, event)).toBe(200);
   expect((await inbound(c.clientId)).map((m) => m.contact_id)).toEqual([ana]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toHaveLength(1);
-  // a reply address with another tag, or another client's, names nobody: the sender is a new contact
-  const other = await resendClient("Inbound alias other");
+  // a reply address with another tag names nobody: the sender is a new contact (another client's mail never reaches this one: the next test)
   const forged = replyAddress(c.clientId, ana, c.replyDomain, SECRET)!.replace(/-([0-9a-f]{20})@/, (_, tag: string) => `-${tag.startsWith("0") ? "1" : "0"}${tag.slice(1)}@`);
-  const elsewhere = replyAddress(other.clientId, ana, c.replyDomain, SECRET)!;
-  for (const [i, to] of [forged, elsewhere].entries()) {
-    const { event: e } = resend.receive(c.account, { from: `stranger${i}@elsewhere.example.test`, to: [to] });
-    expect(await post(c, e)).toBe(200);
-  }
+  const { event: e } = resend.receive(c.account, { from: "stranger0@elsewhere.example.test", to: [forged] });
+  expect(await post(c, e)).toBe(200);
   // a well-signed reply address of a contact this client does not have names nobody either
   const { event: gone } = resend.receive(c.account, { from: "stranger2@elsewhere.example.test", to: [replyAddress(c.clientId, 2_000_000_000, c.replyDomain, SECRET)!] });
   expect(await post(c, gone)).toBe(200);
   const contacts = ok(await admin.from("contacts").select("id, email").eq("client_id", c.clientId).order("id"), "read contacts");
-  expect(contacts.map((k) => k.email)).toEqual(["ana@example.test", "stranger0@elsewhere.example.test", "stranger1@elsewhere.example.test", "stranger2@elsewhere.example.test"]);
+  expect(contacts.map((k) => k.email)).toEqual(["ana@example.test", "stranger0@elsewhere.example.test", "stranger2@elsewhere.example.test"]);
   expect((await inbound(c.clientId)).map((m) => m.contact_id)).toEqual(contacts.map((k) => k.id));
   // the sender's own address comes first: Bea writes to Ana's reply address, and it is Bea's
   const bea = await contactIn(c.clientId, "bea@example.test", "Bea");
   const { event: forwarded } = resend.receive(c.account, { from: "bea@example.test", to: [replyAddress(c.clientId, ana, c.replyDomain, SECRET)!] });
   expect(await post(c, forwarded)).toBe(200);
   expect((await inbound(c.clientId)).at(-1)!.contact_id).toBe(bea);
+});
+
+// EN477 I1: Resend's webhooks cover the whole account. Two clients connect one Resend account and one sending domain: the first to find the
+// reply record reads replies; the other keeps sending with no Reply-To and its card says why. One reply, posted to both clients' webhooks
+// as Resend does (each signed with its own webhook's secret), lands in the first client only, even with the same person in both.
+test("two clients on one Resend account and domain: one reads the replies; the other files nothing and sends with no Reply-To", async () => {
+  const a = await resendClient("Inbound shared A");
+  const b = await client("Inbound shared B");
+  const mail: WorkflowNode = { id: "n_mail0001", type: "action", kind: "send_email", params: { subject: "We miss you", body: "Come back soon." }, purpose: "transactional" };
+  const send: WorkflowDefinition = {
+    schema: 1,
+    triggers: [{ id: "t_created1", kind: "contact.created", params: {} }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [mail],
+  };
+  await publishWorkflow(fx, { id: b }, send);
+  expect(await as(owner, () => connectResend({ client_id: b, api_key: a.account.key, domain: a.domain, from_email: `book@${a.domain}` }))).toMatchObject({ ok: true });
+  // B finds the domain and its reply subdomain already there (records found), and A already reads that subdomain's replies
+  expect(await as(owner, () => checkResendDomain({ client_id: b }))).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: false, words: REPLIES_ELSEWHERE, records: [] } } });
+  expect(await repliesOf(a.clientId)).toEqual({ scopes: ["receiving"], last_error_code: null });
+  expect(await repliesOf(b)).toEqual({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" });
+  expect(a.account.webhooks).toHaveLength(2); // one per client, each to the client's own address
+  const { public_id: publicB } = await endpointOf(b);
+  const hookB = a.account.webhooks.find((w) => w.endpoint.endsWith(`/api/hooks/resend/${publicB}`))!;
+  const madeB: Made = { clientId: b, account: a.account, domain: a.domain, replyDomain: a.replyDomain, publicId: publicB!, secret: hookB.signing_secret };
+
+  const anaA = await contactIn(a.clientId);
+  const anaB = await contactIn(b); // the same person in B, whose email B sends with no Reply-To
+  await tick();
+  const fromB = a.account.emails.filter((m) => m.from.includes(`book@${a.domain}`));
+  expect(fromB).toHaveLength(1);
+  expect(fromB[0]!.reply_to).toBeUndefined();
+
+  const { email, event } = resend.receive(a.account, { from: "ana@example.test", name: "Ana Lopez", to: [replyAddress(a.clientId, anaA, a.replyDomain, SECRET)!], subject: "Re: Hi", text: "Yes, book me in." });
+  expect(await post(madeB, event)).toBe(200); // B's webhook first: nothing read, nothing written
+  expect(reads(a.account)).toEqual([]);
+  expect(await post(a, event)).toBe(200);
+  expect(reads(a.account).map((r) => r.path)).toEqual([`/emails/receiving/${email.id}`]); // read once, for A
+  expect((await inbound(a.clientId)).map((m) => m.contact_id)).toEqual([anaA]);
+  expect(await inbound(b)).toEqual([]);
+  expect(replied(b)).toEqual([]);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", b), "read B's contacts").map((k) => k.id)).toEqual([anaB]);
+  // a reply to an address B's tag would give (no client reads it for B) is A's mail on A's subdomain: an unknown sender there, never B's
+  const { event: other } = resend.receive(a.account, { from: "bo@example.test", to: [replyAddress(b, anaB, a.replyDomain, SECRET)!] });
+  expect(await post(madeB, other)).toBe(200);
+  expect(await inbound(b)).toEqual([]);
 });
 
 // EN477 M1: the sender's address decides before the reply address, matched by its lower-case key: Ana, saved with capitals as typed, writes
