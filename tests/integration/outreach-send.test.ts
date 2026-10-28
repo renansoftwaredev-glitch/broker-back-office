@@ -25,6 +25,7 @@ import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
 import { releaseLeads } from "@/lib/outreach/release";
 import { prepareOutreachSend } from "@/lib/outreach/send";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type GmailMock, startGmailMock } from "./mocks/gmail";
@@ -437,11 +438,22 @@ test("M9: Gmail's daily limit (403 dailyLimitExceeded) on an outreach mailbox wa
   expect(await release()).toBe(1);
   await startRuns();
   google.failNext.push({ status: 403, body: { error: { code: 403, message: "Daily Limit Exceeded", errors: [{ reason: "dailyLimitExceeded" }] } } });
-  await tick();
-  await tick();
+  // C235: the engine's clock at 23:30 in the account's zone (the coming one), where the next day starts 30 minutes later, so the test holds
+  // at any hour it runs: the wait is to the start of the next day, as the engine computes it (the zone's next date at 00:00), never a short retry
+  const zone = "America/New_York";
+  const day = localDate(new Date(), zone);
+  let at = Date.parse(wallClockToIso(`${day}T23:30`, zone)!);
+  if (at <= Date.now()) at = Date.parse(wallClockToIso(`${addDays(day, 1)}T23:30`, zone)!);
+  vi.useFakeTimers({ toFake: ["Date"], now: at });
+  try {
+    await tick();
+    await tick();
+  } finally {
+    vi.useRealTimers();
+  }
   const run = (await runOf(lead.contactId))!;
   expect([run.node_id, run.error_code]).toEqual(["n_psend001", "GMAIL_DAILY_LIMIT"]);
-  expect(Date.parse(run.next_run_at!)).toBeGreaterThan(Date.now() + 60 * 60_000); // the next day in the account's zone, never a short retry
+  expect(Date.parse(run.next_run_at!)).toBe(Date.parse(wallClockToIso(`${addDays(localDate(new Date(at), zone), 1)}T00:00`, zone)!));
   expect(ok(await admin.from("sender_mailboxes").select("readable").eq("id", boxes[1]!.id).single(), "the mailbox").readable).toBe(true);
   ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
 });
