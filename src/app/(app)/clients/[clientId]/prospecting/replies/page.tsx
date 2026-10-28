@@ -181,8 +181,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const drafted = answerRead ? ((rows(answerRead, "load the answer") as AnswerRead[])[0] ?? null) : null;
   // EN484 C-3: on a not-now reply's day, an answer drafted before it (for its earlier positive label) is not offered: "Draft the answer"
   // replaces it with a not-now draft
-  const answer = drafted && open?.reply.reply_label === "not_now" && open.reply.waits_until && draftedBeforeDay(drafted.created_at, open.reply.waits_until, zone)
-    ? null : drafted;
+  const answer = drafted && open && draftedBeforeDay(drafted.created_at, open.reply, zone) ? null : drafted;
   const [stale, linkRead] = answer
     ? await Promise.all([staleChecks(supabase, clientId, [answer]), supabase.rpc("outreach_answer_link", { p_client_id: clientId, p_check_id: answer.id })])
     : [new Set<number>(), null];

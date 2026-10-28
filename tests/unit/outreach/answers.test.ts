@@ -187,6 +187,9 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     ["Back Monday, 2 November.", "2026-11-02"],
     ["Back Monday, all caught up by Nov 9.", "2026-11-02"], // a date later in the text is not the weekday's
   ])("%j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  test("a date in words right after a weekday keeps the weekday (only an explicit date names it)", () =>
+    expect(waitsUntil("out_of_office", "Back Thursday, tomorrow if my flight is early.", new Date("2026-10-26T14:00:00Z"), "America/New_York"))
+      .toEqual({ day: "2026-10-29", read: true }));
   // EN484 C-2: out of office, a date right after closed, since, est., sale or ends is no return day (a closure, a signature, a promotion)
   test.each([
     "I'm out of the office this week. Our office will be closed Nov 27-28 for Thanksgiving.",
@@ -197,6 +200,9 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     "Away today. Sale Dec 5 only.",
   ])("out of office %j: no return day", (text) =>
     expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-04", read: false }));
+  test("only right before the date: one of those words earlier on keeps the return day", () =>
+    expect(waitsUntil("out_of_office", "The office is closed today. I am back Nov 3.", new Date("2026-10-28T14:00:00Z"), "America/New_York"))
+      .toEqual({ day: "2026-11-03", read: true }));
   test("a not-now reply still reads a date after those words (C-2 is out of office only)", () =>
     expect(waitsUntil("not_now", "Try us after the sale ends Nov 30.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-30", read: true }));
   test("a date only below the signature is never read", () =>

@@ -83,9 +83,10 @@ export function taskReplyLink(engineKey: string | null, clientId: number): strin
 /**
  * EN484 C-3: whether an answer (its newest revision, created at `createdAt`) was drafted before the day a "not now" reply gave began in the
  * account's zone: drafted for the reply's earlier positive label, so on the day it is replaced by a not-now draft. One drafted on the day or
- * after (a person's edit included) stays.
+ * after (a person's edit included) stays, and so does any answer to another label or to a reply with no day.
  */
-export function draftedBeforeDay(createdAt: string, waitsUntil: string, timeZone: string): boolean {
-  const start = wallClockToIso(`${waitsUntil}T00:00`, timeZone);
+export function draftedBeforeDay(createdAt: string, reply: { reply_label: string | null; waits_until: string | null }, timeZone: string): boolean {
+  if (reply.reply_label !== "not_now" || reply.waits_until === null) return false;
+  const start = wallClockToIso(`${reply.waits_until}T00:00`, timeZone);
   return start !== null && Date.parse(createdAt) < Date.parse(start);
 }

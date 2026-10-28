@@ -84,10 +84,17 @@ describe("waitCame and the task's link", () => {
 // or after, a person's included, stays
 describe("draftedBeforeDay", () => {
   const ny = "America/New_York";
+  const notNow = { reply_label: "not_now", waits_until: "2026-11-02" };
   test("before midnight of the day, in the account's zone", () => {
-    expect(draftedBeforeDay("2026-11-02T03:59:00Z", "2026-11-02", ny)).toBe(true); // 11:59 PM Nov 1 in New York
-    expect(draftedBeforeDay("2026-11-02T05:00:00Z", "2026-11-02", ny)).toBe(false); // 12:00 AM Nov 2 (EST)
-    expect(draftedBeforeDay("2026-11-05T15:00:00Z", "2026-11-02", ny)).toBe(false);
+    expect(draftedBeforeDay("2026-11-02T03:59:00Z", notNow, ny)).toBe(true); // 11:59 PM Nov 1 in New York
+    expect(draftedBeforeDay("2026-11-02T05:00:00Z", notNow, ny)).toBe(false); // 12:00 AM Nov 2 (EST)
+    expect(draftedBeforeDay("2026-11-05T15:00:00Z", notNow, ny)).toBe(false);
+  });
+  // the Replies board and draftAnswer share these checks
+  test("only a not-now reply with a day", () => {
+    expect(draftedBeforeDay("2026-10-01T15:00:00Z", { ...notNow, reply_label: "interested" }, ny)).toBe(false);
+    expect(draftedBeforeDay("2026-10-01T15:00:00Z", { ...notNow, reply_label: "out_of_office" }, ny)).toBe(false);
+    expect(draftedBeforeDay("2026-10-01T15:00:00Z", { ...notNow, waits_until: null }, ny)).toBe(false);
   });
 });
 

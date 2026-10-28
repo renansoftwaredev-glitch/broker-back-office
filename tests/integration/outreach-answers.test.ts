@@ -26,7 +26,7 @@ import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
 import { reviseOutreachDraft } from "@/lib/automation/outreach-draft";
 import { bookingView } from "@/lib/booking/server";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
-import { BOOKING_LINE, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
+import { BOOKING_LINE, draftAnswer, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
 import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
 import { releaseLeads } from "@/lib/outreach/release";
 import { pollMailbox } from "@/lib/outreach/replies/poll";
@@ -444,6 +444,8 @@ test("on a not-now reply's day, an unsent answer drafted for its positive label 
   expect(first.body).toContain("Thanks for getting back to me.");
   session.client = owner.client;
   expect(await relabelReply({ client_id: own, message_id: replyId, label: "not_now" })).toMatchObject({ ok: true });
+  // before its day (the usual 30 days), draftAnswer keeps the answer it has
+  expect(await draftAnswer(db(), replyId)).toEqual({ checkId: first.id });
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
   ok(await admin.from("messages").update({ waits_until: today }).eq("id", replyId).select("id"), "its day has come");
   ok(await admin.from("outreach_checks").update({ created_at: new Date(Date.now() - 2 * DAY).toISOString() }).eq("id", first.id).select("id"), "drafted days before");

@@ -238,9 +238,7 @@ async function replacedOnItsDay(db: ScopedDb, messageId: number, answer: { id: n
   const [reply] = rows<{ reply_label: string | null; waits_until: string | null; clients: { timezone: string } | null }>(
     await db.select("messages", "reply_label, waits_until, clients(timezone)").eq("id", messageId), "read the reply");
   const zone = reply?.clients?.timezone ?? "America/New_York";
-  if (reply?.reply_label !== "not_now" || !reply.waits_until || !waitCame(reply.waits_until, now, zone) || !draftedBeforeDay(answer.created_at, reply.waits_until, zone)) {
-    return false;
-  }
+  if (!reply || !waitCame(reply.waits_until, now, zone) || !draftedBeforeDay(answer.created_at, reply, zone)) return false;
   const went = rows(await db.select("messages", "id").eq("check_id", answer.id).in("status", ["sending", "sent", "delivered", "unknown", "demo"]).limit(1), "read whether it went");
   return went.length === 0;
 }
