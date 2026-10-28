@@ -211,6 +211,9 @@ export const REASON_TEXT: Record<string, string> = {
     "the Gmail account reached its daily sending limit (Google allows 500 emails a day from a personal Gmail account and 2,000 a day per Google Workspace user, shared with the person's own email), so it waits for the next day",
   GMAIL_DOMAIN_POLICY: "the client's Google Workspace admin turned off Gmail for apps",
   GMAIL_BAD_RECIPIENT: "Gmail refused the email address as invalid",
+  // Task R6d-1: a bounce the outreach poll read, recorded on the email it answers (it stays sent)
+  GMAIL_BOUNCED: "the email bounced: the receiving server says the address does not exist, so it is never emailed again",
+  GMAIL_BOUNCED_SOFT: "the email bounced for now: the receiving server could not take it yet; nothing is blocked",
   GMAIL_HTTP_403: "Gmail refused the email: the Google account does not allow it",
   GMAIL_BAD_MESSAGE: "the email could not be made: check its subject and the contact's email address",
   MESSAGE_TOO_LARGE: "the email is larger than 1 MB, the most this app sends",
@@ -420,6 +423,7 @@ export const REASON_TEXT: Record<string, string> = {
   OB044: "only the waiting leads of a paused or unreadable mailbox move",
   OB045: "only a paused mailbox is resumed",
   OB049: "its address source is stopped: its first email waits until an owner or admin lifts the stop on Sending today",
+  OB050: "only one of the account's prospecting replies takes a label", // Task R6d-1
   OB046: "gate 1 stopped the mailbox's domain, or an owner retired it: an owner decides on Sending today",
   OB047: "only a stopped address source is lifted",
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",
