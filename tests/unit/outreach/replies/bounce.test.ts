@@ -71,6 +71,9 @@ describe("readDsn", () => {
   test("a delay: temporary", () => {
     expect(readDsn(readMail(dsn({ action: "delayed", status: "4.4.1", subject: "Delivery Status Notification (Delay)" })))).toEqual({ recipient: "maria@harbor.example", permanent: false });
   });
+  test("delayed decides alone, with no status and a plain subject", () => {
+    expect(readDsn(readMail(dsn({ action: "delayed", subject: "Delivery Status Notification" })))).toEqual({ recipient: "maria@harbor.example", permanent: false });
+  });
   test("a status alone decides: 4.x.x temporary, 5.x.x permanent", () => {
     expect(readDsn(readMail(dsn({ status: "4.2.2" })))).toMatchObject({ permanent: false });
     expect(readDsn(readMail(dsn({ status: "5.2.1" })))).toMatchObject({ permanent: true });

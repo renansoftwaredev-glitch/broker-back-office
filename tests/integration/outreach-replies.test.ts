@@ -206,10 +206,12 @@ test("a reply is labelled by the model within the AI caps, ends the sequence and
 test("mail that answers no send of the mailbox is not kept, and an automatic answer leaves the sequence going", async () => {
   const s = await sentLead();
   const stranger = google.deliver({ from: "someone@else.example", subject: "Partnership?", text: "Hello, we sell leads." });
+  const own = google.deliver({ from: `Dana Reyes <${boxes.find((b) => b.id === s.mailboxId)!.address}>`, subject: "Re: About the website", text: "Note to self.", threadId: s.gmailId });
   claude.answer = { label: "out of office" };
   const away = google.deliver({ from: s.email, subject: "Automatic reply", text: "I am out of the office until Monday." });
   expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
   expect(await replyOf(stranger)).toBeNull();
+  expect(await replyOf(own)).toBeNull(); // the mailbox's own mail, even in a send's thread, is never the prospect's reply
   expect(await replyOf(away)).toMatchObject({ reply_label: "out_of_office", label_by: "model" });
   for (let i = 0; i < 5 && (await admin.rpc("engine_match_events", { p_limit: 50 })).data; i++);
   expect(await runOf(s.contactId)).toMatchObject({ status: "active" });
@@ -235,8 +237,27 @@ test("Gmail's 500 or 429 keeps the cursor; the next poll reads from it again", a
   claude.requests.length = 0;
 });
 
+test("a message that cannot be read (Gmail's 500) keeps the cursor before it; the next poll reads it", async () => {
+  const s = await sentLead();
+  const before = (await box(s.mailboxId)).history_id;
+  claude.answer = { label: "interested" };
+  const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Yes, tell me more." });
+  google.failReadNext.push({ status: 500, body: { error: { code: 500, message: "Backend Error", errors: [{ reason: "backendError" }] } }, on: "message" });
+  await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+  expect((await box(s.mailboxId)).history_id).toBe(before);
+  expect(await replyOf(gmailId)).toBeNull();
+  expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
+  expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
+  claude.requests.length = 0;
+});
+
 test("an out-of-date cursor reads the inbox's last 2 days again (each reply once) and starts from Gmail's cursor", async () => {
   const s = await sentLead();
+  claude.answer = { label: "has a question" };
+  const earlier = google.deliver({ from: s.email, subject: "Re: x", text: "What did you find?" });
+  await poll(s.mailboxId);
+  expect(await replyOf(earlier)).toMatchObject({ reply_label: "question" });
+  claude.requests.length = 0;
   claude.answer = { label: "interested" };
   const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Yes, send it over." });
   google.expiredBefore = Number(google.historyId) + 1;
@@ -247,6 +268,7 @@ test("an out-of-date cursor reads the inbox's last 2 days again (each reply once
   expect(result.read).toBeGreaterThanOrEqual(1);
   expect((await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", own).eq("direction", "in")).count).toBe(before + 1); // only the new one
   expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
+  expect(claude.requests).toHaveLength(1); // the replies read again keep their labels: one model call, for the new one
   expect((await box(s.mailboxId)).history_id).toBe(google.historyId);
   claude.requests.length = 0;
 });

@@ -14,7 +14,7 @@
 //       below expiredBefore (out of date) answers 404, as Gmail does;
 //   GET /gmail/v1/users/me/messages/<id> answers the message ({id, threadId, labelIds, internalDate, payload}), else 404;
 //   GET /gmail/v1/users/me/messages?q=&maxResults= answers the newest inbox messages first, {messages: [{id, threadId}], resultSizeEstimate}.
-// failReadNext answers the next of these reads (any of the three) with a status and Gmail's error body instead.
+// failReadNext answers the next of these reads (any of the three, or the kind it names) with a status and Gmail's error body instead.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { type GoogleMock, startGoogleMock } from "./google";
@@ -49,8 +49,8 @@ export type GmailMock = GoogleMock & {
   history: { id: number; messageId: string }[];
   /** A history.list start below this is out of date: 404. */
   expiredBefore: number;
-  /** The next inbox reads' answers instead (history, a message, the list), in order. */
-  failReadNext: { status: number; body: unknown }[];
+  /** The next inbox reads' answers instead, in order: any read, or only the reads `on` names (history, a message, the list). */
+  failReadNext: { status: number; body: unknown; on?: "history" | "message" | "list" }[];
   /** Every history.list's startHistoryId, messages.get's id and messages.list's q, in order. */
   historyReads: string[];
   messageReads: string[];
@@ -138,7 +138,7 @@ export async function startGmailMock(options: { port?: number; clientId: string;
     inbox: new Map<string, InboxMessage>(),
     history: [] as { id: number; messageId: string }[],
     expiredBefore: 0,
-    failReadNext: [] as { status: number; body: unknown }[],
+    failReadNext: [] as { status: number; body: unknown; on?: "history" | "message" | "list" }[],
     historyReads: [] as string[],
     messageReads: [] as string[],
     listReads: [] as string[],
@@ -173,7 +173,9 @@ function readInbox(mock: GmailMock, request: IncomingMessage, path: string, toke
   if (path === "/gmail/v1/users/me/history") mock.historyReads.push(query.get("startHistoryId") ?? "");
   else if (path === "/gmail/v1/users/me/messages") mock.listReads.push(query.get("q") ?? "");
   else mock.messageReads.push(path.slice(messagePath.length));
-  const fail = mock.failReadNext.shift();
+  const kind = path === "/gmail/v1/users/me/history" ? "history" : path === "/gmail/v1/users/me/messages" ? "list" : "message";
+  const at = mock.failReadNext.findIndex((f) => f.on === undefined || f.on === kind);
+  const fail = at === -1 ? undefined : mock.failReadNext.splice(at, 1)[0];
   if (fail) return json(fail.status, fail.body);
   const max = Number(query.get("maxResults") ?? 100);
   if (path === "/gmail/v1/users/me/history") {

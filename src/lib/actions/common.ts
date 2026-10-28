@@ -262,8 +262,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB030: "Approve this email before you send it.",
   OB031: "These contacts are in a prospecting email sequence, and the published version has no prospecting email step. Publish a version with one before you move them.",
   // Task R6c-4 (spec "Deliverability plan", Screen decision 12; EN461: lane 1 uses OB040 and up): the seed tests, Google's spam rate and
-  // moving a paused mailbox's leads; fix round 2 (EN465): a gate-stopped mailbox, an address source's lift, an owner's domain decision. The next
-  // free lane 1 code is OB050.
+  // moving a paused mailbox's leads; fix round 2 (EN465): a gate-stopped mailbox, an address source's lift, an owner's domain decision.
   OB040: "Record where the email landed in each of the 8 seed inboxes: Inbox, Promotions or another tab, Spam, or Not arrived.",
   OB041: "A seed test is recorded for a connected outreach mailbox, for an email sent in the last 14 days.",
   OB042: "Enter Google's spam rate for a week that has ended, within the last 8 weeks: a number from 0 to 100, or tick that Google shows no number.",
@@ -279,6 +278,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // R6b-4 fix round 1 (EN467): B4, Q3 a finding past 30 days; B11 a lead no longer waiting (lane 2's next free code is OB035)
   OB033: "This email quotes a fact that is out of date or no longer open, so it cannot be approved. Edit it to leave that fact out, or skip the lead.",
   OB034: "This lead is not waiting for its email any more: it was skipped, ended or already contacted. Reload to see where it is.",
+  // Task R6d-1 (spec R6d "Reading"): a person's label on a reply. The next free lane 1 code is OB051.
+  OB050: "This is not one of this account's prospecting replies, so it has no label to change.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

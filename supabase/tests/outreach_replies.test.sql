@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(70);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -168,6 +168,8 @@ select is(outreach_reply_record((select a from fx), (select b1 from fx), '{"prov
           pg_temp.id('stop_reply')::text, 'the same reply read again is the stored one');
 select is(outreach_reply_settle((select a from fx), pg_temp.id('stop_reply'), 'stop', 'rule'), 'stop', 'the stop words label it stop');
 select is(outreach_reply_settle((select a from fx), pg_temp.id('stop_reply'), 'question', 'model'), 'stop', 'and a later label never replaces it');
+select is(outreach_reply_record((select a from fx), (select b1 from fx), '{"provider_id": "r_stop", "from": "stop@harborair.example"}') ->> 'label', 'stop',
+          'read again, it answers its label (no second model call)');
 select throws_ok($$select outreach_reply_settle((select a from fx), pg_temp.id('stop_reply'), 'stop', null)$$, '22023', null, 'a label comes with who gave it');
 select throws_ok($$select outreach_reply_settle((select x from fx), pg_temp.id('stop_reply'), null, null)$$, '42501', null, 'another client''s call reaches no reply');
 reset role;

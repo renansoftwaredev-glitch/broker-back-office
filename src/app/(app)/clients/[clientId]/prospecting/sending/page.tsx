@@ -162,7 +162,12 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
       <PageHeader
         title="Sending today"
         intro={INTRO}
-        actions={<Link href={`/clients/${clientId}/settings/sending`} className={buttonVariants({ variant: "outline" })}>Sending settings</Link>}
+        actions={
+          <>
+            <Link href={`/clients/${clientId}/prospecting/replies`} className={buttonVariants({ variant: "outline" })}>Replies</Link>
+            <Link href={`/clients/${clientId}/settings/sending`} className={buttonVariants({ variant: "outline" })}>Sending settings</Link>
+          </>
+        }
       />
 
       {connected.length === 0 ? (
