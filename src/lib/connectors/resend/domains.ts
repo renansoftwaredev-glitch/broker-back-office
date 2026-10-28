@@ -34,12 +34,15 @@ export async function replyDomainView(clientId: number, key: string, domain: str
   try {
     const id = await findOrAddDomain(clientId, key, name, RECEIVING_ONLY);
     // EN478 R2: read first; verify only one that is not verified yet (a verify marks it pending while Resend checks)
-    let read = await readDomain(clientId, key, id);
-    if (opts.verify && read.status !== "verified") {
+    let got = await getDomain(clientId, key, id);
+    // EN478 R5: a reply.<domain> already in the account that does not receive (a sending domain made by hand, or another client's) is not
+    // the reply subdomain: a Reply-To there would send replies to whoever runs its MX. Refused, in the same words; nothing is asked of it.
+    if (!receivingOn(got)) return { domain: name, words: REPLIES_REFUSED, receiving: false, records: [], code: RESEND_REPLY_DOMAIN_REFUSED, exists: true };
+    if (opts.verify && got.status !== "verified") {
       await verifyDomain(clientId, key, id);
-      read = await readDomain(clientId, key, id);
+      got = await getDomain(clientId, key, id);
     }
-    return { domain: name, ...replyState(read), records: read.records, exists: true };
+    return { domain: name, ...replyState(got), records: viewOf(got).records, exists: true };
   } catch (failure) {
     if (!(failure instanceof ProviderError)) throw failure;
     console.error("resend: reply domain not set up", { code: failure.code, clientId });
@@ -61,9 +64,16 @@ export async function domainIdOf(clientId: number, key: string, name: string): P
 /** Starts Resend's check of the records (row 13: it answers only {object, id}; the statuses come from reading the domain again). */
 export const verifyDomain = (clientId: number, key: string, id: string) => resendCall<unknown>(clientId, key, `/domains/${encodeURIComponent(id)}/verify`, { method: "POST" });
 
+const getDomain = (clientId: number, key: string, id: string) => resendCall<Domain>(clientId, key, `/domains/${encodeURIComponent(id)}`);
+// Its receiving capability, as retrieve-domain gives it ({sending, receiving}, each "enabled" or "disabled"; receiving is disabled unless
+// asked for) [R: https://resend.com/docs/api-reference/domains/get-domain]
+const receivingOn = (domain: Domain) => typeof domain.capabilities === "object" && domain.capabilities !== null && (domain.capabilities as { receiving?: unknown }).receiving === "enabled";
+
 /** The domain as the card shows it: its status in words and every record exactly as Resend gave it (carry 6). */
 export async function readDomain(clientId: number, key: string, id: string): Promise<Omit<DomainView, "dmarc" | "replies">> {
-  const domain = await resendCall<Domain>(clientId, key, `/domains/${encodeURIComponent(id)}`);
+  return viewOf(await getDomain(clientId, key, id));
+}
+function viewOf(domain: Domain): Omit<DomainView, "dmarc" | "replies"> {
   const records = (Array.isArray(domain.records) ? domain.records : []).filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null).map(
     (r): ResendRecord => ({
       type: String(r.type ?? ""),

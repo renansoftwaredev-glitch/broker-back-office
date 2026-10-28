@@ -363,6 +363,32 @@ test("Check again leaves a verified reply subdomain read, and pending or tempora
   expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: null });
 });
 
+// EN478 R5: an account that already holds reply.<domain> as a sending domain (made by hand, or another client's) does not receive there:
+// it is not taken as the reply subdomain (no Reply-To to a mailbox Resend does not read), and the card says so, with no record to add
+test("an existing reply subdomain that does not receive is not used for replies", async () => {
+  const c = await client("Inbound sending only");
+  const account = resend.addAccount();
+  const domain = `mail-${randomUUID().slice(0, 8)}.example.test`;
+  account.domains.push({ id: randomUUID(), name: `reply.${domain}`, status: "pending", records: [], dnsAdded: true, verifyCalls: 0, capabilities: { sending: "enabled", receiving: "disabled" } });
+  expect(await as(owner, () => connectResend({ client_id: c, api_key: account.key, domain, from_email: `hello@${domain}` }))).toMatchObject({
+    ok: true,
+    data: { replies: { receiving: false, words: REPLIES_REFUSED, records: [] } },
+  });
+  domainOf(account, domain).dnsAdded = true;
+  expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: false, words: REPLIES_REFUSED } } });
+  expect(await repliesOf(c)).toEqual({ scopes: [], last_error_code: "RESEND_REPLY_DOMAIN_REFUSED" });
+  const held = account.domains.filter((d) => d.name === `reply.${domain}`);
+  expect(held.map((d) => [d.verifyCalls, d.capabilities])).toEqual([[0, { sending: "enabled", receiving: "disabled" }]]); // nothing added, verified or changed
+  // one that names no capabilities at all (receiving is off unless asked for) is not used either
+  const other = await client("Inbound no capabilities");
+  const plain = `mail-${randomUUID().slice(0, 8)}.example.test`;
+  account.domains.push({ id: randomUUID(), name: `reply.${plain}`, status: "verified", records: [], dnsAdded: true, verifyCalls: 0 });
+  expect(await as(owner, () => connectResend({ client_id: other, api_key: account.key, domain: plain, from_email: `hello@${plain}` }))).toMatchObject({
+    ok: true,
+    data: { replies: { receiving: false, words: REPLIES_REFUSED } },
+  });
+});
+
 // EN477 M10: Resend refuses the reply subdomain for good (an account at its plan's domain limit, say: 403 [A: the refusal's shape]): the card
 // says so, lists no record, and keeps no receiving; once a domain is freed, Check again adds it and asks for its record.
 test("a reply subdomain Resend refuses is said in words, with no record to add, until Check again can add it", async () => {
