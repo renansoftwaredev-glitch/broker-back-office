@@ -51,7 +51,7 @@ type AnswerRead = {
 const textsOf = (value: Json, key: "message" | "reason"): string[] =>
   (Array.isArray(value) ? value : []).map((p) => (typeof p === "string" ? p : p && typeof p === "object" && !Array.isArray(p) && typeof p[key] === "string" ? (p[key] as string) : "")).filter(Boolean);
 type SendRead = { id: number; contact_id: number; mailbox_id: number | null; subject: string | null; body: string | null; created_at: string; bounce_code: string | null; bounced_at: string | null };
-type OutRead = { contact_id: number; created_at: string; sent_by: string | null; step_run_id: number | null; provider: string | null };
+type OutRead = { contact_id: number; created_at: string; sent_by: string | null; step_run_id: number | null; status: string };
 type BoxRead = { id: number; address: string | null; first_name: string; last_name: string; status: string; readable: boolean; paused_kind: string | null; last_poll_at: string | null };
 type Card = {
   reply: ReplyRead;
@@ -126,7 +126,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     supabase.from("contacts").select("id, first_name, last_name, email, timezone, company_id, companies(name)").eq("client_id", clientId).in("id", ids),
     supabase.from("messages").select("id, contact_id, mailbox_id, subject, body, created_at, bounce_code, bounced_at").eq("client_id", clientId).eq("purpose", "outreach").eq("direction", "out")
       .in("contact_id", ids).order("created_at", { ascending: false }),
-    supabase.from("messages").select("contact_id, created_at, sent_by, step_run_id, provider").eq("client_id", clientId).eq("direction", "out").eq("channel", "email").in("contact_id", ids)
+    supabase.from("messages").select("contact_id, created_at, sent_by, step_run_id, status").eq("client_id", clientId).eq("direction", "out").eq("channel", "email").in("contact_id", ids)
       .in("status", ["sending", "sent", "delivered", "unknown", "demo"]).order("created_at", { ascending: true }),
     supabase.from("appointments").select("contact_id, starts_at, created_at").eq("client_id", clientId).neq("status", "cancelled").in("contact_id", ids),
   ]);
@@ -220,7 +220,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
       {sent && (
         <p id="answered" role="status" className="card flex items-start gap-2 p-4 text-sm font-medium">
           <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
-          {sent.answer!.provider === "demo"
+          {sent.answer!.status === "demo"
             ? `Answer to ${sent.business} recorded as sent. This is demo data, so nothing left the app.`
             : `Answer to ${sent.business} sent. It is in Waiting on them.`}
         </p>
