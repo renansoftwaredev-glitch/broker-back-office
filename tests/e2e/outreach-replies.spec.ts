@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { APP_URL } from "./app-url";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, makePlatformOwner, putOnPlan, restorePlatformOwner } from "./users";
 
@@ -214,7 +213,6 @@ test.describe.serial("Replies", () => {
     test.setTimeout(240_000);
     const me = localQuery<{ id: string }>(`select id from auth.users where email = '${ownerEmail}'`)[0]!.id;
     const agency = localQuery<{ id: number }>(`select agency_id as id from public.clients where id = ${clientId}`)[0]!.id;
-    const origin = localQuery<{ origin: string | null }>("select app_origin as origin from private.platform_settings")[0]!.origin;
     // the account: its booking slug, its number, its postal address; Dana's mailbox is the owner's; a discovery calendar (video, its fixed
     // meeting link) bookable every day; a running run that books it; and a prospect, Osprey Air, emailed from Dana's mailbox, who replied
     localQuery(`update public.clients set booking_slug = 'e2e-replies-trifecta' where id = ${clientId} returning id`);
@@ -249,7 +247,8 @@ test.describe.serial("Replies", () => {
                    'interested', 'model', now() - interval '20 minutes' from k, b, s returning id),
       _ as (select count(*) from f)
       select k.id as contact, l.id as lead, r.id as reply from k, l, r`);
-    localQuery(`update private.platform_settings set app_origin = '${new URL(APP_URL).origin}' returning own_agency_id`);
+    // the footer's unsubscribe link on the domain's own alias (an https address: the app here is on http, which the gate never takes for a link)
+    localQuery(`update public.sender_domains set links_aligned_at = now() where client_id = ${clientId} and domain = '${DOMAIN}' returning id`);
     localQuery("create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select null::timestamptz $$");
     localQuery(`update public.agencies set is_demo = true where id = ${agency} returning id`); // no model is called and nothing leaves: a demo's checks and sends
     try {
@@ -296,15 +295,23 @@ test.describe.serial("Replies", () => {
       await axe(page);
       await open.screenshot({ path: `${SHOTS}/answer-needs-you-390.png` });
 
-      // Send: through the gate, in the reply's thread; the reply moves to Waiting on them
+      // Send goes through the gate (C227): the one-time link must be on the app's own https address, and this app runs on http, so the gate
+      // refuses it and the card says why; with no calendar on the run there is no link, and the answer goes
       await page.setViewportSize({ width: 1440, height: 900 });
+      await answer.getByRole("button", { name: "Send" }).click();
+      await expect(answer).toContainText("Not sent: an answer goes only to a reply from this prospect, from the mailbox that got it, in its thread, with a one-time link of the run's calendar.",
+        { timeout: PAGE_LOAD_MS });
+      localQuery(`update public.outbound_runs set calendar_id = null where id = ${run} returning id`);
+      await page.reload();
+      await hydrated(page);
+      await expect(answer).toContainText("Send adds the footer. No booking link: the run has no calendar whose booking page is on.");
       await answer.getByRole("button", { name: "Send" }).click();
       await expect(page.getByRole("status").filter({ hasText: "Answer to Osprey Air recorded as sent. This is demo data, so nothing left the app." })).toBeVisible({ timeout: PAGE_LOAD_MS });
       const waiting = page.getByRole("region", { name: /Waiting on them/ });
       await expect(waiting.getByRole("listitem").filter({ hasText: "Osprey Air" })).toContainText(/Answer sent .* by you\. No reply yet\./, { timeout: PAGE_LOAD_MS });
       expect(localQuery<{ n: number }>(`select count(*)::int as n from public.messages m join public.outreach_checks c on c.id = m.check_id
-        where m.contact_id = ${osprey!.contact} and m.purpose = 'outreach' and m.status = 'sent' and c.kind = 'answer' and m.body like '%[booking link]%'`)).toEqual([{ n: 1 }]);
-      expect(localQuery<{ n: number }>(`select count(*)::int as n from private.booking_once where contact_id = ${osprey!.contact} and calendar_id = ${calendar}`)).toEqual([{ n: 1 }]);
+        where m.contact_id = ${osprey!.contact} and m.purpose = 'outreach' and m.status = 'sent' and c.kind = 'answer'`)).toEqual([{ n: 1 }]);
+      localQuery(`update public.outbound_runs set calendar_id = ${calendar} where id = ${run} returning id`); // the run books this calendar again
 
       // the prospect books with a one-time link of the run's calendar: the confirmation is a video call, or they call us (EN425)
       const token = "e2eRepliesOspreyBookingLink0123456789abcdef"; // 43 characters, as the server's are
@@ -345,7 +352,6 @@ test.describe.serial("Replies", () => {
     } finally {
       localQuery(`update public.agencies set is_demo = false where id = ${agency} returning id`);
       localQuery(WINDOW);
-      localQuery(`update private.platform_settings set app_origin = ${origin === null ? "null" : `'${origin}'`} returning own_agency_id`);
     }
   });
 
