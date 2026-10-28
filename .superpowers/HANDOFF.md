@@ -39,13 +39,13 @@ Read this first, then the last ~80 lines of the ledger: `.superpowers/sdd/2026-1
 - **The staging service_role key has shown in chat twice** (2026-10-15, and a screenshot on 2026-10-17). Rotate it before real client data lands on staging; give Renan steps when he asks. Production gets its own key.
 - `npm ci` in Staging reported "9 high severity vulnerabilities" (npm audit). Not looked at yet; a candidate for a lane-2 task (check what they are; no `--force`).
 
-## In flight at the handoff (check these FIRST) — updated 2026-10-27 ~21:30
-Read the end of the ledger (progress.md). Rulings through EN466; **next is EN467**; next carry **C235**. origin feat = **4e140a24**.
-- **Merged since 2026-10-26 (on feat, each reviewed):** R6a-5, R6b-2, R6b-3, R6a-8, R6c-1, R6c-2, R6c-3, **R6a-7** (merge-r6a-7-report.md), **R6c-4** (merge-r6c-4-report.md).
-- **Lane 2, R6b-4 (review screens, Voice, LinkedIn tasks, win-back Start; carries C215, C222, C228, C230, C231):** implementer dispatched on `feat/lane2-r6b-4` from 50321457 (brief task-r6b-4-brief.md); it must rebase onto 4e140a24 before its gate. Hand back for review.
-- **Lane 1, R6d-1 (reply reading, labels, Replies; the R6c-4 bounce/reply/warning contract):** implementer dispatched (brief task-r6d-1-brief.md), backup `origin/feat/lane1-r6d-1`. Hand back for review.
-- **Carries open:** C229 (R6a-9 paid), C233 (R6e-1 gate 2 choice + Pause a run), C227 (R6d-2 answers' gate path).
-- **Stale backup branches** (superseded by feat, left as they are; no force-push): origin/feat/lane2-r6a-7 (6910c4b8), origin/feat/lane1-r6c-4 (9629348a).
+## In flight at the handoff (check these FIRST) — updated 2026-10-28 ~11:30
+Read the end of the ledger (progress.md). Rulings through EN473; **next is EN474**; next carry **C239**. origin feat = **7cf68310** (plus any ledger chore).
+- **Merged since 2026-10-26 (on feat, each reviewed):** R6a-5, R6b-2, R6b-3, R6a-8, R6c-1, R6c-2, R6c-3, R6a-7, R6c-4, **R6b-4** (task-r6b-4-report.md "Merge gate"), **R6d-1** (merge-r6d-1-report.md).
+- **Lane 2, C238 + R6d-3 (reminder DST fix; Resend inbound for win-back, moved to lane 2 by EN473):** implementer dispatched on `feat/lane2-c238-r6d-3` from 77d033e7 (brief task-c238-r6d-3-brief.md); rebase onto feat before its gate. Hand back for review.
+- **Lane 1, R6d-2 (yes flow: answer, deal, booking, proposal; carries C227, C236, composer guard, "not now (date)"):** implementer dispatched (brief task-r6d-2-brief.md), backup `origin/feat/lane1-r6d-2`. Hand back for review.
+- **Then:** R6e-1 (Results, costs, HQ, Health, grading; carry C233) after R6d-2; R6a-9 waits on Renan's Apollo decision (C229).
+- **Stale backup branches** (superseded by feat; no force-push): origin/feat/lane2-r6a-7, origin/feat/lane1-r6c-4, origin/feat/lane2-r6b-4, origin/feat/lane1-r6d-1.
 - **Waiting on Renan:** Apollo Custom-plan decision (R6a-9), the R6b-3 live eval, "release to staging".
 - **Parked by Renan:** class booking (C211, brief kept), audit check automation (C205), credit repair.
 - **Staging:** unchanged; nothing to main or staging until Renan says ready (EN383). Hotfix 6.1 waits for the next release (EN375).
