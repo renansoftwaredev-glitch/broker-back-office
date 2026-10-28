@@ -32,7 +32,7 @@ export default async function NotePage({ params }: PageProps<"/clients/[clientId
           <StructuredEditor
             mode="note" clientId={clientId} leadId={leadId} structure={note.structure as Structure} facts={note.facts} phrases={note.phrases} subjects={[]}
             problems={note.problems as Problem[]} fact={note.fact} factReasons={note.factReasons} passed={note.passed} profileUrl={note.profileUrl} noteMax={NOTE_MAX}
-            sent={note.sent}
+            sent={note.sent} saved={note.saved} notOffered={note.notOffered}
           />
         </section>
       )}

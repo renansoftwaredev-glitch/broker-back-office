@@ -4,7 +4,6 @@ import { begin, dbFailure, recordId } from "@/lib/actions/common";
 import { countNeedsAttention } from "@/lib/automation/attention";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { formatMoney } from "@/lib/format";
-import { loadReviewQueue } from "@/lib/outreach/review";
 import type { PaletteEntry } from "@/lib/palette";
 
 // The app shell's reads (Task 96): the sidebar's counts on Workflows and Conversations (Task R4a-1), and the find-anything palette's workflows and search. They are served by
@@ -40,14 +39,20 @@ async function unread(clientId: number): Promise<number> {
  * Task R6b-4 (carry C231): what waits for a person in Prospecting: the Ready leads (each with its first email, wherever that email is
  * reviewed) and the follow-ups in To review. Only Trifecta's own account has leads; any other account counts nothing (row-level security).
  */
+// Fix round 1 (EN467, B1, B14): Trifecta's own account first (any other answers 0 and reads nothing else), then a head count and the
+// queue's counts only (outreach_review_queue with no ids)
 async function prospecting(clientId: number): Promise<number> {
   const { supabase } = await begin(z.object({}), {});
+  const own = await supabase.rpc("is_trifecta_account", { p_client_id: clientId });
+  if (own.error) throw dbFailure({ code: own.error.code }, "check the account");
+  if (own.data !== true) return 0;
   const [ready, queue] = await Promise.all([
     supabase.from("outbound_leads").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("state", "ready"),
-    loadReviewQueue(supabase, clientId),
+    supabase.rpc("outreach_review_queue", { p_client_id: clientId, p_limit: 0 }),
   ]);
   if (ready.error) throw dbFailure({ code: ready.error.code }, "count the leads waiting");
-  return (ready.count ?? 0) + queue.filter((q) => !q.first).length;
+  if (queue.error) throw dbFailure({ code: queue.error.code }, "count To review");
+  return (ready.count ?? 0) + ((queue.data as { followups?: number } | null)?.followups ?? 0);
 }
 
 /** The client's workflows not in the trash, by name: the palette matches them in the browser. */

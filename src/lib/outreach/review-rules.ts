@@ -25,6 +25,9 @@ export const STATE_WORDS: Record<CheckState, string> = {
   pending: "Second check pending",
 };
 export const PENDING_WORDS = "Can't approve yet: second check pending.";
+export const NOTE_PENDING_WORDS = "Can't mark sent yet: second check pending."; // fix round 1 (EN467, B8): a note is marked sent, not approved
+export const QUEUE_MAX = 200; // To review shows the oldest 200 waiting drafts, and says how many wait in all (fix round 1, B1)
+export const STALE_WORDS = "Needs a fresh check: it quotes a site check more than 30 days old, or one no longer open."; // fix round 1, B4
 
 /** The Fact check's reasons by line: "Subject: …", "Sentence N: …" (to the row at N − 1), and the rest (the email as a whole). */
 export function reasonLines(reasons: string[]): { subject: string[]; sentences: Map<number, string[]>; email: string[] } {
@@ -43,16 +46,13 @@ export function reasonLines(reasons: string[]): { subject: string[]; sentences: 
 
 type FactOutcome = { result: "supported" | "unsupported"; reasons: string[] };
 /**
- * C215: a save whose words (the content hash) and bound facts (each line's, in order) are those of the revision it replaces keeps that
- * revision's Fact check, with no new call. Only an answer is kept: a check that never ran or could not run ("Check again") runs again.
+ * C215, fix round 1 (EN467, B7): a save keeps the revision's Fact check answer, with no new call, only when the Fact check would read exactly
+ * the same: the hash of its input (the sheet as passed and the rendered draft, fact-check.ts factInputSha256) matches. Only an answer is
+ * kept: a check that never ran, could not run ("Check again") or has no input hash runs again.
  */
-export function reusableFact(
-  before: { sha: string; bindings: (string[] | null)[]; fact: string | null; reasons: string[] },
-  sha: string,
-  bindings: (string[] | null)[],
-): FactOutcome | null {
+export function reusableFact(before: { inputSha: string | null; fact: string | null; reasons: string[] }, inputSha: string): FactOutcome | null {
   if (before.fact !== "supported" && before.fact !== "unsupported") return null;
-  if (before.sha !== sha || JSON.stringify(before.bindings) !== JSON.stringify(bindings)) return null;
+  if (before.inputSha === null || before.inputSha !== inputSha) return null;
   return { result: before.fact, reasons: before.reasons };
 }
 
@@ -70,10 +70,28 @@ export function modeCeilingWords(account: EmailMode): string | null {
 export const WINBACK_MAX = 10_000; // the database's start refuses more (WF005)
 /** C222: Start win-back starts for 1 to 10,000 emailable customers; the screen says why not otherwise. */
 export function winbackStart(emailable: number): { ok: boolean; why: string | null } {
-  if (emailable > WINBACK_MAX) return { ok: false, why: `${formatCount(emailable)} can be emailed: a win-back starts for ${formatCount(WINBACK_MAX)} or fewer. Pick a narrower audience.` };
+  // fix round 1 (EN467, B13): the screen offers other audiences, not a way to narrow one
+  if (emailable > WINBACK_MAX) return { ok: false, why: `${formatCount(emailable)} can be emailed. A win-back starts for ${formatCount(WINBACK_MAX)} or fewer: pick another audience.` };
   if (emailable < 1) return { ok: false, why: "Nobody in this audience can be emailed, so there is nothing to start." };
   return { ok: true, why: null };
 }
 
 /** How an approved prospecting email goes, said on To review (its run's mode decides which). */
 export const SENDS_WORDS = "As its run sends: by hand in Sending today, or by itself in the send window, under the caps";
+
+type RunSettings = {
+  name: string; trades: string[]; coverage_plan: { areas?: unknown[] } | null; sources: string[]; weekly_target: number | null; min_strength: number; email_mode: string;
+  daily_cap: number | null; workflow_id: number | null; calendar_id: number | null; ends_on: string | null; reviewers: string[] | null;
+};
+/**
+ * Duplicate run (spec "How a run moves", Done: "reuses settings"; carry C231; fix round 1, EN467 B6, Q2): a new draft (no id, so a new run;
+ * never its leads, state or place in the plan) with the run's settings and reviewers, its mode under the account's, its name marked as a
+ * copy, and no end day that has already come (`today`, the account's day).
+ */
+export function duplicateDraft(run: RunSettings, ceiling: EmailMode, today: string) {
+  return {
+    id: null, name: `${run.name} (copy)`.slice(0, 100), trades: [...run.trades], areas: [...(run.coverage_plan?.areas ?? [])], sources: [...run.sources],
+    weeklyTarget: run.weekly_target, minStrength: run.min_strength, emailMode: cappedMode(ceiling, run.email_mode as EmailMode), dailyCap: run.daily_cap,
+    workflowId: run.workflow_id, calendarId: run.calendar_id, endsOn: run.ends_on && run.ends_on > today ? run.ends_on : null, reviewers: [...(run.reviewers ?? [])],
+  };
+}

@@ -8,7 +8,7 @@ import { WinbackStart } from "@/components/winback-start";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { formatCount } from "@/lib/format";
 import { winbackStart } from "@/lib/outreach/review-rules";
-import { previewSentence, WINBACK_PRESETS, type WinbackSplit, winbackPreview } from "@/lib/outreach/winback";
+import { previewSentence, WINBACK_PRESETS, type WinbackSplit, winbackPreview, winbackRunning } from "@/lib/outreach/winback";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -26,6 +26,8 @@ export default async function WinbackPage({ params, searchParams }: PageProps<"/
   const audience = param((await searchParams).audience);
   const powers = await getClientPowers(client.id);
   const chosen = WINBACK_PRESETS.find((preset) => preset.key === audience);
+  // fix round 1 (EN467, B2): a win-back still running is said, and Start stays off, from the page's first draw
+  const running = chosen && powers.admin ? await winbackRunning(await createServerSupabase(), client.id).catch(() => null) : null;
   let split: WinbackSplit | null = null;
   let failed = false;
   if (chosen) {
@@ -81,7 +83,7 @@ export default async function WinbackPage({ params, searchParams }: PageProps<"/
             ))}
           </dl>
           {powers.admin ? (
-            <WinbackStart clientId={client.id} audience={chosen!.name} filter={chosen!.filter} emailable={split.emailable} why={winbackStart(split.emailable).why} />
+            <WinbackStart clientId={client.id} audience={chosen!.name} filter={chosen!.filter} emailable={split.emailable} why={winbackStart(split.emailable).why} running={running} />
           ) : (
             <p className="meta">Owners and admins start a win-back.</p>
           )}

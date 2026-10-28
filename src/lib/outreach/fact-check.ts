@@ -9,6 +9,7 @@
 // Each verdict is supported or unsupported with one reason. Any unsupported blocks the draft (its reasons are shown); supported needs both
 // passes to answer in full; an error, a timeout, an unusable or incomplete answer, no key or no time left is unavailable (fail closed: the
 // check is never passed, outreach_checks.passed). Logs keep codes and token counts, never a prompt, a draft or a reason.
+import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { AI_TIMEOUT_MS, AiError, type AiUsage, aiConfigured, runAiStructured } from "@/lib/ai/step";
@@ -74,6 +75,34 @@ async function ask<T>(system: string, input: unknown, schema: z.ZodType<T>, clie
 }
 const logged = (p: Passed<unknown> | null) => (p === null ? "none" : "code" in p ? p.code : { inputTokens: p.usage.tokens.input, outputTokens: p.usage.tokens.output });
 
+/** What the Fact check's two passes read, built in one place: the lines it judges, the sentence pass's input and the whole-email pass's. */
+function factInputs(sheet: FactSheet, r: RenderedDraft) {
+  const byId = new Map<string, ReturnType<typeof sheetFact>>([...sheet.facts.map((f) => [f.id, sheetFact(f)] as const), ...sheet.company.map((f) => [f.id, companyFact(f)] as const)]);
+  const lines = [
+    ...(r.subjectFacts ? [{ line: "subject", label: "Subject", text: r.subject, facts: r.subjectFacts }] : []),
+    ...r.sentences.flatMap((s, i) => (s.facts ? [{ line: `sentence ${i + 1}`, label: `Sentence ${i + 1}`, text: s.text, facts: s.facts }] : [])),
+  ];
+  const context = {
+    business: { name: sheet.business.name, city: sheet.business.city, county: sheet.business.county, state: sheet.business.state, trade: sheet.trade?.name ?? null, area: sheet.area?.name ?? null },
+    sender_first_name: r.sender,
+  };
+  const items = lines.map((l, item) => ({ item, line: l.line, text: l.text, facts: l.facts.flatMap((id) => byId.get(id) ?? []) }));
+  return {
+    lines,
+    sentenceInput: { ...context, items },
+    emailInput: { ...context, company_facts: sheet.company.map((f) => ({ id: f.id, value: f.value })), facts: sheet.facts.map(sheetFact), email: { subject: r.subject, sentences: r.sentences.map((s) => s.text) } },
+  };
+}
+
+/**
+ * Task R6b-4 fix round 1 (EN467, B7): SHA-256 of exactly what the Fact check's two passes would read for this draft (the prompts are fixed
+ * text). A person's save keeps an earlier answer only when this matches the hash stored with it (outreach_checks.fact_input_sha256).
+ */
+export function factInputSha256(sheet: FactSheet, r: RenderedDraft): string {
+  const { sentenceInput, emailInput } = factInputs(sheet, r);
+  return createHash("sha256").update(JSON.stringify([sentenceInput, emailInput]), "utf8").digest("hex");
+}
+
 /**
  * The Fact check of one rendered draft against its lead's fact sheet: supported, unsupported (with one reason per verdict that blocks it, by
  * line: "Subject: …", "Sentence 3: …", "The email as a whole: …") or unavailable. The two passes run at once, each within `deadline` (an
@@ -93,19 +122,11 @@ export async function factCheck(
     return UNAVAILABLE;
   }
 
-  const byId = new Map<string, ReturnType<typeof sheetFact>>([...sheet.facts.map((f) => [f.id, sheetFact(f)] as const), ...sheet.company.map((f) => [f.id, companyFact(f)] as const)]);
-  const lines = [
-    ...(r.subjectFacts ? [{ line: "subject", label: "Subject", text: r.subject, facts: r.subjectFacts }] : []),
-    ...r.sentences.flatMap((s, i) => (s.facts ? [{ line: `sentence ${i + 1}`, label: `Sentence ${i + 1}`, text: s.text, facts: s.facts }] : [])),
-  ];
-  const context = {
-    business: { name: sheet.business.name, city: sheet.business.city, county: sheet.business.county, state: sheet.business.state, trade: sheet.trade?.name ?? null, area: sheet.area?.name ?? null },
-    sender_first_name: r.sender,
-  };
-  const items = lines.map((l, item) => ({ item, line: l.line, text: l.text, facts: l.facts.flatMap((id) => byId.get(id) ?? []) }));
+  const { lines, sentenceInput, emailInput } = factInputs(sheet, r);
+  const items = sentenceInput.items;
   const [sentences, email] = await Promise.all([
-    items.length ? ask(SENTENCE_SYSTEM, { ...context, items }, sentenceAnswer, opts.client, timeoutMs) : Promise.resolve(null),
-    ask(EMAIL_SYSTEM, { ...context, company_facts: sheet.company.map((f) => ({ id: f.id, value: f.value })), facts: sheet.facts.map(sheetFact), email: { subject: r.subject, sentences: r.sentences.map((s) => s.text) } }, emailAnswer, opts.client, timeoutMs),
+    sentenceInput.items.length ? ask(SENTENCE_SYSTEM, sentenceInput, sentenceAnswer, opts.client, timeoutMs) : Promise.resolve(null),
+    ask(EMAIL_SYSTEM, emailInput, emailAnswer, opts.client, timeoutMs),
   ]);
   for (const p of [sentences, email]) if (p?.usage) await opts.spend?.(p.usage);
 

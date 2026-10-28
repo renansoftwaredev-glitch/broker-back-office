@@ -18,7 +18,7 @@ import { appUrl } from "@/lib/app-url";
 import type { Database, Json } from "@/lib/database.types";
 import { type CheckKey, runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { loadCompanyFacts } from "@/lib/outreach/company-facts";
-import { demoFactCheck, FACT_UNAVAILABLE, type FactCheck, factCheck } from "@/lib/outreach/fact-check";
+import { demoFactCheck, FACT_UNAVAILABLE, type FactCheck, factCheck, factInputSha256 } from "@/lib/outreach/fact-check";
 import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
 import type { CheckCtx, RuleProblem } from "@/lib/outreach/rules-check";
@@ -465,9 +465,10 @@ const renderedBindings = (r: RenderedDraft): (string[] | null)[] => [r.subjectFa
  * H5 (EN428 C5): a person's edit of a draft (R6b-4's structured editor), checked here with the context of the check it revises and saved
  * through the service role as the key's next revision, superseding it. Answers the new check and the Rules check's problems; an edit
  * outside the structure is refused (STRUCTURE) and stores nothing. Task R6b-3: the Fact check runs on save (spec "the model check on Save")
- * when the Rules check passes, so saving again checks again ("Check again"). Task R6b-4: a save with the same words and the same bound facts
- * as the revision it replaces keeps that revision's Fact check answer with no new call (C215; a check that could not run runs again), and
- * the new revision records who edited it (`editedBy`), so To review holds it (Screen decision 2).
+ * when the Rules check passes, so saving again checks again ("Check again"). Task R6b-4: a save whose Fact check would read exactly what the
+ * revision it replaces was checked on keeps that answer with no new call (C215; fix round 1, EN467 B7: the input hash; a check that could
+ * not run runs again). The new revision records who edited it, so To review holds it (Screen decision 2), only when its words or its
+ * bound facts changed; Check again on the same words keeps the earlier revision's editor (fix round 1, B9), written in the one save.
  */
 export async function reviseOutreachDraft(
   people: SupabaseClient<Database>,
@@ -475,25 +476,20 @@ export async function reviseOutreachDraft(
   input: { clientId: number; checkId: number; structure: unknown; editedBy?: string | null },
 ): Promise<{ checkId: number; rules: RuleProblem[] }> {
   const { leadId, key, context } = await draftForPerson(people, db, input);
-  const [before] = rows<{ content_sha256: string; structure: Json; fact_result: string | null; fact_reasons: Json }>(
-    await db.select("outreach_checks", "content_sha256, structure, fact_result, fact_reasons").eq("id", input.checkId),
+  const [before] = rows<{ content_sha256: string; structure: Json; fact_result: string | null; fact_reasons: Json; fact_input_sha256: string | null; edited_by: string | null }>(
+    await db.select("outreach_checks", "content_sha256, structure, fact_result, fact_reasons, fact_input_sha256, edited_by").eq("id", input.checkId),
     "read the draft",
   );
   const check = await saveFactCheck(people, db, input.clientId);
   const fact: FactCheck = async (sheet, r) =>
-    (before && reusableFact(
-      { sha: before.content_sha256, bindings: storedBindings(before.structure), fact: before.fact_result, reasons: before.fact_reasons as string[] },
-      contentSha256(r),
-      renderedBindings(r),
-    )) ?? check(sheet, r);
+    (before && reusableFact({ inputSha: before.fact_input_sha256, fact: before.fact_result, reasons: before.fact_reasons as string[] }, factInputSha256(sheet, r)))
+    ?? check(sheet, r);
   const result = await runChecks({ structure: input.structure, ...context, fact });
-  if (!result.structure) throw new OutreachDraftError("STRUCTURE");
-  const checkId = await saveCheck(db, { leadId, key, result });
-  if (input.editedBy) {
-    const { error } = await db.update("outreach_checks", { edited_by: input.editedBy }).eq("id", checkId);
-    if (error) throw new DbError("record who edited the draft", error.code);
-  }
-  return { checkId, rules: result.rules };
+  if (!result.structure || !result.rendered) throw new OutreachDraftError("STRUCTURE");
+  const changed = !before || contentSha256(result.rendered) !== before.content_sha256
+    || JSON.stringify(renderedBindings(result.rendered)) !== JSON.stringify(storedBindings(before.structure));
+  const editedBy = changed ? (input.editedBy ?? null) : before.edited_by;
+  return { checkId: await saveCheck(db, { leadId, key, result, editedBy }), rules: result.rules };
 }
 
 // Task R6b-3: the Fact check of a person's save. A demo agency's calls no model (demoFactCheck, as runAi's demo text). With no AI for the

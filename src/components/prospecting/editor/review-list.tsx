@@ -8,8 +8,8 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { approveFirstEmails } from "@/lib/actions/prospecting";
-import { approvableShown } from "@/lib/outreach/lead-words";
-import { type CheckState, STATE_WORDS } from "@/lib/outreach/review-rules";
+import { APPROVE_MAX, approvableShown } from "@/lib/outreach/lead-words";
+import { type CheckState, STALE_WORDS, STATE_WORDS } from "@/lib/outreach/review-rules";
 import type { EmailCheck } from "@/lib/outreach/screens";
 
 // To review (Task R6b-4; Screen decisions 2 and 4; the mock to-review.html): follow-ups, flagged drafts and drafts a person edited, each
@@ -22,7 +22,7 @@ const OFFLINE = "Could not reach the server. Check your connection and try again
 const ICONS = { passed: CircleCheck, rules: CircleAlert, unsupported: CircleAlert, pending: Hourglass } as const;
 const TONES = { passed: "success", rules: "danger", unsupported: "danger", pending: "warning" } as const;
 
-export function ReviewList({ clientId, items, editHref, sends }: { clientId: number; items: ReviewItem[]; editHref: string; sends: string }) {
+export function ReviewList({ clientId, items, total, editHref, sends }: { clientId: number; items: ReviewItem[]; total: number; editHref: string; sends: string }) {
   const [opened, setOpened] = useState<number[]>([]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +52,7 @@ export function ReviewList({ clientId, items, editHref, sends }: { clientId: num
   return (
     <section aria-labelledby="review-title" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="review-title" className="section-title">To review: {items.length}</h2>
+        <h2 id="review-title" className="section-title">To review: {total}</h2>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" size="sm" disabled={items.length === 0} onClick={() => setOpened(items.slice(0, SHOW_MAX).map((i) => i.checkId))}>
             Show every email in full (up to {SHOW_MAX})
@@ -60,6 +60,9 @@ export function ReviewList({ clientId, items, editHref, sends }: { clientId: num
           <Button type="button" size="sm" disabled={busy || shown.length === 0} onClick={() => confirm.current?.showModal()}>Approve all shown ({shown.length})</Button>
         </div>
       </div>
+      {/* fix round 1 (EN467, B1, B15): past the limit, how many wait in all; Approve all shown takes 20 at a time */}
+      {total > items.length && <p className="meta">Showing the oldest {items.length} of {total}. Approve or skip some to see the rest.</p>}
+      {open.length > APPROVE_MAX && <p className="meta">Approve all shown takes {APPROVE_MAX} at a time: the first {APPROVE_MAX} you opened.</p>}
       <p role="status" className="text-sm font-medium">{status}</p>
       <FormError id="review-error" message={error} />
       {items.length === 0 ? (
@@ -95,6 +98,7 @@ export function ReviewList({ clientId, items, editHref, sends }: { clientId: num
                       <PencilLine aria-hidden="true" className="size-4" />Edit
                     </Link>
                   </div>
+                  {item.email.stale && <p className="text-sm font-medium">{STALE_WORDS}</p>}
                   {isOpen && (
                     <div id={`email-${item.checkId}`} className="border-t pt-3">
                       <EmailView email={item.email} to={item.to} sends={sends} />

@@ -34,8 +34,9 @@ export type Run = {
   id: number; name: string; status: RunStatus; trades: string[]; coverage_plan: CoveragePlan & { warn?: boolean }; sources: string[]; weekly_target: number | null;
   min_strength: number; email_mode: string; daily_cap: number | null; workflow_id: number | null; calendar_id: number | null; ends_on: string | null;
   paused_reason: string | null; yield_gate: Gate; find_counts: Counts; find_day: string | null; find_left: number; created_at: string;
+  reviewers: string[]; // R6b-4 fix round 1 (EN467, Q2): the people named to approve its emails
 };
-const RUN_COLUMNS = "id, name, status, trades, coverage_plan, sources, weekly_target, min_strength, email_mode, daily_cap, workflow_id, calendar_id, ends_on, paused_reason, yield_gate, find_counts, find_day, find_left, created_at";
+const RUN_COLUMNS = "id, name, status, trades, coverage_plan, sources, weekly_target, min_strength, email_mode, daily_cap, workflow_id, calendar_id, ends_on, paused_reason, yield_gate, find_counts, find_day, find_left, created_at, reviewers";
 
 export const planOf = (run: Pick<Run, "coverage_plan">): { areas: { key: string; name: string; state: string; weeks?: number }[]; current: number; warn: boolean } => {
   const plan = isObject(run.coverage_plan) ? run.coverage_plan : { areas: [], current: 0 };
@@ -75,7 +76,30 @@ export async function loadRuns(supabase: Supabase, clientId: number): Promise<Ru
 export type EmailCheck = {
   id: number; subject: string | null; body: string | null; rules: string; problems: string[]; fact: string | null; factReasons: string[]; passed: boolean;
   approvedAt: string | null; sender: string | null; at: string; factIds: string[];
+  stale: boolean; // R6b-4 fix round 1 (EN467, B4): it quotes a finding over 30 days old or no longer open, so it is not approved
 };
+
+// R6b-4 fix round 1 (EN467, B4; spec "Stale proof"): the drafts that quote a finding measured more than 30 days ago, or one no longer open
+// (dismissed, or gone), as outreach_draft_approve refuses them (OB033). Read through the member's session.
+const FINDING_ID = /^finding:(\d{1,18})$/;
+const findingIdsOf = (structure: Json): number[] => {
+  const s = isObject(structure) ? structure : {};
+  const lines = [s.subject, ...(Array.isArray(s.sentences) ? s.sentences : [])];
+  return lines.flatMap((l) => (isObject(l) && Array.isArray(l.facts) ? l.facts : [])).flatMap((f) => {
+    const m = typeof f === "string" ? FINDING_ID.exec(f) : null;
+    return m ? [Number(m[1])] : [];
+  });
+};
+export async function staleChecks(supabase: Supabase, clientId: number, checks: { id: number; structure: Json }[], now = new Date()): Promise<Set<number>> {
+  const ids = [...new Set(checks.flatMap((c) => findingIdsOf(c.structure)))];
+  if (ids.length === 0) return new Set();
+  const rows = rowsOf<{ id: number; status: string; measured_at: string }>(
+    await supabase.from("business_audit_findings").select("id, status, measured_at").eq("client_id", clientId).in("id", ids),
+    "read the findings the emails quote",
+  );
+  const fresh = new Set(rows.filter((f) => f.status === "open" && now.getTime() - Date.parse(f.measured_at) <= STALE_MS).map((f) => f.id));
+  return new Set(checks.filter((c) => findingIdsOf(c.structure).some((id) => !fresh.has(id))).map((c) => c.id));
+}
 export type LeadCard = {
   id: number; name: string; domain: string | null; trade: string | null; city: string | null; state: string; strength: number | null; tier: string | null; reason: string | null;
   email: string | null; contactId: number | null; createdAt: string; why: string | null; email1: EmailCheck | null;
@@ -132,9 +156,10 @@ async function cardsOf(supabase: Supabase, clientId: number, rows: LeadRow[]): P
   const factRows = rowsOf<FactRow>(facts, "read the facts");
   const checkRows = rowsOf<CheckRow>(checks, "read the first emails");
   const missing = rows.filter((l) => l.state === "ready" && !checkRows.some((c) => c.lead_id === l.id)).map((l) => l.id);
-  const [names, failed] = await Promise.all([
+  const [names, failed, stale] = await Promise.all([
     senderNames(supabase, clientId, [...new Set(checkRows.map((c) => c.sender_id).filter((s): s is string => s !== null))]),
     missing.length ? supabase.rpc("outbound_first_email_failed", { p_client_id: clientId, p_lead_ids: missing }) : Promise.resolve({ data: [] as number[], error: null }),
+    staleChecks(supabase, clientId, checkRows),
   ]);
   if (failed.error) throw new Error(`could not read the first emails not written (${failed.error.code})`);
   const unwritten = new Set(failed.data ?? []);
@@ -149,6 +174,7 @@ async function cardsOf(supabase: Supabase, clientId: number, rows: LeadRow[]): P
       email1: c ? {
         id: c.id, subject: c.subject, body: c.body, rules: c.rules_result, problems: texts(c.rules_problems, "message"), fact: c.fact_result, factReasons: texts(c.fact_reasons, "reason"),
         passed: c.passed === true, approvedAt: c.approved_at, sender: c.sender_id ? (names.get(c.sender_id) ?? null) : null, at: c.created_at, factIds: factIdsOf(c.structure),
+        stale: stale.has(c.id),
       } : null,
     };
   });

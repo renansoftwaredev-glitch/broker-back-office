@@ -138,11 +138,13 @@ export function callBackWatch(test: { placedAt: string; outcome: string }, back:
  * Screen decision 4: what "Approve all shown" (and a card's Approve) may approve: the emails opened on the page, in the order they were
  * opened, of leads still listed, that passed both checks and are not approved yet. Never a closed email.
  */
-export function approvableShown<T extends { id: number; email1: { passed: boolean; approvedAt: string | null } | null }>(leads: T[], opened: number[]): T[] {
+// R6b-4 fix round 1 (EN467): never an email that quotes a site check over 30 days old (B4); at most 20 at once, the action's own limit (B15)
+export const APPROVE_MAX = 20;
+export function approvableShown<T extends { id: number; email1: { passed: boolean; approvedAt: string | null; stale?: boolean } | null }>(leads: T[], opened: number[]): T[] {
   return opened.flatMap((id) => {
     const lead = leads.find((l) => l.id === id);
-    return lead?.email1 && lead.email1.passed && lead.email1.approvedAt === null ? [lead] : [];
-  });
+    return lead?.email1 && lead.email1.passed && lead.email1.approvedAt === null && !lead.email1.stale ? [lead] : [];
+  }).slice(0, APPROVE_MAX);
 }
 
 // R6c-3 fix round 2 (EN460 I3; Ruling EN461): a released lead whose run ended before its email went is "ended", its reason the run's code

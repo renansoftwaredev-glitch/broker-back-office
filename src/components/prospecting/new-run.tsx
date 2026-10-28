@@ -23,20 +23,22 @@ import { cappedMode, type EmailMode, modeCeilingWords } from "@/lib/outreach/rev
 export type Draft = {
   id: number | null; name: string; trades: string[]; areas: Area[]; sources: (typeof RUN_SOURCES)[number][]; weeklyTarget: number | null; minStrength: number;
   emailMode: "by_hand" | "automatic" | "off"; dailyCap: number | null; workflowId: number | null; calendarId: number | null; endsOn: string | null;
+  reviewers: string[]; // R6b-4 fix round 1 (EN467, Q2): the people besides owners and admins who approve its emails
 };
 type Choice = { key: string; label: string; disabled: boolean };
 const STEPS = ["Kind", "Trades, area and schedule", "Sources", "Evidence and target", "Sending and caps", "Preview"] as const;
 const NEXT = ["Next: Trades and area", "Next: Sources", "Next: Evidence and target", "Next: Sending and caps", "Next: Preview"] as const;
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
-export function NewRun({ clientId, draft: start, choices, areas: known, workflows, calendars, canStart, texas, ceiling }: {
+export function NewRun({ clientId, draft: start, choices, areas: known, workflows, calendars, canStart, texas, ceiling, duplicate = false, team = [] }: {
   clientId: number; draft: Draft; choices: Choice[]; areas: Area[]; workflows: { id: number; name: string }[]; calendars: { id: number; name: string }[];
-  canStart: boolean; texas: boolean; ceiling: EmailMode;
+  canStart: boolean; texas: boolean; ceiling: EmailMode; duplicate?: boolean; team?: { userId: string; email: string }[];
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState(start);
-  const [step, setStep] = useState(start.id ? 1 : 0);
-  const [kind, setKind] = useState<"prospecting" | "winback" | null>(start.id ? "prospecting" : null);
+  // a draft that exists, or a Duplicate (fix round 1, B6), opens at its trades and areas: its kind is known
+  const [step, setStep] = useState(start.id || duplicate ? 1 : 0);
+  const [kind, setKind] = useState<"prospecting" | "winback" | null>(start.id || duplicate ? "prospecting" : null);
   const [pick, setPick] = useState("");
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -64,6 +66,7 @@ export function NewRun({ clientId, draft: start, choices, areas: known, workflow
     const result = await saveRun({
       clientId, id: draft.id, kind: "prospecting", name: draft.name, trades: draft.trades, areas: draft.areas, sources: draft.sources, weeklyTarget: draft.weeklyTarget,
       minStrength: draft.minStrength, emailMode: draft.emailMode, dailyCap: draft.dailyCap, workflowId: draft.workflowId, calendarId: draft.calendarId, endsOn: draft.endsOn,
+      reviewers: draft.reviewers,
     });
     if (!result.ok) {
       setError(result.error);
@@ -286,6 +289,19 @@ export function NewRun({ clientId, draft: start, choices, areas: known, workflow
                 ))}
                 {/* Task R6b-4 (Screen decision 6, carry C228): the ceiling said; the database caps a run's mode the same way when it saves */}
                 <p className="meta">{modeCeilingWords(ceiling) ?? "The account's own mode in Settings, Sending is a ceiling: a run never sends more freely than it."}</p>
+              </fieldset>
+              {/* Task R6b-4 fix round 1 (EN467, Q2): reviewers, named by an owner or admin from the account's members */}
+              <fieldset className="flex flex-col gap-1.5">
+                <legend className="text-sm font-medium">Who else approves its emails</legend>
+                <p className="meta">Owners and admins always may. Name others on the account who review this run&apos;s emails.</p>
+                {team.length === 0 ? <p className="meta">No one else works on this account.</p> : team.map((m) => (
+                  <label key={m.userId} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={draft.reviewers.includes(m.userId)} disabled={!canStart}
+                      onChange={(e) => set({ reviewers: e.target.checked ? [...draft.reviewers, m.userId] : draft.reviewers.filter((r) => r !== m.userId) })} />
+                    {m.email}
+                  </label>
+                ))}
+                {!canStart && <p className="meta">Only owners and admins change who reviews.</p>}
               </fieldset>
               <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
                 <div className="flex min-w-0 flex-col gap-1.5">

@@ -10,6 +10,7 @@ import { outcomeLocked, outcomeOffered } from "@/lib/calls/words";
 import { formatPhone } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
 import { callBackWatch, endedWords, factSource, firstEmailWords, SOURCE_STOPPED_LINE, STRENGTHS, strengthWords } from "@/lib/outreach/lead-words";
+import { STALE_WORDS } from "@/lib/outreach/review-rules";
 import type { LeadDetail } from "@/lib/outreach/screens";
 
 // The lead drawer (Task R6a-7; lead engine spec rev 8 "Screens"; the mock lead-drawer.html; EN428 C14; EN434 M1): why the lead is ready, the
@@ -91,10 +92,12 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
         {lead.email1 ? (
           <>
             <EmailView email={lead.email1} to={lead.email} sends={sends} numbers={numbers} />
-            {lead.state === "ready" && lead.email1.passed && lead.email1.approvedAt === null && !lead.toReview && <ApproveEmail clientId={clientId} checkId={lead.email1.id} name={lead.name} />}
+            {lead.state === "ready" && lead.email1.passed && lead.email1.approvedAt === null && !lead.toReview && !lead.email1.stale && <ApproveEmail clientId={clientId} checkId={lead.email1.id} name={lead.name} />}
+            {lead.email1.stale && !lead.email1.approvedAt && <p className="text-sm font-medium">{STALE_WORDS}</p>}
             {lead.email1.approvedAt && <p className="text-sm">Approved {formatDateTime(lead.email1.approvedAt, zone)}.</p>}
             {/* Task R6b-4: the structured editor; an email a check flagged or a person edited waits in To review (Screen decision 2) */}
-            {!lead.email1.approvedAt && (
+            {/* fix round 1 (EN467, B11): only while the lead waits for its email */}
+            {!lead.email1.approvedAt && (lead.state === "ready" || lead.state === "kept") && (
               <p className="text-sm">
                 {lead.toReview && "Its email is in To review. "}
                 <Link href={`/clients/${clientId}/prospecting/review/${lead.email1.id}`} className="underline underline-offset-4">{lead.toReview ? "Review it" : "Edit email"}</Link>

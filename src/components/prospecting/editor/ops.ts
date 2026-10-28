@@ -38,19 +38,23 @@ export function swapPhrase(s: Structure, i: number, choice: PhraseRow): Structur
 /** The subject as a library line or one line tied to facts. */
 export const setSubject = (s: Structure, subject: Row): Structure => ({ ...s, subject });
 
+// Fix round 1 (EN467, B5): the list operations, shared by the rows and their stable keys, so a key follows its row
+export const insertAt = <T>(list: T[], item: T, at = list.length): T[] => [...list.slice(0, at), item, ...list.slice(at)];
+export const removeAt = <T>(list: T[], i: number): T[] => list.filter((_, at) => at !== i);
+/** Moves an item up (-1) or down (1); one at either end stays. */
+export function moveAt<T>(list: T[], i: number, by: -1 | 1): T[] {
+  const to = i + by;
+  if (i < 0 || i >= list.length || to < 0 || to >= list.length) return list;
+  const next = [...list];
+  [next[i], next[to]] = [next[to]!, next[i]!];
+  return next;
+}
+
 /** Adds a row at `at` (the end when not given). */
-export const addRow = (s: Structure, row: Row, at = s.sentences.length): Structure => ({
-  ...s,
-  sentences: [...s.sentences.slice(0, at), row, ...s.sentences.slice(at)],
-});
-
-export const removeRow = (s: Structure, i: number): Structure => ({ ...s, sentences: s.sentences.filter((_, at) => at !== i) });
-
+export const addRow = (s: Structure, row: Row, at = s.sentences.length): Structure => ({ ...s, sentences: insertAt(s.sentences, row, at) });
+export const removeRow = (s: Structure, i: number): Structure => ({ ...s, sentences: removeAt(s.sentences, i) });
 /** Moves a row up (-1) or down (1); a row at either end stays. */
 export function moveRow(s: Structure, i: number, by: -1 | 1): Structure {
-  const to = i + by;
-  if (i < 0 || i >= s.sentences.length || to < 0 || to >= s.sentences.length) return s;
-  const sentences = [...s.sentences];
-  [sentences[i], sentences[to]] = [sentences[to]!, sentences[i]!];
-  return { ...s, sentences };
+  const sentences = moveAt(s.sentences, i, by);
+  return sentences === s.sentences ? s : { ...s, sentences };
 }

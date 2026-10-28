@@ -5,20 +5,27 @@ import { useRef, useState } from "react";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { startWinbackAction } from "@/lib/actions/winback";
+import type { WinbackStarted } from "@/lib/automation/winback-start";
 import { formatCount } from "@/lib/format";
 import type { SegmentFilter } from "@/lib/segments/schema";
 
 // Start win-back (Task R6b-4; lead engine spec rev 8 "Win-back audiences"; EN428 C17; carry C222): owners and admins start "Win-back, 2
 // emails" for the picked audience's customers who can be emailed, after a question that says how many and what happens. More than 10,000,
-// or nobody, and Start is off with the reason beside it. A second press while it runs answers the same start (the database's own guard).
+// or nobody, and Start is off with the reason beside it. Fix round 1 (EN467, B2): while a win-back of the template still runs, the screen
+// says so ("Already running: started {day} for N customers") with its workflow, and Start stays off, on load and after a press.
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 const customers = (n: number) => `${formatCount(n)} ${n === 1 ? "customer" : "customers"}`;
 
-export function WinbackStart({ clientId, audience, filter, emailable, why }: { clientId: number; audience: string; filter: SegmentFilter; emailable: number; why: string | null }) {
+const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+export function WinbackStart({ clientId, audience, filter, emailable, why, running }: {
+  clientId: number; audience: string; filter: SegmentFilter; emailable: number; why: string | null; running: { workflowId: number; enrolled: number; startedAt: string } | null;
+}) {
   const confirm = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [started, setStarted] = useState<{ workflowId: number; enrolled: number } | null>(null);
+  const [started, setStarted] = useState<WinbackStarted | null>(running ? { ...running, running: true } : null);
+  const link = (workflowId: number) => <Link href={`/clients/${clientId}/workflows/${workflowId}`} className="underline underline-offset-4">Open the workflow</Link>;
 
   async function start() {
     confirm.current?.close();
@@ -43,9 +50,11 @@ export function WinbackStart({ clientId, audience, filter, emailable, why }: { c
         {why && <span id="winback-why" className="meta">{why}</span>}
       </div>
       <p role="status" className="text-sm font-medium">
-        {started && (
+        {started && !started.running && <>Started for {customers(started.enrolled)}. {link(started.workflowId)}</>}
+        {started?.running && (
           <>
-            Started for {customers(started.enrolled)}. <Link href={`/clients/${clientId}/workflows/${started.workflowId}`} className="underline underline-offset-4">Open the workflow</Link>
+            Already running: started {started.startedAt ? DAY.format(new Date(started.startedAt)) : "earlier"} for {customers(started.enrolled)}. Another can start when it
+            finishes. {link(started.workflowId)}
           </>
         )}
       </p>

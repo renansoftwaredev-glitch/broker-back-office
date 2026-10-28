@@ -69,6 +69,9 @@ test("saveCheck stores the checked structure with its hash, the company name, th
     // Task R6b-2: the text the hash is of
     p_subject: result.rendered!.subject,
     p_body: result.rendered!.body,
+    // Task R6b-4 fix round 1 (EN467, B7, B9): no editor (the writer's), and no Fact check ran, so no input hash
+    p_edited_by: null,
+    p_fact_input_sha256: null,
   });
 });
 

@@ -7,7 +7,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { DbError } from "@/lib/automation/errors";
-import { startWinback } from "@/lib/automation/winback-start";
+import { startWinback, type WinbackStarted } from "@/lib/automation/winback-start";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -17,7 +17,7 @@ import type { ActionResult } from "./result";
 const schema = z.object({ client_id: recordId("Choose a client"), filter: segmentFilterSchema });
 
 /** Starts the "Win-back, 2 emails" template for the filter's emailable contacts: the new workflow and how many it enrolled. */
-export async function startWinbackAction(input: { client_id: number; filter: unknown }): Promise<ActionResult<{ workflowId: number; enrolled: number }>> {
+export async function startWinbackAction(input: { client_id: number; filter: unknown }): Promise<ActionResult<WinbackStarted>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(schema, input);
     await requireClientAdmin(supabase, userId, data.client_id);

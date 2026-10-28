@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { approveFirstEmails } from "@/lib/actions/prospecting";
 import { formatCount } from "@/lib/format";
-import { approvableShown, firstEmailWords, SOURCE_STOPPED_LINE } from "@/lib/outreach/lead-words";
+import { APPROVE_MAX, approvableShown, firstEmailWords, SOURCE_STOPPED_LINE } from "@/lib/outreach/lead-words";
+import { STALE_WORDS } from "@/lib/outreach/review-rules";
 import type { EmailCheck } from "@/lib/outreach/screens";
 
 // Ready to approve (Task R6a-7; Screen decisions 2 and 4; the mock leads.html): each finished lead with its first email, drawn closed.
@@ -123,6 +124,7 @@ export function ReadyList({ clientId, leadsHref, reviewHref, leads, sends, appro
           )}
         </div>
       )}
+      {open.length > APPROVE_MAX && <p className="meta">Approve all shown takes {APPROVE_MAX} at a time: the first {APPROVE_MAX} you opened.</p>}
       <p role="status" className="text-sm font-medium">{status}</p>
       <FormError id="ready-error" message={error} />
       {leads.length === 0 ? (
@@ -144,6 +146,7 @@ export function ReadyList({ clientId, leadsHref, reviewHref, leads, sends, appro
                     <Chip tone="brand">{l.strength}</Chip>
                   </div>
                   {l.why && <p className="text-sm">{l.why}</p>}
+                  {l.email1?.stale && !l.toReview && <p className="text-sm font-medium">{STALE_WORDS}</p>}
                   {l.sourceStopped && <p className="flex items-start gap-1.5 text-sm font-medium"><OctagonPause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />{`${SOURCE_STOPPED_LINE}: its first email waits until the stop is lifted on Sending today.`}</p>}
                   <div className="flex flex-wrap items-center gap-2">
                     {l.email1 && l.toReview ? (

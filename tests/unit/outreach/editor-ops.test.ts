@@ -2,7 +2,7 @@
 // facts; binding toggles one fact; a phrase row takes another phrase in its place; rows add, remove and move; the subject is a library line
 // or one line tied to facts. Nothing ever becomes free text: a row is always a phrase with slots or words bound to facts.
 import { describe, expect, test } from "vitest";
-import { addRow, moveRow, removeRow, setSubject, setText, swapPhrase, toggleFact, type Structure } from "@/components/prospecting/editor/ops";
+import { addRow, insertAt, moveAt, moveRow, removeAt, removeRow, setSubject, setText, swapPhrase, toggleFact, type Structure } from "@/components/prospecting/editor/ops";
 
 const draft = (): Structure => ({
   subject: { phrase: "subject_site", slots: [{ name: "business_name", value: "Kestrel Air" }] },
@@ -62,4 +62,14 @@ describe("rows", () => {
     removeRow(given, 0);
     expect(given).toEqual(draft());
   });
+});
+
+// Fix round 1 (EN467, B5): each row has a stable key that follows it through every move, removal and addition, so focus stays with its row
+test("the rows' keys follow them", () => {
+  const keys = ["a", "b", "c"];
+  expect(moveAt(keys, 1, -1)).toEqual(["b", "a", "c"]);
+  expect(moveAt(keys, 2, 1)).toEqual(keys);
+  expect(removeAt(keys, 0)).toEqual(["b", "c"]);
+  expect(insertAt(keys, "d", 1)).toEqual(["a", "d", "b", "c"]);
+  expect(keys).toEqual(["a", "b", "c"]);
 });

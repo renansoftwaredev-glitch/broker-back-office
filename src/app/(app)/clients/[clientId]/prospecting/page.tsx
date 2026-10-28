@@ -2,6 +2,7 @@ import { CircleAlert, Crosshair, Plus } from "lucide-react";
 import Link from "next/link";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { ProspectingTabs } from "@/components/prospecting/prospecting-tabs";
 import { RunStatusChip } from "@/components/prospecting/run-status";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -26,7 +27,7 @@ export default async function ProspectingPage({ params }: PageProps<"/clients/[c
     getClient(clientId),
     loadRuns(supabase, clientId),
     supabase.rpc("outbound_state_settings", { p_client_id: clientId }),
-    loadReviewQueue(supabase, clientId), // Task R6b-4: what waits in To review
+    loadReviewQueue(supabase, clientId, 0), // Task R6b-4: how many wait in To review (the counts only)
   ]);
   const texas = (states.data as { texas_prospecting?: boolean } | null)?.texas_prospecting === true;
   const base = `/clients/${clientId}/prospecting`;
@@ -40,13 +41,10 @@ export default async function ProspectingPage({ params }: PageProps<"/clients/[c
       <PageHeader
         title="Prospecting"
         intro="Local businesses found for you each weekday, checked against their own websites, each with a first email. Nothing goes out until a person approves it."
-        actions={
-          <>
-            <Link href={`${base}/review`} className={buttonVariants({ variant: "outline" })}>To review ({formatCount(queue.length)})</Link>
-            <Link href={`${base}/new`} className={buttonVariants()}><Plus aria-hidden="true" />New run</Link>
-          </>
-        }
+        actions={<Link href={`${base}/new`} className={buttonVariants()}><Plus aria-hidden="true" />New run</Link>}
       />
+      {/* Task R6b-4 fix round 1 (EN467, B16): the section's tabs, with To review's count */}
+      <ProspectingTabs clientId={clientId} current="runs" toReview={queue.total} />
 
       {runs.length > 0 && (
         <section aria-labelledby="today-title" className="card flex flex-col gap-3 p-5 max-md:p-4">

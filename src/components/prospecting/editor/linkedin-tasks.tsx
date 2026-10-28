@@ -85,7 +85,8 @@ export function LinkedInTasks({ clientId, notes, editHref, title = true }: { cli
                     <ul className="list-disc pl-5 text-sm text-destructive">{[...n.problems, ...n.factReasons].map((p) => <li key={p}>{p}</li>)}</ul>
                   )}
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" variant="outline" size="sm" onClick={() => copy(n)} aria-label={`Copy the note to ${who}`}><Copy aria-hidden="true" />Copy</Button>
+                    {/* fix round 1 (EN467, B3): only words both checks passed leave the app */}
+                    {n.passed && <Button type="button" variant="outline" size="sm" onClick={() => copy(n)} aria-label={`Copy the note to ${who}`}><Copy aria-hidden="true" />Copy</Button>}
                     <a href={n.profileUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm underline underline-offset-4">
                       <ExternalLink aria-hidden="true" className="size-4" />Open their profile<span className="sr-only"> (opens in a new tab)</span>
                     </a>
@@ -95,7 +96,7 @@ export function LinkedInTasks({ clientId, notes, editHref, title = true }: { cli
                     )}
                     {!n.sentAt && <Link href={`${editHref}/${n.leadId}`} className="text-sm underline underline-offset-4" aria-label={`Edit the note to ${who}`}>Edit note</Link>}
                   </div>
-                  {!n.sentAt && !n.passed && <p className="meta">Mark sent comes once both checks pass.</p>}
+                  {!n.sentAt && !n.passed && <p className="meta">Copy and Mark sent come once both checks pass.</p>}
                   {n.reply && <p className="text-sm"><b>They answered:</b> {n.reply}</p>}
                   {replying === n.id && (
                     <form onSubmit={(e) => { e.preventDefault(); void mark(n, "reply"); }} className="flex max-w-xl flex-col gap-2">

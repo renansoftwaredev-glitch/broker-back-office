@@ -14,6 +14,8 @@ import { connectionProviders, neededConnectors } from "./needs";
 
 const TEMPLATES = { winback_2: shared.winback_2 } as const;
 export type WinbackTemplate = keyof typeof TEMPLATES;
+/** A start, or (`running`) the start of the same template that still runs, with the day it started. */
+export type WinbackStarted = { workflowId: number; enrolled: number; running: false } | { workflowId: number; enrolled: number; running: true; startedAt: string | null };
 
 /** Copies the template into the client's new workflow and enrols the emailable contacts the filter matches; the workflow and how many. */
 export async function startWinback(
@@ -22,7 +24,7 @@ export async function startWinback(
   filter: SegmentFilter,
   templateKey: WinbackTemplate,
   startedBy: string | null = null,
-): Promise<{ workflowId: number; enrolled: number }> {
+): Promise<WinbackStarted> {
   const template = TEMPLATES[templateKey];
   const parsed = parseDefinition(template.definition, "strict");
   if (!parsed.ok) throw new Error(`the ${templateKey} template does not read`);
@@ -41,6 +43,9 @@ export async function startWinback(
     p_started_by: startedBy as string,
   });
   if (startError || !data) throw new DbError("start the win-back", startError?.code);
-  const started = data as { workflow_id: number; enrolled: number };
-  return { workflowId: started.workflow_id, enrolled: started.enrolled };
+  const started = data as { workflow_id: number; enrolled: number; running?: boolean; started_at?: string };
+  // R6b-4 fix round 1 (EN467, B2): a start of the same template still running answers that start, never a new one
+  return started.running
+    ? { workflowId: started.workflow_id, enrolled: started.enrolled, running: true, startedAt: started.started_at ?? null }
+    : { workflowId: started.workflow_id, enrolled: started.enrolled, running: false };
 }

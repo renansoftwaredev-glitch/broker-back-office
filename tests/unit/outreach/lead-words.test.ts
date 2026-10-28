@@ -107,6 +107,14 @@ describe("Approve all shown (Screen decision 4)", () => {
   it("never a lead that left the list (skipped or approved elsewhere)", () => {
     expect(approvableShown(leads.filter((l) => l.id !== 2), [2, 6]).map((l) => l.id)).toEqual([6]);
   });
+  // R6b-4 fix round 1 (EN467): never an email that quotes a site check over 30 days old (B4); at most 20 at once (B15)
+  it("never an email that quotes a stale finding", () => {
+    expect(approvableShown(leads.map((l) => (l.id === 1 && l.email1 ? { ...l, email1: { ...l.email1, stale: true } } : l)), [1, 6]).map((l) => l.id)).toEqual([6]);
+  });
+  it("20 at a time", () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({ id: 100 + i, email1: { passed: true, approvedAt: null } }));
+    expect(approvableShown(many, many.map((l) => l.id))).toHaveLength(20);
+  });
 });
 
 // R6c-3 fix round 2 (EN460 I3; Ruling EN461): a released lead whose run ended before its email went is "ended", with the run's reason

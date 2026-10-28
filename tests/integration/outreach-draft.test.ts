@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { draftOutreachForLead, reviseOutreachDraft } from "@/lib/automation/outreach-draft";
+import { loadReviewQueue } from "@/lib/outreach/review";
 import { startWinback } from "@/lib/automation/winback-start";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -70,7 +71,7 @@ function answers(...given: unknown[]) {
 }
 const db = () => scopedDb(admin, own);
 const checkOf = async (id: number) =>
-  ok(await admin.from("outreach_checks").select("lead_id, step, enrollment_id, node_id, revision, superseded_by, rules_result, rules_problems, fact_result, passed, subject, body, content_sha256, sender_id, company_name, approved_by")
+  ok(await admin.from("outreach_checks").select("lead_id, step, enrollment_id, node_id, revision, superseded_by, rules_result, rules_problems, fact_result, passed, subject, body, content_sha256, sender_id, company_name, approved_by, edited_by")
     .eq("id", id).single(), "read the check");
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const codes = (problems: Json) => (problems as { code: string }[]).map((p) => p.code);
@@ -480,7 +481,9 @@ test("H17: a win-back is its own published workflow, started once (a double subm
     startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id),
     startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id),
   ]);
-  expect(again).toEqual(started);
+  // R6b-4 fix round 1 (EN467, B2): the second answers the first as running, with the day it started
+  expect(again.workflowId).toBe(started.workflowId);
+  expect([started, again].filter((s) => s.running)).toEqual([expect.objectContaining({ workflowId: started.workflowId, enrolled: 1, startedAt: expect.any(String) })]);
   expect(started.enrolled).toBe(1);
   expect(ok(await admin.from("workflows").select("id").eq("client_id", shop), "the client's workflows")).toEqual([{ id: started.workflowId }]);
   const workflow = ok(await admin.from("workflows").select("name, enabled, trigger_kinds, current_version_id").eq("id", started.workflowId).single(), "the workflow");
@@ -489,5 +492,36 @@ test("H17: a win-back is its own published workflow, started once (a double subm
   expect((await runsOf(started.workflowId)).length).toBe(1);
   expect(ok(await admin.from("enrollments").select("contact_id").eq("workflow_id", started.workflowId), "the run").map((r) => r.contact_id)).toEqual([id("Ann")]);
   // while it runs, a later start answers it too
-  expect(await startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id)).toEqual(started);
+  expect(await startWinback(scopedDb(admin, shop), shop, { all: [] }, "winback_2", owner.id)).toEqual({
+    workflowId: started.workflowId, enrolled: 1, running: true, startedAt: expect.any(String),
+  });
+});
+
+// Task R6b-4 fix round 1 (EN467, B6, B10, Q1): an engine follow-up in To review. Waiting at its approval it is listed as "step 2 of 2" (and
+// never on the generic Approvals page); a person's edit is theirs; it is approved through outreach_draft_approve. Once its approval timed
+// out it leaves To review.
+test("R6b-4: a follow-up waiting at its approval is in To review (step 2 of 2), not on Approvals; edited and approved there; a timed-out one leaves", async () => {
+  answers(unbound, unbound);
+  const { lead, workflowId } = await startStep2();
+  await tick({ providers: { email: fakeEmail().sender } });
+  const [run] = await runsOf(workflowId);
+  expect(run!.node_id).toBe("n_pappr002");
+  const item = (await loadReviewQueue(owner.client, own)).items.find((q) => q.leadId === lead.leadId);
+  expect(item).toMatchObject({ first: false, step: 2, steps: 2, state: "rules" });
+  const approvals = ok(await owner.client.rpc("approvals_waiting", { p_client_id: own }), "the Approvals page") as { enrollment_id: number }[];
+  expect(approvals.map((a) => a.enrollment_id)).not.toContain(run!.id);
+  const edited = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: item!.checkId, structure: valid(lead), editedBy: owner.id });
+  expect((await checkOf(edited.checkId)).edited_by).toBe(owner.id);
+  await supported(edited.checkId);
+  expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: edited.checkId })).error).toBeNull();
+  expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === lead.leadId)).toBe(false);
+
+  answers(unbound, unbound);
+  const late = await startStep2();
+  await tick({ providers: { email: fakeEmail().sender } });
+  expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === late.lead.leadId)).toBe(true);
+  const [waiting] = await runsOf(late.workflowId);
+  ok(await admin.from("enrollments").update({ wait: { ...(waiting!.wait as object), timeout_at: new Date(Date.now() - 60_000).toISOString() } }).eq("id", waiting!.id).select("id"),
+    "its approval timed out");
+  expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === late.lead.leadId)).toBe(false);
 });

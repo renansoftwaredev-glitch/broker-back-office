@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { draftOutreachForLead, reviseOutreachDraft } from "@/lib/automation/outreach-draft";
 import { loadReviewQueue, saveNote } from "@/lib/outreach/review";
+import { loadLead } from "@/lib/outreach/screens";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
@@ -58,7 +59,7 @@ function answers(p: { structure?: unknown; email?: "supported" | "unsupported"; 
 }
 const db = () => scopedDb(admin, own);
 const checkOf = async (id: number) =>
-  ok(await admin.from("outreach_checks").select("revision, rules_result, fact_result, passed, edited_by, structure").eq("id", id).single(), "read the check");
+  ok(await admin.from("outreach_checks").select("revision, rules_result, fact_result, passed, edited_by, structure, fact_input_sha256").eq("id", id).single(), "read the check");
 const bodiesFrom = (from: number) => mock.bodies.slice(from).map((b) => JSON.parse(b) as Body);
 const calledSince = (from: number) => mock.requests.slice(from).map((r) => r.model);
 
@@ -145,7 +146,25 @@ test("Check again: a Fact check that could not run runs again when the same word
   const before = mock.requests.length;
   const again = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId, structure: valid(lead), editedBy: owner.id });
   expect(calledSince(before)).toEqual([CHECKER, CHECKER]);
-  expect(await checkOf(again.checkId)).toMatchObject({ revision: 2, fact_result: "supported", passed: true });
+  // fix round 1 (EN467, B9): no word changed, so the writer's draft stays the writer's (and returns to Leads once it passes)
+  expect(await checkOf(again.checkId)).toMatchObject({ revision: 2, fact_result: "supported", passed: true, edited_by: null });
+});
+
+// fix round 1 (EN467, B7): the key is everything the Fact check reads, so a fact added to the lead's sheet (bound to nothing) is checked again
+test("C215 / B7: the same words after a fact was added to the sheet are checked again; a person's edit stays theirs on Check again", async () => {
+  const lead = await newLead();
+  answers({ structure: valid(lead) });
+  const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
+  answers({});
+  const before = mock.requests.length;
+  const words = withWords(lead, "There is no way to book online on your site.");
+  const edited = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId, structure: words, editedBy: owner.id });
+  expect((await checkOf(edited.checkId)).fact_input_sha256).toMatch(/^[0-9a-f]{64}$/);
+  ok(await admin.from("lead_facts").insert({ client_id: own, lead_id: lead.leadId, kind: "person_note", value: { text: "Still no form on the site." }, source_kind: "person" })
+    .select("id"), "a person's fact");
+  const again = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: edited.checkId, structure: words, editedBy: owner.id });
+  expect(calledSince(before)).toHaveLength(4);
+  expect(await checkOf(again.checkId)).toMatchObject({ revision: 3, edited_by: owner.id }); // the person's edit stays theirs
 });
 
 test("the account's voice reaches the writer as tone, and never the Fact check (EN428 C23)", async () => {
@@ -182,7 +201,7 @@ test("To review holds a first email a check flagged or a person edited; one that
   answers({});
   const editedCheck = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: first.checkId, structure: withWords(edited, "There is no way to book online on your site."), editedBy: owner.id });
 
-  const queue = await loadReviewQueue(owner.client, own);
+  const queue = (await loadReviewQueue(owner.client, own)).items;
   const of = (leadId: number) => queue.find((q) => q.leadId === leadId);
   expect(of(passed.leadId)).toBeUndefined();
   expect(of(flagged.leadId)).toMatchObject({ first: true, edited: false, state: "unsupported" });
@@ -191,10 +210,32 @@ test("To review holds a first email a check flagged or a person edited; one that
   expect(of(flagged.leadId)!.email.factReasons).toEqual(["The email as a whole: Read together, the sentences suggest lost jobs."]);
 
   expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: editedCheck.checkId })).error).toBeNull();
-  expect((await loadReviewQueue(owner.client, own)).some((q) => q.leadId === edited.leadId)).toBe(false);
+  expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === edited.leadId)).toBe(false);
+  // fix round 1 (EN467, B4): once its finding is over 30 days old the email needs a fresh check, in To review and in Leads, and is not approved
+  ok(await admin.from("business_audit_findings").update({ measured_at: new Date(Date.now() - 31 * DAY).toISOString() }).eq("id", flagged.findingId).select("id"), "age the finding");
+  expect(of(flagged.leadId)!.email.stale).toBe(false);
+  expect((await loadReviewQueue(owner.client, own)).items.find((q) => q.leadId === flagged.leadId)!.email.stale).toBe(true);
+  expect((await loadLead(owner.client, own, runId, flagged.leadId))!.email1!.stale).toBe(true);
+  expect((await loadLead(owner.client, own, runId, passed.leadId))!.email1!.stale).toBe(false);
   // a lead a person skipped takes its flagged email out of To review
   ok(await admin.from("outbound_leads").update({ state: "skipped" }).eq("id", flagged.leadId).select("id"), "skip the flagged lead");
-  expect((await loadReviewQueue(owner.client, own)).some((q) => q.leadId === flagged.leadId)).toBe(false);
+  expect((await loadReviewQueue(owner.client, own)).items.some((q) => q.leadId === flagged.leadId)).toBe(false);
+});
+
+// fix round 1 (EN467, B1): the queue is filtered before its limit, so drafts that wait in Leads (or of leads gone) never crowd it out
+test("B1: 201 older first emails waiting in Leads never hide a flagged one; the total counts what waits", async () => {
+  superuserQuery(`with co as (insert into public.companies (client_id, name, domain) select ${own}, 'Crowd ' || g, 'crowd-' || g || '.example' from generate_series(1, 201) g returning id),
+    l as (insert into public.outbound_leads (client_id, run_id, company_id, state) select ${own}, ${runId}, co.id, 'ready' from co returning id)
+    insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, rules_result, fact_result, created_at)
+    select ${own}, l.id, 'draft', 1, 1, repeat('d', 64), '{}', 'Trifecta', 'passed', 'supported', now() - interval '20 days' from l returning id`);
+  const flagged = await newLead();
+  answers({ structure: valid(flagged), email: "unsupported" });
+  await draftOutreachForLead(db(), flagged.leadId, 1);
+  const queue = await loadReviewQueue(owner.client, own);
+  expect(queue.items.map((q) => q.leadId)).toContain(flagged.leadId);
+  expect(queue.total).toBe(queue.items.length);
+  expect(queue.items.every((q) => q.state !== "passed" || q.edited)).toBe(true);
+  expect((await loadReviewQueue(owner.client, own, 1)).items).toHaveLength(1);
 });
 
 test("a LinkedIn note is checked like an email: at most 300 characters, no email-only phrase; Mark sent only once passed, then Log reply", async () => {
@@ -213,7 +254,9 @@ test("a LinkedIn note is checked like an email: at most 300 characters, no email
   let long = "Your site has no way to book online";
   while (long.length <= 300) long += " and no other way in";
   const tooLong = await saveNote(owner.client, db(), own, { leadId: lead.leadId, profileUrl: url, sentences: [{ text: `${long}.`, facts: fact.facts }], userId: owner.id });
-  expect(tooLong.problems.map((p) => p.code)).toEqual(["NOTE_LENGTH"]);
+  // fix round 1 (EN467, B3): refused in words and never stored cut down
+  expect(tooLong).toEqual({ noteId: null, problems: [expect.objectContaining({ code: "NOTE_LENGTH" })] });
+  expect(ok(await admin.from("linkedin_notes").select("note").eq("id", kept!.id).single(), "the note").note).toBe(kept!.note);
 
   const good = await saveNote(owner.client, db(), own, { leadId: lead.leadId, profileUrl: url, sentences: [{ phrase: "greet_name", slots: slots({ first_name: "Maria" }) }, fact], userId: owner.id });
   expect(good).toEqual({ noteId: kept!.id, problems: [] });

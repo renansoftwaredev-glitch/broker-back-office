@@ -63,3 +63,11 @@ export async function winbackPreview(supabase: SupabaseClient<Database>, clientI
 export function previewSentence({ match, emailable, callList, unreachable }: WinbackSplit): string {
   return `${formatCount(match)} ${match === 1 ? "matches" : "match"}. ${formatCount(emailable)} can be emailed. ${formatCount(callList)} can be called (call list). ${formatCount(unreachable)} can't be reached by email or phone.`;
 }
+
+/** R6b-4 fix round 1 (EN467, B2): the running "Win-back, 2 emails" start of the client, if any (winback_running, through the person's session). */
+export async function winbackRunning(supabase: SupabaseClient<Database>, clientId: number): Promise<{ workflowId: number; enrolled: number; startedAt: string } | null> {
+  const { data, error } = await supabase.rpc("winback_running", { p_client_id: clientId });
+  if (error) throw new Error(`could not read the running win-back (${error.code})`);
+  const r = data as { workflow_id: number; enrolled: number; started_at: string } | null;
+  return r ? { workflowId: r.workflow_id, enrolled: r.enrolled, startedAt: r.started_at } : null;
+}
