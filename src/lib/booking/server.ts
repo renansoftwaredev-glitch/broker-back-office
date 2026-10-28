@@ -96,7 +96,9 @@ export const bookingView = cache(async (client: string, calendar: string): Promi
   if (error) throw Object.assign(new Error("Could not read the booking page"), { code: error.code });
   const view = parseView(data);
   if (!view) return null;
-  // Task R6d-2 (spec R6d "Booking"): a prospecting run books this calendar, so its confirmation carries the video link and our number
+  // Task R6d-2 (spec R6d "Booking"): a prospecting run books this video calendar, so its confirmation carries the video link and our number
+  // (fix round, EN479 M6: a calendar of another kind keeps its own place words)
+  if (view.locationKind !== "video") return view;
   const runs = await scopedDb(admin, view.clientId).select("outbound_runs", "id").eq("calendar_id", view.calendarId).eq("kind", "prospecting").limit(1);
   if (runs.error) throw Object.assign(new Error("Could not read the booking page"), { code: runs.error.code });
   return { ...view, outreach: (runs.data ?? []).length > 0 };

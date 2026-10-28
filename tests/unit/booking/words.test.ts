@@ -151,5 +151,8 @@ test("a prospecting calendar's confirmation: the video link and \"or call us at\
   ]);
   // any other calendar's place is as before
   expect(placeWords("video", "https://meet.example.test/trifecta")).toBe("Video call");
+  // fix round (EN479 M6): a prospecting run's calendar of another kind keeps its own place words, never "Video call"
+  expect(placeWords("in_person", "12 Main St, Tampa", { phone: "+18135550100" })).toBe("12 Main St, Tampa");
+  expect(placeWords("phone", null, { phone: "+18135550100" })).toBe("By phone");
   expect(claimProblems(outreachPlace("https://meet.example.test/trifecta", "+18135550100"))).toEqual([]);
 });

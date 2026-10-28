@@ -45,11 +45,14 @@ export default async function AnswerPage({ params, searchParams }: PageProps<"/c
       </div>
     );
   }
-  // the reply it answers, and whether Send adds a booking link (the lead's run has a calendar)
-  type Read = { reply_message_id: number | null; outbound_leads: { outbound_runs: { calendar_id: number | null } | null } | null };
-  const [read] = rows(await supabase.from("outreach_checks").select("reply_message_id, outbound_leads(outbound_runs(calendar_id))").eq("client_id", clientId).eq("id", checkId),
-    "load the answer's reply") as Read[];
-  const booking = read?.outbound_leads?.outbound_runs?.calendar_id != null ? BOOKING_LINE.replace("{link}", "a link of its own that books one call") : BOOKING_NOTE.none;
+  // the reply it answers, and whether Send adds a booking link (fix round, EN479 M4: the database's answer, while the run's calendar books)
+  const [replyRead, link] = await Promise.all([
+    supabase.from("outreach_checks").select("reply_message_id").eq("client_id", clientId).eq("id", checkId),
+    supabase.rpc("outreach_answer_link", { p_client_id: clientId, p_check_id: checkId }),
+  ]);
+  const [read] = rows(replyRead, "load the answer's reply") as { reply_message_id: number | null }[];
+  if (link.error) throw new Error(`could not read whether Send adds a link (${link.error.code})`);
+  const booking = link.data === true ? BOOKING_LINE.replace("{link}", "a link of its own that books one call") : BOOKING_NOTE.none;
   return (
     <div className="flex flex-col gap-6">
       <PageHeader back={back} title={title} meta={`To ${view.to ?? "no address"} · from ${view.from ?? "the mailbox that got the reply"} · version ${view.revision}${view.edited ? ", edited" : ""}`} />

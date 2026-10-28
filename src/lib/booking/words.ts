@@ -196,7 +196,7 @@ export function priceAmount(cents: number | null): string | null {
 export const priceWords = (cents: number | null): string | null => (cents === null || cents === 0 ? priceAmount(cents) : `${priceAmount(cents)}, nothing to pay now`);
 
 export function placeWords(kind: string, text: string | null, outreach?: { phone: string | null }): string {
-  if (outreach) return outreachPlace(meetingLink(text), outreach.phone);
+  if (outreach && kind === "video") return outreachPlace(meetingLink(text), outreach.phone); // fix round (EN479 M6): a video calendar only
   if (kind === "customer_address") return "At your address";
   if (kind === "phone") return "By phone";
   if (kind === "video") return "Video call";

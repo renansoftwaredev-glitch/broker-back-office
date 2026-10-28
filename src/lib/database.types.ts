@@ -5181,6 +5181,9 @@ isOneToOne: false
               "approved_at": string,"approved_by": string,"business": string,"can_send": boolean,"check_id": number,"ends_at": string,"failed": string,"held": string,"held_until": string,"lead_id": number,"mailbox": string,"mailbox_id": number,"paused": string,"sent_by": string,"step": number
             }[]
                            },
+"outreach_answer_link":
+{ Args: { "p_check_id": number,"p_client_id": number }; Returns: boolean
+                           },
 "outreach_answer_send":
 { Args: { "p_check_id": number,"p_client_id": number,"p_link_hash": string }; Returns: Json
                            },
