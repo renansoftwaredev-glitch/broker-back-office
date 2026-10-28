@@ -35,7 +35,8 @@ export type ResendRecord = { type: string; name: string; value: string; ttl: str
 // Task R6d-3: the reply subdomain (receiving only), whether replies are read yet, and the record to add for it. EN477 M2: `receiving` is
 // null when Resend could not answer about it (a rate limit, an outage, no answer): nothing stored changes.
 // EN477 M10: `code` is kept on the connected row (last_error_code) when the card must say more at rest (RESEND_REPLY_DOMAIN_REFUSED).
-export type ReplyView = { domain: string; words: string; receiving: boolean | null; records: ResendRecord[]; code?: string };
+// EN478 R2: `exists` when the subdomain was read in the account (a refusal is then over, whatever else is kept).
+export type ReplyView = { domain: string; words: string; receiving: boolean | null; records: ResendRecord[]; code?: string; exists?: boolean };
 // What the card shows after Connect or Check again.
 export type DomainView = { domain: string; status: string; words: string; sendable: boolean; records: ResendRecord[]; dmarc: string | null; replies: ReplyView | null };
 
@@ -66,19 +67,22 @@ export function domainState(domain: { status: string; capabilities?: unknown }):
 // Task R6d-3: replies come to a subdomain of the sending domain, so the domain's own mail (its MX, if it has one) is never touched; Resend
 // receives any address there once its MX record is found (Resend's receiving docs: "create a subdomain ... and add the MX record there").
 export const replyDomainOf = (domain: string) => `reply.${domain.toLowerCase()}`;
-// Its status in words: only verified receives [A: a receiving-only domain is verified when its MX record is found]; anything else waits.
-export function replyState(domain: { status: string }): { receiving: boolean; words: string } {
+// Its status in words: only verified receives [A: a receiving-only domain is verified when its MX record is found]. EN478 R2: pending (a
+// verify marks a domain pending while Resend checks, task-58-verify.md row 13) and temporary_failure (Resend could not check) say nothing
+// lasting: receiving null keeps what is stored. The others are off.
+export function replyState(domain: { status: string }): { receiving: boolean | null; words: string } {
   switch (domain.status) {
     case "verified":
       return { receiving: true, words: "Replies arrive in Conversations" };
-    case "not_started":
     case "pending":
+      return { receiving: null, words: "Waiting for your DNS record" };
+    case "not_started":
       return { receiving: false, words: "Waiting for your DNS record" };
     case "failed":
     case "partially_failed":
       return { receiving: false, words: "Resend could not find the record; check it and press Check again" };
     case "temporary_failure":
-      return { receiving: false, words: "Resend could not check right now; press Check again later" };
+      return { receiving: null, words: "Resend could not check right now; press Check again later" };
     default:
       return { receiving: false, words: `Resend says: ${domain.status.replace(/_/g, " ")}` };
   }

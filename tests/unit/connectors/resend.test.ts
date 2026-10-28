@@ -110,13 +110,14 @@ test("a reply address names the contact, signed for its client; any other tag, c
   }
 });
 
-test("the reply subdomain's status in plain words: only a verified one receives", () => {
+// EN478 R2: pending (a verify in progress) and temporary_failure say nothing lasting: receiving null keeps what is stored
+test("the reply subdomain's status in plain words: only a verified one receives; pending and temporary_failure keep what is stored", () => {
   expect(replyState({ status: "verified" })).toEqual({ receiving: true, words: "Replies arrive in Conversations" });
   expect(replyState({ status: "not_started" })).toEqual({ receiving: false, words: "Waiting for your DNS record" });
-  expect(replyState({ status: "pending" })).toEqual({ receiving: false, words: "Waiting for your DNS record" });
+  expect(replyState({ status: "pending" })).toEqual({ receiving: null, words: "Waiting for your DNS record" });
   expect(replyState({ status: "failed" })).toEqual({ receiving: false, words: "Resend could not find the record; check it and press Check again" });
   expect(replyState({ status: "partially_verified" })).toEqual({ receiving: false, words: "Resend says: partially verified" });
-  expect(replyState({ status: "temporary_failure" })).toEqual({ receiving: false, words: "Resend could not check right now; press Check again later" });
+  expect(replyState({ status: "temporary_failure" })).toEqual({ receiving: null, words: "Resend could not check right now; press Check again later" });
 });
 
 test("a received email reads as its sender, name, subject and text; HTML only becomes text; an automatic answer says so", () => {

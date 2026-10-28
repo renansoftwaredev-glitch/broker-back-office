@@ -1532,7 +1532,9 @@ async function saveResend(db: ScopedDb, change: TablesUpdate<"connections">, rep
   if (replies.receiving === null && keep) {
     const saved = await db.update("connections", change).eq("provider", "resend");
     if (saved.error) throw dbFailure(saved.error, action);
-    const cleared = await db.update("connections", { last_error_code: null }).eq("provider", "resend").not("last_error_code", "in", `(${REPLY_CODES.join(",")})`);
+    // EN478 R2: a subdomain read in the account is no longer refused; another client's hold is kept until a lasting answer
+    const kept = replies.exists ? [RESEND_REPLIES_ELSEWHERE] : REPLY_CODES;
+    const cleared = await db.update("connections", { last_error_code: null }).eq("provider", "resend").not("last_error_code", "in", `(${kept.join(",")})`);
     if (cleared.error) throw dbFailure(cleared.error, action);
     return replies;
   }

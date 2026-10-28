@@ -122,7 +122,7 @@ test("connect adds the reply subdomain for receiving and the webhook hears email
   expect((await admin.from("connections").select("scopes").eq("client_id", c).eq("provider", "resend").single()).data).toEqual({ scopes: [] });
   // Check again with the domain's records there but not the MX: sending works, replies still wait
   domainOf(account, domain).dnsAdded = true;
-  expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: false } } });
+  expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: null, words: "Waiting for your DNS record" } } });
   domainOf(account, `reply.${domain}`).dnsAdded = true;
   expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({ ok: true, data: { replies: { receiving: true, words: "Replies arrive in Conversations" } } });
   expect((await admin.from("connections").select("scopes").eq("client_id", c).eq("provider", "resend").single()).data).toEqual({ scopes: ["receiving"] });
@@ -301,19 +301,19 @@ test("a rate limit, an outage or no answer on Check again keeps replies as they 
   const reply = domainOf(c.account, c.replyDomain);
   const failures = [{ status: 429, body: { statusCode: 429, name: "rate_limit_exceeded", message: "Too many requests" } }, { status: 503, body: {} }, { status: 200, body: "not an object" }, "drop"] as const;
   for (const answer of failures) {
-    resend.failNext = [{ method: "POST", path: new RegExp(`^/domains/${reply.id}/verify$`), answer }];
+    resend.failNext = [{ method: "GET", path: new RegExp(`^/domains/${reply.id}$`), answer }];
     const checked = await as(owner, () => checkResendDomain({ client_id: c.clientId }));
     expect(checked, JSON.stringify(answer)).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: null, words: REPLIES_UNREACHED } } });
     expect(await repliesOf(c.clientId), JSON.stringify(answer)).toEqual({ scopes: ["receiving"], last_error_code: null });
   }
   // a code that is not about replies (an old key problem) is cleared as before
   ok(await admin.from("connections").update({ last_error_code: "RESEND_KEY_OFF" }).eq("client_id", c.clientId).eq("provider", "resend").select("id"), "an old code");
-  resend.failNext = [{ method: "POST", path: new RegExp(`^/domains/${reply.id}/verify$`), answer: { status: 502, body: {} } }];
+  resend.failNext = [{ method: "GET", path: new RegExp(`^/domains/${reply.id}$`), answer: { status: 502, body: {} } }];
   expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: null } } });
   expect(await repliesOf(c.clientId)).toEqual({ scopes: ["receiving"], last_error_code: null });
   // and replies read by another client stay so (its code kept), until a good check reads the domain again
   ok(await admin.from("connections").update({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" }).eq("client_id", c.clientId).eq("provider", "resend").select("id"), "mark it");
-  resend.failNext = [{ method: "POST", path: new RegExp(`^/domains/${reply.id}/verify$`), answer: { status: 500, body: {} } }];
+  resend.failNext = [{ method: "GET", path: new RegExp(`^/domains/${reply.id}$`), answer: { status: 500, body: {} } }];
   expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: null } } });
   expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" });
   expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: true } } });
@@ -330,6 +330,36 @@ test("a rate limit, an outage or no answer on Check again keeps replies as they 
     ok: true,
     data: { replies: { domain: `reply.${moved}`, receiving: null } },
   });
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: null });
+});
+
+// EN478 R2: Check again reads the reply subdomain first and verifies it only when it is not verified yet (a verify marks it pending while
+// Resend checks); a read of pending or temporary_failure (Resend's "could not check right now") keeps what is stored; a failed record is off.
+test("Check again leaves a verified reply subdomain read, and pending or temporary_failure keeps what is stored", async () => {
+  const c = await resendClient("Inbound recheck");
+  const reply = domainOf(c.account, c.replyDomain);
+  const check = () => as(owner, () => checkResendDomain({ client_id: c.clientId }));
+  reply.verifyTo = "pending";
+  const verified = reply.verifyCalls;
+  expect(await check()).toMatchObject({ ok: true, data: { replies: { receiving: true, words: "Replies arrive in Conversations" } } });
+  expect(reply.verifyCalls).toBe(verified); // not verified again
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: ["receiving"], last_error_code: null });
+  for (const status of ["pending", "temporary_failure"]) {
+    [reply.status, reply.verifyTo] = [status, status];
+    expect(await check(), status).toMatchObject({ ok: true, data: { replies: { receiving: null } } });
+    expect(await repliesOf(c.clientId), status).toEqual({ scopes: ["receiving"], last_error_code: null });
+  }
+  // another client's hold is kept through a pending read too
+  ok(await admin.from("connections").update({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" }).eq("client_id", c.clientId).eq("provider", "resend").select("id"), "held elsewhere");
+  [reply.status, reply.verifyTo] = ["pending", "pending"];
+  expect(await check()).toMatchObject({ ok: true, data: { replies: { receiving: null } } });
+  expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" });
+  // found again: read on
+  reply.verifyTo = undefined;
+  expect(await check()).toMatchObject({ ok: true, data: { replies: { receiving: true } } });
+  // a record Resend could not find is lasting: replies off
+  [reply.status, reply.verifyTo] = ["failed", "failed"];
+  expect(await check()).toMatchObject({ ok: true, data: { replies: { receiving: false } } });
   expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: null });
 });
 
@@ -356,7 +386,7 @@ test("a reply subdomain Resend refuses is said in words, with no record to add, 
   // a domain freed in Resend: Check again adds the subdomain and lists its record
   expect(await as(owner, () => checkResendDomain({ client_id: c }))).toMatchObject({
     ok: true,
-    data: { replies: { receiving: false, words: "Waiting for your DNS record", records: [expect.objectContaining({ type: "MX" })] } },
+    data: { replies: { receiving: null, words: "Waiting for your DNS record", records: [expect.objectContaining({ type: "MX" })] } },
   });
   expect(await repliesOf(c)).toEqual({ scopes: [], last_error_code: null });
 });

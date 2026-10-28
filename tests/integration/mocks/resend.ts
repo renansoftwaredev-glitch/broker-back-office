@@ -20,7 +20,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 
 export type MockRecord = { record: string; name: string; type: string; value: string; ttl: string; status: string; priority?: number };
-export type MockDomain = { id: string; name: string; status: string; records: MockRecord[]; dnsAdded: boolean; verifyCalls: number; capabilities?: { sending: string; receiving?: string } };
+// EN478 R2: `verifyTo` is the status a verify leaves the domain in (Resend's verify starts a check and marks the domain pending meanwhile,
+// task-58-verify.md row 13); unset, it is verified once the owner added the records, else pending.
+export type MockDomain = { id: string; name: string; status: string; records: MockRecord[]; dnsAdded: boolean; verifyCalls: number; capabilities?: { sending: string; receiving?: string }; verifyTo?: string };
 export type MockWebhook = { id: string; endpoint: string; events: string[]; signing_secret: string };
 export type MockEmail = { id: string; from: string; to: string[]; subject: string; text: string; headers: Record<string, string>; reply_to?: string; key: string | null; body: string };
 export type MockReceived = { id: string; from: string; to: string[]; cc: string[]; subject: string; text: string | null; html: string | null; headers: Record<string, string>; message_id: string; created_at: string };
@@ -177,7 +179,7 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
       if (!domain) return send(response, ERROR(404, "not_found", "Domain not found"));
       if (m[2] && method === "POST") {
         domain.verifyCalls++;
-        domain.status = domain.dnsAdded ? "verified" : "pending";
+        domain.status = domain.verifyTo ?? (domain.dnsAdded ? "verified" : "pending");
         for (const r of domain.records) r.status = domain.dnsAdded ? "verified" : "pending";
         return ok(response, { object: "domain", id: domain.id });
       }

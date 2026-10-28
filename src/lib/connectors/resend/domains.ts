@@ -33,9 +33,13 @@ export async function replyDomainView(clientId: number, key: string, domain: str
   const name = replyDomainOf(domain);
   try {
     const id = await findOrAddDomain(clientId, key, name, RECEIVING_ONLY);
-    if (opts.verify) await verifyDomain(clientId, key, id);
-    const read = await readDomain(clientId, key, id);
-    return { domain: name, ...replyState(read), records: read.records };
+    // EN478 R2: read first; verify only one that is not verified yet (a verify marks it pending while Resend checks)
+    let read = await readDomain(clientId, key, id);
+    if (opts.verify && read.status !== "verified") {
+      await verifyDomain(clientId, key, id);
+      read = await readDomain(clientId, key, id);
+    }
+    return { domain: name, ...replyState(read), records: read.records, exists: true };
   } catch (failure) {
     if (!(failure instanceof ProviderError)) throw failure;
     console.error("resend: reply domain not set up", { code: failure.code, clientId });
