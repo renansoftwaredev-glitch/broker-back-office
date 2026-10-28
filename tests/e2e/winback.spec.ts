@@ -157,5 +157,12 @@ test.describe.serial("win-back", () => {
     await expect(page.getByRole("button", { name: "Start win-back" })).toBeDisabled();
     expect(winbackJobs(clientId)).toEqual([{ total: 1, selection_label: "Win-back" }]);
     await page.screenshot({ path: `${START_SHOTS}/winback-started-1440.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+    // fix round 1 (EN467, B2): while it runs, the screen says so from its first draw, and Start stays off
+    const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date());
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("status").filter({ hasText: `Already running: started ${day} for 1 customer. Another can start when it finishes.` })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start win-back" })).toBeDisabled();
+    expect(winbackJobs(clientId)).toHaveLength(1);
   });
 });

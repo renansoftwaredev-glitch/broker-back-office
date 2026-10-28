@@ -20,10 +20,10 @@ const UNAVAILABLE = "The Fact check could not run, so this email cannot be appro
 /**
  * A Ready lead with its contact, a light check that found no way to book online, and its first email as the writer would have saved it
  * (outreach_check_save): a greeting, one sentence bound to the finding, the close, under the site subject; its Fact check `fact`. `edited`:
- * a person (this email) saved this revision.
+ * a person (this email) saved this revision. `findingAge`: how long ago the site was read (fix round 1, EN467 B4: over 30 days is stale).
  */
 export function seedReviewDraft(clientId: number, runId: number, ownerEmail: string, name: string, firstName: string,
-  fact: "supported" | "unsupported" | "unavailable", edited?: string): SeededDraft {
+  fact: "supported" | "unsupported" | "unavailable", edited?: string, findingAge = "1 hour"): SeededDraft {
   const c = Number(clientId);
   const domain = `${name.toLowerCase().replace(/[^a-z]+/g, "-")}.example`;
   const [made] = localQuery<{ lead_id: number; finding_id: number }>(`
@@ -40,7 +40,7 @@ export function seedReviewDraft(clientId: number, runId: number, ownerEmail: str
     e as (insert into public.business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
           select ${c}, a.id, 'booking', 'pages_read', array[${lit(`https://${domain}/`)}], now() from a returning id),
     n as (insert into public.business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
-          select ${c}, a.id, co.id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the pages we read.', array[e.id], now() - interval '1 hour'
+          select ${c}, a.id, co.id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the pages we read.', array[e.id], now() - ${lit(findingAge)}::interval
           from a, co, e returning id)
     select l.id as lead_id, n.id as finding_id from l, n`);
   const { lead_id: leadId, finding_id: findingId } = made!;
@@ -55,7 +55,9 @@ export function seedReviewDraft(clientId: number, runId: number, ownerEmail: str
   const subject = `About the ${name} website`;
   const body = `Hi ${name} team,\n\nYour site has no way to book online.\n\nIf it would help, just reply to this email.`;
   const sha = createHash("sha256").update(`${subject}\n\n${body}`, "utf8").digest("hex");
-  const reasons = fact === "unsupported" ? ["The email as a whole: Nothing on the sheet says customers book somewhere else."] : fact === "unavailable" ? [UNAVAILABLE] : [];
+  // unsupported: one reason on sentence 2 (its "Remove the sentence" beside it, B16) and one on the email as a whole
+  const reasons = fact === "unsupported" ? ["Sentence 2: The sheet does not say the site was read this week.", "The email as a whole: Nothing on the sheet says customers book somewhere else."]
+    : fact === "unavailable" ? [UNAVAILABLE] : [];
   const [check] = localQuery<{ id: number }>(`select public.outreach_check_save(${c}, ${leadId}, 'draft', 1, null, null, null, null, '${sha}', ${lit(JSON.stringify(structure))}::jsonb,
     'Trifecta', ${userOf(ownerEmail)}, null, 'passed', '[]'::jsonb, '${fact}', ${lit(JSON.stringify(reasons))}::jsonb, ${lit(subject)}, ${lit(body)}) as id`);
   if (edited) localQuery(`update public.outreach_checks set edited_by = ${userOf(edited)} where id = ${check!.id} returning id`);

@@ -14,6 +14,10 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // refused by the Rules check in words as it is typed; Add a fact adds a fact to bind. "Can't approve yet: second check pending" until Check
 // again passes. A LinkedIn note is built, checked, copied, marked sent and its reply logged. The writing voice saves on Settings → Sending
 // and resets. axe and no sideways scroll at 1440 and 390. Another account has no To review.
+// Fix round 1 (Ruling EN467): the section's tabs and the menu's count (B14, B16); Leads' banner, search, "Review it", "Edit email" and the
+// drawer (B6); an email quoting a site check over 30 days old says so and has no Approve (B4); the editor by keyboard alone, its lists acting
+// only on their buttons (B5); what backs a phrase, what is not offered, "Remove the sentence" beside a sentence's reason, Skip this lead (B16)
+// and a skipped lead's email read-only (B11); a note: no pending words before it is saved, no Copy until both checks pass (B3, B8).
 const ownerEmail = "e2e-review-owner@example.com";
 const OWN = "E2E Review Trifecta";
 const OTHER = "E2E Review Client";
@@ -24,7 +28,9 @@ let otherId = 0;
 let before: number | null = null;
 let claude: AnthropicMock;
 let checkerDown = false;
-const drafts: Record<"flagged" | "pending" | "edited" | "passed", SeededDraft> = {} as never;
+const drafts: Record<"flagged" | "pending" | "edited" | "passed" | "keys" | "skip" | "stale", SeededDraft> = {} as never;
+let runId = 0;
+const STALE = "Needs a fresh check: it quotes a site check more than 30 days old, or one no longer open.";
 
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6b-4"; // the ledger's design record: never staged
 const shot = (page: Page, name: string) =>
@@ -57,11 +63,14 @@ test.describe.serial("To review and the structured editor", () => {
     before = await makePlatformOwner(clientId);
     otherId = await createPackClient(owner, OTHER, "ai-agency");
     await seedProspectingAccount(clientId, ownerEmail);
-    const runId = seedReviewRun(clientId, ownerEmail);
+    runId = seedReviewRun(clientId, ownerEmail);
     drafts.flagged = seedReviewDraft(clientId, runId, ownerEmail, "Kestrel Air", "Rafael", "unsupported");
     drafts.pending = seedReviewDraft(clientId, runId, ownerEmail, "Heronview Heating", "Lena", "unavailable");
     drafts.edited = seedReviewDraft(clientId, runId, ownerEmail, "Coral Key Air", "Omar", "supported", ownerEmail);
     drafts.passed = seedReviewDraft(clientId, runId, ownerEmail, "Marlowe Cooling", "Ivy", "supported");
+    drafts.keys = seedReviewDraft(clientId, runId, ownerEmail, "Osprey Comfort", "Nia", "unsupported"); // the keyboard-only editor
+    drafts.skip = seedReviewDraft(clientId, runId, ownerEmail, "Pelican Cooling", "Theo", "unsupported"); // Skip this lead
+    drafts.stale = seedReviewDraft(clientId, runId, ownerEmail, "Tarpon Heat", "Rosa", "supported", undefined, "31 days"); // in Leads, stale
     // the Fact check's two passes on the Claude stand-in: every line supported, or down (an error) while checkerDown is set
     claude = await startAnthropicMock({ port: ANTHROPIC_MOCK_PORT });
     claude.reply = (raw) => {
@@ -89,7 +98,12 @@ test.describe.serial("To review and the structured editor", () => {
     await hydrated(page);
     await expect(page.getByRole("heading", { name: "To review", level: 1 })).toBeVisible();
     const list = page.getByRole("list", { name: "Drafts to review" });
-    await expect(list.getByRole("heading", { level: 3 })).toHaveText(["Kestrel Air", "Heronview Heating", "Coral Key Air"]); // Marlowe's waits in Leads
+    // Marlowe's and Tarpon's (passed, untouched) wait in Leads
+    await expect(list.getByRole("heading", { level: 3 })).toHaveText(["Kestrel Air", "Heronview Heating", "Coral Key Air", "Osprey Comfort", "Pelican Cooling"]);
+    await expect(page.getByRole("heading", { name: "To review: 5" })).toBeVisible();
+    // B16: the section's tabs; B14: the menu counts the leads waiting (all seven Ready)
+    await expect(page.getByRole("navigation", { name: "Prospecting pages" }).getByRole("link", { name: "To review 5" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Prospecting (7 waiting)" })).toBeVisible();
     await expect(draftCard(page, "Kestrel Air")).toContainText("Fact check: not supported");
     await expect(draftCard(page, "Heronview Heating")).toContainText("Second check pending");
     await expect(draftCard(page, "Coral Key Air")).toContainText("First email · edited");
@@ -113,7 +127,46 @@ test.describe.serial("To review and the structured editor", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByText("Coral Key Air: approved.")).toBeVisible();
     await expect.poll(() => revisionsOf(drafts.edited.leadId).at(-1)!.approved).toBe(true);
-    await expect(list.getByRole("heading", { level: 3 })).toHaveText(["Kestrel Air", "Heronview Heating"]);
+    await expect(list.getByRole("heading", { level: 3 })).toHaveText(["Kestrel Air", "Heronview Heating", "Osprey Comfort", "Pelican Cooling"]);
+  });
+
+  test("Leads: the waiting banner, search, Review it and Edit email, the drawer; an email quoting a 31-day-old site check says so and has no Approve", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    const leads = `/clients/${clientId}/prospecting/runs/${runId}/leads?tab=ready`;
+    await page.goto(leads);
+    await hydrated(page);
+    await expect(page.getByText("2 finished leads are waiting, each with its first email.")).toBeVisible(); // Marlowe's and Tarpon's
+    const ready = page.getByRole("list", { name: "Ready to approve" });
+    const item = (name: string) => ready.getByRole("listitem").filter({ has: page.getByRole("heading", { name }) });
+    await expect(item("Kestrel Air")).toContainText("Its email is in To review. Review it");
+    await expect(item("Kestrel Air").getByRole("button", { name: "Read email" })).toHaveCount(0);
+    await expect(item("Kestrel Air").getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    await expect(item("Marlowe Cooling").getByRole("link", { name: "Edit the email to Marlowe Cooling" })).toHaveAttribute("href", `${review()}/${drafts.passed.checkId}`);
+    // B4: stale, said, and opened it still has no Approve
+    await expect(item("Tarpon Heat")).toContainText(STALE);
+    await item("Tarpon Heat").getByRole("button", { name: "Read email" }).click();
+    await expect(item("Tarpon Heat").getByText(drafts.stale.subject)).toBeVisible();
+    await expect(item("Tarpon Heat").getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    await page.getByLabel("Search leads").fill("marlowe");
+    await expect(ready.getByRole("heading", { level: 3 })).toHaveText(["Marlowe Cooling"]);
+    await page.getByLabel("Search leads").fill("");
+    await item("Kestrel Air").getByRole("link", { name: "Review the email to Kestrel Air" }).click();
+    await expect(page.getByRole("heading", { name: "First email to Kestrel Air", level: 1 })).toBeVisible();
+
+    // the drawer: its email is in To review (no Approve), and a LinkedIn note can be written
+    await page.goto(`${leads}&lead=${drafts.flagged.leadId}`);
+    await hydrated(page);
+    const drawer = page.getByRole("region", { name: "Lead details" });
+    await expect(drawer).toContainText("Its email is in To review. Review it");
+    await expect(drawer.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    await expect(drawer.getByRole("link", { name: "Write a LinkedIn note" })).toHaveAttribute("href", `${review()}/note/${drafts.flagged.leadId}`);
+    // B4 in the editor: the words, and no Approve
+    await page.goto(`${review()}/${drafts.stale.checkId}`);
+    await hydrated(page);
+    await expect(editorOf(page).getByText(`${STALE} Edit it to leave that finding out, or skip the lead.`)).toBeVisible();
+    await expect(editorOf(page).getByText("Fact check: passed")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
   });
 
   test("the structured editor: a fact row's new words keep its bound fact and save revision 2; a claim with no company fact is refused in words; Add a fact", async ({ page }) => {
@@ -128,6 +181,12 @@ test.describe.serial("To review and the structured editor", () => {
     await expect(sentences.getByRole("listitem", { name: /^Sentence \d/ })).toHaveCount(3);
     await expect(editorOf(page).getByText("Fact check: not supported")).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    // B16: what backs a phrase, the claims not offered for want of a company fact, and Remove the sentence beside a sentence's reason
+    await expect(page.getByRole("list", { name: "What backs sentence 1" })).toContainText("The business's name, from its listing");
+    await expect(editorOf(page).getByText(/is not offered: no company fact says Trifecta/).first()).toBeVisible();
+    const row2 = sentences.getByRole("listitem", { name: "Sentence 2: fact sentence" });
+    await expect(row2.getByRole("alert")).toContainText("Fact check: The sheet does not say the site was read this week.");
+    await expect(row2.getByRole("button", { name: "Remove the sentence", exact: true })).toBeVisible();
     await bothWidths(page, "editor", async () => expect(page.getByRole("heading", { name: "First email to Kestrel Air", level: 1 })).toBeVisible());
 
     // edit the fact row's words: its bound finding stays beside it; Save is revision 2, checked again
@@ -147,7 +206,8 @@ test.describe.serial("To review and the structured editor", () => {
     // a sentence that speaks for Trifecta with no company fact behind it: refused as it is typed, in words; Approve waits for Save
     await page.getByRole("button", { name: "Add a fact sentence" }).click();
     await page.getByLabel("Words of sentence 4").fill("Many Tampa contractors use our booking");
-    await page.getByLabel("Bind another fact to sentence 4").selectOption({ label: "Fact 1: We did not find a way to book online on the pages we read." });
+    await page.getByLabel("Another fact for sentence 4").selectOption({ label: "Fact 1: We did not find a way to book online on the pages we read." });
+    await page.getByRole("button", { name: "Bind the chosen fact to sentence 4" }).click();
     const added = sentences.getByRole("listitem", { name: "Sentence 4: fact sentence" });
     await expect(added.getByRole("alert")).toContainText("This sentence speaks for Trifecta but has no company fact behind it.");
     await expect(editorOf(page).getByText(/^Rules check: \d+ problems?$/)).toBeVisible();
@@ -160,7 +220,7 @@ test.describe.serial("To review and the structured editor", () => {
     await page.getByLabel("What you saw").fill("Checked the site again at 8:30 am: still no way to book online.");
     await page.getByRole("button", { name: "Add fact" }).click();
     await expect(page.getByText(/^Fact \d+ added\. Bind it to a sentence\.$/)).toBeVisible();
-    await expect(page.getByLabel("Bind another fact to sentence 2").getByRole("option", { name: /Checked the site again at 8:30 am/ })).toHaveCount(1);
+    await expect(page.getByLabel("Another fact for sentence 2").getByRole("option", { name: /Checked the site again at 8:30 am/ })).toHaveCount(1);
 
     await page.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(page.getByText("Approved. It goes as its run sends; it can no longer be edited.")).toBeVisible();
@@ -189,6 +249,74 @@ test.describe.serial("To review and the structured editor", () => {
     await axe(page);
   });
 
+  test("the editor by keyboard alone: a list choice adds nothing until its button; add, bind, move and remove rows with focus kept; Save", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`${review()}/${drafts.keys.checkId}`);
+    await hydrated(page);
+    const rows = page.getByRole("list", { name: "Sentences of the email" }).getByRole("listitem", { name: /^Sentence \d/ });
+    await expect(rows).toHaveCount(3);
+    // arrowing through the phrase list chooses one; only "Add the phrase" adds it
+    await page.getByLabel("A phrase to add").focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByLabel("A phrase to add")).not.toHaveValue("");
+    await expect(rows).toHaveCount(3);
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Add the phrase" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(rows).toHaveCount(4);
+    await expect(page.getByRole("button", { name: "Move sentence 4 up" })).toBeFocused(); // focus goes to the new row
+    // a fact sentence: its words, then a fact chosen and bound by keyboard
+    await page.getByRole("button", { name: "Add a fact sentence" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Words of sentence 5")).toBeFocused();
+    await page.keyboard.type("There is no online booking on your site.");
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Another fact for sentence 5")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("list", { name: "Facts bound to sentence 5" }).getByRole("listitem")).toHaveCount(0); // chosen, not bound
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Bind the chosen fact to sentence 5" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("list", { name: "Facts bound to sentence 5" })).toContainText("We did not find a way to book online");
+    // move it up twice, before the close: focus stays on its Move up button
+    await page.getByRole("button", { name: "Move sentence 5 up" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Sentence 5 moved up: it is sentence 4 now.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move sentence 4 up" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Move sentence 3 up" })).toBeFocused();
+    await expect(page.getByLabel("Words of sentence 3")).toHaveValue("There is no online booking on your site.");
+    // remove the phrase row added first (now sentence 5): focus goes to the list of sentences
+    await page.getByRole("button", { name: "Remove sentence 5" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rows).toHaveCount(4);
+    await expect(page.getByRole("list", { name: "Sentences of the email" })).toBeFocused();
+    await expect(editorOf(page).getByText("Rules check: passed")).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Saved as version 2.")).toBeVisible();
+    expect(revisionsOf(drafts.keys.leadId).at(-1)!.structure.sentences[2]).toEqual({ text: "There is no online booking on your site.", facts: [`finding:${drafts.keys.findingId}`] });
+  });
+
+  test("Skip this lead from the editor: asked why, then gone from To review; its email reads only", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`${review()}/${drafts.skip.checkId}`);
+    await hydrated(page);
+    await page.getByRole("button", { name: "Skip this lead" }).click();
+    const dialog = page.getByRole("dialog", { name: "Skip Pelican Cooling?" });
+    await dialog.getByLabel("Not our kind of business").check();
+    await dialog.getByRole("button", { name: "Skip", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/prospecting/review$`));
+    await expect(page.getByRole("list", { name: "Drafts to review" }).getByRole("heading", { name: "Pelican Cooling" })).toHaveCount(0);
+    await page.goto(`${review()}/${drafts.skip.checkId}`);
+    await expect(page.getByText("This lead was skipped, so its email is not sent and cannot be edited.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  });
+
   test("a LinkedIn note: built and checked, copied, marked sent, its reply logged", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -196,16 +324,27 @@ test.describe.serial("To review and the structured editor", () => {
     await page.goto(`${review()}/note/${drafts.passed.leadId}`);
     await hydrated(page);
     await expect(page.getByRole("heading", { name: "LinkedIn note to Marlowe Cooling", level: 1 })).toBeVisible();
+    await expect(page.getByText(/second check pending/)).toHaveCount(0); // B8: nothing is pending before a note is saved
     await page.getByRole("button", { name: "Add a fact sentence" }).click();
     const sentences = page.getByRole("list", { name: "Sentences of the note" });
     const last = await sentences.getByRole("listitem", { name: /^Sentence \d+:/ }).count();
     await page.getByLabel(`Words of sentence ${last}`).fill("Your site has no way to book online.");
-    await page.getByLabel(`Bind another fact to sentence ${last}`).selectOption({ label: "Fact 1: We did not find a way to book online on the pages we read." });
+    await page.getByLabel(`Another fact for sentence ${last}`).selectOption({ label: "Fact 1: We did not find a way to book online on the pages we read." });
+    await page.getByRole("button", { name: `Bind the chosen fact to sentence ${last}` }).click();
     await page.getByLabel("Their LinkedIn profile link").fill("https://www.linkedin.com/in/ivy-marlowe");
     await expect(page.getByText("Rules check: passed")).toBeVisible();
+    // B3: saved while the Fact check is down: no Copy, said why; B8: the note's own pending words, with Check again
+    checkerDown = true;
     await page.getByRole("button", { name: "Save note" }).click();
     await expect(page.getByText("Note saved.")).toBeVisible();
-    const task = page.getByRole("list", { name: "LinkedIn notes" }).getByRole("listitem");
+    const task = page.getByRole("list", { name: "LinkedIn notes" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Send this note to Ivy on LinkedIn yourself" }) });
+    await expect(task).toContainText("Copy and Mark sent come once both checks pass.");
+    await expect(task).toContainText("The Fact check could not run, so this note cannot be marked sent yet. Check it again.");
+    await expect(task.getByRole("button", { name: "Copy the note to Ivy" })).toHaveCount(0);
+    await expect(page.getByText("Can't mark sent yet: second check pending.")).toBeVisible();
+    checkerDown = false;
+    await page.getByRole("button", { name: "Check again" }).click();
+    await expect(page.getByText("Can't mark sent yet: second check pending.")).toHaveCount(0);
     await expect(task.getByRole("heading", { name: "Send this note to Ivy on LinkedIn yourself" })).toBeVisible();
     await expect(task).toContainText("Checks passed");
     await bothWidths(page, "linkedin-note", async () => expect(page.getByRole("heading", { name: "LinkedIn note to Marlowe Cooling", level: 1 })).toBeVisible());
@@ -247,6 +386,26 @@ test.describe.serial("To review and the structured editor", () => {
     await page.getByRole("dialog", { name: "Reset the voice?" }).getByRole("button", { name: "Reset" }).click();
     await expect(voice.getByText("Voice reset.", { exact: false })).toBeVisible();
     expect(voiceOf(clientId)).toBeNull();
+  });
+
+  // fix round 1 (EN467, B6): Duplicate run, and Sending and caps under the account's own mode (by hand: the column's default)
+  test("Duplicate run opens a new draft named (copy) at its trades and areas; Automatic stays off under the account's by-hand mode, said in words", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/prospecting/runs/${runId}`);
+    await hydrated(page);
+    await page.getByRole("link", { name: "Duplicate run" }).click();
+    await expect(page.getByRole("heading", { name: "Trades, area and schedule", level: 2 })).toBeVisible();
+    await hydrated(page);
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("E2E Review run (copy)");
+    for (const next of ["Next: Sources", "Next: Evidence and target", "Next: Sending and caps"]) {
+      await page.getByRole("button", { name: next }).click();
+      await expect(page.getByRole("button", { name: next })).toHaveCount(0);
+    }
+    await expect(page.getByRole("heading", { name: "Sending and caps", level: 2 })).toBeVisible();
+    await expect(page.getByText("This account's prospecting email is set to by hand in Settings, Sending, so a run can be by hand or off.")).toBeVisible();
+    await expect(page.getByRole("radio", { name: /^Automatic/ })).toBeDisabled();
+    await expect(page.getByRole("radio", { name: /^By hand/ })).toBeChecked();
   });
 
   test("another account has no To review", async ({ page }) => {
