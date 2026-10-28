@@ -9,7 +9,7 @@ export const SETTLE_SECONDS = 60; // [A] a burst of texts gets one answer
 export const AUTO_PER_DAY = 3; // [A] auto replies per conversation in 24 hours
 export const STAFF_PAUSE_MS = 24 * 3_600_000; // [A] a team member's reply pauses it in that conversation
 
-export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim" | "blocked" | "failed" | "crossed" | "cap" | "unknown" | "unsent";
+export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim" | "blocked" | "failed" | "crossed" | "cap" | "unknown" | "unsent" | "outreach";
 export type AiPause = "paused" | HandoverReason;
 
 /** Why it handed over, after "Auto-pilot handed this to a person: the contact ..." (staff only). */
@@ -30,6 +30,8 @@ export const HANDOVER_WORDS: Record<HandoverReason, string> = {
   // re-review r1-3: a lost send may have gone; a refused one is the text service's, not a sending rule
   unknown: "its reply may have gone (the text service did not answer), so check the thread before you reply",
   unsent: "the text service did not take its reply, so nothing was sent",
+  // Task R6d-1 (spec R6d: Auto-pilot never answers outreach contacts; they always hand over)
+  outreach: "the contact is a prospect from outreach, and a person answers every prospect",
 };
 
 const PERSON = /\b(?:person|human|agent|manager|representative|operator|call me|(?:talk|speak) (?:to|with) (?:someone|somebody|anyone|a real))\b/i;

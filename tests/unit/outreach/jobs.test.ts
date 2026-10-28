@@ -63,9 +63,9 @@ test("once the time budget is used no job starts, and each one left is reported 
   expect(calls).toEqual([]);
 });
 
-test("the registry holds the import, callback, dnc, find, expire, release, health and gates jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire, R6c-3 release, R6c-4 health and gates)", () => {
+test("the registry holds the import, callback, dnc, find, expire, release, health, gates and poll jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire, R6c-3 release, R6c-4 health and gates, R6d-1 poll)", () => {
   expect(JOB_NAMES).toEqual(["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"]);
-  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find", "release", "health", "gates"]); // expire before find (fix round 1, m7): find may use 150 s
+  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find", "release", "health", "gates", "poll"]); // expire before find (fix round 1, m7): find may use 150 s
 });
 
 // Task R6c-4: health every 6 hours, from :45 to :59 of 2, 8, 14 and 20 o'clock in New York (the 8:45 run sets cap_today before the 9:00 window);

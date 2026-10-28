@@ -11,6 +11,7 @@
 //    ai_usage_add); a reply that passes every check (and names no day or time the thread lacks) goes through the one-off send and every
 //    gate (message_begin: consent, quiet hours, DND, opt-out, caps; the request id is the burst's, so a retried claim never sends twice),
 //    marked ai_assist 'auto' with what it used (the input keys and the thread's message ids, never the prompt); anything else hands over.
+//  * Task R6d-1: a contact who is an outreach lead (a run found them) is always handed over, before any AI call.
 //  * Auto-suggest (the switch on, and Auto-pilot not answering): one "reply" suggestion for the composer, stored with its nonce; nothing sent.
 // Logs are codes and ids only.
 import "server-only";
@@ -155,6 +156,9 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       );
       return "handover";
     };
+    // Task R6d-1 (spec R6d): a prospect a run found is never answered by Auto-pilot: handed to a person before anything else
+    const prospect = must(await db.select("outbound_leads", "id").eq("contact_id", contactId).limit(1), "check for an outreach lead") as unknown[];
+    if (prospect.length > 0) return handover("outreach");
     if (row.late) return handover("late");
     if (crossed) return handover("crossed");
     if (!state.open || row.quiet_until) {

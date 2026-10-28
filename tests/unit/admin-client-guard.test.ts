@@ -671,6 +671,9 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/lib/outreach/jobs/import.ts: rpc place_records_import", // a batch, under the chunk's lease
   "src/lib/outreach/jobs/index.ts: handed to job.due", // each registered job's due check
   "src/lib/outreach/jobs/index.ts: handed to job.run", // and its run
+  // Task R6d-1: the poll job lists the mailboxes due to be read across Trifecta's own account (outreach_poll_due), then reads each through
+  // scopedDb for its client (pollMailbox)
+  "src/lib/outreach/jobs/poll.ts: rpc outreach_poll_due",
   // Task R6c-3: the release job puts approved leads of Trifecta's own running runs into their sequences, across runs, up to each day's room
   // (outbound_release: never a deleted client, never while Stop all is on or email is off)
   "src/lib/outreach/jobs/release.ts: handed to releaseLeads",

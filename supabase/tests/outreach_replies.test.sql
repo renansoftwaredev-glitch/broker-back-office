@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(67);
+select plan(69);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -81,8 +81,8 @@ select is(
                     || ',' || has_function_privilege('service_role', p.oid, 'execute') || ',' || p.prosecdef || ',' || coalesce(p.proconfig @> array['search_path=""'], false)
                     order by p.proname)
    from pg_proc p where p.pronamespace = 'public'::regnamespace
-     and p.proname in ('outreach_bounce_record', 'outreach_reply_record', 'outreach_reply_settle', 'outreach_reply_relabel', 'ai_reply_handover', 'sender_mailbox_connected')),
-  array['ai_reply_handover:false,false,true,true,true', 'outreach_bounce_record:false,false,true,true,true', 'outreach_reply_record:false,false,true,true,true',
+     and p.proname in ('outreach_bounce_record', 'outreach_reply_record', 'outreach_reply_settle', 'outreach_reply_relabel', 'ai_reply_handover', 'sender_mailbox_connected', 'outreach_poll_due')),
+  array['ai_reply_handover:false,false,true,true,true', 'outreach_bounce_record:false,false,true,true,true', 'outreach_poll_due:false,false,true,true,true', 'outreach_reply_record:false,false,true,true,true',
         'outreach_reply_relabel:false,true,false,true,true', 'outreach_reply_settle:false,false,true,true,true', 'sender_mailbox_connected:false,false,true,true,true'],
   'the poll''s three functions are the service role''s, a person''s label is a member''s; definers with an empty search path');
 select is(
@@ -266,6 +266,20 @@ set local role service_role;
 select public.sender_mailbox_connected((select a from fx), (select max(id) from sender_mailboxes), 'jo@t1.example', '900', null, 'refresh-token');
 reset role;
 select is((select history_id from sender_mailboxes where address = 'jo@t1.example'), '900', 'a first connect starts at Gmail''s cursor');
+
+-- ---------------------------------------------------------------- the poll's list
+
+update sender_mailboxes set last_poll_at = now() - interval '10 minutes' where client_id in (select a from fx union select x from fx);
+update sender_mailboxes set last_poll_at = now() - interval '4 minutes' where id = (select b2 from fx);
+update sender_mailboxes set last_poll_at = now() where address = 'jo@t1.example';
+set local role service_role;
+select is((select array_agg(mailbox_id order by mailbox_id) from outreach_poll_due(now())), array[(select b1 from fx)],
+          'the poll reads the own account''s connected, readable mailboxes not read for 4.5 minutes; never another account''s');
+reset role;
+update sender_mailboxes set readable = false where id = (select b1 from fx);
+set local role service_role;
+select is((select count(*) from outreach_poll_due(now())), 0::bigint, 'a mailbox it cannot read waits for its reconnect');
+reset role;
 
 select * from finish();
 rollback;

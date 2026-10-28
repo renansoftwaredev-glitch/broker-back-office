@@ -302,6 +302,20 @@ test("asking for a person hands over: a task for the owner, the tag, the pause; 
   expect(aiCalls()).toBe(0);
 });
 
+// Task R6d-1 (spec R6d: "Auto-pilot never answers outreach contacts; they always hand over"): a prospect a run found is handed to a person
+// before any AI call, whatever the text says
+test("an outreach contact is handed over: a task for the owner, the tag, the pause; no AI call, no reply", async () => {
+  const c = await client("Prospect");
+  const run = ok(await admin.from("outbound_runs").insert({ client_id: c.clientId, kind: "prospecting", name: "Tampa HVAC", status: "running", email_mode: "by_hand" }).select("id").single(), "a run").id;
+  const company = ok(await admin.from("companies").insert({ client_id: c.clientId, name: "Harbor Air" }).select("id").single(), "Ana's business").id;
+  ok(await admin.from("outbound_leads").insert({ client_id: c.clientId, run_id: run, company_id: company, contact_id: c.contactId, state: "contacted" }).select("id"), "Ana is a lead");
+  await textIn(c, "Thanks, what did you find on our website?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(c.account.messages).toHaveLength(0);
+  expect(await handedOver(c)).toEqual({ pause: "outreach", tags: ["needs_a_person"], tasks: [{ title: "Reply to Ana: the contact is a prospect from outreach, and a person answers every prospect", assignee_user_id: owner.id }] });
+});
+
 // Review I1: an answer naming AI or a tool, or making a claim (claimProblems), is never sent: handed over with the reason in the task; an
 // auto-suggestion like it is never stored
 test("an answer that names AI or a tool, or makes a claim: handed over with the reason in the task, nothing sent", async () => {

@@ -1,0 +1,147 @@
+// Task R6d-1 (spec R6d "Reading": stop words first, then the model into the closed list; EN428 C29): a reply's new text above the quoted
+// thread; the stop words (never a model call) and spam or abuse among them; labelReply through the AI caps (ai_step_facts, the plan's written
+// replies, the month's cost).
+import type Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, test, vi } from "vitest";
+import { LABEL_DOES, LABEL_WORDS, labelReply, POSITIVE, REPLY_LABELS, replyText, stopRule } from "@/lib/outreach/replies/labels";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+
+const FACTS = { addon: true, tier: "pro", plan_counts: false, hipaa: false, never: ["Never name a price."], jobs: ["Sort replies."], used_microcents: 0, cap_cents: 5_000 };
+function fakeDb(facts: Record<string, unknown> | null = FACTS, take = "ok") {
+  const rpc = vi.fn(async (name: string) => {
+    if (name === "ai_step_facts") return { data: facts, error: null };
+    if (name === "usage_take") return { data: take, error: null };
+    if (name === "ai_usage_add") return { data: null, error: null };
+    throw new Error(`unexpected rpc ${name}`);
+  });
+  return { db: { rpc } as unknown as ScopedDb, rpc };
+}
+function fakeAi(answer: { label?: string; throws?: unknown }) {
+  const create = vi.fn(async () => {
+    if (answer.throws) throw answer.throws;
+    return { model: "claude-haiku-5-5", stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ label: answer.label }) }], usage: { input_tokens: 300, output_tokens: 10 } };
+  });
+  return { client: { beta: { messages: { create } } } as unknown as Anthropic, create };
+}
+
+describe("the closed list", () => {
+  test("the spec's ten labels, each with its words and what it does", () => {
+    expect(REPLY_LABELS).toEqual(["interested", "wants_time", "question", "not_now", "not_interested", "wrong_person", "out_of_office", "auto_reply", "spam", "stop"]);
+    for (const label of REPLY_LABELS) {
+      expect(LABEL_WORDS[label]).toMatch(/^[A-Z]/);
+      expect(LABEL_DOES[label]).toMatch(/\.$/);
+    }
+    expect([...POSITIVE]).toEqual(["interested", "wants_time", "question"]);
+  });
+});
+
+describe("replyText", () => {
+  test("Gmail's quote: only the new text", () => {
+    expect(replyText("Sure, what did you find?\r\n\r\nOn Wed, Dec 9, 2026 at 10:14 AM Priya Nand <priya@t1.example>\r\nwrote:\r\n> Hi Dee,\r\n> I'm Priya at Trifecta.")).toBe("Sure, what did you find?");
+    expect(replyText("Yes please.\n\nOn Wed, Dec 9, 2026 at 10:14 AM Priya Nand <priya@t1.example> wrote:\n> Hi")).toBe("Yes please.");
+  });
+  test("Outlook's quote, an original-message line, and lines quoted with >", () => {
+    expect(replyText("Call me Thursday.\n\n________________________________\nFrom: Priya Nand <priya@t1.example>\nSent: Wednesday\nSubject: x")).toBe("Call me Thursday.");
+    expect(replyText("Not now.\nFrom: Priya Nand\nDate: Dec 9\nTo: me\n\nHi")).toBe("Not now.");
+    expect(replyText("ok\n-----Original Message-----\nHi Dee")).toBe("ok");
+    expect(replyText("> quoted first\nmine\n> quoted\n>> deeper")).toBe("mine");
+  });
+  test("our own footer, quoted without marks, is cut", () => {
+    expect(replyText(`Thanks, not for us.\n\nPriya Nand, Trifecta, PO Box 1, Tampa. This is a sales email from Trifecta. Why you got it: ... Not interested? Reply "stop".`)).toBe("Thanks, not for us.");
+  });
+  test("an empty or quote-only body is empty", () => {
+    expect(replyText("")).toBe("");
+    expect(replyText("> only the quote")).toBe("");
+  });
+});
+
+describe("stopRule: stop words before any model call", () => {
+  test.each([
+    ["remove me", "stop"],
+    ["Please remove me from your list.", "stop"],
+    ["STOP", "stop"],
+    ["Unsubscribe", "stop"],
+    ["stop please", "stop"],
+    ["Do not email us again.", "stop"],
+    ["Don't contact me.", "stop"],
+    ["Take us off your list", "stop"],
+    ["Stop emailing me", "stop"],
+    ["no more emails", "stop"],
+    ["This is spam. Remove us and don't email again.", "spam"],
+    ["Stop emailing me, this is harassment.", "spam"],
+    ["remove me or I will report you for abuse", "spam"],
+  ])("%s → %s", (text, label) => expect(stopRule(text)).toBe(label));
+  test.each([
+    "Can you stop by Thursday morning?",
+    "Sure, what did you find?",
+    "Is this spam? Who are you?",
+    "We remove old water heaters, can you help with that?",
+    "",
+  ])("%s → no stop", (text) => expect(stopRule(text)).toBeNull());
+});
+
+describe("labelReply", () => {
+  test('"remove me" is stop without any model call or AI count', async () => {
+    const { db, rpc } = fakeDb();
+    const { client, create } = fakeAi({ label: "interested" });
+    expect(await labelReply(db, "Please remove me", client)).toBe("stop");
+    expect(create).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  test("the model sorts the rest into the closed list, on the classify model, and its cost is counted", async () => {
+    const { db, rpc } = fakeDb();
+    const { client, create } = fakeAi({ label: "Has a question" });
+    expect(await labelReply(db, "Sure, what did you find?", client)).toBe("question");
+    const sent = (create.mock.calls[0] as unknown as [{ model: string; system: string; messages: { content: string }[] }])[0];
+    expect(sent.model).toBe("claude-haiku-5-5");
+    expect(sent.system).toContain("interested, wants a time, has a question, not now, not interested, wrong person, out of office, automatic reply, spam or abuse, stop");
+    expect(sent.system).toContain("Never name a price."); // the account's guardrails
+    expect(sent.messages[0]!.content).toContain("Sure, what did you find?");
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["ai_step_facts", "ai_usage_add"]);
+  });
+  test.each([
+    ["wants a time", "wants_time"],
+    ["not now", "not_now"],
+    ["not interested", "not_interested"],
+    ["wrong person", "wrong_person"],
+    ["out of office", "out_of_office"],
+    ["automatic reply", "auto_reply"],
+    ["spam or abuse", "spam"],
+    ["stop", "stop"],
+    ["interested", "interested"],
+  ])("the model's %s is %s", async (word, label) => {
+    expect(await labelReply(fakeDb().db, "Some reply.", fakeAi({ label: word }).client)).toBe(label);
+  });
+  test("the model's none, or a word off the list: no label (a person labels it)", async () => {
+    expect(await labelReply(fakeDb().db, "Some reply.", fakeAi({ label: "none" }).client)).toBeNull();
+    expect(await labelReply(fakeDb().db, "Some reply.", fakeAi({ label: "maybe later" }).client)).toBeNull();
+  });
+  test("an empty reply calls nothing", async () => {
+    const { db, rpc } = fakeDb();
+    const { client, create } = fakeAi({ label: "interested" });
+    expect(await labelReply(db, "  ", client)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  test("the AI caps: no AI for the account, the dollar cap, the plan's written replies used up: no call, no label", async () => {
+    for (const facts of [null, { ...FACTS, addon: false }, { ...FACTS, hipaa: true }, { ...FACTS, used_microcents: 5_000_000_000 }]) {
+      const { client, create } = fakeAi({ label: "interested" });
+      expect(await labelReply(fakeDb(facts).db, "Some reply.", client)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+    }
+    const { db, rpc } = fakeDb({ ...FACTS, plan_counts: true }, "limit");
+    const { client, create } = fakeAi({ label: "interested" });
+    expect(await labelReply(db, "Some reply.", client)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["ai_step_facts", "usage_take"]);
+  });
+  test("a plan that counts takes one written reply before the call", async () => {
+    const { db, rpc } = fakeDb({ ...FACTS, plan_counts: true });
+    expect(await labelReply(db, "Some reply.", fakeAi({ label: "interested" }).client)).toBe("interested");
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["ai_step_facts", "usage_take", "ai_usage_add"]);
+  });
+  test("a failed call: no label, nothing thrown", async () => {
+    const { client } = fakeAi({ throws: new Error("socket hang up") });
+    expect(await labelReply(fakeDb().db, "Some reply.", client)).toBeNull();
+  });
+});

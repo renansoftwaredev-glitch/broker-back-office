@@ -5205,6 +5205,11 @@ isOneToOne: false
 "outreach_mode_set":
 { Args: { "p_client_id": number,"p_mode": string }; Returns: undefined
                            },
+"outreach_poll_due":
+{ Args: { "p_at": string }; Returns: {
+              "client_id": number,"mailbox_id": number
+            }[]
+                           },
 "outreach_postal_set":
 { Args: { "p_address": string,"p_client_id": number }; Returns: undefined
                            },

@@ -38,7 +38,7 @@ export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate" | "no_
 
 // Case, full-width letters, punctuation and extra spaces never matter (CTIA 5.1.3, verify row 44). An apostrophe is dropped ("don't" is
 // "dont"); any other punctuation separates words ("stop,please"; "Opt-out" reads as the FCC's two words "opt out", review M4).
-const normalise = (text: string) =>
+export const normalise = (text: string) =>
   text
     .normalize("nfkc".toUpperCase()) // NFKC, written so no upper-case literal reads as an engine reason code
     .toLowerCase()

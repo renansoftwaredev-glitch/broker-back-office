@@ -113,6 +113,27 @@ export async function finishMailboxConnect(
   return "connected";
 }
 
+/**
+ * fix round 1 (EN456 M3): a failure that says Google stopped the mailbox's token, or Gmail refused it, means the app can no longer read the
+ * mailbox either, so it is marked unreadable at once (Settings → Sending says "Broken: reconnect"; the gate holds it; the poll waits for the
+ * reconnect); then the failure goes on to the caller. Task R6d-1: the send and the poll share it.
+ */
+export const unreadableOn = (db: ScopedDb, mailboxId: number) => async (failure: unknown): Promise<never> => {
+  if (failure instanceof ProviderError && (failure.code === "GOOGLE_AUTH_REVOKED" || failure.status === 401)) {
+    const { error } = await db.update("sender_mailboxes", { readable: false }).eq("id", mailboxId);
+    if (error) console.error("outreach mailbox: not marked unreadable", { code: `DB_${error.code}`, mailboxId });
+  }
+  throw failure;
+};
+
+/** The mailbox's access token, from its refresh token (the Vault secret, read for this one call); MAILBOX_NOT_CONNECTED without one. */
+export async function mailboxToken(db: ScopedDb, mailboxId: number): Promise<string> {
+  const { data: secret, error } = await db.rpc("sender_mailbox_secret_read", { p_mailbox_id: mailboxId });
+  if (error) throw new DbError("read the mailbox's token", error.code);
+  if (!secret) throw new ProviderError("MAILBOX_NOT_CONNECTED", 401, false, null);
+  return accessFromRefresh(secret, "outreach").catch(unreadableOn(db, mailboxId));
+}
+
 /** An outreach email: one recipient, plain text (the footer is the body's last paragraph), and the lead's one-click unsubscribe address. */
 export type OutgoingEmail = { to: string; subject: string; body: string; unsubscribeUrl: string };
 
@@ -154,19 +175,8 @@ export async function sendFromMailbox(db: ScopedDb, mailboxId: number, email: Ou
   }
   if (raw.length > GMAIL_MAX_RAW) throw new ProviderError("MESSAGE_TOO_LARGE", 400, false, null);
 
-  const { data: secret, error: secretError } = await db.rpc("sender_mailbox_secret_read", { p_mailbox_id: mailboxId });
-  if (secretError) throw new DbError("read the mailbox's token", secretError.code);
-  if (!secret) throw new ProviderError("MAILBOX_NOT_CONNECTED", 401, false, null);
-  // fix round 1 (EN456 M3): Google stopped the token, or Gmail refused it: the app can no longer read the mailbox either, so it is marked
-  // unreadable at once (Settings → Sending says "Broken: reconnect"; the gate holds it), then the failure goes on to the caller
-  const unreadable = async (failure: unknown): Promise<never> => {
-    if (failure instanceof ProviderError && (failure.code === "GOOGLE_AUTH_REVOKED" || failure.status === 401)) {
-      const { error: markError } = await db.update("sender_mailboxes", { readable: false }).eq("id", mailboxId);
-      if (markError) console.error("mailbox send: not marked unreadable", { code: `DB_${markError.code}`, mailboxId });
-    }
-    throw failure;
-  };
-  const token = await accessFromRefresh(secret, "outreach").catch(unreadable);
+  const token = await mailboxToken(db, mailboxId);
+  const unreadable = unreadableOn(db, mailboxId);
   const response = await providerFetch(
     "gmail",
     googleUrl(GMAIL, "/gmail/v1/users/me/messages/send"),

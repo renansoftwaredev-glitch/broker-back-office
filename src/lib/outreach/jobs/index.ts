@@ -13,6 +13,7 @@ import { findJob } from "./find";
 import { gatesJob } from "./gates";
 import { healthJob } from "./health";
 import { importJob } from "./import";
+import { pollJob } from "./poll";
 import { releaseJob } from "./release";
 
 export type Admin = SupabaseClient<Database>;
@@ -36,6 +37,7 @@ export const JOBS: Partial<Record<JobName, Job>> = {
   release: releaseJob, // Task R6c-3: approved leads into their sequence, up to the day's room
   health: healthJob, // Task R6c-4: every 6 hours, each outreach mailbox's cap_today and pause; steps held too long end
   gates: gatesJob, // Task R6c-4: daily, the pilot gates per outreach domain
+  poll: pollJob, // Task R6d-1: every 5 minutes per mailbox, replies, bounces, stops and Google's warnings
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */

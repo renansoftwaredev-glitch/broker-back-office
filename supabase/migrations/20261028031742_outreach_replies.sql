@@ -205,13 +205,24 @@ begin
 end;
 $$;
 
+-- The poll's list (service role): every connected, readable outreach mailbox of Trifecta's own account (never one in Deleted) not read in the
+-- last 4.5 minutes, so each is read about every 5 minutes on the worker's minute; the longest unread first.
+create function public.outreach_poll_due(p_at timestamptz) returns table (client_id bigint, mailbox_id bigint)
+language sql stable security definer set search_path = ''
+as $$
+  select b.client_id, b.id from public.sender_mailboxes b join public.clients c on c.id = b.client_id
+  where b.status = 'connected' and b.readable and c.deleted_at is null and private.is_trifecta_account(b.client_id)
+    and (b.last_poll_at is null or b.last_poll_at <= p_at - interval '270 seconds')
+  order by b.last_poll_at nulls first, b.id;
+$$;
+
 revoke execute on function private.outreach_answered_send(bigint, bigint, text, text), private.outreach_reply_effects(bigint, bigint, text)
   from public, anon, authenticated, service_role;
 revoke execute on function public.outreach_bounce_record(bigint, bigint, jsonb), public.outreach_reply_record(bigint, bigint, jsonb),
-  public.outreach_reply_settle(bigint, bigint, text, text), public.outreach_reply_relabel(bigint, bigint, text)
+  public.outreach_reply_settle(bigint, bigint, text, text), public.outreach_reply_relabel(bigint, bigint, text), public.outreach_poll_due(timestamptz)
   from public, anon, authenticated, service_role;
 grant execute on function public.outreach_bounce_record(bigint, bigint, jsonb), public.outreach_reply_record(bigint, bigint, jsonb),
-  public.outreach_reply_settle(bigint, bigint, text, text) to service_role;
+  public.outreach_reply_settle(bigint, bigint, text, text), public.outreach_poll_due(timestamptz) to service_role;
 grant execute on function public.outreach_reply_relabel(bigint, bigint, text) to authenticated;
 
 -- ---------------------------------------------------------------- the handover (re-created from 20261020000632_ai_replies.sql)
