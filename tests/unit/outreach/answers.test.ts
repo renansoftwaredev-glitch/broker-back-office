@@ -126,7 +126,13 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     expect(read("out_of_office", "I am travelling with no email.")).toEqual({ day: "2026-12-21", read: false });
     expect(ANSWER_WAIT_DAYS).toEqual({ not_now: 30, out_of_office: 7 });
   });
-  test("a date over 400 days away is not read", () => expect(read("not_now", "Write again in 2029.").read).toBe(false));
+  test("a date over 400 days away is not read", () => {
+    expect(read("not_now", "Write again in 2029.").read).toBe(false);
+    expect(read("not_now", "Write again on March 1, 2029.")).toEqual({ day: "2027-01-13", read: false });
+  });
   test("a number that is no date is not one", () => expect(read("out_of_office", "Call 813 555 0100 if urgent.").read).toBe(false));
-  test("the first date wins", () => expect(read("out_of_office", "Out until Dec 18, back for good Jan 4.")).toEqual({ day: "2026-12-18", read: true }));
+  test("the first date wins", () => {
+    expect(read("out_of_office", "Out until Dec 18, back for good Jan 4.")).toEqual({ day: "2026-12-18", read: true });
+    expect(read("out_of_office", "Back 12/28, or Jan 4 at the latest.")).toEqual({ day: "2026-12-28", read: true }); // whatever way each is written
+  });
 });
