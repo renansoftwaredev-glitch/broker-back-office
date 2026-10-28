@@ -166,13 +166,13 @@ set local role service_role;
 select is(outreach_reply_record((select a from fx), (select b1 from fx), '{"provider_id": "r_none", "from": "stranger@else.example", "thread_id": "t_none", "body": "hi"}'),
           null, 'mail that answers no send of the mailbox is not stored');
 insert into ids select 'stop_reply', (outreach_reply_record((select a from fx), (select b1 from fx),
-  '{"provider_id": "r_stop", "thread_id": "t1", "from": "Stop@harborair.example", "subject": "Re: S", "body": "remove me", "received_at": "2026-10-27T14:00:00Z"}') ->> 'message_id')::bigint;
+  jsonb_build_object('provider_id', 'r_stop', 'thread_id', 't1', 'from', 'Stop@harborair.example', 'subject', 'Re: S', 'body', 'remove me', 'received_at', now() - interval '2 hours')) ->> 'message_id')::bigint;
 reset role;
 select is((select array[contact_id::text, mailbox_id::text, direction, channel, status, provider, provider_id, body, reply_label, purpose]
            from messages where id = pg_temp.id('stop_reply')),
           array[pg_temp.id('stop')::text, (select b1 from fx)::text, 'in', 'email', 'received', 'gmail', 'r_stop', 'remove me', null, null],
           'a reply is the contact''s inbound email, with its mailbox, unlabelled until it is settled');
-select is((select created_at from messages where id = pg_temp.id('stop_reply')), '2026-10-27T14:00:00Z'::timestamptz, 'at the time Gmail received it');
+select is((select created_at from messages where id = pg_temp.id('stop_reply')), now() - interval '2 hours', 'at the time Gmail received it'); -- after the send (a day ago): the test's own clock, never a fixed day
 set local role service_role;
 select is(outreach_reply_record((select a from fx), (select b1 from fx), '{"provider_id": "r_stop", "from": "stop@harborair.example"}') ->> 'message_id',
           pg_temp.id('stop_reply')::text, 'the same reply read again is the stored one');
