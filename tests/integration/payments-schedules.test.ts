@@ -22,7 +22,7 @@ import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { issueDate, splitInstallments } from "@/lib/payments/schedule";
 import { requestId } from "@/lib/payments/send";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { addDays, localDate } from "@/lib/time";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
@@ -245,8 +245,9 @@ test("a recurring invoice issues on its day and its reminder goes 3 days before 
   await drain();
   await tick({ providers: { email: email.sender }, log: quiet });
   const run = ok(await admin.from("enrollments").select("id, status, next_run_at, subject_id").eq("workflow_id", workflowId).eq("subject_id", issued.id).single(), "read the reminder's run");
-  const at = superuserQuery(`select to_char(next_run_at at time zone '${ZONE}', 'YYYY-MM-DD HH24:MI') as at from public.enrollments where id = ${run.id}`) as { at: string }[];
-  expect(at[0]!.at).toBe(`${addDays(today(), 1)} 09:00`); // due in 4 days, less 3
+  // C237: the engine's own time, whatever the day it runs: 9:00 on the due day in the client's zone, less 3 days of 72 hours (a daylight-saving
+  // change between the two makes it 8:00 or 10:00 on the clock: Oct 28 to Nov 1, 2026 in Chicago, say)
+  expect(Date.parse(run.next_run_at!)).toBe(Date.parse(wallClockToIso(`${addDays(today(), 4)}T09:00`, ZONE)!) - 3 * 86_400_000);
   // then: the reminder goes, with the invoice's own page
   email.sent.length = 0;
   ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", run.id).select("id"), "make it due");
