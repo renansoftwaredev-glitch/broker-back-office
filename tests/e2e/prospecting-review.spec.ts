@@ -42,6 +42,8 @@ const bothWidths = async (page: Page, name: string, check: () => Promise<void>) 
   await page.setViewportSize({ width: 1440, height: 900 });
 };
 const review = () => `/clients/${clientId}/prospecting/review`;
+// the editor itself (on a wide screen the queue beside it names each draft's state too)
+const editorOf = (page: Page): Locator => page.getByRole("region", { name: "The email's sentences" });
 const draftCard = (page: Page, name: string): Locator => page.getByRole("list", { name: "Drafts to review" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name }) });
 
 test.describe.serial("To review and the structured editor", () => {
@@ -124,14 +126,14 @@ test.describe.serial("To review and the structured editor", () => {
     await hydrated(page);
     const sentences = page.getByRole("list", { name: "Sentences of the email" });
     await expect(sentences.getByRole("listitem", { name: /^Sentence \d/ })).toHaveCount(3);
-    await expect(page.getByText("Fact check: not supported")).toBeVisible();
+    await expect(editorOf(page).getByText("Fact check: not supported")).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
     await bothWidths(page, "editor", async () => expect(page.getByRole("heading", { name: "First email to Kestrel Air", level: 1 })).toBeVisible());
 
     // edit the fact row's words: its bound finding stays beside it; Save is revision 2, checked again
     await page.getByLabel("Words of sentence 2").fill("There is no way to book online on your site.");
     await expect(page.getByRole("list", { name: "Facts bound to sentence 2" })).toContainText("We did not find a way to book online");
-    await expect(page.getByText("Rules check: passed")).toBeVisible();
+    await expect(editorOf(page).getByText("Rules check: passed")).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Saved as version 2.")).toBeVisible();
     await expect(page).toHaveURL(/\/prospecting\/review\/\d+\?saved=1$/);
@@ -139,7 +141,7 @@ test.describe.serial("To review and the structured editor", () => {
     expect([first!.newest, second!.revision, second!.newest, second!.edited_by]).toEqual([false, 2, true, userIdOf(ownerEmail)]);
     expect(second!.structure.sentences[1]).toEqual({ text: "There is no way to book online on your site.", facts: [`finding:${drafts.flagged.findingId}`] });
     await hydrated(page);
-    await expect(page.getByText("Fact check: passed")).toBeVisible();
+    await expect(editorOf(page).getByText("Fact check: passed")).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
 
     // a sentence that speaks for Trifecta with no company fact behind it: refused as it is typed, in words; Approve waits for Save
@@ -148,10 +150,10 @@ test.describe.serial("To review and the structured editor", () => {
     await page.getByLabel("Bind another fact to sentence 4").selectOption({ label: "Fact 1: We did not find a way to book online on the pages we read." });
     const added = sentences.getByRole("listitem", { name: "Sentence 4: fact sentence" });
     await expect(added.getByRole("alert")).toContainText("This sentence speaks for Trifecta but has no company fact behind it.");
-    await expect(page.getByText(/^Rules check: \d+ problems?$/)).toBeVisible();
+    await expect(editorOf(page).getByText(/^Rules check: \d+ problems?$/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Remove sentence 4" }).click();
-    await expect(page.getByText("Rules check: passed")).toBeVisible();
+    await expect(editorOf(page).getByText("Rules check: passed")).toBeVisible();
 
     // Add a fact: what a person saw, with its day; it can then be bound
     await page.getByRole("button", { name: "Add a fact", exact: true }).click();
@@ -170,19 +172,19 @@ test.describe.serial("To review and the structured editor", () => {
     await loginWithMfa(page, owner);
     await page.goto(`${review()}/${drafts.pending.checkId}`);
     await hydrated(page);
-    await expect(page.getByText("Can't approve yet: second check pending.")).toBeVisible();
+    await expect(editorOf(page).getByText("Can't approve yet: second check pending.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
     checkerDown = true; // still down: still pending, on the next version
     await page.getByRole("button", { name: "Check again" }).click();
     await expect(page.getByText("Saved as version 2.")).toBeVisible();
     await hydrated(page);
-    await expect(page.getByText("Can't approve yet: second check pending.")).toBeVisible();
+    await expect(editorOf(page).getByText("Can't approve yet: second check pending.")).toBeVisible();
     checkerDown = false;
     await page.getByRole("button", { name: "Check again" }).click();
     await expect(page.getByText("Saved as version 3.")).toBeVisible();
     await hydrated(page);
-    await expect(page.getByText("Fact check: passed")).toBeVisible();
-    await expect(page.getByText("Can't approve yet: second check pending.")).toHaveCount(0);
+    await expect(editorOf(page).getByText("Fact check: passed")).toBeVisible();
+    await expect(editorOf(page).getByText("Can't approve yet: second check pending.")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
     await axe(page);
   });
@@ -196,7 +198,7 @@ test.describe.serial("To review and the structured editor", () => {
     await expect(page.getByRole("heading", { name: "LinkedIn note to Marlowe Cooling", level: 1 })).toBeVisible();
     await page.getByRole("button", { name: "Add a fact sentence" }).click();
     const sentences = page.getByRole("list", { name: "Sentences of the note" });
-    const last = await sentences.getByRole("listitem").count();
+    const last = await sentences.getByRole("listitem", { name: /^Sentence \d+:/ }).count();
     await page.getByLabel(`Words of sentence ${last}`).fill("Your site has no way to book online.");
     await page.getByLabel(`Bind another fact to sentence ${last}`).selectOption({ label: "Fact 1: We did not find a way to book online on the pages we read." });
     await page.getByLabel("Their LinkedIn profile link").fill("https://www.linkedin.com/in/ivy-marlowe");
@@ -209,7 +211,9 @@ test.describe.serial("To review and the structured editor", () => {
     await bothWidths(page, "linkedin-note", async () => expect(page.getByRole("heading", { name: "LinkedIn note to Marlowe Cooling", level: 1 })).toBeVisible());
     await task.getByRole("button", { name: "Copy the note to Ivy" }).click();
     await expect(page.getByText("Marlowe Cooling: note copied.")).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(noteOf(drafts.passed.leadId)!.note);
+    // Windows' clipboard ends lines with CR LF
+    expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")).toBe(noteOf(drafts.passed.leadId)!.note);
+    expect(noteOf(drafts.passed.leadId)!.note).toBe("Hi Ivy,\n\nI'm Dana at Trifecta. Your site has no way to book online.");
     await task.getByRole("button", { name: "Mark the note to Ivy sent" }).click();
     await expect(page.getByText("Marlowe Cooling: marked sent.")).toBeVisible();
     await page.getByRole("list", { name: "LinkedIn notes" }).getByRole("button", { name: "Log Ivy's reply" }).click();

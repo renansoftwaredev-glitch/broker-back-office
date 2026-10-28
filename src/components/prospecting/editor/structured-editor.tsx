@@ -186,10 +186,12 @@ export function StructuredEditor(props: Props) {
   );
   const rowProblems = (list: Problem[], factLines: string[]) =>
     (list.length > 0 || factLines.length > 0) && (
-      <ul role="alert" className="mt-2 flex flex-col gap-1 text-sm text-destructive">
-        {list.map((p) => <li key={`${p.code}${p.message}`} className="flex items-start gap-1.5"><CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />Rules check: {p.message}</li>)}
-        {factLines.map((r) => <li key={r} className="flex items-start gap-1.5"><CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />Fact check: {r}</li>)}
-      </ul>
+      <div role="alert" className="mt-2">
+        <ul className="flex flex-col gap-1 text-sm text-destructive">
+          {list.map((p) => <li key={`${p.code}${p.message}`} className="flex items-start gap-1.5"><CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />Rules check: {p.message}</li>)}
+          {factLines.map((r) => <li key={r} className="flex items-start gap-1.5"><CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />Fact check: {r}</li>)}
+        </ul>
+      </div>
     );
 
   return (

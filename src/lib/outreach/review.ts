@@ -226,7 +226,8 @@ export async function loadNoteEditor(supabase: Supabase, db: ScopedDb, clientId:
   if (lead.contactId === null) return { ...empty, ...header, firstName: null, noContact: true, structure: { sentences: [] } };
   const context = await outreachContext(db, leadId, 1);
   const phrases = phraseChoices(context).phrases.filter((p) => !NOT_IN_NOTES.has(p.id));
-  const pick = (...ids: string[]) => phrases.filter((p) => ids.includes(p.id)).slice(0, 1).map((p) => ({ phrase: p.id, slots: p.slots }));
+  // the first of `ids` this lead can take (greet_name before greet_team: a person's first name when it is known)
+  const pick = (...ids: string[]) => ids.flatMap((id) => phrases.filter((p) => p.id === id)).slice(0, 1).map((p) => ({ phrase: p.id, slots: p.slots }));
   const start = [...pick("greet_name", "greet_team"), ...pick("intro"), ...pick("ask_send")];
   const structure = (isObject(saved?.structure) && Array.isArray(saved.structure.sentences) ? saved.structure : { sentences: start }) as { sentences: NoteSentence[] };
   const checked = await checkNote(context, structure.sentences);
