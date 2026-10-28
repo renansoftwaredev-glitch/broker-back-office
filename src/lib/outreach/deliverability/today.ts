@@ -104,7 +104,7 @@ function slowWhy(m: TodayMailbox, zone: string): string {
   const halved = `so the cap is halved to ${m.cap} a day until ${day(m.slowedUntil!, zone)}`;
   if (m.slowedReason === "stops") return `${s.stops ?? 0} stop replies or unsubscribes in the last ${Math.min(s.sends ?? 0, 100)} sends, ${halved}. 6 would pause the mailbox.`;
   if (m.slowedReason === "spam_rate") return `Google's spam rate for the domain is ${Number(s.spam_rate ?? 0).toFixed(2)}%, ${halved}. 0.30% or more stops the domain.`;
-  return `${s.bounces ?? 0} hard bounces in the last 50 sends, ${halved}. ${THRESHOLDS.bouncePause} in the last 50 would pause the mailbox.`;
+  return `${s.bounces ?? 0} hard bounces or rejections in the last 50 sends, ${halved}. ${THRESHOLDS.bouncePause} in the last 50 would pause the mailbox.`;
 }
 
 /** Its last seed test in words: the day and the verdict, or none yet. */

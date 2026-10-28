@@ -134,7 +134,7 @@ test("the health job writes cap_today and paused_reason: steady, ramping, slowed
   expect(await read(steady)).toMatchObject({ cap_today: 25, paused_reason: null, ramp_cap: 25 });
   expect(await read(ramping)).toMatchObject({ cap_today: 10, ramp_cap: 10 }); // week 4, a clean week and a passed seed test
   expect(await read(limited)).toMatchObject({ cap_today: 12, slowed_reason: "bounces", paused_reason: null, signals: { sends: 45, bounces: 5 } });
-  expect(await read(bouncing)).toMatchObject({ cap_today: 0, paused_kind: "bounces", paused_reason: "6 hard bounces in the last 50 sends." });
+  expect(await read(bouncing)).toMatchObject({ cap_today: 0, paused_kind: "bounces", paused_reason: "6 hard bounces or rejections in the last 50 sends." });
   expect(dns.asked.some((q) => q.endsWith(` ${domain}`))).toBe(true); // the records checked again (Health every 6 hours)
   const checked = ok(await admin.from("sender_domains").select("status, links_aligned_at, checked_at").eq("id", domainId).single(), "the domain");
   expect(checked.status).toBe("passing");

@@ -327,7 +327,7 @@ test.describe.serial("Settings → Sending", () => {
     await expect(ramping).toContainText(/Goes to 15 a day on \w+, \w+ \d+ if this week stays clean and a seed test passes first\./);
     const slowed = ramp.getByRole("listitem", { name: "slow@e2e-ramp-outreach.example" });
     await expect(slowed).toContainText("Slowed: bounces");
-    await expect(slowed).toContainText(/4 hard bounces in the last 50 sends, so the cap is halved to 12 a day until \w+ \d+\. 6 in the last 50 would pause the mailbox\./);
+    await expect(slowed).toContainText(/4 hard bounces or rejections in the last 50 sends, so the cap is halved to 12 a day until \w+ \d+\. 6 in the last 50 would pause the mailbox\./);
     const stops = page.getByRole("region", { name: "Stopped address sources: 1" });
     await expect(stops).toContainText(/Uploaded addresses stopped on \w+ \d+: more than 10 hard bounces in a domain's last 200 sends\./);
     await expect(stops).toContainText("0 Ready leads wait.");

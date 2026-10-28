@@ -75,7 +75,7 @@ test("the health job writes cap_today: the ramp's, halved for 7 days when it slo
   const slowed = planHealth(row({ signals: { ...row().signals, bounces: 4 } }), NOW);
   expect(slowed).toMatchObject({ cap_today: 12, slowed_reason: "bounces", slowed_until: new Date(NOW.getTime() + 7 * DAY).toISOString(), pause: null });
   const paused = planHealth(row({ signals: { ...row().signals, bounces: 6 } }), NOW);
-  expect(paused).toMatchObject({ cap_today: 0, pause: { kind: "bounces", reason: "6 hard bounces in the last 50 sends." } });
+  expect(paused).toMatchObject({ cap_today: 0, pause: { kind: "bounces", reason: "6 hard bounces or rejections in the last 50 sends." } });
 });
 
 test("a slow already running keeps its end; one that ended is set again only while the signal stays", () => {
@@ -116,7 +116,7 @@ test("the ramp steps in the job: due, clean and with a passed seed test", () => 
 
 test("D1: lifting a records pause hands over at once to a pause the signals call for, so the cap stays 0", () => {
   const plan = planHealth(row({ paused: true, pausedKind: "dns", signals: { ...row().signals, bounces: 6 } }), NOW);
-  expect(plan).toMatchObject({ clear: true, cap_today: 0, pause: { kind: "bounces", reason: "6 hard bounces in the last 50 sends." } });
+  expect(plan).toMatchObject({ clear: true, cap_today: 0, pause: { kind: "bounces", reason: "6 hard bounces or rejections in the last 50 sends." } });
   // and a slow the signals call for applies in the same run
   expect(planHealth(row({ paused: true, pausedKind: "dns", signals: { ...row().signals, bounces: 4 } }), NOW))
     .toMatchObject({ clear: true, pause: null, cap_today: 12, slowed_reason: "bounces" });

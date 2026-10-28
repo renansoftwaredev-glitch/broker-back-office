@@ -38,7 +38,7 @@ test("a healthy mailbox, a ramping one with its next step, a slowed one with its
   expect(ramping.ramp).toBe("Goes to 15 a day on Monday, Dec 21 if this week stays clean and a seed test passes first."); // EN463 D13: due Saturday, sends Monday
   const slowed = mailboxView(mailbox({ cap: 12, sentToday: 12, slowedUntil: new Date("2026-12-21T15:00:00Z"), slowedReason: "bounces", signals: { sends: 400, bounces: 4, stops: 0 } }), NOW, ZONE);
   expect(slowed).toMatchObject({ label: "Slowed: bounces", tone: "warning", used: "12 of 12 sent" });
-  expect(slowed.why).toBe("4 hard bounces in the last 50 sends, so the cap is halved to 12 a day until Dec 21. 6 in the last 50 would pause the mailbox.");
+  expect(slowed.why).toBe("4 hard bounces or rejections in the last 50 sends, so the cap is halved to 12 a day until Dec 21. 6 in the last 50 would pause the mailbox.");
 });
 
 test("warming up, a held ramp, a paused mailbox with when its leads end, a broken one", () => {

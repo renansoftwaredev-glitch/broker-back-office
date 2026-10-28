@@ -34,7 +34,7 @@ export type MailboxSignals = {
   rampCap: number;
   now: Date;
   sends: number;
-  bounces: number; // hard bounces in the last 50 sends
+  bounces: number; // hard bounces and rejections (5.7.x) in the last 50 sends
   stops: number; // stop replies and unsubscribes in the last 100 sends, one per person
   spamReplies: number;
   sends150: number;
@@ -107,7 +107,7 @@ export function healthLabel(word: HealthWord, at: { day: number; cap: number; sl
 /** A pause's reason in words (sender_mailboxes.paused_reason; the gate's OB011 and Sending today show it). No vendor or tool names. */
 export function pauseWords(kind: PauseKind, s: MailboxSignals): string {
   switch (kind) {
-    case "bounces": return `${s.bounces} hard bounces in the last 50 sends.`;
+    case "bounces": return `${s.bounces} hard bounces or rejections in the last 50 sends.`; // fix round 2 (EN470 Z9)
     case "stops": return `${s.stops} stop replies or unsubscribes in the last ${Math.min(s.sends, 100)} sends.`;
     case "spam_reply": return "A reply called our email spam.";
     case "seeds": return `${s.seed?.spam ?? 0} seed inboxes put the seed test in Spam.`;

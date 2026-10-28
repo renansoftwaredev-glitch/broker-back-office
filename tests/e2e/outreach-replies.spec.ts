@@ -73,6 +73,7 @@ test.describe.serial("Replies", () => {
         ('Tidepool Plumbing', 'Tess', 'wrong_person', 'dana', 400, 'Wrong person, sorry.'),
         ('Pinfish HVAC', 'Paul', 'out_of_office', 'dana', 500, 'I am out of the office until Monday.'),
         ('Bramble Pipe and Drain', 'Andre', 'stop', 'dana', 600, 'Stop.'),
+        ('Mangrove Air', 'Rosa', 'not_now', 'dana', 700, 'Not now. Stop by the shop in spring.'),
         ('Pinecrest Cooling', 'Pat', 'bounce', 'dana', 0, null)),
       co as (insert into public.companies (client_id, name, domain) select ${clientId}, v.company, lower(regexp_replace(v.company, '[^A-Za-z]', '', 'g')) || '.example' from v returning id, name, domain),
       k as (insert into public.contacts (client_id, first_name, email, company_id) select ${clientId}, v.first, lower(v.first) || '@' || co.domain, co.id from v join co on co.name = v.company
@@ -92,6 +93,12 @@ test.describe.serial("Replies", () => {
       returning id`);
     // the stop words blocked Andre's address (fix round 1: an owner may lift it)
     localQuery(`select private.outreach_block_write('client', ${clientId}, 'email', 'andre@bramblepipeanddrain.example', 'stop_reply')`);
+    // fix round 2 (EN470 Z7): the stop words read Rosa's reply as stop, and a person relabelled it Not now; the block stands
+    localQuery(`select private.outreach_block_write('client', ${clientId}, 'email', 'rosa@mangroveair.example', 'stop_reply')`);
+    localQuery(`with m as (update public.messages set label_by = 'person' where client_id = ${clientId} and body = 'Not now. Stop by the shop in spring.' returning id)
+      insert into public.audit_log (agency_id, client_id, action, object_type, object_id, before, after)
+      select c.agency_id, c.id, 'outreach.reply_labelled', 'message', m.id::text, '{"label": "stop", "by": "rule"}', '{"label": "not_now"}' from m, public.clients c
+      where c.id = ${clientId} returning id`);
     // the owner answered Coquina yesterday (by hand); the sequence's own emails are never an answer
     localQuery(`insert into public.messages (client_id, contact_id, channel, direction, purpose, status, subject, body, sent_by, created_at)
       select ${clientId}, k.id, 'email', 'out', 'transactional', 'sent', 'Re: Question', 'Here is what we saw.', '${me}', now() - interval '1 day'
@@ -104,7 +111,7 @@ test.describe.serial("Replies", () => {
     await expect(page.getByText("4 replies need an answer.")).toBeVisible();
     await expect(page.getByText("The aim is a person's answer within 2 business hours; 1 is past it.")).toBeVisible();
     const groups = page.getByRole("navigation", { name: "Reply groups" });
-    await expect(groups.getByRole("link")).toHaveText(["Needs you4", "Waiting on them2", "Booked0", "Closed6"]);
+    await expect(groups.getByRole("link")).toHaveText(["Needs you4", "Waiting on them3", "Booked0", "Closed6"]);
 
     // Needs you: the most urgent first, each with its clock; Banyan Comfort is past the 2 hours and open
     const list = page.getByRole("list", { name: "Replies that need an answer" });
@@ -130,10 +137,16 @@ test.describe.serial("Replies", () => {
     const waiting = page.getByRole("region", { name: /Waiting on them/ });
     await expect(waiting.getByRole("listitem").filter({ hasText: "Coquina Plumbing" })).toContainText(/Answer sent .* by you\. No reply yet\./);
     await expect(waiting.getByRole("listitem").filter({ hasText: "Bayou Bend Plumbing" })).toContainText("Asked us to write again later.");
+    // fix round 2 (EN470 Z7): a relabelled rule stop says its block stands, and an owner may lift it
+    const mangrove = waiting.getByRole("listitem").filter({ hasText: "Mangrove Air" });
+    await expect(mangrove).toContainText("Blocked by the stop words");
+    await expect(mangrove.getByRole("button", { name: "Not a stop? Lift the block" })).toBeVisible();
+    await expect(waiting.getByRole("listitem").filter({ hasText: "Bayou Bend Plumbing" })).not.toContainText("Blocked by the stop words");
     await expect(page.getByRole("region", { name: /Booked/ })).toContainText("No call booked from a reply yet.");
     const spam = page.getByRole("region", { name: /A spam reply that paused a mailbox/ });
     await expect(spam).toContainText(`The sender is blocked for every account, and priya@${DOMAIN} is paused until a person reviews it.`);
     await expect(spam.getByRole("link", { name: "Review the mailbox" })).toHaveAttribute("href", `/clients/${clientId}/prospecting/sending`);
+    await expect(spam).toContainText("its block for every account is lifted, unless another reply or an erasure still asks for it."); // EN470 Z9
     const closed = page.getByRole("region", { name: /Closed, by label/ });
     await expect(closed.getByRole("listitem").filter({ hasText: "Sea Oat Air" })).toContainText("Never emailed again by any run. The lead ends.");
     await expect(closed.getByRole("listitem").filter({ hasText: "Pinfish HVAC" })).toContainText("An automatic answer: the sequence goes on.");
@@ -161,7 +174,7 @@ test.describe.serial("Replies", () => {
     await expect(page.getByText("3 replies need an answer.")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(closed.getByRole("listitem").filter({ hasText: "Copperline Mechanical" })).toContainText("Never emailed again by any run.");
     expect(localQuery<{ source: string | null }>(`select private.outreach_blocked(${clientId}, 'dee@copperlinemechanical.example', null, '+12125550100') as source`)[0]!.source).toBe("not_interested");
-    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.audit_log where client_id = ${clientId} and action = 'outreach.reply_labelled'`)[0]!.n).toBe(1);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.audit_log where client_id = ${clientId} and action = 'outreach.reply_labelled' and after ->> 'label' = 'not_interested'`)[0]!.n).toBe(1);
 
     // fix round 1 (EN468 Y6 + Q2): the owner lifts the block the stop words wrote, with what the reply really says; it moves to Needs you
     await bramble.getByRole("button", { name: "Not a stop? Lift the block" }).click();

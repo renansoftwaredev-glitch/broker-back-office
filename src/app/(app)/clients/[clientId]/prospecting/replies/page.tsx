@@ -1,4 +1,4 @@
-import { CircleSlash, Clock, MailX, Pause, Plug, Reply, TriangleAlert } from "lucide-react";
+import { Ban, CircleSlash, Clock, MailX, Pause, Plug, Reply, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
@@ -24,7 +24,9 @@ export const metadata = { title: "Replies" };
 // read says so first. Nothing here sends: an answer to a reply has its own gate path (R6d-2, carry C227). Every member who reaches the account
 // reads it and may label a reply (the definer checks again).
 // Fix round 1 (Ruling EN468): the spam card and every closed reply carry the label form, and a closed stop shows its text; an owner or admin
-// lifts a block the stop words wrote (Y4, Y6); a rejection reads as one (Y3); a chosen reply opens at its own place (Y15).
+// lifts a block the stop words wrote (Y4, Y6); a rejection reads as one (Y3); a chosen reply opens at its own place (Y15). Fix round 2 (Ruling
+// EN470 Z7): any reply whose stop-word block stands, relabelled or not, says "Blocked by the stop words", with the lift while nothing else
+// asks for the block.
 const INTRO = "Replies to prospecting email, read from the outreach mailboxes every 5 minutes. Replies from prospects are never answered automatically: a person answers each one.";
 
 type ReplyRead = { id: number; contact_id: number; mailbox_id: number; reply_label: ReplyLabel | null; label_by: string | null; subject: string | null; body: string | null; created_at: string };
@@ -70,7 +72,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   if (!(await getOwnAccount(clientId, (await getClient(clientId)).pack_key))) notFound();
   const chosen = Number((await searchParams).reply);
   const supabase = await createServerSupabase();
-  const [client, powers, team, me, replyRead, bounceRead, sentCount, boxRead, hoursRead, closedRead] = await Promise.all([
+  const [client, powers, team, me, replyRead, bounceRead, sentCount, boxRead, hoursRead, closedRead, stopRead] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getClientTeam(clientId),
@@ -83,11 +85,14 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     supabase.from("sender_mailboxes").select("id, address, first_name, last_name, status, readable, paused_kind, last_poll_at").eq("client_id", clientId).order("id"),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId),
     supabase.from("client_closed_days").select("starts_on, ends_on, repeats_yearly").eq("client_id", clientId),
+    supabase.rpc("outreach_stop_blocks", { p_client_id: clientId }),
   ]);
   const zone = client.timezone;
   const now = new Date();
   if (sentCount.error) throw new Error(`could not count the prospecting emails (${sentCount.error.code})`);
   const boxes = new Map((rows(boxRead, "load the mailboxes") as BoxRead[]).map((b) => [b.id, b]));
+  // the replies whose stop-word block stands: whether it may be lifted now (nothing else asks for it)
+  const stopBlocks = new Map((rows(stopRead, "load the stop-word blocks") as { message_id: number; liftable: boolean }[]).map((b) => [b.message_id, b.liftable]));
   const newest = new Map<number, ReplyRead>();
   for (const r of rows(replyRead, "load the replies") as ReplyRead[]) if (!newest.has(r.contact_id)) newest.set(r.contact_id, r);
   const bounces = (rows(bounceRead, "load the bounces") as SendRead[]).filter((b) => !newest.has(b.contact_id));
@@ -140,6 +145,11 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const options = REPLY_LABELS.map((value) => ({ value, label: LABEL_WORDS[value] }));
   const liftOptions = options.filter((o) => o.value !== "stop" && o.value !== "spam");
   const labelForm = (c: Card) => <ReplyLabelForm key={c.reply.id} clientId={clientId} messageId={c.reply.id} label={c.reply.reply_label} business={c.business} options={options} />;
+  const stopLift = (c: Card) =>
+    powers.admin && stopBlocks.get(c.reply.id) === true && <StopLiftForm clientId={clientId} messageId={c.reply.id} business={c.business} options={liftOptions} />;
+  // a reply relabelled after the stop words read it as stop, whose block stands (EN470 Z7)
+  const stopChip = (c: Card) =>
+    stopBlocks.has(c.reply.id) && c.reply.reply_label !== "stop" && <Chip tone="danger"><Ban aria-hidden="true" />Blocked by the stop words</Chip>;
   const base = `/clients/${clientId}/prospecting`;
   const nothing = cards.length === 0 && bounces.length === 0;
   const [head, ...rest] = needsLine(needs.length, late).split(/(?<=\.) /);
@@ -219,8 +229,12 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                         {labelForm(open)}
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Chip tone="neutral"><CircleSlash aria-hidden="true" />Follow-ups stopped</Chip>
+                    <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                      <div className="flex flex-wrap gap-2">
+                        <Chip tone="neutral"><CircleSlash aria-hidden="true" />Follow-ups stopped</Chip>
+                        {stopChip(open)}
+                      </div>
+                      {stopLift(open)}
                     </div>
                     {open.answers && (
                       <details className="rounded-lg border bg-card px-4 py-3 text-sm">
@@ -255,7 +269,13 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
               key: c.reply.id, business: c.business, meta: c.first, label: c.reply.reply_label, contact: c.reply.contact_id,
               words: c.answer ? `Answer sent ${formatDateTime(c.answer.created_at, zone)}${nameOf(c.answer.sent_by) ? ` by ${nameOf(c.answer.sent_by)}` : ""}. No reply yet.`
                 : "Asked us to write again later. The sequence stopped; a person writes when they asked.",
-              more: labelForm(c),
+              more: (
+                <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                  {labelForm(c)}
+                  {stopChip(c)}
+                  {stopLift(c)}
+                </div>
+              ),
             }))} clientId={clientId} />
           </Section>
 
@@ -290,7 +310,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                     <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{c.reply.body}</p>
                   </div>
                   <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
-                    <p className="meta">Nothing more goes to this business from any run. Not a complaint? Change its label: its block for every account is lifted.</p>
+                    <p className="meta">Nothing more goes to this business from any run. Not a complaint? Change its label: its block for every account is lifted, unless another reply or an erasure still asks for it.</p>
                     {labelForm(c)}
                   </div>
                 </article>
@@ -313,9 +333,8 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                     )}
                     <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
                       {labelForm(c)}
-                      {powers.admin && c.reply.reply_label === "stop" && c.reply.label_by === "rule" && (
-                        <StopLiftForm clientId={clientId} messageId={c.reply.id} business={c.business} options={liftOptions} />
-                      )}
+                      {stopChip(c)}
+                      {stopLift(c)}
                     </div>
                   </div>
                 ),
