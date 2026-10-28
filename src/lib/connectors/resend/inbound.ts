@@ -14,7 +14,7 @@ import { replyText } from "@/lib/outreach/replies/labels";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { replyDomainOf } from "./spec";
 import { resendCall, resendKey } from "./client";
-import { replyContactOf } from "./reply-address";
+import { replyContactOf, replyShaped } from "./reply-address";
 
 const MAX_SUBJECT = 300; // [A] as the outreach replies (R6d-1)
 const MAX_BODY = 4_000; // [A] R6d-1's bound on a reply's own words (replyText)
@@ -141,13 +141,22 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
     if (error instanceof ProviderError && error.code === "RESEND_NOT_CONNECTED") return unreadable(error.code);
     throw error;
   }
-  // EN477 I1: Resend's webhooks cover the whole account, and another client may share it and the domain; only the client that holds
-  // `receiving` for the reply domain (one per domain, connections_resend_reply_domain_key) reads its mail, so a reply is filed once
-  if (!connection.receiving) return "ignored";
   const replyDomain = replyDomainOf(connection.from.slice(connection.from.lastIndexOf("@") + 1));
   const recipients = ["to", "cc", "received_for"].flatMap((field) => (Array.isArray(data[field]) ? (data[field] as unknown[]) : [])).filter((v): v is string => typeof v === "string");
   const replyTo = recipients.map((a) => (/<([^>]+)>/.exec(a)?.[1] ?? a).trim()).filter((a) => a.toLowerCase().endsWith(`@${replyDomain}`));
-  if (replyTo.length === 0) return "ignored";
+  // Resend's webhooks cover the whole account, and another client may share it and the domain, now (EN477 I1) or before (EN478 R1: a holder
+  // swap). The tag decides first: a reply address whose tag verifies for this client is its mail, even when it no longer holds `receiving`
+  // (it issued that address); one shaped like a reply address whose tag does not is another client's, or forged: ignored, never read. Only
+  // an address with no tag (typed by hand) goes to the client that holds `receiving` for the reply domain (one per domain,
+  // connections_resend_reply_domain_key), so a reply is filed once, by the client that sent the email.
+  const ours = replyTo.filter((address) => replyContactOf(address, clientId, replyDomain) !== null);
+  if (ours.length === 0) {
+    if (replyTo.some((address) => replyShaped(address, replyDomain))) {
+      console.warn("resend inbound: ignored", { code: "RESEND_INBOUND_FOREIGN_TAG", clientId });
+      return "ignored";
+    }
+    if (replyTo.length === 0 || !connection.receiving) return "ignored";
+  }
 
   let answer: unknown;
   try {
@@ -159,7 +168,7 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
   }
   const mail = readReceived(answer);
   if (!mail) return unreadable("RESEND_INBOUND_NO_SENDER");
-  const contactId = await contactFor(db, clientId, mail, replyTo, replyDomain);
+  const contactId = await contactFor(db, clientId, mail, ours, replyDomain);
   if (contactId === null) return unreadable("RESEND_INBOUND_NO_CONTACT");
 
   const stored = await db.insert("messages", { contact_id: contactId, channel: "email", direction: "in", status: "received", provider: "resend", provider_id: emailId, subject: mail.subject, body: mail.body });

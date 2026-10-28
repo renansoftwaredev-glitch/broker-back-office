@@ -10,7 +10,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
 import { POST as resendRoute } from "@/app/api/hooks/resend/[publicId]/route";
-import { checkResendDomain, connectResend } from "@/lib/actions/connections";
+import { checkResendDomain, connectResend, disconnectProvider } from "@/lib/actions/connections";
 import { sendContactMessage } from "@/lib/actions/messages";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
@@ -275,15 +275,17 @@ test("a reply from another address finds the contact by the reply address it was
   expect(await post(c, event)).toBe(200);
   expect((await inbound(c.clientId)).map((m) => m.contact_id)).toEqual([ana]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toHaveLength(1);
-  // a reply address with another tag names nobody: the sender is a new contact (another client's mail never reaches this one: the next test)
+  // EN478 R3: a reply address whose tag does not verify is not this client's mail: ignored, not read, nothing written
   const forged = replyAddress(c.clientId, ana, c.replyDomain, SECRET)!.replace(/-([0-9a-f]{20})@/, (_, tag: string) => `-${tag.startsWith("0") ? "1" : "0"}${tag.slice(1)}@`);
+  const readsBefore = reads(c.account).length;
   const { event: e } = resend.receive(c.account, { from: "stranger0@elsewhere.example.test", to: [forged] });
   expect(await post(c, e)).toBe(200);
+  expect(reads(c.account)).toHaveLength(readsBefore);
   // a well-signed reply address of a contact this client does not have names nobody either
   const { event: gone } = resend.receive(c.account, { from: "stranger2@elsewhere.example.test", to: [replyAddress(c.clientId, 2_000_000_000, c.replyDomain, SECRET)!] });
   expect(await post(c, gone)).toBe(200);
   const contacts = ok(await admin.from("contacts").select("id, email").eq("client_id", c.clientId).order("id"), "read contacts");
-  expect(contacts.map((k) => k.email)).toEqual(["ana@example.test", "stranger0@elsewhere.example.test", "stranger2@elsewhere.example.test"]);
+  expect(contacts.map((k) => k.email)).toEqual(["ana@example.test", "stranger2@elsewhere.example.test"]);
   expect((await inbound(c.clientId)).map((m) => m.contact_id)).toEqual(contacts.map((k) => k.id));
   // the sender's own address comes first: Bea writes to Ana's reply address, and it is Bea's
   const bea = await contactIn(c.clientId, "bea@example.test", "Bea");
@@ -400,10 +402,71 @@ test("two clients on one Resend account and domain: one reads the replies; the o
   expect(await inbound(b)).toEqual([]);
   expect(replied(b)).toEqual([]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", b), "read B's contacts").map((k) => k.id)).toEqual([anaB]);
-  // a reply to an address B's tag would give (no client reads it for B) is A's mail on A's subdomain: an unknown sender there, never B's
+  // EN478 R1: an address with B's own tag (one B could only have sent while it held the domain) is B's mail, never A's
   const { event: other } = resend.receive(a.account, { from: "bo@example.test", to: [replyAddress(b, anaB, a.replyDomain, SECRET)!] });
+  expect(await post(a, other)).toBe(200);
+  expect((await inbound(a.clientId)).map((m) => m.contact_id)).toEqual([anaA]);
   expect(await post(madeB, other)).toBe(200);
+  expect((await inbound(b)).map((m) => m.contact_id)).toEqual([anaB]);
+});
+
+// EN478 R1: the tag decides first. A reply address names the client that sent the email: its own tag is its mail, even once it no longer holds
+// `receiving`; another client's tag is never this client's, even when this client holds the domain now; only an address with no tag (one
+// typed by hand) goes to the holder. Here A held the domain and sent Ana email with A's reply address, then left (disconnected); B
+// connects the same account and domain and takes the subdomain over; Ana, who is B's contact too, answers A's old email.
+test("after a holder swap, replies to the old holder's email file nothing in the new holder", async () => {
+  const a = await resendClient("Inbound swap A");
+  const anaA = await contactIn(a.clientId);
+  const old = replyAddress(a.clientId, anaA, a.replyDomain, SECRET)!; // what A's email to Ana carried (the Reply-To test)
+  expect(await as(owner, () => disconnectProvider({ client_id: a.clientId, provider: "resend" }))).toMatchObject({ ok: true });
+  const b = await client("Inbound swap B");
+  expect(await as(owner, () => connectResend({ client_id: b, api_key: a.account.key, domain: a.domain, from_email: `book@${a.domain}` }))).toMatchObject({ ok: true });
+  expect(await as(owner, () => checkResendDomain({ client_id: b }))).toMatchObject({ ok: true, data: { replies: { receiving: true } } });
+  const anaB = await contactIn(b);
+  const { public_id: publicB } = await endpointOf(b);
+  const hookB = a.account.webhooks.find((w) => w.endpoint.endsWith(`/api/hooks/resend/${publicB}`))!;
+  const madeB: Made = { clientId: b, account: a.account, domain: a.domain, replyDomain: a.replyDomain, publicId: publicB!, secret: hookB.signing_secret };
+
+  for (const from of ["ana@example.test", "someone.new@example.test"]) {
+    const { event } = resend.receive(a.account, { from, to: [old], text: "Yes, Friday." });
+    expect(await post(madeB, event), from).toBe(200);
+  }
+  expect(reads(a.account)).toEqual([]); // not even read
   expect(await inbound(b)).toEqual([]);
+  expect(replied(b)).toEqual([]);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", b), "read B's contacts").map((k) => k.id)).toEqual([anaB]);
+  // an address with no tag (typed by hand) is the holder's mail
+  const { event: typed } = resend.receive(a.account, { from: "ana@example.test", to: [`hello@${a.replyDomain}`], text: "Do you do roofs?" });
+  expect(await post(madeB, typed)).toBe(200);
+  expect((await inbound(b)).map((m) => [m.contact_id, m.body])).toEqual([[anaB, "Do you do roofs?"]]);
+});
+
+// EN478 R1: a client that lost `receiving` but is still connected keeps filing the replies to its own email (it issued those addresses),
+// while the new holder files none of them
+test("a client that lost receiving still files replies to its own email; the new holder does not", async () => {
+  const a = await resendClient("Inbound lost A");
+  const anaA = await contactIn(a.clientId);
+  ok(await admin.from("connections").update({ scopes: [] }).eq("client_id", a.clientId).eq("provider", "resend").select("id"), "A loses receiving");
+  const b = await client("Inbound lost B");
+  expect(await as(owner, () => connectResend({ client_id: b, api_key: a.account.key, domain: a.domain, from_email: `book@${a.domain}` }))).toMatchObject({ ok: true });
+  expect(await repliesOf(b)).toEqual({ scopes: ["receiving"], last_error_code: null });
+  const anaB = await contactIn(b);
+  const { public_id: publicB } = await endpointOf(b);
+  const hookB = a.account.webhooks.find((w) => w.endpoint.endsWith(`/api/hooks/resend/${publicB}`))!;
+  const madeB: Made = { clientId: b, account: a.account, domain: a.domain, replyDomain: a.replyDomain, publicId: publicB!, secret: hookB.signing_secret };
+
+  const { event } = resend.receive(a.account, { from: "ana@example.test", to: [replyAddress(a.clientId, anaA, a.replyDomain, SECRET)!], text: "Yes, Friday." });
+  expect(await post(madeB, event)).toBe(200);
+  expect(await post(a, event)).toBe(200);
+  expect((await inbound(a.clientId)).map((m) => [m.contact_id, m.body])).toEqual([[anaA, "Yes, Friday."]]);
+  expect(replied(a.clientId)).toHaveLength(1);
+  expect(await inbound(b)).toEqual([]);
+  // and an untagged address is B's now, never A's
+  const { event: typed } = resend.receive(a.account, { from: "ana@example.test", to: [`hello@${a.replyDomain}`], text: "Hello?" });
+  expect(await post(a, typed)).toBe(200);
+  expect(await post(madeB, typed)).toBe(200);
+  expect((await inbound(a.clientId)).map((m) => m.body)).toEqual(["Yes, Friday."]);
+  expect((await inbound(b)).map((m) => [m.contact_id, m.body])).toEqual([[anaB, "Hello?"]]);
 });
 
 // EN477 M1: the sender's address decides before the reply address, matched by its lower-case key: Ana, saved with capitals as typed, writes

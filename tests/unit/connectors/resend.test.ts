@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { resendError } from "@/lib/connectors/resend/client";
 import { readReceived } from "@/lib/connectors/resend/inbound";
-import { replyAddress, replyContactOf } from "@/lib/connectors/resend/reply-address";
+import { replyAddress, replyContactOf, replyShaped } from "@/lib/connectors/resend/reply-address";
 import { domainState, keyWords, RECORD_STATUS_WORDS, repliesLine, replyDomainOf, replyState } from "@/lib/connectors/resend/spec";
 
 // The client's own Resend account (engine Task 58): the Svix (Standard Webhooks) signature with the official test vector, the key errors
@@ -101,6 +101,13 @@ test("a reply address names the contact, signed for its client; any other tag, c
   expect(replyAddress(7, 1234, "reply.mail.acme.test", undefined)).toBeNull();
   expect(replyContactOf(address, 7, "reply.mail.acme.test", undefined)).toBeNull();
   expect(replyDomainOf("Mail.Acme.test")).toBe("reply.mail.acme.test");
+  // EN478 R1: the shape alone (whoever's tag): a reply address of any client or a forged one is shaped so; a typed address is not
+  expect(replyShaped(address, "reply.mail.acme.test")).toBe(true);
+  expect(replyShaped(replyAddress(8, 99, "reply.mail.acme.test", secret)!.toUpperCase(), "reply.mail.acme.test")).toBe(true);
+  expect(replyShaped(address.replace(tag, "0".repeat(20)), "REPLY.mail.acme.test")).toBe(true);
+  for (const other of ["reply@reply.mail.acme.test", "r-ya-123@reply.mail.acme.test", `r-ya-${tag}x@reply.mail.acme.test`, address.replace("@reply.mail", "@reply2.mail"), "r-ya"]) {
+    expect(replyShaped(other, "reply.mail.acme.test"), other).toBe(false);
+  }
 });
 
 test("the reply subdomain's status in plain words: only a verified one receives", () => {

@@ -19,6 +19,12 @@ export function replyAddress(clientId: number, contactId: number, replyDomain: s
   return `r-${contactId.toString(36)}-${tag(key, clientId, contactId)}@${replyDomain}`;
 }
 
+/** Task R6d-3 (EN478 R1): whether `address` is shaped like a reply address on `replyDomain` (r-<id>-<20 hex>), whoever's tag it holds. */
+export function replyShaped(address: string, replyDomain: string): boolean {
+  const at = address.lastIndexOf("@");
+  return at >= 0 && address.slice(at + 1).toLowerCase() === replyDomain.toLowerCase() && LOCAL.test(address.slice(0, at).toLowerCase());
+}
+
 /** The contact a reply address on `replyDomain` names for the client (its tag checked in constant time); null for anything else. */
 export function replyContactOf(address: string, clientId: number, replyDomain: string, secret = process.env.LINK_TOKEN_SECRET): number | null {
   const key = usable(secret);

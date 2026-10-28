@@ -173,6 +173,8 @@ const NOT_REASONS: Record<string, string> = {
   RESEND_REPLIES_ELSEWHERE: "a client whose replies another client on the same sending domain reads",
   // EN477 M10: a connected Resend row whose reply subdomain Resend would not add (the card's words); never a run's reason
   RESEND_REPLY_DOMAIN_REFUSED: "a reply subdomain Resend would not add",
+  // EN478 R1: a received email to another client's (or a forged) reply address, logged by code on the webhook; never a run's reason
+  RESEND_INBOUND_FOREIGN_TAG: "a received email to a reply address another client issued, or a forged one",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);
