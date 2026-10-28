@@ -711,3 +711,51 @@ test("the deliverability actions hand the service role only to checkHealth, each
     expect(body.indexOf(`supabase.rpc("${rpc}"`), name).toBeLessThan(body.indexOf("checkNow({ clientId: data.client_id"));
   }
 });
+
+// Task R6d-2 fix round (EN479 M2): the Replies actions and the answer's editor reach the service role only after the member's own session
+// acted (the definer that checks them, or the reply read through row-level security), and the yes flow's two service-role functions are
+// named in one place, answers.ts, through the scopedDb its caller hands in
+test("the Replies actions and the answer's editor reach the service role only after the member's own session", () => {
+  const text = readFileSync("src/lib/actions/replies.ts", "utf8");
+  const body = (name: string) => {
+    const start = text.indexOf(`function ${name}(`);
+    return text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
+  };
+  const before = (name: string, first: string, then: string) => {
+    const b = body(name);
+    expect(b.indexOf(first), `${name}: ${first}`).toBeGreaterThan(-1);
+    expect(b.indexOf(first), `${name}: ${first} before ${then}`).toBeLessThan(b.indexOf(then));
+  };
+  before("relabelReply", 'supabase.rpc("outreach_reply_relabel"', "await labelled(");
+  before("liftStop", 'supabase.rpc("outreach_stop_lift"', "await labelled(");
+  before("draftReplyAnswer", "await replyOf(supabase", "createAdminSupabase()");
+  expect(body("replyOf")).toContain('supabase.from("messages")');
+  expect(body("labelled")).toContain("createAdminSupabase()");
+  expect(text.match(/\blabelled\(/g)).toHaveLength(3); // its own definition and the two calls after the member's rpc
+  expect(text.match(/createAdminSupabase\(\)/g)).toHaveLength(3); // labelled, draftReplyAnswer, sendAnswer
+  // Send: the member's own outreach_answer_send (who may send, both checks, current facts, once) before anything through the service role
+  expect(body("sendAnswer")).toMatch(/sendTheAnswer\(supabase, scopedDb\(createAdminSupabase\(\), data\.client_id\)/);
+  const answers = readFileSync("src/lib/outreach/answers.ts", "utf8");
+  const send = answers.slice(answers.indexOf("export async function sendAnswer("));
+  expect(send.indexOf('people.rpc("outreach_answer_send"')).toBeGreaterThan(-1);
+  expect(send.indexOf('people.rpc("outreach_answer_send"')).toBeLessThan(send.search(/\bdb[.,)]/));
+  // the editor: loadDraftEditor reads the check through row-level security, then the member's outreach_draft_revise, before the scopedDb
+  const page = readFileSync("src/app/(app)/clients/[clientId]/prospecting/replies/answer/[checkId]/page.tsx", "utf8");
+  expect(page.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(page).toMatch(/loadDraftEditor\(supabase, scopedDb\(createAdminSupabase\(\), clientId\), clientId, checkId, "answer"\)/);
+  const review = readFileSync("src/lib/outreach/review.ts", "utf8");
+  const load = review.slice(review.indexOf("export async function loadDraftEditor("));
+  expect(load.indexOf('supabase.from("outreach_checks")')).toBeLessThan(load.indexOf("draftForPerson(supabase, db"));
+  const draft = readFileSync("src/lib/automation/outreach-draft.ts", "utf8");
+  const person = draft.slice(draft.indexOf("export async function draftForPerson("));
+  expect(person.indexOf('people.rpc("outreach_draft_revise"')).toBeLessThan(person.indexOf("answerDraftContext(db"));
+});
+
+test("outreach_yes_start and outreach_reply_wait are called only from answers.ts, through scopedDb", () => {
+  const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
+  for (const name of ["outreach_yes_start", "outreach_reply_wait"]) {
+    // every call, whatever client makes it (the names also appear in comments)
+    const calls = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\s*\\.\\s*rpc\\(\\s*["'\`]${name}["'\`]`, "g")) ?? []).map((m) => `${f}: ${m}`));
+    expect(calls).toEqual([`src/lib/outreach/answers.ts: db.rpc("${name}"`]);
+  }
+}, 30_000);
