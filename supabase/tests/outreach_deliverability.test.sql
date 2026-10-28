@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(183);
+select plan(185);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -402,6 +402,20 @@ select is((select array_agg(k || ':' || e.status || ':' || coalesce(e.error_code
           'any hold (a paused mailbox, waiting for Send); never one held less, a wait, the wait a reply asked for, another workflow, a win-back run, or a run the engine holds now');
 delete from enrollments where id = pg_temp.id('h_ooo.run'); -- Task R6d-2: out of the way of the moves below
 delete from outbound_leads where id = pg_temp.id('h_ooo.lead');
+-- R6d-2 fix round (EN479 I1): the wait a reply asked for is a boundary. Held OB054 from Sep 27 for 30 days, then held by the window from
+-- Oct 27 00:00 New York once the wait lifted: its hold counts from Oct 27, so it is not ended now and ends 5 business days after the wait
+select pg_temp.held('h_after', 'contacted', 'priya@t1.example', 'n_psend002', 'OUTREACH_WINDOW', '2026-10-27 04:00+00');
+update enrollment_events set created_at = '2026-09-27 13:00+00' where enrollment_id = pg_temp.id('h_after.run') and kind = 'step_done';
+insert into enrollment_events (client_id, enrollment_id, workflow_id, node_id, kind, reason_code, created_at)
+  select client_id, id, workflow_id, node_id, 'held', 'OB054', s from enrollments, unnest(array['2026-09-27 14:00+00', '2026-10-26 14:00+00']::timestamptz[]) s
+  where id = pg_temp.id('h_after.run');
+set local role service_role;
+select is(outbound_held_end((select t from fx)), 0, 'held 30 days for the wait a reply asked for, then by the window: nothing ends');
+reset role;
+select is(private.outreach_hold_ends((select a from fx), pg_temp.id('h_after.run'), null), '2026-11-03 05:00+00'::timestamptz, -- 00:00 New York (EST by then)
+          'it ends 5 business days after the wait lifted, not after the wait began');
+delete from enrollments where id = pg_temp.id('h_after.run');
+delete from outbound_leads where id = pg_temp.id('h_after.lead');
 select is((select array_agg(l.state || ':' || coalesce(l.reason, '') order by k) from ids join outbound_leads l on l.id = ids.id where k in ('h_paused.lead', 'h_waiting.lead', 'h_recent.lead')),
           array['ended:held_too_long:ob011', 'contacted:', 'ended:held_too_long:waiting_for_send'], 'its lead ends, with the hold in its reason');
 select is((select reason_code || ':' || (detail ->> 'held') from enrollment_events where enrollment_id = pg_temp.id('h_paused.run') and kind = 'exited'), 'HELD_TOO_LONG:OB011',

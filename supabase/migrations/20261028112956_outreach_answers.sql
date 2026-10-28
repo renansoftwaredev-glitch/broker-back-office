@@ -21,7 +21,14 @@
 --    deal moves to "Discovery held" with the task "Send the proposal".
 --  * public.outbound_held_end (newest body 20261027124254_outreach_deliverability.sql; grants restated): an OB054 wait, which the prospect
 --    asked for, never ends the lead as a stuck hold (C226) does.
--- Codes: OB053 (a person's own email to a prospect), OB054 (a follow-up waiting for the date a reply gave), OUTREACH_ANSWER; OB033 as R6b-4's.
+--  * Fix round (Ruling EN479): private.outreach_hold_ends (newest body 20261027124254_outreach_deliverability.sql; grants restated): the wait a
+--    reply asked for (OB054) is a boundary, so a hold after it counts from its own first line (I1). outreach_reply_wait wakes the contact's
+--    prospecting follow-up held for the wait when the day changes or clears (I2), and opens a finished task again only on a new day (M3).
+--    outreach_answer_send answers a positive reply, or a not-now reply once its day has come (OB055, I3), and audits the press
+--    (outreach.answer_send_pressed, M9). public.outreach_answer_link: whether Send adds a link, for the board (M4). The booking line says
+--    the link's 7 days (M5).
+-- Codes: OB053 (a person's own email to a prospect), OB054 (a follow-up waiting for the date a reply gave), OB055 (no answer to this reply now),
+-- OUTREACH_ANSWER; OB033 as R6b-4's.
 
 -- ---------------------------------------------------------------- the date a reply asked us to wait until
 
@@ -154,7 +161,7 @@ begin
     -- carry its one-time booking link as a paragraph of its own just above the footer (made when it is sent, so never checked or stored
     -- in the clear); the gate checks the link
     if v_check.kind = 'answer' then
-      v_parts := regexp_match(p_send ->> 'body', '^(.*)\n\n(If it helps to talk it through, pick a time that suits you: (https?://[^[:space:]]+) \(this link works once\)\.)\n\n([^\n]*)$');
+      v_parts := regexp_match(p_send ->> 'body', '^(.*)\n\n(If it helps to talk it through, pick a time that suits you: (https?://[^[:space:]]+)\. The link works for one booking within 7 days\.)\n\n([^\n]*)$');
       if v_parts is not null then
         v_booking := v_parts[3];
         v_parts := array[v_parts[1], v_parts[4]];
@@ -663,7 +670,9 @@ grant execute on function public.outreach_yes_start(bigint, bigint) to service_r
 -- ---------------------------------------------------------------- a person sends an answer
 
 -- A person's Send on an answer (Screen decision 7; carry C227): the newest revision of an answer that passed both checks (OB024) and quotes
--- only current facts (OB033), not sent yet (55000); owners, admins, the run's reviewers and the person whose mailbox received the reply
+-- only current facts (OB033), not sent yet (55000), to a reply labelled interested, wants a time or has a question, or (fix round, EN479 I3)
+-- not now once the day it gave has come in the account's zone (OB055 for any other); owners, admins, the run's reviewers and the person
+-- whose mailbox received the reply
 -- (CR007 for anyone else). It records them as the answer's approver (the first time) and sender, and makes its one-time booking link from
 -- p_link_hash (the server's token's sha256) for the run's calendar while its page books, for this contact, one booking or 7 days [A], as
 -- booking_once_make does. The service role then begins the send (message_begin and the gate). Answers {lead_id, contact_id, mailbox_id,
@@ -706,6 +715,10 @@ begin
   if private.outreach_answer_went(p_client_id, v.reply_message_id) then
     raise exception 'This answer was sent already.' using errcode = '55000';
   end if;
+  if not (coalesce(v_reply.reply_label in ('interested', 'wants_time', 'question'), false)
+          or (v_reply.reply_label = 'not_now' and v_reply.waits_until <= (now() at time zone (select c.timezone from public.clients c where c.id = p_client_id))::date)) then
+    raise exception 'This reply asks for no answer now.' using errcode = 'OB055';
+  end if;
   if p_link_hash is not null and octet_length(p_link_hash) <> 32 then
     raise exception 'a token hash' using errcode = '22023';
   end if;
@@ -716,7 +729,7 @@ begin
     values (p_link_hash, p_client_id, v_calendar.id, v_lead.contact_id, v_me, now() + interval '7 days');
     v_link := true;
   end if;
-  perform private.audit(k.agency_id, k.id, 'outreach.answer_sent', 'outreach_check', v.id::text, null,
+  perform private.audit(k.agency_id, k.id, 'outreach.answer_send_pressed', 'outreach_check', v.id::text, null, -- the gate then decides (EN479 M9)
                         jsonb_build_object('lead_id', v.lead_id, 'reply_message_id', v.reply_message_id, 'link', v_link), v_me)
   from public.clients k where k.id = p_client_id;
   return jsonb_build_object('lead_id', v.lead_id, 'contact_id', v_lead.contact_id, 'mailbox_id', v_reply.mailbox_id, 'subject', v.subject, 'body', v.body,
@@ -727,11 +740,34 @@ $$;
 revoke execute on function public.outreach_answer_send(bigint, bigint, bytea) from public, anon;
 grant execute on function public.outreach_answer_send(bigint, bigint, bytea) to authenticated;
 
+-- Fix round (EN479 M4): whether Send on answer p_check_id adds a booking link (the run's calendar books now), as outreach_answer_send decides
+-- it; for the Replies board and the answer's editor. Members (membership, aal2) of Trifecta's own account.
+create function public.outreach_answer_link(p_client_id bigint, p_check_id bigint) returns boolean
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_calendar public.calendars;
+begin
+  perform private.require_client_access(p_client_id); -- membership, then aal2
+  perform private.require_own_account(p_client_id);
+  select k.* into v_calendar from public.outreach_checks c
+  join public.outbound_leads l on l.client_id = c.client_id and l.id = c.lead_id
+  join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id
+  join public.calendars k on k.client_id = r.client_id and k.id = r.calendar_id
+  where c.client_id = p_client_id and c.id = p_check_id and c.kind = 'answer';
+  return v_calendar.id is not null and private.booking_page_open(v_calendar);
+end;
+$$;
+revoke execute on function public.outreach_answer_link(bigint, bigint) from public, anon;
+grant execute on function public.outreach_answer_link(bigint, bigint) to authenticated;
+
 -- ---------------------------------------------------------------- the wait a reply asked for (R6d-1 not built 3)
 
 -- The day a prospect's "not now" or out-of-office reply asked us to wait until (service role, through scopedDb: the poll's reading of the
 -- text, or a person's relabel's): stored on the reply; any other label clears it. A "not now" also gives the run's owner a task for that
--- day, 9 a.m. in the account's zone ("a person writes when they asked"), one per reply, moved with a new date and done when the label goes.
+-- day, 9 a.m. in the account's zone ("a person writes when they asked", from Prospecting, Replies), one per reply, moved with a new date and
+-- done when the label goes. Fix round (EN479): a finished task opens again only on a new day (M3); a changed or cleared day wakes the
+-- contact's prospecting follow-ups held for the wait (OB054), so the gate decides them again now (I2).
 create function public.outreach_reply_wait(p_client_id bigint, p_message_id bigint, p_until date) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -755,14 +791,19 @@ begin
     v_until := p_until;
   end if;
   update public.messages m set waits_until = v_until where m.id = v.id;
+  if v.waits_until is distinct from v_until then
+    update public.enrollments e set next_run_at = now()
+    where e.client_id = p_client_id and e.contact_id = v.contact_id and e.status = 'active' and e.error_code = 'OB054'
+      and e.workflow_id in (select r.workflow_id from public.outbound_runs r where r.client_id = p_client_id and r.kind = 'prospecting');
+  end if;
   if v.reply_label = 'not_now' then
     v_lead := private.outreach_lead_of(p_client_id, v.contact_id);
     select nullif(btrim(k.name), '') into v_name from public.companies k where k.client_id = p_client_id and k.id = v_lead.company_id;
-    insert into public.tasks (client_id, contact_id, opportunity_id, assignee_user_id, title, due_at, engine_key)
+    insert into public.tasks as t (client_id, contact_id, opportunity_id, assignee_user_id, title, due_at, engine_key)
     values (p_client_id, v.contact_id, v_lead.opportunity_id, (select r.created_by from public.outbound_runs r where r.client_id = p_client_id and r.id = v_lead.run_id),
-            'Write to ' || coalesce(v_name, 'the prospect') || ' again: they asked us to wait until now', (v_until::timestamp + time '09:00') at time zone v_zone,
+            'Write to ' || coalesce(v_name, 'the prospect') || ' again from Replies: they asked us to wait until now', (v_until::timestamp + time '09:00') at time zone v_zone,
             'outreach_wait:' || v.id)
-    on conflict (client_id, engine_key) do update set due_at = excluded.due_at, done_at = null;
+    on conflict (client_id, engine_key) do update set due_at = excluded.due_at, done_at = null where t.due_at is distinct from excluded.due_at;
   else
     update public.tasks t set done_at = now() where t.client_id = p_client_id and t.engine_key = 'outreach_wait:' || v.id and t.done_at is null;
   end if;
@@ -830,6 +871,25 @@ revoke execute on function private.outreach_appointment_after() from public, ano
 create trigger outreach_appointment_after after insert or update of status on public.appointments for each row execute function private.outreach_appointment_after();
 
 -- ---------------------------------------------------------------- holds that end (re-created from 20261027124254_outreach_deliverability.sql)
+
+-- As there (when a held run ends: 5 business days, in the account's zone, after the later of its first held line since its last other line
+-- and its mailbox's Resume), except (fix round, EN479 I1) that a held line for the wait a reply asked for (OB054) is a boundary like any other
+-- line: a hold after the wait lifts counts from its own first line, never from the wait's.
+create or replace function private.outreach_hold_ends(p_client bigint, p_enrollment bigint, p_mailbox bigint) returns timestamptz
+language sql stable set search_path = ''
+as $$
+  select private.add_business_days(greatest(h.since, b.resumed_at), 5, c.timezone)
+  from public.clients c
+  cross join lateral (
+    select min(ev.created_at) as since from public.enrollment_events ev
+    where ev.client_id = p_client and ev.enrollment_id = p_enrollment and ev.kind = 'held' and ev.reason_code is distinct from 'OB054'
+      and ev.created_at > coalesce((select max(x.created_at) from public.enrollment_events x
+                                    where x.client_id = p_client and x.enrollment_id = p_enrollment
+                                      and (x.kind <> 'held' or x.reason_code = 'OB054')), '-infinity')) h
+  left join public.sender_mailboxes b on b.client_id = p_client and b.id = p_mailbox
+  where c.id = p_client and h.since is not null;
+$$;
+revoke execute on function private.outreach_hold_ends(bigint, bigint, bigint) from public, anon, authenticated, service_role;
 
 -- As there, except a follow-up waiting for the date the prospect's reply gave (OB054): the prospect asked for that wait, so it never ends
 -- the lead as a stuck hold does.

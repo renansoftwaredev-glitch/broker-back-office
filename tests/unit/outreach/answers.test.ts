@@ -75,13 +75,14 @@ describe("a person's free sentences (EN428 C31; Screen decision 7 as EN418 revis
 });
 
 describe("the booking link's paragraph", () => {
+  // fix round (EN479 M5): its 7 days are said, so the sentence stays true after a week (calendars.ts's words)
   test("the words the gate reads", () => {
-    expect(BOOKING_LINE).toBe("If it helps to talk it through, pick a time that suits you: {link} (this link works once).");
-    expect(bookingParagraph("https://app.example.test/b/t/abc")).toBe("If it helps to talk it through, pick a time that suits you: https://app.example.test/b/t/abc (this link works once).");
+    expect(BOOKING_LINE).toBe("If it helps to talk it through, pick a time that suits you: {link}. The link works for one booking within 7 days.");
+    expect(bookingParagraph("https://app.example.test/b/t/abc")).toBe("If it helps to talk it through, pick a time that suits you: https://app.example.test/b/t/abc. The link works for one booking within 7 days.");
   });
   test("goes between the checked text and the footer, or not at all", () => {
     expect(answerBody("Hi Maria,", "https://app.example.test/b/t/abc", "FOOTER")).toBe(
-      "Hi Maria,\n\nIf it helps to talk it through, pick a time that suits you: https://app.example.test/b/t/abc (this link works once).\n\nFOOTER",
+      "Hi Maria,\n\nIf it helps to talk it through, pick a time that suits you: https://app.example.test/b/t/abc. The link works for one booking within 7 days.\n\nFOOTER",
     );
     expect(answerBody("Hi Maria,", null, "FOOTER")).toBe("Hi Maria,\n\nFOOTER");
   });

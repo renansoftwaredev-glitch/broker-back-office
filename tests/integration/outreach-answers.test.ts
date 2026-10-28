@@ -277,7 +277,7 @@ test("an out-of-office reply keeps its return day; a not-now reply with no date 
   expect(wait.read).toBe(false);
   expect(stored.waits_until).toBe(wait.day);
   const task = ok(await admin.from("tasks").select("title, assignee_user_id, due_at").eq("engine_key", `outreach_wait:${laterId}`).single(), "the task");
-  expect(task).toMatchObject({ title: `Write to Harbor Air ${later.n} again: they asked us to wait until now`, assignee_user_id: owner.id });
+  expect(task).toMatchObject({ title: `Write to Harbor Air ${later.n} again from Replies: they asked us to wait until now`, assignee_user_id: owner.id });
   expect(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" })
     .format(new Date(task.due_at!))).toBe(`${wait.day}, 09:00`);
 }, 120_000);

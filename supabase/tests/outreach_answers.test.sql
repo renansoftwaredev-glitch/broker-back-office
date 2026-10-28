@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(82);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -142,10 +142,13 @@ select ok(not has_function_privilege('authenticated', 'private.outreach_answered
           and not has_function_privilege('service_role', 'private.outreach_lead_of(bigint, bigint)', 'execute')
           and not has_function_privilege('service_role', 'private.outreach_answer_went(bigint, bigint)', 'execute')
           and not has_function_privilege('service_role', 'private.outreach_answer_thread(bigint, bigint)', 'execute'), 'the helpers are no role''s');
+-- fix round (EN479 M4): whether Send adds a link, from the database, for people
+select ok(has_function_privilege('authenticated', 'public.outreach_answer_link(bigint, bigint)', 'execute')
+          and not has_function_privilege('anon', 'public.outreach_answer_link(bigint, bigint)', 'execute'), 'a person asks whether Send adds a link');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname in ('public', 'private') and p.proname in ('outreach_yes_start', 'outreach_answer_send', 'outreach_reply_wait', 'outreach_draft_revise',
              'message_begin', 'send_gate', 'outreach_lead_of', 'outreach_answered_only', 'outreach_answer_went', 'outreach_answer_thread', 'outreach_appointment_deal',
-             'outreach_appointment_after')
+             'outreach_appointment_after', 'outbound_held_end', 'outreach_hold_ends', 'outreach_answer_link') -- fix round (EN479 M14)
              and not (coalesce(p.proconfig, '{}') @> array['search_path=""'])), 0, 'every function here pins an empty search path');
 
 -- ---------------------------------------------------------------- the deal (spec R6d 1)
@@ -267,6 +270,19 @@ select is((select approved_by || ':' || sent_by from outreach_checks where id = 
           '11111111-1111-1111-1111-111111111111:11111111-1111-1111-1111-111111111111', 'recorded as approved and sent by them');
 select is((select calendar_id || ':' || contact_id || ':' || (expires_at - now() > interval '6 days 23 hours') from private.booking_once where token_hash = sha256(convert_to('sara-link', 'UTF8'))),
           (select cal from fx) || ':' || pg_temp.id('sara.contact') || ':true', 'the link books the run''s calendar once, for them, for 7 days');
+-- fix round (EN479 M9): the audit says Send was pressed (the gate decides whether it went)
+select is((select count(*)::int from audit_log where action = 'outreach.answer_send_pressed' and object_id = pg_temp.id('sara.answer1')::text), 1, 'audited as Send pressed');
+-- fix round (EN479 M4): whether Send adds a link is the database's answer: while the run's calendar books, and not when its page is off
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is(outreach_answer_link((select a from fx), pg_temp.id('sara.answer1')), true, 'Send adds a link while the run''s calendar books');
+reset role;
+update calendars set active = false where id = (select cal from fx);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is(outreach_answer_link((select a from fx), pg_temp.id('sara.answer1')), false, 'and none while its page is off');
+reset role;
+update calendars set active = true where id = (select cal from fx);
 select pg_temp.answer('sara', (select fresh from fx), false, 2);
 update outreach_checks set superseded_by = pg_temp.id('sara.answer2') where id = pg_temp.id('sara.answer1');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -314,10 +330,44 @@ insert into ids select 'uma.step2', id from outreach_checks where lead_id = pg_t
 select is(private.send_gate((select a from fx), pg_temp.id('uma.contact'), 'email', 'outreach', null, null, null, false, (select t from fx),
           jsonb_build_object('check_id', pg_temp.id('uma.step2'), 'mailbox_id', (select dana from fx))) ->> 'until',
           '2027-02-02 05:00:00+00', 'a follow-up waits until the day after, in their zone');
+-- fix round (EN479 I2): a changed or cleared wait wakes the contact's prospecting follow-up held for it (OB054); nothing else, and the same
+-- day again wakes nothing
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Prospecting', '{}', true, '{manual}' from fx;
+insert into workflow_versions (client_id, workflow_id, version, definition) select a, (select id from workflows where name = 'Prospecting'), 1, '{"nodes": []}' from fx;
+update workflows set current_version_id = (select v.id from workflow_versions v where v.workflow_id = workflows.id) where name = 'Prospecting';
+update outbound_runs set workflow_id = (select id from workflows where name = 'Prospecting');
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
+  select w.client_id, w.id, w.current_version_id, pg_temp.id(v.k || '.contact'), 'contact', pg_temp.id(v.k || '.contact'), 'active', 'n_send2', v.code, '2027-02-02 05:00+00'
+  from workflows w, (values ('uma', 'OB054'), ('olga', 'OB054'), ('paula', 'OUTREACH_WINDOW')) v (k, code) where w.name = 'Prospecting';
+create function pg_temp.woken(p_k text) returns boolean language sql as $$ select next_run_at <= now() from enrollments where contact_id = pg_temp.id(p_k || '.contact') $$;
+-- fix round (EN479 M3): a task the owner finished stays done when the same day is kept again; a new day opens it again
+update tasks set done_at = now() where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply');
+select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), '2027-02-01');
+select is(pg_temp.woken('uma'), false, 'the same day again wakes nothing');
+select is((select done_at is not null from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply')), true, 'and a finished task stays done');
+-- fix round (EN479 I3): an answer to a not-now reply goes only once its day has come; a reply with no answer's label gets none
+select pg_temp.answer('uma', (select fresh from fx));
+select pg_temp.answer('nadia', (select fresh from fx));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('uma.answer1')), 'OB055', null, 'never before the day a not-now reply gave');
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('nadia.answer1')), 'OB055', null, 'never to a reply that asks for no answer');
+reset role;
+select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), (now() at time zone 'America/New_York')::date);
+select is(pg_temp.woken('uma'), true, 'a changed day wakes their follow-up held for the wait');
+select is(pg_temp.woken('olga') or pg_temp.woken('paula'), false, 'and no one else''s, nor a hold of another kind');
+select is((select done_at is null and (due_at at time zone 'America/New_York')::date = (now() at time zone 'America/New_York')::date from tasks
+           where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply')), true, 'and opens its task again on the new day');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select lives_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('uma.answer1')), 'from that day, the answer to a not-now reply goes');
+reset role;
+update enrollments set next_run_at = '2027-02-02 05:00+00' where contact_id = pg_temp.id('uma.contact');
 update messages set reply_label = 'interested' where id = pg_temp.id('uma.reply');
 select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), null);
 select is((select waits_until is null and (select done_at is not null from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply'))
            from messages where id = pg_temp.id('uma.reply')), true, 'another label clears the wait and its task');
+select is(pg_temp.woken('uma'), true, 'and a cleared wait wakes the follow-up too');
 
 -- ---------------------------------------------------------------- a person's own email to a prospect (R6d-1 concern 5)
 
