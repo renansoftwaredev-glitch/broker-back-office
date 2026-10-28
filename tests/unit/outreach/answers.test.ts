@@ -131,6 +131,7 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
   test.each([
     ["out_of_office", "I am out of the office until Dec 21 with limited access to email.", "2026-12-21"],
     ["out_of_office", "Back on Monday, December 21st.", "2026-12-21"],
+    ["out_of_office", "Back on Monday, December 28th.", "2026-12-28"], // EN482 R3: a weekday then its date is that date, not the next Monday
     ["out_of_office", "Away until 12/28.", "2026-12-28"],
     ["out_of_office", "I'm away until 2027-01-04.", "2027-01-04"],
     ["out_of_office", "Out until 4 January.", "2027-01-04"],
