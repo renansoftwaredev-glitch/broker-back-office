@@ -265,7 +265,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     if (client.demo) providerId = "demo";
     else if (email) {
       const copies = { ...(message.cc?.length && { cc: message.cc }), ...(message.bcc?.length && { bcc: message.bcc }) };
-      providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}`, ...copies })).providerId;
+      providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}`, contactId: to.contactId, ...copies })).providerId;
     } else providerId = (await sms!.send({ clientId: to.clientId, to: String(begun.to), body, messageId, ...(message.from && { from: message.from }) })).providerId;
   } catch (failure) {
     const code = failure instanceof ProviderError && /^[A-Z0-9_]{1,64}$/.test(failure.code) ? failure.code : "UNEXPECTED";

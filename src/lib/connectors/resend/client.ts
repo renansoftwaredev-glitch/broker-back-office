@@ -91,14 +91,11 @@ export async function resendKey(db: ScopedDb, opts: { connected?: boolean } = {}
 }
 
 // Task R6d-3: the Reply-To of the client's email when its replies are read: the reply address of the contact it goes to, so a reply lands in
-// that contact's Conversations thread even from another address (inbound.ts). Only for a contact's mail (staff alerts and the like keep
-// replies to From) and only when the caller gave none (an owner's own Reply-To, Task 81, stays).
-async function contactReplyTo(db: ScopedDb, clientId: number, from: string, to: string): Promise<string | undefined> {
-  const { data, error } = await db.select("contacts", "id").eq("email_key", to.trim().toLowerCase()).order("id").limit(1).maybeSingle();
-  if (error) throw notReached(new DbError("find the contact", error.code));
-  const contact = data as { id: number } | null;
-  return contact ? (replyAddress(clientId, contact.id, replyDomainOf(from.slice(from.lastIndexOf("@") + 1))) ?? undefined) : undefined;
-}
+// that contact's Conversations thread even from another address (inbound.ts). EN477 M7: only for mail the caller sends to a named contact
+// (`contactId`: a workflow's email step, a message from Conversations), never found by the To address, so an alert to an owner who is also
+// a contact keeps replies to From; and only when the caller gave none (an owner's own Reply-To, Task 81, stays).
+const contactReplyTo = (clientId: number, from: string, contactId: number) =>
+  replyAddress(clientId, contactId, replyDomainOf(from.slice(from.lastIndexOf("@") + 1))) ?? undefined;
 
 // The From header Resend takes: "Name <address>" (row 20), the name quoted with \ and " escaped; Resend encodes a name that is not ASCII.
 const fromField = (address: string, name: string | undefined) => (name === undefined ? address : `"${name.replace(/[\\"]/g, "\\$&")}" <${address}>`);
@@ -110,9 +107,9 @@ const fromField = (address: string, name: string | undefined) => (name === undef
  */
 export function resendSender(db: ScopedDb): EmailSender {
   return {
-    async send({ clientId, to, subject, body, headers, fromName, replyTo: given, idempotencyKey, cc, bcc }) {
+    async send({ clientId, to, subject, body, headers, fromName, replyTo: given, idempotencyKey, cc, bcc, contactId }) {
       const { key, from, receiving } = await resendKey(db);
-      const replyTo = given ?? (receiving ? await contactReplyTo(db, clientId, from, to) : undefined);
+      const replyTo = given ?? (receiving && contactId !== undefined ? contactReplyTo(clientId, from, contactId) : undefined);
       let extra: [string, string][];
       try {
         extra = checkEmailParts({ from, to, subject, headers, fromName, replyTo, cc, bcc });

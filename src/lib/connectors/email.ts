@@ -23,6 +23,9 @@ export type EmailSender = {
     idempotencyKey?: string;
     cc?: string[]; // Task R4a-2: the composer's CC and BCC, each address checked (checkEmailParts)
     bcc?: string[];
+    // Task R6d-3 (EN477 M7): the contact this email goes to, given only by a send to a contact (a workflow's email step, a message from
+    // Conversations); a sender that reads replies names them in the Reply-To. Staff mail never gives one.
+    contactId?: number;
   }): Promise<{ providerId: string }>;
 };
 

@@ -1511,7 +1511,8 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     else if (channel === "email") {
       // one key for every try of this step (the message is made again after a refused try), so a sender that takes one sends it once
       const idempotencyKey = `trifecta-step-${stepKey(ctx.run).replaceAll(":", "-")}`;
-      providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender, idempotencyKey })).providerId;
+      const contact = ctx.run.contact_id === null ? {} : { contactId: ctx.run.contact_id }; // EN477 M7: the run's contact, whom it emails
+      providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender, idempotencyKey, ...contact })).providerId;
     }
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {

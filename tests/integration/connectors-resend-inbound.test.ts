@@ -11,6 +11,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 
 import { POST as resendRoute } from "@/app/api/hooks/resend/[publicId]/route";
 import { checkResendDomain, connectResend } from "@/lib/actions/connections";
+import { sendContactMessage } from "@/lib/actions/messages";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { replyAddress } from "@/lib/connectors/resend/reply-address";
@@ -156,12 +157,45 @@ test("the client's email carries the contact's reply address once replies are on
   await tick();
   expect(on.account.emails[0]!.reply_to).toBe(replyAddress(on.clientId, ana, on.replyDomain, SECRET));
   expect(on.account.emails[0]!.reply_to).toMatch(new RegExp(`^r-[0-9a-z]+-[0-9a-f]{20}@${on.replyDomain.replace(/\./g, "\\.")}$`));
+  // a message from Conversations to her carries it too (EN477 M7: the composer names the contact it writes to)
+  expect(await as(owner, () => sendContactMessage({ contact_id: ana, channel: "email", subject: "Visit", body: "See you Friday.", request_id: randomUUID() }))).toMatchObject({ ok: true });
+  expect(on.account.emails.at(-1)).toMatchObject({ subject: "Visit", reply_to: replyAddress(on.clientId, ana, on.replyDomain, SECRET) });
   // a workflow whose owner set its own Reply-To keeps it (Task 81)
   const own = await resendClient("Inbound own");
   await publishWorkflow(fx, { id: own.clientId }, flow({ sender: { reply_to: "office@own.example.test" } }));
   await contactIn(own.clientId);
   await tick();
   expect(own.account.emails[0]!.reply_to).toBe("office@own.example.test");
+});
+
+// EN477 M7: only mail to a contact carries that contact's reply address, because the step names the contact; the daily "Workflow failing"
+// alert from a client on Resend, to an owner whose address is also one of that client's contacts (owners add themselves to test), goes with
+// no Reply-To, so the owner's answer never lands in that contact's thread
+test("an alert to an owner who is also a contact carries no reply address", async () => {
+  const c = await resendClient("Inbound alerts");
+  expect((await owner.client.rpc("agency_set_alert_client", { p_client_id: c.clientId })).error).toBeNull();
+  const addressOf = async (id: string) => (await admin.auth.admin.getUserById(id)).data.user!.email!;
+  await contactIn(c.clientId, await addressOf(owner.id), "Owner");
+  const failing = await client("Inbound failing");
+  const tag: WorkflowNode = { id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "x" } };
+  const def: WorkflowDefinition = {
+    schema: 1,
+    triggers: [{ id: "t_created1", kind: "contact.created", params: {} }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [tag],
+  };
+  const { workflowId, versionId } = await publishWorkflow(fx, { id: failing }, def);
+  const zed = await contactIn(failing, "zed@example.test", "Zed");
+  ok(
+    await admin.from("enrollments").insert({ client_id: failing, workflow_id: workflowId, version_id: versionId, subject_type: "contact", subject_id: zed, contact_id: zed, status: "failed", error_code: "NOT_BUILT" }).select("id"),
+    "a failed run",
+  );
+  await tick({ alertEmails: (ids) => Promise.all(ids.map(addressOf)) });
+  const alerts = c.account.emails.filter((m) => m.subject.startsWith("Workflow failing"));
+  expect(alerts.flatMap((m) => m.to)).toContain(await addressOf(owner.id));
+  for (const alert of alerts) expect(alert.reply_to, alert.to.join()).toBeUndefined();
+  ok(await admin.from("agencies").update({ alert_client_id: null }).eq("id", fx.agencyId).select("id"), "no alert client");
 });
 
 test("a signed reply is read and stored once as the contact's inbound email, and its message.replied ends a win-back sequence", async () => {
