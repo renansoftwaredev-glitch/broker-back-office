@@ -20,7 +20,7 @@ import { type CheckKey, runChecks, saveCheck } from "@/lib/outreach/checks-pipel
 import { loadCompanyFacts } from "@/lib/outreach/company-facts";
 import { demoFactCheck, FACT_UNAVAILABLE, type FactCheck, factCheck } from "@/lib/outreach/fact-check";
 import { factInputSha256 } from "@/lib/outreach/fact-input";
-import { buildFactSheet, type FactSheet } from "@/lib/outreach/fact-sheet";
+import { buildFactSheet, type FactSheet, siteReadEver } from "@/lib/outreach/fact-sheet";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf, SUBJECTS } from "@/lib/outreach/phrases";
 import type { CheckCtx, RuleProblem } from "@/lib/outreach/rules-check";
 import { reusableFact } from "@/lib/outreach/review-rules";
@@ -437,8 +437,9 @@ export async function approvedFirstEmail(db: ScopedDb, leadId: number): Promise<
 // ---------------------------------------------------------------- Task R6d-2: an answer to a prospect's reply
 
 /** What an answer to a reply is written and checked with, its lead, and the subject of the email the reply answered. */
-export type AnswerDraft = { leadId: number; companyId: number | null; subject: DraftStructure["subject"]; context: DraftContext };
-type ReplyRow = { id: number; contact_id: number; mailbox_id: number | null; body: string | null; created_at: string; direction: string };
+// notNow (fix round 2, EN482 R1): it answers a "not now" reply on the day it gave
+export type AnswerDraft = { leadId: number; companyId: number | null; subject: DraftStructure["subject"]; context: DraftContext; notNow: boolean };
+type ReplyRow = { id: number; contact_id: number; mailbox_id: number | null; body: string | null; created_at: string; direction: string; reply_label: string | null };
 
 /**
  * The answer to reply `messageId` (the poll's draft and a person's edit share it): its lead's sheet and the renderer's context as a
@@ -446,7 +447,7 @@ type ReplyRow = { id: number; contact_id: number; mailbox_id: number | null; bod
  * (its own fact-bound line, else its words), shown as "Re:", and the reply's words for the Rules check (EN428 C31).
  */
 export async function answerDraftContext(db: ScopedDb, messageId: number, now = new Date()): Promise<AnswerDraft> {
-  const [reply] = rows<ReplyRow>(await db.select("messages", "id, contact_id, mailbox_id, body, created_at, direction").eq("id", messageId), "read the reply");
+  const [reply] = rows<ReplyRow>(await db.select("messages", "id, contact_id, mailbox_id, body, created_at, direction, reply_label").eq("id", messageId), "read the reply");
   if (!reply || reply.direction !== "in" || reply.mailbox_id === null) throw new DbError("read the reply", "P0002");
   const [lead] = rows<{ id: number; company_id: number | null }>(
     await db.select("outbound_leads", "id, company_id, outbound_runs!inner(kind)").eq("contact_id", reply.contact_id).eq("outbound_runs.kind", "prospecting")
@@ -454,11 +455,12 @@ export async function answerDraftContext(db: ScopedDb, messageId: number, now = 
     "read the lead",
   );
   if (!lead) throw new DbError("read the lead", "P0002");
-  const [base, boxes, sends] = await Promise.all([
+  const [base, boxes, sends, read] = await Promise.all([
     outreachContext(db, lead.id, 2, { now }),
     db.select("sender_mailboxes", "person_id, first_name, last_name").eq("id", reply.mailbox_id),
     db.select("messages", "subject, check_id").eq("contact_id", reply.contact_id).eq("mailbox_id", reply.mailbox_id).eq("purpose", "outreach").eq("direction", "out")
       .lte("created_at", reply.created_at).order("created_at", { ascending: false }).limit(1),
+    siteReadEver(db, lead.id), // fix round 2 (EN482 R1): the footer's day, whatever its age
   ]);
   const box = rows<{ person_id: string | null; first_name: string; last_name: string }>(boxes, "read the mailbox")[0];
   const send = rows<{ subject: string | null; check_id: number | null }>(sends, "read the email it answers")[0];
@@ -473,6 +475,7 @@ export async function answerDraftContext(db: ScopedDb, messageId: number, now = 
     leadId: lead.id,
     companyId: lead.company_id,
     subject,
+    notNow: reply.reply_label === "not_now",
     context: {
       ...base,
       ctx: { kind: "answer", step: 2, earlierStepSent: true, conversationOnRecord: true, names: [], replyText: reply.body },
@@ -480,6 +483,7 @@ export async function answerDraftContext(db: ScopedDb, messageId: number, now = 
         ...base.render,
         sender: box?.person_id ? { personId: box.person_id, firstName: box.first_name, name: `${box.first_name} ${box.last_name}` } : base.render.sender,
         replying: true,
+        siteReadOn: read,
       },
     },
   };

@@ -10,7 +10,7 @@ import { DbError } from "@/lib/automation/errors";
 import { appUrl } from "@/lib/app-url";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { loadCompanyFacts } from "./company-facts";
-import { buildFactSheet } from "./fact-sheet";
+import { buildFactSheet, siteReadEver } from "./fact-sheet";
 import { newUnsubscribeToken, renderFooter } from "./footer";
 import { siteReadOn } from "./structure";
 import { bannedWordIn } from "./words";
@@ -74,7 +74,7 @@ export async function prepareOutreachSend(db: ScopedDb, input: { leadId: number;
  */
 export async function outreachFooter(
   db: ScopedDb,
-  input: { leadId: number; mailboxId: number; companyName: string; now: Date },
+  input: { leadId: number; mailboxId: number; companyName: string; now: Date; answer?: boolean },
 ): Promise<{ footer: string; token: string; unsubscribeUrl: string }> {
   const facts = loadCompanyFacts(input.now); // OB020 for a current sending name with a listed word
   const company = facts.find((f) => f.id === "company_name")?.value ?? null;
@@ -89,7 +89,8 @@ export async function outreachFooter(
   if (!box?.sender_domains) throw new OutreachSendError("OB015");
   const postal = settings?.postal_address?.trim();
   const site = sheet.business.domain;
-  const date = siteReadOn(sheet);
+  // Task R6d-2 fix round 2 (EN482 R1): an answer names the newest day we read the site, whatever its age (the gate's v_read does the same)
+  const date = input.answer ? await siteReadEver(db, input.leadId) : siteReadOn(sheet);
   if (!postal || !site || !date) throw new OutreachSendError("OUTREACH_FOOTER");
 
   const token = newUnsubscribeToken();

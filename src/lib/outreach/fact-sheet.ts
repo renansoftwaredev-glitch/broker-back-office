@@ -8,6 +8,7 @@
 // prospect); a lead fact never does, whatever its source, since a site fact holds the prospect's own words.
 import { CHECK_LABELS, type CheckKey, FINDINGS, isFindingKey } from "@/lib/business-audit/checks";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import { LIGHT_CHECKS } from "@/lib/business-audit/checks";
 import { findingsV2 } from "@/lib/business-audit/server";
 import { DbError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
@@ -42,6 +43,19 @@ export type FactSheet = {
 // ponytail: one zone, Eastern, for the pilot's Florida leads; the run's own zone when prospecting leaves it
 const SHEET_ZONE = "America/New_York";
 const dayOf = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: SHEET_ZONE }).format(new Date(iso));
+
+/**
+ * Task R6d-2 fix round 2 (Ruling EN482 R1): the newest day we read lead `leadId`'s company's site (YYYY-MM-DD, New York), whatever its age:
+ * an answer's footer ("we looked at {site} on {date}" stays true however long ago). The site checks are the light audit's (LIGHT_CHECKS);
+ * null when it was never read.
+ */
+export async function siteReadEver(db: ScopedDb, leadId: number): Promise<string | null> {
+  const { data, error } = await db.select("outbound_leads", "company_id").eq("id", leadId).maybeSingle();
+  if (error) throw new DbError("read the lead", error.code);
+  const companyId = (data as { company_id: number | null } | null)?.company_id ?? null;
+  if (companyId === null) return null;
+  return (await findingsV2(db, companyId)).filter((f) => (LIGHT_CHECKS as readonly string[]).includes(f.check_key)).map((f) => dayOf(f.measured_at)).sort().at(-1) ?? null;
+}
 const SHEET_FIELDS = new Set(["trade", "area", "location"]);
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);

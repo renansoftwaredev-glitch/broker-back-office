@@ -28,7 +28,7 @@ import { sendFromMailbox } from "./mailboxes";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf } from "./phrases";
 import type { AnswerOutcome } from "./answer-words";
 import { answerDue } from "./replies/board";
-import { POSITIVE, type ReplyLabel } from "./replies/labels";
+import { POSITIVE, type ReplyLabel, stopText } from "./replies/labels";
 import { outreachFooter, OutreachSendError } from "./send";
 import type { DraftSentence, DraftStructure } from "./structure";
 
@@ -43,6 +43,9 @@ export const answerDueAt = (receivedAt: Date, hours: BusinessHours): Date => ans
 // ---------------------------------------------------------------- the structure
 
 const COURTESY = "Thanks for getting back to me."; // EN428 C31's passing thank-you (rules-check.ts ANSWER_COURTESY)
+// Fix round 2 (Ruling EN482 R1): a not-now reply's answer, written on the day they gave: it opens and closes for the time they asked for
+const LATER_OPEN = "You asked to hear back around now.";
+const LATER_CLOSE = "If now is a better time to talk, just reply to this email.";
 const OFFERS = (Object.keys(PHRASES) as PhraseId[]).filter((id) => PHRASES[id].answers);
 const MAX_FINDINGS = 3;
 
@@ -51,7 +54,7 @@ const MAX_FINDINGS = 3;
  * the newer day, then the sheet's order) each as its own stored sentence bound to it, the first offer of the library whose company fact exists
  * and that answers one of them, and "If it would help, just reply to this email." Pure.
  */
-export function answerStructure(sheet: FactSheet, input: { subject: DraftStructure["subject"]; severity: Readonly<Record<string, number>> }): DraftStructure {
+export function answerStructure(sheet: FactSheet, input: { subject: DraftStructure["subject"]; severity: Readonly<Record<string, number>>; notNow?: boolean }): DraftStructure {
   const findings = sheet.facts
     .map((f, i) => ({ f, i }))
     .filter(({ f }) => f.kind === "finding")
@@ -67,11 +70,11 @@ export function answerStructure(sheet: FactSheet, input: { subject: DraftStructu
     subject: input.subject,
     sentences: [
       greeting,
-      { text: COURTESY, facts: [] },
+      { text: input.notNow ? LATER_OPEN : COURTESY, facts: [] },
       ...findings.map((f): DraftSentence => ({ text: f.text, facts: [f.id] })),
       // an offer's one slot is {trade} (phraseAvailable checked it has a value)
       ...(offer ? [{ phrase: offer, slots: slotsOf(PHRASES[offer].text).map((name) => ({ name, value: sheet.trade?.name ?? "" })) }] : []),
-      { phrase: "close_reply", slots: [] },
+      input.notNow ? { text: LATER_CLOSE, facts: [] } : { phrase: "close_reply", slots: [] },
     ],
   };
 }
@@ -104,64 +107,91 @@ const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 const monthOf = (word: string) => MONTHS.indexOf(word.slice(0, 3).toLowerCase());
 
 const RECENT_PAST_DAYS = 60; // [A] fix round (EN479 I2): a day with no year this many days back or fewer is that past day, not next year's
-// A month and day with no year: this year's; one that passed more than 60 days ago is next year's (a recent one stays past, so is not read).
-function nextOn(today: Date, month: number, day: number, year?: number): Date | null {
+// A month and day with no year: this year's; one that has passed is next year's. Fix round 2 (EN482 M-a): for out of office only
+// (`recentPast`), one that passed 60 days ago or less stays that past day (an old note's date), so it is not read; a "not now" day is the next.
+function nextOn(today: Date, month: number, day: number, year: number | undefined, recentPast: boolean): Date | null {
   if (year !== undefined) return utcDay(year, month, day);
   const date = utcDay(today.getUTCFullYear(), month, day);
-  return date && date < addDays(today, -RECENT_PAST_DAYS) ? utcDay(today.getUTCFullYear() + 1, month, day) : date;
+  return date && date < addDays(today, recentPast ? -RECENT_PAST_DAYS : 0) ? utcDay(today.getUTCFullYear() + 1, month, day) : date;
 }
 
 // Fix round (EN479 I2): the words before a date that make it the day they are back or the wait's end ("until Nov 3", "Oct 28 - Nov 3",
 // "back on Monday, Dec 21", "returning Nov 4", "in the office Jan 4"), so a range reads as its end, never its start
 const ENDS = /(?:\b(?:until|through|thru|till|til|to|back|return|returns|returning|in the office)|[-–—])\s*(?:on\s+)?(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?$/i;
+const WEEKDAY = new RegExp(`\\b(next\\s+)?(${WEEKDAYS.join("|")})\\b`, "gi");
+const SPAN = /\bin\s+(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a couple of|couple of)\s+(day|week|month)s?\b/gi;
 
-// The explicit dates first (the first one after "until", "back" and the like; else the latest), then a month, then a day said in words.
-function readDay(text: string, today: Date): Date | null {
-  const explicit: { at: number; date: Date | null }[] = [];
+type Candidate = { at: number; date: Date | null; end: boolean; explicit: boolean; prefixed: boolean };
+
+/**
+ * Every date the text names, each with where it is and whether an end word comes right before it. Explicit dates ("Nov 3", "3 November",
+ * "2026-11-03", "11/3") and, fix round 2 (EN482 R3), dates said in words ("Monday", "next week", "tomorrow", "in 3 weeks", "in February",
+ * "next month"), so "back Monday" is an end like "back Nov 3".
+ */
+function candidates(text: string, today: Date, recentPast: boolean): Candidate[] {
+  const out: Candidate[] = [];
+  const add = (at: number, date: Date | null, explicit: boolean, prefixed = true) =>
+    out.push({ at, date, explicit, prefixed, end: ENDS.test(text.slice(Math.max(0, at - 40), at)) });
   for (const m of text.matchAll(new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`, "gi"))) {
-    explicit.push({ at: m.index, date: nextOn(today, monthOf(m[1]!), Number(m[2]), m[3] ? Number(m[3]) : undefined) });
+    add(m.index, nextOn(today, monthOf(m[1]!), Number(m[2]), m[3] ? Number(m[3]) : undefined, recentPast), true);
   }
   for (const m of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\b(?:,?\\s+(\\d{4}))?`, "gi"))) {
-    explicit.push({ at: m.index, date: nextOn(today, monthOf(m[2]!), Number(m[1]), m[3] ? Number(m[3]) : undefined) });
+    add(m.index, nextOn(today, monthOf(m[2]!), Number(m[1]), m[3] ? Number(m[3]) : undefined, recentPast), true);
   }
-  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) explicit.push({ at: m.index, date: utcDay(Number(m[1]), Number(m[2]) - 1, Number(m[3])) });
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) add(m.index, utcDay(Number(m[1]), Number(m[2]) - 1, Number(m[3])), true);
   for (const m of text.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?(?![\d/])/g)) {
     const year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : undefined;
-    explicit.push({ at: m.index, date: nextOn(today, Number(m[1]) - 1, Number(m[2]), year) });
+    add(m.index, nextOn(today, Number(m[1]) - 1, Number(m[2]), year, recentPast), true);
   }
-  const dated = explicit.filter((e): e is { at: number; date: Date } => e.date !== null);
-  const ends = dated.filter((e) => ENDS.test(text.slice(Math.max(0, e.at - 40), e.at))).sort((a, b) => a.at - b.at);
-  const chosen = ends[0] ?? dated.sort((a, b) => b.date.getTime() - a.date.getTime())[0];
-  if (chosen) return chosen.date;
-  const lower = text.toLowerCase();
-  const month = new RegExp(`\\b(?:in|until|after|by|around|early|mid|late|till|til)\\s+${MONTH}\\b`, "i").exec(lower);
-  if (month) {
-    const m = monthOf(month[1]!);
-    const date = utcDay(today.getUTCFullYear(), m, 1)!;
-    return date <= today ? utcDay(today.getUTCFullYear() + 1, m, 1) : date;
+  for (const m of text.matchAll(new RegExp(`\\b(?:in|until|after|by|around|early|mid|late|till|til)\\s+${MONTH}\\b(?!\\.?\\s+\\d)`, "gi"))) {
+    const month = monthOf(m[1]!);
+    const first = utcDay(today.getUTCFullYear(), month, 1)!;
+    add(m.index + m[0].length - m[1]!.length, first <= today ? utcDay(today.getUTCFullYear() + 1, month, 1) : first, false);
   }
-  if (/\bnext month\b/.test(lower)) return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1));
-  if (/\bnext week\b/.test(lower)) return addDays(today, ((8 - today.getUTCDay()) % 7) || 7); // the next Monday
-  if (/\btomorrow\b/.test(lower)) return addDays(today, 1);
-  const span = /\bin\s+(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a couple of|couple of)\s+(day|week|month)s?\b/.exec(lower);
-  if (span) {
-    const n = /^\d+$/.test(span[1]!) ? Number(span[1]) : NUMBERS[span[1]!.replace(/^a couple of$|^couple of$/, "couple")]!;
-    if (span[2] === "day") return addDays(today, n);
-    if (span[2] === "week") return addDays(today, 7 * n);
-    return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + n, today.getUTCDate()));
+  for (const m of text.matchAll(/\bnext month\b/gi)) add(m.index, new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1)), false);
+  for (const m of text.matchAll(/\bnext week\b/gi)) add(m.index, addDays(today, ((8 - today.getUTCDay()) % 7) || 7), false); // the next Monday
+  for (const m of text.matchAll(/\btomorrow\b/gi)) add(m.index, addDays(today, 1), false);
+  for (const m of text.matchAll(SPAN)) {
+    const word = m[1]!.toLowerCase();
+    const n = /^\d+$/.test(word) ? Number(word) : NUMBERS[word.replace(/^a couple of$|^couple of$/, "couple")]!;
+    const date = m[2]!.toLowerCase() === "day" ? addDays(today, n) : m[2]!.toLowerCase() === "week" ? addDays(today, 7 * n)
+      : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + n, today.getUTCDate()));
+    add(m.index, date, false);
   }
-  const weekday = new RegExp(`\\b(?:on|until|till|after|next)\\s+(${WEEKDAYS.join("|")})\\b`).exec(lower);
-  if (weekday) return addDays(today, ((WEEKDAYS.indexOf(weekday[1]!) - today.getUTCDay() + 7) % 7) || 7);
-  return null;
+  for (const m of text.matchAll(WEEKDAY)) {
+    // "Monday, December 21st" is one day: the explicit date names it
+    if (new RegExp(`^,?\\s+(?:the\\s+)?(?:\\d|${MONTH})`, "i").test(text.slice(m.index + m[0].length))) continue;
+    const before = text.slice(Math.max(0, m.index - 12), m.index);
+    add(m.index, addDays(today, ((WEEKDAYS.indexOf(m[2]!.toLowerCase()) - today.getUTCDay() + 7) % 7) || 7), false,
+      m[1] !== undefined || /\b(?:on|until|till|after)\s+$/i.test(before));
+  }
+  return out;
 }
 
 /**
- * The day a "not now" or out-of-office reply asks us to wait until, read from its words in `timeZone` (the first date it names; a day with no
- * year that has passed is next year's), and whether it was read; one it cannot read (or one over 400 days away) is the default wait. Pure.
+ * The day the text asks us to wait until. Fix round 2 (EN482 R3): when it says when they are back or the wait ends (a date right after
+ * "until", "back", "returning" and the like, in figures or in words), the first such date in range (from today to 400 days on) wins, and one
+ * already past or too far is passed over; only with no such phrase at all, the latest explicit date, else the first date said in words.
+ */
+function readDay(text: string, today: Date, recentPast: boolean): Date | null {
+  const inRange = (d: Date | null): d is Date => d !== null && d >= today && d <= addDays(today, MAX_WAIT_DAYS);
+  const all = candidates(text, today, recentPast);
+  const ends = all.filter((c) => c.end);
+  if (ends.length > 0) return ends.filter((c) => inRange(c.date)).sort((a, b) => a.at - b.at)[0]?.date ?? null;
+  const explicit = all.filter((c) => c.explicit && c.date !== null).sort((a, b) => b.date!.getTime() - a.date!.getTime())[0];
+  if (explicit) return explicit.date;
+  // a weekday alone ("we open Monday to Friday") is no date; "on Monday", "next Monday" is
+  return all.filter((c) => !c.explicit && c.prefixed && c.date !== null).sort((a, b) => a.at - b.at)[0]?.date ?? null;
+}
+
+/**
+ * The day a "not now" or out-of-office reply asks us to wait until, read from its words in `timeZone` (fix round 2, EN482 R3: only the
+ * words above a signature and outside list-footer lines, as the stop words read them), and whether it was read; one it cannot read (or one
+ * over 400 days away) is the default wait. Pure.
  */
 export function waitsUntil(label: "not_now" | "out_of_office", text: string, receivedAt: Date, timeZone: string): { day: string; read: boolean } {
   const today = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone }).format(receivedAt)}T00:00:00Z`);
-  const day = readDay(text, today);
+  const day = readDay(stopText(text), today, label === "out_of_office");
   if (day && day >= today && day <= addDays(today, MAX_WAIT_DAYS)) return { day: iso(day), read: true };
   return { day: iso(addDays(today, ANSWER_WAIT_DAYS[label])), read: false };
 }
@@ -187,7 +217,7 @@ export async function draftAnswer(db: ScopedDb, messageId: number, opts: { clien
   const findings = answer.companyId === null ? [] : await findingsV2(db, answer.companyId);
   const severity = Object.fromEntries(findings.map((f) => [`finding:${f.id}`, f.severity]));
   const { sheet, ctx, render } = answer.context;
-  const structure = answerStructure(sheet, { subject: answer.subject, severity });
+  const structure = answerStructure(sheet, { subject: answer.subject, severity, notNow: answer.notNow });
   const result = await runChecks({ structure, sheet, ctx, render, fact: await serviceFactCheck(db, answer.leadId, opts.client) });
   return { checkId: await saveCheck(db, { leadId: answer.leadId, key: { kind: "answer", replyMessageId: messageId }, result }) };
 }
@@ -207,7 +237,9 @@ export async function yesFlow(db: ScopedDb, messageId: number, opts: { client?: 
   if (!start) return null;
   if (start.company_id !== null && start.owner !== null) {
     const since = new Date((opts.now ?? new Date()).getTime() - AUDIT_EVERY_DAYS * 86_400_000).toISOString();
-    const started = rows(await db.select("business_audits", "id").eq("company_id", start.company_id).eq("mode", "full").gte("started_at", since).limit(1), "read the audits");
+    // fix round 2 (EN482 M-c): an audit that failed does not count, so a reply after it starts another
+    const started = rows(await db.select("business_audits", "id").eq("company_id", start.company_id).eq("mode", "full").gte("started_at", since)
+      .not("status", "in", "(failed,auto_failed)").limit(1), "read the audits");
     if (started.length === 0) {
       try {
         await startFullAuditForReply(db, start.company_id, start.owner);
@@ -277,7 +309,7 @@ export async function sendAnswer(
   if (answer.contact_id === null || answer.mailbox_id === null || answer.subject === null || answer.body === null) return { status: "blocked", reason: "OUTREACH_ANSWER" };
   let footer: Awaited<ReturnType<typeof outreachFooter>>;
   try {
-    footer = await outreachFooter(db, { leadId: answer.lead_id, mailboxId: answer.mailbox_id, companyName: answer.company_name, now: input.now ?? new Date() });
+    footer = await outreachFooter(db, { leadId: answer.lead_id, mailboxId: answer.mailbox_id, companyName: answer.company_name, now: input.now ?? new Date(), answer: true });
   } catch (failure) {
     if (failure instanceof OutreachSendError || failure instanceof CompanyFactError) return { status: "blocked", reason: failure.code };
     throw failure;

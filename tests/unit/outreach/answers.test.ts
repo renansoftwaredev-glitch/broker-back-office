@@ -55,6 +55,27 @@ describe("the drafted answer", () => {
   });
 
   test("the subject is the thread's, as Re:", () => expect(renderDraft(s, local, REPLYING).subject).toBe("Re: About the Harbor Air website"));
+  // fix round 2 (EN482 R1): the answer to a not-now reply opens and closes for the time they asked for, and passes the Rules check
+  test("a not-now reply's answer: You asked to hear back around now, and If now is a better time to talk", () => {
+    const later = answerStructure(local, { subject: SUBJECT, severity: SEVERITY, notNow: true });
+    expect(later.sentences[1]).toEqual({ text: "You asked to hear back around now.", facts: [] });
+    expect(later.sentences.at(-1)).toEqual({ text: "If now is a better time to talk, just reply to this email.", facts: [] });
+    expect(later.sentences.some((x) => "text" in x && x.text === "Thanks for getting back to me.")).toBe(false);
+    expect(check(later)).toEqual([]);
+    const bare = answerStructure({ ...plain, facts: [] }, { subject: SUBJECT, severity: {}, notNow: true });
+    expect(bare.sentences.map((x) => ("phrase" in x ? x.phrase : x.text))).toEqual(["greet_name", "You asked to hear back around now.", "If now is a better time to talk, just reply to this email."]);
+    const old = { ...plain, facts: [] }; // weeks later: no finding is current, so the footer's day is the newest read (R1)
+    expect(rulesCheck(bare, renderDraft(bare, old, { ...REPLYING, siteReadOn: "2026-09-01" }), old, answerCtx({ replyText: "Not now, write in a month." }))).toEqual([]);
+  });
+  // fix round 2 (EN482 R1): an answer's footer names the newest day we read the site, whatever its age (the sheet keeps only current ones)
+  test("an answer's footer names the newest site read even when the sheet has none current", () => {
+    const old = { ...plain, facts: [] };
+    expect(renderDraft(s, old, REPLYING).footer).toBeNull();
+    expect(renderDraft(s, old, { ...REPLYING, siteReadOn: "2026-09-01" }).footer).toContain("we looked at harbor-air.example on Sep 1, 2026.");
+    expect(check(answerStructure(old, { subject: SUBJECT, severity: {} }), old)).toContainEqual(expect.objectContaining({ code: "FOOTER" }));
+    expect(rulesCheck(answerStructure(old, { subject: SUBJECT, severity: {} }), renderDraft(answerStructure(old, { subject: SUBJECT, severity: {} }), old, { ...REPLYING, siteReadOn: "2026-09-01" }),
+      old, answerCtx({ replyText: "Sure" }))).toEqual([]);
+  });
   test("a library subject stays the library line with its slots, so the business's name in it is no unlisted name", () => {
     const phrased = answerStructure(local, { subject: { phrase: "subject_site", slots: [{ name: "business_name", value: "Harbor Air" }] }, severity: SEVERITY });
     expect(renderDraft(phrased, local, REPLYING).subject).toBe("Re: About the Harbor Air website");
@@ -145,8 +166,28 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     ["I'm out of the office Oct 28 - Nov 3, returning Nov 4.", "2026-11-03"],
     ["on vacation from 10/26 through 11/2", "2026-11-02"],
   ])("%j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  // fix round 2 (EN482 R3): only the words above a signature and outside list-footer lines are read; a word date after an end word is an
+  // end; the first end in range wins; the latest date only when nothing says when they are back
+  test.each([
+    ["Out this week, back Monday.\n--\nJane, est. March 3", "2026-11-02"],
+    ["Out of office until next Monday. Join our open house Dec 5!", "2026-11-02"],
+    ["I will return Monday. Office closed Nov 11 for Veterans Day.", "2026-11-02"],
+    ["I was out until Oct 27 and now I'm traveling again until Nov 5.", "2026-11-05"],
+    ["Out of office from Oct 26 to Oct 27; back Nov 3.", "2026-11-03"],
+    ["Back tomorrow. Our showroom sale ends Dec 1.", "2026-10-29"],
+    ["I am out and will be back next week. Holiday hours start Dec 20.", "2026-11-02"],
+    ["Away until Nov 9.\nTo unsubscribe from our newsletter by Dec 31, click here.", "2026-11-09"],
+  ])("%j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  test("a date only below the signature is never read", () =>
+    expect(waitsUntil("out_of_office", "I'm out of the office this week.\n--\nAcme Plumbing, serving Tampa since 06/15", new Date("2026-10-28T14:00:00Z"), "America/New_York"))
+      .toEqual({ day: "2026-11-04", read: false }));
+  // fix round 2 (EN482 M-a): the recent-past rule is for out of office only: a not-now reply's day with no year is the next one
+  test("a not-now reply's day with no year is the next one, however recently it passed", () => {
+    expect(waitsUntil("not_now", "Try again Oct 1.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2027-10-01", read: true });
+    expect(waitsUntil("not_now", "Reach out Sept 15.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2027-09-15", read: true });
+  });
   test("a day with no year that passed within 60 days is past, so not read", () => {
     expect(waitsUntil("out_of_office", "Back Oct 20.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-04", read: false });
-    expect(waitsUntil("not_now", "Try again Aug 1.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2027-08-01", read: true }); // 88 days ago: next year's
+    expect(waitsUntil("out_of_office", "Back Aug 1.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2027-08-01", read: true }); // 88 days ago: next year's
   });
 });

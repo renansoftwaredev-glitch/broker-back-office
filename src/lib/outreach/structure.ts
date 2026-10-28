@@ -58,6 +58,9 @@ export type RenderCtx = {
   unsubscribeLink: string;
   previous: PreviousSend | null; // the newest step this lead was really sent, if any
   replying?: true; // Task R6d-2: an answer to a reply, in its thread: the subject is shown as "Re: {subject}"
+  // Task R6d-2 fix round 2 (Ruling EN482 R1): an answer's footer names the newest day we read the site, whatever its age (YYYY-MM-DD); the
+  // sheet keeps only current findings, so a reply answered weeks later still has the day it was read
+  siteReadOn?: string | null;
 };
 
 export type RenderedDraft = {
@@ -82,7 +85,7 @@ export const siteReadOn = (sheet: FactSheet): string | null =>
 
 /** The footer (spec "Footer"; EN424): the sender, the company name, the postal address, why they got it, and the way out (Task R6c-3: renderFooter). */
 function footer(sheet: FactSheet, ctx: RenderCtx, company: string | null): string | null {
-  const lookedOn = siteReadOn(sheet);
+  const lookedOn = ctx.siteReadOn ?? siteReadOn(sheet);
   if (!company || !ctx.sender || !ctx.postalAddress || !sheet.business.domain || !lookedOn) return null;
   try {
     return renderFooter({ person: ctx.sender.name, companyName: company, postal: ctx.postalAddress, site: sheet.business.domain, date: lookedOn, link: ctx.unsubscribeLink });

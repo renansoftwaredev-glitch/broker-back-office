@@ -17,7 +17,7 @@ export function answerOutcomeWords(outcome: AnswerOutcome, when: (iso: string) =
     case "demo":
       return "Answer recorded as sent. This is demo data, so nothing left the app.";
     case "held":
-      if (outcome.reason === "OUTREACH_DUPLICATE") return "Already sent today."; // fix round (EN479 M13): a double press; Send would refuse again
+      if (outcome.reason === "OUTREACH_DUPLICATE") return "Already sent or sending today."; // EN479 M13, EN482 M-e: a double press; Send would refuse again
       return `Not sent yet: ${reasonText(outcome.reason)}.${outcome.until ? ` It can go from ${when(outcome.until)}: press Send again then.` : " Press Send again once that changes."}`;
     case "unknown":
       return `It is not known whether the answer went (${reasonText(outcome.reason)}). Look in the mailbox's Sent folder before sending it again.`;

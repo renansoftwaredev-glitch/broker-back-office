@@ -24,6 +24,7 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { DbError } from "@/lib/automation/errors";
 import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
 import { reviseOutreachDraft } from "@/lib/automation/outreach-draft";
+import { bookingView } from "@/lib/booking/server";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
 import { BOOKING_LINE, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
 import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
@@ -352,3 +353,84 @@ test("a not-now reply: from its day, its answer is drafted and sent with no deal
   expect(await draftReplyAnswer({ client_id: own, message_id: no })).toMatchObject({ ok: false });
   expect(ok(await admin.from("outreach_checks").select("id").eq("kind", "answer").eq("reply_message_id", no), "no answer")).toEqual([]);
 }, 120_000);
+
+// fix round 2 (EN482 R1): weeks after the site was read (its findings 31 days old, so none is current): a positive reply's answer and a
+// not-now reply's answer each go end to end, their footer naming the day we read the site; the not-now answer opens and closes for the time
+// they asked for
+test("31 days after the site was read: a positive answer and a not-now answer each go, the footer naming that day", async () => {
+  const read = new Date(Date.now() - 31 * DAY);
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" }).format(read);
+  const age = async (x: Sent) =>
+    ok(await admin.from("business_audit_findings").update({ measured_at: read.toISOString() }).eq("company_id", x.companyId).select("id"), "the findings, 31 days old");
+  const sendIt = async (replyId: number) => {
+    const answer = await answerOf(replyId);
+    expect(answer).toMatchObject({ rules_result: "passed", passed: true });
+    expect(await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() })).toMatchObject({ status: "sent" });
+    const mail = google.sent.at(-1)!;
+    expect(mail.body.replace(/\r\n/g, "\n")).toContain(`Why you got it: we looked at `);
+    expect(mail.body.replace(/\r\n/g, "\n")).toContain(` on ${day}. Not interested?`);
+    return answer;
+  };
+  const yes = await sentLead();
+  await age(yes);
+  const positive = await sendIt(await replied(yes, "interested", "Yes, send it over."));
+  expect(positive.body).toMatch(/^Hi Maria,\n\nThanks for getting back to me\./);
+  expect(positive.body).not.toContain("book online"); // a finding 31 days old is off the sheet, so it is not quoted (OB033)
+  const later = await sentLead();
+  await age(later);
+  const replyId = await replied(later, "not now", "Not right now, maybe later.");
+  ok(await admin.from("messages").update({ waits_until: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()) }).eq("id", replyId).select("id"), "its day has come");
+  session.client = owner.client;
+  expect(await draftReplyAnswer({ client_id: own, message_id: replyId })).toEqual({ ok: true, data: true });
+  const notNow = await sendIt(replyId);
+  // no finding is current, so none is quoted between the two lines; the close is a sentence of its own, read with the opener
+  expect(notNow.body).toBe("Hi Maria,\n\nYou asked to hear back around now. If now is a better time to talk, just reply to this email.");
+}, 120_000);
+
+// fix round 2 (EN482 M-c): an audit that failed does not count toward the 30 days, so the next positive reply starts another
+test("a failed reply-started audit does not hold back the next one", async () => {
+  const s = await sentLead();
+  await replied(s, "interested", "Yes, send it over.");
+  const audits = async () => ok(await admin.from("business_audits").select("id").eq("company_id", s.companyId).eq("mode", "full"), "the full audits");
+  const [first] = await audits();
+  ok(await admin.from("business_audits").update({ status: "failed" }).eq("id", first!.id).select("id"), "the first audit failed");
+  await replied(s, "has a question", "And what would it cost?");
+  expect(await audits()).toHaveLength(2);
+}, 120_000);
+
+// fix round 2 (EN482, Q8): what a failed send of an answer is: one that may have gone (Gmail's 5xx) is unknown and never sent again; one
+// Gmail refused (a 4xx) failed, so nothing went
+test("an answer Gmail may have taken is unknown; one it refused failed", async () => {
+  const sendTo = async (failure: { status: number; body: unknown }) => {
+    const s = await sentLead();
+    const answer = await answerOf(await replied(s, "interested", "Yes, send it over."));
+    google.failNext.push(failure);
+    const outcome = await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() });
+    const stored = ok(await admin.from("messages").select("status").eq("check_id", answer.id).single(), "the answer's message");
+    return { outcome, status: stored.status };
+  };
+  expect(await sendTo({ status: 500, body: { error: { code: 500, message: "Backend Error", errors: [{ reason: "backendError" }] } } }))
+    .toEqual({ outcome: { status: "unknown", reason: "GMAIL_HTTP_500" }, status: "unknown" });
+  expect(await sendTo({ status: 400, body: { error: { code: 400, message: "Invalid To header", errors: [{ reason: "invalidArgument" }] } } }))
+    .toMatchObject({ outcome: { status: "failed" }, status: "failed" });
+}, 120_000);
+
+// fix round 2 (EN482, Q8): the booking page says "Video call: <link>, or call us at" only for a video calendar a prospecting run books
+test("bookingView marks only a video calendar a prospecting run books", async () => {
+  const slug = ok(await admin.from("clients").select("booking_slug").eq("id", own).single(), "the account's link").booking_slug;
+  const calendar = async (name: string, kind: string) => {
+    const id = ok(await admin.from("calendars").insert({
+      client_id: own, name, slug: `${name}-${RUN}`, type: "personal", owner_user_id: owner.id, duration_min: 30, location_kind: kind, location_text: kind === "video" ? MEETING : "12 Main St",
+    }).select("id").single(), "a calendar").id;
+    const schedule = ok(await admin.from("availability_schedules").select("id").eq("client_id", own).limit(1).single(), "the schedule").id;
+    ok(await admin.from("calendar_members").insert({ client_id: own, calendar_id: id, user_id: owner.id, schedule_id: schedule }).select("calendar_id"), "its person");
+    return id;
+  };
+  const inPerson = await calendar("visit", "in_person");
+  await calendar("loose", "video"); // no run books it
+  ok(await admin.from("outbound_runs").insert({ client_id: own, kind: "prospecting", name: "In person", status: "paused", email_mode: "by_hand", created_by: owner.id, calendar_id: inPerson })
+    .select("id"), "a run that books the in-person calendar");
+  expect((await bookingView(slug, `discovery-${RUN}`))?.outreach).toBe(true);
+  expect((await bookingView(slug, `visit-${RUN}`))?.outreach).toBe(false);
+  expect((await bookingView(slug, `loose-${RUN}`))?.outreach).toBe(false);
+}, 60_000);

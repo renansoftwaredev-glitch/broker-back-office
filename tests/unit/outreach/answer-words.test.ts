@@ -82,7 +82,7 @@ describe("waitCame and the task's link", () => {
 
 describe("a double press of Send (EN479 M13)", () => {
   test("an answer already gone today says so, never to press Send again", () =>
-    expect(answerOutcomeWords({ status: "held", reason: "OUTREACH_DUPLICATE", until: "2026-10-29T04:00:00Z" }, when)).toBe("Already sent today."));
+    expect(answerOutcomeWords({ status: "held", reason: "OUTREACH_DUPLICATE", until: "2026-10-29T04:00:00Z" }, when)).toBe("Already sent or sending today.")); // EN482 M-e
 });
 
 test("every word here makes no claim", () => {
