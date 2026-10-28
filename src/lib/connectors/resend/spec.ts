@@ -103,7 +103,7 @@ const ELSEWHERE_LINE =
 export const REPLIES_ELSEWHERE = `${ELSEWHERE_LINE} To read replies here, connect a sending domain only this business uses.`;
 // The card at rest (connections-panel.tsx), from connections.scopes and the replies code
 export function repliesLine(connection: { scopes?: string[] | null; last_error_code?: string | null }): string {
-  if (connection.scopes?.includes("receiving")) return "Replies to this client's email arrive in Conversations.";
+  if (connection.scopes?.includes("receiving")) return "Replies to this business's email arrive in Conversations.";
   if (connection.last_error_code === RESEND_REPLIES_ELSEWHERE) return ELSEWHERE_LINE;
   if (connection.last_error_code === RESEND_REPLY_DOMAIN_REFUSED) {
     return "Replies are not read yet: Resend did not set the reply subdomain up (the account may be at its plan's domain limit, another Resend account may hold the name, or this account may use it for sending). If the account is at its domain limit, remove a domain you no longer use in Resend, then press Check again.";

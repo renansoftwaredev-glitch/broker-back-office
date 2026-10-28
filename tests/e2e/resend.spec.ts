@@ -106,7 +106,7 @@ test.describe.serial("resend", () => {
     replies.dnsAdded = true;
     await resendCard.getByRole("button", { name: "Check again" }).click();
     await expect(resendCard).toContainText(`Replies, reply.${DOMAIN}: Replies arrive in Conversations`);
-    await expect(resendCard).toContainText("Replies to this client's email arrive in Conversations.");
+    await expect(resendCard).toContainText("Replies to this business's email arrive in Conversations.");
 
     const { event } = resend.receive(account!, { from: "sam.e2e@newcomer.example.test", name: "Sam Rivera", to: [`reply@reply.${DOMAIN}`], subject: "Do you do roofs?", text: "Hi, do you do roofs?" });
     const [hook] = account!.webhooks;

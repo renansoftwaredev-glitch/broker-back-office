@@ -170,7 +170,7 @@ test("an automatic answer is read from Precedence and the X-Autoreply family; he
 
 // EN477 I1: the card at rest says whether replies arrive here, are read by another client on the same domain, or wait for the record
 test("the card at rest says where replies go", () => {
-  expect(repliesLine({ scopes: ["receiving"], last_error_code: null })).toBe("Replies to this client's email arrive in Conversations.");
+  expect(repliesLine({ scopes: ["receiving"], last_error_code: null })).toBe("Replies to this business's email arrive in Conversations.");
   // EN478 R6: in a business owner's words, naming no other client
   expect(repliesLine({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" })).toBe(
     "Replies to this domain are read in another business's account in your agency, which sends from the same domain. This business's email goes out with no reply address, so replies go to its From address.",
