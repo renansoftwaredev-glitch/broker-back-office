@@ -141,11 +141,14 @@ describe("an ended lead (R6c-3's state ended)", () => {
   // R6c-4 merge gate (C232): every hold that can end a prospecting lead (held_too_long:<code>): the outreach gate's holds, read from the send
   // gate's outreach branch, and the engine's own holds of an outreach step
   it("says every hold R6c-4 can end a lead with, in words", () => {
-    const sql = readFileSync("supabase/migrations/20261028031742_outreach_replies.sql", "utf8"); // the newest send gate (R6d-1)
+    const sql = readFileSync("supabase/migrations/20261028112956_outreach_answers.sql", "utf8"); // the newest send gate (R6d-2, EN479 M1)
     const gate = sql.slice(sql.indexOf("create or replace function private.send_gate("));
     const branch = gate.slice(gate.indexOf("if p_purpose = 'outreach' then"), gate.indexOf("return private.gate_result('send', null, null, null, false);"));
-    const fromGate = [...branch.matchAll(/gate_result\('hold', '([A-Z0-9_]+)'/g)].map((m) => m[1]!);
-    expect(fromGate).toEqual(expect.arrayContaining(["OB049", "OB052"]));
+    // a wait the prospect asked for (OB054) never ends a lead: outbound_held_end passes it over, so it needs no words here
+    const heldEnd = sql.slice(sql.indexOf("create or replace function public.outbound_held_end("));
+    expect(heldEnd).toContain("and e.error_code is distinct from 'OB054'");
+    const fromGate = [...branch.matchAll(/gate_result\('hold', '([A-Z0-9_]+)'/g)].map((m) => m[1]!).filter((code) => code !== "OB054");
+    expect(fromGate).toEqual(expect.arrayContaining(["OB049", "OB052", "OB033"]));
     const engine = ["TRANSIENT", "CLOSED_DAY", "OB015", "OB011", "CONNECTION_INVALID", "GATE_ERROR", "ZONE_NEEDED"]; // step.ts holds of an outreach send
     for (const code of [...fromGate, ...engine]) {
       const words = endedWords(`held_too_long:${code.toLowerCase()}`);
@@ -153,6 +156,7 @@ describe("an ended lead (R6c-3's state ended)", () => {
       expect(words, code).not.toMatch(/_|\bob\d/i);
     }
     expect(endedWords("held_too_long:ob049")).toBe("Ended: it waited more than 5 business days to send, because its address source was stopped");
+    expect(endedWords("held_too_long:ob033")).toBe("Ended: it waited more than 5 business days to send, because a fact it quoted was out of date or no longer open");
     // EN472 W3: OB015 also holds a mailbox whose mail could not be read for 30 minutes
     expect(endedWords("held_too_long:ob015")).toBe("Ended: it waited more than 5 business days to send, because its mailbox was not connected or its mail could not be read");
   });
