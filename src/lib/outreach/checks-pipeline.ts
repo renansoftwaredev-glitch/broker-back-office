@@ -6,7 +6,8 @@
 import { DbError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { type FactCheck, factInputSha256 } from "./fact-check";
+import type { FactCheck } from "./fact-check";
+import { factInputSha256 } from "./fact-input";
 import type { FactSheet } from "./fact-sheet";
 import { type CheckCtx, type RuleProblem, rulesCheck } from "./rules-check";
 import { contentSha256, type DraftStructure, draftStructureSchema, type RenderCtx, type RenderedDraft, renderDraft } from "./structure";
