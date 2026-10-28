@@ -1,8 +1,9 @@
 // Task R6d-1 (lead engine spec rev 8 R6d "Reading": "Stop words first, then ai_classify into: interested, wants a time, has a question, not now
 // (date), not interested, wrong person, out of office, bounce or auto-reply, spam or abuse, stop"; EN428 C29): a reply's label. The new text
-// above the quoted thread (replyText) is read; the stop words decide first, with no model call (the texts' own opt-out reading, classifyInbound,
-// plus the phrases people use in email, above the signature and outside footer lines: a stop phrase always labels stop), then an explicit
-// complaint ("this is spam", "marking you as spam") labels spam (fix round 1, EN468 Y4, Y6); anything else goes to the model through the
+// above the quoted thread (replyText) is read; the stop words decide first, with no model call: an explicit complaint ("this is spam",
+// "marking you as spam") labels spam, even beside a stop phrase (fix round 1, EN468 Y4; fix round 2, EN470 Z2); else a stop phrase (the texts'
+// own opt-out reading, classifyInbound, plus the phrases people use in email, above the signature and outside list-footer lines, EN468 Y6) or
+// a first-person request on any line (EN470 Z3) labels stop; anything else goes to the model through the
 // account's AI caps as every AI step does (ai_step_facts: having AI, the healthcare exclusion, the month's dollar cap; the plan's written replies
 // taken first; its cost added after). No label (null) when the model cannot be asked or answers none: a person labels it on the Replies board.
 // Labels are messages.reply_label's closed list; what each does is the database's (outreach_reply_settle). Logs carry codes only.
@@ -105,24 +106,41 @@ const COMPLAINTS = [
   "marked as spam",
   "flagged as spam",
 ].map(normalise);
+// Fix round 2 (EN470 Z3) [A]: a person asking for themselves ("I'd like to opt out", "please unsubscribe me"): a stop on any line of the reply,
+// a footer's or the signature's included, read line by line (words that only meet across a line break are not one)
+const FIRST_PERSON = [
+  "please unsubscribe",
+  "unsubscribe me",
+  "unsubscribe us",
+  "opt me out",
+  "opt us out",
+  "please opt out",
+  ...["i want", "i would like", "id like", "we want", "we would like", "wed like"].flatMap((who) => [`${who} to opt out`, `${who} to unsubscribe`]),
+].map(normalise);
 // Fix round 1 (EN468 Y6 + Q2): what the stop words never read: a prospect's signature (from an RFC 3676 "-- " line, or a bare "--" line) and
-// mailing-footer lines (their own "to opt out of …", "if you no longer wish to receive …"), so a footer is never their request to stop
+// their list's footer lines. Fix round 2 (EN470 Z3): a list-footer line only: one that tells the reader how to unsubscribe ("To unsubscribe,
+// click …", "To opt out of …"), why they got it ("You are receiving this because …") or "If you no longer wish to receive …"
 const SIGNATURE = /^--[ \t]*$/m;
 const FOOTER_LINE =
-  /\b(?:to (?:opt[ -]?out|unsubscribe) (?:of|from)|if you (?:no longer|do not|don't) wish to receive|you (?:are receiving|received) this (?:email|message)|this (?:email|message) (?:and any attachments|is confidential|may contain)|confidentiality notice|click here to unsubscribe|unsubscribe from (?:this|these|our)|manage (?:your )?(?:email )?preferences|update your (?:email )?preferences)\b/i;
-/** The part of a reply the stop words read: above a signature line, without mailing-footer lines. */
+  /^\s*(?:to (?:unsubscribe|opt[ -]?out)\b|you(?: are|'re| were)? receiv(?:ing|ed) this\b.*\bbecause\b|if you (?:no longer|do not|don't) wish to receive\b|click here to (?:unsubscribe|opt[ -]?out)\b)/i;
+/** The part of a reply the stop words read: above a signature line, without list-footer lines. */
 export function stopText(text: string): string {
   const cut = SIGNATURE.exec(text);
   return (cut ? text.slice(0, cut.index) : text).split("\n").filter((line) => !FOOTER_LINE.test(line)).join("\n");
 }
 
-/** The stop words' label, before any model call: stop (a stop phrase always wins), spam (an explicit complaint), or null. */
+/**
+ * The stop words' label, before any model call: spam (an explicit complaint, which beats a stop phrase: fix round 2, EN470 Z2; spam's blocks
+ * include stop's client block), stop (a stop phrase, or a first-person request on any line), or null.
+ */
 export function stopRule(text: string): "stop" | "spam" | null {
   const own = stopText(text);
   const kind = classifyInbound(own);
   const words = ` ${normalise(own)} `;
+  if (COMPLAINTS.some((phrase) => words.includes(` ${phrase} `))) return "spam";
   if (kind === "opt_out_keyword" || kind === "opt_out_phrase" || EMAIL_STOPS.some((phrase) => words.includes(` ${phrase} `))) return "stop";
-  return COMPLAINTS.some((phrase) => words.includes(` ${phrase} `)) ? "spam" : null;
+  const lines = text.split("\n").map((line) => ` ${normalise(line)} `);
+  return lines.some((line) => FIRST_PERSON.some((phrase) => line.includes(` ${phrase} `))) ? "stop" : null;
 }
 
 // ---------------------------------------------------------------- the model

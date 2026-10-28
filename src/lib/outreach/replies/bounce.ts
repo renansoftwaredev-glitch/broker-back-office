@@ -11,6 +11,8 @@
 // only as the message's own top-level report, or from a mailer daemon or postmaster with a status in it; a report forwarded inside a reply
 // (message/rfc822) is the reply's attachment: never read as a bounce, and never the reply's text. Google's warnings are a suspension or a
 // sending limit only, never a security or sign-in notice.
+// Fix round 2 (Ruling EN470 Z8): a top-level delivery-report header is a DSN even without an inline report part; without a report, the last
+// status in the notice decides; Microsoft 365's 5.4.1 "Recipient address rejected" is hard.
 
 export type GmailPart = { mimeType?: string; filename?: string; headers?: { name: string; value: string }[]; body?: { data?: string; size?: number }; parts?: GmailPart[] };
 export type GmailMessage = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; payload?: GmailPart };
@@ -84,6 +86,9 @@ const DAEMON = /^(mailer-daemon|postmaster)@/i;
 // Gmail's own sending limit (Workspace "Gmail sending limits": 550 5.4.5 Daily user sending limit exceeded)
 const LIMIT = /\b5\.4\.5\b|limit for sending mail|sending limit|sending quota/i;
 const STATUS = /\b([245])\.(\d{1,3})\.(\d{1,3})\b/;
+const STATUSES = new RegExp(STATUS.source, "g");
+// Microsoft 365's 5.4.1 for a recipient that does not exist (directory-based edge blocking): "550 5.4.1 Recipient address rejected: Access denied"
+const NO_RECIPIENT = /recipient address rejected|recipient not found/i;
 
 // The per-recipient fields of a message/delivery-status part (folded lines unfolded): the first recipient block that says what happened.
 function recipientFields(text: string): Record<string, string> | null {
@@ -100,11 +105,14 @@ function recipientFields(text: string): Record<string, string> | null {
 }
 const recipientOf = (value: string | undefined) => (value ? addressOf(value.replace(/^[a-z0-9-]+\s*;\s*/i, "")) : null);
 
-/** A status's class: 5.1.x and 5.2.1 hard, 5.7.x rejected, any other (or none) soft. */
-export function classOf(status: string | null): BounceClass {
+/**
+ * A status's class: 5.1.x and 5.2.1 hard, and 5.4.1 when the notice's `words` say the recipient was not found (Microsoft 365's; fix round
+ * 2, EN470 Z8); 5.7.x rejected; any other (or none) soft.
+ */
+export function classOf(status: string | null, words = ""): BounceClass {
   const m = status ? STATUS.exec(status) : null;
   if (!m || m[1] !== "5") return "soft";
-  if (m[2] === "1" || (m[2] === "2" && m[3] === "1")) return "hard";
+  if (m[2] === "1" || (m[2] === "2" && m[3] === "1") || (m[2] === "4" && m[3] === "1" && NO_RECIPIENT.test(words))) return "hard";
   return m[2] === "7" ? "rejected" : "soft";
 }
 
@@ -114,18 +122,23 @@ export function classOf(status: string | null): BounceClass {
  * thread) and its class.
  */
 export function readDsn(mail: Mail): DsnBounce | "limit" | "delivered" | null {
+  const type = mail.headers["content-type"];
   const report = mail.parts.find((p) => p.type === "message/delivery-status" && p.top && !p.nested);
-  const topReport = report !== undefined && /^multipart\/report/i.test(mail.headers["content-type"] ?? "multipart/report");
+  // fix round 2 (EN470 Z8): the message's own header saying it is a delivery report makes it one, its report part inline or not (an
+  // Exchange notice's may be an attachment)
+  const reportHeader = /^multipart\/report\b/i.test(type ?? "") && /report-type\s*=\s*"?delivery-status/i.test(type ?? "");
+  const topReport = reportHeader || (report !== undefined && /^multipart\/report/i.test(type ?? "multipart/report"));
   const notices = mail.parts.filter((p) => !p.nested && (p.type.startsWith("text/") || p.type === "message/delivery-status")).map((p) => p.text).join("\n");
   const daemon = DAEMON.test(mail.from ?? "") && (STATUS.test(notices) || mail.headers["x-failed-recipients"] !== undefined);
   if (!topReport && !daemon) return null;
   if (LIMIT.test(`${mail.subject}\n${notices}`)) return "limit";
-  const fields = topReport ? recipientFields(report.text) : null;
+  const fields = topReport && report ? recipientFields(report.text) : null;
   const action = fields?.action?.toLowerCase();
-  const status = STATUS.exec(fields?.status ?? "")?.[0] ?? STATUS.exec(notices)?.[0] ?? null;
+  // the report's Status, else the last status in the notice (EN470 Z8: a transcript's "250 2.1.0 Sender OK" comes before its "550 5.1.1")
+  const status = STATUS.exec(fields?.status ?? "")?.[0] ?? [...notices.matchAll(STATUSES)].at(-1)?.[0] ?? null;
   if (action === "delivered" || action === "relayed" || action === "expanded" || status?.startsWith("2.")) return "delivered";
   const recipient = recipientOf(fields?.["final-recipient"]) ?? recipientOf(fields?.["original-recipient"]) ?? addressOf(mail.headers["x-failed-recipients"]?.split(",")[0]);
-  return { recipient, class: classOf(status) };
+  return { recipient, class: classOf(status, `${fields?.["diagnostic-code"] ?? ""}\n${notices}`) };
 }
 
 // ---------------------------------------------------------------- Google's own warnings

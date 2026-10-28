@@ -125,6 +125,31 @@ describe("readDsn", () => {
     expect(readDsn(mail)).toBeNull();
     expect(mail.text).toBe("Yes interested! FYI my old address bounced, see attached.");
   });
+  // fix round 2 (EN470 Z8)
+  test("a delivery-report header whose report part is not inline (an attachment) is still a bounce, never a reply", () => {
+    // an Exchange notice: from the server's own address (no mailer-daemon or postmaster), its report an attachment (Gmail's attachmentId, no data)
+    const exchange = (o: Parameters<typeof dsn>[0]) => {
+      const m = dsn(o);
+      m.payload!.headers = m.payload!.headers!.map((h) => (h.name === "From" ? { name: "From", value: "Microsoft Outlook <MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@harbor.example>" } : h));
+      m.payload!.parts![1] = { mimeType: "message/delivery-status", filename: "details.txt", body: { size: 300 } };
+      return readMail(m);
+    };
+    expect(readDsn(exchange({ notice: "Delivery has failed to these recipients: maria@harbor.example. 550 5.1.1 RESOLVER.ADR.RecipNotFound" }))).toEqual({ recipient: null, class: "hard" });
+    expect(readDsn(exchange({ notice: "Delivery has failed." }))).toEqual({ recipient: null, class: "soft" });
+  });
+  test("a daemon notice without a report: its last status decides", () => {
+    const transcript = message({ From: "MAILER-DAEMON@mail.example", Subject: "Undelivered Mail Returned to Sender" }, { mimeType: "text/plain", body: {
+      data: b64("This is the mail system at host mail.example.\n\nMAIL FROM: 250 2.1.0 Sender OK\nRCPT TO:<jo@gone.example>: 550 5.1.1 <jo@gone.example>: Recipient address rejected: User unknown") } });
+    expect(readDsn(readMail(transcript))).toEqual({ recipient: null, class: "hard" });
+    const delivered = message({ From: "MAILER-DAEMON@mail.example", Subject: "Delivery report" }, { mimeType: "text/plain", body: {
+      data: b64("First try: 451 4.4.1 no answer. Second try: 250 2.0.0 OK, delivered.") } });
+    expect(readDsn(readMail(delivered))).toBe("delivered");
+  });
+  test("Microsoft 365's 5.4.1 Recipient address rejected (the recipient does not exist) is hard; another 5.4.1 stays soft", () => {
+    const microsoft = dsn({ action: "failed", status: "5.4.1", notice: "550 5.4.1 Recipient address rejected: Access denied. AS(201806281) [BN8NAM12FT004.eop-nam12.prod.protection.outlook.com]" });
+    expect(readDsn(readMail(microsoft))).toEqual({ recipient: "maria@harbor.example", class: "hard" });
+    expect(readDsn(readMail(dsn({ action: "failed", status: "5.4.1", notice: "No answer from host." })))).toMatchObject({ class: "soft" });
+  });
   test("a bounce notice reads its own report, never one inside the original message it carries", () => {
     const own = dsn({ action: "failed", status: "5.1.1" });
     const nested: GmailPart = { mimeType: "message/rfc822", parts: [{ mimeType: "multipart/report", parts: [

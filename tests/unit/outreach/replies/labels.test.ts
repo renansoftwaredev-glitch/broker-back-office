@@ -56,7 +56,8 @@ describe("replyText", () => {
 });
 
 describe("stopRule: stop words before any model call", () => {
-  // fix round 1 (EN468 Y4): a stop phrase always labels stop; spam only from an explicit complaint about our mail (or the model)
+  // fix round 1 (EN468 Y4): spam only from an explicit complaint about our mail (or the model); fix round 2 (EN470 Z2): an explicit complaint
+  // beats a stop phrase (spam's blocks include stop's client block); stop words alone stay stop
   test.each([
     ["remove me", "stop"],
     ["Please remove me from your list.", "stop"],
@@ -68,7 +69,9 @@ describe("stopRule: stop words before any model call", () => {
     ["Take us off your list", "stop"],
     ["Stop emailing me", "stop"],
     ["no more emails", "stop"],
-    ["This is spam. Remove us and don't email again.", "stop"],
+    ["This is spam. Remove us and don't email again.", "spam"],
+    ["Reported as spam. Unsubscribe me now.", "spam"],
+    ["Stop emailing us or we're marking you as spam.", "spam"],
     ["Stop emailing me, this is harassment.", "stop"],
     ["remove me or I will report you for abuse", "stop"],
     ["Please remove me, I already get enough spam.", "stop"],
@@ -89,13 +92,31 @@ describe("stopRule: stop words before any model call", () => {
   // EN468 Y6 + Q2: a prospect's own signature and footer lines never make a stop
   test.each([
     "Sure, send it over.\n\nJohn Smith\nSmith HVAC\nTo opt out of marketing emails from Smith HVAC, reply to this message.",
-    "Interested!\n-- \nJohn Smith\nSmith HVAC | Remove me from your mind? Never.",
+    "Interested!\n-- \nJohn Smith\nSmith HVAC | No more emails to sort: we file them for you.",
     "Yes please.\n--\nDee\nTo unsubscribe from our newsletter, click here.",
     "Sounds good.\nIf you no longer wish to receive these emails, unsubscribe here.",
     "Call me Thursday.\nYou are receiving this email because you opted in at our site. Opt out anytime.",
-  ])("a signature or footer line: %s → no stop", (text) => expect(stopRule(text)).toBeNull());
+    "Call me Thursday.\nYou're receiving this because you signed up. Unsubscribe",
+    "Sure.\nTo unsubscribe, click here.",
+  ])("a signature or list-footer line: %s → no stop", (text) => expect(stopRule(text)).toBeNull());
   test("a stop above the signature still stops", () => {
     expect(stopRule("Please remove me.\n-- \nJohn Smith")).toBe("stop");
+  });
+  // fix round 2 (EN470 Z3): a first-person request is a stop on any line of the reply, a footer's or the signature's included; the footer rule
+  // drops list-footer lines only
+  test.each([
+    "I'd like to opt out of these emails.",
+    "Please unsubscribe from this list.",
+    "I want to unsubscribe from your emails, thanks.",
+    "We would like to opt out.",
+    "Please unsubscribe us.",
+    "Opt me out please",
+    "Thanks.\n-- \nJohn\nPlease unsubscribe me.",
+    "Got it.\nTo unsubscribe me from this, I'd like to opt out.",
+    "Do not email us. We asked to unsubscribe last month.", // a line that only mentions unsubscribing is no list footer
+  ])("a first-person request: %s → stop", (text) => expect(stopRule(text)).toBe("stop"));
+  test("lines are read one by one: words that only meet across a line break are no request", () => {
+    expect(stopRule("Yes please\n--\nUnsubscribe link below")).toBeNull();
   });
 });
 
