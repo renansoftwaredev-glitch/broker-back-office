@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(82);
+select plan(83);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -339,7 +339,19 @@ update outbound_runs set workflow_id = (select id from workflows where name = 'P
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
   select w.client_id, w.id, w.current_version_id, pg_temp.id(v.k || '.contact'), 'contact', pg_temp.id(v.k || '.contact'), 'active', 'n_send2', v.code, '2027-02-02 05:00+00'
   from workflows w, (values ('uma', 'OB054'), ('olga', 'OB054'), ('paula', 'OUTREACH_WINDOW')) v (k, code) where w.name = 'Prospecting';
-create function pg_temp.woken(p_k text) returns boolean language sql as $$ select next_run_at <= now() from enrollments where contact_id = pg_temp.id(p_k || '.contact') $$;
+-- and uma in a workflow no prospecting run uses, held with the same code: never woken
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Other', '{}', true, '{manual}' from fx;
+insert into workflow_versions (client_id, workflow_id, version, definition) select a, (select id from workflows where name = 'Other'), 1, '{"nodes": []}' from fx;
+update workflows set current_version_id = (select v.id from workflow_versions v where v.workflow_id = workflows.id) where name = 'Other';
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
+  select w.client_id, w.id, w.current_version_id, pg_temp.id('uma.contact'), 'contact', pg_temp.id('uma.contact'), 'active', 'n_send2', 'OB054', '2027-02-02 05:00+00'
+  from workflows w where w.name = 'Other';
+create function pg_temp.woken(p_k text) returns boolean language sql as $$
+  select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id(p_k || '.contact') and w.name = 'Prospecting'
+$$;
+create function pg_temp.other_woken() returns boolean language sql as $$
+  select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id('uma.contact') and w.name = 'Other'
+$$;
 -- fix round (EN479 M3): a task the owner finished stays done when the same day is kept again; a new day opens it again
 update tasks set done_at = now() where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply');
 select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), '2027-02-01');
@@ -356,13 +368,14 @@ reset role;
 select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), (now() at time zone 'America/New_York')::date);
 select is(pg_temp.woken('uma'), true, 'a changed day wakes their follow-up held for the wait');
 select is(pg_temp.woken('olga') or pg_temp.woken('paula'), false, 'and no one else''s, nor a hold of another kind');
+select is(pg_temp.other_woken(), false, 'nor theirs in a workflow no prospecting run uses');
 select is((select done_at is null and (due_at at time zone 'America/New_York')::date = (now() at time zone 'America/New_York')::date from tasks
            where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply')), true, 'and opens its task again on the new day');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
 select lives_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('uma.answer1')), 'from that day, the answer to a not-now reply goes');
 reset role;
-update enrollments set next_run_at = '2027-02-02 05:00+00' where contact_id = pg_temp.id('uma.contact');
+update enrollments set next_run_at = '2027-02-02 05:00+00' where contact_id = pg_temp.id('uma.contact') and workflow_id = (select id from workflows where name = 'Prospecting');
 update messages set reply_label = 'interested' where id = pg_temp.id('uma.reply');
 select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), null);
 select is((select waits_until is null and (select done_at is not null from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply'))
