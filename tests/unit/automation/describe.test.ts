@@ -165,6 +165,10 @@ const NOT_REASONS: Record<string, string> = {
   // Task R5b-1: a booking that stopped waiting for Google's busy times; logged by code, never a run's reason
   GOOGLE_BUSY_SLOW: "a booking made on the busy times already saved because Google was slow",
   BUSY_EVENTS_CAPPED: "a connected Google calendar with more events in the window than one read takes (logged; fix round 1, m3)",
+  // Task R6d-3: a reply to the client's Resend email the app could not file (no sender address, no contact could be made); logged by code
+  // on the webhook, never a run's reason
+  RESEND_INBOUND_NO_SENDER: "a received email with no sender address",
+  RESEND_INBOUND_NO_CONTACT: "a received email whose sender could not become a contact",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);
