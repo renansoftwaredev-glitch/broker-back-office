@@ -135,3 +135,25 @@ test("a received email reads as its sender, name, subject and text; HTML only be
   expect(readReceived({ ...base, from: "not an address" })).toBeNull();
   expect(readReceived(null)).toBeNull();
 });
+
+// EN477 M5: mail that says it is automatic without Auto-Submitted is automatic too (Precedence auto_reply, bulk, junk or list; X-Autoreply,
+// X-Autorespond or X-Auto-Response-Suppress there at all). M8: the Receiving API gives headers as an object [R]; a list of name/value pairs
+// reads the same.
+test("an automatic answer is read from Precedence and the X-Autoreply family; headers read as an object or a list of name/value pairs", () => {
+  const base = { from: "ana@example.test", subject: "Re: Hi", text: "Away until Monday.", html: null };
+  const automatic = [["Precedence", "auto_reply"], ["precedence", "Bulk"], ["Precedence", " junk "], ["Precedence", "list"], ["X-Autoreply", "yes"], ["X-Autorespond", "1"], ["X-Auto-Response-Suppress", "All"]];
+  for (const [name, value] of automatic) {
+    expect(readReceived({ ...base, headers: { [name!]: value } })!.automatic, `${name}: ${value}`).toBe(true);
+    expect(readReceived({ ...base, headers: [{ name, value }] })!.automatic, `[${name}: ${value}]`).toBe(true);
+  }
+  for (const headers of [{ precedence: "first-class" }, { "x-mailer": "Phone" }, {}, [{ name: "Precedence", value: "normal" }]]) {
+    expect(readReceived({ ...base, headers })!.automatic, JSON.stringify(headers)).toBe(false);
+  }
+  // the list shape reads the From display name and Auto-Submitted as the object shape does; entries that are not name/value pairs are skipped
+  expect(readReceived({ ...base, headers: [{ name: "From", value: '"Ana Lopez" <ana@example.test>' }, { name: "Auto-Submitted", value: "auto-replied" }] })).toMatchObject({
+    first: "Ana",
+    last: "Lopez",
+    automatic: true,
+  });
+  expect(readReceived({ ...base, headers: [null, { name: 5, value: "x" }, "From: x", { name: "From", value: "Bo Ray <bo@example.test>" }] })).toMatchObject({ first: "Bo", automatic: false });
+});

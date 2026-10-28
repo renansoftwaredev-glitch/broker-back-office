@@ -64,15 +64,35 @@ export function readReceived(answer: unknown): Received | null {
   const given = text(answer.from) ?? ""; // the bare address (Resend's docs); "Name <address>" read too, should it come
   const from = (/<([^>]+)>/.exec(given)?.[1] ?? given).trim().toLowerCase();
   if (!EMAIL.safeParse(from).success) return null;
-  const headers = isRecord(answer.headers) ? Object.fromEntries(Object.entries(answer.headers).map(([k, v]) => [k.toLowerCase(), text(v)])) : {};
+  const headers = headersOf(answer.headers);
   const raw = text(answer.text)?.trim() ? text(answer.text)! : text(answer.html) ? htmlText(text(answer.html)!) : "";
   const whole = raw.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   // the reply's own words above the quoted thread (R6d-1's replyText: our email is already in the thread); all quote keeps the text
   const body = replyText(whole) || whole.slice(0, MAX_BODY);
   const subject = text(answer.subject)?.trim().slice(0, MAX_SUBJECT) || null;
-  // RFC 3834: Auto-Submitted other than "no" is an automatic answer (an out-of-office): kept in the thread, ends nothing
-  const auto = headers["auto-submitted"];
-  return { from, ...nameOf(headers.from ?? null), subject, body, automatic: !!auto && auto.trim().toLowerCase() !== "no" };
+  return { from, ...nameOf(headers.from ?? null), subject, body, automatic: automaticMail(headers) };
+}
+
+// An automatic answer (an out-of-office, a list's mail): kept in the thread, ends nothing. RFC 3834's Auto-Submitted other than "no"; EN477
+// M5: also Precedence auto_reply, bulk, junk or list, and X-Autoreply, X-Autorespond or X-Auto-Response-Suppress there at all (the
+// headers older and hosted autoresponders send instead).
+const AUTO_PRECEDENCE = new Set(["auto_reply", "bulk", "junk", "list"]);
+const AUTO_FLAGS = ["x-autoreply", "x-autorespond", "x-auto-response-suppress"];
+function automaticMail(headers: Record<string, string | null>): boolean {
+  const submitted = headers["auto-submitted"]?.trim().toLowerCase();
+  if (submitted && submitted !== "no") return true;
+  if (AUTO_PRECEDENCE.has(headers.precedence?.trim().toLowerCase() ?? "")) return true;
+  return AUTO_FLAGS.some((name) => typeof headers[name] === "string");
+}
+
+// The email's headers by lower-case name. Resend's Receiving API gives an object of name to value [R:
+// https://resend.com/docs/api-reference/emails/retrieve-received-email]; EN477 M8: a list of {name, value} pairs reads the same, entries
+// of any other shape are skipped.
+function headersOf(given: unknown): Record<string, string | null> {
+  const pairs: [string, unknown][] = Array.isArray(given)
+    ? given.filter((h): h is { name: string; value: unknown } => isRecord(h) && typeof h.name === "string").map((h) => [h.name, h.value])
+    : isRecord(given) ? Object.entries(given) : [];
+  return Object.fromEntries(pairs.map(([name, value]) => [name.toLowerCase(), text(value)]));
 }
 
 export type InboundOutcome = "stored" | "duplicate" | "ignored" | "unreadable";

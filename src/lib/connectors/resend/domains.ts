@@ -7,7 +7,8 @@ import { resendCall } from "./client";
 
 type Domain = { id: string; name: string; status: string; records?: unknown; capabilities?: unknown };
 type Webhook = { id: string; endpoint?: unknown; signing_secret?: unknown; events?: unknown };
-// Task R6d-3: the reply subdomain receives only (create-domain's capabilities; at least one must be enabled)
+// Task R6d-3: the reply subdomain receives only (create-domain's capabilities, each 'enabled' or 'disabled'; at least one must be enabled)
+// [R: https://resend.com/docs/api-reference/domains/create-domain]
 const RECEIVING_ONLY = { sending: "disabled", receiving: "enabled" } as const;
 
 // ponytail: the first page of the account's domains (Free 3, Pro 10, row 43); an account with more than a page may add the name again,
@@ -74,7 +75,8 @@ export async function readDomain(clientId: number, key: string, id: string): Pro
 export async function ensureWebhook(clientId: number, key: string, endpoint: string): Promise<string> {
   const listed = await resendCall<{ data?: Webhook[] }>(clientId, key, "/webhooks");
   const found = (Array.isArray(listed.data) ? listed.data : []).find((w) => w.endpoint === endpoint && typeof w.signing_secret === "string");
-  // Task R6d-3: a webhook made before email.received was asked for hears it from the next connect on (update-webhook: PATCH its events)
+  // Task R6d-3: a webhook made before email.received was asked for hears it from the next connect on (update-webhook: PATCH /webhooks/{id}
+  // with its events [R: https://resend.com/docs/api-reference/webhooks/update-webhook])
   const events = Array.isArray(found?.events) ? found.events : [];
   if (found && RESEND_EVENTS.some((e) => !events.includes(e))) {
     await resendCall<unknown>(clientId, key, `/webhooks/${encodeURIComponent(found.id)}`, { method: "PATCH", body: { events: RESEND_EVENTS } });
