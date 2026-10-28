@@ -49,12 +49,15 @@ export type GmailMock = GoogleMock & {
   history: { id: number; messageId: string }[];
   /** A history.list start below this is out of date: 404. */
   expiredBefore: number;
-  /** The next inbox reads' answers instead, in order: any read, or only the reads `on` names (history, a message, the list). */
-  failReadNext: { status: number; body: unknown; on?: "history" | "message" | "list" }[];
+  /** The next inbox reads' answers instead, in order: any read, or only the reads `on` names (history, a message, the list), after letting
+   * `skip` of those reads through (R6d-1 fix round 2). */
+  failReadNext: { status: number; body: unknown; on?: "history" | "message" | "list"; skip?: number }[];
   /** Every history.list's startHistoryId, messages.get's id and messages.list's q, in order. */
   historyReads: string[];
   messageReads: string[];
   listReads: string[];
+  /** R6d-1 fix round 2: each messages.list's pageToken ("" for the first page), in order. */
+  listTokens: string[];
   /** Puts a message in the inbox as a new history record; its id. */
   deliver(message: Delivery): string;
   /** R6d-1 fix round 1: the thread the next sends go in (null: each its own, its id); the list's page size (null: maxResults). */
@@ -141,10 +144,11 @@ export async function startGmailMock(options: { port?: number; clientId: string;
     inbox: new Map<string, InboxMessage>(),
     history: [] as { id: number; messageId: string }[],
     expiredBefore: 0,
-    failReadNext: [] as { status: number; body: unknown; on?: "history" | "message" | "list" }[],
+    failReadNext: [] as { status: number; body: unknown; on?: "history" | "message" | "list"; skip?: number }[],
     historyReads: [] as string[],
     messageReads: [] as string[],
     listReads: [] as string[],
+    listTokens: [] as string[],
     sendThreadId: null as string | null,
     listPageSize: null as number | null,
     deliver(message: Delivery): string {
@@ -176,11 +180,15 @@ function readInbox(mock: GmailMock, request: IncomingMessage, path: string, toke
   const notFound = () => json(404, { error: { code: 404, message: "Requested entity was not found.", errors: [{ reason: "notFound" }], status: "NOT_FOUND" } });
   const messagePath = "/gmail/v1/users/me/messages/";
   if (path === "/gmail/v1/users/me/history") mock.historyReads.push(query.get("startHistoryId") ?? "");
-  else if (path === "/gmail/v1/users/me/messages") mock.listReads.push(query.get("q") ?? "");
-  else mock.messageReads.push(path.slice(messagePath.length));
+  else if (path === "/gmail/v1/users/me/messages") {
+    mock.listReads.push(query.get("q") ?? "");
+    mock.listTokens.push(query.get("pageToken") ?? "");
+  } else mock.messageReads.push(path.slice(messagePath.length));
   const kind = path === "/gmail/v1/users/me/history" ? "history" : path === "/gmail/v1/users/me/messages" ? "list" : "message";
   const at = mock.failReadNext.findIndex((f) => f.on === undefined || f.on === kind);
-  const fail = at === -1 ? undefined : mock.failReadNext.splice(at, 1)[0];
+  const skipped = at !== -1 && (mock.failReadNext[at]!.skip ?? 0) > 0;
+  if (skipped) mock.failReadNext[at]!.skip! -= 1;
+  const fail = at === -1 || skipped ? undefined : mock.failReadNext.splice(at, 1)[0];
   if (fail) return json(fail.status, fail.body);
   const max = Number(query.get("maxResults") ?? 100);
   if (path === "/gmail/v1/users/me/history") {
@@ -209,7 +217,10 @@ function readInbox(mock: GmailMock, request: IncomingMessage, path: string, toke
     const spam = query.get("includeSpamTrash") === "true";
     const matching = [...mock.inbox.values()].reverse().filter((m) => Number(m.internalDate) >= after
       && (labels.length === 0 || labels.some((l) => m.labelIds.includes(l))) && (spam || !m.labelIds.includes("SPAM")));
-    const from = Number(query.get("pageToken") ?? 0);
+    const token = query.get("pageToken");
+    // a page token this list never gave is Gmail's 400
+    if (token !== null && !/^[0-9]+$/.test(token)) return json(400, { error: { code: 400, message: "Invalid pageToken", errors: [{ reason: "invalidArgument" }], status: "INVALID_ARGUMENT" } });
+    const from = Number(token ?? 0);
     const size = Math.min(max, mock.listPageSize ?? max);
     const page = matching.slice(from, from + size);
     return json(200, {

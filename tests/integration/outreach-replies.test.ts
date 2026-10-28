@@ -19,7 +19,7 @@ import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
 import { releaseLeads } from "@/lib/outreach/release";
 import { pollMailbox } from "@/lib/outreach/replies/poll";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 import { type GmailMock, type MockPart, startGmailMock } from "./mocks/gmail";
@@ -101,7 +101,8 @@ async function sentLead(): Promise<Sent> {
 }
 const runOf = async (contactId: number) => ok(await admin.from("enrollments").select("status, error_code, node_id").eq("workflow_id", workflowId).eq("contact_id", contactId).single(), "the run");
 const box = async (id: number) =>
-  ok(await admin.from("sender_mailboxes").select("history_id, readable, paused_kind, paused_reason, google_warning_at, last_poll_at, backlog_pending, poll_failing_since").eq("id", id).single(), "the mailbox");
+  ok(await admin.from("sender_mailboxes").select("history_id, readable, paused_kind, paused_reason, google_warning_at, last_poll_at, backlog_pending, poll_failing_since, resync_after, resync_page")
+    .eq("id", id).single(), "the mailbox");
 const blocked = (email: string, client = own) =>
   (superuserQuery(`select private.outreach_blocked(${client}, '${email}', null, '+12125550100') as source`) as { source: string | null }[])[0]!.source;
 const replyOf = async (gmailId: string) =>
@@ -121,6 +122,7 @@ const dsnFor = (s: Sent, o: { action?: string; status?: string; recipient?: bool
 });
 const daemon = "Mail Delivery Subsystem <mailer-daemon@googlemail.com>";
 const GMAIL_500 = { status: 500, body: { error: { code: 500, message: "Backend Error", errors: [{ reason: "backendError" }] } } };
+const GMAIL_400 = { status: 400, body: { error: { code: 400, message: "Invalid id value", errors: [{ reason: "invalidArgument" }] } } };
 
 beforeAll(async () => {
   vi.stubEnv("APP_URL", APP);
@@ -264,7 +266,7 @@ test("an out-of-date cursor reads the inbox's last 2 days again (each reply once
   claude.requests.length = 0;
   claude.answer = { label: "interested" };
   const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Yes, send it over." });
-  google.expiredBefore = Number(google.historyId) + 1;
+  google.expiredBefore = Number(google.historyId); // every cursor before Gmail's own one is out of date
   // fix round 1 (review Y10): the window starts a day before the mailbox was last read (at most 30 days back), and is read page by page
   const lastRead = new Date(Date.now() - 3 * DAY);
   ok(await admin.from("sender_mailboxes").update({ last_poll_at: lastRead.toISOString() }).eq("id", s.mailboxId).select("id"), "last read 3 days ago");
@@ -348,22 +350,23 @@ test("Y1: a message that fails 3 polls in a row is passed over and recorded (no 
   claude.answer = { label: "interested" };
   const bad = google.deliver({ from: s.email, subject: "Re: x", text: "First." });
   const good = google.deliver({ from: s.email, subject: "Re: x", text: "Second: call me." });
+  // fix round 2 (EN470 Z4): a failure that comes back on every read (Gmail refusing the request for it: a 4xx)
   for (let i = 0; i < 2; i++) {
-    google.failReadNext.push({ ...GMAIL_500, on: "message" });
-    await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+    google.failReadNext.push({ ...GMAIL_400, on: "message" });
+    await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "GMAIL_HTTP_400" });
   }
   expect(await replyOf(good)).toBeNull();
-  google.failReadNext.push({ ...GMAIL_500, on: "message" });
+  google.failReadNext.push({ ...GMAIL_400, on: "message" });
   expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
   expect(await replyOf(bad)).toBeNull();
   expect(await replyOf(good)).toMatchObject({ reply_label: "interested" });
   expect(superuserQuery(`select failures, reason, skipped_at is not null as skipped from private.outreach_poll_failures where gmail_id = '${bad}'`))
-    .toEqual([{ failures: 3, reason: "GMAIL_HTTP_500", skipped: true }]);
+    .toEqual([{ failures: 3, reason: "GMAIL_HTTP_400", skipped: true }]);
   expect(await box(s.mailboxId)).toMatchObject({ history_id: google.historyId, poll_failing_since: null });
   claude.requests.length = 0;
 });
 
-test("Y1: a rate limit on a message is the mailbox's, never the message's: 3 of them pass nothing over", async () => {
+test("Y1: a rate limit or a refused access on a message is the mailbox's, never the message's: 3 of them pass nothing over", async () => {
   const s = await sentLead();
   claude.answer = { label: "interested" };
   const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Sounds good." });
@@ -371,19 +374,28 @@ test("Y1: a rate limit on a message is the mailbox's, never the message's: 3 of 
     google.failReadNext.push({ status: 429, body: { error: { code: 429, message: "Too many requests", errors: [{ reason: "rateLimitExceeded" }] } }, on: "message" });
     await expect(poll(s.mailboxId)).rejects.toMatchObject({ status: 429 });
   }
+  // fix round 2: nor is Google refusing the mailbox's access (403)
+  for (let i = 0; i < 3; i++) {
+    google.failReadNext.push({ status: 403, body: { error: { code: 403, message: "Insufficient Permission", errors: [{ reason: "insufficientPermissions" }] } }, on: "message" });
+    await expect(poll(s.mailboxId)).rejects.toMatchObject({ status: 403 });
+  }
   expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
   expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
   expect(superuserQuery(`select count(*)::int as n from private.outreach_poll_failures where gmail_id = '${gmailId}'`)).toEqual([{ n: 0 }]);
   claude.requests.length = 0;
 });
 
-test("Y1: a mailbox whose poll has failed for 30 minutes is made unreadable, so it sends nothing until it is read again", async () => {
+test("Y1, Z6: a mailbox whose poll has failed for 30 minutes stays readable, held from sending; the next poll that works ends it", async () => {
   const mailbox = boxes[0]!;
+  google.failReadNext.push({ ...GMAIL_500, on: "history" });
+  await expect(poll(mailbox.id)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+  expect((await box(mailbox.id)).poll_failing_since).not.toBeNull(); // a failed poll starts the clock
   ok(await admin.from("sender_mailboxes").update({ poll_failing_since: new Date(Date.now() - 31 * 60_000).toISOString() }).eq("id", mailbox.id).select("id"), "failing for 31 minutes");
   google.failReadNext.push({ ...GMAIL_500, on: "history" });
   await expect(poll(mailbox.id)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
-  expect(await box(mailbox.id)).toMatchObject({ readable: false });
-  Object.assign(mailbox, await connectMailbox(mailbox.address, mailbox.id)); // its way back: Reconnect
+  // fix round 2 (EN470 Z6): no reconnect after a passing fault; the send gate holds it (OB015) while its poll_failing_since is 30 minutes old
+  expect(await box(mailbox.id)).toMatchObject({ readable: true });
+  expect(Date.parse((await box(mailbox.id)).poll_failing_since!)).toBeLessThan(Date.now() - 30 * 60_000);
   expect(await poll(mailbox.id)).toMatchObject({ bounces: 0 });
   expect(await box(mailbox.id)).toMatchObject({ readable: true, backlog_pending: false, poll_failing_since: null });
 });
@@ -418,6 +430,93 @@ test("review Y13: the thread a send went in is stored when it went, and a bounce
   google.deliver({ from: daemon, subject: "Delivery Status Notification (Failure)", payload: dsnFor(s, { recipient: false }), threadId: `thread${RUN}` });
   expect(await poll(s.mailboxId)).toEqual({ read: 0, bounces: 1, stops: 0 });
   expect(ok(await admin.from("messages").select("bounce_code").eq("provider_id", s.gmailId).single(), "the send").bounce_code).toBe("GMAIL_BOUNCED");
+});
+
+// ---------------------------------------------------------------- fix round 2 (Ruling EN470)
+
+test("Z4: Gmail's 500 on a message, 3 polls in a row, passes nothing over: the cursor stays and the next poll reads it", async () => {
+  const s = await sentLead();
+  claude.answer = { label: "interested" };
+  const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Yes, call me." });
+  for (let i = 0; i < 3; i++) {
+    google.failReadNext.push({ ...GMAIL_500, on: "message" });
+    await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+  }
+  expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
+  expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
+  expect(superuserQuery(`select count(*)::int as n from private.outreach_poll_failures where gmail_id = '${gmailId}'`)).toEqual([{ n: 0 }]);
+  claude.requests.length = 0;
+});
+
+test("Z4: a passing database failure on a message (a serialization failure), 3 polls in a row, passes nothing over", async () => {
+  const s = await sentLead();
+  claude.answer = { label: "interested" };
+  const gmailId = google.deliver({ from: s.email, subject: "Re: x", text: "Sounds good, call me." });
+  const fn = `test_replies_refuse_${s.contactId}`;
+  trackTestTrigger(fn, "messages");
+  superuserExec(`create function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '40001'; end $f$`);
+  superuserExec(`create trigger ${fn} before insert on public.messages for each row when (new.contact_id = ${s.contactId} and new.direction = 'in') execute function public.${fn}()`);
+  for (let i = 0; i < 3; i++) await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "40001" });
+  dropTestTriggers();
+  expect(await poll(s.mailboxId)).toEqual({ read: 1, bounces: 0, stops: 0 });
+  expect(await replyOf(gmailId)).toMatchObject({ reply_label: "interested" });
+  expect(superuserQuery(`select count(*)::int as n from private.outreach_poll_failures where gmail_id = '${gmailId}'`)).toEqual([{ n: 0 }]);
+  claude.requests.length = 0;
+});
+
+test("Z5: an out-of-date cursor's re-read is saved page by page and resumes on the next run; the mailbox sends again once it is read", async () => {
+  const s = await sentLead();
+  claude.answer = { label: "interested" };
+  const replies = [1, 2, 3, 4, 5].map((n) => google.deliver({ from: s.email, subject: "Re: x", text: `Reply ${n}: interested.` }));
+  google.expiredBefore = Number(google.historyId); // every cursor before Gmail's own one is out of date
+  const lastRead = new Date(Date.now() - 3 * DAY);
+  ok(await admin.from("sender_mailboxes").update({ last_poll_at: lastRead.toISOString() }).eq("id", s.mailboxId).select("id"), "last read 3 days ago");
+  google.listPageSize = 2;
+  try {
+    // Gmail's cursor is kept at once, before anything is read: a run that then fails (Gmail's 500 on the history from it) keeps it
+    google.failReadNext.push({ ...GMAIL_500, on: "history", skip: 1 });
+    await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+    expect(await box(s.mailboxId)).toMatchObject({ history_id: google.historyId, backlog_pending: true, resync_page: null });
+    // a run out of time: the re-read waits for the next run; sending waits for it (OB052)
+    expect(await pollMailbox(db(), s.mailboxId, { deadline: Date.now() - 1 })).toEqual({ read: 0, bounces: 0, stops: 0 });
+    const started = await box(s.mailboxId);
+    expect(started).toMatchObject({ history_id: google.historyId, backlog_pending: true, resync_page: null });
+    expect(Math.floor(Date.parse(started.resync_after!) / 1000)).toBe(Math.floor((lastRead.getTime() - DAY) / 1000));
+    // a run that fails on page 2 (Gmail's 500 on its second message): page 1 is saved
+    google.failReadNext.push({ ...GMAIL_500, on: "message", skip: 3 });
+    await expect(poll(s.mailboxId)).rejects.toMatchObject({ code: "GMAIL_HTTP_500" });
+    expect(await box(s.mailboxId)).toMatchObject({ backlog_pending: true, resync_page: "2" });
+    expect(google.listTokens.slice(-2)).toEqual(["", "2"]);
+    for (const id of replies.slice(3)) expect(await replyOf(id)).toMatchObject({ reply_label: "interested" }); // page 1: the newest two
+    // the next run resumes at page 2, never the first, and reads the window to its end
+    const tokens = google.listTokens.length;
+    await poll(s.mailboxId);
+    expect(google.listTokens[tokens]).toBe("2");
+    for (const id of replies) expect(await replyOf(id)).toMatchObject({ reply_label: "interested" });
+    expect(await box(s.mailboxId)).toMatchObject({ history_id: google.historyId, backlog_pending: false, resync_after: null, resync_page: null });
+    // a saved page Gmail no longer takes (400): the window is read again from its first page
+    ok(await admin.from("sender_mailboxes").update({ resync_after: lastRead.toISOString(), resync_page: "stale-token", backlog_pending: true }).eq("id", s.mailboxId).select("id"), "a stale page");
+    const again = google.listTokens.length;
+    await poll(s.mailboxId);
+    expect(google.listTokens.slice(again, again + 2)).toEqual(["stale-token", ""]);
+    expect(await box(s.mailboxId)).toMatchObject({ backlog_pending: false, resync_after: null, resync_page: null });
+    // a re-read under way whose cursor goes out of date too: the same window again from its first page, so what came since is read
+    ok(await admin.from("sender_mailboxes").update({ resync_after: lastRead.toISOString(), resync_page: "2", backlog_pending: true }).eq("id", s.mailboxId).select("id"), "a re-read under way");
+    const late = google.deliver({ from: s.email, subject: "Re: x", text: "Reply 6: interested." });
+    google.expiredBefore = Number(google.historyId);
+    const restarted = google.listTokens.length;
+    await poll(s.mailboxId);
+    expect(google.listTokens[restarted]).toBe("");
+    expect(Number(/after:(\d+)/.exec(google.listReads[restarted]!)![1])).toBe(Math.floor(lastRead.getTime() / 1000));
+    expect(await replyOf(late)).toMatchObject({ reply_label: "interested" });
+    expect(await box(s.mailboxId)).toMatchObject({ history_id: google.historyId, backlog_pending: false, resync_after: null });
+  } finally {
+    google.expiredBefore = 0;
+    google.listPageSize = null;
+    // the window held the earlier tests' mail too: Google's warning read again is cleared for the tests after this one
+    ok(await admin.from("sender_mailboxes").update({ google_warning_at: null }).eq("id", s.mailboxId).select("id"), "clear the warning");
+  }
+  claude.requests.length = 0;
 });
 
 test("a spam reply pauses the mailbox and blocks the address for every account, with no model call", async () => {
