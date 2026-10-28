@@ -51,9 +51,9 @@ test.describe.serial("Replies", () => {
     await expect(page.getByRole("heading", { name: "Replies", level: 1 })).toBeVisible();
     await expect(page.getByText("No replies yet", { exact: true })).toBeVisible();
     await expect(page.getByText("0 prospecting emails sent so far. Replies, bounces and stop requests show here within 5 minutes of arriving.")).toBeVisible();
-    const alert = page.getByRole("alert").filter({ hasText: `jordan@${DOMAIN}` });
+    const alert = page.getByRole("status").filter({ hasText: `jordan@${DOMAIN}` });
     await expect(alert).toContainText(`We can't read jordan@${DOMAIN} since Oct 27, 2026`);
-    await expect(alert).toContainText("Replies to it show here once it is reconnected: it is read again from where it stopped. Sending from it is held meanwhile.");
+    await expect(alert).toContainText("Replies to it show here once it is reconnected: it is read again from where it stopped, up to 30 days back. Sending from it is held meanwhile.");
     await expect(alert.getByRole("link", { name: "Reconnect" })).toHaveAttribute("href", `/clients/${clientId}/settings/sending`);
     await axe(page);
   });
@@ -86,10 +86,12 @@ test.describe.serial("Replies", () => {
             from k join co on co.id = k.company_id join v on v.company = co.name join public.sender_mailboxes b on b.client_id = ${clientId} and b.address = v.box || '@${DOMAIN}'
             returning contact_id, mailbox_id)
       insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
-      select ${clientId}, k.id, 'email', 'in', 'received', 'gmail', 'e2e-reply-' || k.id, 'Re: Question', v.body, s.mailbox_id, v.label, case when v.label is not null then 'model' end,
+      select ${clientId}, k.id, 'email', 'in', 'received', 'gmail', 'e2e-reply-' || k.id, 'Re: Question', v.body, s.mailbox_id, v.label, case when v.label = 'stop' then 'rule' when v.label is not null then 'model' end,
              now() - (v.ago || ' minutes')::interval
       from k join co on co.id = k.company_id join v on v.company = co.name join s on s.contact_id = k.id where v.label is distinct from 'bounce'
       returning id`);
+    // the stop words blocked Andre's address (fix round 1: an owner may lift it)
+    localQuery(`select private.outreach_block_write('client', ${clientId}, 'email', 'andre@bramblepipeanddrain.example', 'stop_reply')`);
     // the owner answered Coquina yesterday (by hand); the sequence's own emails are never an answer
     localQuery(`insert into public.messages (client_id, contact_id, channel, direction, purpose, status, subject, body, sent_by, created_at)
       select ${clientId}, k.id, 'email', 'out', 'transactional', 'sent', 'Re: Question', 'Here is what we saw.', '${me}', now() - interval '1 day'
@@ -135,7 +137,10 @@ test.describe.serial("Replies", () => {
     const closed = page.getByRole("region", { name: /Closed, by label/ });
     await expect(closed.getByRole("listitem").filter({ hasText: "Sea Oat Air" })).toContainText("Never emailed again by any run. The lead ends.");
     await expect(closed.getByRole("listitem").filter({ hasText: "Pinfish HVAC" })).toContainText("An automatic answer: the sequence goes on.");
-    await expect(closed.getByRole("listitem").filter({ hasText: "Bramble Pipe and Drain" })).toContainText("Said stop. The address is blocked for good before the next send.");
+    const bramble = closed.getByRole("listitem").filter({ hasText: "Bramble Pipe and Drain" });
+    await expect(bramble).toContainText("Said stop. The address is blocked for good before the next send.");
+    await expect(bramble).toContainText(/Andre replied .*, read as stop by the stop words/); // fix round 1 (EN468 Y6): a stop shows its text
+    await expect(spam.getByLabel("Label", { exact: true })).toHaveValue("spam"); // fix round 1 (EN468 Y4): the spam card's label form
     await expect(closed.getByRole("listitem").filter({ hasText: "Pinecrest Cooling" })).toContainText("The address no longer exists. Counted toward the mailbox's bounces");
     await axe(page);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -143,6 +148,13 @@ test.describe.serial("Replies", () => {
     await axe(page);
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    // fix round 1 (review Y14): spam asks first, saying what it does; Cancel saves nothing
+    await open.getByLabel("Label", { exact: true }).selectOption("spam");
+    await open.getByRole("button", { name: "Save label" }).click();
+    const ask = open.getByRole("group", { name: "Confirm the label for Copperline Mechanical" });
+    await expect(ask).toContainText("Its address is blocked for every account, and its mailbox is paused until a person resumes it.");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toHaveCount(0);
     // a person's label acts at once: not interested blocks the address for every run, and the reply moves to Closed
     await open.getByLabel("Label", { exact: true }).selectOption("not_interested");
     await open.getByRole("button", { name: "Save label" }).click();
@@ -150,6 +162,17 @@ test.describe.serial("Replies", () => {
     await expect(closed.getByRole("listitem").filter({ hasText: "Copperline Mechanical" })).toContainText("Never emailed again by any run.");
     expect(localQuery<{ source: string | null }>(`select private.outreach_blocked(${clientId}, 'dee@copperlinemechanical.example', null, '+12125550100') as source`)[0]!.source).toBe("not_interested");
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.audit_log where client_id = ${clientId} and action = 'outreach.reply_labelled'`)[0]!.n).toBe(1);
+
+    // fix round 1 (EN468 Y6 + Q2): the owner lifts the block the stop words wrote, with what the reply really says; it moves to Needs you
+    await bramble.getByRole("button", { name: "Not a stop? Lift the block" }).click();
+    const lift = bramble.getByRole("form", { name: "Lift the stop for Bramble Pipe and Drain" });
+    await expect(lift).toContainText("Lift only if the reply was not a request to stop.");
+    await lift.getByLabel("What the reply says").selectOption("interested");
+    await lift.getByRole("button", { name: "Lift the block" }).click();
+    await expect(page.getByText("4 replies need an answer.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(list.getByRole("link", { name: /Bramble Pipe and Drain/ })).toBeVisible();
+    expect(localQuery<{ source: string | null }>(`select private.outreach_blocked(${clientId}, 'andre@bramblepipeanddrain.example', null, '+12125550100') as source`)[0]!.source).toBeNull();
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.audit_log where client_id = ${clientId} and action = 'outreach.stop_lifted'`)[0]!.n).toBe(1);
   });
 
   test("an AI agency account that is not Trifecta's own has no Replies: 404 at its address", async ({ page }) => {

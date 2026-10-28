@@ -5,10 +5,10 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
-import { ReplyLabelForm } from "@/components/prospecting/reply-label";
+import { ReplyLabelForm, StopLiftForm } from "@/components/prospecting/reply-label";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
-import { getClient, getOwnAccount, getUserId, parseId, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { answerDue, type BoardGroup, clockWords, groupOf, needsLine } from "@/lib/outreach/replies/board";
@@ -23,6 +23,8 @@ export const metadata = { title: "Replies" };
 // Booked, a spam reply that paused a mailbox, and Closed (each label and what it did, and the addresses that bounced). A mailbox the app cannot
 // read says so first. Nothing here sends: an answer to a reply has its own gate path (R6d-2, carry C227). Every member who reaches the account
 // reads it and may label a reply (the definer checks again).
+// Fix round 1 (Ruling EN468): the spam card and every closed reply carry the label form, and a closed stop shows its text; an owner or admin
+// lifts a block the stop words wrote (Y4, Y6); a rejection reads as one (Y3); a chosen reply opens at its own place (Y15).
 const INTRO = "Replies to prospecting email, read from the outreach mailboxes every 5 minutes. Replies from prospects are never answered automatically: a person answers each one.";
 
 type ReplyRead = { id: number; contact_id: number; mailbox_id: number; reply_label: ReplyLabel | null; label_by: string | null; subject: string | null; body: string | null; created_at: string };
@@ -68,14 +70,15 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   if (!(await getOwnAccount(clientId, (await getClient(clientId)).pack_key))) notFound();
   const chosen = Number((await searchParams).reply);
   const supabase = await createServerSupabase();
-  const [client, team, me, replyRead, bounceRead, sentCount, boxRead, hoursRead, closedRead] = await Promise.all([
+  const [client, powers, team, me, replyRead, bounceRead, sentCount, boxRead, hoursRead, closedRead] = await Promise.all([
     getClient(clientId),
+    getClientPowers(clientId),
     getClientTeam(clientId),
     getUserId(),
     supabase.from("messages").select("id, contact_id, mailbox_id, reply_label, label_by, subject, body, created_at")
       .eq("client_id", clientId).eq("direction", "in").not("mailbox_id", "is", null).not("contact_id", "is", null).order("created_at", { ascending: false }).limit(300),
     supabase.from("messages").select("id, contact_id, mailbox_id, subject, body, created_at, bounce_code, bounced_at")
-      .eq("client_id", clientId).eq("purpose", "outreach").like("bounce_code", "%BOUNCED").order("bounced_at", { ascending: false }).limit(100),
+      .eq("client_id", clientId).eq("purpose", "outreach").in("bounce_code", ["GMAIL_BOUNCED", "GMAIL_REJECTED"]).order("bounced_at", { ascending: false }).limit(100),
     supabase.from("messages").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("purpose", "outreach").in("status", ["sent", "delivered", "undelivered", "unknown"]),
     supabase.from("sender_mailboxes").select("id, address, first_name, last_name, status, readable, paused_kind, last_poll_at").eq("client_id", clientId).order("id"),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId),
@@ -87,7 +90,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const boxes = new Map((rows(boxRead, "load the mailboxes") as BoxRead[]).map((b) => [b.id, b]));
   const newest = new Map<number, ReplyRead>();
   for (const r of rows(replyRead, "load the replies") as ReplyRead[]) if (!newest.has(r.contact_id)) newest.set(r.contact_id, r);
-  const bounces = (rows(bounceRead, "load the bounces") as SendRead[]).filter((b) => /_BOUNCED$/.test(b.bounce_code ?? "") && !newest.has(b.contact_id));
+  const bounces = (rows(bounceRead, "load the bounces") as SendRead[]).filter((b) => !newest.has(b.contact_id));
   const ids = [...new Set([...newest.keys(), ...bounces.map((b) => b.contact_id)])];
 
   const [contactRead, sendRead, outRead, apptRead] = ids.length === 0 ? [null, null, null, null] : await Promise.all([
@@ -135,6 +138,8 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const open = needs.find((c) => c.reply.id === chosen) ?? needs[0] ?? null;
   const unreadable = [...boxes.values()].filter((b) => b.status === "connected" && !b.readable);
   const options = REPLY_LABELS.map((value) => ({ value, label: LABEL_WORDS[value] }));
+  const liftOptions = options.filter((o) => o.value !== "stop" && o.value !== "spam");
+  const labelForm = (c: Card) => <ReplyLabelForm key={c.reply.id} clientId={clientId} messageId={c.reply.id} label={c.reply.reply_label} business={c.business} options={options} />;
   const base = `/clients/${clientId}/prospecting`;
   const nothing = cards.length === 0 && bounces.length === 0;
   const [head, ...rest] = needsLine(needs.length, late).split(/(?<=\.) /);
@@ -148,12 +153,12 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
       />
 
       {unreadable.map((b) => (
-        <div key={b.id} role="alert" className="card flex min-w-0 flex-col gap-3 border-destructive/40 bg-destructive/5 p-4 text-sm md:flex-row md:items-center md:justify-between">
+        <div key={b.id} role="status" className="card flex min-w-0 flex-col gap-3 border-destructive/40 bg-destructive/5 p-4 text-sm md:flex-row md:items-center md:justify-between">
           <p className="flex min-w-0 items-start gap-3">
             <Plug aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
             <span className="[overflow-wrap:anywhere]">
               <b>{`We can't read ${b.address ?? "a mailbox"}${b.last_poll_at ? ` since ${formatDateTime(b.last_poll_at, zone)}` : ""}.`}</b>{" "}
-              Replies to it show here once it is reconnected: it is read again from where it stopped. Sending from it is held meanwhile.
+              Replies to it show here once it is reconnected: it is read again from where it stopped, up to 30 days back. Sending from it is held meanwhile.
             </span>
           </p>
           <Link href={`/clients/${clientId}/settings/sending`} className={cn(buttonVariants(), "shrink-0")}>Reconnect</Link>
@@ -190,7 +195,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                     const current = c === open;
                     return (
                       <li key={c.reply.id} className={cn("border-b last:border-b-0", current && "bg-accent")}>
-                        <Link href={`?reply=${c.reply.id}#needs`} aria-current={current ? "true" : undefined} className="flex min-w-0 flex-col gap-1 px-4 py-3 hover:bg-accent">
+                        <Link href={`?reply=${c.reply.id}#open-reply`} aria-current={current ? "true" : undefined} className="flex min-w-0 flex-col gap-1 px-4 py-3 hover:bg-accent">
                           <span className="flex items-baseline justify-between gap-2">
                             <span className="font-semibold [overflow-wrap:anywhere]">{c.business}</span>
                             <span className={cn("meta shrink-0 tabular-nums", clock.late && "font-semibold text-destructive")}>{clock.text}</span>
@@ -203,7 +208,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                   })}
                 </ul>
                 {open && (
-                  <article aria-labelledby="open-title" className="flex min-w-0 flex-col gap-4 p-5 max-md:p-4">
+                  <article id="open-reply" aria-labelledby="open-title" className="flex min-w-0 scroll-mt-4 flex-col gap-4 p-5 max-md:p-4">
                     <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                       <div className="flex min-w-0 flex-col">
                         <h3 id="open-title" className="section-title [overflow-wrap:anywhere]">{open.business}</h3>
@@ -211,7 +216,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                       </div>
                       <div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
                         {(() => { const clock = clockWords(open.due, now); return <Chip tone={clock.late ? "danger" : "warning"}><Clock aria-hidden="true" />{clock.late ? clock.text : `${clock.text} to answer`}</Chip>; })()}
-                        <ReplyLabelForm key={open.reply.id} clientId={clientId} messageId={open.reply.id} label={open.reply.reply_label} business={open.business} options={options} />
+                        {labelForm(open)}
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -250,6 +255,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
               key: c.reply.id, business: c.business, meta: c.first, label: c.reply.reply_label, contact: c.reply.contact_id,
               words: c.answer ? `Answer sent ${formatDateTime(c.answer.created_at, zone)}${nameOf(c.answer.sent_by) ? ` by ${nameOf(c.answer.sent_by)}` : ""}. No reply yet.`
                 : "Asked us to write again later. The sequence stopped; a person writes when they asked.",
+              more: labelForm(c),
             }))} clientId={clientId} />
           </Section>
 
@@ -283,7 +289,10 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                     <p className="flex flex-wrap items-baseline justify-between gap-x-3"><span><b>{c.business}</b><span className="meta"> replied</span></span><span className="meta">{formatDateTime(c.reply.created_at, zone)}</span></p>
                     <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{c.reply.body}</p>
                   </div>
-                  <p className="meta">Nothing more goes to this business from any run.</p>
+                  <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+                    <p className="meta">Nothing more goes to this business from any run. Not a complaint? Change its label: its block for every account is lifted.</p>
+                    {labelForm(c)}
+                  </div>
                 </article>
               </Section>
             );
@@ -291,11 +300,32 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
 
           <Section id="closed" kind="Working" title="Closed, by label, and what each label did" count={closed.length + spamPaused.length + bounces.length}>
             <Rows empty="No reply is closed yet." clientId={clientId} items={[
-              ...closed.map((c) => ({ key: c.reply.id, business: c.business, meta: c.first, label: c.reply.reply_label, contact: c.reply.contact_id, words: c.reply.reply_label ? LABEL_DOES[c.reply.reply_label] : "" })),
+              ...closed.map((c) => ({
+                key: c.reply.id, business: c.business, meta: c.first, label: c.reply.reply_label, contact: c.reply.contact_id,
+                words: c.reply.reply_label ? LABEL_DOES[c.reply.reply_label] : "",
+                more: (
+                  <div className="flex min-w-0 flex-col gap-3">
+                    {c.reply.reply_label === "stop" && (
+                      <div className="rounded-lg border bg-secondary/50 px-4 py-3 text-sm">
+                        <p className="meta">{`${c.first} replied ${formatDateTime(c.reply.created_at, zone)}${c.reply.label_by === "rule" ? ", read as stop by the stop words" : ""}`}</p>
+                        <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{c.reply.body || "No text"}</p>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                      {labelForm(c)}
+                      {powers.admin && c.reply.reply_label === "stop" && c.reply.label_by === "rule" && (
+                        <StopLiftForm clientId={clientId} messageId={c.reply.id} business={c.business} options={liftOptions} />
+                      )}
+                    </div>
+                  </div>
+                ),
+              })),
               ...bounces.map((s) => ({
                 key: -s.id, business: businessOf(s.contact_id).business, meta: "mail server", label: null, contact: s.contact_id,
-                words: "The address no longer exists. Counted toward the mailbox's bounces; it is never emailed again.",
-                chip: <Chip tone="neutral"><MailX aria-hidden="true" />Bounce or auto-reply</Chip>,
+                words: s.bounce_code === "GMAIL_REJECTED"
+                  ? "Their server refused our email (a policy or reputation block). Counted toward the mailbox's bounces; the address is not blocked."
+                  : "The address no longer exists. Counted toward the mailbox's bounces; it is never emailed again.",
+                chip: <Chip tone="neutral"><MailX aria-hidden="true" />{s.bounce_code === "GMAIL_REJECTED" ? "Refused by their server" : "Bounce or auto-reply"}</Chip>,
               })),
             ]} />
           </Section>
@@ -305,13 +335,13 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   );
 }
 
-type RowItem = { key: number; business: string; meta: string; words: string; label: ReplyLabel | null; contact: number; chip?: ReactNode };
+type RowItem = { key: number; business: string; meta: string; words: string; label: ReplyLabel | null; contact: number; chip?: ReactNode; more?: ReactNode };
 function Rows({ items, empty, clientId }: { items: RowItem[]; empty: string; clientId: number }) {
   if (items.length === 0) return <p className="card p-4 text-sm">{empty}</p>;
   return (
     <ul className="card flex min-w-0 flex-col">
       {items.map((r) => (
-        <li key={r.key} className="grid min-w-0 gap-x-6 gap-y-2 border-b px-5 py-4 last:border-b-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto_auto] md:items-center max-md:px-4">
+        <li key={r.key} className="grid min-w-0 gap-x-6 gap-y-2 border-b px-5 py-4 last:border-b-0 md:grid-cols-[14rem_minmax(0,1fr)_12rem_4.5rem] md:items-center max-md:px-4">
           <div className="flex min-w-0 flex-col">
             <span className="font-semibold [overflow-wrap:anywhere]">{r.business}</span>
             <span className="meta">{r.meta}</span>
@@ -319,6 +349,7 @@ function Rows({ items, empty, clientId }: { items: RowItem[]; empty: string; cli
           <p className="text-sm">{r.words}</p>
           <div>{r.chip ?? <LabelChip label={r.label} />}</div>
           <Link href={`/clients/${clientId}/contacts/${r.contact}`} aria-label={`Open ${r.business}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "justify-self-start")}>Open</Link>
+          {r.more && <div className="min-w-0 md:col-span-4">{r.more}</div>}
         </li>
       ))}
     </ul>
