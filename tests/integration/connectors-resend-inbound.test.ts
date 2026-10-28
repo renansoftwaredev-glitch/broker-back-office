@@ -258,6 +258,18 @@ test("a reply from another address finds the contact by the reply address it was
   expect((await inbound(c.clientId)).at(-1)!.contact_id).toBe(bea);
 });
 
+// EN477 M1: the sender's address decides before the reply address, matched by its lower-case key: Ana, saved with capitals as typed, writes
+// from her lower-case address to Bea's reply address (a forwarded thread, say), and the reply is Ana's
+test("a reply files on its sender by the address key, even sent to another contact's reply address", async () => {
+  const c = await resendClient("Inbound key");
+  const ana = await contactIn(c.clientId, "Ana@Example.test");
+  const bea = await contactIn(c.clientId, "bea@example.test", "Bea");
+  const { event } = resend.receive(c.account, { from: "ana@example.test", to: [replyAddress(c.clientId, bea, c.replyDomain, SECRET)!] });
+  expect(await post(c, event)).toBe(200);
+  expect((await inbound(c.clientId)).map((m) => m.contact_id)).toEqual([ana]);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toHaveLength(2);
+});
+
 test("mail to other addresses of the account is not read; an automatic reply is stored but ends nothing", async () => {
   const c = await resendClient("Inbound others");
   const ana = await contactIn(c.clientId, "Ana@Example.test"); // saved as typed: found by its lower-case key, not its text
