@@ -115,6 +115,17 @@ describe("stopRule: stop words before any model call", () => {
     "Got it.\nTo unsubscribe me from this, I'd like to opt out.",
     "Do not email us. We asked to unsubscribe last month.", // a line that only mentions unsubscribing is no list footer
   ])("a first-person request: %s → stop", (text) => expect(stopRule(text)).toBe("stop"));
+  // EN472 W1: a complaint phrase in a negated clause is no complaint; a negation in another clause does not count
+  test.each([
+    "Not spam, I'm interested! Not marked as spam.",
+    "This isn't spam, I hope. Never reported as spam either. Send the details.",
+    "I don't think this is spam, tell me more.",
+    "No, I haven't marked you as spam. Call me Thursday.",
+  ])("a negated complaint: %s → no label", (text) => expect(stopRule(text)).toBeNull());
+  test.each([
+    ["This is not good. This is spam.", "spam"],
+    ["No thanks; this is spam.", "spam"],
+  ])("a negation in another clause: %s → %s", (text, label) => expect(stopRule(text)).toBe(label));
   test("lines are read one by one: words that only meet across a line break are no request", () => {
     expect(stopRule("Yes please\n--\nUnsubscribe link below")).toBeNull();
   });

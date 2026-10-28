@@ -106,6 +106,17 @@ const COMPLAINTS = [
   "marked as spam",
   "flagged as spam",
 ].map(normalise);
+// EN472 W1 [A]: a complaint phrase after one of these in its clause ("not marked as spam", "I don't think this is spam") is no complaint
+const NEGATIONS = new Set(["not", "no", "never", "nor", "isnt", "wasnt", "arent", "werent", "dont", "didnt", "doesnt", "havent", "hasnt", "hadnt", "wont", "wouldnt", "cant", "cannot"]);
+/** An explicit complaint in one of the text's clauses (split at . , ; : ! ? and line breaks) with no negation before it in that clause. */
+const complains = (text: string) =>
+  text.split(/[.,;:!?\n]+/).some((clause) => {
+    const words = ` ${normalise(clause)} `;
+    return COMPLAINTS.some((phrase) => {
+      const at = words.indexOf(` ${phrase} `);
+      return at !== -1 && !words.slice(0, at).split(" ").some((word) => NEGATIONS.has(word));
+    });
+  });
 // Fix round 2 (EN470 Z3) [A]: a person asking for themselves ("I'd like to opt out", "please unsubscribe me"): a stop on any line of the reply,
 // a footer's or the signature's included, read line by line (words that only meet across a line break are not one)
 const FIRST_PERSON = [
@@ -130,14 +141,15 @@ export function stopText(text: string): string {
 }
 
 /**
- * The stop words' label, before any model call: spam (an explicit complaint, which beats a stop phrase: fix round 2, EN470 Z2; spam's blocks
+ * The stop words' label, before any model call: spam (an explicit complaint not negated in its clause, EN472 W1, which beats a stop phrase:
+ * fix round 2, EN470 Z2; spam's blocks
  * include stop's client block), stop (a stop phrase, or a first-person request on any line), or null.
  */
 export function stopRule(text: string): "stop" | "spam" | null {
   const own = stopText(text);
   const kind = classifyInbound(own);
   const words = ` ${normalise(own)} `;
-  if (COMPLAINTS.some((phrase) => words.includes(` ${phrase} `))) return "spam";
+  if (complains(own)) return "spam";
   if (kind === "opt_out_keyword" || kind === "opt_out_phrase" || EMAIL_STOPS.some((phrase) => words.includes(` ${phrase} `))) return "stop";
   const lines = text.split("\n").map((line) => ` ${normalise(line)} `);
   return lines.some((line) => FIRST_PERSON.some((phrase) => line.includes(` ${phrase} `))) ? "stop" : null;
