@@ -91,7 +91,7 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
         {lead.email1 ? (
           <>
             <EmailView email={lead.email1} to={lead.email} sends={sends} numbers={numbers} />
-            {lead.state === "ready" && lead.email1.passed && lead.email1.approvedAt === null && <ApproveEmail clientId={clientId} checkId={lead.email1.id} name={lead.name} />}
+            {lead.state === "ready" && lead.email1.passed && lead.email1.approvedAt === null && !lead.toReview && <ApproveEmail clientId={clientId} checkId={lead.email1.id} name={lead.name} />}
             {lead.email1.approvedAt && <p className="text-sm">Approved {formatDateTime(lead.email1.approvedAt, zone)}.</p>}
             {/* Task R6b-4: the structured editor; an email a check flagged or a person edited waits in To review (Screen decision 2) */}
             {!lead.email1.approvedAt && (
