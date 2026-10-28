@@ -179,6 +179,26 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     ["I am out and will be back next week. Holiday hours start Dec 20.", "2026-11-02"],
     ["Away until Nov 9.\nTo unsubscribe from our newsletter by Dec 31, click here.", "2026-11-09"],
   ])("%j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  // EN484 C-1: a weekday is passed over only when an explicit date starts right after it; a time or "the 2nd" after it keeps the weekday
+  test.each([
+    ["Out until Friday 5pm.", "2026-10-30"],
+    ["Back Monday 8 AM.", "2026-11-02"],
+    ["Back Monday the 2nd.", "2026-11-02"],
+    ["Back Monday, 2 November.", "2026-11-02"],
+    ["Back Monday, all caught up by Nov 9.", "2026-11-02"], // a date later in the text is not the weekday's
+  ])("%j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  // EN484 C-2: out of office, a date right after closed, since, est., sale or ends is no return day (a closure, a signature, a promotion)
+  test.each([
+    "I'm out of the office this week. Our office will be closed Nov 27-28 for Thanksgiving.",
+    "I'm out of the office with limited access to email. Please note our office is closed Nov 11.",
+    "I'm out of the office this week. Acme Plumbing, serving Tampa since 06/15",
+    "Out this week. Jane Reyes, est. March 3",
+    "I'm out today. Our fall sale ends Nov 30!",
+    "Away today. Sale Dec 5 only.",
+  ])("out of office %j: no return day", (text) =>
+    expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-04", read: false }));
+  test("a not-now reply still reads a date after those words (C-2 is out of office only)", () =>
+    expect(waitsUntil("not_now", "Try us after the sale ends Nov 30.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-30", read: true }));
   test("a date only below the signature is never read", () =>
     expect(waitsUntil("out_of_office", "I'm out of the office this week.\n--\nAcme Plumbing, serving Tampa since 06/15", new Date("2026-10-28T14:00:00Z"), "America/New_York"))
       .toEqual({ day: "2026-11-04", read: false }));

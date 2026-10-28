@@ -118,6 +118,9 @@ function nextOn(today: Date, month: number, day: number, year: number | undefine
 // Fix round (EN479 I2): the words before a date that make it the day they are back or the wait's end ("until Nov 3", "Oct 28 - Nov 3",
 // "back on Monday, Dec 21", "returning Nov 4", "in the office Jan 4"), so a range reads as its end, never its start
 const ENDS = /(?:\b(?:until|through|thru|till|til|to|back|return|returns|returning|in the office)|[-–—])\s*(?:on\s+)?(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?$/i;
+// EN484 C-2: the words before a date in an out-of-office reply that make it no return day ("closed Nov 11", "since 06/15", "est. March 3",
+// "sale Dec 5", "ends Nov 30")
+const NOT_RETURN = /\b(?:closed|since|est\.|sale|ends)\s*(?:on\s+)?(?:the\s+)?$/i;
 const WEEKDAY = new RegExp(`\\b(next\\s+)?(${WEEKDAYS.join("|")})\\b`, "gi");
 const SPAN = /\bin\s+(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a couple of|couple of)\s+(day|week|month)s?\b/gi;
 
@@ -130,8 +133,11 @@ type Candidate = { at: number; date: Date | null; end: boolean; explicit: boolea
  */
 function candidates(text: string, today: Date, recentPast: boolean): Candidate[] {
   const out: Candidate[] = [];
-  const add = (at: number, date: Date | null, explicit: boolean, prefixed = true) =>
+  const add = (at: number, date: Date | null, explicit: boolean, prefixed = true) => {
+    // EN484 C-2: out of office, a date right after "closed", "since", "est.", "sale" or "ends" is a closure, a signature or a promotion
+    if (recentPast && NOT_RETURN.test(text.slice(Math.max(0, at - 40), at))) return;
     out.push({ at, date, explicit, prefixed, end: ENDS.test(text.slice(Math.max(0, at - 40), at)) });
+  };
   for (const m of text.matchAll(new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`, "gi"))) {
     add(m.index, nextOn(today, monthOf(m[1]!), Number(m[2]), m[3] ? Number(m[3]) : undefined, recentPast), true);
   }
@@ -158,9 +164,12 @@ function candidates(text: string, today: Date, recentPast: boolean): Candidate[]
       : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + n, today.getUTCDate()));
     add(m.index, date, false);
   }
+  const explicitAt = out.filter((c) => c.explicit).map((c) => c.at);
   for (const m of text.matchAll(WEEKDAY)) {
-    // "Monday, December 21st" is one day: the explicit date names it
-    if (new RegExp(`^,?\\s+(?:the\\s+)?(?:\\d|${MONTH})`, "i").test(text.slice(m.index + m[0].length))) continue;
+    // "Monday, December 21st" is one day: the explicit date that starts right after the weekday names it (EN484 C-1: only such a date, by
+    // position; "Friday 5pm" and "Monday the 2nd" keep the weekday)
+    const after = m.index + m[0].length;
+    if (explicitAt.some((at) => at >= after && /^[\s,]{1,3}$/.test(text.slice(after, at)))) continue;
     const before = text.slice(Math.max(0, m.index - 12), m.index);
     add(m.index, addDays(today, ((WEEKDAYS.indexOf(m[2]!.toLowerCase()) - today.getUTCDay() + 7) % 7) || 7), false,
       m[1] !== undefined || /\b(?:on|until|till|after)\s+$/i.test(before));
