@@ -2113,6 +2113,14 @@ export async function seedProspectingAccount(clientId: number, ownerEmail: strin
   superuser(`do $$ begin insert into public.messaging_settings (client_id) values (${clientId}) on conflict (client_id) do nothing;
     if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'messaging_settings' and column_name = 'postal_address') then
       execute 'update public.messaging_settings set postal_address = ''PO Box 2210, Tampa, FL 33601'' where client_id = ${clientId}'; end if; end $$`);
+  // R6c-4 (the merge's C232): Start on a run that sends email needs a readable outreach mailbox whose newest seed test passed (the start
+  // problem mailbox): the owner's, on an outreach domain of the account, with every seed in Inbox
+  const seeds = JSON.stringify(Object.fromEntries(["gmail_1", "gmail_2", "google_workspace", "outlook_1", "outlook_2", "microsoft_365", "godaddy", "yahoo"].map((k) => [k, "inbox"])));
+  superuser(`with d as (insert into public.sender_domains (client_id, domain, records)
+      values (${clientId}, 'e2e-prospecting-${clientId}.example', '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}') returning id),
+    b as (insert into public.sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, connected_at, ramp_cap, cap_today)
+      select ${clientId}, d.id, '${user.id}', 'Dana', 'Reyes', 'dana@e2e-prospecting-${clientId}.example', 'connected', true, now() - interval '90 days', 25, 25 from d returning id)
+    insert into public.seed_tests (client_id, mailbox_id, sent_at, results) select ${clientId}, b.id, now() - interval '1 hour', '${seeds}'::jsonb from b`);
 }
 
 // Open map data rows of an area (the import's table, which no API role reaches), tagged so the spec removes its own.

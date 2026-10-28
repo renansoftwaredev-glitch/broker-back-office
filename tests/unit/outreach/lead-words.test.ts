@@ -1,10 +1,11 @@
 // Task R6a-7 (Screen decisions 13 and 14; R6a-5's report: words for lead_gen and check_failed): the prospecting screens' words. Every reason
 // a business did not make it, every skip reason, hook, run state and fact source has plain words, and none names a vendor or a tool.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AREAS, areaChoices, areaKey } from "@/lib/outreach/areas";
 import {
   approvableShown, callBackWatch, DIDNT_WORDS, endedWords, didntRows, erasedWords, factSource, firstEmailWords, HOOK_WORDS, RUN_STATUS_WORDS, SKIP_WORDS, START_PROBLEM_WORDS,
-  pausedWords, statedWords, strengthWords, tradesWords, yieldWords,
+  pausedWords, SOURCE_STOPPED_LINE, sourceStopped, statedWords, strengthWords, tradesWords, yieldWords,
 } from "@/lib/outreach/lead-words";
 import { DIDNT_MAKE_IT } from "@/lib/outreach/pipeline";
 import { RUN_STATUSES, SKIP_REASONS } from "@/lib/outreach/types";
@@ -28,7 +29,15 @@ describe("words", () => {
   });
   it("has words for every run state and every start problem lane 1 names", () => {
     for (const status of RUN_STATUSES) expect(RUN_STATUS_WORDS[status]).toBeTruthy();
-    for (const problem of ["postal_address", "sequence", "company_name", "mailbox", "seed_test"]) expect(START_PROBLEM_WORDS[problem]).toBeTruthy();
+    for (const problem of ["postal_address", "sequence", "company_name", "mailbox"]) expect(START_PROBLEM_WORDS[problem]).toBeTruthy();
+  });
+  // R6c-4 merge gate (C232, R6a-7's review R7): exactly the codes private.outbound_start_problems answers; the mailbox's needs a passed seed test
+  it("has words for exactly the start problems the database names, and the mailbox's say it needs a passed seed test", () => {
+    const sql = readFileSync("supabase/migrations/20261027124254_outreach_deliverability.sql", "utf8");
+    const start = sql.slice(sql.indexOf("create or replace function private.outbound_start_problems("));
+    const codes = [...start.slice(0, start.indexOf("\n$$;")).matchAll(/then '([a-z_]+)' end/g)].map((m) => m[1]).sort();
+    expect(Object.keys(START_PROBLEM_WORDS).sort()).toEqual(codes);
+    expect(START_PROBLEM_WORDS.mailbox).toBe("An outreach mailbox that can be read and passed its newest seed test. Connect one and record a seed test in Settings, Sending.");
   });
   it("credits each source where its data shows: open map data with its licence lines, the OpenStreetMap contributors, a state record", () => {
     expect(factSource("overture", "Data from Meta, Microsoft")).toEqual({ source: "Open map data", credit: "Data from Meta, Microsoft" });
@@ -117,6 +126,33 @@ describe("an ended lead (R6c-3's state ended)", () => {
     expect(endedWords("held_too_long:ob011")).toBe("Ended: it waited more than 5 business days to send, because its mailbox was paused");
     expect(endedWords("held_too_long:ob099")).toBe("Ended: it waited more than 5 business days to send");
     expect(endedWords("held_too_long")).toBe("Ended: it waited more than 5 business days to send");
+  });
+  // R6c-4 merge gate (C232): every hold that can end a prospecting lead (held_too_long:<code>): the outreach gate's holds, read from the send
+  // gate's outreach branch, and the engine's own holds of an outreach step
+  it("says every hold R6c-4 can end a lead with, in words", () => {
+    const sql = readFileSync("supabase/migrations/20261027124254_outreach_deliverability.sql", "utf8");
+    const gate = sql.slice(sql.indexOf("create or replace function private.send_gate("));
+    const branch = gate.slice(gate.indexOf("if p_purpose = 'outreach' then"), gate.indexOf("return private.gate_result('send', null, null, null, false);"));
+    const fromGate = [...branch.matchAll(/gate_result\('hold', '([A-Z0-9_]+)'/g)].map((m) => m[1]!);
+    expect(fromGate).toContain("OB049");
+    const engine = ["TRANSIENT", "CLOSED_DAY", "OB015", "OB011", "CONNECTION_INVALID", "GATE_ERROR", "ZONE_NEEDED"]; // step.ts holds of an outreach send
+    for (const code of [...fromGate, ...engine]) {
+      const words = endedWords(`held_too_long:${code.toLowerCase()}`);
+      expect(words, code).toMatch(/^Ended: it waited more than 5 business days to send, because [a-z]/);
+      expect(words, code).not.toMatch(/_|\bob\d/i);
+    }
+    expect(endedWords("held_too_long:ob049")).toBe("Ended: it waited more than 5 business days to send, because its address source was stopped");
+  });
+  // R6c-4 merge gate (C232, EN465 N1): a Ready or approved lead whose address source is stopped says so; a lifted stop or a contacted lead does not
+  it("says a lead's address source is stopped while the stop stands and its first email has not gone", () => {
+    expect(SOURCE_STOPPED_LINE).toBe("Its address source is stopped");
+    const stops = new Set(["upload", "unknown"]);
+    expect(sourceStopped(stops, "upload", "ready")).toBe(true);
+    expect(sourceStopped(stops, "upload", "approved")).toBe(true);
+    expect(sourceStopped(stops, null, "approved")).toBe(true); // no recorded source reads as unknown
+    expect(sourceStopped(stops, "site", "approved")).toBe(false);
+    expect(sourceStopped(stops, "upload", "contacted")).toBe(false);
+    expect(sourceStopped(new Set(), "upload", "ready")).toBe(false);
   });
   it("says any other code in plain words with no code, never a vendor's name", () => {
     expect(endedWords("contact_dnd")).toBe("Ended: its sequence stopped");

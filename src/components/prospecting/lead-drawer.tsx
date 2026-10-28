@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Eye } from "lucide-react";
+import { ArrowLeft, Check, Eye, OctagonPause } from "lucide-react";
 import Link from "next/link";
 import { CallButton, CallOutcome } from "@/components/calls";
 import { EmailView } from "@/components/prospecting/email-view";
@@ -9,7 +9,7 @@ import type { CallReady } from "@/lib/calls/ready";
 import { outcomeLocked, outcomeOffered } from "@/lib/calls/words";
 import { formatPhone } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
-import { callBackWatch, endedWords, factSource, firstEmailWords, STRENGTHS, strengthWords } from "@/lib/outreach/lead-words";
+import { callBackWatch, endedWords, factSource, firstEmailWords, SOURCE_STOPPED_LINE, STRENGTHS, strengthWords } from "@/lib/outreach/lead-words";
 import type { LeadDetail } from "@/lib/outreach/screens";
 
 // The lead drawer (Task R6a-7; lead engine spec rev 8 "Screens"; the mock lead-drawer.html; EN428 C14; EN434 M1): why the lead is ready, the
@@ -46,6 +46,7 @@ export function LeadDrawer({ clientId, lead, runBar, zone, backHref, sends, read
         <p className="meta">{[lead.trade, lead.city, phone].filter(Boolean).join(" · ")}</p>
         <p className="flex flex-wrap gap-2">
           <Chip tone={lead.state === "ended" ? "warning" : "info"} dot>{lead.state === "ended" ? endedWords(lead.reason) : (STATE_WORDS[lead.state] ?? lead.state)}</Chip>
+          {lead.sourceStopped && <Chip tone="warning"><OctagonPause aria-hidden="true" />{SOURCE_STOPPED_LINE}</Chip>}
           {lead.strength !== null && <Chip tone="brand">{strengthWords(lead.strength, lead.tier)}</Chip>}
         </p>
       </header>

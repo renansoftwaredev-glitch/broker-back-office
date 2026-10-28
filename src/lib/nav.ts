@@ -94,8 +94,7 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
 
 /** Pinned at the bottom of a client's menu. Agency HQ leaves the client. */
 export const clientFooter = (clientId: number): NavItem[] => [
-  // Task R6c-4: Sending today (prospecting/sending) is reached from Settings → Sending until R6a-7's Prospecting item, whose longer href wins
-  { href: `/clients/${clientId}/settings`, label: "Settings", icon: Settings, below: true, also: [`/clients/${clientId}/prospecting/sending`] },
+  { href: `/clients/${clientId}/settings`, label: "Settings", icon: Settings, below: true },
   { href: "/hq", label: "Agency HQ", icon: Gauge },
 ];
 

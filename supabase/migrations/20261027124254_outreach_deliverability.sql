@@ -50,6 +50,8 @@
 --  Fix round 3 (Ruling EN466 P1): private.send_gate (newest 20261027064349) holds an outreach email to a lead whose address source is
 --    stopped and who was never emailed (OB049, a hold that retries: C226 ends it after 5 business days, and it sends if the stop is lifted
 --    first), so a lead released before its source stopped gets no first email either. The health job still never touches send_gate.
+--  Merge gate (C234, R6a-7's review N2): public.outbound_expire (newest 20261027064349) counts a lead as contacted only for an outreach
+--    email that went or may have; one that failed or was blocked never left, so its lead expires at 90 days as any lead not contacted.
 -- Called, not re-created (newest bodies at dispatch): private.require_client_access, require_client_admin (20261009064258), require_client_owner
 -- (20261012194253), require_own_account,
 -- is_trifecta_account (20261025192817), private.add_business_days (20261026120058), private.outreach_day, outreach_caps_lock,
@@ -1377,6 +1379,29 @@ exception
 end;
 $$;
 
+-- ---------------------------------------------------------------- C220 and C234: expiry (newest body: 20261027064349_outreach_gate.sql)
+
+-- As in 20261027064349_outreach_gate.sql, and an outreach email that failed or was blocked is not contact (the merge gate's C234).
+create or replace function public.outbound_expire() returns int
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  r record;
+  v_count int := 0;
+begin
+  for r in select l.client_id, l.id from public.outbound_leads l
+           where l.expires_at < now() and l.state not in ('contacted', 'done')
+             and not exists (select 1 from public.messages m
+                             where m.client_id = l.client_id and m.contact_id = l.contact_id and m.purpose = 'outreach' and m.direction = 'out'
+                               and m.status not in ('failed', 'blocked')) -- C234: one that failed or was blocked never left
+           order by l.expires_at, l.id limit 1000 loop
+    perform private.outbound_lead_remove(r.client_id, r.id);
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end;
+$$;
+
 -- ---------------------------------------------------------------- H12: the start problems (newest body: 20261027064349_outreach_gate.sql)
 
 -- As in 20261027064349_outreach_gate.sql, with 'mailbox' (Task R6c-4; EN428 C12): Start needs, for email, a readable outreach mailbox that
@@ -1661,5 +1686,5 @@ grant execute on function public.outreach_health_read(timestamptz, bigint), publ
   to service_role;
 -- re-created: restated as before (20261027064349)
 revoke execute on function private.send_gate(bigint, bigint, text, text, bigint, text, text, boolean, timestamptz, jsonb) from public, anon, authenticated, service_role;
-revoke execute on function public.outbound_release(timestamptz) from public, anon, authenticated;
-grant execute on function public.outbound_release(timestamptz) to service_role;
+revoke execute on function public.outbound_release(timestamptz), public.outbound_expire() from public, anon, authenticated;
+grant execute on function public.outbound_release(timestamptz), public.outbound_expire() to service_role;

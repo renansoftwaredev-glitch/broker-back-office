@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, OctagonPause } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { EmailView } from "@/components/prospecting/email-view";
@@ -9,13 +9,16 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { approveFirstEmails } from "@/lib/actions/prospecting";
-import { approvableShown, firstEmailWords } from "@/lib/outreach/lead-words";
+import { approvableShown, firstEmailWords, SOURCE_STOPPED_LINE } from "@/lib/outreach/lead-words";
 import type { EmailCheck } from "@/lib/outreach/screens";
 
 // Ready to approve (Task R6a-7; Screen decisions 2 and 4; the mock leads.html): each finished lead with its first email, drawn closed.
 // "Read email" opens one; "Show every email in full (up to 20)" opens the first 20; Approve exists only on an opened email that passed both
 // checks, and "Approve all shown" approves only the opened ones, after a question that names them. Skip asks a reason (Screen decision 13).
-export type ReadyLead = { id: number; name: string; meta: string; why: string | null; strength: string; email1: EmailCheck | null; to: string | null; emailFailed: boolean };
+export type ReadyLead = {
+  id: number; name: string; meta: string; why: string | null; strength: string; email1: EmailCheck | null; to: string | null; emailFailed: boolean;
+  sourceStopped: boolean; // R6c-4 (C232): its first email waits for the lift of its address source's stop
+};
 const SHOW_MAX = 20;
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
@@ -82,6 +85,7 @@ export function ReadyList({ clientId, leadsHref, leads, sends }: { clientId: num
                     <Chip tone="brand">{l.strength}</Chip>
                   </div>
                   {l.why && <p className="text-sm">{l.why}</p>}
+                  {l.sourceStopped && <p className="flex items-start gap-1.5 text-sm font-medium"><OctagonPause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />{`${SOURCE_STOPPED_LINE}: its first email waits until the stop is lifted on Sending today.`}</p>}
                   <div className="flex flex-wrap items-center gap-2">
                     {l.email1 ? (
                       <Button type="button" variant="outline" size="sm" aria-expanded={isOpen} aria-controls={`email-${l.id}`} onClick={() => toggle(l.id)}>

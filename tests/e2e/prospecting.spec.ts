@@ -2,7 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
 import { ANTHROPIC_MOCK_PORT, TWILIO_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import {
   callsOfContact, contactEmailOf, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, endCallsOf, enrollTotp, erasureRows, firstEmailsOf, leadFactsOf,
   makePlatformOwner, prospectingLeads, putOnPlan, removePlaceRecords, restorePlatformOwner, seedCallingClient, seedFindingLeads, seedFlaggedLead, seedPlaceRecords,
@@ -216,6 +216,15 @@ test.describe.serial("Prospecting", () => {
     const emails = await firstEmailsOf(runId);
     expect(emails.map((e) => e.approved_at !== null)).toEqual([true, true, true, false]);
     expect((await prospectingLeads(runId)).map((l) => l.state)).toEqual(["approved", "approved", "approved", "ready"]);
+    // R6c-4 (the merge's C232): while the leads' address source is stopped, each says so on the Ready list, among the approved and in its drawer
+    localQuery(`insert into public.outreach_source_stops (client_id, address_source, reason) values (${clientId}, 'unknown', 'bounces') returning id`);
+    await page.reload();
+    await hydrated(page);
+    await expect(card(page, READY[3]!)).toContainText("Its address source is stopped: its first email waits until the stop is lifted on Sending today.");
+    await expect(page.getByRole("list", { name: "Approved, waiting to go" })).toContainText("Its address source is stopped: it waits until the stop is lifted on Sending today.");
+    await page.getByRole("list", { name: "Approved, waiting to go" }).getByRole("link", { name: `Open the lead: ${READY[0]}` }).click();
+    await expect(page.getByText("Its address source is stopped", { exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    localQuery(`delete from public.outreach_source_stops where client_id = ${clientId} returning id`);
   });
 
   test("Leads by keyboard only: open an email, close the skip question with Escape, then Skip with a reason; its business is seen", async ({ page }) => {

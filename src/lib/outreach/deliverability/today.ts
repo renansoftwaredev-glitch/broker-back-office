@@ -7,6 +7,7 @@
 // address source is said once for the account, with its Lift (N1, N4); a domain gate 1 stopped waits for an owner's Keep or Retire (N2, N3).
 // Fix round 3 (Ruling EN466 P2): a gate_stop pause offers no Resume (only an owner's decision lifts it) and does not say Resume restarts.
 import { reasonText } from "@/lib/automation/describe";
+import { SOURCE_STOPPED_LINE } from "../lead-words";
 import { formatCount } from "@/lib/format";
 import { addBusinessDays } from "@/lib/time/business-days";
 import type { ChipTone } from "@/components/ui/chip";
@@ -192,8 +193,6 @@ export type GateCondition = { ok: boolean; name: string; words: string };
 export type SourceStop = { address_source: string; reason: string; stopped_at: string };
 /** A domain gate 1 stopped (awaiting an owner's decision) or an owner retired (sender_domains). */
 export type DomainStop = { stoppedAt: string | null; retiredAt: string | null };
-/** The line a Ready lead of a stopped source shows (EN465 N1). */
-export const SOURCE_STOPPED_LINE = "Its address source is stopped";
 /** Said beside each Lift (EN465 N1). */
 export const LIFT_ONLY_WHEN = "Lift only after the cause is fixed.";
 export const DECISION_DAYS = 14;

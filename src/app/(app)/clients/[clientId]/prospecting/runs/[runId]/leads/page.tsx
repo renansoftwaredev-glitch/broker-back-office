@@ -7,7 +7,7 @@ import { type ReadyLead, ReadyList } from "@/components/prospecting/ready-list";
 import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { formatCount } from "@/lib/format";
-import { DIDNT_WORDS, didntRows, endedWords, erasedWords, strengthWords } from "@/lib/outreach/lead-words";
+import { DIDNT_WORDS, didntRows, endedWords, erasedWords, SOURCE_STOPPED_LINE, strengthWords } from "@/lib/outreach/lead-words";
 import { type LeadCard, loadLead, loadLeads, loadRun } from "@/lib/outreach/screens";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -69,7 +69,7 @@ export default async function LeadsPage({ params, searchParams }: PageProps<"/cl
   const counts: Record<string, number> = { ready: data.ready.length, check: data.check.length, didnt: data.total };
   const readyLeads: ReadyLead[] = data.ready.map((l) => ({
     id: l.id, name: l.name, meta: meta(l), why: l.tier ? (WHY[l.tier] ?? null) : null, strength: l.strength === null ? "Strength not set" : strengthWords(l.strength, l.tier),
-    email1: l.email1, to: l.email, emailFailed: l.emailFailed,
+    email1: l.email1, to: l.email, emailFailed: l.emailFailed, sourceStopped: l.sourceStopped,
   }));
   const checkLeads: CheckLead[] = data.check.map((l) => ({ id: l.id, name: l.name, meta: meta(l), why: l.why }));
   const rows = didntRows(data.didnt, data.byPerson);
@@ -107,7 +107,10 @@ export default async function LeadsPage({ params, searchParams }: PageProps<"/cl
               <ul aria-labelledby="approved-title" className="card flex flex-col divide-y">
                 {data.approved.map((l) => (
                   <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
-                    <span className="min-w-0"><span className="font-medium">{l.name}</span><span className="meta block">{meta(l)}</span></span>
+                    <span className="min-w-0">
+                      <span className="font-medium">{l.name}</span><span className="meta block">{meta(l)}</span>
+                      {l.sourceStopped && <span className="block text-sm font-medium">{`${SOURCE_STOPPED_LINE}: it waits until the stop is lifted on Sending today.`}</span>}
+                    </span>
                     <Link href={`${backHref}&lead=${l.id}`} aria-label={`Open the lead: ${l.name}`} className="underline underline-offset-4">Open the lead</Link>
                   </li>
                 ))}

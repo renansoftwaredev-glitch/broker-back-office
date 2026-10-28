@@ -187,7 +187,7 @@ test("disposal removes the object and the key and keeps the record", async () =>
 
   // a run whose Storage calls fail: the database half is done (keys gone, records disposed), the files stay for the next run
   const flaky = {
-    rpc: admin.rpc.bind(admin),
+    rpc: (admin.rpc as (...args: unknown[]) => unknown).bind(admin), // a plain function: bind over the generated rpc types is too deep for tsc
     storage: { from: () => ({ remove: async () => ({ data: null, error: { message: "Storage is down", status: 503 } }) }) },
   } as unknown as SupabaseClient<Database>;
   await disposeDue(flaky);
@@ -264,7 +264,7 @@ test("a deleted client's vault files are removed by the daily run, a run that st
 
   // a run whose Storage calls fail removes nothing and drops nothing
   const flaky = {
-    rpc: admin.rpc.bind(admin),
+    rpc: (admin.rpc as (...args: unknown[]) => unknown).bind(admin), // a plain function: bind over the generated rpc types is too deep for tsc
     storage: { from: () => ({ remove: async () => ({ data: null, error: { message: "Storage is down", status: 503 } }) }) },
   } as unknown as SupabaseClient<Database>;
   await removeListed(flaky);

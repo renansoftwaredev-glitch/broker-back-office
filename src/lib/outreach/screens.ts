@@ -9,6 +9,7 @@ import type { Json } from "@/lib/database.types";
 import { localDate, localPeriod } from "@/lib/time";
 import type { CoveragePlan, Gate } from "./coverage";
 import { leadFactText } from "./fact-sheet";
+import { sourceStopped } from "./lead-words";
 import { TRADE_WORDS } from "./phrases";
 import type { Trade } from "./sources/overture";
 import type { RunStatus } from "./types";
@@ -78,17 +79,18 @@ export type LeadCard = {
   id: number; name: string; domain: string | null; trade: string | null; city: string | null; state: string; strength: number | null; tier: string | null; reason: string | null;
   email: string | null; contactId: number | null; createdAt: string; why: string | null; email1: EmailCheck | null;
   emailFailed: boolean; // fix round 1 (EN462, R1): in Ready with no first email, and its draft's model calls used: it could not be written
+  sourceStopped: boolean; // R6c-4 (the merge's C232): its address source is stopped, so its first email waits for the stop's lift
 };
 type LeadRow = {
   id: number; state: string; strength: number | null; tier: string | null; reason: string | null; email: string | null; contact_id: number | null; created_at: string;
-  decided_by: string | null; decided_at: string | null; companies: { name: string; domain: string | null } | null;
+  decided_by: string | null; decided_at: string | null; address_source: string | null; companies: { name: string; domain: string | null } | null;
 };
 type FactRow = { lead_id: number; kind: string; value: Json };
 type CheckRow = {
   id: number; lead_id: number; subject: string | null; body: string | null; rules_result: string; rules_problems: Json; fact_result: string | null; fact_reasons: Json;
   passed: boolean | null; approved_at: string | null; sender_id: string | null; created_at: string; structure: Json;
 };
-const LEAD_COLUMNS = "id, state, strength, tier, reason, email, contact_id, created_at, decided_by, decided_at, companies!outbound_leads_client_id_company_id_fkey(name, domain)";
+const LEAD_COLUMNS = "id, state, strength, tier, reason, email, contact_id, created_at, decided_by, decided_at, address_source, companies!outbound_leads_client_id_company_id_fkey(name, domain)";
 
 const factValue = (facts: FactRow[], leadId: number, kind: string, key: string): string | null => {
   const value = facts.find((f) => f.lead_id === leadId && f.kind === kind)?.value;
@@ -117,11 +119,13 @@ async function senderNames(supabase: Supabase, clientId: number, ids: string[]):
 async function cardsOf(supabase: Supabase, clientId: number, rows: LeadRow[]): Promise<LeadCard[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((l) => l.id);
-  const [facts, checks] = await Promise.all([
+  const [facts, checks, stops] = await Promise.all([
     supabase.from("lead_facts").select("lead_id, kind, value").eq("client_id", clientId).in("lead_id", ids),
     supabase.from("outreach_checks").select("id, lead_id, subject, body, rules_result, rules_problems, fact_result, fact_reasons, passed, approved_at, sender_id, created_at, structure")
       .eq("client_id", clientId).in("lead_id", ids).eq("kind", "draft").eq("step", 1).is("superseded_by", null),
+    supabase.from("outreach_source_stops").select("address_source").eq("client_id", clientId).is("lifted_at", null),
   ]);
+  const stopped = new Set(rowsOf<{ address_source: string }>(stops, "read the stopped address sources").map((s) => s.address_source));
   const factRows = rowsOf<FactRow>(facts, "read the facts");
   const checkRows = rowsOf<CheckRow>(checks, "read the first emails");
   const missing = rows.filter((l) => l.state === "ready" && !checkRows.some((c) => c.lead_id === l.id)).map((l) => l.id);
@@ -137,6 +141,7 @@ async function cardsOf(supabase: Supabase, clientId: number, rows: LeadRow[]): P
       id: l.id, name: l.companies?.name ?? "A business", domain: l.companies?.domain ?? null, trade: factValue(factRows, l.id, "trade", "trade"),
       city: factValue(factRows, l.id, "location", "city"), state: l.state, strength: l.strength, tier: l.tier, reason: l.reason, email: l.email, contactId: l.contact_id,
       createdAt: l.created_at, why: factValue(factRows, l.id, "site_flag", "why"), emailFailed: unwritten.has(l.id),
+      sourceStopped: sourceStopped(stopped, l.address_source, l.state),
       email1: c ? {
         id: c.id, subject: c.subject, body: c.body, rules: c.rules_result, problems: texts(c.rules_problems, "message"), fact: c.fact_result, factReasons: texts(c.fact_reasons, "reason"),
         passed: c.passed === true, approvedAt: c.approved_at, sender: c.sender_id ? (names.get(c.sender_id) ?? null) : null, at: c.created_at, factIds: factIdsOf(c.structure),

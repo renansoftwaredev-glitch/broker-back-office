@@ -255,6 +255,8 @@ test("the kick after Start works that one run, with the same hook and the deadli
   expect([runId, at]).toEqual([44, now]);
   expect(hooks).toMatchObject({ deadline });
   expect((hooks as { draftFirstEmail?: unknown }).draftFirstEmail).toBeTypeOf("function");
+});
+
 // Task R6c-4: the gates job judges gate 1 only from 200 sends and gate 2 only from 1,000 with every cohort lead matured; it never writes a
 // decided gate again, and it writes gate 2's counts (the cohort, ready, still waiting, positive, booked)
 test("the gates job: gate 1 from 200 sends, gate 2 from 1,000 with the cohort matured; decided gates left alone", async () => {

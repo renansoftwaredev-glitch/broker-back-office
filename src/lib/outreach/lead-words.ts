@@ -76,14 +76,20 @@ export const tradesWords = (trades: string[]): string => trades.map((t) => TRADE
 export const pausedWords = (reason: string | null): string | null =>
   reason && reason !== "manual" ? "This run paused by itself. An owner or admin can resume it." : null;
 
-// private.outbound_start_problems' answers (lane 1's from R6c-3; the mailbox and its seed test from R6c-4)
+// private.outbound_start_problems' answers (lane 1's from R6c-3; the mailbox and its seed test from R6c-4: one code, mailbox, at the merge, C232)
 export const START_PROBLEM_WORDS: Record<string, string> = {
   postal_address: "A postal address for the email footer. Add it in Settings, Sending.",
   sequence: "An email sequence that starts by hand, published, with the first email as its first step.",
   company_name: "An approved email's sending name has a word prospecting email never uses. Check Settings, Data sources.",
-  mailbox: "An outreach mailbox that can be read. Connect one in Settings, Sending.",
-  seed_test: "A mailbox that passed its latest seed test.",
+  mailbox: "An outreach mailbox that can be read and passed its newest seed test. Connect one and record a seed test in Settings, Sending.",
 };
+
+// R6c-4 (EN465 N1; the merge's C232): a Ready or approved lead whose address source is stopped (outreach_source_stops, not lifted) gets no
+// first email until an owner or admin lifts the stop on Sending today. A lead with no recorded source reads as "unknown".
+export const SOURCE_STOPPED_LINE = "Its address source is stopped";
+/** Whether the lead's first email waits on its stopped address source: Ready or approved, and its source among the account's stopped ones. */
+export const sourceStopped = (stopped: ReadonlySet<string>, addressSource: string | null, state: string): boolean =>
+  (state === "ready" || state === "approved") && stopped.has(addressSource ?? "unknown");
 
 /** Where a fact came from, in words, and the credit its licence asks for where the data shows (Screen decision 14). */
 export function factSource(kind: string, attribution: string | null): { source: string; credit: string | null } {
@@ -156,10 +162,22 @@ const ENDED: Record<string, string> = {
   email_bounced: "an email to the address bounced",
 };
 // why a step waited (R6c-4's hold codes, as the gate answers them)
+// every hold that can end a prospecting lead (held_too_long:<code>, R6c-4's C226): the outreach gate's and the engine's (the merge's C232)
 const HELD: Record<string, string> = {
   ob011: "its mailbox was paused",
   ob015: "no outreach mailbox was connected",
   ob029: "it was written for another sender than its mailbox",
+  ob049: "its address source was stopped",
+  outreach_stopped: "all prospecting email was stopped",
+  waiting_for_send: "no one pressed Send",
+  closed_day: "the account was closed those days",
+  outreach_window: "the send window stayed closed for it",
+  outreach_cap: "the day's sending limits were reached",
+  outreach_duplicate: "the same email had already gone from its mailbox that day",
+  transient: "sending kept failing for a while",
+  connection_invalid: "its mailbox needed signing in again",
+  gate_error: "a check before sending kept failing",
+  zone_needed: "the business's time zone was not known",
 };
 export function endedWords(reason: string | null): string {
   if (reason?.startsWith("held_too_long")) {

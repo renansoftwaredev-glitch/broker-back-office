@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(182);
+select plan(183);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -908,6 +908,20 @@ select isnt((select private.send_gate((select a from fx), l.contact_id, 'email',
                                       jsonb_build_object('check_id', c.id, 'mailbox_id', pg_temp.box('g1@t4.example'))) ->> 'reason'
              from outbound_leads l join outreach_checks c on c.lead_id = l.id and c.kind = 'draft' where l.id = pg_temp.id('up1')),
             'OB049', 'P1: once the stop is lifted, its first email is no longer held by it');
+
+-- C234 (the merge gate; R6a-7's review N2): a lead whose only outreach emails failed or were blocked never reached anyone, so it expires at
+-- 90 days as any lead not contacted; one whose email went (or may have) is kept with its sends
+insert into contacts (client_id, first_name, email) select a, v.k, v.k || '@expire.example' from fx, (values ('ex_failed'), ('ex_blocked'), ('ex_sent'), ('ex_unknown')) v (k);
+insert into outbound_leads (client_id, run_id, contact_id, state, email, expires_at)
+  select a, run, k.id, 'ended', k.email, now() - interval '1 day' from fx, contacts k where k.first_name like 'ex\_%';
+insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256, address_source)
+  select a, k.id, 'email', 'out', 'outreach', substr(k.first_name, 4), 'S', 'B', pg_temp.box('g1@t4.example'), encode(sha256(convert_to(k.first_name, 'UTF8')), 'hex'), 'site'
+  from fx, contacts k where k.first_name like 'ex\_%';
+set local role service_role;
+select outbound_expire();
+reset role;
+select is((select array_agg(k.first_name order by k.first_name) from outbound_leads l join contacts k on k.id = l.contact_id where k.first_name like 'ex\_%'),
+          array['ex_sent', 'ex_unknown'], 'C234: a lead whose only email failed or was blocked expires; one whose email went or may have is kept');
 
 select * from finish();
 rollback;
