@@ -371,6 +371,8 @@ select pg_temp.held('h_wait', 'contacted', 'priya@t1.example', 'n_pwait001', nul
 select pg_temp.held('h_other', 'contacted', 'priya@t1.example', 'n_psend002', 'OB011', '2026-10-12 14:00+00', 'Not prospecting');
 select pg_temp.held('h_locked', 'contacted', 'priya@t1.example', 'n_psend002', 'OB011', '2026-10-12 14:00+00');
 select pg_temp.held('h_winback', 'contacted', 'priya@t1.example', 'n_psend002', 'OB011', '2026-10-12 14:00+00');
+-- Task R6d-2: a follow-up waiting for the date the prospect's reply gave (OB054) is a wait they asked for, never a stuck hold
+select pg_temp.held('h_ooo', 'contacted', 'priya@t1.example', 'n_psend002', 'OB054', '2026-10-12 14:00+00');
 insert into outbound_runs (client_id, kind, name, status, email_mode, workflow_id) select a, 'winback', 'winback', 'running', 'by_hand', (select id from workflows where name = 'Prospecting, 3 emails') from fx;
 update outbound_runs set workflow_id = (select id from workflows where name = 'Not prospecting') where name = 'winback';
 update outbound_leads set run_id = (select id from outbound_runs where name = 'winback') where id = pg_temp.id('h_winback.lead');
@@ -395,9 +397,11 @@ select is(outbound_held_end('2026-10-26 13:59+00'), 0, 'held 5 business days but
 select is(outbound_held_end((select t from fx)), 2, 'held more than 5 business days: the step ends');
 reset role;
 select is((select array_agg(k || ':' || e.status || ':' || coalesce(e.error_code, '') order by k) from ids join enrollments e on e.id = ids.id where k like 'h\_%.run'),
-          array['h_locked.run:active:OB011', 'h_other.run:active:OB011', 'h_paused.run:exited:HELD_TOO_LONG', 'h_recent.run:active:OB011', 'h_wait.run:active:',
+          array['h_locked.run:active:OB011', 'h_ooo.run:active:OB054', 'h_other.run:active:OB011', 'h_paused.run:exited:HELD_TOO_LONG', 'h_recent.run:active:OB011', 'h_wait.run:active:',
                 'h_waiting.run:exited:HELD_TOO_LONG', 'h_winback.run:active:OB011'],
-          'any hold (a paused mailbox, waiting for Send); never one held less, a wait, another workflow, a win-back run, or a run the engine holds now');
+          'any hold (a paused mailbox, waiting for Send); never one held less, a wait, the wait a reply asked for, another workflow, a win-back run, or a run the engine holds now');
+delete from enrollments where id = pg_temp.id('h_ooo.run'); -- Task R6d-2: out of the way of the moves below
+delete from outbound_leads where id = pg_temp.id('h_ooo.lead');
 select is((select array_agg(l.state || ':' || coalesce(l.reason, '') order by k) from ids join outbound_leads l on l.id = ids.id where k in ('h_paused.lead', 'h_waiting.lead', 'h_recent.lead')),
           array['ended:held_too_long:ob011', 'contacted:', 'ended:held_too_long:waiting_for_send'], 'its lead ends, with the hold in its reason');
 select is((select reason_code || ':' || (detail ->> 'held') from enrollment_events where enrollment_id = pg_temp.id('h_paused.run') and kind = 'exited'), 'HELD_TOO_LONG:OB011',

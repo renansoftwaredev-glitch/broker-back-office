@@ -169,7 +169,7 @@ set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(public.outreach_draft_revise((select a from fx), pg_temp.id('first'), '{"subject": {"text": "x", "facts": []}, "sentences": []}'),
   jsonb_build_object('lead_id', (select l1 from fx), 'step', 1, 'enrollment_id', null, 'node_id', null, 'visit_no', null,
-                     'sender_id', '11111111-1111-1111-1111-111111111111', 'previous_message_id', null),
+                     'sender_id', '11111111-1111-1111-1111-111111111111', 'previous_message_id', null, 'kind', 'draft', 'reply_message_id', null), -- Task R6d-2: the kind
   'revise: an owner gets the key and context the new revision is checked and saved with');
 select throws_ok($$ select public.outreach_draft_revise((select a from fx), pg_temp.id('first'), '[]') $$, '22023', null, 'revise: the structure is an object');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');

@@ -1,0 +1,367 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(65);
+
+-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Task R6d-2 (lead engine spec rev 8 R6d "The yes flow" and "Booking", Screen decisions 7 and 8; EN425; EN428 C1, C28; carries C227, C236;
+-- R6d-1 concern 5 and not built 3): the deal a positive reply makes, a person's Send on an answer and its one-time link, the gate's path for
+-- answers (the reply's own contact, mailbox and thread; no caps; every block still), a first email or answer quoting a fact no longer
+-- current, the wait a reply asked for, a person's own email to a prospect, the editor opening an answer, the booked call on the deal and
+-- after, and no sales call to a booked Florida prospect while the setting is off.
+-- Fixtures (superuser; rolled back): agency 1 is Trifecta's: client A, its own ai-agency account (New York), with Sales (replied, discovery
+-- held) and client X, not an own account. M owner (the run's owner), S staff assigned to A, R staff assigned to A and the mailbox priya@'s
+-- person. A's run sends automatically from dana@t1.example (M's) and priya@t1.example (R's), cap 25, its calendar M's personal "cal".
+-- Maria (a Florida number) is a lead of the run with a first email sent from dana@ in Gmail thread th1, and replied in it. T is Tuesday
+-- 2026-10-27, 10:00 in New York, inside the window.
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666');
+insert into agencies (name) values ('agency-1');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r from agencies a, (values
+    ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff'), ('66666666-6666-6666-6666-666666666666', 'staff')) v (u, r);
+insert into packs (key, version, archetype, name, definition) values ('ai-agency', 1, 'consult', 'AI agency', '{}') on conflict (key, version) do nothing;
+insert into clients (agency_id, name, pack_key, pack_version, timezone) select id, v.n, 'ai-agency', 1, 'America/New_York' from agencies, (values ('A'), ('X')) v (n);
+insert into client_plans (client_id, internal) select id, name = 'A' from clients on conflict (client_id) do update set internal = excluded.internal;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, u::uuid from clients, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) v (u) where name = 'A';
+update private.platform_settings set own_agency_id = (select id from agencies), app_origin = 'https://app.example.test';
+insert into messaging_settings (client_id, email_provider, postal_address, outreach_email_mode) select id, 'gmail', '100 Main St, Tampa, FL 33602', 'automatic' from clients where name = 'A';
+insert into pipelines (client_id, key, name, position) select id, 'sales', 'Sales', 0 from clients where name = 'A';
+insert into pipeline_stages (client_id, pipeline_id, key, name, kind, position)
+  select p.client_id, p.id, v.k, v.n, v.kind, v.o from pipelines p, (values ('contacted', 'Contacted', 'open', 1), ('replied', 'Replied / Interested', 'open', 2),
+    ('discovery_held', 'Discovery held', 'open', 4), ('proposal_sent', 'Proposal sent', 'open', 6), ('won', 'Won', 'won', 8)) v (k, n, kind, o);
+insert into availability_schedules (client_id, owner_user_id, name, timezone) select id, '11111111-1111-1111-1111-111111111111', 'm', 'America/New_York' from clients where name = 'A';
+insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, location_kind, location_text)
+  select id, 'Discovery call', 'cal', 'personal', '11111111-1111-1111-1111-111111111111', 30, 'video', 'https://meet.example.test/trifecta' from clients where name = 'A';
+insert into calendar_members (client_id, calendar_id, user_id, schedule_id) select k.client_id, k.id, s.owner_user_id, s.id from calendars k, availability_schedules s;
+insert into companies (client_id, name, domain) select id, 'Harbor Air', 'harborair.example' from clients where name = 'A';
+insert into outbound_runs (client_id, kind, name, status, email_mode, created_by, calendar_id)
+  select c.id, 'prospecting', 'run', 'running', 'automatic', '11111111-1111-1111-1111-111111111111', k.id from clients c join calendars k on k.client_id = c.id;
+insert into sender_domains (client_id, domain, records) select id, 't1.example', '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}' from clients where name = 'A';
+insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, cap_today)
+  select d.client_id, d.id, v.p::uuid, v.f, v.l, v.a, 'connected', true, 25 from sender_domains d, (values
+    ('11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', 'dana@t1.example'), ('66666666-6666-6666-6666-666666666666', 'Priya', 'Nand', 'priya@t1.example')) v (p, f, l, a);
+-- the day we read Harbor Air's site (Oct 26 in New York): a fresh finding, and one measured 40 days ago
+insert into business_audits (client_id, company_id, url, mode, status) select client_id, id, 'https://harborair.example/', 'light', 'auto_done' from companies;
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
+  select client_id, id, 'booking', 'pages_read', array['https://harborair.example/'], '2026-10-26 15:00+00' from business_audits;
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select a.client_id, a.id, a.company_id, v.c, v.k, 'lack', 3, v.s, array[e.id], v.at::timestamptz
+  from business_audits a join business_audit_evidence e on e.audit_id = a.id, (values
+    ('booking', 'no_online_booking', 'We did not find a way to book online on the pages we read.', '2026-10-26 15:00+00'),
+    ('tools', 'no_chat_or_text', 'We did not find a chat or text option on the pages we read.', (now() - interval '40 days')::text)) v (c, k, s, at);
+
+create temp table fx as
+select (select id from clients where name = 'A') as a, (select id from clients where name = 'X') as x, (select id from outbound_runs) as run,
+       (select id from companies) as company, (select id from calendars) as cal,
+       (select id from sender_mailboxes where address = 'dana@t1.example') as dana, (select id from sender_mailboxes where address = 'priya@t1.example') as priya,
+       (select id from business_audit_findings where key = 'no_online_booking') as fresh, (select id from business_audit_findings where key = 'no_chat_or_text') as old,
+       '2026-10-27 14:00:00+00'::timestamptz as t;
+grant select on fx to authenticated, service_role;
+create temp table ids (k text primary key, id bigint);
+grant all on ids to authenticated, service_role;
+create function pg_temp.id(p_k text) returns bigint language sql as $$ select id from ids where k = p_k $$;
+create function pg_temp.as_user(p_user text) returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2')::text, true);
+$$;
+create function pg_temp.footer(p_token text) returns text language sql as $$
+  select 'Dana Reyes, Trifecta, 100 Main St, Tampa, FL 33602. This is a sales email from Trifecta. Why you got it: we looked at harborair.example '
+         || 'on Oct 26, 2026. Not interested? Reply "stop" or use this link and we will not email you again: https://app.example.test/u/' || p_token || '.'
+$$;
+create function pg_temp.token(p_k text) returns text language sql as $$ select rpad(p_k, 43, 'x') $$;
+-- a lead p_k of the run (its contact at harborair.example, number p_phone), its first email sent from p_box in thread th_<p_k> a day before T,
+-- and its reply in that mailbox an hour before T, labelled p_label
+create function pg_temp.lead(p_k text, p_label text default 'interested', p_box bigint default null, p_phone text default '+18135550100') returns void
+language plpgsql as $$
+declare
+  v_contact bigint;
+  v_lead bigint;
+  v_send bigint;
+  v_reply bigint;
+begin
+  insert into public.contacts (client_id, first_name, email, phone, timezone, company_id)
+  select a, p_k, p_k || '@harborair.example', p_phone, 'America/New_York', company from fx returning id into v_contact;
+  insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email, address_source, mailbox_id)
+  select a, run, company, v_contact, 'contacted', p_k || '@harborair.example', 'site', coalesce(p_box, dana) from fx returning id into v_lead;
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, created_at)
+  select a, v_contact, 'email', 'out', 'outreach', 'sent', 'gmail', 'g_' || p_k, 'About the Harbor Air website', 'B', coalesce(p_box, dana),
+         encode(sha256(convert_to('first ' || p_k, 'UTF8')), 'hex'), t - interval '1 day' from fx returning id into v_send;
+  insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256, thread_id)
+  select sha256(convert_to('tok_' || p_k, 'UTF8')), a, v_send, private.email_hash(private.email_canonical(p_k || '@harborair.example')), 'th_' || p_k from fx;
+  insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
+  select a, v_contact, 'email', 'in', 'received', 'gmail', 'r_' || p_k, 'Re: About the Harbor Air website', 'Sure, what did you find?', coalesce(p_box, dana),
+         p_label, 'model', t - interval '1 hour' from fx returning id into v_reply;
+  insert into ids values (p_k, v_lead), (p_k || '.contact', v_contact), (p_k || '.send', v_send), (p_k || '.reply', v_reply);
+end;
+$$;
+-- an answer check to p_k's reply (revision p_rev), bound to finding p_finding, passed unless p_passed is false
+create function pg_temp.answer(p_k text, p_finding bigint default null, p_passed boolean default true, p_rev int default 1) returns bigint language plpgsql as $$
+declare v bigint;
+begin
+  insert into public.outreach_checks (client_id, lead_id, kind, reply_message_id, revision, content_sha256, structure, company_name, sender_id, rules_result,
+                                      fact_result, subject, body)
+  select a, pg_temp.id(p_k), 'answer', pg_temp.id(p_k || '.reply'), p_rev, encode(sha256(convert_to('Re: About the Harbor Air website' || E'\n\n' || 'Hi ' || p_k || ',', 'UTF8')), 'hex'),
+         jsonb_build_object('subject', jsonb_build_object('text', 'About the Harbor Air website', 'facts', '[]'::jsonb),
+                            'sentences', jsonb_build_array(jsonb_build_object('text', 'Thanks for getting back to me.', 'facts',
+                              case when p_finding is null then '[]'::jsonb else jsonb_build_array('finding:' || p_finding) end))),
+         'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', case when p_passed then 'supported' else 'unsupported' end,
+         'Re: About the Harbor Air website', 'Hi ' || p_k || ','
+  from fx returning id into v;
+  insert into ids values (p_k || '.answer' || p_rev, v) on conflict (k) do update set id = excluded.id;
+  return v;
+end;
+$$;
+-- the gate for p_k's answer (check p_check) from p_box, its own thread unless p_extra says otherwise, pressed by M, at T
+create function pg_temp.gate(p_k text, p_check bigint, p_extra jsonb default '{}', p_at timestamptz default null, p_box bigint default null) returns text language sql as $$
+  select concat_ws(':', g ->> 'decision', g ->> 'reason') from (select private.send_gate((select a from fx), pg_temp.id(p_k || '.contact'), 'email', 'outreach', null, null, null, false,
+    coalesce(p_at, (select t from fx)),
+    jsonb_build_object('check_id', p_check, 'mailbox_id', coalesce(p_box, (select dana from fx)), 'subject', 'Re: About the Harbor Air website',
+                       'footer', pg_temp.footer(pg_temp.token(p_k)), 'token', pg_temp.token(p_k), 'user_id', '11111111-1111-1111-1111-111111111111', 'extra', false,
+                       'thread_id', 'th_' || p_k) || p_extra) g) x
+$$;
+select pg_temp.lead('maria');
+
+-- ---------------------------------------------------------------- catalog
+
+select has_column('public', 'messages', 'waits_until', 'a reply keeps the day it asked us to wait until');
+select ok(has_function_privilege('service_role', 'public.outreach_yes_start(bigint, bigint)', 'execute')
+          and not has_function_privilege('authenticated', 'public.outreach_yes_start(bigint, bigint)', 'execute')
+          and not has_function_privilege('anon', 'public.outreach_yes_start(bigint, bigint)', 'execute'), 'the deal step is the service role''s');
+select ok(has_function_privilege('authenticated', 'public.outreach_answer_send(bigint, bigint, bytea)', 'execute')
+          and not has_function_privilege('anon', 'public.outreach_answer_send(bigint, bigint, bytea)', 'execute'), 'a person sends an answer');
+select ok(has_function_privilege('service_role', 'public.outreach_reply_wait(bigint, bigint, date)', 'execute')
+          and not has_function_privilege('authenticated', 'public.outreach_reply_wait(bigint, bigint, date)', 'execute'), 'the wait is the service role''s');
+select ok(not has_function_privilege('authenticated', 'private.outreach_answered_only(bigint, bigint)', 'execute')
+          and not has_function_privilege('service_role', 'private.outreach_lead_of(bigint, bigint)', 'execute')
+          and not has_function_privilege('service_role', 'private.outreach_answer_went(bigint, bigint)', 'execute'), 'the helpers are no role''s');
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname in ('public', 'private') and p.proname in ('outreach_yes_start', 'outreach_answer_send', 'outreach_reply_wait', 'outreach_draft_revise',
+             'message_begin', 'send_gate', 'outreach_lead_of', 'outreach_answered_only', 'outreach_answer_went', 'outreach_appointment_deal', 'outreach_appointment_after')
+             and not (coalesce(p.proconfig, '{}') @> array['search_path=""'])), 0, 'every function here pins an empty search path');
+
+-- ---------------------------------------------------------------- the deal (spec R6d 1)
+
+select is((public.outreach_yes_start((select a from fx), pg_temp.id('maria.reply')) ->> 'made')::boolean, true, 'an interested reply makes the deal');
+select is((select s.key || ':' || o.owner_user_id || ':' || o.contact_id || ':' || o.name from opportunities o join pipeline_stages s on s.id = o.stage_id
+           where o.id = (select opportunity_id from outbound_leads where id = pg_temp.id('maria'))),
+          'replied:11111111-1111-1111-1111-111111111111:' || pg_temp.id('maria.contact') || ':Harbor Air', 'in Sales at Replied / Interested, the run owner''s, on the lead');
+select is((public.outreach_yes_start((select a from fx), pg_temp.id('maria.reply')) ->> 'made')::boolean, false, 'a second read makes none');
+select is((select count(*)::int from opportunities), 1, 'one deal for the lead');
+select pg_temp.lead('nadia', 'not_interested');
+select is(public.outreach_yes_start((select a from fx), pg_temp.id('nadia.reply')), null, 'a reply that is not positive makes none');
+select throws_ok($$select public.outreach_yes_start((select x from fx), pg_temp.id('maria.reply'))$$, 'OB001', null, 'only in Trifecta''s own account');
+
+-- ---------------------------------------------------------------- the gate's path for answers (carry C227)
+
+select pg_temp.answer('maria', (select fresh from fx));
+update outreach_checks set approved_by = '11111111-1111-1111-1111-111111111111', approved_at = now(), sent_by = '11111111-1111-1111-1111-111111111111'
+where id = pg_temp.id('maria.answer1');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'send', 'an answer to the reply, from its mailbox, in its thread, goes');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), '{"thread_id": "th_other"}'), 'block:OUTREACH_ANSWER', 'never in another thread');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), '{"thread_id": null}'), 'block:OUTREACH_ANSWER', 'nor with no thread');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), '{}', null, (select priya from fx)), 'block:OUTREACH_ANSWER', 'never from another mailbox');
+update outreach_checks set reply_message_id = pg_temp.id('maria.send') where id = pg_temp.id('maria.answer1');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'block:OUTREACH_ANSWER', 'only to a reply (not our own email)');
+update outreach_checks set reply_message_id = pg_temp.id('nadia.reply') where id = pg_temp.id('maria.answer1');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'block:OUTREACH_ANSWER', 'only to this contact''s reply');
+update outreach_checks set reply_message_id = pg_temp.id('maria.reply') where id = pg_temp.id('maria.answer1');
+-- the booking link: one of the run's calendar, for this contact, unused and unexpired
+insert into private.booking_once (token_hash, client_id, calendar_id, contact_id, expires_at)
+select sha256(convert_to(pg_temp.token('good'), 'UTF8')), a, cal, pg_temp.id('maria.contact'), t + interval '7 days' from fx
+union all select sha256(convert_to(pg_temp.token('used'), 'UTF8')), a, cal, pg_temp.id('maria.contact'), t + interval '7 days' from fx
+union all select sha256(convert_to(pg_temp.token('late'), 'UTF8')), a, cal, pg_temp.id('maria.contact'), t - interval '1 minute' from fx
+union all select sha256(convert_to(pg_temp.token('nadia'), 'UTF8')), a, cal, pg_temp.id('nadia.contact'), t + interval '7 days' from fx;
+update private.booking_once set used_at = now() where token_hash = sha256(convert_to(pg_temp.token('used'), 'UTF8'));
+create function pg_temp.link(p_k text) returns jsonb language sql as $$ select jsonb_build_object('booking_link', 'https://app.example.test/b/t/' || pg_temp.token(p_k)) $$;
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('good')), 'send', 'with its one-time link');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('used')), 'block:OUTREACH_ANSWER', 'never a used link');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('late')), 'block:OUTREACH_ANSWER', 'nor an expired one');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), pg_temp.link('nadia')), 'block:OUTREACH_ANSWER', 'nor one made for someone else');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), '{"booking_link": "https://app.example.test/b/t/unknown"}'), 'block:OUTREACH_ANSWER', 'nor one nobody made');
+-- never held by the caps (Screen decision 7), while a cold email is
+insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256, created_at)
+select a, pg_temp.id('nadia.contact'), 'email', 'out', 'outreach', 'sent', 'S', 'B', dana, encode(sha256(convert_to(g::text, 'UTF8')), 'hex'), t - interval '30 minutes'
+from fx, generate_series(1, 25) g;
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'send', 'an answer goes past a full day''s cap');
+select pg_temp.lead('olga');
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
+select a, pg_temp.id('olga'), 'draft', 2, 1, encode(sha256(convert_to('Re: About the Harbor Air website' || E'
+
+' || 'x', 'UTF8')), 'hex'), '{"subject": {"text": "S", "facts": []}, "sentences": []}', 'Trifecta',
+       '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'Re: About the Harbor Air website', 'x' from fx;
+insert into ids select 'olga.step2', id from outreach_checks where lead_id = pg_temp.id('olga');
+update messages set reply_label = null, label_by = null where id = pg_temp.id('olga.reply');
+select is(pg_temp.gate('olga', pg_temp.id('olga.step2')), 'hold:OUTREACH_CAP', 'a follow-up waits for room');
+-- a person sends it whatever the mode; the mode's "by hand" Send is theirs
+update messaging_settings set outreach_email_mode = 'off' where client_id = (select a from fx);
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'send', 'an answer goes with prospecting email off (Phone first answers who wrote)');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), '{"user_id": "44444444-4444-4444-4444-444444444444"}'), 'hold:WAITING_FOR_SEND', 'only as the person who pressed Send');
+update outreach_checks set sent_by = null where id = pg_temp.id('maria.answer1');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'hold:WAITING_FOR_SEND', 'never with nobody''s Send');
+update outreach_checks set sent_by = '11111111-1111-1111-1111-111111111111' where id = pg_temp.id('maria.answer1');
+update messaging_settings set outreach_email_mode = 'automatic' where client_id = (select a from fx);
+-- every block, Do not disturb and the window still apply
+insert into contact_dnd (client_id, contact_id, channel, source) select a, pg_temp.id('maria.contact'), 'email', 'manual' from fx;
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'block:DND', 'Do not disturb blocks an answer');
+delete from contact_dnd;
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1'), '{}', '2026-10-27 23:30:00+00'), 'hold:OUTREACH_WINDOW', 'the window holds an answer');
+update messaging_settings set outreach_stopped = true where client_id = (select a from fx);
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'hold:OUTREACH_STOPPED', 'Stop all holds an answer');
+update messaging_settings set outreach_stopped = false where client_id = (select a from fx);
+select private.outreach_block_write('client', (select a from fx), 'email', 'maria@harborair.example', 'stop_reply');
+select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'block:OUTREACH_BLOCKED', 'a stop blocks an answer');
+
+-- ---------------------------------------------------------------- facts no longer current (carry C236)
+
+select pg_temp.lead('paula');
+select pg_temp.answer('paula', (select old from fx));
+update outreach_checks set approved_by = '11111111-1111-1111-1111-111111111111', approved_at = now(), sent_by = '11111111-1111-1111-1111-111111111111' where id = pg_temp.id('paula.answer1');
+select is(pg_temp.gate('paula', pg_temp.id('paula.answer1')), 'hold:OB033', 'an answer quoting a finding over 30 days old waits');
+select pg_temp.lead('quinn');
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
+select a, pg_temp.id('quinn'), 'draft', 1, 1, encode(sha256(convert_to('About the Harbor Air website' || E'
+
+' || 'x', 'UTF8')), 'hex'),
+       jsonb_build_object('subject', jsonb_build_object('text', 'S', 'facts', '[]'::jsonb), 'sentences', jsonb_build_array(jsonb_build_object('text', 'x', 'facts', jsonb_build_array('finding:' || old)))),
+       'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'About the Harbor Air website', 'x' from fx;
+insert into ids select 'quinn.first', id from outreach_checks where lead_id = pg_temp.id('quinn');
+delete from messages where id in (pg_temp.id('quinn.send'), pg_temp.id('quinn.reply'));
+select is(pg_temp.gate('quinn', pg_temp.id('quinn.first'), '{"subject": "About the Harbor Air website"}'), 'hold:OB033', 'a first email quoting it waits at send time');
+update outreach_checks set structure = jsonb_set(structure, '{sentences,0,facts}', jsonb_build_array('finding:' || (select fresh from fx))) where id = pg_temp.id('quinn.first');
+select isnt(pg_temp.gate('quinn', pg_temp.id('quinn.first'), '{"subject": "About the Harbor Air website"}'), 'hold:OB033', 'not with a current finding');
+
+-- ---------------------------------------------------------------- a person sends an answer
+
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, 999999999, null)', (select a from fx)), '42501', null, 'no answer, nothing sent');
+reset role;
+select pg_temp.lead('sara');
+select pg_temp.answer('sara', (select fresh from fx));
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('sara.answer1')), 'CR007', null, 'staff who are no reviewer and not the mailbox''s person send no answer');
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, %s, %L::bytea)', (select a from fx), pg_temp.id('sara.answer1'), '\x00'), '22023', null, 'a token hash is 32 bytes');
+select is((outreach_answer_send((select a from fx), pg_temp.id('sara.answer1'), sha256(convert_to('sara-link', 'UTF8'))) ->> 'link')::boolean, true, 'the owner sends it, with a link');
+reset role;
+select is((select approved_by || ':' || sent_by from outreach_checks where id = pg_temp.id('sara.answer1')),
+          '11111111-1111-1111-1111-111111111111:11111111-1111-1111-1111-111111111111', 'recorded as approved and sent by them');
+select is((select calendar_id || ':' || contact_id || ':' || (expires_at - now() > interval '6 days 23 hours') from private.booking_once where token_hash = sha256(convert_to('sara-link', 'UTF8'))),
+          (select cal from fx) || ':' || pg_temp.id('sara.contact') || ':true', 'the link books the run''s calendar once, for them, for 7 days');
+select pg_temp.answer('sara', (select fresh from fx), false, 2);
+update outreach_checks set superseded_by = pg_temp.id('sara.answer2') where id = pg_temp.id('sara.answer1');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('sara.answer1')), '55000', null, 'only the newest version');
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('sara.answer2')), 'OB024', null, 'a failed check blocks the send');
+reset role;
+update outreach_checks set fact_result = 'supported' where id = pg_temp.id('sara.answer2');
+insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256, check_id)
+select a, pg_temp.id('sara.contact'), 'email', 'out', 'outreach', 'sent', 'Re: S', 'B', dana, encode(sha256(convert_to('sara answer', 'UTF8')), 'hex'), pg_temp.id('sara.answer1') from fx;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('sara.answer2')), '55000', null, 'one answer to a reply');
+select throws_ok(format('select outreach_draft_revise(%s, %s, %L::jsonb)', (select a from fx), pg_temp.id('sara.answer2'), '{}'), '55000', null, 'and it is no longer edited');
+reset role;
+select pg_temp.lead('tara', 'question', (select priya from fx));
+select pg_temp.answer('tara', (select fresh from fx));
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+set local role authenticated;
+select is((outreach_answer_send((select a from fx), pg_temp.id('tara.answer1'), null) ->> 'mailbox_id')::bigint, (select priya from fx), 'the mailbox''s own person sends its answer');
+select is((outreach_draft_revise((select a from fx), pg_temp.id('tara.answer1'), '{}') ->> 'kind'), 'answer', 'the editor opens an answer that has not gone');
+reset role;
+select pg_temp.answer('paula', (select old from fx), true, 2);
+update outreach_checks set superseded_by = pg_temp.id('paula.answer2') where id = pg_temp.id('paula.answer1');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send(%s, %s, null)', (select a from fx), pg_temp.id('paula.answer2')), 'OB033', null, 'nor one quoting an old finding');
+reset role;
+
+-- ---------------------------------------------------------------- the wait a reply asked for (R6d-1 not built 3)
+
+select pg_temp.lead('uma', 'not_now');
+select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), '2027-02-01');
+select is((select waits_until from messages where id = pg_temp.id('uma.reply')), '2027-02-01'::date, 'a not-now reply keeps its day');
+select is((select assignee_user_id || ':' || (due_at at time zone 'America/New_York')::text from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply')),
+          '11111111-1111-1111-1111-111111111111:2027-02-01 09:00:00', 'and the run owner writes again that day');
+select throws_ok(format('select public.outreach_reply_wait(%s, %s, %L)', (select a from fx), pg_temp.id('uma.reply'), '2026-10-01'), '22023', null, 'never a day before the reply');
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
+select a, pg_temp.id('uma'), 'draft', 2, 1, encode(sha256(convert_to('Re: About the Harbor Air website' || E'
+
+' || 'x', 'UTF8')), 'hex'), '{"subject": {"text": "S", "facts": []}, "sentences": []}', 'Trifecta',
+       '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'Re: About the Harbor Air website', 'x' from fx;
+insert into ids select 'uma.step2', id from outreach_checks where lead_id = pg_temp.id('uma');
+select is(private.send_gate((select a from fx), pg_temp.id('uma.contact'), 'email', 'outreach', null, null, null, false, (select t from fx),
+          jsonb_build_object('check_id', pg_temp.id('uma.step2'), 'mailbox_id', (select dana from fx))) ->> 'until',
+          '2027-02-02 05:00:00+00', 'a follow-up waits until the day after, in their zone');
+update messages set reply_label = 'interested' where id = pg_temp.id('uma.reply');
+select public.outreach_reply_wait((select a from fx), pg_temp.id('uma.reply'), null);
+select is((select waits_until is null and (select done_at is not null from tasks where engine_key = 'outreach_wait:' || pg_temp.id('uma.reply'))
+           from messages where id = pg_temp.id('uma.reply')), true, 'another label clears the wait and its task');
+
+-- ---------------------------------------------------------------- a person's own email to a prospect (R6d-1 concern 5)
+
+create function pg_temp.member_email(p_contact bigint, p_purpose text default 'transactional') returns jsonb language sql as $$
+  select public.message_begin((select a from fx), p_contact, jsonb_build_object('channel', 'email', 'purpose', p_purpose, 'subject', 'Hi', 'body', 'Hello',
+    'request_id', gen_random_uuid(), 'user_id', '11111111-1111-1111-1111-111111111111', 'provider', 'gmail'))
+$$;
+select throws_ok(format('select pg_temp.member_email(%s)', pg_temp.id('maria.contact')), 'OB053', null, 'a prospect is answered from Replies, not the composer');
+insert into contacts (client_id, first_name, email) select a, 'Vic', 'vic@elsewhere.example' from fx;
+select lives_ok(format('select pg_temp.member_email(%s)', (select id from contacts where first_name = 'Vic')), 'anyone else is written to as before');
+select lives_ok(format('select public.message_begin(%s, %s, %L)', (select a from fx), pg_temp.id('maria.contact'),
+                       jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Your visit', 'body', 'B', 'request_id', gen_random_uuid())),
+                'the engine''s own email (no person) is not this guard''s');
+
+-- ---------------------------------------------------------------- the booked call and after (spec R6d "Booking")
+
+insert into appointments (client_id, contact_id, calendar_id, title, starts_at, ends_at, assigned_user_id)
+select a, pg_temp.id('maria.contact'), cal, 'Discovery call', t + interval '2 days', t + interval '2 days 30 minutes', '11111111-1111-1111-1111-111111111111' from fx;
+insert into ids select 'maria.call', id from appointments where contact_id = pg_temp.id('maria.contact');
+select is((select opportunity_id from appointments where id = pg_temp.id('maria.call')), (select opportunity_id from outbound_leads where id = pg_temp.id('maria')),
+          'the booking goes on the prospect''s deal');
+select is((select assignee_user_id::text from tasks where engine_key = 'outreach_prep:' || pg_temp.id('maria.call')), '11111111-1111-1111-1111-111111111111',
+          'with a prep task for the deal''s owner');
+select lives_ok(format('select pg_temp.member_email(%s)', pg_temp.id('maria.contact')), 'once they booked, the composer writes to them');
+update appointments set status = 'completed' where id = pg_temp.id('maria.call');
+select is((select s.key from opportunities o join pipeline_stages s on s.id = o.stage_id where o.id = (select opportunity_id from outbound_leads where id = pg_temp.id('maria'))),
+          'discovery_held', 'a completed call moves the deal to Discovery held');
+select is((select count(*)::int from tasks where title like 'Send the proposal to Harbor Air%' and opportunity_id = (select opportunity_id from outbound_leads where id = pg_temp.id('maria'))),
+          1, 'with "Send the proposal"');
+update appointments set status = 'confirmed' where id = pg_temp.id('maria.call');
+update appointments set status = 'completed' where id = pg_temp.id('maria.call');
+select is((select count(*)::int from tasks where title like 'Send the proposal to Harbor Air%'), 1, 'once');
+insert into appointments (client_id, contact_id, title, starts_at, ends_at) select a, (select id from contacts where first_name = 'Vic'), 'Visit', t, t + interval '1 hour' from fx;
+select is((select opportunity_id from appointments where title = 'Visit'), null, 'anyone else''s booking is left alone');
+
+-- ---------------------------------------------------------------- no sales call to a booked Florida prospect (EN425, EN428 C1)
+
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select call_start(%s, %s, null, %L)', (select a from fx), pg_temp.id('maria.contact'), repeat('a', 64)), 'OB019', null,
+                 'Trifecta never dials the booked Florida prospect while Florida sales calls are off');
+reset role;
+update messaging_settings set state_settings = state_settings || '{"florida_sales_calls": true}' where client_id = (select a from fx);
+create function pg_temp.call_code() returns text language plpgsql as $$
+begin
+  perform call_start((select a from fx), pg_temp.id('maria.contact'), null, repeat('b', 64));
+  return 'none';
+exception when others then
+  return sqlstate;
+end $$;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select isnt(pg_temp.call_code(), 'OB019', 'with the setting on, Florida is no reason (the next rule decides: hours, the do-not-call list)');
+reset role;
+
+select * from finish();
+rollback;

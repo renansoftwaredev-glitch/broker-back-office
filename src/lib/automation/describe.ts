@@ -429,6 +429,12 @@ export const REASON_TEXT: Record<string, string> = {
   // Task R6d-1 fix round 1 (EN468 Y6); fix round 2 (EN470 Z1, Z5)
   OB051: "only a stop the stop words read is lifted here, and only while nothing else asks to block the address: its unsubscribe link, another reply, Do not contact, a bounce or an erasure",
   OB052: "the lead's mailbox is reading the mail it missed first (Settings, Sending)",
+  // Task R6d-2 (carries C227, C236; R6d-1 concern 5 and not built 3): the answer's path, a fact no longer current, a person's own email to a
+  // prospect, the date a reply asked us to wait until
+  OUTREACH_ANSWER: "an answer goes only to a reply from this prospect, from the mailbox that got it, in its thread, with a one-time link of the run's calendar",
+  OB033: "the email quotes a fact more than 30 days old or no longer open, so it waits for a fresh check",
+  OB053: "a prospect who booked no call is answered from Prospecting, Replies",
+  OB054: "their reply asked us to wait, so the follow-up waits until the day after the date they gave",
   OB046: "gate 1 stopped the mailbox's domain, or an owner retired it: an owner decides on Sending today",
   OB047: "only a stopped address source is lifted",
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",
@@ -666,7 +672,7 @@ export type LogContext = {
 
 // Holds the send gate decides: the message goes out at that time. Other holds try again then.
 // Task R6c-3: the outreach window, caps and same-day words hold an email that then sends
-const SENDS_AT = new Set(["SEND_WINDOW", "QUIET_HOURS", "CLOSED_DAY", "CAP_MARKETING", "CAP_SMS", "CAP_CHASE", "ZONE_NEEDED", "GATE_ERROR", "OUTREACH_WINDOW", "OUTREACH_CAP", "OUTREACH_DUPLICATE"]);
+const SENDS_AT = new Set(["SEND_WINDOW", "QUIET_HOURS", "CLOSED_DAY", "CAP_MARKETING", "CAP_SMS", "CAP_CHASE", "ZONE_NEEDED", "GATE_ERROR", "OUTREACH_WINDOW", "OUTREACH_CAP", "OUTREACH_DUPLICATE", "OB054"]); // Task R6d-2: OB054, the date a reply gave
 // Lines the matcher writes on a run that was not started again.
 const NOT_STARTED = new Set(["SELF_TRIGGER", "RUNS_PER_DAY", "REENTRY_NEVER", "REENTRY_LIVE"]);
 // What happened after a block or a failure (detail.then).

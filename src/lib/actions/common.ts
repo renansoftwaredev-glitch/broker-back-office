@@ -284,6 +284,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB050: "This is not one of this account's prospecting replies, so it has no label to change.",
   OB051: "This block stays. Only a stop the stop words read is lifted here, and only while nothing else asks to block the address: its unsubscribe link, another reply asking to stop, Do not contact, a bounce or an erasure. A stop a person labelled stays too.",
   OB052: "This mailbox is reading the mail it missed first. Sending from it starts again once that is done.",
+  // Task R6d-2 (R6d-1 concern 5 and not built 3): a person's own email to a prospect; a follow-up waiting for the date a reply gave. The next
+  // free lane 1 code is OB055.
+  OB053: "This prospect is answered from Prospecting, Replies, from the mailbox that wrote to them. Once they book a call, you can email them from here.",
+  OB054: "Their reply asked us to wait, so the next email waits until the day after the date they gave.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
