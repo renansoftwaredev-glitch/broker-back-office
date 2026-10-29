@@ -106,8 +106,11 @@ test("gate 2: a failed round waits for an owner's choice; a new offer or strengt
   expect(strength.view?.title).toBe("Gate 2, round 3: 120 of 200 sends");
   expect(strength.chose).toBe("An owner chose strength 4 on Mar 1: the next 200 sends from this domain have first emails only to strength 4 leads, then gate 2 is judged on those 200.");
   expect(strength.choose).toBe(false);
+  // the strength 4 round before the gates job writes it: 0 of its 200
+  expect(gate2Now([fail(2, { choice: "strength_4", chosen_at: "2027-03-01T15:00:00Z" })], ZONE).view?.title).toBe("Gate 2, round 3: 0 of 200 sends");
   const stopped = gate2Now([fail(1, { choice: "stop_email", chosen_at: "2027-01-15T15:00:00Z" })], ZONE);
   expect(stopped).toMatchObject({ choose: false, chose: "An owner stopped email on this domain on Jan 15: prospecting email from it is off for good. Replies are still read." });
+  expect(stopped.view?.failed).toBeNull(); // the choice's words replace the failure
   expect(gate2Now([], ZONE)).toEqual({ view: null, choose: false, chose: null });
 });
 

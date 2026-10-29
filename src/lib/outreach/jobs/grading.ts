@@ -59,7 +59,8 @@ export function suggestionsOf(rows: GradingRow[]): Suggestion[] {
     if (!phrase || phrase.greeting || phrase.closing || r.sample_body === null) return [];
     const withoutSends = r.sends - r.with_sends;
     const withoutReplies = r.replies - r.with_replies;
-    if (r.sends < GRADE_MIN_SENDS || r.with_sends < GRADE_MIN_SENDS || withoutSends < GRADE_MIN_SENDS || withoutReplies < GRADE_MIN_REPLIES) return [];
+    // each side with 100 sends (so the step has at least 200, past the spec's 100)
+    if (r.with_sends < GRADE_MIN_SENDS || withoutSends < GRADE_MIN_SENDS || withoutReplies < GRADE_MIN_REPLIES) return [];
     // the side without replies at least GRADE_RATIO times as often (cross-multiplied: no division)
     if (withoutReplies * r.with_sends < GRADE_RATIO * r.with_replies * withoutSends) return [];
     const suggested = without(r.sample_body, r.sample_structure, r.phrase);
