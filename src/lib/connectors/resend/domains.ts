@@ -75,7 +75,8 @@ const passing = (failure: ProviderError) =>
 /**
  * Task R6d-3c (C254): whether the client's reply subdomain still receives, read only (never added, never verified: a verify marks it
  * pending, task-58-verify.md row 13). False only on a lasting answer: Resend could not find its record (replyState false: not_started,
- * failed, partially_failed). Null when the read says nothing lasting: pending, temporary_failure (Resend re-checks a
+ * failed, partially_failed), or (fold EN487 F1, R5's rule) its receiving is not enabled, whatever its status. Null when the read says
+ * nothing lasting: pending, temporary_failure (Resend re-checks a
  * verified domain's records periodically and, not finding them, reads temporary_failure for 72 hours, then failed [R:
  * https://resend.com/docs/dashboard/domains/manage-domains]), a status we do not know, or a subdomain not in the account's list (Check
  * again adds it again). A Resend failure throws.
@@ -84,7 +85,7 @@ export async function replyReceiving(clientId: number, key: string, domain: stri
   const found = await domainNamed(clientId, key, replyDomainOf(domain));
   if (!found) return null;
   const got = await getDomain(clientId, key, found.id);
-  return replyState(got).receiving;
+  return receivingOn(got) ? replyState(got).receiving : false;
 }
 
 /**
@@ -93,18 +94,21 @@ export async function replyReceiving(clientId: number, key: string, domain: stri
  * `receiving` (saveResend sets next_poll_at). Receiving goes off only on a lasting answer (replyReceiving false), and only while the
  * connection still sends from the domain read (a Connect meanwhile may have moved it); the card then says, in its words at rest, that
  * replies are not read yet and that Check again shows the record to add (repliesLine). A Resend failure throws: the poll logs its code and
- * nothing about replies changes (a key Resend stopped marks the connection invalid, as Check again does).
+ * nothing about replies changes (a key Resend stopped marks the connection invalid, as Check again does). Fold EN487 F3: with replies off
+ * the spec returns `stop`, so no next re-check is stored (engine_poll_done writes next_poll_at after the spec runs, so clearing it in
+ * the spec's own update would be overwritten); saveResend schedules one again when replies come back on.
  */
 export const resendRepliesPoll: PollSpec = {
   provider: "resend",
   everyMs: 24 * 3_600_000,
   jitterMs: 3_600_000,
   async run({ db, connection }) {
-    if (!connection.scopes.includes("receiving")) return { cursor: null };
+    if (!connection.scopes.includes("receiving")) return { cursor: null, stop: true };
     const { key, from } = await resendKey(db, { connected: false });
     if ((await replyReceiving(connection.client_id, key, from.slice(from.lastIndexOf("@") + 1))) === false) {
       const off = await db.update("connections", { scopes: [] }).eq("provider", "resend").eq("account_ref", from).contains("scopes", ["receiving"]);
       if (off.error) throw new DbError("turn replies off", off.error.code);
+      return { cursor: null, stop: true }; // fold EN487 F3: replies off, nothing to re-check until Connect or Check again turns them on
     }
     return { cursor: null };
   },

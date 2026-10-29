@@ -24,8 +24,9 @@ export type PollSpec = {
   // up to this much more, at random, so that polls spread out instead of all coming due together (Task 22, carry 15)
   jitterMs?: number;
   // The provider is asked for what changed since `connection.poll_cursor`; the cursor to keep comes back (null: none). Whatever the
-  // poll writes goes through `db` (the connection's client only). A failure throws, ideally a ProviderError with a code.
-  run(ctx: PollContext): Promise<{ cursor: string | null }>;
+  // poll writes goes through `db` (the connection's client only). A failure throws, ideally a ProviderError with a code. `stop` (R6d-3c
+  // fold EN487 F3): nothing is left to poll until the connection is set up again, so no next time is stored (next_poll_at null).
+  run(ctx: PollContext): Promise<{ cursor: string | null; stop?: boolean }>;
 };
 
 // One poll per provider (pollSpec): the Google connection's runs its Calendar part (Task 22, the connection's cursor) and its Business

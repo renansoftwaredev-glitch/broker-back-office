@@ -170,10 +170,11 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     const lock = connection.poll_locked_until!;
     let cursor = connection.poll_cursor;
     let code: string | null = null;
+    let stop = false; // the spec has nothing more to poll (PollSpec `stop`): no next time
     try {
       // the client's name, read only by a poll that needs it (an inbound text's opt-out confirmation names the business, Task 70)
       const clientName = async () => (await once(clients, connection.client_id, () => readClient(admin, db, connection.client_id))).name;
-      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline: loopEnd, clientName })).cursor;
+      if (spec) ({ cursor, stop = false } = await spec.run({ db, connection, now: now(), providers, deadline: loopEnd, clientName }));
     } catch (error) {
       const failed = failureCode(error);
       code = /^[A-Z0-9_]{1,64}$/.test(failed) ? failed : "UNEXPECTED";
@@ -188,7 +189,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     const done = await db.rpc("engine_poll_done", {
       p_connection_id: connection.id,
       p_lock: lock,
-      p_next_poll_at: (spec ? new Date(now() + spec.everyMs + Math.floor(random() * (spec.jitterMs ?? 0))).toISOString() : null) as string,
+      p_next_poll_at: (spec && !stop ? new Date(now() + spec.everyMs + Math.floor(random() * (spec.jitterMs ?? 0))).toISOString() : null) as string,
       p_cursor: cursor as string,
       p_error_code: code as string,
     });

@@ -386,7 +386,8 @@ test("Check again leaves a verified reply subdomain read, and pending or tempora
 // Task R6d-3c (C254): a reply subdomain that receives is read again once a day (the poll seam), read only. Resend re-checks a verified
 // domain's records itself and reads temporary_failure while it cannot find them (72 hours), then failed [R]. Only a lasting read turns
 // replies off, and the card at rest then says replies are not read yet; pending, temporary_failure, a status we do not know or a Resend
-// failure change nothing. A client whose replies are off is not re-checked.
+// failure change nothing. A client whose replies are off is not re-checked. Fold EN487: F1, receiving switched off for the subdomain
+// in Resend, its status still verified, is lasting too; F3, the re-check that turns replies off schedules no next one.
 test("the daily re-check turns replies off only on a lasting read of the reply subdomain", async () => {
   const c = await resendClient("Inbound daily");
   const reply = domainOf(c.account, c.replyDomain);
@@ -401,7 +402,9 @@ test("the daily re-check turns replies off only on a lasting read of the reply s
   const verifies = reply.verifyCalls;
   for (const status of ["pending", "temporary_failure", "partially_verified"]) {
     reply.status = status;
-    expect(await daily(), status).toMatchObject({ scopes: ["receiving"] });
+    const kept = await daily();
+    expect(kept, status).toMatchObject({ scopes: ["receiving"] });
+    expect(Date.parse(kept.next_poll_at ?? ""), status).toBeGreaterThan(Date.now() + 23 * 3_600_000); // and the next re-check a day out
   }
   // a subdomain missing from the account's list: Check again adds it again; the re-check changes nothing
   const at = c.account.domains.indexOf(reply);
@@ -422,13 +425,14 @@ test("the daily re-check turns replies off only on a lasting read of the reply s
   superuserExec(`update public.connections set account_ref = '${from}' where client_id = ${c.clientId} and provider = 'resend'`);
   resend.failNext = [];
   const off = await daily();
-  expect(off).toMatchObject({ scopes: [], last_error_code: null });
+  expect(off).toMatchObject({ scopes: [], last_error_code: null, next_poll_at: null });
   expect(repliesLine(off)).toBe("Replies are not read yet. Press Check again to see the record for replies to add at your domain host.");
   expect(reply.verifyCalls).toBe(verifies); // never verified by the re-check
   // replies off: the next re-check asks Resend nothing
   const asked = resend.requests.filter((r) => r.key === c.account.key).length;
   await daily();
   expect(resend.requests.filter((r) => r.key === c.account.key)).toHaveLength(asked);
+  expect((await row()).next_poll_at).toBeNull();
   // the next email to a contact carries no reply address
   const ana = await contactIn(c.clientId);
   expect(await as(owner, () => sendContactMessage({ contact_id: ana, channel: "email", subject: "Visit", body: "See you Friday.", request_id: randomUUID() }))).toMatchObject({ ok: true });
@@ -437,6 +441,11 @@ test("the daily re-check turns replies off only on a lasting read of the reply s
   reply.verifyTo = "failed";
   expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: false } } });
   expect(await row()).toMatchObject({ scopes: [], next_poll_at: null });
+  // F1: the record found again, replies on; then receiving is switched off for the subdomain in Resend while it still reads verified
+  [reply.status, reply.verifyTo] = ["verified", undefined];
+  expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: true } } });
+  reply.capabilities = { sending: "enabled", receiving: "disabled" };
+  expect(await daily()).toMatchObject({ scopes: [], next_poll_at: null });
 });
 
 // EN478 R5: an account that already holds reply.<domain> as a sending domain (made by hand, or another client's) does not receive there:
