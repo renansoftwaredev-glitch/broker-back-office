@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { answerLines, bookSchema, loadStamp, MIN_FILL_MS, parseGroupView, parseView, stampAge, timesOf } from "@/lib/booking/server";
+import { answerLines, bookSchema, confirmRecord, loadStamp, MIN_FILL_MS, parseGroupView, parseView, stampAge, timesOf } from "@/lib/booking/server";
 import {
   BOOKING_WORDS, consentText, consentWords, dayName, groupTimes, isMonth, isZone, minutesWords, monthSpan, monthWeeks, placeWords, priceAmount, priceWords, stepMonth,
   whenWords,
@@ -155,4 +155,15 @@ test("a prospecting calendar's confirmation: the video link and \"or call us at\
   expect(placeWords("in_person", "12 Main St, Tampa", { phone: "+18135550100" })).toBe("12 Main St, Tampa");
   expect(placeWords("phone", null, { phone: "+18135550100" })).toBe("By phone");
   expect(claimProblems(outreachPlace("https://meet.example.test/trifecta", "+18135550100"))).toEqual([]);
+});
+
+// Task R5c-4 fix round (EN494 M11): what the confirmation link's record says, from each way's outcome
+test("the confirmation link's record: both, one way, or the code; a lost text says it may have gone", () => {
+  const sent = { ok: true as const };
+  const no = (code: string) => ({ ok: false as const, code });
+  expect(confirmRecord([["email", sent], ["sms", sent]])).toEqual({ channel: "both", code: null });
+  expect(confirmRecord([["email", no("EMAIL_BOUNCED")], ["sms", sent]])).toEqual({ channel: "sms", code: null });
+  expect(confirmRecord([["email", no("EMAIL_BOUNCED")], ["sms", no("A2P_NOT_APPROVED")]])).toEqual({ channel: null, code: "EMAIL_BOUNCED" });
+  expect(confirmRecord([["email", no("EMAIL_BOUNCED")], ["sms", no("SEND_UNKNOWN")]])).toEqual({ channel: null, code: "SEND_UNKNOWN" });
+  expect(confirmRecord([])).toEqual({ channel: null, code: "NO_EMAIL" });
 });

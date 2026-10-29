@@ -372,6 +372,15 @@ async function nextTimes(view: BookingView, taken: string, zone: string, change?
 // Whether it went, and how (by email, by text or both), is recorded (booking_confirm_sent: one that went nowhere leaves a line on the
 // contact's timeline, with the first refusal's code). The link is masked in the stored copy (EN14). Never throws.
 type ConfirmLink = { contactId: number; appointmentId: number; channel: "sms" | "email"; token: string };
+type ConfirmOutcome = ["sms" | "email", { ok: true } | { ok: false; code: string }];
+/** What booking_confirm_sent records of each way's outcome: "both", the one way that went, or, when none went, a code: SEND_UNKNOWN when a
+ *  way's outcome was lost (the timeline then says it may have gone; fix round EN494 M11), else the first refusal's (NO_EMAIL with no way). */
+export function confirmRecord(outcomes: ConfirmOutcome[]): { channel: "sms" | "email" | "both" | null; code: string | null } {
+  const went = outcomes.filter(([, sent]) => sent.ok).map(([way]) => way);
+  if (went.length > 0) return { channel: went.length === 2 ? "both" : went[0]!, code: null };
+  const codes = outcomes.map(([, sent]) => (sent.ok ? "" : sent.code.slice(0, 64)));
+  return { channel: null, code: codes.includes("SEND_UNKNOWN") ? "SEND_UNKNOWN" : (codes[0] ?? "NO_EMAIL") };
+}
 async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: BookingView, link: ConfirmLink, startsAt: string, zone: string): Promise<void> {
   const { contactId, appointmentId, channel, token } = link;
   try {
@@ -396,23 +405,15 @@ async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: 
         sendAnyway: false,
       });
     const ways: ("sms" | "email")[] = [...(to.contact.email ? (["email"] as const) : []), ...(channel === "sms" ? (["sms"] as const) : [])];
-    const went: ("sms" | "email")[] = [];
-    let failed: string | null = ways.length === 0 ? "NO_EMAIL" : null;
+    const outcomes: ConfirmOutcome[] = [];
     for (const way of ways) {
       const sent = await send(way);
-      if (sent.ok) {
-        went.push(way);
-        continue;
-      }
-      failed ??= sent.code.slice(0, 64);
+      outcomes.push([way, sent]);
       // fix round 2 (n4): a lost outcome (SEND_UNKNOWN) may have gone
-      console.error(`booking page: the confirmation link by ${way} ${sent.code === "SEND_UNKNOWN" ? "may not have been sent" : "did not go"}`, { code: sent.code, clientId: view.clientId });
+      if (!sent.ok) console.error(`booking page: the confirmation link by ${way} ${sent.code === "SEND_UNKNOWN" ? "may not have been sent" : "did not go"}`, { code: sent.code, clientId: view.clientId });
     }
-    const { error } = await db.rpc("booking_confirm_sent", {
-      p_appointment_id: appointmentId,
-      p_channel: (went.length === 2 ? "both" : (went[0] ?? null)) as string,
-      p_code: (went.length > 0 ? null : failed) as string,
-    });
+    const record = confirmRecord(outcomes);
+    const { error } = await db.rpc("booking_confirm_sent", { p_appointment_id: appointmentId, p_channel: record.channel as string, p_code: record.code as string });
     if (error) console.error("booking page: whether the confirmation link went was not recorded", { code: error.code, clientId: view.clientId });
   } catch (error) {
     console.error("booking page: the confirmation link did not go", { code: (error as { code?: string })?.code ?? "UNEXPECTED", clientId: view.clientId });
