@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(106);
+select plan(110);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -354,14 +354,19 @@ select pg_temp.lead('kpt', 3, 'no_booking', 'site', 'kept', 0);
 select pg_temp.lead('rel2', 3, 'no_booking', 'site', 'approved', 0);
 -- EN490 M-a: rel3 was released and its first send failed (never begun): it goes back to Ready too
 select pg_temp.lead('rel3', 3, 'no_booking', 'site', 'approved', 0);
-update outbound_leads set released_at = now() where id in (pg_temp.id('rel'), pg_temp.id('rel2'), pg_temp.id('rel3'));
+-- R6f-1 (carry C265): rel4's only send is a demo agency's and rel5's went undelivered: both began, as the gate counts sends, so they go on
+select pg_temp.lead('rel4', 3, 'no_booking', 'site', 'approved', 0);
+select pg_temp.lead('rel5', 3, 'no_booking', 'site', 'approved', 0);
+update outbound_leads set released_at = now() where id in (pg_temp.id('rel'), pg_temp.id('rel2'), pg_temp.id('rel3'), pg_temp.id('rel4'), pg_temp.id('rel5'));
 insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Hold sequence', '{}', true, '{manual}' from fx;
 update outbound_runs set workflow_id = (select id from workflows where name = 'Hold sequence') where id = (select run from fx);
 insert into workflow_versions (client_id, workflow_id, version, definition) select a, (select id from workflows where name = 'Hold sequence'), 1, '{"nodes": []}' from fx;
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status)
   select a, v.workflow_id, v.id, pg_temp.id(k || '.contact'), 'contact', pg_temp.id(k || '.contact'), 'active'
-  from fx, workflow_versions v, unnest(array['rel', 'rel2', 'rel3']) k where v.workflow_id = (select id from workflows where name = 'Hold sequence');
-insert into ids select k || '.enrollment', e.id from enrollments e, unnest(array['rel', 'rel2', 'rel3']) k where e.contact_id = pg_temp.id(k || '.contact');
+  from fx, workflow_versions v, unnest(array['rel', 'rel2', 'rel3', 'rel4', 'rel5']) k where v.workflow_id = (select id from workflows where name = 'Hold sequence');
+insert into ids select k || '.enrollment', e.id from enrollments e, unnest(array['rel', 'rel2', 'rel3', 'rel4', 'rel5']) k where e.contact_id = pg_temp.id(k || '.contact');
+-- R6f-1 (carry C264): rel's run (begun nothing) and rel2's (it goes on) each wait at an approval with its person's open task
+insert into tasks (client_id, title, engine_key) select a, 'Approve: ' || k, 'approval:' || pg_temp.id(k || '.enrollment') || ':n_approve' from fx, unnest(array['rel', 'rel2']) k;
 select private.engine_history(pg_temp.id('rel.enrollment'), 'started', null, null, '{}'); -- its history, removed with it (EN490 R3)
 insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
   select a, 'manual', 'outreach', 'release:' || pg_temp.id('rel'), 'contact', pg_temp.id('rel.contact'), pg_temp.id('rel.contact'), '{}' from fx;
@@ -370,14 +375,17 @@ insert into messages (client_id, contact_id, channel, direction, purpose, status
          pg_temp.id('rel2.enrollment'), now() from fx
   union all
   select a, pg_temp.id('rel3.contact'), 'email', 'out', 'outreach', 'failed', 'gmail', 'g_rel3', 'S', 'B', dana, encode(sha256(convert_to('rel3', 'UTF8')), 'hex'),
-         pg_temp.id('rel3.enrollment'), now() from fx;
+         pg_temp.id('rel3.enrollment'), now() from fx
+  union all
+  select a, pg_temp.id(k || '.contact'), 'email', 'out', 'outreach', st, 'gmail', 'g_' || k, 'S', 'B', dana, encode(sha256(convert_to(k, 'UTF8')), 'hex'),
+         pg_temp.id(k || '.enrollment'), now() from fx, (values ('rel4', 'demo'), ('rel5', 'undelivered')) v (k, st);
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result,
                              approved_by, approved_at, subject, body)
   select a, l.id, 'draft', 1, 1, encode(sha256(convert_to('S' || E'\n\n' || 'B' || l.id, 'UTF8')), 'hex'),
          case when l.id = pg_temp.id('keep') then '{"sentences": [{"phrase": "greet_team", "slots": []}]}'::jsonb
               else '{"sentences": [{"phrase": "greet_team", "slots": []}, {"phrase": "offer_booking", "slots": []}]}'::jsonb end,
          'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'S', 'B' || l.id
-  from fx, outbound_leads l where l.id in (pg_temp.id('pre'), pg_temp.id('rel'), pg_temp.id('keep'), pg_temp.id('rel2'), pg_temp.id('rel3'));
+  from fx, outbound_leads l where l.id in (pg_temp.id('pre'), pg_temp.id('rel'), pg_temp.id('keep'), pg_temp.id('rel2'), pg_temp.id('rel3'), pg_temp.id('rel4'), pg_temp.id('rel5'));
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, subject, body)
   select a, pg_temp.id('kpt'), 'draft', 1, 1, encode(sha256(convert_to('S' || E'\n\n' || 'Kept', 'UTF8')), 'hex'),
          '{"sentences": [{"phrase": "greet_team", "slots": []}, {"phrase": "offer_booking", "slots": []}]}', 'Trifecta', '11111111-1111-1111-1111-111111111111',
@@ -412,8 +420,18 @@ select is((select string_agg(k.k || ':' || coalesce(e.status, 'gone') || ':' || 
 select is((select (mailbox_id is null) || ':' || (select count(*) from private.automation_events ev where ev.external_id = 'release:' || pg_temp.id('rel'))
            from outbound_leads where id = pg_temp.id('rel')), 'true:0', 'EN489 R1: its mailbox and its release event go, so its next release starts its sequence');
 select is((select jsonb_array_length(after -> 'held_checks') || ':' || jsonb_array_length(after -> 'reset_leads') from audit_log
-           where action = 'outreach.gate2_chosen' order by id desc limit 1), '5:3',
+           where action = 'outreach.gate2_chosen' order by id desc limit 1), '7:3',
           'EN489, EN490: the choice audits the held first emails and the leads it made Ready again');
+-- R6f-1 (carries C264, C265)
+select is((select after -> 'removed_enrollments' from audit_log where action = 'outreach.gate2_chosen' order by id desc limit 1),
+          jsonb_build_array(pg_temp.id('rel.enrollment'), pg_temp.id('rel3.enrollment')), 'C265: and the sequences it removed');
+select is((select string_agg(k || ':' || l.state || ':' || e.status, ' ' order by k) from unnest(array['rel4', 'rel5']) k
+           join outbound_leads l on l.id = pg_temp.id(k) join enrollments e on e.id = pg_temp.id(k || '.enrollment')),
+          'rel4:approved:active rel5:approved:active', 'C265: a demo agency''s send and one that went undelivered began their sequence, which goes on');
+select is((select done_at is not null from tasks where engine_key = 'approval:' || pg_temp.id('rel.enrollment') || ':n_approve'), true,
+          'C264: a removed sequence''s open approval task is closed');
+select is((select done_at is null from tasks where engine_key = 'approval:' || pg_temp.id('rel2.enrollment') || ':n_approve'), true,
+          'C264: one whose sequence goes on stays open');
 -- EN488 M3: a run made after the choice leaves the offer out too; another account's run takes only its own account's choices
 insert into outreach_gates (client_id, domain_id, gate, round, result, counts, decided_at, choice, choice_phrase, chosen_at)
   select x, (select id from sender_domains where domain = 'x1.example'), 2, 1, 'fail', '{}', now(), 'new_offer', 'offer_reviews', now() from fx;

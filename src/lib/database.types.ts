@@ -2103,17 +2103,23 @@ isOneToOne: false
                   ]
                 },"messages": {
                   Row: {
-                    "address_source": string | null,"ai_assist": string | null,"ai_nonce": string | null,"ai_sources": Json | null,"bcc": (string)[] | null,"body": string | null,"bounce_code": string | null,"bounced_at": string | null,"cc": (string)[] | null,"channel": string,"check_id": number | null,"client_id": number,"client_number": string | null,"contact_id": number | null,"content_sha256": string | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"label_by": string | null,"mailbox_id": number | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"reply_label": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string,"waits_until": string | null
+                    "address_source": string | null,"ai_assist": string | null,"ai_nonce": string | null,"ai_sources": Json | null,"answered_id": number | null,"bcc": (string)[] | null,"body": string | null,"bounce_code": string | null,"bounced_at": string | null,"cc": (string)[] | null,"channel": string,"check_id": number | null,"client_id": number,"client_number": string | null,"contact_id": number | null,"content_sha256": string | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"label_by": string | null,"mailbox_id": number | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"reply_label": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string,"waits_until": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel": string,"check_id"?: number | null,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
+                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"answered_id"?: number | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel": string,"check_id"?: number | null,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
                   }
                   Update: {
-                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel"?: string,"check_id"?: number | null,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
+                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"answered_id"?: number | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel"?: string,"check_id"?: number | null,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "messages_answered_fkey"
+      columns: ["client_id","answered_id"]
+isOneToOne: false
+      referencedRelation: "messages"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "messages_check_id_fkey"
       columns: ["client_id","check_id"]
 isOneToOne: false
@@ -2377,14 +2383,14 @@ isOneToOne: false
                   ]
                 },"outreach_checks": {
                   Row: {
-                    "approved_at": string | null,"approved_by": string | null,"body": string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at": string,"edited_by": string | null,"enrollment_id": number | null,"fact_input_sha256": string | null,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"kind": string,"lead_id": number,"node_id": string | null,"passed": boolean | null,"previous_message_id": number | null,"reply_message_id": number | null,"revision": number,"rules_problems": NonNullable<Json>,"rules_result": string,"sender_id": string | null,"sent_by": string | null,"step": number | null,"structure": NonNullable<Json>,"subject": string | null,"superseded_by": number | null,"updated_at": string,"visit_no": number | null
+                    "approved_at": string | null,"approved_by": string | null,"body": string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at": string,"edited_by": string | null,"enrollment_id": number | null,"fact_input_sha256": string | null,"fact_reasons": NonNullable<Json>,"fact_result": string | null,"id": number,"kind": string,"lead_id": number,"node_id": string | null,"passed": boolean | null,"previous_message_id": number | null,"reply_message_id": number | null,"revision": number,"rules_problems": NonNullable<Json>,"rules_result": string,"send_at": string | null,"send_code": string | null,"sender_id": string | null,"sent_by": string | null,"step": number | null,"structure": NonNullable<Json>,"subject": string | null,"superseded_by": number | null,"updated_at": string,"visit_no": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at"?: string,"edited_by"?: string | null,"enrollment_id"?: number | null,"fact_input_sha256"?: string | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind": string,"lead_id": number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision": number,"rules_problems"?: NonNullable<Json>,"rules_result": string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure": NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id": number,"company_name": string,"content_sha256": string,"created_at"?: string,"edited_by"?: string | null,"enrollment_id"?: number | null,"fact_input_sha256"?: string | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind": string,"lead_id": number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision": number,"rules_problems"?: NonNullable<Json>,"rules_result": string,"send_at"?: string | null,"send_code"?: string | null,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure": NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
                   }
                   Update: {
-                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id"?: number,"company_name"?: string,"content_sha256"?: string,"created_at"?: string,"edited_by"?: string | null,"enrollment_id"?: number | null,"fact_input_sha256"?: string | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind"?: string,"lead_id"?: number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision"?: number,"rules_problems"?: NonNullable<Json>,"rules_result"?: string,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure"?: NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
+                    "approved_at"?: string | null,"approved_by"?: string | null,"body"?: string | null,"client_id"?: number,"company_name"?: string,"content_sha256"?: string,"created_at"?: string,"edited_by"?: string | null,"enrollment_id"?: number | null,"fact_input_sha256"?: string | null,"fact_reasons"?: NonNullable<Json>,"fact_result"?: string | null,"id"?: never,"kind"?: string,"lead_id"?: number,"node_id"?: string | null,"passed"?: never,"previous_message_id"?: number | null,"reply_message_id"?: number | null,"revision"?: number,"rules_problems"?: NonNullable<Json>,"rules_result"?: string,"send_at"?: string | null,"send_code"?: string | null,"sender_id"?: string | null,"sent_by"?: string | null,"step"?: number | null,"structure"?: NonNullable<Json>,"subject"?: string | null,"superseded_by"?: number | null,"updated_at"?: string,"visit_no"?: number | null
                   }
                   Relationships: [
                     {
@@ -5213,6 +5219,17 @@ isOneToOne: false
                            },
 "outreach_answer_send":
 { Args: { "p_check_id": number,"p_client_id": number,"p_link_hash": string }; Returns: Json
+                           },
+"outreach_answer_send_cancel":
+{ Args: { "p_check_id": number,"p_client_id": number }; Returns: undefined
+                           },
+"outreach_answer_send_later":
+{ Args: { "p_check_id": number,"p_client_id": number,"p_link_hash": string }; Returns: Json
+                           },
+"outreach_answers_due":
+{ Args: { "p_at": string }; Returns: {
+              "check_id": number,"client_id": number
+            }[]
                            },
 "outreach_attention":
 { Args: { "p_client_id": number }; Returns: Json

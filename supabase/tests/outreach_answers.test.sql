@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(92);
+select plan(142);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -98,6 +98,9 @@ begin
   insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
   select a, v_contact, 'email', 'in', 'received', 'gmail', 'r_' || p_k, 'Re: About the Harbor Air website', 'Sure, what did you find?', coalesce(p_box, dana),
          p_label, case when p_label is not null then 'model' end, t - interval '1 hour' from fx returning id into v_reply;
+  -- Task R6f-1 (carries C247, C248): what the poll keeps of a reply: its Gmail thread and its sender's address hash
+  insert into private.outreach_reply_origin (client_id, message_id, thread_id, email_sha256)
+  select a, v_reply, 'th_' || p_k, private.email_hash(private.email_canonical(p_k || '@harborair.example')) from fx;
   insert into ids values (p_k, v_lead), (p_k || '.contact', v_contact), (p_k || '.send', v_send), (p_k || '.reply', v_reply);
 end;
 $$;
@@ -423,6 +426,166 @@ select throws_ok(format('select public.message_begin(%s, %s, %L)', (select a fro
     'body', 'x' || E'\n\n' || 'If it helps to talk it through, pick a time that suits you: https://app.example.test/b/t/' || pg_temp.token('olgalink')
             || '. The link works for one booking within 7 days.' || E'\n\n' || pg_temp.footer(pg_temp.token('olga')))), 'OB010', null,
   'a follow-up with a booking paragraph is not the text it was checked as');
+
+-- ---------------------------------------------------------------- Task R6f-1: the reply's thread and sender (C247, C248)
+
+-- the poll's store of a reply (outreach_reply_record) from p_from in Gmail thread p_thread, received at p_at: its message id
+create function pg_temp.record(p_gmail text, p_thread text, p_from text, p_at timestamptz) returns bigint language sql as $$
+  select (public.outreach_reply_record((select a from fx), (select dana from fx), jsonb_build_object('provider_id', p_gmail, 'thread_id', p_thread, 'from', p_from,
+          'subject', 'Re: About the Harbor Air website', 'body', 'Yes, tell me more.', 'received_at', p_at)) ->> 'message_id')::bigint
+$$;
+select has_column('public', 'messages', 'answered_id', 'a reply keeps the email it answers');
+select ok(not has_function_privilege('service_role', 'private.outreach_wait_of(bigint, bigint)', 'execute'), 'the wait the gate reads is no role''s');
+-- C247: ivy's email 1 went in thread th_ivy a day ago, email 2 in th_ivy2 two hours ago; she answers email 1
+select pg_temp.lead('ivy');
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, created_at)
+select a, pg_temp.id('ivy.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_ivy2', 'Re: About the Harbor Air website', 'B2', dana,
+       encode(sha256(convert_to('second ivy', 'UTF8')), 'hex'), t - interval '2 hours' from fx;
+insert into ids select 'ivy.send2', id from messages where provider_id = 'g_ivy2';
+insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256, thread_id)
+select sha256(convert_to('tok_ivy2', 'UTF8')), a, pg_temp.id('ivy.send2'), private.email_hash(private.email_canonical('ivy@harborair.example')), 'th_ivy2' from fx;
+insert into ids select 'ivy.r1', pg_temp.record('r_ivy_1', 'th_ivy', 'ivy@harborair.example', (select t from fx) - interval '30 minutes');
+select is((select answered_id from messages where id = pg_temp.id('ivy.r1')), pg_temp.id('ivy.send'), 'C247: a reply in email 1''s thread after email 2 went answers email 1');
+select is(private.outreach_answer_thread((select a from fx), pg_temp.id('ivy.r1')), 'th_ivy', 'and its answer goes in email 1''s thread');
+select is((select thread_id || ':' || (email_sha256 = private.email_hash('ivy@harborair.example')) from private.outreach_reply_origin where message_id = pg_temp.id('ivy.r1')),
+          'th_ivy:true', 'the reply keeps its Gmail thread and its sender''s address hash');
+insert into ids select 'ivy.r2', pg_temp.record('r_ivy_2', 'th_elsewhere', 'ivy@harborair.example', (select t from fx) - interval '20 minutes');
+select is((select answered_id from messages where id = pg_temp.id('ivy.r2')), pg_temp.id('ivy.send2'), 'a reply in a thread with no email of ours answers the newest email to its address');
+select is(private.outreach_answer_thread((select a from fx), pg_temp.id('ivy.r2')), 'th_ivy2', 'and is answered in that email''s thread, as before');
+insert into ids select 'ivy.r3', pg_temp.record('r_ivy_3', 'th_maria', 'ivy@harborair.example', (select t from fx) - interval '10 minutes');
+select is(private.outreach_answer_thread((select a from fx), pg_temp.id('ivy.r3')), 'th_ivy2', 'never in the thread of another contact''s email');
+select is(pg_temp.record('r_ivy_1', 'th_ivy2', 'someone@else.example', (select t from fx) - interval '5 minutes'), pg_temp.id('ivy.r1'), 'a reply read again is the one stored');
+select is((select thread_id || ':' || (email_sha256 = private.email_hash('ivy@harborair.example')) from private.outreach_reply_origin where message_id = pg_temp.id('ivy.r1')),
+          'th_ivy:true', 'and keeps what it was stored with');
+-- the answer to ivy's reply to email 1 (its check as pg_temp.answer makes one, keyed ivy1)
+insert into ids select 'ivy1', pg_temp.id('ivy') union all select 'ivy1.reply', pg_temp.id('ivy.r1') union all select 'ivy1.contact', pg_temp.id('ivy.contact');
+select pg_temp.answer('ivy1', (select fresh from fx));
+update outreach_checks set approved_by = '11111111-1111-1111-1111-111111111111', approved_at = now(), sent_by = '11111111-1111-1111-1111-111111111111' where id = pg_temp.id('ivy1.answer1');
+select is(pg_temp.gate('ivy1', pg_temp.id('ivy1.answer1'), '{"thread_id": "th_ivy"}'), 'send', 'C247: the answer goes in the thread of the email they answered');
+select is(pg_temp.gate('ivy1', pg_temp.id('ivy1.answer1'), '{"thread_id": "th_ivy2"}'), 'block:OUTREACH_ANSWER', 'never in the newest email''s thread');
+-- C248: only to the address that wrote
+update contacts set email = 'ivy.new@harborair.example' where id = pg_temp.id('ivy.contact');
+select is(pg_temp.gate('ivy1', pg_temp.id('ivy1.answer1'), '{"thread_id": "th_ivy"}'), 'block:OB059', 'C248: never to an address edited after they wrote');
+update contacts set email = 'Ivy@HarborAir.example' where id = pg_temp.id('ivy.contact');
+select is(pg_temp.gate('ivy1', pg_temp.id('ivy1.answer1'), '{"thread_id": "th_ivy"}'), 'send', 'the same address in other capitals is the same address');
+update contacts set email = 'ivy@harborair.example' where id = pg_temp.id('ivy.contact');
+delete from private.outreach_reply_origin where message_id = pg_temp.id('ivy.r1');
+select is(pg_temp.gate('ivy1', pg_temp.id('ivy1.answer1'), '{"thread_id": "th_ivy"}'), 'block:OB059', 'nor to a reply whose sender was not kept');
+
+-- ---------------------------------------------------------------- Task R6f-1: a later reply voids a wait (C252)
+
+-- zoe's newest reply (an hour before T) asked us to wait until Nov 20: her follow-up is held for it; olga's OB054 hold is another contact's
+select pg_temp.lead('zoe', 'out_of_office');
+update messages set waits_until = '2026-11-20' where id = pg_temp.id('zoe.reply');
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
+  select w.client_id, w.id, w.current_version_id, pg_temp.id('zoe.contact'), 'contact', pg_temp.id('zoe.contact'), 'active', 'n_send2', v.code, '2026-11-21 05:00+00'
+  from workflows w, (values ('Prospecting', 'OB054'), ('Prospecting 2', 'OUTREACH_WINDOW')) v (n, code) where w.name = v.n;
+update enrollments set next_run_at = '2027-02-02 05:00+00' where contact_id = pg_temp.id('olga.contact');
+create function pg_temp.zoe_woken(p_workflow text) returns boolean language sql as $$
+  select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id('zoe.contact') and w.name = p_workflow
+$$;
+insert into ids select 'zoe.r0', pg_temp.record('r_zoe_0', 'th_zoe', 'zoe@harborair.example', (select t from fx) - interval '2 hours');
+select is(pg_temp.zoe_woken('Prospecting'), false, 'C252: a reply read late, older than the newest, leaves the wait the gate reads, so nothing wakes');
+insert into ids select 'zoe.r1', pg_temp.record('r_zoe_1', 'th_zoe', 'zoe@harborair.example', (select t from fx) - interval '5 minutes');
+select is(pg_temp.zoe_woken('Prospecting'), true, 'C252: a newer reply voids the wait the gate read, so the follow-up held for it wakes');
+select is(pg_temp.zoe_woken('Prospecting 2') or pg_temp.woken('olga'), false, 'and nothing else: a hold of another kind, another contact''s wait');
+select is(private.outreach_wait_of((select a from fx), pg_temp.id('zoe.contact')), null, 'the gate now reads no wait');
+update enrollments set next_run_at = '2026-11-21 05:00+00' where contact_id = pg_temp.id('zoe.contact');
+insert into ids select 'zoe.r2', pg_temp.record('r_zoe_2', 'th_zoe', 'zoe@harborair.example', (select t from fx) - interval '1 minute');
+select is(pg_temp.zoe_woken('Prospecting'), false, 'a newer reply that keeps the same wait (none) wakes nothing');
+
+-- ---------------------------------------------------------------- Task R6f-1: a held answer sent once it may go (C244)
+
+select has_column('public', 'outreach_checks', 'send_at', 'a held answer keeps when it goes by itself');
+select ok(has_function_privilege('service_role', 'public.outreach_answers_due(timestamptz)', 'execute')
+          and not has_function_privilege('authenticated', 'public.outreach_answers_due(timestamptz)', 'execute')
+          and has_function_privilege('service_role', 'public.outreach_answer_send_later(bigint, bigint, bytea)', 'execute')
+          and not has_function_privilege('authenticated', 'public.outreach_answer_send_later(bigint, bigint, bytea)', 'execute')
+          and has_function_privilege('authenticated', 'public.outreach_answer_send_cancel(bigint, bigint)', 'execute')
+          and not has_function_privilege('anon', 'public.outreach_answer_send_cancel(bigint, bigint)', 'execute'), 'the later send is the service role''s; a person cancels it');
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname in ('public', 'private') and p.proname in ('outreach_answers_due', 'outreach_answer_send_later', 'outreach_answer_send_cancel', 'outreach_wait_of',
+             'outreach_reply_record', 'outreach_answer_thread', 'send_gate', 'outreach_gate2_choose')
+             and not (coalesce(p.proconfig, '{}') @> array['search_path=""'])), 0, 'every function here pins an empty search path');
+-- lena's answer was held at the window (M pressed Send) and its time has come
+create function pg_temp.held(p_k text, p_finding bigint, p_by text default '11111111-1111-1111-1111-111111111111') returns bigint language plpgsql as $$
+declare v bigint;
+begin
+  perform pg_temp.lead(p_k);
+  v := pg_temp.answer(p_k, p_finding);
+  update public.outreach_checks set approved_by = p_by::uuid, approved_at = now(), sent_by = p_by::uuid, send_at = now() - interval '1 minute', send_code = 'OUTREACH_WINDOW'
+  where id = v;
+  return v;
+end $$;
+select pg_temp.held('lena', (select fresh from fx));
+select is((select array_agg(check_id) from public.outreach_answers_due(now()) where client_id = (select a from fx)), array[pg_temp.id('lena.answer1')], 'C244: a held answer whose time came is due');
+select is((select count(*)::int from public.outreach_answers_due(now() - interval '2 minutes')), 0, 'not before its time');
+update outreach_checks set sent_by = null where id = pg_temp.id('lena.answer1');
+select is((select count(*)::int from public.outreach_answers_due(now())), 0, 'nor with nobody''s Send');
+update outreach_checks set sent_by = '11111111-1111-1111-1111-111111111111' where id = pg_temp.id('lena.answer1');
+update private.platform_settings set own_agency_id = null;
+select is((select count(*)::int from public.outreach_answers_due(now())), 0, 'only in Trifecta''s own account');
+update private.platform_settings set own_agency_id = (select id from agencies);
+update clients set deleted_at = now() where id = (select a from fx);
+select is((select count(*)::int from public.outreach_answers_due(now())), 0, 'never in a deleted account');
+update clients set deleted_at = null where id = (select a from fx);
+select is((select x ->> 'user_id' || ':' || (x ->> 'link') || ':' || (x ->> 'thread_id')
+           from (select public.outreach_answer_send_later((select a from fx), pg_temp.id('lena.answer1'), sha256(convert_to('lena-later', 'UTF8'))) x) s),
+          '11111111-1111-1111-1111-111111111111:true:th_lena', 'it goes as the person who pressed Send, with a link, in the reply''s thread');
+select is((select send_at is null and send_code = 'OUTREACH_WINDOW' from outreach_checks where id = pg_temp.id('lena.answer1')), true, 'taken once: no longer due');
+select is(public.outreach_answer_send_later((select a from fx), pg_temp.id('lena.answer1'), null), null, 'a second take finds nothing');
+select is((select contact_id from private.booking_once where token_hash = sha256(convert_to('lena-later', 'UTF8'))), pg_temp.id('lena.contact'), 'with its one-time link, for them');
+select is((select count(*)::int from audit_log where action = 'outreach.answer_sent_later' and object_id = pg_temp.id('lena.answer1')::text), 1, 'audited');
+update outreach_checks set send_at = now() + interval '1 hour' where id = pg_temp.id('lena.answer1');
+select is(public.outreach_answer_send_later((select a from fx), pg_temp.id('lena.answer1'), null), null, 'never before its time');
+update outreach_checks set send_at = null where id = pg_temp.id('lena.answer1');
+-- the same checks as a person's Send, each refused (its caller puts the answer back in Needs you with the code)
+select pg_temp.held('mona', (select old from fx));
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('mona.answer1')), 'OB033', null, 'never quoting a fact no longer current');
+select is((select send_at is not null from outreach_checks where id = pg_temp.id('mona.answer1')), true, 'a refusal takes nothing');
+select pg_temp.held('nell', (select fresh from fx), '44444444-4444-4444-4444-444444444444');
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('nell.answer1')), 'CR007', null,
+                 'never for a person who may not send it (staff who are no reviewer and not the mailbox''s person)');
+select pg_temp.held('opal', (select fresh from fx));
+update messages set reply_label = 'not_interested' where id = pg_temp.id('opal.reply');
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('opal.answer1')), 'OB055', null, 'never to a reply relabelled since');
+select pg_temp.held('pia', (select fresh from fx));
+update outreach_checks set fact_result = 'unsupported' where id = pg_temp.id('pia.answer1');
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('pia.answer1')), 'OB024', null, 'never once a check fails');
+select pg_temp.answer('pia', (select fresh from fx), true, 2);
+update outreach_checks set superseded_by = pg_temp.id('pia.answer2') where id = pg_temp.id('pia.answer1');
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('pia.answer1')), '55000', null, 'never an older version');
+select is((select count(*)::int from public.outreach_answers_due(now()) where check_id = pg_temp.id('pia.answer1')), 0, 'and an older version is never due');
+select pg_temp.held('quin', (select fresh from fx));
+insert into messages (client_id, contact_id, channel, direction, purpose, status, subject, body, mailbox_id, content_sha256, check_id)
+select a, pg_temp.id('quin.contact'), 'email', 'out', 'outreach', 'sent', 'Re: S', 'B', dana, encode(sha256(convert_to('quin answer', 'UTF8')), 'hex'), pg_temp.id('quin.answer1') from fx;
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('quin.answer1')), '55000', null, 'never one that went');
+-- R (the mailbox priya@'s person) pressed Send on a reply to priya@, then left the account
+select pg_temp.held('rhea', (select fresh from fx), '66666666-6666-6666-6666-666666666666');
+update messages set mailbox_id = (select priya from fx) where id = pg_temp.id('rhea.reply');
+select lives_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('rhea.answer1')), 'the mailbox''s own person''s held answer goes');
+update outreach_checks set send_at = now() - interval '1 minute' where id = pg_temp.id('rhea.answer1');
+delete from client_assignments where user_id = '66666666-6666-6666-6666-666666666666';
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('rhea.answer1')), 'CR007', null,
+                 'but not once they no longer work on the account');
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select x from fx), pg_temp.id('lena.answer1')), 'OB001', null, 'only in Trifecta''s own account');
+-- a person cancels it: those who may send it
+select pg_temp.held('sky', (select fresh from fx));
+update outreach_checks set send_at = now() + interval '1 hour' where id = pg_temp.id('sky.answer1');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send_cancel(%s, %s)', (select a from fx), pg_temp.id('sky.answer1')), 'CR007', null, 'staff who may not send it do not cancel it');
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select lives_ok(format('select outreach_answer_send_cancel(%s, %s)', (select a from fx), pg_temp.id('sky.answer1')), 'the owner cancels the later send');
+reset role;
+select is((select send_at is null and send_code is null from outreach_checks where id = pg_temp.id('sky.answer1')), true, 'it no longer goes by itself');
+select is((select count(*)::int from audit_log where action = 'outreach.answer_send_cancelled' and object_id = pg_temp.id('sky.answer1')::text), 1, 'audited');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select throws_ok(format('select outreach_answer_send_cancel(%s, %s)', (select a from fx), pg_temp.id('sky.answer1')), '55000', null, 'once it is not waiting, there is nothing to cancel');
+reset role;
 
 -- ---------------------------------------------------------------- a person's own email to a prospect (R6d-1 concern 5)
 
