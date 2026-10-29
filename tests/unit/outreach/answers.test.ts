@@ -187,6 +187,25 @@ describe("waitsUntil: the date a reply asks us to wait until (R6d-1 not built 3)
     ["Back Monday, 2 November.", "2026-11-02"],
     ["Back Monday, all caught up by Nov 9.", "2026-11-02"], // a date later in the text is not the weekday's
   ])("%j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  // Task R6f-1 (carry C256): "next week" right before or after a weekday reads that weekday in the week that starts next Monday; apart from
+  // it (another sentence), the weekday is this week's (received Wednesday 2026-10-28)
+  test.each([
+    ["Back Friday, next week.", "2026-11-06"],
+    ["Back Friday next week.", "2026-11-06"],
+    ["Back on Friday of next week.", "2026-11-06"],
+    ["Back next week Friday.", "2026-11-06"],
+    ["Back next week, on Friday.", "2026-11-06"],
+    ["Back Monday next week.", "2026-11-02"],
+    ["Out until Tuesday next week, back Wednesday.", "2026-11-03"],
+    ["Back Friday.", "2026-10-30"],
+    ["Back next week.", "2026-11-02"],
+    ["Back Friday. Next week the office is open as usual.", "2026-10-30"],
+  ])("C256 %j: %s", (text, day) => expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day, read: true }));
+  // a closure's "Friday next week" is one date passed over whole: neither its weekday nor its "next week" is read alone
+  test.each(["Closed Friday next week for inventory.", "The shop is closed next week, on Friday."])("C256 closed %j: the usual wait", (text) =>
+    expect(waitsUntil("out_of_office", text, new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-04", read: false }));
+  test("C256: a not-now \"Friday next week\" reads that Friday too", () =>
+    expect(waitsUntil("not_now", "Call me Friday next week.", new Date("2026-10-28T14:00:00Z"), "America/New_York")).toEqual({ day: "2026-11-06", read: true }));
   test("a date in words right after a weekday keeps the weekday (only an explicit date names it)", () =>
     expect(waitsUntil("out_of_office", "Back Thursday, tomorrow if my flight is early.", new Date("2026-10-26T14:00:00Z"), "America/New_York"))
       .toEqual({ day: "2026-10-29", read: true }));

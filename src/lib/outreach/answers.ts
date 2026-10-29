@@ -122,6 +122,9 @@ const ENDS = /(?:\b(?:until|through|thru|till|til|to|back|return|returns|returni
 // "sale Dec 5", "ends Nov 30")
 const NOT_RETURN = /\b(?:closed|since|est\.|sale|ends)\s*(?:on\s+)?(?:the\s+)?$/i;
 const WEEKDAY = new RegExp(`\\b(next\\s+)?(${WEEKDAYS.join("|")})\\b`, "gi");
+// Task R6f-1 (carry C256): "next week" right before or after a weekday ("Friday, next week", "Friday of next week", "next week, on Friday")
+// is one date: that weekday in the week that starts next Monday
+const WEEKDAY_NEXT_WEEK = new RegExp(`\\b(?:(${WEEKDAYS.join("|")}),?\\s+(?:of\\s+)?next week|next week,?\\s+(?:on\\s+)?(${WEEKDAYS.join("|")}))\\b`, "gi");
 const SPAN = /\bin\s+(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a couple of|couple of)\s+(day|week|month)s?\b/gi;
 
 type Candidate = { at: number; date: Date | null; end: boolean; explicit: boolean; prefixed: boolean };
@@ -155,7 +158,11 @@ function candidates(text: string, today: Date, recentPast: boolean): Candidate[]
     add(m.index + m[0].length - m[1]!.length, first <= today ? utcDay(today.getUTCFullYear() + 1, month, 1) : first, false);
   }
   for (const m of text.matchAll(/\bnext month\b/gi)) add(m.index, new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1)), false);
-  for (const m of text.matchAll(/\bnext week\b/gi)) add(m.index, addDays(today, ((8 - today.getUTCDay()) % 7) || 7), false); // the next Monday
+  const nextMonday = addDays(today, ((8 - today.getUTCDay()) % 7) || 7);
+  const qualified = [...text.matchAll(WEEKDAY_NEXT_WEEK)].map((m) => ({ from: m.index, to: m.index + m[0].length, day: (m[1] ?? m[2])!.toLowerCase() }));
+  const inQualified = (at: number) => qualified.some((q) => at >= q.from && at < q.to);
+  for (const q of qualified) add(q.from, addDays(nextMonday, (WEEKDAYS.indexOf(q.day) + 6) % 7), false);
+  for (const m of text.matchAll(/\bnext week\b/gi)) if (!inQualified(m.index)) add(m.index, nextMonday, false); // the next Monday
   for (const m of text.matchAll(/\btomorrow\b/gi)) add(m.index, addDays(today, 1), false);
   for (const m of text.matchAll(SPAN)) {
     const word = m[1]!.toLowerCase();
@@ -169,6 +176,7 @@ function candidates(text: string, today: Date, recentPast: boolean): Candidate[]
     // "Monday, December 21st" is one day: the explicit date that starts right after the weekday names it (EN484 C-1: only such a date, by
     // position; "Friday 5pm" and "Monday the 2nd" keep the weekday)
     const after = m.index + m[0].length;
+    if (inQualified(m.index)) continue; // C256: read with its "next week" above
     if (explicitAt.some((at) => at >= after && /^[\s,]{1,3}$/.test(text.slice(after, at)))) continue;
     const before = text.slice(Math.max(0, m.index - 12), m.index);
     add(m.index, addDays(today, ((WEEKDAYS.indexOf(m[2]!.toLowerCase()) - today.getUTCDay() + 7) % 7) || 7), false,
