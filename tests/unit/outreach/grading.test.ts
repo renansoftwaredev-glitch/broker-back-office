@@ -59,6 +59,21 @@ test("the week is graded once: a second read that week reads nothing (EN488 M10)
   expect(calls).toEqual(["outreach_grading_week_take", "outreach_grading_read", "outreach_grading_week_take"]);
 });
 
+test("a read that fails lets go of its week, so the next due minute reads again (EN489 M10)", async () => {
+  const calls: { name: string; args?: unknown }[] = [];
+  const admin = {
+    rpc: async (name: string, args?: unknown) => {
+      calls.push({ name, args });
+      if (name === "outreach_grading_week_take") return { data: true, error: null };
+      if (name === "outreach_grading_read") return { data: null, error: { code: "57014" } };
+      return { data: null, error: null };
+    },
+  } as unknown as Parameters<typeof grade>[0];
+  await expect(grade(admin, new Date("2026-11-02T12:15:00Z"))).rejects.toThrow("57014");
+  expect(calls.map((c) => c.name)).toEqual(["outreach_grading_week_take", "outreach_grading_read", "outreach_grading_week_release"]);
+  expect(calls[2]!.args).toEqual({ p_week: "2026-11-02" });
+});
+
 test("only steps and sides with 100 sends, a clear gap, and never a greeting or a closing", () => {
   expect(suggestionsOf([row({ sends: 99, with_sends: 50 })])).toEqual([]); // the step under 100
   expect(suggestionsOf([row({ with_sends: 99 })])).toEqual([]); // with it, under 100

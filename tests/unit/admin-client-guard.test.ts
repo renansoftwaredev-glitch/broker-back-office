@@ -645,6 +645,7 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   // (outreach_grading_read), then writes each proposal through scopedDb for its client (outreach_suggestion_add)
   "src/lib/outreach/jobs/grading.ts: handed to grade",
   "src/lib/outreach/jobs/grading.ts: rpc outreach_grading_read",
+  "src/lib/outreach/jobs/grading.ts: rpc outreach_grading_week_release", // fix round 2 (EN489 M10): a read that failed lets go of its week
   "src/lib/outreach/jobs/grading.ts: rpc outreach_grading_week_take", // fix round (EN488 M10): the week is read once, marked first
   "src/lib/outreach/jobs/health.ts: handed to checkDomain",
   "src/lib/outreach/jobs/health.ts: handed to checkHealth",

@@ -81,13 +81,17 @@ export function suggestionsOf(rows: GradingRow[]): Suggestion[] {
 export async function grade(admin: Admin, now: Date): Promise<{ proposed: number; failed: number; read?: false }> {
   const report = { proposed: 0, failed: 0 };
   const week = localDate(now, HEALTH_ZONE);
-  // fix round (EN488 M10): the week is graded once; a later due minute reads nothing. ponytail: a read that fails after the mark loses that
-  // week's proposals (the next week reads the same history again); release the mark on failure if a week ever matters on its own
+  // fix round (EN488 M10): the week is graded once; a later due minute reads nothing. Fix round 2 (EN489): a read that fails lets go of the
+  // week, so the next due minute reads again (a suggestion is never proposed twice)
   const { data: first, error: weekError } = await admin.rpc("outreach_grading_week_take", { p_week: week });
   if (weekError) throw new DbError("mark the week graded", weekError.code);
   if (!first) return { ...report, read: false };
   const { data, error } = await admin.rpc("outreach_grading_read");
-  if (error) throw new DbError("read the grading counts", error.code);
+  if (error) {
+    const { error: releaseError } = await admin.rpc("outreach_grading_week_release", { p_week: week });
+    if (releaseError) console.error("grading week not let go", { code: failureCode(new DbError("let go of the week", releaseError.code)) });
+    throw new DbError("read the grading counts", error.code);
+  }
   for (const s of suggestionsOf((data ?? []) as GradingRow[])) {
     const { data: added, error: addError } = await scopedDb(admin, s.clientId).rpc("outreach_suggestion_add", {
       p_run_id: s.runId, p_step: s.step, p_phrase: s.phrase, p_counts: { ...s.counts, words: s.words } as Json, p_now: s.now, p_suggested: s.suggested, p_week: week,
