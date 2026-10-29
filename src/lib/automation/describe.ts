@@ -436,6 +436,10 @@ export const REASON_TEXT: Record<string, string> = {
   OB053: "a prospect who booked no call is answered from Prospecting, Replies (one who booked and then cancelled cannot be written to yet)",
   OB055: "an answer goes only to a reply that is interested, wants a time or has a question, or to a not-now reply from the day it gave",
   OB054: "their reply asked us to wait, so the follow-up waits until the day after the date they gave",
+  // Task R6e-1 (carry C233; weekly grading): a person's choice or decision, never a run's reason; said for completeness
+  OB056: "only a failed gate 2 that waits for an owner's choice takes one",
+  OB057: "no offer phrase went in the round's first emails, so there is no offer to change",
+  OB058: "a weekly suggestion is used or ignored once",
   OB046: "gate 1 stopped the mailbox's domain, or an owner retired it: an owner decides on Sending today",
   OB047: "only a stopped address source is lifted",
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",
