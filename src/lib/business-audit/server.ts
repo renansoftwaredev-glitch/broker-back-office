@@ -413,9 +413,13 @@ export async function runLightAuditSite(db: ScopedDb, auditId: number, reader: R
   }
 }
 
-/** A full audit for a positive reply: the company's site from its newest audit, its person tasks the run owner's and marked optional. Its id. */
-export async function startFullAuditForReply(db: ScopedDb, companyId: number, ownerUserId: string): Promise<number> {
-  return must(await db.rpc("business_audit_reply_start", { p_company_id: companyId, p_owner_user_id: ownerUserId }), "start the full audit");
+/**
+ * A full audit for a positive reply: the company's site from its newest audit, its person tasks the run owner's and marked optional. Its id.
+ * Task R6f-2 (carry C246): on the reply's deal (the company's own; null: none), so "Use audit findings" finds it from the deal.
+ */
+export async function startFullAuditForReply(db: ScopedDb, companyId: number, ownerUserId: string, opportunityId: number | null): Promise<number> {
+  return must(await db.rpc("business_audit_reply_start", { p_company_id: companyId, p_owner_user_id: ownerUserId, p_opportunity_id: opportunityId as number }),
+    "start the full audit");
 }
 
 /**

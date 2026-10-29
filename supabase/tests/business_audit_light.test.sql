@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(40);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -42,6 +42,15 @@ select (select id from agencies where name = 'agency-1') as a1, (select id from 
        (select id from companies where name = 'Other2') as co_other2, (select id from companies where name = 'Opted') as co_opted,
        (select id from companies where name = 'Fresh') as co_fresh, (select id from companies where name = 'N Co') as co_n,
        (select id from companies where name = 'Demo Co') as co_demo;
+-- Task R6f-2 (carry C246): Lumen's deal (its contact), and Other's deal, in A's Sales
+insert into pipelines (client_id, key, name) select a, 'sales', 'Sales' from fx;
+insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'replied', 'Replied / Interested' from pipelines;
+insert into contacts (client_id, first_name, company_id) select a, v.n, v.co from fx, (values ('Lu', (select co from fx)), ('Ot', (select co_other from fx))) v (n, co);
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, company_id, name)
+  select p.client_id, p.id, s.id, k.id, k.company_id, k.first_name || ' deal'
+  from pipelines p join pipeline_stages s on s.pipeline_id = p.id join contacts k on k.client_id = p.client_id;
+create temp table deals as select (select id from opportunities where name = 'Lu deal') as lumen, (select id from opportunities where name = 'Ot deal') as other;
+grant select on deals to authenticated, service_role;
 create temp table started (k text, id bigint);
 grant select on fx to authenticated, service_role;
 grant all on started to authenticated, service_role;
@@ -192,19 +201,28 @@ reset role;
 
 -- ---------------------------------------------------------------- a full audit for a positive reply (EN428 C28)
 set local role service_role;
-select throws_ok($$select business_audit_reply_start((select a from fx), (select co from fx), '22222222-2222-2222-2222-222222222222')$$, '42501', null,
-  'the run owner must reach the client');
-insert into started select 'reply', business_audit_reply_start((select a from fx), (select co from fx), '11111111-1111-1111-1111-111111111111');
+select throws_ok($$select business_audit_reply_start((select a from fx), (select co from fx), '22222222-2222-2222-2222-222222222222', (select lumen from deals))$$,
+  '42501', null, 'the run owner must reach the client');
+-- C246: the deal must be the company's own, so one prospect's audit never lands on another prospect's deal
+select throws_ok($$select business_audit_reply_start((select a from fx), (select co from fx), '11111111-1111-1111-1111-111111111111', (select other from deals))$$,
+  '23503', 'Deal not found.', 'C246: another company''s deal is refused');
+insert into started select 'reply', business_audit_reply_start((select a from fx), (select co from fx), '11111111-1111-1111-1111-111111111111', (select lumen from deals));
 reset role;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
-select throws_ok($$select business_audit_reply_start((select a from fx), (select co from fx), '11111111-1111-1111-1111-111111111111')$$, '42501', null,
+select throws_ok($$select business_audit_reply_start((select a from fx), (select co from fx), '11111111-1111-1111-1111-111111111111', null)$$, '42501', null,
   'members cannot call the reply start');
 reset role;
 select is((select mode || ':' || status || ':' || requested_by || ':' || url || ':' || pack_key || ':' || tasks_optional from business_audits where id = pg_temp.audit('reply')),
   'full:running:11111111-1111-1111-1111-111111111111:https://lumen.example/:med-spa:true',
   'a reply starts a full audit of the company''s site, requested by the run owner');
 select is((select count(*) from business_audit_checks where audit_id = pg_temp.audit('reply')), 14::bigint, 'with all 14 checks');
+select is((select opportunity_id from business_audits where id = pg_temp.audit('reply')), (select lumen from deals),
+  'C246: the audit is on the deal the reply made, so "Use audit findings" finds it from the deal');
+select is((select string_agg(distinct coalesce(opportunity_id::text, 'none'), ',') from tasks where client_id = (select a from fx) and title like '%(Lumen)'),
+  (select lumen::text from deals), 'C246: and so are its person tasks');
+select is((select string_agg(body ->> 'text', ',') from activities where opportunity_id = (select lumen from deals)), 'Audit started',
+  'C246: the deal''s timeline says the audit started');
 select is((select string_agg(title || ':' || assignee_user_id, ',' order by title) from tasks where client_id = (select a from fx) and title like '%(Lumen)'),
   'Audit (optional): check the ad libraries (Lumen):11111111-1111-1111-1111-111111111111,'
   'Audit (optional): check the social profiles (Lumen):11111111-1111-1111-1111-111111111111,'
@@ -222,7 +240,7 @@ select is((select string_agg(title || ':' || assignee_user_id, ',') from tasks w
 -- ---------------------------------------------------------------- grants and definers
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['public.business_audit_light_start(bigint, bigint, text, text, timestamptz)', 'public.business_audit_findings_v2_for_worker(bigint, bigint)',
-                             'public.business_audit_reply_start(bigint, bigint, uuid)']) f,
+                             'public.business_audit_reply_start(bigint, bigint, uuid, bigint)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true], 'the service-role entry points: the service role only');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
@@ -233,7 +251,7 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, 
 select is((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'])
            from pg_proc p where p.oid in ('public.business_audit_light_start(bigint, bigint, text, text, timestamptz)'::regprocedure,
                                           'public.business_audit_findings_v2_for_worker(bigint, bigint)'::regprocedure,
-                                          'public.business_audit_reply_start(bigint, bigint, uuid)'::regprocedure,
+                                          'public.business_audit_reply_start(bigint, bigint, uuid, bigint)'::regprocedure,
                                           'public.business_audit_start(bigint, text, bigint, text, bigint, text, text, text, boolean)'::regprocedure,
                                           'public.business_audit_findings_for_company(bigint, bigint)'::regprocedure)),
   true, 'every entry point is a definer with an empty search_path');

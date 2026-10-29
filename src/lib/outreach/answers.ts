@@ -272,7 +272,7 @@ export async function yesFlow(db: ScopedDb, messageId: number, opts: { client?: 
       .not("status", "in", "(failed,auto_failed)").limit(1), "read the audits");
     if (started.length === 0) {
       try {
-        await startFullAuditForReply(db, start.company_id, start.owner);
+        await startFullAuditForReply(db, start.company_id, start.owner, start.opportunity_id); // C246: on the reply's deal
       } catch (failure) {
         console.error("yes flow: the full audit did not start", { code: failure instanceof DbError ? failure.code : "UNEXPECTED", messageId });
       }

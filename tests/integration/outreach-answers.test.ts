@@ -25,6 +25,8 @@ import { DbError } from "@/lib/automation/errors";
 import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
 import { reviseOutreachDraft } from "@/lib/automation/outreach-draft";
 import { bookingView } from "@/lib/booking/server";
+import { loadAuditForProposal } from "@/lib/business-audit/for-proposal";
+import { CATALOG } from "@/lib/proposals/catalog";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
 import { BOOKING_LINE, draftAnswer, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
 import { answersJob } from "@/lib/outreach/jobs/answers";
@@ -202,11 +204,12 @@ test("a positive reply: the deal at Replied / Interested, the full audit with it
   const deal = ok(await admin.from("opportunities").select("owner_user_id, contact_id, company_id, name, pipeline_stages(key)").eq("id", lead.opportunity_id!).single(), "the deal");
   expect(deal).toMatchObject({ owner_user_id: owner.id, contact_id: s.contactId, company_id: s.companyId, name: `Harbor Air ${s.n}`, pipeline_stages: { key: "replied" } });
   // the full audit (EN428 C28): its person tasks are the run owner's, and optional
-  const audit = ok(await admin.from("business_audits").select("id, mode, tasks_optional, requested_by").eq("company_id", s.companyId).eq("mode", "full").single(), "the full audit");
-  expect(audit).toMatchObject({ tasks_optional: true, requested_by: owner.id });
-  const tasks = ok(await admin.from("tasks").select("title, assignee_user_id").eq("client_id", own).like("title", `%(Harbor Air ${s.n})`), "its tasks");
+  const audit = ok(await admin.from("business_audits").select("id, mode, tasks_optional, requested_by, opportunity_id").eq("company_id", s.companyId).eq("mode", "full").single(), "the full audit");
+  // Task R6f-2 (carry C246): on the deal the reply made, with its person tasks
+  expect(audit).toMatchObject({ tasks_optional: true, requested_by: owner.id, opportunity_id: lead.opportunity_id });
+  const tasks = ok(await admin.from("tasks").select("title, assignee_user_id, opportunity_id").eq("client_id", own).like("title", `%(Harbor Air ${s.n})`), "its tasks");
   expect(tasks.length).toBeGreaterThan(0);
-  expect(tasks.every((t) => t.title.startsWith("Audit (optional): ") && t.assignee_user_id === owner.id)).toBe(true);
+  expect(tasks.every((t) => t.title.startsWith("Audit (optional): ") && t.assignee_user_id === owner.id && t.opportunity_id === lead.opportunity_id)).toBe(true);
   // the drafted answer: the thread's subject as Re:, the greeting, the thank-you, the strongest findings as their own sentences, the close
   const answer = await answerOf(replyId);
   expect(answer).toMatchObject({ revision: 1, subject: `Re: About the Harbor Air ${s.n} website`, rules_result: "passed", fact_result: "supported", passed: true, sender_id: owner.id });
@@ -397,6 +400,20 @@ test("a failed reply-started audit does not hold back the next one", async () =>
   ok(await admin.from("business_audits").update({ status: "failed" }).eq("id", first!.id).select("id"), "the first audit failed");
   await replied(s, "has a question", "And what would it cost?");
   expect(await audits()).toHaveLength(2);
+}, 120_000);
+
+// Task R6f-2 (carry C246): the full audit a positive reply starts is on its deal, so once reviewed "Use audit findings" finds it from the
+// deal itself, even when the deal names no company
+test("a reply-started audit, reviewed, is found for the deal's proposal from the deal", async () => {
+  const s = await sentLead();
+  await replied(s, "interested", "Yes, send it over.");
+  const deal = ok(await admin.from("outbound_leads").select("opportunity_id").eq("id", s.leadId).single(), "the lead").opportunity_id!;
+  const audit = ok(await admin.from("business_audits").select("id, opportunity_id").eq("company_id", s.companyId).eq("mode", "full").single(), "the full audit");
+  expect(audit.opportunity_id).toBe(deal);
+  ok(await admin.from("business_audits").update({ status: "done", reviewed_at: new Date().toISOString(), report: { v: 1, checked_on: "2026-10-29", lacks: [], sources: [] } })
+    .eq("id", audit.id).select("id"), "the audit reviewed");
+  ok(await admin.from("opportunities").update({ company_id: null }).eq("id", deal).select("id"), "the deal names no company");
+  expect(await loadAuditForProposal(owner.client as never, own, deal, CATALOG)).toMatchObject({ id: audit.id });
 }, 120_000);
 
 // fix round 2 (EN482, Q8): what a failed send of an answer is: one that may have gone (Gmail's 5xx) is unknown and never sent again; one

@@ -4359,7 +4359,7 @@ isOneToOne: false
             }[]
                            },
 "business_audit_reply_start":
-{ Args: { "p_client_id": number,"p_company_id": number,"p_owner_user_id": string }; Returns: number
+{ Args: { "p_client_id": number,"p_company_id": number,"p_opportunity_id": number,"p_owner_user_id": string }; Returns: number
                            },
 "business_audit_review":
 { Args: { "p_audit_id": number,"p_client_id": number,"p_report": Json,"p_user_id": string }; Returns: undefined
