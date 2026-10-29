@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(106);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -336,6 +336,8 @@ update fx set b2 = pg_temp.book((select visit from fx), '44444444-4444-4444-4444
 delete from private.staff_alert_jobs where appointment_id = (select b2 from fx);
 select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b2 from fx), 'booked', interval '9 hours')), 'SUPERSEDED',
   'a held text whose visit has started');
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b2 from fx), 'no_show', interval '8 hours')), 'HANDED_OUT',
+  'a held no-show still goes: a no-show comes after its start');
 select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b3 from fx), 'cancelled', interval '9 hours', false)), 'HANDED_OUT',
   'someone else''s booking on a calendar the person is still on');
 delete from calendar_members where calendar_id = (select team from fx) and user_id = '44444444-4444-4444-4444-444444444444';
