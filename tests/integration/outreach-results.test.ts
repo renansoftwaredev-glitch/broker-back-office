@@ -10,9 +10,10 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
-import { decideSuggestion } from "@/lib/actions/deliverability";
+import { chooseGate2, decideSuggestion } from "@/lib/actions/deliverability";
 import { outreachContext, phraseChoices } from "@/lib/automation/outreach-draft";
 import { loadOutreachTile } from "@/lib/hq/outreach";
+import { loadDraftEditor } from "@/lib/outreach/review";
 import { grade } from "@/lib/outreach/jobs/grading";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
@@ -146,5 +147,54 @@ test("the Health check opens the new outreach problems, and HQ's Outreach needs 
     if (vault === 0) superuserExec("delete from vault.secrets where name = 'outreach_worker_url'");
     superuserExec("update private.import_chunks set status = 'done' where release = '2026-10-15.9'");
     superuserQuery("select private.health_check()");
+    // the problems this test opened go with it (a later pgTAP file reads outreach_paused rows, resolved ones included)
+    const mine = superuserQuery(`select id from public.sender_mailboxes where client_id = ${own}`) as { id: number }[];
+    superuserExec(`delete from public.health_problems where key = 'outreach_import_failed:tsbpe' or key in (${mine.flatMap((m) =>
+      [`'outreach_paused:${m.id}'`, `'outreach_broken:${m.id}'`, `'outreach_poll_silent:${m.id}'`]).join(", ") || "''"})`);
   }
+}, 120_000);
+
+// Task R6e-1 fix round 2 (Ruling EN489 R1): an owner's new offer sends a lead released with the old offer, its first email not gone, back to
+// Ready: its sequence exits (never failed), its first email opens in the editor for a new draft, and HQ says what the new round waits for.
+test("a new offer sends a released lead back to Ready: its sequence exits, not failed; its first email opens for a new draft; HQ says what the round waits for", async () => {
+  const box = ok(await admin.from("sender_mailboxes").select("domain_id, sender_domains(domain)").eq("id", mailbox).single(), "the domain");
+  const domainId = box.domain_id;
+  const domain = (Array.isArray(box.sender_domains) ? box.sender_domains[0] : box.sender_domains)!.domain;
+  ok(await admin.from("outreach_gates").insert([
+    { client_id: own, domain_id: domainId, gate: 1, round: 1, result: "pass", counts: { sends: 200 }, decided_at: NOW.toISOString() },
+    { client_id: own, domain_id: domainId, gate: 2, round: 1, result: "fail", counts: { sends: 1000, positive: 1, booked: 0 }, decided_at: NOW.toISOString() },
+  ]).select("id"), "the gates");
+  const workflow = ok(await admin.from("workflows").insert({ client_id: own, name: "Prospecting, 3 emails", draft: {}, enabled: true, trigger_kinds: ["manual"] }).select("id").single(), "the sequence").id;
+  const version = ok(await admin.from("workflow_versions").insert({ client_id: own, workflow_id: workflow, version: 1, definition: { nodes: [] } }).select("id").single(), "its version").id;
+  ok(await admin.from("outbound_runs").update({ workflow_id: workflow }).eq("id", runId).select("id"), "the run's sequence");
+  const contact = ok(await admin.from("contacts").insert({ client_id: own, first_name: "Rae", email: `rae${randomUUID().slice(0, 8)}@grade.example` }).select("id").single(), "a contact").id;
+  const lead = ok(await admin.from("outbound_leads").insert({ client_id: own, run_id: runId, contact_id: contact, state: "approved", strength: 3, tier: "no_booking", mailbox_id: mailbox,
+    released_at: NOW.toISOString() }).select("id").single(), "the released lead").id;
+  const body = "Hi Rae team,\n\nYour site has no way to book online. We set up online booking that works any hour.";
+  const first = ok(await admin.from("outreach_checks").insert({
+    client_id: own, lead_id: lead, kind: "draft", step: 1, revision: 1, content_sha256: createHash("sha256").update(`S\n\n${body}`).digest("hex"),
+    structure: { subject: { text: "S", facts: [] }, sentences: [{ phrase: "greet_team", slots: [{ name: "business_name", value: "Rae" }] },
+      { text: "Your site has no way to book online.", facts: ["finding:1"] }, { phrase: "offer_booking", slots: [] }] },
+    company_name: "Trifecta", sender_id: owner.id, rules_result: "passed", fact_result: "supported", approved_by: owner.id, approved_at: NOW.toISOString(), subject: "S", body,
+  }).select("id").single(), "its first email").id;
+  const enrollment = ok(await admin.from("enrollments").insert({ client_id: own, workflow_id: workflow, version_id: version, contact_id: contact, subject_type: "contact", subject_id: contact,
+    status: "active" }).select("id").single(), "its sequence").id;
+  superuserExec(`insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+    values (${own}, 'manual', 'outreach', 'release:${lead}', 'contact', ${contact}, ${contact}, '{}')`);
+
+  as(owner);
+  expect(await chooseGate2({ client_id: own, domain_id: domainId, choice: "new_offer" })).toEqual({ ok: true, data: { choice: "new_offer" } });
+  expect(ok(await admin.from("outbound_leads").select("state, released_at, mailbox_id").eq("id", lead).single(), "the lead")).toEqual({ state: "ready", released_at: null, mailbox_id: null });
+  expect(ok(await admin.from("enrollments").select("status, error_code").eq("id", enrollment).single(), "its sequence")).toEqual({ status: "exited", error_code: "OFFER_CHANGED" });
+  const checks = ok(await admin.from("outreach_checks").select("id, revision, superseded_by, rules_result, approved_at, body").eq("lead_id", lead).order("revision"), "its first emails");
+  expect(checks.map((c) => [c.revision, c.rules_result, c.approved_at !== null, c.body === body])).toEqual([[1, "passed", true, true], [2, "refused", false, true]]);
+  expect(checks[0]!.superseded_by).toBe(checks[1]!.id);
+  // the editor opens the new revision for a person's new draft (the Rules check names the offer the run leaves out); the first is superseded
+  const view = await loadDraftEditor(owner.client as never, scopedDb(admin, own), own, checks[1]!.id);
+  expect(view.kind).toBe("open");
+  expect((view as { problems: { code: string }[] }).problems.map((p) => p.code)).toContain("PHRASE_UNAVAILABLE");
+  expect(await loadDraftEditor(owner.client as never, scopedDb(admin, own), own, first)).toEqual({ kind: "superseded", newest: checks[1]!.id });
+  // HQ says what the new round waits for
+  const tile = await loadOutreachTile(NOW);
+  expect(tile!.lines.map((l) => l.text)).toContain(`Gate 2 on ${domain}: This round waits for first emails written without the old offer: 1 lead ready. Each one approved and sent counts.`);
 }, 120_000);
