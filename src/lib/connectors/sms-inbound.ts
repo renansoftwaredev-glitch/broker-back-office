@@ -134,8 +134,11 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
   if (client.deleted) return optOut ? (phone ? "opt_out" : "no_number") : "reply";
   // Task R5c-4 fix round (EN494 I1): the checked cell of someone who works on this client (its appointment alerts and codes come from this
   // number) answers as a team member: its opt-out above and its START below are honoured; nothing else is kept (no contact, no message, no
-  // event, no AI reply)
-  if (phone) {
+  // event, no AI reply). EN496 R2: only when no contact of the client has that number; one that does (an owner's own booking) is read as
+  // that contact, as before, and makes no new lead
+  const known = phone ? await db.select("contacts", "id").eq("phone", phone).limit(1) : null;
+  if (known?.error) throw new DbError("find the contact", known.error.code);
+  if (phone && !known?.data?.length) {
     const staff = await db.rpc("staff_cell_of_client", { p_phone: phone });
     if (staff.error) throw new DbError("read whether the number is the team's", staff.error.code);
     if (staff.data === true) {

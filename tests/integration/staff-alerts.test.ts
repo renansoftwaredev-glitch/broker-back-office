@@ -280,3 +280,22 @@ test("M2: a staff text the carrier refuses as opted out (21610) records the opt-
   expect(suppressed(c, S_CELL)).toBe(1);
   expect((await s.client.rpc("my_alerts", { p_client_id: c.clientId })).data).toMatchObject({ opted_out: true });
 });
+
+test("EN496 R2: a team member's checked cell that is also a customer's (an owner's own booking) is read as the customer: C confirms the booking", { timeout: 90_000 }, async () => {
+  const c = await teamClient("Alerts own booking", dayZone());
+  const OWNER_CELL = "+13125550196";
+  await checkedCell(owner, OWNER_CELL);
+  try {
+    const me = ok(await admin.from("contacts").insert({ client_id: c.clientId, first_name: "Oona", last_name: "Owner", phone: OWNER_CELL }).select("id").single(), "the owner as a customer").id;
+    const { id } = must(await as(owner, () => bookAppointment({ calendarId: c.visit, startsAt: iso(hourAhead(2)), contactId: me })));
+    expect(await inbound(c, OWNER_CELL, "C")).toBe("reply");
+    expect(ok(await admin.from("appointments").select("status").eq("id", id).single(), "the booking").status).toBe("confirmed");
+    expect(await leftovers(c, OWNER_CELL)).toMatchObject({ contacts: 1, texts_in: 1, replied: 1 }); // stored on that contact; no new lead
+    // STOP from it is still the client's opt-out of that number
+    expect(await inbound(c, OWNER_CELL, "STOP")).toBe("opt_out");
+    expect(suppressed(c, OWNER_CELL)).toBe(1);
+  } finally {
+    ok(await admin.from("user_alert_settings").delete().eq("user_id", owner.id).select("user_id"), "the owner's settings as they were");
+    ok(await admin.from("user_call_settings").delete().eq("user_id", owner.id).select("user_id"), "and their cell");
+  }
+});
