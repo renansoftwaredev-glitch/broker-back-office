@@ -273,6 +273,13 @@ as $$
   select exists (select 1 from taken);
 $$;
 
+-- Fix round 2 (EN489 M10): a read that failed lets go of its week, so the next due minute reads again.
+create function public.outreach_grading_week_release(p_week date) returns void
+language sql security definer set search_path = ''
+as $$
+  delete from private.outreach_grading_weeks w where w.week = p_week;
+$$;
+
 -- The grading job's write (service role, through scopedDb): one open suggestion, never again for the same (run, step, phrase); false when it
 -- was proposed before or the run left out that phrase already.
 create function public.outreach_suggestion_add(p_client_id bigint, p_run_id bigint, p_step int, p_phrase text, p_counts jsonb, p_now text,
@@ -378,7 +385,8 @@ as $$
 $$;
 
 -- Owners of Trifecta's own account, on the domain's newest gate 2 round once it failed and before any choice (OB056); new_offer needs an
--- offer phrase in the round's first emails (OB057). Audited.
+-- offer phrase in the round's first emails (OB057). Fix round 2 (Ruling EN489): stop_email is also taken while a later round (one an
+-- owner's choice opened) is pending, so a round no lead can fill is never a dead end. Audited, with the first emails a new offer held.
 create function public.outreach_gate2_choose(p_client_id bigint, p_domain_id bigint, p_choice text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -386,6 +394,10 @@ declare
   v public.outreach_gates;
   v_from timestamptz;
   v_phrase text;
+  v_held bigint[] := '{}';
+  v_reset bigint[] := '{}';
+  v_later boolean;
+  v_e record;
 begin
   perform private.require_client_owner(p_client_id);
   perform private.require_own_account(p_client_id);
@@ -394,8 +406,20 @@ begin
   end if;
   select * into v from public.outreach_gates g where g.client_id = p_client_id and g.domain_id = p_domain_id and g.gate = 2
   order by g.round desc limit 1 for update;
-  if not found or v.result <> 'fail' or v.choice is not null
-     or exists (select 1 from public.sender_domains d where d.client_id = p_client_id and d.id = p_domain_id and d.retired_at is not null) then
+  if exists (select 1 from public.sender_domains d where d.client_id = p_client_id and d.id = p_domain_id and d.retired_at is not null) then
+    raise exception 'Only a failed gate 2 waiting for an owner''s choice takes one.' using errcode = 'OB056';
+  end if;
+  -- EN489: a later round pending (its round not written yet after the choice that opened it, or written and still pending) takes stop_email
+  v_later := found and (v.choice in ('new_offer', 'strength_4') or (v.result = 'pending' and v.round > 1));
+  if p_choice = 'stop_email' and v_later then
+    update public.sender_domains d set retired_at = now() where d.client_id = p_client_id and d.id = p_domain_id;
+    update public.sender_mailboxes b set paused_kind = 'gate_stop' where b.client_id = p_client_id and b.domain_id = p_domain_id;
+    perform private.audit(k.agency_id, k.id, 'outreach.gate2_chosen', 'sender_domain', p_domain_id::text, null,
+                          jsonb_build_object('round', case when v.choice is null then v.round else v.round + 1 end, 'choice', 'stop_email', 'pending', true), (select auth.uid()))
+    from public.clients k where k.id = p_client_id;
+    return;
+  end if;
+  if not found or v.result <> 'fail' or v.choice is not null then
     raise exception 'Only a failed gate 2 waiting for an owner''s choice takes one.' using errcode = 'OB056';
   end if;
   if p_choice = 'new_offer' then
@@ -419,25 +443,50 @@ begin
     set avoid_phrases = jsonb_set(r.avoid_phrases, '{1}', (select coalesce(jsonb_agg(distinct e), '[]'::jsonb)
                                                           from jsonb_array_elements_text(coalesce(r.avoid_phrases -> '1', '[]'::jsonb) || to_jsonb(v_phrase)) e))
     where r.client_id = p_client_id and r.kind = 'prospecting' and r.status <> 'done';
-    -- fix round (EN488 I1): a first email written before the choice with that offer, and not gone, is held for a new draft: its approval is
-    -- withdrawn and its Rules check refuses it (a person's next revision leaves the offer out); a lead approved and not yet released is Ready
-    -- again; one already in its sequence waits, as any email without a passed check does
-    with old as (
-      select c.id, c.lead_id from public.outreach_checks c
-      join public.outbound_leads l on l.client_id = c.client_id and l.id = c.lead_id
-      join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id and r.kind = 'prospecting'
-      where c.client_id = p_client_id and c.kind = 'draft' and c.step = 1 and c.superseded_by is null and l.state in ('ready', 'approved')
-        -- not gone: a lead whose first email went is contacted (private.outreach_lead_contacted)
-        and exists (select 1 from jsonb_array_elements(coalesce(c.structure -> 'sentences', '[]'::jsonb)) s where jsonb_typeof(s) = 'object' and s ->> 'phrase' = v_phrase)),
-    held as (
-      update public.outreach_checks c
-      set approved_at = null, approved_by = null, rules_result = 'refused',
-          rules_problems = jsonb_build_array(jsonb_build_object('code', 'PHRASE_UNAVAILABLE', 'at', 'draft',
-            'message', 'An owner changed the offer at gate 2: first emails leave this offer out. Edit the email to write it again.'))
-      from old where c.id = old.id
-      returning c.lead_id)
-    update public.outbound_leads l set state = 'ready'
-    where l.client_id = p_client_id and l.id in (select held.lead_id from held) and l.state = 'approved' and l.released_at is null;
+    -- fix round (EN488 I1; fix round 2, EN489): a first email written before the choice with that offer, and not gone (its lead Ready, Kept
+    -- or approved: a lead whose first email went is contacted), is held for a new draft: a new revision supersedes it with the same text,
+    -- refused by the Rules check with the reason and not approved (the original row is kept as it was); an approved lead is Ready again, a
+    -- released one with its release undone and its sequence ended where no message of it began, so a person writes the new draft
+    select coalesce(array_agg(c.id order by c.id), '{}') into v_held
+    from public.outreach_checks c
+    join public.outbound_leads l on l.client_id = c.client_id and l.id = c.lead_id
+    join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id and r.kind = 'prospecting'
+    where c.client_id = p_client_id and c.kind = 'draft' and c.step = 1 and c.superseded_by is null and l.state in ('ready', 'kept', 'approved')
+      and exists (select 1 from jsonb_array_elements(coalesce(c.structure -> 'sentences', '[]'::jsonb)) s where jsonb_typeof(s) = 'object' and s ->> 'phrase' = v_phrase);
+    insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, previous_message_id, rules_result,
+                                        rules_problems, fact_result, fact_reasons, subject, body, fact_input_sha256)
+    select c.client_id, c.lead_id, 'draft', 1, c.revision + 1, c.content_sha256, c.structure, c.company_name, c.sender_id, c.previous_message_id, 'refused',
+           jsonb_build_array(jsonb_build_object('code', 'PHRASE_UNAVAILABLE', 'at', 'draft',
+             'message', 'An owner changed the offer at gate 2: first emails leave this offer out. Edit the email to write it again.')),
+           c.fact_result, c.fact_reasons, c.subject, c.body, c.fact_input_sha256
+    from public.outreach_checks c where c.id = any (v_held);
+    update public.outreach_checks o set superseded_by = n.id
+    from public.outreach_checks n
+    where o.id = any (v_held) and n.client_id = o.client_id and n.lead_id = o.lead_id and n.kind = 'draft' and n.step = 1 and n.revision = o.revision + 1;
+    -- the approved leads Ready again: every one not released, and a released one whose sequence began no message (one that did keeps going)
+    select coalesce(array_agg(l.id), '{}') into v_reset
+    from public.outbound_leads l join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id
+    where l.client_id = p_client_id and l.id in (select c.lead_id from public.outreach_checks c where c.id = any (v_held)) and l.state = 'approved'
+      and not exists (select 1 from public.enrollments e
+                      where e.client_id = l.client_id and e.workflow_id = r.workflow_id and e.contact_id = l.contact_id and e.status in ('active', 'paused') and not e.test
+                        and exists (select 1 from public.messages m where m.client_id = e.client_id and m.enrollment_id = e.id));
+    -- Ready first, so ending the sequence below does not end the lead (private.outreach_lead_ended reads a released, approved lead)
+    update public.outbound_leads l set state = 'ready', released_at = null, mailbox_id = case when l.released_at is not null then null else l.mailbox_id end
+    where l.id = any (v_reset);
+    -- its sequence ends, never failed: exited, OFFER_CHANGED, with its history line
+    for v_e in
+      select e.id from public.enrollments e
+      join public.outbound_leads l on l.client_id = e.client_id and l.contact_id = e.contact_id
+      join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id and r.workflow_id = e.workflow_id
+      where l.id = any (v_reset) and e.status in ('active', 'paused') and not e.test
+      for update of e
+    loop
+      update public.enrollments x set status = 'exited', error_code = 'OFFER_CHANGED', ended_at = now(), locked_until = null where x.id = v_e.id;
+      perform private.engine_history(v_e.id, 'exited', 'OFFER_CHANGED', null, jsonb_build_object('round', v.round));
+    end loop;
+    -- and its release's event (outbound_release keys it release:<lead>), so its next release starts its sequence again
+    delete from private.automation_events ev
+    where ev.client_id = p_client_id and ev.source = 'outreach' and ev.external_id in (select 'release:' || x from unnest(v_reset) x);
   end if;
   update public.outreach_gates g set choice = p_choice, choice_phrase = v_phrase, chosen_by = (select auth.uid()), chosen_at = now() where g.id = v.id;
   if p_choice = 'stop_email' then
@@ -446,7 +495,7 @@ begin
     where b.client_id = p_client_id and b.domain_id = p_domain_id;
   end if;
   perform private.audit(k.agency_id, k.id, 'outreach.gate2_chosen', 'sender_domain', p_domain_id::text, null,
-                        jsonb_build_object('round', v.round, 'choice', p_choice, 'phrase', v_phrase), (select auth.uid()))
+                        jsonb_build_object('round', v.round, 'choice', p_choice, 'phrase', v_phrase, 'held_checks', to_jsonb(v_held)), (select auth.uid()))
   from public.clients k where k.id = p_client_id;
 end;
 $$;
@@ -463,7 +512,7 @@ returns table (client_id bigint, domain_id bigint, zone text, sends int, gate1_r
 language sql stable security definer set search_path = ''
 as $$
   with d as (
-    select d.client_id, d.id, c.timezone, d.gate_stopped_at is not null or d.retired_at is not null as stopped,
+    select d.client_id, d.id, c.timezone, d.gate_stopped_at is not null or d.retired_at is not null as stopped, d.retired_at is not null as retired,
            (select count(*)::int from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 1 and g.result = 'fail') as fails,
            exists (select 1 from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 1 and g.result = 'pass') as passed,
            (select max(g.decided_at) from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 1 and g.result = 'fail') as failed_at,
@@ -530,7 +579,8 @@ as $$
                  group by q.contact_id) w) k),
     array_remove(array[case when d.passed or d.stopped then 1 end,
                        -- the current round is decided: passed, or failed with no choice that opens another (a stop_email choice retires the domain)
-                       case when d.g2_decided is not null and d.g2_choice is distinct from 'new_offer' and d.g2_choice is distinct from 'strength_4' then 2 end], null),
+                       case when d.retired or (d.g2_decided is not null and d.g2_choice is distinct from 'new_offer' and d.g2_choice is distinct from 'strength_4')
+                            then 2 end], null),
     (select min(g.checked_at) from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.decided_at is null),
     case when d.g2_round is null then 1 when d.g2_choice in ('new_offer', 'strength_4') then d.g2_round + 1 else d.g2_round end,
     case when d.g2_opened_by = 'strength_4' then 200 else 1000 end,
@@ -988,6 +1038,20 @@ begin
                 and (d.gate_stopped_at is not null
                      or exists (select 1 from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 2
                                 and g.result = 'fail' and g.choice is null))),
+    -- fix round 2 (EN489): each domain's later gate 2 round still pending, what opened it and how many leads wait to fill it (strength 4 leads,
+    -- or any, Ready or approved and not yet released)
+    'rounds', (select coalesce(jsonb_agg(jsonb_build_object('domain', x.domain, 'opened_by', x.opened_by,
+                 'ready', (select count(*) from public.outbound_leads l join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id
+                           where l.client_id = p_client_id and r.kind = 'prospecting' and l.state in ('ready', 'approved') and l.released_at is null
+                             and (x.opened_by <> 'strength_4' or coalesce(l.strength, 0) >= 4))) order by x.domain), '[]'::jsonb)
+               from (select d.domain, (select g.choice from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 2
+                                        and g.choice in ('new_offer', 'strength_4') order by g.round desc limit 1) as opened_by,
+                            (select g.round + 1 from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 2
+                             and g.choice in ('new_offer', 'strength_4') order by g.round desc limit 1) as opened
+                     from public.sender_domains d where d.client_id = p_client_id and d.retired_at is null) x
+               where x.opened is not null
+                 and not exists (select 1 from public.outreach_gates g join public.sender_domains d on d.client_id = g.client_id and d.id = g.domain_id
+                                 where g.client_id = p_client_id and d.domain = x.domain and g.gate = 2 and g.round >= x.opened and g.decided_at is not null)),
     'problems', (select coalesce(jsonb_agg(h.words order by h.opened_at), '[]'::jsonb) from public.health_problems h
                  where h.resolved_at is null
                    -- fix round (EN488 M7): each problem of this account's own domains, mailboxes or leads; an import is the platform's (one for
@@ -1012,8 +1076,8 @@ grant execute on function public.outreach_suggestion_decide(bigint, bigint, bool
 revoke execute on function public.outreach_grading_read(), public.outreach_suggestion_add(bigint, bigint, int, text, jsonb, text, text, date)
   from public, anon, authenticated;
 grant execute on function public.outreach_grading_read(), public.outreach_suggestion_add(bigint, bigint, int, text, jsonb, text, text, date) to service_role;
-revoke execute on function public.outreach_grading_week_take(date) from public, anon, authenticated;
-grant execute on function public.outreach_grading_week_take(date) to service_role;
+revoke execute on function public.outreach_grading_week_take(date), public.outreach_grading_week_release(date) from public, anon, authenticated;
+grant execute on function public.outreach_grading_week_take(date), public.outreach_grading_week_release(date) to service_role;
 revoke execute on function private.outbound_run_offers_left_out() from public, anon, authenticated, service_role;
 -- re-created: restated as before (20261027124254, 20261028031742)
 revoke execute on function public.outreach_gates_read(timestamptz), public.outreach_health_read(timestamptz, bigint) from public, anon, authenticated;

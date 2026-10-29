@@ -5282,6 +5282,9 @@ isOneToOne: false
               "client_id": number,"hook": string,"phrase": string,"replies": number,"run_id": number,"sample_body": string,"sample_structure": Json,"sends": number,"step": number,"with_replies": number,"with_sends": number
             }[]
                            },
+"outreach_grading_week_release":
+{ Args: { "p_week": string }; Returns: undefined
+                           },
 "outreach_grading_week_take":
 { Args: { "p_week": string }; Returns: boolean
                            },
