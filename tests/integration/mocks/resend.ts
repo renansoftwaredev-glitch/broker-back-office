@@ -25,7 +25,11 @@ export type MockRecord = { record: string; name: string; type: string; value: st
 export type MockDomain = { id: string; name: string; status: string; records: MockRecord[]; dnsAdded: boolean; verifyCalls: number; capabilities?: { sending: string; receiving?: string }; verifyTo?: string };
 export type MockWebhook = { id: string; endpoint: string; events: string[]; signing_secret: string };
 export type MockEmail = { id: string; from: string; to: string[]; subject: string; text: string; headers: Record<string, string>; reply_to?: string; key: string | null; body: string };
-export type MockReceived = { id: string; from: string; to: string[]; cc: string[]; subject: string; text: string | null; html: string | null; headers: Record<string, string>; message_id: string; created_at: string };
+// Task R6d-3c (C239): `authentication` as the Receiving API gives it (spf, dkim and dmarc, each pass, fail, gray, processing_failed or
+// unknown; null for emails received before the field came) [R: https://resend.com/docs/api-reference/emails/retrieve-received-email];
+// all three pass unless the test says otherwise.
+export type MockAuthentication = { spf: string; dkim: string; dmarc: string } | null;
+export type MockReceived = { id: string; from: string; to: string[]; cc: string[]; subject: string; text: string | null; html: string | null; headers: Record<string, string>; message_id: string; created_at: string; authentication: MockAuthentication };
 export type MockResendAccount = {
   key: string;
   permission: "full_access" | "sending_access";
@@ -47,7 +51,7 @@ export type ResendMock = {
   /** Task R6d-3: an email that reached the account's receiving domain, and the email.received event Resend posts about it. */
   receive(
     account: MockResendAccount,
-    mail: { from: string; name?: string; to: string[]; cc?: string[]; bcc?: string[]; subject?: string; text?: string | null; html?: string | null; headers?: Record<string, string> },
+    mail: { from: string; name?: string; to: string[]; cc?: string[]; bcc?: string[]; subject?: string; text?: string | null; html?: string | null; headers?: Record<string, string>; authentication?: MockAuthentication },
   ): { email: MockReceived; event: { type: "email.received"; created_at: string; data: Record<string, unknown> } };
   /** The next answers for a read of a received email instead of the email, one per read, in order. */
   failReceive: MockAnswer[];
@@ -112,6 +116,7 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
         headers: { from: mail.name ? `${mail.name} <${mail.from}>` : mail.from, "mime-version": "1.0", ...mail.headers },
         message_id: `<${randomUUID()}@mail.example.test>`,
         created_at: created,
+        authentication: mail.authentication === undefined ? { spf: "pass", dkim: "pass", dmarc: "pass" } : mail.authentication,
       };
       account.received.push(email);
       const data = { email_id: email.id, created_at: created, from: email.from, to: email.to, cc: email.cc, bcc: mail.bcc ?? [], received_for: [], message_id: email.message_id, subject: email.subject, attachments: [] };
@@ -217,7 +222,7 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
       if (fail) return send(response, fail);
       const email = account.received.find((e) => e.id === decodeURIComponent(m![1]!));
       if (!email) return send(response, ERROR(404, "not_found", "Email not found"));
-      return ok(response, { object: "email", ...email, bcc: [], reply_to: [], received_for: [], authentication: { spf: "pass", dkim: "pass", dmarc: "pass" }, attachments: [] });
+      return ok(response, { object: "email", ...email, bcc: [], reply_to: [], received_for: [], attachments: [] });
     }
     if (isSend) {
       const from = typeof input.from === "string" ? input.from : "";

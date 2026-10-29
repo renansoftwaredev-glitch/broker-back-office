@@ -2,8 +2,8 @@
 // Reply-To on its reply subdomain (reply-address.ts, set by the sender in client.ts); Resend receives the reply and posts email.received to
 // the client's own webhook (webhook.ts checks the signature first). The event holds metadata only, so the email is read once through Resend's
 // Receiving API (GET /emails/receiving/{id}) with the client's own key. It is stored as an inbound email of the contact the sender's address
-// belongs to, else the contact its reply address names, else a new contact (an unknown sender is a normal inbound thread, never dropped;
-// EN428 C27); then message.replied once, so a sequence set to stop on a reply ends. Only the sender, the subject and the text are kept (the
+// belongs to (when the mail authenticates, R6d-3c C239), else the contact its reply address names, else a new contact (an unknown sender
+// is a normal inbound thread, never dropped; EN428 C27); then message.replied once, so a sequence set to stop on a reply ends. Only the sender, the subject and the text are kept (the
 // Conversations thread); no payload, header or address goes into a log (codes and the client's id only).
 import "server-only";
 import { z } from "zod";
@@ -22,7 +22,7 @@ const EMAIL = z.email();
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : null);
 
-export type Received = { from: string; first: string | null; last: string | null; subject: string | null; body: string; automatic: boolean };
+export type Received = { from: string; first: string | null; last: string | null; subject: string | null; body: string; automatic: boolean; verified: boolean };
 
 // ponytail: a plain HTML-to-text pass (scripts, styles and the head out, a line per block or break, five entities); a mail with only an
 // HTML part is rare from a person's reply. Use a parser if HTML-only replies read badly.
@@ -70,7 +70,18 @@ export function readReceived(answer: unknown): Received | null {
   // the reply's own words above the quoted thread (R6d-1's replyText: our email is already in the thread); all quote keeps the text
   const body = replyText(whole) || whole.slice(0, MAX_BODY);
   const subject = text(answer.subject)?.trim().slice(0, MAX_SUBJECT) || null;
-  return { from, ...nameOf(headers.from ?? null), subject, body, automatic: automaticMail(headers) };
+  return { from, ...nameOf(headers.from ?? null), subject, body, automatic: automaticMail(headers), verified: authenticated(answer.authentication) };
+}
+
+// Task R6d-3c (C239): whether the sender is the one its From address names. The Receiving API's `authentication` holds the SPF, DKIM and
+// DMARC results Resend's receiving server computed (not read from the headers, so a sender cannot forge them), each pass, fail, gray,
+// processing_failed or unknown; null for emails received before the field came [R:
+// https://resend.com/docs/api-reference/emails/retrieve-received-email]. Verified: DMARC passes, or the From domain has no DMARC policy
+// (dmarc "gray": SPF or DKIM passed but no policy or p=none [R]) and DKIM passes (dkim is "gray" when the signing domain is not the From
+// domain [R], so a pass is signed by it). SPF alone is not enough there: its pass is for the envelope's domain, not shown to be the From's [A].
+function authenticated(given: unknown): boolean {
+  if (!isRecord(given)) return false;
+  return given.dmarc === "pass" || (given.dmarc === "gray" && given.dkim === "pass");
 }
 
 // An automatic answer (an out-of-office, a list's mail): kept in the thread, ends nothing. RFC 3834's Auto-Submitted other than "no"; EN477
@@ -99,10 +110,14 @@ export type InboundOutcome = "stored" | "duplicate" | "ignored" | "unreadable";
 
 // The client's contact for a reply: by the sender's address (contacts.email_key, the stored lower-case address and its index), else by the
 // reply address it was sent to, else a new contact (a lead from "Email", made as the inbound text's are: fill-only import, then a lead).
+// Task R6d-3c (C239): the sender's address counts only for mail that authenticates (`verified`); mail that does not reaches here only with
+// a reply address whose tag verifies (receiveResendInbound), and files on the contact that tag names, or nowhere.
 async function contactFor(db: ScopedDb, clientId: number, mail: Received, replyTo: string[], replyDomain: string): Promise<number | null> {
-  const byAddress = await db.select("contacts", "id").eq("email_key", mail.from).order("id").limit(1).maybeSingle();
-  if (byAddress.error) throw new DbError("find the contact", byAddress.error.code);
-  if (byAddress.data) return (byAddress.data as { id: number }).id;
+  if (mail.verified) {
+    const byAddress = await db.select("contacts", "id").eq("email_key", mail.from).order("id").limit(1).maybeSingle();
+    if (byAddress.error) throw new DbError("find the contact", byAddress.error.code);
+    if (byAddress.data) return (byAddress.data as { id: number }).id;
+  }
   for (const address of replyTo) {
     const named = replyContactOf(address, clientId, replyDomain);
     if (named === null) continue;
@@ -110,6 +125,7 @@ async function contactFor(db: ScopedDb, clientId: number, mail: Received, replyT
     if (found.error) throw new DbError("find the contact", found.error.code);
     if (found.data) return named;
   }
+  if (!mail.verified) return null; // its tag names a contact no longer there: no new contact from an address not shown to be the sender's
   const row = prepareImportRows([{ email: mail.from, first_name: mail.first ?? undefined, last_name: mail.last ?? undefined, source: "Email" }], []).rows[0];
   if (!row?.email) return null;
   const imported = await db.rpc("import_contacts", { p_rows: [row] as unknown as Json, p_fill_only: true });
@@ -168,6 +184,13 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
   }
   const mail = readReceived(answer);
   if (!mail) return unreadable("RESEND_INBOUND_NO_SENDER");
+  // Task R6d-3c (C239): mail whose sender does not authenticate, to no reply address of this client's, is not filed: on the contact its
+  // From names it could put words in that person's mouth, and as a new contact it would split one person in two (it is spam or a forgery
+  // nearly always: a person's reply goes to the tagged Reply-To). It stays in the client's Resend account; logged by code only.
+  if (ours.length === 0 && !mail.verified) {
+    console.warn("resend inbound: ignored", { code: "RESEND_INBOUND_UNVERIFIED", clientId });
+    return "ignored";
+  }
   const contactId = await contactFor(db, clientId, mail, ours, replyDomain);
   if (contactId === null) return unreadable("RESEND_INBOUND_NO_CONTACT");
 

@@ -537,6 +537,49 @@ test("a reply files on its sender by the address key, even sent to another conta
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toHaveLength(2);
 });
 
+// Task R6d-3c (C239): the sender's address names its contact only when the mail authenticates (readReceived's `verified`: DMARC passes, or
+// DKIM passes for a From domain with no DMARC policy). Someone who knows Ana's address and the reply subdomain writes "from" her: it is not
+// filed (not on Ana, and no new contact: ignored, logged by code), and nothing ends her sequences. A reply address whose tag verifies is
+// still this client's mail, filed on the contact it names, as before; an unverified From never moves it onto another contact.
+test("mail whose sender does not authenticate never files on the contact its From names; a verified tag still files", async () => {
+  const c = await resendClient("Inbound forged From");
+  const ana = await contactIn(c.clientId);
+  const warned: unknown[][] = [];
+  vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => void warned.push(args));
+  const forged = { spf: "fail", dkim: "gray", dmarc: "fail" };
+  for (const authentication of [forged, { spf: "pass", dkim: "gray", dmarc: "gray" }, null]) {
+    const { event } = resend.receive(c.account, { from: "ana@example.test", to: [`billing@${c.replyDomain}`], text: "Send the invoice to my new address.", authentication });
+    expect(await post(c, event), JSON.stringify(authentication)).toBe(200);
+  }
+  expect(await inbound(c.clientId)).toEqual([]);
+  expect(replied(c.clientId)).toEqual([]);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([{ id: ana }]);
+  expect(warned).toEqual(Array(3).fill(["resend inbound: ignored", { code: "RESEND_INBOUND_UNVERIFIED", clientId: c.clientId }]));
+  // an unknown sender who does not authenticate, with no tag, makes no contact either
+  const { event: stranger } = resend.receive(c.account, { from: "sam@newcomer.example.test", to: [`reply@${c.replyDomain}`], authentication: forged });
+  expect(await post(c, stranger)).toBe(200);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([{ id: ana }]);
+  // her domain has no DMARC policy and DKIM signs for it: hers
+  const { event: signed } = resend.receive(c.account, { from: "ana@example.test", to: [`billing@${c.replyDomain}`], text: "Signed.", authentication: { spf: "gray", dkim: "pass", dmarc: "gray" } });
+  expect(await post(c, signed)).toBe(200);
+  expect((await inbound(c.clientId)).map((m) => [m.contact_id, m.body])).toEqual([[ana, "Signed."]]);
+  // a reply to her reply address files on her even when her mail server does not authenticate
+  const { event: tagged } = resend.receive(c.account, { from: "ana@example.test", to: [replyAddress(c.clientId, ana, c.replyDomain, SECRET)!], text: "Tagged.", authentication: forged });
+  expect(await post(c, tagged)).toBe(200);
+  expect((await inbound(c.clientId)).at(-1)).toMatchObject({ contact_id: ana, body: "Tagged." });
+  // an unverified From of Ana to Bea's reply address files on Bea, as its tag says, never on Ana
+  const bea = await contactIn(c.clientId, "bea@example.test", "Bea");
+  const { event: posing } = resend.receive(c.account, { from: "ana@example.test", to: [replyAddress(c.clientId, bea, c.replyDomain, SECRET)!], text: "Posing.", authentication: forged });
+  expect(await post(c, posing)).toBe(200);
+  expect((await inbound(c.clientId)).at(-1)).toMatchObject({ contact_id: bea, body: "Posing." });
+  expect(replied(c.clientId)).toHaveLength(3);
+  // a verified tag of a contact no longer there, from a sender who does not authenticate: no new contact from that address
+  const { event: gone } = resend.receive(c.account, { from: "cy@newcomer.example.test", to: [replyAddress(c.clientId, 2_000_000_000, c.replyDomain, SECRET)!], authentication: forged });
+  expect(await post(c, gone)).toBe(200);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId).order("id"), "read contacts")).toEqual([{ id: ana }, { id: bea }]);
+  expect(await inbound(c.clientId)).toHaveLength(3);
+});
+
 // EN483 M-b: a reply that reaches the reply address only as Bcc (Resend lists it under `bcc`) is read like one sent To it
 test("a reply address that is only Bcc'd is read", async () => {
   const c = await resendClient("Inbound bcc");

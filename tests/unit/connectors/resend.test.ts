@@ -124,7 +124,7 @@ test("the reply subdomain's status in plain words: only a verified one receives;
 
 test("a received email reads as its sender, name, subject and text; HTML only becomes text; an automatic answer says so", () => {
   const base = { from: "Ana@Example.test", subject: "Re: Hi", text: "Yes please.\r\n", html: null, headers: { from: '"Ana Lopez" <ana@example.test>' } };
-  expect(readReceived(base)).toEqual({ from: "ana@example.test", first: "Ana", last: "Lopez", subject: "Re: Hi", body: "Yes please.", automatic: false });
+  expect(readReceived(base)).toEqual({ from: "ana@example.test", first: "Ana", last: "Lopez", subject: "Re: Hi", body: "Yes please.", automatic: false, verified: false });
   expect(readReceived({ ...base, headers: { from: "ana@example.test" } })).toMatchObject({ first: null, last: null });
   expect(readReceived({ ...base, from: "Ana <Ana@Example.test>" })).toMatchObject({ from: "ana@example.test" });
   expect(readReceived({ ...base, headers: { from: "Cher <ana@example.test>" } })).toMatchObject({ first: "Cher", last: null });
@@ -144,6 +144,23 @@ test("a received email reads as its sender, name, subject and text; HTML only be
   expect(readReceived({ ...base, text: "a".repeat(30_000), subject: "s".repeat(400) })).toMatchObject({ body: "a".repeat(4_000), subject: "s".repeat(300) });
   expect(readReceived({ ...base, from: "not an address" })).toBeNull();
   expect(readReceived(null)).toBeNull();
+});
+
+// Task R6d-3c (C239): whether the sender is the one its From address names, from the Receiving API's `authentication` (computed by
+// Resend's receiving server, not read from headers, so a sender cannot forge it; null for older emails) [R]: DMARC passes, or the From
+// domain has no DMARC policy (dmarc "gray": SPF or DKIM passed) and DKIM passes (dkim is "gray" when the signing domain is not the From
+// domain [R], so "pass" is signed by it). SPF alone is not enough there: its pass names the envelope's domain, not the From's [A].
+test("a received email is verified only when DMARC passes, or DKIM passes for the From domain where it has no DMARC policy", () => {
+  const base = { from: "ana@example.test", subject: "Re: Hi", text: "Yes.", html: null, headers: {} };
+  const verified = (authentication: unknown) => readReceived({ ...base, authentication })!.verified;
+  expect(verified({ spf: "pass", dkim: "pass", dmarc: "pass" })).toBe(true);
+  expect(verified({ spf: "gray", dkim: "pass", dmarc: "pass" })).toBe(true);
+  expect(verified({ spf: "gray", dkim: "pass", dmarc: "gray" })).toBe(true);
+  expect(verified({ spf: "pass", dkim: "gray", dmarc: "gray" })).toBe(false);
+  expect(verified({ spf: "pass", dkim: "pass", dmarc: "fail" })).toBe(false);
+  for (const dmarc of ["fail", "processing_failed", "unknown", "PASS", ""]) expect(verified({ spf: "pass", dkim: "gray", dmarc }), dmarc).toBe(false);
+  for (const dkim of ["fail", "gray", "processing_failed", "unknown"]) expect(verified({ spf: "pass", dkim, dmarc: "gray" }), dkim).toBe(false);
+  for (const authentication of [null, undefined, "pass", ["pass"], {}]) expect(verified(authentication), JSON.stringify(authentication)).toBe(false);
 });
 
 // EN477 M5: mail that says it is automatic without Auto-Submitted is automatic too (Precedence auto_reply, bulk, junk or list; X-Autoreply,
