@@ -1,0 +1,6 @@
+# Task R6f-2 (carry C257): SQL keeps LF in every working copy whatever core.autocrlf says, so a line break inside a hashed string (a pgTAP
+# fixture's E'' text, a migration's literal) is the same bytes on every checkout and after every rebase.
+*.sql text eol=lf
+# bash reads a CR as part of a command: shell scripts keep LF too
+*.sh text eol=lf
+.claude/skills/*/scripts/* text eol=lf
