@@ -177,6 +177,16 @@ const NOT_REASONS: Record<string, string> = {
   RESEND_INBOUND_FOREIGN_TAG: "a received email to a reply address another client issued, or a forged one",
   // R6d-3c C239: a received email whose sender does not authenticate, to no reply address of the client, logged by code; never a run's reason
   RESEND_INBOUND_UNVERIFIED: "a received email whose sender did not authenticate, sent to no reply address of the client",
+  // Task R5c-4: why a staff alert did not go (kept on its job, private.staff_alert_jobs.code) and the refusals of a cell's code (said by
+  // MY_ALERTS_WORDS); never a run's reason
+  SMS_NOT_FOR_TEAM: "a business whose texting cannot reach the team",
+  NOT_A_MEMBER: "a person who no longer works on the client",
+  TURNED_OFF: "an alert the person no longer ticks",
+  NO_VERIFIED_PHONE: "a text to a person whose cell no code checked",
+  TRIES: "a staff alert claimed 5 times with no outcome",
+  NO_CELL: "a code asked for with no cell on My calls",
+  TOO_SOON: "a code asked for within a minute of the last",
+  TOO_MANY: "a sixth code in a day",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);

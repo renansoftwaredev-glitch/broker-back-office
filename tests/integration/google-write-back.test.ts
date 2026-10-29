@@ -110,6 +110,9 @@ beforeAll(async () => {
   fx = await Fixture.create(admin);
   owner = await fx.owner();
   staff = await fx.member("staff");
+  // Task R5c-4: the calendar people's own alerts by email are off here (this file counts the customers' emails and Google's token
+  // requests; staff-alerts.test.ts has the team's)
+  for (const member of [owner, staff]) ok(await admin.from("user_alert_settings").upsert({ user_id: member.id, email_kinds: [] }, { onConflict: "user_id" }).select("user_id"), "no alert emails");
   ownerEmail = await emailOf(owner);
   staffEmail = await emailOf(staff);
   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {

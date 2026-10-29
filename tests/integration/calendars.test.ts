@@ -74,6 +74,9 @@ beforeAll(async () => {
   ok(await admin.from("locations").insert({ client_id: clientId, name: "Main office", phone: "+13125550100" }).select("id"), "add the location");
   ok(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "send email through Gmail");
   staff = await fx.member("staff", [clientId]);
+  // Task R5c-4: the calendar people's own alerts by email are off here (this file counts the customers' emails and Google's token
+  // requests; staff-alerts.test.ts has the team's)
+  for (const member of [owner, staff]) ok(await admin.from("user_alert_settings").upsert({ user_id: member.id, email_kinds: [] }, { onConflict: "user_id" }).select("user_id"), "no alert emails");
   ana = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Lopez", email: "ana@example.test" }).select("id").single(), "make a contact").id;
   // events left by earlier runs or the demo seed would fill the first ticks' matching: match them now, once
   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
