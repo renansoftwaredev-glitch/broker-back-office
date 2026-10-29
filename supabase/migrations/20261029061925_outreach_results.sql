@@ -439,6 +439,8 @@ begin
     if v_phrase is null then
       raise exception 'No offer phrase went in this round''s first emails, so there is no offer to change.' using errcode = 'OB057';
     end if;
+    -- fix round 3 (EN490 M-c): the runs are locked in their id order, as the release locks them, so the two never wait on each other
+    perform 1 from public.outbound_runs r where r.client_id = p_client_id and r.kind = 'prospecting' and r.status <> 'done' order by r.id for update;
     update public.outbound_runs r
     set avoid_phrases = jsonb_set(r.avoid_phrases, '{1}', (select coalesce(jsonb_agg(distinct e), '[]'::jsonb)
                                                           from jsonb_array_elements_text(coalesce(r.avoid_phrases -> '1', '[]'::jsonb) || to_jsonb(v_phrase)) e))
@@ -463,26 +465,30 @@ begin
     update public.outreach_checks o set superseded_by = n.id
     from public.outreach_checks n
     where o.id = any (v_held) and n.client_id = o.client_id and n.lead_id = o.lead_id and n.kind = 'draft' and n.step = 1 and n.revision = o.revision + 1;
-    -- the approved leads Ready again: every one not released, and a released one whose sequence began no message (one that did keeps going)
+    -- the approved leads Ready again: every one not released, and a released one whose sequence began no message (one that did keeps going;
+    -- fix round 3, EN490 M-a: begun is sending, sent, delivered or unknown, never a send that failed)
     select coalesce(array_agg(l.id), '{}') into v_reset
     from public.outbound_leads l join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id
     where l.client_id = p_client_id and l.id in (select c.lead_id from public.outreach_checks c where c.id = any (v_held)) and l.state = 'approved'
       and not exists (select 1 from public.enrollments e
                       where e.client_id = l.client_id and e.workflow_id = r.workflow_id and e.contact_id = l.contact_id and e.status in ('active', 'paused') and not e.test
-                        and exists (select 1 from public.messages m where m.client_id = e.client_id and m.enrollment_id = e.id));
-    -- Ready first, so ending the sequence below does not end the lead (private.outreach_lead_ended reads a released, approved lead)
+                        and exists (select 1 from public.messages m where m.client_id = e.client_id and m.enrollment_id = e.id
+                                    and m.status in ('sending', 'sent', 'delivered', 'unknown')));
+    -- Ready first, so removing the sequence below does not end the lead (private.outreach_lead_ended reads a released, approved lead)
     update public.outbound_leads l set state = 'ready', released_at = null, mailbox_id = case when l.released_at is not null then null else l.mailbox_id end
     where l.id = any (v_reset);
-    -- its sequence ends, never failed: exited, OFFER_CHANGED, with its history line
+    -- fix round 3 (Ruling EN490 R3, option a): its sequence, which began nothing, is removed with its steps and history, so its next release
+    -- starts it again (the prospecting sequence never lets a contact in twice: engine_match_events, untouched)
     for v_e in
       select e.id from public.enrollments e
       join public.outbound_leads l on l.client_id = e.client_id and l.contact_id = e.contact_id
       join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id and r.workflow_id = e.workflow_id
       where l.id = any (v_reset) and e.status in ('active', 'paused') and not e.test
+      order by e.id
       for update of e
     loop
-      update public.enrollments x set status = 'exited', error_code = 'OFFER_CHANGED', ended_at = now(), locked_until = null where x.id = v_e.id;
-      perform private.engine_history(v_e.id, 'exited', 'OFFER_CHANGED', null, jsonb_build_object('round', v.round));
+      delete from public.enrollment_events h where h.client_id = p_client_id and h.enrollment_id = v_e.id;
+      delete from public.enrollments x where x.id = v_e.id; -- its step runs go with it (on delete cascade)
     end loop;
     -- and its release's event (outbound_release keys it release:<lead>), so its next release starts its sequence again
     delete from private.automation_events ev
@@ -495,7 +501,8 @@ begin
     where b.client_id = p_client_id and b.domain_id = p_domain_id;
   end if;
   perform private.audit(k.agency_id, k.id, 'outreach.gate2_chosen', 'sender_domain', p_domain_id::text, null,
-                        jsonb_build_object('round', v.round, 'choice', p_choice, 'phrase', v_phrase, 'held_checks', to_jsonb(v_held)), (select auth.uid()))
+                        jsonb_build_object('round', v.round, 'choice', p_choice, 'phrase', v_phrase, 'held_checks', to_jsonb(v_held),
+                                           'reset_leads', to_jsonb(v_reset)), (select auth.uid()))
   from public.clients k where k.id = p_client_id;
 end;
 $$;

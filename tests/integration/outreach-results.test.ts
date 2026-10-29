@@ -155,8 +155,9 @@ test("the Health check opens the new outreach problems, and HQ's Outreach needs 
 }, 120_000);
 
 // Task R6e-1 fix round 2 (Ruling EN489 R1): an owner's new offer sends a lead released with the old offer, its first email not gone, back to
-// Ready: its sequence exits (never failed), its first email opens in the editor for a new draft, and HQ says what the new round waits for.
-test("a new offer sends a released lead back to Ready: its sequence exits, not failed; its first email opens for a new draft; HQ says what the round waits for", async () => {
+// Ready: its sequence, which began nothing, is removed (fix round 3, EN490 R3), its first email opens in the editor for a new draft, and HQ says
+// what the new round waits for.
+test("a new offer sends a released lead back to Ready: its sequence is removed; its first email opens for a new draft; HQ says what the round waits for", async () => {
   const box = ok(await admin.from("sender_mailboxes").select("domain_id, sender_domains(domain)").eq("id", mailbox).single(), "the domain");
   const domainId = box.domain_id;
   const domain = (Array.isArray(box.sender_domains) ? box.sender_domains[0] : box.sender_domains)!.domain;
@@ -185,7 +186,7 @@ test("a new offer sends a released lead back to Ready: its sequence exits, not f
   as(owner);
   expect(await chooseGate2({ client_id: own, domain_id: domainId, choice: "new_offer" })).toEqual({ ok: true, data: { choice: "new_offer" } });
   expect(ok(await admin.from("outbound_leads").select("state, released_at, mailbox_id").eq("id", lead).single(), "the lead")).toEqual({ state: "ready", released_at: null, mailbox_id: null });
-  expect(ok(await admin.from("enrollments").select("status, error_code").eq("id", enrollment).single(), "its sequence")).toEqual({ status: "exited", error_code: "OFFER_CHANGED" });
+  expect(ok(await admin.from("enrollments").select("id").eq("id", enrollment), "its sequence")).toEqual([]);
   const checks = ok(await admin.from("outreach_checks").select("id, revision, superseded_by, rules_result, approved_at, body").eq("lead_id", lead).order("revision"), "its first emails");
   expect(checks.map((c) => [c.revision, c.rules_result, c.approved_at !== null, c.body === body])).toEqual([[1, "passed", true, true], [2, "refused", false, true]]);
   expect(checks[0]!.superseded_by).toBe(checks[1]!.id);

@@ -442,8 +442,6 @@ export const REASON_TEXT: Record<string, string> = {
   OB058: "a weekly suggestion is used or ignored once",
   // Task R6e-1 fix round (EN488 I1): the Rules check's code on a first email held for a new draft after gate 2's new offer
   PHRASE_UNAVAILABLE: "the email uses a library phrase this lead or run cannot take, so it waits for a new draft",
-  // Task R6e-1 fix round 2 (EN489 R1): a released lead's sequence ended because an owner changed the offer before its first email went
-  OFFER_CHANGED: "an owner changed the offer at gate 2 before the first email went, so the lead is back in Ready to approve for a new draft",
   OB046: "gate 1 stopped the mailbox's domain, or an owner retired it: an owner decides on Sending today",
   OB047: "only a stopped address source is lifted",
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",

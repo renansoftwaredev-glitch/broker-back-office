@@ -17,11 +17,13 @@ vi.mock("@/lib/automation/kick", () => ({ kickEngine: () => {} })); // the tests
 
 import { GET, POST } from "@/app/(public)/u/[token]/route";
 import { saveSendingRules } from "@/lib/actions/connections";
+import { chooseGate2 } from "@/lib/actions/deliverability";
 import { savePostalAddress, sendOutreachNow, setOutreachStopped } from "@/lib/actions/sending";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { outreachContext } from "@/lib/automation/outreach-draft";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
 import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
+import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { releaseLeads } from "@/lib/outreach/release";
 import { prepareOutreachSend } from "@/lib/outreach/send";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -69,8 +71,9 @@ async function connectMailbox(address: string): Promise<{ id: number; address: s
 }
 
 type Lead = { leadId: number; contactId: number; email: string; checkId: number; subject: string; body: string };
-// A lead of the run at a business of its own whose site we read yesterday, its first email (as Dana wrote it) approved with both checks passed
-async function newLead(mailboxId: number | null = null): Promise<Lead> {
+// A lead of the run at a business of its own whose site we read yesterday, its first email (as Dana wrote it) approved with both checks passed;
+// `offer`: its first email names the booking offer (R6e-1 fix round 3: gate 2's new offer reads it)
+async function newLead(mailboxId: number | null = null, offer = false): Promise<Lead> {
   const n = ++made;
   const domain = `harbor-air-send-${n}.example`;
   const email = `maria@${domain}`;
@@ -90,7 +93,8 @@ async function newLead(mailboxId: number | null = null): Promise<Lead> {
   const body = `Hi Maria,\n\nI'm Dana at Trifecta. Your site has no way to book online.\n\nIf it would help, just reply to this email. (${n})`;
   const structure = {
     subject: { phrase: "subject_site", slots: [{ name: "business_name", value: `Harbor Air ${n}` }] },
-    sentences: [{ phrase: "intro", slots: [{ name: "sender_first_name", value: "Dana" }, { name: "company_name", value: "Trifecta" }] }],
+    sentences: [{ phrase: "intro", slots: [{ name: "sender_first_name", value: "Dana" }, { name: "company_name", value: "Trifecta" }] },
+      ...(offer ? [{ phrase: "offer_booking", slots: [] }] : [])],
   };
   const { createHash } = await import("node:crypto");
   const checkId = ok(await admin.from("outreach_checks").insert({
@@ -525,8 +529,8 @@ test("M4: Send answers the email's true state: sent again after a failure; being
 // ---------------------------------------------------------------- fix round 2 (Ruling EN460)
 
 // A lead's run held at its send step, by hand, waiting for a person's Send (no email begun yet)
-async function heldAtSend(): Promise<{ lead: Lead; runId: number }> {
-  const lead = await newLead(boxes[1]!.id);
+async function heldAtSend(offer = false): Promise<{ lead: Lead; runId: number }> {
+  const lead = await newLead(boxes[1]!.id, offer);
   expect(await release()).toBe(1);
   await startRuns();
   await tick();
@@ -578,3 +582,77 @@ for (const [name, failure, code] of [
     ok(await admin.from("outbound_leads").update({ state: "done" }).eq("id", lead.leadId).select("id"), "out of the way");
   });
 }
+
+// ---------------------------------------------------------------- Task R6e-1 fix round 3 (Ruling EN490 R3)
+
+const countOf = async (table: "step_runs" | "enrollment_events", enrollmentId: number) =>
+  (await admin.from(table).select("enrollment_id", { count: "exact", head: true }).eq("enrollment_id", enrollmentId)).count;
+
+// A new offer at gate 2 holds a released lead whose sequence began nothing: the sequence goes, with its steps and history, so the lead's next
+// release starts it again (the prospecting sequence never lets a contact in twice). End to end: the choice, a new draft without the old offer
+// (the editor's Rules check and save; a stand-in Fact check, no model in this file), its approval, the release and the match: step 1 takes
+// the new revision and the email goes.
+test("EN490 R3: after gate 2's new offer, a held lead's new draft is approved and released; its sequence starts again, step 1 takes the new revision and the email goes", async () => {
+  // the round's first emails went with the booking offer
+  const went = await newLead(boxes[1]!.id, true);
+  expect(await release()).toBe(1);
+  await startRuns();
+  await tick();
+  await tick();
+  expect(ok(await admin.from("messages").select("status").eq("check_id", went.checkId), "the one that went")).toEqual([{ status: "sent" }]);
+  // a lead released with the offer, its sequence at step 1 waiting for a person's Send: it began nothing
+  await settings({ outreach_email_mode: "by_hand" });
+  const { lead, runId: old } = await heldAtSend(true).finally(() => settings({ outreach_email_mode: "automatic" }));
+  expect(await countOf("step_runs", old)).toBeGreaterThan(0);
+  expect(await countOf("enrollment_events", old)).toBeGreaterThan(0);
+
+  const at = new Date().toISOString();
+  ok(await admin.from("outreach_gates").insert([
+    { client_id: own, domain_id: domainId, gate: 1, round: 1, result: "pass", counts: { sends: 200 }, decided_at: at },
+    { client_id: own, domain_id: domainId, gate: 2, round: 1, result: "fail", counts: { sends: 1000, positive: 1, booked: 0 }, decided_at: at },
+  ]).select("id"), "the gates");
+  expect(await chooseGate2({ client_id: own, domain_id: domainId, choice: "new_offer" })).toEqual({ ok: true, data: { choice: "new_offer" } });
+  expect(ok(await admin.from("outbound_leads").select("state, released_at, mailbox_id").eq("id", lead.leadId).single(), "the lead")).toEqual({ state: "ready", released_at: null, mailbox_id: null });
+  expect(ok(await admin.from("enrollments").select("id").eq("contact_id", lead.contactId), "its sequence")).toEqual([]);
+  expect([await countOf("step_runs", old), await countOf("enrollment_events", old)]).toEqual([0, 0]);
+
+  // a person's new draft: the old offer is refused now (the run leaves it out); one without it passes and is saved as the next revision
+  const companyId = ok(await admin.from("outbound_leads").select("company_id").eq("id", lead.leadId).single(), "its company").company_id!;
+  const name = ok(await admin.from("companies").select("name").eq("id", companyId).single(), "its name").name;
+  const finding = ok(await admin.from("business_audit_findings").select("id").eq("company_id", companyId).single(), "its finding").id;
+  const slots = (o: Record<string, string>) => Object.entries(o).map(([key, value]) => ({ name: key, value }));
+  const draft = (offer: boolean) => ({
+    subject: { phrase: "subject_site", slots: slots({ business_name: name }) },
+    sentences: [
+      { phrase: "greet_name", slots: slots({ first_name: "Maria" }) },
+      { phrase: "intro", slots: slots({ sender_first_name: "Dana", company_name: "Trifecta" }) },
+      { text: "Your site has no way to book online.", facts: [`finding:${finding}`] },
+      ...(offer ? [{ phrase: "offer_booking", slots: [] }] : []),
+      { phrase: "close_reply", slots: [] },
+    ],
+  });
+  const context = await outreachContext(db(), lead.leadId, 1);
+  expect((await runChecks({ structure: draft(true), ...context })).rules)
+    .toContainEqual(expect.objectContaining({ code: "PHRASE_UNAVAILABLE", message: expect.stringContaining("gate 2 choice") }));
+  const result = await runChecks({ structure: draft(false), ...context, fact: async () => ({ result: "supported", reasons: [] }) });
+  expect(result.rules).toEqual([]);
+  const newest = await saveCheck(db(), { leadId: lead.leadId, key: { kind: "draft", step: 1 }, result, editedBy: owner.id });
+  const revisions = ok(await admin.from("outreach_checks").select("id, revision, passed, superseded_by").eq("lead_id", lead.leadId).order("revision"), "its first emails");
+  expect(revisions.map((c) => [c.revision, c.passed, c.superseded_by])).toEqual([[1, false, revisions[1]!.id], [2, false, newest], [3, true, null]]);
+
+  expect((await owner.client.rpc("outreach_draft_approve", { p_client_id: own, p_check_id: newest })).error).toBeNull();
+  expect(ok(await admin.from("outbound_leads").select("state").eq("id", lead.leadId).single(), "the lead").state).toBe("approved");
+  const before = google.sent.length;
+  expect(await release()).toBe(1);
+  await startRuns();
+  await tick();
+  await tick();
+  const run = (await runOf(lead.contactId))!;
+  expect([run.id === old, run.status, run.node_id]).toEqual([false, "active", "n_pwait001"]);
+  expect(google.sent).toHaveLength(before + 1);
+  const sent = google.sent.at(-1)!;
+  expect([sent.to, sent.subject]).toEqual([lead.email, result.rendered!.subject]);
+  expect(sent.body.startsWith(`${result.rendered!.body}\n\n`.replace(/\n/g, "\r\n"))).toBe(true);
+  expect(ok(await admin.from("messages").select("status, check_id, enrollment_id").eq("contact_id", lead.contactId), "its send")).toEqual([{ status: "sent", check_id: newest, enrollment_id: run.id }]);
+  expect(ok(await admin.from("outbound_leads").select("state").eq("id", lead.leadId).single(), "the lead").state).toBe("contacted");
+}, 120_000);
