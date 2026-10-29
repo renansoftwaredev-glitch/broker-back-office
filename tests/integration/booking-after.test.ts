@@ -87,6 +87,8 @@ beforeAll(async () => {
   vi.stubEnv("LINK_TOKEN_SECRET", "integration-booking-after-secret-0123456789");
   fx = await Fixture.create(admin);
   owner = await fx.owner();
+  // Task R5c-4: the calendar person's own alerts by email are off here (these tests count the customers' emails; staff-alerts.test.ts has the team's)
+  ok(await admin.from("user_alert_settings").upsert({ user_id: owner.id, email_kinds: [] }, { onConflict: "user_id" }).select("user_id"), "no alert emails");
   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
     const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
     if (error) throw new Error(`could not drain the event queue: ${error.code}`);

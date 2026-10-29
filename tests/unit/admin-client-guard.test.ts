@@ -145,6 +145,10 @@ const ALLOWED = [
   // outreach_reply_wait), the answer's footer and the send (message_begin, the mailbox, message_finish), and the answer's editor (its fact sheet)
   "src/lib/actions/replies.ts",
   "src/app/(app)/clients/*/prospecting/replies/answer/**",
+  // Task R5c-4: Settings, My appointment alerts' "Text me a code". The person's own session reads the client and their cell first (my_alerts:
+  // membership, aal2); only then is that client reached through scopedDb, to keep the code's hash (staff_cell_code_make, service role only),
+  // text it from the client's own number and record the outcome (staff_message_done)
+  "src/lib/actions/my-alerts.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -312,6 +316,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: handed to drainAiReplies", // Auto-pilot and auto-suggest (Task R4c-2), whose own uses are listed below
   "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
+  "src/lib/automation/run.ts: handed to drainStaffAlerts", // appointment alerts to the team (Task R5c-4), whose own use is below
   "src/lib/automation/run.ts: rpc engine_busy_alerts_due", // the daily "Google busy times stopped" email's clients, across clients (Task R5b-1)
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)
@@ -325,6 +330,8 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: rpc signing_bulk_claim", // the bulk sends' items due across clients (Task 87; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc signing_due_reminders", // the signing reminders due across clients (Task 84b; claimed once each)
   "src/lib/automation/run.ts: rpc signing_held_due", // the held signed-copy and cancelled emails across clients (Task 92 C118; claimed once a slot)
+  // Task R5c-4: the staff alerts due across clients (a lease each, after the staff gate); everything else through each job's client's scopedDb
+  "src/lib/automation/staff-alerts.ts: rpc staff_alerts_claim",
   "src/lib/connectors/stripe/platform.ts: from proposals", // the proposal by the id on Trifecta's own payment link (Task 25)
   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // a subscription event (Task 25)
   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // an invoice event, by the invoice's subscription (Task 25)

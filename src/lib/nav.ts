@@ -173,6 +173,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       // Task R5a-2: calendars, services and everyone's hours for owners and admins; each person's own hours for everyone
       { slug: "calendars", label: "Calendars", does: "Booking calendars, the services customers book, the hours each is open and the booking rules.", admin: true },
       { slug: "my-availability", label: "My availability", does: "The hours you take bookings on this client, and your days off." },
+      // Task R5c-4: each person's own appointment alerts by email and by text, and the cell a code checked
+      { slug: "my-alerts", label: "My appointment alerts", does: "Which booking changes reach you by email and by text. Yours alone, on every client." },
       { slug: "registrations", label: "State registrations", does: "Where the business is registered, with renewal dates and bonds.", packs: FUNDING_AND_CREDIT },
     ],
   },

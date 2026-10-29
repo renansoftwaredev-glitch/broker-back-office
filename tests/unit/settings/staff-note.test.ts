@@ -22,12 +22,12 @@ beforeEach(() => {
   at.role = "staff";
 });
 
-test("staff see the read-only line on the business's settings, not on their own hours or calls", async () => {
+test("staff see the read-only line on the business's settings, not on their own hours, alerts or calls", async () => {
   for (const segment of [null, "fields", "calendars"]) {
     at.segment = segment;
     expect(await html()).toContain(LINE);
   }
-  for (const segment of ["my-availability", "my-calls"]) {
+  for (const segment of ["my-availability", "my-alerts", "my-calls"]) {
     at.segment = segment;
     expect(await html()).not.toContain(LINE);
   }

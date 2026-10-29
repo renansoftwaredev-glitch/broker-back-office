@@ -1,0 +1,91 @@
+import { expect, test } from "vitest";
+import { ALERT_KINDS, alertEmail, type AlertFacts, alertText, CODE_STORED, codeText, DEFAULT_ALERTS, MY_ALERTS_WORDS, textsOffWords } from "@/lib/calendars/alerts";
+import { claimProblems } from "@/lib/funding/claims";
+
+// Task R5c-4 (C201): the words of a staff alert by email and by text, of the cell's code, and of Settings, My appointment alerts.
+
+const facts: AlertFacts = {
+  kind: "booked",
+  business: "Northside Heating & Air",
+  service: "Diagnostic visit",
+  startsAt: "2026-11-04T20:00:00.000Z",
+  zone: "America/Chicago",
+  calendar: "Ana's visits",
+  contactName: "Kim Avery",
+  link: "https://app.example.test/clients/7/calendar?view=day&date=2026-11-04&open=12",
+  settingsLink: "https://app.example.test/clients/7/settings/my-alerts",
+};
+
+test("a text: the business, what happened, the service, the time in the person's zone and the link; never the customer", () => {
+  expect(alertText(facts)).toBe(
+    "Northside Heating & Air: New booking: Diagnostic visit, Wednesday, November 4 at 2:00 PM (Central Time). Open it: https://app.example.test/clients/7/calendar?view=day&date=2026-11-04&open=12",
+  );
+  expect(alertText({ ...facts, kind: "moved" })).toContain(": Rescheduled: Diagnostic visit, now Wednesday, November 4 at 2:00 PM (Central Time).");
+  for (const kind of ["booked", "again", "moved", "cancelled", "confirmed", "no_show"] as const) {
+    const text = alertText({ ...facts, kind });
+    expect(text).not.toContain("Kim");
+    expect(text).not.toContain("Ana's visits");
+    expect(text.length).toBeLessThanOrEqual(320);
+  }
+});
+
+test("each kind's words", () => {
+  const heads = (["booked", "again", "moved", "cancelled", "confirmed", "no_show"] as const).map((kind) => alertEmail({ ...facts, kind }).subject.split(":")[0]);
+  expect(heads).toEqual(["New booking", "Booked again", "Rescheduled", "Cancelled", "Confirmed by the customer", "Marked no-show"]);
+});
+
+test("an email: the same facts, the calendar and the customer's name (never their phone, email or notes), and the way to change the alerts", () => {
+  expect(alertEmail(facts)).toEqual({
+    subject: "New booking: Diagnostic visit, Wednesday, November 4 at 2:00 PM",
+    body: [
+      "New booking at Northside Heating & Air.",
+      "",
+      "What: Diagnostic visit",
+      "When: Wednesday, November 4 at 2:00 PM (Central Time)",
+      "Calendar: Ana's visits",
+      "Customer: Kim Avery",
+      "",
+      "Open it in the app: https://app.example.test/clients/7/calendar?view=day&date=2026-11-04&open=12",
+      "",
+      "You get this email because of your appointment alert settings. Change them: https://app.example.test/clients/7/settings/my-alerts",
+      "",
+    ].join("\n"),
+  });
+  const bare = alertEmail({ ...facts, kind: "moved", calendar: null, contactName: null }).body;
+  expect(bare).toContain("When: now Wednesday, November 4 at 2:00 PM (Central Time)\n\nOpen it");
+  expect(bare).not.toContain("Calendar:");
+  expect(bare).not.toContain("Customer:");
+});
+
+test("the code's text holds the code; its stored copy never does", () => {
+  expect(codeText("Northside Heating & Air", "042424")).toBe(
+    "Northside Heating & Air: your code to get appointment texts is 042424. It works for 10 minutes. If you did not ask for it, ignore this text.",
+  );
+  expect(CODE_STORED("Northside Heating & Air")).toBe(codeText("Northside Heating & Air", "[code]"));
+  expect(CODE_STORED("A")).not.toMatch(/\d{6}/);
+});
+
+test("the kinds and the defaults [A]: email for new bookings and cancellations, no texts", () => {
+  expect(ALERT_KINDS.map((k) => k.key)).toEqual(["booked", "cancelled", "moved", "confirmed", "no_show"]);
+  expect(DEFAULT_ALERTS).toEqual({ email: ["booked", "cancelled"], sms: [] });
+});
+
+test("why a business cannot text the team, in plain words", () => {
+  expect(textsOffWords(null)).toBeNull();
+  for (const code of ["DEMO", "SMS_NOT_FOR_TEAM", "A2P_NOT_APPROVED", "ANYTHING"]) expect(textsOffWords(code)).toMatch(/\.$/);
+  expect(textsOffWords("A2P_NOT_APPROVED")).toBe("Texts to the team start once this business's texting registration is approved. Alerts come by email and in the app until then.");
+});
+
+test("every word passes claimProblems and names no tool or AI", () => {
+  const words = [
+    ...Object.values(MY_ALERTS_WORDS).map((w) => (typeof w === "function" ? (w as (a: string) => string)("0190") : w)),
+    ...ALERT_KINDS.map((k) => k.label),
+    ...["DEMO", "SMS_NOT_FOR_TEAM", "A2P_NOT_APPROVED", "X"].map((c) => textsOffWords(c)!),
+    ...(["booked", "again", "moved", "cancelled", "confirmed", "no_show"] as const).flatMap((kind) => [alertText({ ...facts, kind }), alertEmail({ ...facts, kind }).body]),
+    codeText("A", "123456"),
+  ];
+  for (const w of words) {
+    expect(claimProblems(w), w).toEqual([]);
+    expect(w, w).not.toMatch(/\b(AI|GoHighLevel|GHL|Trifecta|Twilio|Google|Resend|Gmail)\b/);
+  }
+});

@@ -50,9 +50,9 @@ export function SettingsNav({ clientId, groups }: { clientId: number; groups: Se
   );
 }
 
-// Staff's line under the Settings header: they read these settings without changing them. Not on My availability and My calls, which are
-// each person's own and which staff change (Task R5a-2 fix round 1, m6).
-const OWN_PAGES = new Set(["my-availability", "my-calls"]);
+// Staff's line under the Settings header: they read these settings without changing them. Not on My availability, My appointment alerts and
+// My calls, which are each person's own and which staff change (Task R5a-2 fix round 1, m6; Task R5c-4).
+const OWN_PAGES = new Set(["my-availability", "my-alerts", "my-calls"]);
 export function StaffSettingsNote() {
   const page = useSelectedLayoutSegment();
   if (page && OWN_PAGES.has(page)) return null;

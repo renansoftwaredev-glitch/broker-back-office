@@ -5,7 +5,7 @@
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
 // engine_claim, engine_due_alerts, signing_due_reminders, signing_held_due, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim, results_email_claim,
-// google_events_claim) and the read of the run's
+// google_events_claim, staff_alerts_claim through drainStaffAlerts) and the read of the run's
 // client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
 import type Anthropic from "@anthropic-ai/sdk";
@@ -29,6 +29,7 @@ import { sendClientMessage } from "@/lib/connectors/client-messages";
 import { sendIssuedInvoice } from "@/lib/payments/send";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
 import { drainScheduled } from "@/lib/conversations/drain";
+import { drainStaffAlerts } from "./staff-alerts";
 import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
@@ -225,6 +226,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await invoiceSends();
   if (Date.now() < deadline) await drainScheduled(admin, { providers, deadline, log }); // Send later (Task R4a-2)
   if (Date.now() < deadline) await drainAiReplies(admin, { providers, deadline, log }); // Auto-pilot and auto-suggest (Task R4c-2)
+  if (Date.now() < deadline) await drainStaffAlerts(admin, { providers, deadline, log }); // appointment alerts by email and text (Task R5c-4)
   if (Date.now() < deadline) await googleWrites();
   if (alertEmails) await alerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await busyAlerts(alertEmails);
