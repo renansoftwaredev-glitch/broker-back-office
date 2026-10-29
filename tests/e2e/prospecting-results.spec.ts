@@ -1,6 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, makePlatformOwner, putOnPlan, restorePlatformOwner, seedProspectingAccount } from "./users";
+import {
+  createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, makePlatformOwner, putOnPlan, restorePlatformOwner, seedProspectingAccount, superuser,
+} from "./users";
 
 // Task R6e-1 (lead engine spec rev 8 "R6e — Results and costs", Screen decision 15, Ruling EN417; carry C233; the approved mockups
 // design/mocks/r6/results.html and todays-sends.html), in the spec's own account made Trifecta's own: Results with the funnel, this month's
@@ -43,7 +45,7 @@ async function open(page: Page, path: string) {
 // website found by a person; 6 interested replies; one call booked and held; gate 1 passed and gate 2 failed on the domain; one open weekly
 // suggestion. Every time is in this month, so the month's counts hold at any hour.
 function seedResults(): void {
-  localQuery(`do $$
+  superuser(`do $$
   declare
     v_client bigint := ${clientId};
     v_box bigint := (select id from public.sender_mailboxes where client_id = ${clientId} order by id limit 1);
@@ -171,7 +173,7 @@ test.describe.serial("Prospecting results", () => {
     await expect(sources.getByRole("row", { name: /Site found by a person/ })).toContainText("Too few to judge (1 of 100)");
     const strength = page.getByRole("table", { name: "Results by evidence strength" });
     await expect(strength.getByRole("rowheader")).toHaveText(["3: automatic findings", "4: a person's call or reviews seen"]);
-    await expect(strength.getByRole("row", { name: /^3: automatic/ })).toContainText("5.5%"); // 5 of 91 (lead 4 is strength 4)
+    await expect(strength.getByRole("row", { name: /^3: automatic/ })).toContainText("Too few to judge (91 of 100)"); // under 100 contacted: no rate
     await expect(strength.getByRole("row", { name: /^4: a person/ })).toContainText("Too few to judge (30 of 100)");
     await expect(page.getByRole("table", { name: "Results by hook" }).getByRole("rowheader")).toHaveText(["No online booking", "Only a phone after hours"]);
     const gates = page.getByRole("list", { name: "Pilot gates" });

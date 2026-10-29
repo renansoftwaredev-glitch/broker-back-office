@@ -825,7 +825,7 @@ export async function appErrorCodes(route: string): Promise<(string | null)[]> {
 }
 
 // One statement as the local superuser (the CLI, never a linked database), for rows no API role may write.
-function superuser(sql: string) {
+export function superuser(sql: string) {
   execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" });
 }
 

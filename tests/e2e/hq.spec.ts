@@ -3,7 +3,7 @@ import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS
 import {
   addMemberToAgency, appErrorCodes, assignClients, createMember, createMemberInEmptyAgency, createPackClient, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp,
   makePlatformOwner, putOnPlan, removeAppErrors, removeHealthProblem, restorePlatformOwner, seedAgencyWhereStaff, seedConnection, seedFailedRuns, seedHealthProblem, seedHqClients,
-  seedPayment, seedProspectingAccount, seedPublishedWorkflow, setMonthlyFee,
+  seedPayment, seedProspectingAccount, seedPublishedWorkflow, setMonthlyFee, superuser,
 } from "./users";
 
 const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
@@ -325,7 +325,7 @@ test.describe.serial("agency hq, outreach needs you", () => {
     await putOnPlan(own, { internal: true });
     before = await makePlatformOwner(own);
     await seedProspectingAccount(own, email);
-    localQuery(`do $$
+    superuser(`do $$
     declare
       v_run bigint;
       v_company bigint;
