@@ -19,6 +19,9 @@
 --    try is audited with its outcome (outreach.answer_send_later_tried) (M2); only public.outreach_answer_later_set (service role) writes what
 --    a Send leaves for later (M3); a reply someone else at the business wrote is told apart from an edited address (OB062, M4); a later send
 --    never goes once the contact wrote again (OB061, M5).
+--  * Fold (Ruling EN492): only a reply a person wrote counts for OB061 (an out-of-office or automatic reply does not; one not labelled yet
+--    does) (N2); the 3 business days are kept as the answer's deadline (send_until), and a hold time past it is stored as back in Needs you
+--    with OB060 (N3).
 -- Codes: OB059 (an answer only to the address that wrote: the contact's email was edited since), OB060 (a later send waited too long), OB061
 -- (they wrote again since), OB062 (someone else at the business wrote the reply).
 
@@ -45,14 +48,14 @@ revoke all on private.outreach_reply_origin from public, anon, authenticated, se
 -- ---------------------------------------------------------------- a held answer's later send (carry C244)
 
 alter table public.outreach_checks add column send_at timestamptz, add column send_code text check (send_code ~ '^[A-Z0-9_]{1,64}$'),
-  add column send_pressed_at timestamptz;
+  add column send_until timestamptz;
 create index outreach_checks_send_at_idx on public.outreach_checks (send_at) where send_at is not null;
 comment on column public.outreach_checks.send_at is
   'R6f-1 (carry C244): an answer the gate held after a person''s Send goes by itself from this time (the hold''s), through the same checks and the gate; null when nothing waits.';
 comment on column public.outreach_checks.send_code is
   'R6f-1 (carry C244): the gate''s hold its later send waits for, or, with no send_at, why the answer is back in Needs you (a gate code or a refusal); null once it went.';
-comment on column public.outreach_checks.send_pressed_at is
-  'R6f-1 fix round (EN491 M2): when a person last pressed Send on the answer; its later send waits at most 3 business days [A] from then.';
+comment on column public.outreach_checks.send_until is
+  'R6f-1 fix round (EN491 M2, EN492 N3): until when its later send may go by itself: 3 business days [A] after a person last pressed Send.';
 
 -- ---------------------------------------------------------------- the wait the gate reads (carry C252)
 
@@ -590,14 +593,15 @@ begin
                   false) then
     raise exception 'This reply asks for no answer now.' using errcode = 'OB055';
   end if;
-  -- fix round (EN491 M2): a later send waits at most 3 business days [A] after the press
-  if v.send_pressed_at is null
-     or now() > private.add_business_days(v.send_pressed_at, 3, (select c.timezone from public.clients c where c.id = p_client_id)) then
+  -- fix round (EN491 M2): a later send waits at most 3 business days [A] after the press (its deadline, send_until)
+  if v.send_until is null or now() > v.send_until then
     raise exception 'It waited too long to go by itself.' using errcode = 'OB060';
   end if;
   -- fix round (EN491 M5): never once the contact wrote again (their newer reply is answered instead)
   if exists (select 1 from public.messages m where m.client_id = p_client_id and m.contact_id = v_reply.contact_id and m.direction = 'in'
-             and m.mailbox_id is not null and (m.created_at, m.id) > (v_reply.created_at, v_reply.id)) then
+             and m.mailbox_id is not null and (m.created_at, m.id) > (v_reply.created_at, v_reply.id)
+             -- fold (EN492 N2): a reply a person wrote (or one not labelled yet), never an out-of-office or automatic reply
+             and (m.reply_label is null or m.reply_label not in ('out_of_office', 'auto_reply'))) then
     raise exception 'They wrote again since.' using errcode = 'OB061';
   end if;
   if p_link_hash is not null and octet_length(p_link_hash) <> 32 then
@@ -622,7 +626,8 @@ grant execute on function public.outreach_answers_due(timestamptz), public.outre
 -- writer): p_at, the time a hold lets it go by itself (null: none), and p_code, the hold it waits for or why it is back in Needs you (null
 -- once it went); written only on the newest revision of an answer a person pressed Send on. p_try: 'press' (a person's Send; the 3 business
 -- days a later send may take count from now) or 'later' (the answers job's try, audited with its outcome: outreach.answer_send_later_tried).
--- p_link_hash: the try's one-time link when nothing went (held, blocked, failed), deleted unless someone booked with it.
+-- p_link_hash: the try's one-time link when nothing went (held, blocked, failed), deleted unless someone booked with it. Fold (EN492 N3): a press
+-- keeps its deadline (send_until, 3 business days on); a hold time past the deadline is stored as back in Needs you with OB060.
 create function public.outreach_answer_later_set(p_client_id bigint, p_check_id bigint, p_at timestamptz, p_code text, p_try text, p_link_hash bytea)
 returns void
 language plpgsql security definer set search_path = ''
@@ -630,6 +635,8 @@ as $$
 declare
   v public.outreach_checks;
   v_found boolean;
+  v_until timestamptz;
+  v_late boolean;
 begin
   perform private.require_own_account(p_client_id); -- OB001
   if p_try is null or p_try not in ('press', 'later') or p_code !~ '^[A-Z0-9_]{1,64}$' then
@@ -643,12 +650,15 @@ begin
   if not v_found or v.superseded_by is not null or v.sent_by is null then
     return;
   end if;
+  v_until := case when p_try = 'press' then private.add_business_days(now(), 3, (select c.timezone from public.clients c where c.id = p_client_id)) else v.send_until end;
+  v_late := p_at is not null and (v_until is null or p_at > v_until);
   update public.outreach_checks c
-  set send_at = p_at, send_code = p_code, send_pressed_at = case when p_try = 'press' then now() else c.send_pressed_at end
+  set send_at = case when v_late then null else p_at end, send_code = case when v_late then 'OB060' else p_code end, send_until = v_until
   where c.id = v.id;
   if p_try = 'later' then
     perform private.audit(k.agency_id, k.id, 'outreach.answer_send_later_tried', 'outreach_check', v.id::text, null,
-                          jsonb_build_object('lead_id', v.lead_id, 'reply_message_id', v.reply_message_id, 'outcome', coalesce(p_code, 'sent'), 'next', p_at), v.sent_by)
+                          jsonb_build_object('lead_id', v.lead_id, 'reply_message_id', v.reply_message_id,
+                                             'outcome', case when v_late then 'OB060' else coalesce(p_code, 'sent') end, 'next', case when v_late then null else p_at end), v.sent_by)
     from public.clients k where k.id = p_client_id;
   end if;
 end;

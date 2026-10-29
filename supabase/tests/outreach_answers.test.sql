@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(158);
+select plan(163);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -525,7 +525,7 @@ begin
   perform pg_temp.lead(p_k);
   v := pg_temp.answer(p_k, p_finding);
   update public.outreach_checks set approved_by = p_by::uuid, approved_at = now(), sent_by = p_by::uuid, send_at = now() - interval '1 minute', send_code = 'OUTREACH_WINDOW',
-         send_pressed_at = now() - interval '2 minutes'
+         send_until = now() + interval '3 days'
   where id = v;
   return v;
 end $$;
@@ -552,7 +552,7 @@ select is((select contact_id from private.booking_once where token_hash = sha256
 select is((select count(*)::int from audit_log where action like 'outreach.answer_sen%later%' and object_id = pg_temp.id('lena.answer1')::text), 0, 'M2: the take alone is not audited');
 select public.outreach_answer_later_set((select a from fx), pg_temp.id('lena.answer1'), now() + interval '1 hour', 'OUTREACH_STOPPED', 'later', sha256(convert_to('lena-later', 'UTF8')));
 select is((select send_code || ':' || (send_at > now()) from outreach_checks where id = pg_temp.id('lena.answer1')), 'OUTREACH_STOPPED:true', 'M3: a try held again waits again');
-select is((select send_pressed_at < now() - interval '1 minute' from outreach_checks where id = pg_temp.id('lena.answer1')), true, 'M2: a later try keeps when Send was pressed');
+select is((select send_until > now() + interval '2 days' from outreach_checks where id = pg_temp.id('lena.answer1')), true, 'M2: a later try keeps the press''s deadline');
 select is((select count(*)::int from private.booking_once where token_hash = sha256(convert_to('lena-later', 'UTF8'))), 0, 'M2: and its unused link is gone');
 select is((select after ->> 'outcome' from audit_log where action = 'outreach.answer_send_later_tried' and object_id = pg_temp.id('lena.answer1')::text order by id desc limit 1),
           'OUTREACH_STOPPED', 'M2: the try is audited with its outcome');
@@ -570,10 +570,16 @@ select public.outreach_answer_later_set((select a from fx), pg_temp.id('tess.ans
 select is((select send_at is null and send_code is null from outreach_checks where id = pg_temp.id('tess.answer1')), true, 'M3: nothing is kept on an answer nobody pressed Send on');
 update outreach_checks set sent_by = '11111111-1111-1111-1111-111111111111' where id = pg_temp.id('tess.answer1');
 select public.outreach_answer_later_set((select a from fx), pg_temp.id('tess.answer1'), now() + interval '1 hour', 'OUTREACH_WINDOW', 'press', null);
-select is((select send_code || ':' || (send_pressed_at > now() - interval '1 minute') from outreach_checks where id = pg_temp.id('tess.answer1')), 'OUTREACH_WINDOW:true',
-          'M3: a press is kept with when it was pressed');
+select is((select send_code || ':' || (send_until > now() + interval '2 days') from outreach_checks where id = pg_temp.id('tess.answer1')), 'OUTREACH_WINDOW:true',
+          'M3: a press is kept with its deadline, 3 business days on');
 select is((select count(*)::int from audit_log where action = 'outreach.answer_send_later_tried' and object_id = pg_temp.id('tess.answer1')::text), 0,
           'M2: a press is no later try (outreach_answer_send audits the press)');
+-- fold (EN492 N3): a hold time past the deadline is stored as back in Needs you with OB060, and the try audited so
+select public.outreach_answer_later_set((select a from fx), pg_temp.id('tess.answer1'), now() + interval '30 days', 'OUTREACH_STOPPED', 'later', null);
+select is((select coalesce(send_at::text, 'none') || ':' || send_code from outreach_checks where id = pg_temp.id('tess.answer1')), 'none:OB060',
+          'N3: never a hold time past the deadline: back in Needs you');
+select is((select after ->> 'outcome' from audit_log where action = 'outreach.answer_send_later_tried' and object_id = pg_temp.id('tess.answer1')::text order by id desc limit 1),
+          'OB060', 'N3: and the try is audited so');
 update outreach_checks set send_at = now() + interval '1 hour' where id = pg_temp.id('lena.answer1');
 select is(public.outreach_answer_send_later((select a from fx), pg_temp.id('lena.answer1'), null), null, 'never before its time');
 update outreach_checks set send_at = null where id = pg_temp.id('lena.answer1');
@@ -611,15 +617,30 @@ select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)'
 select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select x from fx), pg_temp.id('lena.answer1')), 'OB001', null, 'only in Trifecta''s own account');
 -- fix round (EN491 M2): a later send waits at most 3 business days [A] after the press
 select pg_temp.held('uli', (select fresh from fx));
-update outreach_checks set send_pressed_at = now() - interval '6 days' where id = pg_temp.id('uli.answer1');
+update outreach_checks set send_until = now() - interval '1 hour' where id = pg_temp.id('uli.answer1');
 select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('uli.answer1')), 'OB060', null, 'M2: never after waiting 3 business days');
-update outreach_checks set send_pressed_at = null where id = pg_temp.id('uli.answer1');
+update outreach_checks set send_until = null where id = pg_temp.id('uli.answer1');
 select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('uli.answer1')), 'OB060', null, 'M2: nor with no press kept');
 -- fix round (EN491 M5): never once they wrote again (their newer reply is answered instead)
 select pg_temp.held('vera', (select fresh from fx));
 insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
 select a, pg_temp.id('vera.contact'), 'email', 'in', 'received', 'gmail', 'r_vera_2', 'Re: About the Harbor Air website', 'One more question.', dana, 'question', 'model', t - interval '10 minutes' from fx;
 select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('vera.answer1')), 'OB061', null, 'M5: never once they wrote again');
+-- fold (EN492 N2): an out-of-office or automatic reply since is no one writing again; a reply not labelled yet counts
+create function pg_temp.newer(p_k text, p_label text) returns void language sql as $$
+  insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
+  select a, pg_temp.id(p_k || '.contact'), 'email', 'in', 'received', 'gmail', 'r_' || p_k || '_2', 'Re: About the Harbor Air website', 'Later.', dana, p_label,
+         case when p_label is not null then 'model' end, t - interval '10 minutes' from fx
+$$;
+select pg_temp.held('wynn', (select fresh from fx));
+select pg_temp.newer('wynn', 'auto_reply');
+select lives_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('wynn.answer1')), 'N2: an automatic reply since does not stop it');
+select pg_temp.held('yael', (select fresh from fx));
+select pg_temp.newer('yael', 'out_of_office');
+select lives_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('yael.answer1')), 'N2: nor an out-of-office reply');
+select pg_temp.held('xia', (select fresh from fx));
+select pg_temp.newer('xia', null);
+select throws_ok(format('select public.outreach_answer_send_later(%s, %s, null)', (select a from fx), pg_temp.id('xia.answer1')), 'OB061', null, 'N2: a reply not labelled yet stops it');
 -- a person cancels it: those who may send it
 select pg_temp.held('sky', (select fresh from fx));
 update outreach_checks set send_at = now() + interval '1 hour' where id = pg_temp.id('sky.answer1');
