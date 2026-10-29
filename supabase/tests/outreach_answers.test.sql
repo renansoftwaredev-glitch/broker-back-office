@@ -204,9 +204,7 @@ from fx, generate_series(1, 25) g;
 select is(pg_temp.gate('maria', pg_temp.id('maria.answer1')), 'send', 'an answer goes past a full day''s cap');
 select pg_temp.lead('olga');
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
-select a, pg_temp.id('olga'), 'draft', 2, 1, encode(sha256(convert_to('Re: About the Harbor Air website' || E'
-
-' || 'x', 'UTF8')), 'hex'), '{"subject": {"text": "S", "facts": []}, "sentences": []}', 'Trifecta',
+select a, pg_temp.id('olga'), 'draft', 2, 1, encode(sha256(convert_to('Re: About the Harbor Air website' || E'\n\n' || 'x', 'UTF8')), 'hex'), '{"subject": {"text": "S", "facts": []}, "sentences": []}', 'Trifecta',
        '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'Re: About the Harbor Air website', 'x' from fx;
 insert into ids select 'olga.step2', id from outreach_checks where lead_id = pg_temp.id('olga');
 update messages set reply_label = null, label_by = null where id = pg_temp.id('olga.reply');
@@ -238,9 +236,7 @@ update outreach_checks set approved_by = '11111111-1111-1111-1111-111111111111',
 select is(pg_temp.gate('paula', pg_temp.id('paula.answer1')), 'hold:OB033', 'an answer quoting a finding over 30 days old waits');
 select pg_temp.lead('quinn');
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
-select a, pg_temp.id('quinn'), 'draft', 1, 1, encode(sha256(convert_to('About the Harbor Air website' || E'
-
-' || 'x', 'UTF8')), 'hex'),
+select a, pg_temp.id('quinn'), 'draft', 1, 1, encode(sha256(convert_to('About the Harbor Air website' || E'\n\n' || 'x', 'UTF8')), 'hex'),
        jsonb_build_object('subject', jsonb_build_object('text', 'S', 'facts', '[]'::jsonb), 'sentences', jsonb_build_array(jsonb_build_object('text', 'x', 'facts', jsonb_build_array('finding:' || old)))),
        'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'About the Harbor Air website', 'x' from fx;
 insert into ids select 'quinn.first', id from outreach_checks where lead_id = pg_temp.id('quinn');
@@ -330,9 +326,7 @@ select is((select assignee_user_id || ':' || (due_at at time zone 'America/New_Y
           '11111111-1111-1111-1111-111111111111:2027-02-01 09:00:00', 'and the run owner writes again that day');
 select throws_ok(format('select public.outreach_reply_wait(%s, %s, %L)', (select a from fx), pg_temp.id('uma.reply'), '2026-10-01'), '22023', null, 'never a day before the reply');
 insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, approved_by, approved_at, subject, body)
-select a, pg_temp.id('uma'), 'draft', 2, 1, encode(sha256(convert_to('Re: About the Harbor Air website' || E'
-
-' || 'x', 'UTF8')), 'hex'), '{"subject": {"text": "S", "facts": []}, "sentences": []}', 'Trifecta',
+select a, pg_temp.id('uma'), 'draft', 2, 1, encode(sha256(convert_to('Re: About the Harbor Air website' || E'\n\n' || 'x', 'UTF8')), 'hex'), '{"subject": {"text": "S", "facts": []}, "sentences": []}', 'Trifecta',
        '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'Re: About the Harbor Air website', 'x' from fx;
 insert into ids select 'uma.step2', id from outreach_checks where lead_id = pg_temp.id('uma');
 select is(private.send_gate((select a from fx), pg_temp.id('uma.contact'), 'email', 'outreach', null, null, null, false, (select t from fx),
