@@ -144,6 +144,8 @@ test.describe.serial("staff alerts by email and text", () => {
     await page.keyboard.type(code);
     await page.keyboard.press("Enter");
     await expect(region(page).getByText("Your cell is checked. Alerts you chose by text go to it.")).toBeVisible();
+    // EN494 M4: the form that held the focus is gone; the focus is on the line that says the cell is checked
+    expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe("Texts go to your cell ending 0190. It is checked.");
     await expect(region(page).getByText("Texts go to your cell ending 0190. It is checked.")).toBeVisible();
     await narrow(page, 375, "My appointment alerts, checked");
     await narrow(page, 390, "My appointment alerts, checked");
@@ -175,5 +177,18 @@ test.describe.serial("staff alerts by email and text", () => {
       { channel: "email", status: "sent" },
       { channel: "sms", status: "sent" },
     ]);
+  });
+
+  test("EN494 M3: after Ana's cell texts STOP to the business, her settings say so", async ({ page }) => {
+    test.setTimeout(90_000);
+    sql(`insert into private.sms_suppressions (client_id, phone_sha256, source) values (${clientId}, private.phone_hash('${ANA_CELL}'), 'stop') returning client_id`);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await loginWithMfa(page, ana);
+    await page.goto(settings());
+    await hydrated(page);
+    await expect(region(page).getByText("Your cell texted STOP to this business, so no alerts go to it by text. Text START to the business's number to get them again.")).toBeVisible();
+    await expect(region(page).getByText(/It is checked\./)).toHaveCount(0);
+    await narrow(page, 375, "My appointment alerts, opted out");
+    await shot(page, "my-alerts-opted-out-375");
   });
 });

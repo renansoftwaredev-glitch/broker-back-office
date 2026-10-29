@@ -15,7 +15,7 @@ export default async function MyAlertsPage({ params }: PageProps<"/clients/[clie
   const supabase = await createServerSupabase();
   const { data, error } = await supabase.rpc("my_alerts", { p_client_id: clientId });
   if (error) throw new Error(`could not load your alerts (${error.code})`);
-  const view = data as { email: AlertKind[]; sms: AlertKind[]; others: boolean; cell: string | null; verified: boolean; texts_off: string | null };
+  const view = data as { email: AlertKind[]; sms: AlertKind[]; others: boolean; cell: string | null; verified: boolean; opted_out: boolean; texts_off: string | null };
   return (
     <section aria-labelledby="my-alerts" className="flex min-w-0 flex-col gap-4">
       <div>

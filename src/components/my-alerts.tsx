@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,16 @@ import { useSubmit } from "@/components/use-submit";
 import { checkCellCode, saveMyAlerts, sendCellCode } from "@/lib/actions/my-alerts";
 import { ALERT_KINDS, type AlertKind, MY_ALERTS_WORDS as W, textsOffWords } from "@/lib/calendars/alerts";
 
-type Props = { clientId: number; email: AlertKind[]; sms: AlertKind[]; others: boolean; cell: string | null; verified: boolean; texts_off: string | null };
+type Props = {
+  clientId: number;
+  email: AlertKind[];
+  sms: AlertKind[];
+  others: boolean;
+  cell: string | null;
+  verified: boolean;
+  opted_out: boolean; // the cell texted STOP to this business (fix round EN494 M3)
+  texts_off: string | null;
+};
 
 /** Settings > My appointment alerts (Task R5c-4): the kinds by email and by text, the opt-in, then the cell texts go to and its code. */
 export function MyAlertsForm(props: Props) {
@@ -79,13 +88,19 @@ function AlertsForm({ email, sms, others }: Props) {
 }
 
 // The cell texts go to: My calls' cell, checked by a code texted from this business's own number. With no cell, the way to My calls; when
-// this business cannot text the team, why.
-function CellCheck({ clientId, cell, verified, texts_off }: Props) {
+// this business cannot text the team, why; when the cell texted STOP to it, that (EN494 M3). Once a code checks the cell, focus moves to the
+// line that says so (EN494 M4: the form that held it is gone).
+function CellCheck({ clientId, cell, verified, opted_out, texts_off }: Props) {
   const { busy: sending, error: sendError, submit: sendSubmit } = useSubmit();
   const { formRef: checkRef, busy: checking, error: checkError, fieldErrors: checkFields, submit: checkSubmit } = useSubmit();
   const [sent, setSent] = useState(false);
   const [checked, setChecked] = useState(verified);
   const [status, setStatus] = useState("");
+  const [justChecked, setJustChecked] = useState(false);
+  const checkedLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (justChecked) checkedLine.current?.focus();
+  }, [justChecked]);
   const off = textsOffWords(texts_off);
   const ending = cell?.slice(-4) ?? "";
 
@@ -105,6 +120,7 @@ function CellCheck({ clientId, cell, verified, texts_off }: Props) {
     if (!done) return;
     setChecked(true);
     setSent(false);
+    setJustChecked(true);
     setStatus(W.cellChecked);
   }
 
@@ -118,8 +134,12 @@ function CellCheck({ clientId, cell, verified, texts_off }: Props) {
         <p className="text-sm">
           {W.noCell} <AppLink href={`/clients/${clientId}/settings/my-calls`}>{W.myCalls}</AppLink>
         </p>
+      ) : opted_out ? (
+        <p className="text-sm">{W.optedOut}</p>
       ) : checked ? (
-        <p className="text-sm">{W.checked(ending)}</p>
+        <p ref={checkedLine} tabIndex={-1} className="text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {W.checked(ending)}
+        </p>
       ) : (
         <>
           <p className="text-sm">{W.unchecked(ending)}</p>
