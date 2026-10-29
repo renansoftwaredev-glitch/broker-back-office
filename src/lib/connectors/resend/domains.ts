@@ -11,15 +11,30 @@ type Webhook = { id: string; endpoint?: unknown; signing_secret?: unknown; event
 // [R: https://resend.com/docs/api-reference/domains/create-domain]
 const RECEIVING_ONLY = { sending: "disabled", receiving: "enabled" } as const;
 
-// ponytail: the first page of the account's domains (Free 3, Pro 10, row 43); an account with more than a page may add the name again,
-// which Resend refuses as "registered already". Page through `has_more` if Scale clients appear.
+// Task R6d-3c (C255): the account's domain named `name`, read page by page. Resend's list takes `limit` (1 to 100) and `after` (the last id
+// of the page before) and says `has_more`; with no `limit` it still lists every domain, for backward compatibility only, while its newer
+// lists always page [R: https://resend.com/docs/api-reference/domains/list-domains, https://resend.com/docs/api-reference/pagination].
+// ponytail: at most MAX_PAGES pages (5,000 domains [A]); past them a name reads as not there (adding it again is refused, 403).
+const PAGE = 100;
+const MAX_PAGES = 50;
+async function domainNamed(clientId: number, key: string, name: string): Promise<Domain | undefined> {
+  let after: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const listed = await resendCall<{ data?: Domain[]; has_more?: unknown }>(clientId, key, `/domains?limit=${PAGE}${after ? `&after=${encodeURIComponent(after)}` : ""}`);
+    const domains = Array.isArray(listed.data) ? listed.data : [];
+    const found = domains.find((d) => d.name === name);
+    if (found || listed.has_more !== true || domains.length === 0) return found;
+    after = domains.at(-1)!.id;
+  }
+  return undefined;
+}
+
 /**
  * The domain's id in the client's account: the one already there with this name (connecting again), else a new one (row 17: a domain is
  * active on one Resend team at a time, so a name another account holds is refused there, 403).
  */
 export async function findOrAddDomain(clientId: number, key: string, name: string, capabilities?: typeof RECEIVING_ONLY): Promise<string> {
-  const listed = await resendCall<{ data?: Domain[] }>(clientId, key, "/domains");
-  const found = (Array.isArray(listed.data) ? listed.data : []).find((d) => d.name === name);
+  const found = await domainNamed(clientId, key, name);
   if (found) return found.id;
   return (await resendCall<Domain>(clientId, key, "/domains", { method: "POST", body: { name, ...(capabilities && { capabilities }) } })).id;
 }
@@ -57,8 +72,7 @@ const passing = (failure: ProviderError) =>
 
 /** The domain's id by name; null when the client's account no longer has it. */
 export async function domainIdOf(clientId: number, key: string, name: string): Promise<string | null> {
-  const listed = await resendCall<{ data?: Domain[] }>(clientId, key, "/domains");
-  return (Array.isArray(listed.data) ? listed.data : []).find((d) => d.name === name)?.id ?? null;
+  return (await domainNamed(clientId, key, name))?.id ?? null;
 }
 
 /** Starts Resend's check of the records (row 13: it answers only {object, id}; the statuses come from reading the domain again). */

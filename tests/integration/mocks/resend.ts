@@ -56,6 +56,10 @@ export type ResendMock = {
   failNext: { method: string; path: RegExp; when?: (body: Record<string, unknown>) => boolean; answer: MockAnswer | "drop" }[];
   /** Every request: method, path, the account's key (or null), the Idempotency-Key header and the JSON body. */
   requests: { method: string; path: string; key: string | null; idempotencyKey: string | null; body: unknown }[];
+  /** Task R6d-3c (C255): GET /domains takes `limit` (1-100) and `after` (an id) and says `has_more`, and with no `limit` lists every domain
+   *  [R: https://resend.com/docs/api-reference/pagination]; set, a list asked with no `limit` gets this many only (a Resend that pages
+   *  every list, as its newer lists already do). */
+  domainPage?: number;
   close(): Promise<void>;
 };
 
@@ -136,7 +140,8 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
   const domainOwner = (name: string) => [...mock.accounts.values()].find((a) => a.domains.some((d) => d.name === name));
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
-    const path = new URL(request.url ?? "/", "http://mock").pathname;
+    const url = new URL(request.url ?? "/", "http://mock");
+    const path = url.pathname;
     const method = request.method ?? "GET";
     const { body } = method === "POST" || method === "PATCH" ? await readJson(request) : { body: null };
     const key = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1] ?? null;
@@ -157,7 +162,15 @@ export async function startResendMock({ port = 0 }: { port?: number } = {}): Pro
     }
     let m: RegExpExecArray | null;
 
-    if (path === "/domains" && method === "GET") return ok(response, { object: "list", has_more: false, data: account.domains.map((d) => ({ id: d.id, name: d.name, status: d.status, region: "us-east-1" })) });
+    if (path === "/domains" && method === "GET") {
+      const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : (mock.domainPage ?? Infinity);
+      if (limit !== Infinity && !(Number.isInteger(limit) && limit >= 1 && limit <= 100)) return send(response, ERROR(422, "validation_error", "The `limit` must be between 1 and 100."));
+      const after = url.searchParams.get("after");
+      const start = after === null ? 0 : account.domains.findIndex((d) => d.id === after) + 1;
+      const page = account.domains.slice(start, start + limit);
+      const data = page.map((d) => ({ id: d.id, name: d.name, status: d.status, region: "us-east-1" }));
+      return ok(response, { object: "list", has_more: start + page.length < account.domains.length, data });
+    }
     if (path === "/domains" && method === "POST") {
       const name = typeof input.name === "string" ? input.name : "";
       if (!name) return send(response, ERROR(422, "missing_required_field", "Missing `name` field."));

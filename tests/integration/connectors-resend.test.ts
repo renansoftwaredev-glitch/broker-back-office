@@ -267,6 +267,28 @@ test("a client's domain moves from pending to verified and then sends from it", 
   expect((await messagesOf(c))[0]!.status).toBe("delivered");
 });
 
+// Task R6d-3c (C255): an account with more domains than one page of Resend's list holds: Connect and Check again find the client's domain,
+// and its reply subdomain, on a later page, so neither is added again (Resend refuses a name it has as "registered already")
+test("a domain on a later page of the account's domain list is found, never added again", async () => {
+  const c = await client("Resend pages");
+  const account = resend.addAccount();
+  const domain = domainName();
+  const other = (name: string) => ({ id: randomUUID(), name, status: "verified", records: [], dnsAdded: true, verifyCalls: 0 });
+  for (let i = 0; i < 150; i++) account.domains.push(other(`other-${i}-${domain}`));
+  account.domains.push({ ...other(domain), status: "not_started" }); // its records added: Check again verifies it
+  for (let i = 150; i < 210; i++) account.domains.push(other(`other-${i}-${domain}`));
+  resend.domainPage = 100;
+  try {
+    expect(await connect(c, account, domain)).toMatchObject({ ok: true, data: { domain } });
+    expect(await check(c)).toMatchObject({ ok: true, data: { sendable: true, replies: { domain: `reply.${domain}` } } });
+    const added = resend.requests.filter((r) => r.method === "POST" && r.path === "/domains" && r.key === account.key).map((r) => (r.body as { name: string }).name);
+    expect(added).toEqual([`reply.${domain}`]); // the reply subdomain once, at Connect; found on the third page at Check again
+    expect(account.domains.filter((d) => d.name === domain)).toHaveLength(1);
+  } finally {
+    resend.domainPage = undefined;
+  }
+});
+
 test("email steps wait with nothing connected: there is no shared sender", async () => {
   const c = await client("Resend none");
   const { workflowId } = await emailContact(c);
