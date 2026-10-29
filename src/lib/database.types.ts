@@ -5279,8 +5279,11 @@ isOneToOne: false
                            },
 "outreach_grading_read":
 { Args: Record<PropertyKey, never>; Returns: {
-              "client_id": number,"phrase": string,"replies": number,"run_id": number,"sample_body": string,"sample_structure": Json,"sends": number,"step": number,"with_replies": number,"with_sends": number
+              "client_id": number,"hook": string,"phrase": string,"replies": number,"run_id": number,"sample_body": string,"sample_structure": Json,"sends": number,"step": number,"with_replies": number,"with_sends": number
             }[]
+                           },
+"outreach_grading_week_take":
+{ Args: { "p_week": string }; Returns: boolean
                            },
 "outreach_health_read":
 { Args: { "p_at": string,"p_client_id"?: number }; Returns: {

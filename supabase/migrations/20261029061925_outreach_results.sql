@@ -150,11 +150,13 @@ begin
                  where u.agency_id = v_agency and u.month = (v_month at time zone 'UTC')::date),
       'light_checks', (select count(*) from public.business_audits a join public.clients c on c.id = a.client_id
                        where c.agency_id = v_agency and a.mode = 'light' and a.started_at >= v_month),
-      'approvals', (select count(*) from public.outreach_checks c where c.client_id = p_client_id and c.approved_by is not null and c.approved_at >= v_month
-                    and c.lead_id in (select l.id from leads l)),
+      'approvals', (select count(*) from public.outreach_checks c where c.client_id = p_client_id and c.kind = 'draft' and c.approved_by is not null
+                    and c.approved_at >= v_month and c.lead_id in (select l.id from leads l)), -- fix round (EN488 M6): an answer is counted once, below
       'checks', (select count(*) from leads l where l.decided_by is not null and l.decided_at >= v_month),
-      'answers', (select count(*) from public.outreach_checks c where c.client_id = p_client_id and c.kind = 'answer' and c.sent_by is not null
-                  and c.updated_at >= v_month and c.lead_id in (select l.id from leads l)),
+      -- fix round (EN488 M6): an answer that went this month, by its sent message (never a held Send, never an older one touched again)
+      'answers', (select count(*) from public.messages m join public.outreach_checks c on c.client_id = m.client_id and c.id = m.check_id
+                  where m.client_id = p_client_id and c.kind = 'answer' and m.purpose = 'outreach' and m.direction = 'out'
+                    and m.status in ('sent', 'delivered', 'undelivered', 'unknown') and m.created_at >= v_month and c.lead_id in (select l.id from leads l)),
       'test_calls', (select count(*) from public.lead_facts f where f.client_id = p_client_id and f.kind = 'test_call' and f.fetched_at >= v_month
                      and f.lead_id in (select l.id from leads l)),
       'booked', (select count(*) from each e join sent s on s.lead_id = e.id
@@ -216,7 +218,8 @@ grant select, insert, update, delete on public.outreach_suggestions to service_r
 -- got a reply before the contact's next email (an out-of-office or auto-reply is no reply), and per library phrase in those emails the same
 -- two counts with it, and the newest send's email with it (its body and structure, for the side by side).
 create function public.outreach_grading_read()
-returns table (client_id bigint, run_id bigint, step int, sends int, replies int, phrase text, with_sends int, with_replies int, sample_body text, sample_structure jsonb)
+returns table (client_id bigint, run_id bigint, step int, hook text, sends int, replies int, phrase text, with_sends int, with_replies int, sample_body text,
+               sample_structure jsonb)
 language sql stable security definer set search_path = ''
 as $$
   -- Trifecta's own account(s) once, before any message is read (the gate's integration run: the test once per message timed out, 57014)
@@ -225,7 +228,7 @@ as $$
     where k.deleted_at is null and k.pack_key = 'ai-agency' and k.agency_id = (select s.own_agency_id from private.platform_settings s)
       and private.is_trifecta_account(k.id)),
   went as (
-    select m.client_id, l.run_id, m.contact_id, m.created_at, m.id, c.body, c.structure,
+    select m.client_id, l.run_id, coalesce(l.tier, 'fits') as hook, m.contact_id, m.created_at, m.id, c.body, c.structure,
            row_number() over (partition by m.client_id, m.contact_id order by m.created_at, m.id) as step,
            lead(m.created_at) over (partition by m.client_id, m.contact_id order by m.created_at, m.id) as next_at
     from own
@@ -240,20 +243,34 @@ as $$
                    and x.created_at > w.created_at and (w.next_at is null or x.created_at < w.next_at)
                    and coalesce(x.reply_label, '') not in ('out_of_office', 'auto_reply')) as replied
     from went w where w.step <= 3),
+  -- fix round (Ruling EN488 M4): each side within one hook, the leads whose email leads with the same finding (who could take the same phrases)
   steps as (
-    select g.client_id, g.run_id, g.step, count(*)::int as sends, count(*) filter (where g.replied)::int as replies
-    from graded g group by 1, 2, 3),
+    select g.client_id, g.run_id, g.step, g.hook, count(*)::int as sends, count(*) filter (where g.replied)::int as replies
+    from graded g group by 1, 2, 3, 4),
   phrases as (
-    select g.client_id, g.run_id, g.step, p.phrase, count(*)::int as with_sends, count(*) filter (where g.replied)::int as with_replies,
+    select g.client_id, g.run_id, g.step, g.hook, p.phrase, count(*)::int as with_sends, count(*) filter (where g.replied)::int as with_replies,
            (array_agg(g.id order by g.created_at desc, g.id desc))[1] as newest
     from graded g
     cross join lateral (select distinct s ->> 'phrase' as phrase from jsonb_array_elements(coalesce(g.structure -> 'sentences', '[]'::jsonb)) s
                         where jsonb_typeof(s) = 'object' and s ? 'phrase') p
-    group by 1, 2, 3, 4)
-  select s.client_id, s.run_id, s.step::int, s.sends, s.replies, p.phrase, p.with_sends, p.with_replies, g.body, g.structure
-  from steps s join phrases p on p.client_id = s.client_id and p.run_id = s.run_id and p.step = s.step
+    group by 1, 2, 3, 4, 5)
+  select s.client_id, s.run_id, s.step::int, s.hook, s.sends, s.replies, p.phrase, p.with_sends, p.with_replies, g.body, g.structure
+  from steps s join phrases p on p.client_id = s.client_id and p.run_id = s.run_id and p.step = s.step and p.hook = s.hook
   join graded g on g.id = p.newest
-  order by s.client_id, s.run_id, s.step, p.phrase;
+  order by s.client_id, s.run_id, s.step, s.hook, p.phrase;
+$$;
+
+-- Fix round (EN488 M10): the weeks grading read; the job reads once a week (outreach_grading_week_take: true the first time only).
+create table private.outreach_grading_weeks (
+  week date primary key,
+  graded_at timestamptz not null default now()
+);
+revoke all on private.outreach_grading_weeks from public, anon, authenticated, service_role;
+create function public.outreach_grading_week_take(p_week date) returns boolean
+language sql security definer set search_path = ''
+as $$
+  with taken as (insert into private.outreach_grading_weeks (week) values (p_week) on conflict (week) do nothing returning week)
+  select exists (select 1 from taken);
 $$;
 
 -- The grading job's write (service role, through scopedDb): one open suggestion, never again for the same (run, step, phrase); false when it
@@ -329,6 +346,24 @@ alter table public.outreach_gates
                                                     and (choice_phrase is null or choice = 'new_offer'));
 create index outreach_gates_chosen_by_idx on public.outreach_gates (chosen_by);
 
+-- Fix round (Ruling EN488 M3): an offer an owner left out at gate 2 is left out of every prospecting run of the account, a run made later too
+-- (judged for the business, not one domain): a new run's first emails start without it.
+create function private.outbound_run_offers_left_out() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  if new.kind = 'prospecting' and exists (select 1 from public.outreach_gates g where g.client_id = new.client_id and g.choice = 'new_offer') then
+    new.avoid_phrases := jsonb_set(coalesce(new.avoid_phrases, '{}'::jsonb), '{1}', (
+      select coalesce(jsonb_agg(distinct x.e), '[]'::jsonb)
+      from (select e from jsonb_array_elements_text(coalesce(new.avoid_phrases -> '1', '[]'::jsonb)) e
+            union select g.choice_phrase from public.outreach_gates g
+            where g.client_id = new.client_id and g.choice = 'new_offer' and g.choice_phrase is not null) x));
+  end if;
+  return new;
+end;
+$$;
+create trigger outbound_run_offers_left_out before insert on public.outbound_runs for each row execute function private.outbound_run_offers_left_out();
+
 -- Whether a domain's current gate 2 round is the strength 4 round (an owner chose strength_4 and that round is not decided yet).
 create function private.outreach_strength4_round(p_client bigint, p_domain bigint) returns boolean
 language sql stable set search_path = ''
@@ -384,6 +419,25 @@ begin
     set avoid_phrases = jsonb_set(r.avoid_phrases, '{1}', (select coalesce(jsonb_agg(distinct e), '[]'::jsonb)
                                                           from jsonb_array_elements_text(coalesce(r.avoid_phrases -> '1', '[]'::jsonb) || to_jsonb(v_phrase)) e))
     where r.client_id = p_client_id and r.kind = 'prospecting' and r.status <> 'done';
+    -- fix round (EN488 I1): a first email written before the choice with that offer, and not gone, is held for a new draft: its approval is
+    -- withdrawn and its Rules check refuses it (a person's next revision leaves the offer out); a lead approved and not yet released is Ready
+    -- again; one already in its sequence waits, as any email without a passed check does
+    with old as (
+      select c.id, c.lead_id from public.outreach_checks c
+      join public.outbound_leads l on l.client_id = c.client_id and l.id = c.lead_id
+      join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id and r.kind = 'prospecting'
+      where c.client_id = p_client_id and c.kind = 'draft' and c.step = 1 and c.superseded_by is null and l.state in ('ready', 'approved')
+        -- not gone: a lead whose first email went is contacted (private.outreach_lead_contacted)
+        and exists (select 1 from jsonb_array_elements(coalesce(c.structure -> 'sentences', '[]'::jsonb)) s where jsonb_typeof(s) = 'object' and s ->> 'phrase' = v_phrase)),
+    held as (
+      update public.outreach_checks c
+      set approved_at = null, approved_by = null, rules_result = 'refused',
+          rules_problems = jsonb_build_array(jsonb_build_object('code', 'PHRASE_UNAVAILABLE', 'at', 'draft',
+            'message', 'An owner changed the offer at gate 2: first emails leave this offer out. Edit the email to write it again.'))
+      from old where c.id = old.id
+      returning c.lead_id)
+    update public.outbound_leads l set state = 'ready'
+    where l.client_id = p_client_id and l.id in (select held.lead_id from held) and l.state = 'approved' and l.released_at is null;
   end if;
   update public.outreach_gates g set choice = p_choice, choice_phrase = v_phrase, chosen_by = (select auth.uid()), chosen_at = now() where g.id = v.id;
   if p_choice = 'stop_email' then
@@ -399,8 +453,9 @@ $$;
 
 -- ---------------------------------------------------------------- the gates job's read (newest body: 20261027124254_outreach_deliverability.sql)
 
--- As in 20261027124254, with gate 2's rounds (Task R6e-1, C233): its round, size and sends after the choice that opened it, its cohort from
--- those sends, and decided only once the current round is decided.
+-- As in 20261027124254, with gate 2's rounds (Task R6e-1, C233): its round, size and sends, its cohort, and decided only once the current round
+-- is decided. Fix round (EN488 I1): answers are never counted; a later round counts only the leads whose first email went after the choice
+-- (strength 4 leads in the strength 4 round), their sends from that email on, and their positive replies after it.
 drop function public.outreach_gates_read(timestamptz);
 create function public.outreach_gates_read(p_at timestamptz)
 returns table (client_id bigint, domain_id bigint, zone text, sends int, gate1_round int, gate1 jsonb, cohort jsonb, decided int[], checked_at timestamptz,
@@ -423,11 +478,28 @@ as $$
                        where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 2 order by g.round desc limit 1) n2 on true join public.clients c on c.id = d.client_id
     where c.deleted_at is null and private.is_trifecta_account(d.client_id)),
   went as (
-    select b.domain_id, m.client_id, m.contact_id, m.created_at,
-           row_number() over (partition by b.domain_id order by m.created_at, m.id) as n, m.id
+    select b.domain_id, m.client_id, m.contact_id, m.created_at, m.id,
+           -- fix round (EN488 I1): an answer is never a gate 2 send; a lead's first email (a step 1 draft) opens its place in a later round
+           c.kind is not distinct from 'answer' as answer, (c.kind is not distinct from 'draft' and c.step is not distinct from 1) as first_email, l.strength
     from public.messages m join public.sender_mailboxes b on b.client_id = m.client_id and b.id = m.mailbox_id
+    left join public.outreach_checks c on c.client_id = m.client_id and c.id = m.check_id
+    left join public.outbound_leads l on l.client_id = c.client_id and l.id = c.lead_id
     where m.client_id in (select d.client_id from d) and m.purpose = 'outreach' and m.direction = 'out' and m.created_at <= p_at
-      and m.status in ('sent', 'delivered', 'undelivered', 'unknown'))
+      and m.status in ('sent', 'delivered', 'undelivered', 'unknown')),
+  -- a later round's leads (after an owner's choice): those whose first email went after it (strength 4 leads only in the strength 4 round),
+  -- each from that first email on
+  began as (
+    select w.domain_id, w.contact_id, min(w.created_at) as began
+    from went w join d on d.id = w.domain_id
+    where d.g2_from is not null and w.first_email and w.created_at > d.g2_from
+      and (d.g2_opened_by is distinct from 'strength_4' or coalesce(w.strength, 0) >= 4)
+    group by w.domain_id, w.contact_id),
+  -- the current round's sends, in order: never an answer; in a later round only its leads' sends from their first email on
+  rs as (
+    select w.domain_id, w.contact_id, w.created_at, row_number() over (partition by w.domain_id order by w.created_at, w.id) as k
+    from went w join d on d.id = w.domain_id
+    left join began g on g.domain_id = w.domain_id and g.contact_id = w.contact_id
+    where not w.answer and (d.g2_from is null or (g.began is not null and w.created_at >= g.began)))
   select d.client_id, d.id, d.timezone,
     (select count(*)::int from went w where w.domain_id = d.id),
     -- gate 1's round to judge: 1, then one more after each failure (EN463 D3), counted after the newest failure; none once a round passed,
@@ -448,29 +520,28 @@ as $$
                                         and e.status in ('completed', 'exited', 'failed')))
                   end as last_at,
                   exists (select 1 from public.messages r where r.client_id = d.client_id and r.contact_id = w.contact_id and r.direction = 'in'
-                          and r.reply_label in ('interested', 'wants_time', 'question') and r.created_at <= p_at) as positive,
+                          and r.reply_label in ('interested', 'wants_time', 'question') and r.created_at <= p_at
+                          and r.created_at > w.first_at) as positive, -- fix round (EN488 I1): after the lead's first send in the round
                   exists (select 1 from public.appointments a where a.client_id = d.client_id and a.contact_id = w.contact_id and a.status <> 'cancelled'
                           and a.created_at <= p_at and a.created_at >= w.first_at) as booked
-           -- Task R6e-1 (C233): the current round's first 1,000 sends (200 in the strength 4 round), after the choice that opened it
-           from (select x.contact_id, min(x.created_at) as first_at
-                 from (select y.contact_id, y.created_at, row_number() over (order by y.created_at, y.id) as k from went y
-                       where y.domain_id = d.id and y.created_at > coalesce(d.g2_from, '-infinity')) x
-                 where x.k <= case when d.g2_opened_by = 'strength_4' then 200 else 1000 end and x.contact_id is not null
-                 group by x.contact_id) w) k),
+           -- Task R6e-1 (C233): the leads behind the current round's first 1,000 sends (200 in the strength 4 round)
+           from (select q.contact_id, min(q.created_at) as first_at from rs q
+                 where q.domain_id = d.id and q.k <= case when d.g2_opened_by = 'strength_4' then 200 else 1000 end and q.contact_id is not null
+                 group by q.contact_id) w) k),
     array_remove(array[case when d.passed or d.stopped then 1 end,
                        -- the current round is decided: passed, or failed with no choice that opens another (a stop_email choice retires the domain)
                        case when d.g2_decided is not null and d.g2_choice is distinct from 'new_offer' and d.g2_choice is distinct from 'strength_4' then 2 end], null),
     (select min(g.checked_at) from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.decided_at is null),
     case when d.g2_round is null then 1 when d.g2_choice in ('new_offer', 'strength_4') then d.g2_round + 1 else d.g2_round end,
     case when d.g2_opened_by = 'strength_4' then 200 else 1000 end,
-    (select count(*)::int from went w where w.domain_id = d.id and w.created_at > coalesce(d.g2_from, '-infinity'))
+    (select count(*)::int from rs q where q.domain_id = d.id)
   from d
   order by d.client_id, d.id;
 $$;
 
 -- ---------------------------------------------------------------- the health job's read (newest body: 20261027124254_outreach_deliverability.sql)
 
--- As in 20261027124254, except a failed gate 2 holds the ramp only until an owner chooses what happens next (C233).
+-- As in 20261027124254, except a failed gate 2 holds the ramp until a later round passes (C233; fix round, Ruling EN488 M8).
 create or replace function public.outreach_health_read(p_at timestamptz, p_client_id bigint default null)
 returns table (client_id bigint, mailbox_id bigint, domain_id bigint, domain text, zone text, connected_at timestamptz, readable boolean, paused boolean,
                paused_kind text, ramp_cap smallint, ramp_at timestamptz, slowed_until timestamptz, slowed_reason text, health_checked_at timestamptz,
@@ -480,8 +551,12 @@ as $$
   select b.client_id, b.id, b.domain_id, d.domain, c.timezone, b.connected_at, b.readable, b.paused_reason is not null, b.paused_kind, b.ramp_cap, b.ramp_at,
          b.slowed_until, b.slowed_reason, b.health_checked_at,
          -- a gate of its domain failed and was not passed since: gate 2's, or gate 1's before a round of it passed (fix round 1, EN463 D3)
-         exists (select 1 from public.outreach_gates g where g.client_id = b.client_id and g.domain_id = b.domain_id and g.result = 'fail' and g.gate = 2
-                 and g.choice is null) -- Task R6e-1 (C233): until an owner chooses
+         -- Task R6e-1 fix round (Ruling EN488 M8): a failed gate 2 holds the ramp at its cap through the round an owner's choice opens, until a
+         -- later round passes
+         (exists (select 1 from public.outreach_gates g where g.client_id = b.client_id and g.domain_id = b.domain_id and g.result = 'fail' and g.gate = 2)
+          and not exists (select 1 from public.outreach_gates p where p.client_id = b.client_id and p.domain_id = b.domain_id and p.gate = 2 and p.result = 'pass'
+                          and p.round > (select max(f.round) from public.outreach_gates f where f.client_id = b.client_id and f.domain_id = b.domain_id
+                                         and f.gate = 2 and f.result = 'fail')))
          or (exists (select 1 from public.outreach_gates g where g.client_id = b.client_id and g.domain_id = b.domain_id and g.result = 'fail' and g.gate = 1)
              and not exists (select 1 from public.outreach_gates g where g.client_id = b.client_id and g.domain_id = b.domain_id and g.result = 'pass' and g.gate = 1)),
          -- gate 1 failed on a spam signal and no seed test of this mailbox passed since (EN463 D3: a new seed test is required)
@@ -915,10 +990,12 @@ begin
                                 and g.result = 'fail' and g.choice is null))),
     'problems', (select coalesce(jsonb_agg(h.words order by h.opened_at), '[]'::jsonb) from public.health_problems h
                  where h.resolved_at is null
-                   and (h.key like 'outreach\_import\_failed:%' or h.key like 'outreach\_light\_stuck:%' or h.key like 'outreach\_dns:%'
-                        or h.key like 'outreach\_poll\_silent:%'
-                        or (h.key like 'links\_not\_aligned:%' and exists (select 1 from public.sender_domains d where d.client_id = p_client_id
-                                                                            and 'links_not_aligned:' || d.id = h.key)))));
+                   -- fix round (EN488 M7): each problem of this account's own domains, mailboxes or leads; an import is the platform's (one for
+                   -- Trifecta's own account)
+                   and (h.key like 'outreach\_import\_failed:%' or h.key = 'outreach_light_stuck:' || p_client_id
+                        or exists (select 1 from public.sender_domains d where d.client_id = p_client_id
+                                   and h.key in ('outreach_dns:' || d.id, 'links_not_aligned:' || d.id))
+                        or exists (select 1 from public.sender_mailboxes b where b.client_id = p_client_id and h.key = 'outreach_poll_silent:' || b.id))));
 end;
 $$;
 
@@ -935,6 +1012,9 @@ grant execute on function public.outreach_suggestion_decide(bigint, bigint, bool
 revoke execute on function public.outreach_grading_read(), public.outreach_suggestion_add(bigint, bigint, int, text, jsonb, text, text, date)
   from public, anon, authenticated;
 grant execute on function public.outreach_grading_read(), public.outreach_suggestion_add(bigint, bigint, int, text, jsonb, text, text, date) to service_role;
+revoke execute on function public.outreach_grading_week_take(date) from public, anon, authenticated;
+grant execute on function public.outreach_grading_week_take(date) to service_role;
+revoke execute on function private.outbound_run_offers_left_out() from public, anon, authenticated, service_role;
 -- re-created: restated as before (20261027124254, 20261028031742)
 revoke execute on function public.outreach_gates_read(timestamptz), public.outreach_health_read(timestamptz, bigint) from public, anon, authenticated;
 grant execute on function public.outreach_gates_read(timestamptz), public.outreach_health_read(timestamptz, bigint) to service_role;

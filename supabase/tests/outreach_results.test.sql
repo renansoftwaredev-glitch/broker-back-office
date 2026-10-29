@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(85);
+select plan(93);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -239,6 +239,7 @@ $$;
 select pg_temp.emails('g1', 10, array[array['greet_team', 'offer_booking'], array['followup', '']]);
 select pg_temp.reply_at('g1', 'interested', 14);
 select pg_temp.emails('g2', 20, array[array['greet_team', '']]);
+update outbound_leads set tier = 'no_booking' where id = pg_temp.id('g2'); -- EN488 M4: another hook
 select pg_temp.reply_at('g2', 'out_of_office', 22);
 select pg_temp.reply_at('g2', 'question', 23);
 select pg_temp.emails('g3', 30, array[array['greet_team', 'offer_booking']]);
@@ -266,10 +267,15 @@ insert into messages (client_id, contact_id, channel, direction, purpose, status
   select c.client_id, l.contact_id, 'email', 'out', 'outreach', 'sent', 'gmail', 'g_xia', 'S', 'X', b.id, encode(sha256(convert_to('xia', 'UTF8')), 'hex'), c.id, now()
   from c join l on l.id = c.lead_id, b;
 select ok(not has_function_privilege('authenticated', 'public.outreach_grading_read()', 'execute'), 'members do not read the grading counts');
+select ok(not has_function_privilege('authenticated', 'public.outreach_grading_week_take(date)', 'execute'), 'members do not mark a week graded');
 set local role service_role;
-select results_eq($$ select step, sends, replies, phrase, with_sends, with_replies, sample_body from public.outreach_grading_read() order by step, phrase $$,
-                  $$ values (1, 3, 1, 'greet_team', 3, 1, 'Body g31'), (1, 3, 1, 'offer_booking', 2, 0, 'Body g31'), (2, 1, 1, 'followup', 1, 1, 'Body g12') $$,
-                  'each step''s sends and replies before the next email, per phrase, with the newest email; an answer is no step, an out-of-office no reply');
+select results_eq($$ select step, hook, sends, replies, phrase, with_sends, with_replies, sample_body from public.outreach_grading_read() order by step, hook, phrase $$,
+                  $$ values (1, 'no_booking', 1, 1, 'greet_team', 1, 1, 'Body g21'), (1, 'only_phone', 2, 0, 'greet_team', 2, 0, 'Body g31'),
+                            (1, 'only_phone', 2, 0, 'offer_booking', 2, 0, 'Body g31'), (2, 'only_phone', 1, 1, 'followup', 1, 1, 'Body g12') $$,
+                  'each step''s sends and replies before the next email, per hook (EN488 M4) and phrase, with the newest email; an answer is no step, an out-of-office no reply');
+-- EN488 M10: the job reads once a week
+select is(public.outreach_grading_week_take('2026-10-26') || ':' || public.outreach_grading_week_take('2026-10-26') || ':' || public.outreach_grading_week_take('2026-11-02'),
+          'true:false:true', 'each week is graded once');
 select is(public.outreach_suggestion_add((select a from fx), (select run from fx), 2, 'followup', '{"with_sends": 100}', 'Now', 'Suggested', current_date), true,
           'a suggestion is proposed');
 select is(public.outreach_suggestion_add((select a from fx), (select run from fx), 2, 'followup', '{}', 'Now', 'Suggested', current_date + 7), false,
@@ -299,6 +305,17 @@ select is(public.outreach_suggestion_add((select a from fx), (select run from fx
           'a phrase the run leaves out already is not proposed');
 reset role;
 select is((select count(*)::int from audit_log where action in ('outreach.suggestion_used', 'outreach.suggestion_ignored')), 2, 'each decision is audited');
+-- EN488 M6: g3's answer went (counted once, as an answer, never as an approval); g2's answer was pressed but held (no message): not counted
+insert into outreach_checks (client_id, lead_id, kind, reply_message_id, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result,
+                             approved_by, approved_at, sent_by, subject, body)
+  select a, pg_temp.id('g2'), 'answer', (select id from messages where provider_id = 'r_g223'), 1, encode(sha256(convert_to('S' || E'\n\n' || 'Held', 'UTF8')), 'hex'),
+         '{"sentences": []}', 'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', t,
+         '11111111-1111-1111-1111-111111111111', 'S', 'Held' from fx;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select is((select (v #>> '{month,approvals}') || ':' || (v #>> '{month,answers}') from (select public.outreach_results((select a from fx)) as v) x), '7:1',
+          'approvals are the 7 approved drafts; answers the 1 that went');
+reset role;
 
 -- ---------------------------------------------------------------- gate 2's owner choice and its rounds (C233)
 
@@ -324,6 +341,21 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 set local role authenticated;
 select throws_ok($$ select public.outreach_gate2_choose((select a from fx), (select t1 from fx), 'retry') $$, '22023', null, 'one of the three choices');
 select throws_ok($$ select public.outreach_gate2_choose((select a from fx), pg_temp.id('t2'), 'new_offer') $$, 'OB056', null, 'a pending gate 2 takes no choice');
+reset role;
+-- EN488 I1: pre (approved, not released) and rel (released, its first email not gone) wrote the booking offer before the choice; keep did not
+select pg_temp.lead('pre', 3, 'no_booking', 'site', 'approved', 0);
+select pg_temp.lead('rel', 3, 'no_booking', 'site', 'approved', 0);
+select pg_temp.lead('keep', 3, 'no_booking', 'site', 'approved', 0);
+update outbound_leads set released_at = now() where id = pg_temp.id('rel');
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result,
+                             approved_by, approved_at, subject, body)
+  select a, l.id, 'draft', 1, 1, encode(sha256(convert_to('S' || E'\n\n' || 'B' || l.id, 'UTF8')), 'hex'),
+         case when l.id = pg_temp.id('keep') then '{"sentences": [{"phrase": "greet_team", "slots": []}]}'::jsonb
+              else '{"sentences": [{"phrase": "greet_team", "slots": []}, {"phrase": "offer_booking", "slots": []}]}'::jsonb end,
+         'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'S', 'B' || l.id
+  from fx, outbound_leads l where l.id in (pg_temp.id('pre'), pg_temp.id('rel'), pg_temp.id('keep'));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
 select lives_ok($$ select public.outreach_gate2_choose((select a from fx), (select t1 from fx), 'new_offer') $$, 'the owner changes the offer');
 select is((select avoid_phrases from outbound_runs where id = (select run from fx)), '{"1": ["offer_booking"], "2": ["followup"]}'::jsonb,
           'the runs'' first emails leave out the offer the round''s first emails used most');
@@ -331,7 +363,19 @@ select is((select choice || ':' || choice_phrase || ':' || (chosen_by is not nul
           'new_offer:offer_booking:true', 'the choice, its phrase and who chose');
 select throws_ok($$ select public.outreach_gate2_choose((select a from fx), (select t1 from fx), 'strength_4') $$, 'OB056', null, 'a round takes one choice');
 reset role;
-select is((select gate_failed from outreach_health_read(now()) where mailbox_id = (select dana from fx)), false, 'the ramp holds only until an owner chooses');
+select is((select string_agg(k.k || ':' || l.state || ':' || (c.approved_at is not null) || ':' || c.rules_result, ' ' order by k.k)
+           from ids k join outbound_leads l on l.id = k.id join outreach_checks c on c.lead_id = l.id and c.step = 1 where k.k in ('pre', 'rel', 'keep')),
+          'keep:approved:true:passed pre:ready:false:refused rel:approved:false:refused',
+          'EN488 I1: a first email with the old offer, not gone, is held for a new draft (Ready again unless released); one without it stays approved');
+-- EN488 M3: a run made after the choice leaves the offer out too; another account's run takes only its own account's choices
+insert into outreach_gates (client_id, domain_id, gate, round, result, counts, decided_at, choice, choice_phrase, chosen_at)
+  select x, (select id from sender_domains where domain = 'x1.example'), 2, 1, 'fail', '{}', now(), 'new_offer', 'offer_reviews', now() from fx;
+insert into outbound_runs (client_id, kind, name, status, email_mode) select a, 'prospecting', 'later', 'draft', 'automatic' from fx
+  union all select x, 'prospecting', 'x later', 'draft', 'automatic' from fx;
+select is((select string_agg(name || '=' || avoid_phrases::text, ' ' order by name) from outbound_runs where name in ('later', 'x later')),
+          'later={"1": ["offer_booking"]} x later={"1": ["offer_reviews"]}', 'EN488 M3: every prospecting run of the account leaves the new offer out, a run made later too');
+-- EN488 M8: the ramp holds at its cap through the round the choice opened
+select is((select gate_failed from outreach_health_read(now()) where mailbox_id = (select dana from fx)), true, 'the ramp holds at its cap through the new round (EN488 M8)');
 select is(private.outreach_strength4_round((select a from fx), (select t1 from fx)), false, 'a new offer is no strength 4 round');
 set local role service_role;
 select is(public.outreach_suggestion_add((select a from fx), (select run from fx), 1, 'offer_booking', '{}', 'Now', 'Suggested', current_date), false,
@@ -345,9 +389,36 @@ select is((select gate2_round || ':' || gate2_size || ':' || gate2_sends || ':' 
 reset role;
 select pg_temp.emails('h1', 200, array[array['greet_team', 'offer_messages']]);
 update messages set created_at = now() + interval '1 minute' where provider_id = 'g_h11';
+-- EN488 I1: left out of round 2: g1's third email (its lead began in round 1), an answer to g2, and h1's positive reply before its first email
+insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result,
+                             approved_by, approved_at, subject, body)
+  select a, pg_temp.id('g1'), 'draft', 3, 1, encode(sha256(convert_to('S' || E'\n\n' || 'Third', 'UTF8')), 'hex'), '{"sentences": []}', 'Trifecta',
+         '11111111-1111-1111-1111-111111111111', 'passed', 'supported', '11111111-1111-1111-1111-111111111111', now(), 'S', 'Third' from fx;
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id, created_at)
+  select a, pg_temp.id('g1.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_g1third', 'S', 'Third', dana, encode(sha256(convert_to('g1third', 'UTF8')), 'hex'),
+         (select id from outreach_checks where lead_id = pg_temp.id('g1') and step = 3), now() + interval '30 seconds' from fx
+  union all
+  select a, pg_temp.id('g2.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_g2answer', 'S', 'Held', dana, encode(sha256(convert_to('g2answer', 'UTF8')), 'hex'),
+         (select id from outreach_checks where lead_id = pg_temp.id('g2') and kind = 'answer'), now() + interval '40 seconds' from fx;
+insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
+  select a, pg_temp.id('h1.contact'), 'email', 'in', 'received', 'gmail', 'r_h1early', 'Hi', 'Interested', dana, 'interested', 'model', now() + interval '30 seconds' from fx;
+-- and an email to h1's address before the choice (no check), and an answer to h1 after its first email: neither is a round-2 send
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id, created_at)
+  select a, pg_temp.id('h1.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_h1before', 'S', 'Before', dana, encode(sha256(convert_to('h1before', 'UTF8')), 'hex'), null,
+         now() - interval '1 hour' from fx
+  union all
+  select a, pg_temp.id('h1.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_h1answer', 'S', 'Held', dana, encode(sha256(convert_to('h1answer', 'UTF8')), 'hex'),
+         (select id from outreach_checks where lead_id = pg_temp.id('g2') and kind = 'answer'), now() + interval '70 seconds' from fx;
 set local role service_role;
-select is((select gate2_sends || ':' || jsonb_array_length(cohort) from outreach_gates_read(now() + interval '2 minutes') where domain_id = (select t1 from fx)), '1:1',
-          'round 2''s cohort is the leads behind the sends after the choice');
+select is((select gate2_sends || ':' || jsonb_array_length(cohort) || ':' || (cohort -> 0 ->> 'positive') from outreach_gates_read(now() + interval '2 minutes')
+           where domain_id = (select t1 from fx)), '1:1:false',
+          'round 2 counts only the leads whose first email went after the choice: no follow-up of an earlier lead, no answer, no positive before it');
+reset role;
+insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
+  select a, pg_temp.id('h1.contact'), 'email', 'in', 'received', 'gmail', 'r_h1late', 'Hi', 'Yes', dana, 'interested', 'model', now() + interval '90 seconds' from fx;
+set local role service_role;
+select is((select cohort -> 0 ->> 'positive' from outreach_gates_read(now() + interval '2 minutes') where domain_id = (select t1 from fx)), 'true',
+          'a positive reply after the lead''s first email in the round counts');
 -- round 2 fails; the owner tries strength 4: the domain's next 200 sends, first emails only to strength 4 leads
 select outreach_gate_apply((select a from fx), (select t1 from fx), 2::smallint, 2::smallint, 'fail', '{"positive": 0, "booked": 0}');
 reset role;
@@ -359,6 +430,14 @@ select is(private.outreach_strength4_round((select a from fx), (select t1 from f
 set local role service_role;
 select is((select gate2_round || ':' || gate2_size from outreach_gates_read(now() + interval '2 minutes') where domain_id = (select t1 from fx)), '3:200',
           'round 3 is judged on 200 sends');
+reset role;
+-- EN488 I1: f4, a strength 4 lead, gets its first email after the strength 4 choice; h1 (strength 3) and the follow-up and answer do not count
+select pg_temp.emails('f4', 300, array[array['greet_team', '']]);
+update outbound_leads set strength = 4 where id = pg_temp.id('f4');
+update messages set created_at = now() + interval '3 minutes' where provider_id = 'g_f41';
+set local role service_role;
+select is((select gate2_sends || ':' || jsonb_array_length(cohort) from outreach_gates_read(now() + interval '5 minutes') where domain_id = (select t1 from fx)), '1:1',
+          'the strength 4 round counts only the sends to strength 4 leads whose first email went after the choice');
 reset role;
 insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Prospecting, 3 emails', '{}', true, '{manual}' from fx;
 update outbound_runs set workflow_id = (select id from workflows) where id = (select run from fx);
@@ -374,6 +453,10 @@ select is(outbound_release(now()), 1, 'the release sends only the strength 4 lea
 reset role;
 select is((select array_agg(l.id order by l.id) from outbound_leads l where l.released_at is not null and l.id in (pg_temp.id('s3'), pg_temp.id('s4'))),
           array[pg_temp.id('s4')], 'the strength 3 lead waits');
+set local role service_role;
+select outreach_gate_apply((select a from fx), (select t1 from fx), 2::smallint, 3::smallint, 'pass', '{}');
+reset role;
+select is((select gate_failed from outreach_health_read(now()) where mailbox_id = (select dana from fx)), false, 'a later round that passes lifts the hold (EN488 M8)');
 -- stop email: t2's gate 2 fails with no first email behind it: no offer to change; the owner stops email on it instead
 update outreach_gates set result = 'fail', decided_at = now() where domain_id = pg_temp.id('t2');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -443,11 +526,16 @@ insert into seed_tests (client_id, mailbox_id, sent_at, results) -- passed, but 
   select client_id, id, now() - interval '20 days', '{"gmail_1": "inbox", "gmail_2": "inbox", "google_workspace": "inbox", "outlook_1": "inbox", "outlook_2": "inbox", "microsoft_365": "inbox", "godaddy": "inbox", "yahoo": "inbox"}'
   from sender_mailboxes where address = 'quiet@t3.example';
 insert into health_problems (key, words, todo) values ('booking_spike:1', 'Not an outreach problem.', 'Nothing.');
+-- EN488 M7: X's own domain, mailbox and leads' problems are not A's
+insert into health_problems (key, words, todo)
+  select 'outreach_dns:' || d.id, 'X records.', 'Nothing.' from sender_domains d where d.domain = 'x1.example'
+  union all select 'outreach_poll_silent:' || b.id, 'X replies.', 'Nothing.' from sender_mailboxes b where b.address = 'dana@x1.example'
+  union all select 'outreach_light_stuck:' || x, 'X checks.', 'Nothing.' from fx;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 set local role authenticated;
 select is(public.outreach_attention((select a from fx)) - 'problems',
-          '{"stopped": true, "ready": 0, "paused": 1, "broken": 0, "seed_due": 3, "gates": []}'::jsonb,
-          'staff read the tile: Stop all on, the paused mailbox, seed tests due but where one passed 3 days ago, no gate waiting (t1 chose, t2 retired)');
+          '{"stopped": true, "ready": 1, "paused": 1, "broken": 0, "seed_due": 3, "gates": []}'::jsonb,
+          'staff read the tile: Stop all on, pre Ready again for its new draft, the paused mailbox, seed tests due but where one passed 3 days ago, no gate waiting');
 select is(public.outreach_attention((select a from fx)) -> 'problems', '["The records of t3.example stopped passing, so prospecting email from it is paused."]'::jsonb,
           'the outreach Health problems'' words');
 reset role;
