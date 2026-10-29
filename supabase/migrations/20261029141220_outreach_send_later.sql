@@ -14,7 +14,13 @@
 --  * C264 and C265: public.outreach_gate2_choose (newest body 20261029061925_outreach_results.sql; grants restated): before a begun-nothing
 --    sequence is removed its open approval tasks are closed, as the close-approval trigger closes them on an update; the removed ids are
 --    audited (removed_enrollments); a demo agency's send and one that went undelivered count as begun, as the gate counts sends.
--- Codes: OB059 (an answer only to the address that wrote).
+--  * Fix round (Ruling EN491): the C252 wake moves to public.outreach_reply_settle (newest body 20261028031742; grants restated), once the label
+--    lands (I1); a later send waits at most 3 business days [A] after the press (OB060), a held or blocked try leaves no unused link, and each
+--    try is audited with its outcome (outreach.answer_send_later_tried) (M2); only public.outreach_answer_later_set (service role) writes what
+--    a Send leaves for later (M3); a reply someone else at the business wrote is told apart from an edited address (OB062, M4); a later send
+--    never goes once the contact wrote again (OB061, M5).
+-- Codes: OB059 (an answer only to the address that wrote: the contact's email was edited since), OB060 (a later send waited too long), OB061
+-- (they wrote again since), OB062 (someone else at the business wrote the reply).
 
 -- ---------------------------------------------------------------- what a reply keeps (carries C247, C248)
 
@@ -38,12 +44,15 @@ revoke all on private.outreach_reply_origin from public, anon, authenticated, se
 
 -- ---------------------------------------------------------------- a held answer's later send (carry C244)
 
-alter table public.outreach_checks add column send_at timestamptz, add column send_code text check (send_code ~ '^[A-Z0-9_]{1,64}$');
+alter table public.outreach_checks add column send_at timestamptz, add column send_code text check (send_code ~ '^[A-Z0-9_]{1,64}$'),
+  add column send_pressed_at timestamptz;
 create index outreach_checks_send_at_idx on public.outreach_checks (send_at) where send_at is not null;
 comment on column public.outreach_checks.send_at is
   'R6f-1 (carry C244): an answer the gate held after a person''s Send goes by itself from this time (the hold''s), through the same checks and the gate; null when nothing waits.';
 comment on column public.outreach_checks.send_code is
   'R6f-1 (carry C244): the gate''s hold its later send waits for, or, with no send_at, why the answer is back in Needs you (a gate code or a refusal); null once it went.';
+comment on column public.outreach_checks.send_pressed_at is
+  'R6f-1 fix round (EN491 M2): when a person last pressed Send on the answer; its later send waits at most 3 business days [A] from then.';
 
 -- ---------------------------------------------------------------- the wait the gate reads (carry C252)
 
@@ -60,14 +69,13 @@ revoke execute on function private.outreach_wait_of(bigint, bigint) from public,
 -- ---------------------------------------------------------------- replies (re-created from 20261028031742_outreach_replies.sql)
 
 -- As there, and (Task R6f-1) the reply keeps the email it answers in its own Gmail thread (C247), its thread and its sender's address hash
--- (C248); a reply that becomes the newest and changes the wait the gate reads wakes the follow-ups held for the wait (C252).
+-- (C248).
 create or replace function public.outreach_reply_record(p_client_id bigint, p_mailbox_id bigint, p_reply jsonb) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_send public.messages;
   v_in_thread public.messages;
-  v_wait date;
   v_id bigint;
   v_label text;
   v_at timestamptz;
@@ -83,7 +91,6 @@ begin
   -- Task R6f-1 (carry C247): the email it answers is the one in its own Gmail thread when that thread holds an email of this mailbox to the
   -- same contact, else the one above (the newest to its address)
   v_in_thread := private.outreach_answered_send(p_client_id, p_mailbox_id, null, p_reply ->> 'thread_id', v_at);
-  v_wait := private.outreach_wait_of(p_client_id, v_send.contact_id); -- C252: the wait the gate reads before this reply
   insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, mailbox_id, subject, body, created_at, answered_id)
   values (p_client_id, v_send.contact_id, 'email', 'in', 'received', 'gmail', p_reply ->> 'provider_id', p_mailbox_id,
           left(p_reply ->> 'subject', 300), left(coalesce(p_reply ->> 'body', ''), 4000), v_at,
@@ -101,19 +108,52 @@ begin
     insert into private.outreach_reply_origin (client_id, message_id, thread_id, email_sha256)
     values (p_client_id, v_id, case when p_reply ->> 'thread_id' ~ '^[A-Za-z0-9_-]{1,100}$' then p_reply ->> 'thread_id' end,
             private.email_hash(private.email_canonical(p_reply ->> 'from')));
-    -- (carry C252) a reply that is now the newest and changes the wait the gate reads wakes the contact's prospecting follow-ups held for the
-    -- wait (OB054), as outreach_reply_wait does, so the gate decides them again now
-    if private.outreach_wait_of(p_client_id, v_send.contact_id) is distinct from v_wait then
-      update public.enrollments e set next_run_at = now()
-      where e.client_id = p_client_id and e.contact_id = v_send.contact_id and e.status = 'active' and e.error_code = 'OB054'
-        and e.workflow_id in (select r.workflow_id from public.outbound_runs r where r.client_id = p_client_id and r.kind = 'prospecting');
-    end if;
   end if;
   return jsonb_build_object('message_id', v_id, 'contact_id', v_send.contact_id, 'label', v_label);
 end;
 $$;
 revoke execute on function public.outreach_reply_record(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.outreach_reply_record(bigint, bigint, jsonb) to service_role;
+
+-- As there, and (Task R6f-1 fix round, EN491 I1; carry C252) once the label lands, the contact's newest reply labelled an automatic reply wakes
+-- the follow-ups held for an earlier reply's wait.
+create or replace function public.outreach_reply_settle(p_client_id bigint, p_message_id bigint, p_label text, p_label_by text) returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v public.messages;
+begin
+  if (p_label is null) <> (p_label_by is null) or p_label_by not in ('rule', 'model') then
+    raise exception 'a label comes with who gave it' using errcode = '22023';
+  end if;
+  select * into v from public.messages m where m.client_id = p_client_id and m.id = p_message_id and m.direction = 'in' and m.mailbox_id is not null for update;
+  if not found then
+    raise exception 'reply not found' using errcode = '42501';
+  end if;
+  if v.reply_label is null and p_label is not null then
+    update public.messages m set reply_label = p_label, label_by = p_label_by where m.id = v.id;
+    v.reply_label := p_label;
+  end if;
+  perform private.outreach_reply_effects(p_client_id, v.id, v.reply_label);
+  if v.reply_label is null or v.reply_label not in ('out_of_office', 'auto_reply') then
+    perform public.engine_event_add(p_client_id, 'message.replied', 'gmail', v.provider_id, 'contact', v.contact_id, v.contact_id, '{"match": {"channel": "email"}}'::jsonb);
+  end if;
+  -- Task R6f-1 fix round (Ruling EN491 I1; carry C252): once the label lands, the contact's newest reply labelled an automatic reply voids the
+  -- wait an earlier reply asked for (it asks none, and the sequence goes on): the prospecting follow-ups held for that wait (OB054) wake, so
+  -- the gate decides them again now. Any other label with no wait ends the sequence (message.replied above), so nothing is woken for it; a
+  -- not-now or out-of-office label's own day wakes them in outreach_reply_wait
+  if v.reply_label = 'auto_reply'
+     and v.id = (select m.id from public.messages m where m.client_id = p_client_id and m.contact_id = v.contact_id and m.direction = 'in' and m.mailbox_id is not null
+                 order by m.created_at desc, m.id desc limit 1) then
+    update public.enrollments e set next_run_at = now()
+    where e.client_id = p_client_id and e.contact_id = v.contact_id and e.status = 'active' and e.error_code = 'OB054'
+      and e.workflow_id in (select r.workflow_id from public.outbound_runs r where r.client_id = p_client_id and r.kind = 'prospecting');
+  end if;
+  return v.reply_label;
+end;
+$$;
+revoke execute on function public.outreach_reply_settle(bigint, bigint, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.outreach_reply_settle(bigint, bigint, text, text) to service_role;
 
 -- ---------------------------------------------------------------- the answer's thread (re-created from 20261029032540_outreach_answers.sql)
 
@@ -243,11 +283,16 @@ begin
          or v_thread is null or (p_outreach ->> 'thread_id') is distinct from v_thread then
         return private.gate_result('block', 'OUTREACH_ANSWER', null, 'task', false);
       end if;
-      -- Task R6f-1 (carry C248): and only to the address that wrote it (its sender's hash, kept with the reply): an address edited since, or a
-      -- reply whose sender was not kept, is refused
+      -- Task R6f-1 (carry C248): and only to the address that wrote it (its sender's hash, kept with the reply). Fix round (EN491 M4): a reply
+      -- someone else at the business wrote (the contact's address is still the one the email it answers went to) is OB062; an address edited
+      -- since, or a reply whose sender was not kept, OB059
       if not exists (select 1 from private.outreach_reply_origin o where o.client_id = p_client_id and o.message_id = v_reply.id
                      and o.email_sha256 = private.email_hash(private.email_canonical(v_email))) then
-        return private.gate_result('block', 'OB059', null, 'task', false);
+        return private.gate_result('block',
+          case when exists (select 1 from private.outreach_reply_origin o where o.client_id = p_client_id and o.message_id = v_reply.id and o.email_sha256 is not null)
+                    and private.email_hash(private.email_canonical(v_email))
+                        = (select private.outreach_send_address(s) from public.messages s where s.client_id = p_client_id and s.id = v_reply.answered_id)
+               then 'OB062' else 'OB059' end, null, 'task', false);
       end if;
       v_booking := substring(p_outreach ->> 'booking_link' from '/b/t/([A-Za-z0-9_-]{43})$');
       if p_outreach ->> 'booking_link' is not null
@@ -497,10 +542,11 @@ $$;
 -- A held answer's later send (service role, through scopedDb): once its time came, the same checks as a person's Send (outreach_answer_send)
 -- for the person who pressed it: they may still send it (owners, admins, the run's reviewers, the reply mailbox's own person) and still work
 -- on the account (CR007); the newest revision (55000) that passed both checks (OB024), quotes only current facts (OB033) and has not gone
--- (55000), to a reply that still asks for an answer (OB055). It is taken once (send_at cleared; a refusal takes nothing, and its caller puts
--- the answer back in Needs you with the code), makes its one-time booking link as Send does, and is audited. Answers outreach_answer_send's
--- object and user_id (who pressed Send), or null when nothing is due (cancelled, taken, or not its time yet); its caller then begins the send
--- through message_begin and the gate as ever.
+-- (55000), to a reply that still asks for an answer (OB055). Fix round (EN491): within 3 business days [A] of the press (OB060, M2), and
+-- never once the contact wrote again (OB061, M5: the board offers their newer reply). It is taken once (send_at cleared; a refusal takes
+-- nothing, and its caller puts the answer back in Needs you with the code) and makes its one-time booking link as Send does; its caller
+-- keeps the try's outcome (outreach_answer_later_set, which audits it). Answers outreach_answer_send's object and user_id (who pressed Send),
+-- or null when nothing is due (cancelled, taken, or not its time yet); its caller then begins the send through message_begin and the gate.
 create function public.outreach_answer_send_later(p_client_id bigint, p_check_id bigint, p_link_hash bytea) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -544,6 +590,16 @@ begin
                   false) then
     raise exception 'This reply asks for no answer now.' using errcode = 'OB055';
   end if;
+  -- fix round (EN491 M2): a later send waits at most 3 business days [A] after the press
+  if v.send_pressed_at is null
+     or now() > private.add_business_days(v.send_pressed_at, 3, (select c.timezone from public.clients c where c.id = p_client_id)) then
+    raise exception 'It waited too long to go by itself.' using errcode = 'OB060';
+  end if;
+  -- fix round (EN491 M5): never once the contact wrote again (their newer reply is answered instead)
+  if exists (select 1 from public.messages m where m.client_id = p_client_id and m.contact_id = v_reply.contact_id and m.direction = 'in'
+             and m.mailbox_id is not null and (m.created_at, m.id) > (v_reply.created_at, v_reply.id)) then
+    raise exception 'They wrote again since.' using errcode = 'OB061';
+  end if;
   if p_link_hash is not null and octet_length(p_link_hash) <> 32 then
     raise exception 'a token hash' using errcode = '22023';
   end if;
@@ -554,9 +610,6 @@ begin
     values (p_link_hash, p_client_id, v_calendar.id, v_lead.contact_id, v.sent_by, now() + interval '7 days');
     v_link := true;
   end if;
-  perform private.audit(k.agency_id, k.id, 'outreach.answer_sent_later', 'outreach_check', v.id::text, null, -- the gate then decides
-                        jsonb_build_object('lead_id', v.lead_id, 'reply_message_id', v.reply_message_id, 'link', v_link, 'held', v.send_code), v.sent_by)
-  from public.clients k where k.id = p_client_id;
   return jsonb_build_object('lead_id', v.lead_id, 'contact_id', v_lead.contact_id, 'mailbox_id', v_reply.mailbox_id, 'subject', v.subject, 'body', v.body,
                             'link', v_link, 'reply_provider_id', v_reply.provider_id, 'thread_id', private.outreach_answer_thread(p_client_id, v_reply.id),
                             'company_name', v.company_name, 'user_id', v.sent_by);
@@ -564,6 +617,44 @@ end;
 $$;
 revoke execute on function public.outreach_answers_due(timestamptz), public.outreach_answer_send_later(bigint, bigint, bytea) from public, anon, authenticated;
 grant execute on function public.outreach_answers_due(timestamptz), public.outreach_answer_send_later(bigint, bigint, bytea) to service_role;
+
+-- Fix round (EN491 M2, M3): what a Send on answer p_check_id leaves for later (service role, through scopedDb: answers.ts keepLater, its one
+-- writer): p_at, the time a hold lets it go by itself (null: none), and p_code, the hold it waits for or why it is back in Needs you (null
+-- once it went); written only on the newest revision of an answer a person pressed Send on. p_try: 'press' (a person's Send; the 3 business
+-- days a later send may take count from now) or 'later' (the answers job's try, audited with its outcome: outreach.answer_send_later_tried).
+-- p_link_hash: the try's one-time link when nothing went (held, blocked, failed), deleted unless someone booked with it.
+create function public.outreach_answer_later_set(p_client_id bigint, p_check_id bigint, p_at timestamptz, p_code text, p_try text, p_link_hash bytea)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v public.outreach_checks;
+  v_found boolean;
+begin
+  perform private.require_own_account(p_client_id); -- OB001
+  if p_try is null or p_try not in ('press', 'later') or p_code !~ '^[A-Z0-9_]{1,64}$' then
+    raise exception 'a press or a later try, with a code' using errcode = '22023';
+  end if;
+  select * into v from public.outreach_checks c where c.client_id = p_client_id and c.id = p_check_id and c.kind = 'answer' for update;
+  v_found := found;
+  if p_link_hash is not null then
+    delete from private.booking_once o where o.client_id = p_client_id and o.token_hash = p_link_hash and o.used_at is null;
+  end if;
+  if not v_found or v.superseded_by is not null or v.sent_by is null then
+    return;
+  end if;
+  update public.outreach_checks c
+  set send_at = p_at, send_code = p_code, send_pressed_at = case when p_try = 'press' then now() else c.send_pressed_at end
+  where c.id = v.id;
+  if p_try = 'later' then
+    perform private.audit(k.agency_id, k.id, 'outreach.answer_send_later_tried', 'outreach_check', v.id::text, null,
+                          jsonb_build_object('lead_id', v.lead_id, 'reply_message_id', v.reply_message_id, 'outcome', coalesce(p_code, 'sent'), 'next', p_at), v.sent_by)
+    from public.clients k where k.id = p_client_id;
+  end if;
+end;
+$$;
+revoke execute on function public.outreach_answer_later_set(bigint, bigint, timestamptz, text, text, bytea) from public, anon, authenticated;
+grant execute on function public.outreach_answer_later_set(bigint, bigint, timestamptz, text, text, bytea) to service_role;
 
 -- A person cancels a held answer's later send: those who may send it (outreach_answer_send's CR007); 55000 when none waits (it went, it is
 -- going now, or it was cancelled). Audited.
