@@ -641,6 +641,10 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   // lifts it, EN465 N1); the Google-warning fallback goes through scopedDb (outreach_warning_fallback, D8)
   "src/lib/outreach/jobs/gates.ts: handed to judgeGates",
   "src/lib/outreach/jobs/gates.ts: rpc outreach_gates_read",
+  // Task R6e-1: the weekly grading job reads each step's sends and replies across Trifecta's own running and paused runs
+  // (outreach_grading_read), then writes each proposal through scopedDb for its client (outreach_suggestion_add)
+  "src/lib/outreach/jobs/grading.ts: handed to grade",
+  "src/lib/outreach/jobs/grading.ts: rpc outreach_grading_read",
   "src/lib/outreach/jobs/health.ts: handed to checkDomain",
   "src/lib/outreach/jobs/health.ts: handed to checkHealth",
   "src/lib/outreach/jobs/health.ts: handed to read",

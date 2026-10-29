@@ -73,6 +73,14 @@ describe("the rules", () => {
     expect(codes(finding("On the 7 pages we read on your site on Oct 25, there was no way to book online."))).toEqual([]);
   });
 
+  // Task R6e-1: a phrase the run leaves out on this step (a used suggestion, or gate 2's new-offer choice) is refused; another is not
+  test("a phrase the run leaves out on this step is refused", () => {
+    const email = finding("On the 7 pages we read on your site on Oct 25, there was no way to book online.");
+    expect(codes(email, draftCtx({ avoid: ["greet_team"] }))).toEqual(["PHRASE_UNAVAILABLE"]);
+    expect(codes(email, draftCtx({ avoid: ["offer_booking"] }))).toEqual([]);
+    expect(codes(email, draftCtx({ avoid: [] }))).toEqual([]);
+  });
+
   // review I1 (EN444) and N-2 (EN446): a finding backs only a record of our own action on this prospect, with that finding's own verbs
   test("each finding kind backs only its own record verbs, on this prospect", () => {
     const site = ["We checked your site on Oct 25.", "We looked at your site on Oct 25.", "We visited your site on Oct 25.", "We read the 7 pages of your site.",

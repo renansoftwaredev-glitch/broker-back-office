@@ -290,6 +290,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB054: "Their reply asked us to wait, so the next email waits until the day after the date they gave.",
   // Task R6d-2 fix round (EN479 I3): an answer only to a positive reply, or to a not-now reply from the day it gave. The next free lane 1 code is OB056.
   OB055: "This reply asks for no answer now: an answer goes to a reply that is interested, wants a time or has a question, or to a not-now reply from the day it gave.",
+  // Task R6e-1 (carry C233; weekly grading). The next free lane 1 code is OB059.
+  OB056: "Only a failed gate 2 that waits for an owner's choice takes one. Reload the page to see the gate as it is now.",
+  OB057: "No offer phrase went in this round's first emails, so there is no offer to change. Choose strength 4 or stop email instead.",
+  OB058: "This suggestion was already used or ignored. Reload the page to see it.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

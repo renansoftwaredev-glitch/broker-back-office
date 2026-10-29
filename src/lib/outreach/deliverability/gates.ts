@@ -9,7 +9,6 @@ import { addBusinessDays } from "@/lib/time/business-days";
 export const GATE1_SENDS = 200;
 export const GATE1_WAIT_BUSINESS_DAYS = 2; // [A] (EN463 Q5)
 export const GATE1_BOUNCES = 10; // per address source, of the first 200 [A]
-export const GATE2_SENDS = 1000;
 
 export type Gate1Counts = {
   sends: number; // of the first 200
@@ -26,3 +25,13 @@ export function gate1(c: Gate1Counts): "pass" | "fail" {
 
 /** When gate 1 may be judged: 2 business days after the round's 200th send, in `zone`; null before the 200th. */
 export const gate1JudgedAt = (lastAt: Date | null, zone: string): Date | null => (lastAt === null ? null : addBusinessDays(lastAt, GATE1_WAIT_BUSINESS_DAYS, zone));
+
+/** Gate 2's owner choices (carry C233; spec "Pilot gates": the run holds at its cap and the owner chooses), in the order offered. */
+export const GATE2_CHOICES = [
+  { value: "new_offer", label: "Change the offer and send another 1,000",
+    detail: "No person time. First emails leave out the offer phrase most of this round's first emails used, and gate 2 is judged again on the next 1,000 sends." },
+  { value: "strength_4", label: "Strength 4 for the next 200 sends",
+    detail: "First emails from this domain go only to strength 4 leads, each after a person's test call, then gate 2 is judged on those 200." },
+  { value: "stop_email", label: "Stop email on this domain", detail: "Prospecting email from it is off for good: the domain is retired. Replies are still read." },
+] as const;
+export type Gate2Choice = (typeof GATE2_CHOICES)[number]["value"];

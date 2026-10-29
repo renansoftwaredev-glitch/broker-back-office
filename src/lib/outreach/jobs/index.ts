@@ -11,6 +11,7 @@ import { dncJob } from "./dnc";
 import { expireJob } from "./expire";
 import { findJob } from "./find";
 import { gatesJob } from "./gates";
+import { gradingJob } from "./grading";
 import { healthJob } from "./health";
 import { importJob } from "./import";
 import { pollJob } from "./poll";
@@ -25,8 +26,8 @@ export type Job = {
   run(admin: Admin, now: Date, deadline: number): Promise<JobReport>;
 };
 
-// Partial until every owner task has added its job (R6a-5 find and expire, R6a-6 callback and dnc, R6c-3 release, R6c-4 health and gates,
-// R6d-1 poll, R6e-1 grading). Jobs run in the registry's order, except the import, which runs last whatever its place (fix round 1, M1): it
+// Every owner task has added its job (R6a-5 find and expire, R6a-6 callback and dnc, R6c-3 release, R6c-4 health and gates, R6d-1 poll,
+// R6e-1 grading); Partial stays, so a test can run a few. Jobs run in the registry's order, except the import, which runs last whatever its place (fix round 1, M1): it
 // can use the whole budget, so it takes only what the others left.
 export const JOBS: Partial<Record<JobName, Job>> = {
   import: importJob,
@@ -38,6 +39,7 @@ export const JOBS: Partial<Record<JobName, Job>> = {
   health: healthJob, // Task R6c-4: every 6 hours, each outreach mailbox's cap_today and pause; steps held too long end
   gates: gatesJob, // Task R6c-4: daily, the pilot gates per outreach domain
   poll: pollJob, // Task R6d-1: every 5 minutes per mailbox, replies, bounces, stops and Google's warnings
+  grading: gradingJob, // Task R6e-1: weekly, a side-by-side change for a step with at least 100 sends
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */

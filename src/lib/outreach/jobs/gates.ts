@@ -3,14 +3,16 @@
 // matured (10 business days after its last step or its stop). Each gate is written pending with its counts until it is decided, then pass or
 // fail once (outreach_gate_apply, through scopedDb). Fix round 1 (Ruling EN463 D3, Q5): gate 1 is judged 2 business days after its round's
 // 200th send; after a failure (its causes act in outreach_gate_apply) it is judged again on the next 200 sends (round 2), and a second failure
-// stops prospecting email on the domain. A failed gate 2 holds the domain's ramp at its cap (the owner's choice is R6e-1's, C233).
+// stops prospecting email on the domain. A failed gate 2 holds the domain's ramp at its cap until an owner chooses (Task R6e-1, C233): a new
+// offer opens round 2 on the next 1,000 sends, strength 4 a round on the next 200; outreach_gates_read gives the current round, its size and
+// its sends.
 // Due from 7:00 to 7:14 in New York; a domain checked within the hour is skipped.
 import { DbError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { cohortOf, type CohortRow, gate2 } from "../deliverability/cohort";
-import { GATE1_SENDS, GATE2_SENDS, gate1, type Gate1Counts, gate1JudgedAt } from "../deliverability/gates";
+import { GATE1_SENDS, gate1, type Gate1Counts, gate1JudgedAt } from "../deliverability/gates";
 import { HEALTH_ZONE } from "./health";
 import type { Admin, Job } from "./index";
 
@@ -25,11 +27,13 @@ export function gatesDue(now: Date): boolean {
 
 type GateRow = {
   client_id: number; domain_id: number; zone: string; sends: number; gate1_round: number | null; gate1: Json; cohort: Json; decided: number[]; checked_at: string | null;
+  gate2_round: number; gate2_size: number; gate2_sends: number;
 };
 type Gate1Read = { sends: number; last_at: string | null; bounces: Record<string, number>; spam_replies: number; spam_rate: number | null; major_seed_spam: number };
 
-/** Gate 2's counts as Sending today shows them: sends of the 1,000, the cohort, ready (matured) and still waiting, positive, booked, the day. */
-export type Gate2Counts = { sends: number; cohort: number; ready: number; waiting: number; positive: number; booked: number; judged_on: string | null };
+/** Gate 2's counts as Sending today shows them: the round's sends of its size (1,000, or 200 in the strength 4 round), the cohort, ready (matured)
+ * and still waiting, positive, booked, the day. */
+export type Gate2Counts = { sends: number; size: number; cohort: number; ready: number; waiting: number; positive: number; booked: number; judged_on: string | null };
 
 export async function judgeGates(admin: Admin, now: Date): Promise<{ judged: number; decided: number; failed: number }> {
   const report = { judged: 0, decided: 0, failed: 0 };
@@ -59,10 +63,11 @@ export async function judgeGates(admin: Admin, now: Date): Promise<{ judged: num
         const { leads, judgedOn } = cohortOf(rows, row.zone, now);
         const ready = leads.filter((l) => l.matured).length;
         const counts: Gate2Counts = {
-          sends: Math.min(row.sends, GATE2_SENDS), cohort: leads.length, ready, waiting: leads.length - ready, positive: leads.filter((l) => l.positive).length,
+          sends: Math.min(row.gate2_sends, row.gate2_size), size: row.gate2_size, cohort: leads.length, ready, waiting: leads.length - ready,
+          positive: leads.filter((l) => l.positive).length,
           booked: leads.filter((l) => l.booked).length, judged_on: judgedOn === null ? null : judgedOn.toISOString(),
         };
-        await apply(2, 1, row.sends >= GATE2_SENDS ? gate2(leads) : "pending", counts);
+        await apply(2, row.gate2_round, row.gate2_sends >= row.gate2_size ? gate2(leads) : "pending", counts);
       }
       report.judged++;
     } catch (failure) {

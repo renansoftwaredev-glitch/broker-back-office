@@ -1,6 +1,7 @@
 // Task R6c-4 (spec "Today's sends"; mocks todays-sends, settings-sending): Sending today's words, from the mailboxes, today's sends and the gates.
 import { expect, test } from "vitest";
-import { accountLine, canResume, gate1View, gate2View, heldEndWords, mailboxView, stopWords, type TodayMailbox } from "@/lib/outreach/deliverability/today";
+import { GATE2_CHOICES } from "@/lib/outreach/deliverability/gates";
+import { accountLine, canResume, gate1View, gate2Now, gate2View, heldEndWords, mailboxView, stopWords, type TodayMailbox } from "@/lib/outreach/deliverability/today";
 
 const ZONE = "America/New_York";
 const DAY = 86_400_000;
@@ -83,8 +84,31 @@ test("gate 1 in progress, passed or failed; gate 2 pending with its waiting coun
     .toBe("Gate 2 pending: 287 of 357 leads ready to judge; 70 still in their sequence or reply window; judged on Jan 14.");
   const failed = gate2View({ result: "fail", counts: { sends: 1000, cohort: 357, ready: 357, waiting: 0, positive: 1, booked: 0, judged_on: null }, decided_at: "2027-01-14T12:00:00Z" }, ZONE);
   expect(failed.failed).toBe(
-    "Gate 2 failed: 1 positive reply and 0 booked calls in 1,000 sends (it needs at least 2 and at least 1), judged on all 357 leads behind the first 1,000 sends, once each had finished its sequence and 10 business days had passed. Sending from this domain holds at its cap: its mailboxes do not step up.",
+    "Gate 2 failed: 1 positive reply and 0 booked calls in 1,000 sends (it needs at least 2 and at least 1), judged on all 357 leads behind the first 1,000 sends, once each had finished its sequence and 10 business days had passed. Sending from this domain holds at its cap until an owner chooses what happens next.",
   );
+});
+
+// Task R6e-1 (carry C233): gate 2's owner choice, and the round it opens
+test("gate 2: a failed round waits for an owner's choice; a new offer or strength 4 opens the next round; stop email ends it", () => {
+  const fail = (round: number, choice: Record<string, unknown> = {}) =>
+    ({ result: "fail", round, counts: { sends: round === 1 ? 1000 : 200, size: round === 1 ? 1000 : 200, cohort: 30, ready: 30, waiting: 0, positive: 1, booked: 0 }, decided_at: "2027-01-14T12:00:00Z", ...choice });
+  expect(GATE2_CHOICES.map((c) => c.value)).toEqual(["new_offer", "strength_4", "stop_email"]);
+  expect(GATE2_CHOICES.map((c) => c.label)).toEqual(["Change the offer and send another 1,000", "Strength 4 for the next 200 sends", "Stop email on this domain"]);
+  const waiting = gate2Now([fail(1)], ZONE);
+  expect(waiting).toMatchObject({ choose: true, chose: null });
+  expect(waiting.view?.failed).toContain("until an owner chooses what happens next");
+  const offer = gate2Now([fail(1, { choice: "new_offer", choice_phrase: "offer_booking", chosen_at: "2027-01-15T15:00:00Z" })], ZONE);
+  expect(offer.choose).toBe(false);
+  expect(offer.view).toMatchObject({ title: "Gate 2, round 2: 0 of 1,000 sends", failed: null });
+  expect(offer.chose).toBe('An owner changed the offer on Jan 15: first emails leave out "We set up online booking that works any hour." Gate 2 is judged again on the next 1,000 sends.');
+  const pending = { result: "pending", round: 3, counts: { sends: 120, size: 200, cohort: 40, ready: 0, waiting: 40, positive: 0, booked: 0 }, decided_at: null };
+  const strength = gate2Now([pending, fail(2, { choice: "strength_4", chosen_at: "2027-03-01T15:00:00Z" }), fail(1, { choice: "new_offer", choice_phrase: "offer_booking", chosen_at: "2027-01-15T15:00:00Z" })], ZONE);
+  expect(strength.view?.title).toBe("Gate 2, round 3: 120 of 200 sends");
+  expect(strength.chose).toBe("An owner chose strength 4 on Mar 1: the next 200 sends from this domain have first emails only to strength 4 leads, then gate 2 is judged on those 200.");
+  expect(strength.choose).toBe(false);
+  const stopped = gate2Now([fail(1, { choice: "stop_email", chosen_at: "2027-01-15T15:00:00Z" })], ZONE);
+  expect(stopped).toMatchObject({ choose: false, chose: "An owner stopped email on this domain on Jan 15: prospecting email from it is off for good. Replies are still read." });
+  expect(gate2Now([], ZONE)).toEqual({ view: null, choose: false, chose: null });
 });
 
 // ---------------------------------------------------------------- fix round 1 (Ruling EN463)

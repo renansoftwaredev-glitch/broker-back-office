@@ -65,7 +65,7 @@ test("once the time budget is used no job starts, and each one left is reported 
 
 test("the registry holds the import, callback, dnc, find, expire, release, health, gates and poll jobs, under the plan's ten names (R6a-6 adds callback and dnc, R6a-5 find and expire, R6c-3 release, R6c-4 health and gates, R6d-1 poll)", () => {
   expect(JOB_NAMES).toEqual(["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"]);
-  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find", "release", "health", "gates", "poll"]); // expire before find (fix round 1, m7): find may use 150 s
+  expect(Object.keys(JOBS)).toEqual(["import", "callback", "dnc", "expire", "find", "release", "health", "gates", "poll", "grading"]); // expire before find (fix round 1, m7): find may use 150 s
 });
 
 // Task R6c-4: health every 6 hours, from :45 to :59 of 2, 8, 14 and 20 o'clock in New York (the 8:45 run sets cap_today before the 9:00 window);
@@ -260,34 +260,46 @@ test("the kick after Start works that one run, with the same hook and the deadli
 // Task R6c-4: the gates job judges gate 1 only from 200 sends and gate 2 only from 1,000 with every cohort lead matured; it never writes a
 // decided gate again, and it writes gate 2's counts (the cohort, ready, still waiting, positive, booked)
 test("the gates job: gate 1 from 200 sends, gate 2 from 1,000 with the cohort matured; decided gates left alone", async () => {
-  const applied: { domain: number; gate: number; result: string; counts: Record<string, unknown> }[] = [];
+  const applied: { domain: number; gate: number; round: number; result: string; counts: Record<string, unknown> }[] = [];
   const old = "2026-09-01T14:00:00Z";
+  const g2 = (sends: number, round = 1, size = 1000) => ({ gate2_round: round, gate2_size: size, gate2_sends: sends });
   const reads = [
-    { client_id: 1, domain_id: 10, zone: "America/New_York", sends: 150, gate1_round: 1, decided: [], checked_at: null, cohort: [],
+    { client_id: 1, domain_id: 10, zone: "America/New_York", sends: 150, ...g2(150), gate1_round: 1, decided: [], checked_at: null, cohort: [],
       gate1: { sends: 150, last_at: null, bounces: { paid: 11 }, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
-    { client_id: 1, domain_id: 11, zone: "America/New_York", sends: 1200, gate1_round: null, decided: [1], checked_at: null,
+    { client_id: 1, domain_id: 11, zone: "America/New_York", sends: 1200, ...g2(1200), gate1_round: null, decided: [1], checked_at: null,
       gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
       cohort: [{ contact_id: 1, last_at: old, positive: true, booked: true }, { contact_id: 2, last_at: old, positive: true, booked: false }] },
-    { client_id: 1, domain_id: 12, zone: "America/New_York", sends: 1000, gate1_round: null, decided: [1], checked_at: null,
+    { client_id: 1, domain_id: 12, zone: "America/New_York", sends: 1000, ...g2(1000), gate1_round: null, decided: [1], checked_at: null,
       gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
       cohort: [{ contact_id: 3, last_at: old, positive: true, booked: true }, { contact_id: 4, last_at: null, positive: true, booked: false }] },
-    { client_id: 1, domain_id: 13, zone: "America/New_York", sends: 999, gate1_round: null, decided: [1], checked_at: null,
+    { client_id: 1, domain_id: 13, zone: "America/New_York", sends: 999, ...g2(999), gate1_round: null, decided: [1], checked_at: null,
       gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
       cohort: [{ contact_id: 5, last_at: old, positive: true, booked: true }, { contact_id: 6, last_at: old, positive: true, booked: false }] },
-    { client_id: 1, domain_id: 14, zone: "America/New_York", sends: 300, gate1_round: null, decided: [1, 2], checked_at: null, cohort: [], gate1: { sends: 200, bounces: {} } },
-    { client_id: 1, domain_id: 15, zone: "America/New_York", sends: 300, gate1_round: 1, decided: [2], checked_at: null, cohort: [],
+    { client_id: 1, domain_id: 14, zone: "America/New_York", sends: 300, ...g2(300), gate1_round: null, decided: [1, 2], checked_at: null, cohort: [], gate1: { sends: 200, bounces: {} } },
+    { client_id: 1, domain_id: 15, zone: "America/New_York", sends: 300, ...g2(300), gate1_round: 1, decided: [2], checked_at: null, cohort: [],
       gate1: { sends: 200, last_at: "2026-10-20T15:00:00Z", bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 } },
+    // Task R6e-1 (C233): an owner chose strength 4 after round 2 failed: round 3 is judged on its 200 sends (the domain has 1,400 in all)
+    { client_id: 1, domain_id: 16, zone: "America/New_York", sends: 1400, ...g2(200, 3, 200), gate1_round: null, decided: [1], checked_at: null,
+      gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
+      cohort: [{ contact_id: 7, last_at: old, positive: true, booked: false }] },
+    { client_id: 1, domain_id: 17, zone: "America/New_York", sends: 1400, ...g2(199, 3, 200), gate1_round: null, decided: [1], checked_at: null,
+      gate1: { sends: 200, bounces: {}, spam_replies: 0, spam_rate: null, major_seed_spam: 0 },
+      cohort: [{ contact_id: 8, last_at: old, positive: true, booked: true }] },
   ];
   const admin = {
     rpc: async (name: string, args: Record<string, unknown>) => {
       if (name === "outreach_gates_read") return { data: reads, error: null };
-      if (name === "outreach_gate_apply") applied.push({ domain: args.p_domain_id as number, gate: args.p_gate as number, result: args.p_result as string, counts: args.p_counts as Record<string, unknown> });
+      if (name === "outreach_gate_apply") {
+        applied.push({ domain: args.p_domain_id as number, gate: args.p_gate as number, round: args.p_round as number, result: args.p_result as string, counts: args.p_counts as Record<string, unknown> });
+      }
       return { data: null, error: null };
     },
   } as unknown as Admin;
   await JOBS.gates!.run(admin, new Date("2026-10-27T11:05:00Z"), Date.now() + 60_000);
-  expect(applied.map((a) => `${a.domain}:${a.gate}:${a.result}`)).toEqual(["10:1:pending", "10:2:pending", "11:2:pass", "12:2:pending", "13:2:pending", "15:1:pass"]);
-  expect(applied.find((a) => a.domain === 12 && a.gate === 2)!.counts).toMatchObject({ sends: 1000, cohort: 2, ready: 1, waiting: 1, positive: 2, booked: 1, judged_on: null });
+  expect(applied.map((a) => `${a.domain}:${a.gate}:${a.round}:${a.result}`)).toEqual(
+    ["10:1:1:pending", "10:2:1:pending", "11:2:1:pass", "12:2:1:pending", "13:2:1:pending", "15:1:1:pass", "16:2:3:fail", "17:2:3:pending"]);
+  expect(applied.find((a) => a.domain === 12 && a.gate === 2)!.counts).toMatchObject({ sends: 1000, size: 1000, cohort: 2, ready: 1, waiting: 1, positive: 2, booked: 1, judged_on: null });
+  expect(applied.find((a) => a.domain === 16)!.counts).toMatchObject({ sends: 200, size: 200 }); // the round's own sends, of its 200
 });
 
 // ---------------------------------------------------------------- fix round 1 (Ruling EN463)

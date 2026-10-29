@@ -79,7 +79,7 @@ export async function outreachContext(
   const sheet = await buildFactSheet(db, leadId, loadCompanyFacts(now), now); // OB020: a sending name with a listed word throws
   const sentQuery = db.select("messages", "id, sent_at, created_at").eq("contact_id", contact).eq("channel", "email").eq("direction", "out").in("status", ["sent", "delivered"]);
   const [runs, settings, sent, inbound, calls] = await Promise.all([
-    db.select("outbound_runs", "created_by").eq("id", lead.run_id),
+    db.select("outbound_runs", "created_by, avoid_phrases").eq("id", lead.run_id), // Task R6e-1: the phrases the run leaves out, per step
     db.select("messaging_settings", "postal_address, outreach_voice").limit(1), // Task R6c-3: the footer's postal address; R6b-4: the voice
     opts.previousMessageId === undefined ? sentQuery.order("created_at", { ascending: false }).limit(1) : opts.previousMessageId === null ? { data: [], error: null } : sentQuery.eq("id", opts.previousMessageId),
     db.select("messages", "id").eq("contact_id", contact).eq("direction", "in").limit(1),
@@ -94,7 +94,9 @@ export async function outreachContext(
         "read the check sent",
       )[0]
     : undefined;
-  const senderId = opts.senderId === undefined ? (rows<{ created_by: string | null }>(runs, "read the run")[0]?.created_by ?? null) : opts.senderId;
+  const run = rows<{ created_by: string | null; avoid_phrases: Json }>(runs, "read the run")[0];
+  const senderId = opts.senderId === undefined ? (run?.created_by ?? null) : opts.senderId;
+  const avoid = (run?.avoid_phrases as Record<string, unknown> | undefined)?.[String(step)];
   const ids = [...new Set([senderId, carried?.sender_id].filter((id): id is string => typeof id === "string"))];
   const people = ids.length ? rows<{ user_id: string; first_name: string; name: string }>(await db.rpc("outreach_senders", { p_user_ids: ids }), "read the senders") : [];
   const person = (id: string | null | undefined) => people.find((p) => p.user_id === id) ?? null;
@@ -118,6 +120,7 @@ export async function outreachContext(
       conversationOnRecord: rows(inbound, "read the replies").length > 0 || rows(calls, "read the calls").length > 0,
       names: [],
       replyText: null,
+      avoid: Array.isArray(avoid) ? avoid.filter((id): id is string => typeof id === "string") : [],
     },
     render: {
       sender: sender ? { personId: sender.user_id, firstName: sender.first_name, name: sender.name } : null,
@@ -199,11 +202,12 @@ const withSlots = (text: string, context: DraftContext) => {
 export type PhraseChoice = { id: string; text: string; slots: { name: string; value: string }[] };
 /** The phrases and subjects this lead can take, each with its one value per slot: what the writer is offered and what the editor offers. */
 export function phraseChoices(context: DraftContext): { phrases: PhraseChoice[]; subjects: PhraseChoice[] } {
-  const { sheet, render } = context;
+  const { sheet, render, ctx } = context;
   const same = render.previous !== null && render.previous.senderPersonId === render.sender?.personId;
   const phrases = (Object.keys(PHRASES) as PhraseId[]).flatMap((id) => {
     const phrase = PHRASES[id];
     if (!phraseAvailable(id, sheet.company, sheet)) return [];
+    if (ctx.avoid?.includes(id)) return []; // Task R6e-1: the run leaves it out on this step
     if (id === "intro" && !render.sender) return [];
     if (phrase.later && (!render.previous || (id === "followup") !== same)) return [];
     const filled = withSlots(phrase.text, context);

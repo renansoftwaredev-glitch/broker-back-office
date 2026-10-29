@@ -23,6 +23,7 @@ export type CheckCtx = {
   conversationOnRecord: boolean; // the prospect replied, or a call with them is on record (review I5)
   names: string[]; // the prospect's other names, masked as whole words (the business's own name always is)
   replyText: string | null; // the prospect's reply (answers): masked only where it is quoted back (review M1)
+  avoid?: readonly string[]; // Task R6e-1: the library phrases this run's emails leave out on this step (outbound_runs.avoid_phrases)
 };
 
 export type RuleCode =
@@ -326,6 +327,7 @@ export function rulesCheck(s: DraftStructure, r: RenderedDraft, sheet: FactSheet
       const phrase = phraseOf(sentence.phrase);
       if (!phrase) return add("UNKNOWN_PHRASE", i, `"${sentence.phrase}" is not a library phrase.`);
       if (!phraseAvailable(sentence.phrase as PhraseId, sheet.company, sheet)) add("PHRASE_UNAVAILABLE", i, "This phrase needs a company fact or a finding this lead does not have.");
+      if (ctx.avoid?.includes(sentence.phrase)) add("PHRASE_UNAVAILABLE", i, "This run's emails leave this phrase out on this step (a suggestion or a gate 2 choice an owner or admin made).");
       if (sentence.phrase === "intro" && !r.sender) add("PHRASE_UNAVAILABLE", i, "The introduction needs a sender who is a real person on the account.");
       const sameSender = r.previous !== null && r.senderPersonId !== null && r.previous.senderPersonId === r.senderPersonId;
       if (sentence.phrase === "followup" && !sameSender) add("PHRASE_UNAVAILABLE", i, '"I wrote" stands only on an earlier email this sender really sent.');

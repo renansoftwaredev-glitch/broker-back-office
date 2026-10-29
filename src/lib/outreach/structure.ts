@@ -25,7 +25,7 @@ type Slots = z.infer<typeof slots>;
 /** A phrase's slot values by name (the first, when a name is given twice; the Rules check refuses that). */
 export const slotMap = (given: Slots): Record<string, string> => Object.fromEntries([...given].reverse().map((s) => [s.name, s.value]));
 const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (all, key: string) => values[key] ?? all);
-const phraseText = (s: { phrase: string; slots: Slots }) => fill(phraseOf(s.phrase)?.text ?? "", slotMap(s.slots));
+export const phraseText = (s: { phrase: string; slots: Slots }) => fill(phraseOf(s.phrase)?.text ?? "", slotMap(s.slots));
 const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 /** The writer's output: a library subject or one fact-bound line, and sentences that are each a library phrase or bound to facts. */

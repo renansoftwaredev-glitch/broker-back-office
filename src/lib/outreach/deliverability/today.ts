@@ -2,12 +2,13 @@
 // in words, cap and sends, what is held and why, the next try, why it is slowed, its ramp's next step, its pause and when its leads end; per
 // domain, the gates' progress; for the account, what went today and the room left under the three caps (25 a mailbox, 50 a domain, 100).
 // Fix round 1 (Ruling EN463): when held leads end is the job's own computation (D6), said from when each was held; each mailbox's last seed
-// test, and a seed test due every 14 days at any cap (D12); gate 1's failure path (D3); gate 2's failure holds sending at its cap, with no
-// control promised (C233); the ramp's next step on a weekday, and a ramp held at 0 said so (D13). Fix round 2 (Ruling EN465): a stopped
+// test, and a seed test due every 14 days at any cap (D12); gate 1's failure path (D3); gate 2's failure holds sending at its cap until an
+// owner chooses (Task R6e-1, C233: gate2Now, GATE2_CHOICES); the ramp's next step on a weekday, and a ramp held at 0 said so (D13). Fix round 2 (Ruling EN465): a stopped
 // address source is said once for the account, with its Lift (N1, N4); a domain gate 1 stopped waits for an owner's Keep or Retire (N2, N3).
 // Fix round 3 (Ruling EN466 P2): a gate_stop pause offers no Resume (only an owner's decision lifts it) and does not say Resume restarts.
 import { reasonText } from "@/lib/automation/describe";
 import { SOURCE_STOPPED_LINE } from "../lead-words";
+import { phraseOf } from "../phrases";
 import { formatCount } from "@/lib/format";
 import { addBusinessDays } from "@/lib/time/business-days";
 import type { ChipTone } from "@/components/ui/chip";
@@ -187,7 +188,10 @@ export function accountLine(mailboxes: TodayMailbox[], now: Date, zone: string):
 
 // ---------------------------------------------------------------- the gates
 
-export type GateRow = { result: string; counts: Record<string, unknown>; decided_at: string | null; round?: number };
+/** A gate round; Task R6e-1 (C233): an owner's choice on a failed gate 2 round, its offer phrase and when. */
+export type GateRow = {
+  result: string; counts: Record<string, unknown>; decided_at: string | null; round?: number; choice?: string | null; choice_phrase?: string | null; chosen_at?: string | null;
+};
 export type GateCondition = { ok: boolean; name: string; words: string };
 /** An address source stopped for bounces (outreach_source_stops, not lifted): by gate 1, or the standing rule (more than 10 of a domain's last 200). */
 export type SourceStop = { address_source: string; reason: string; stopped_at: string };
@@ -279,25 +283,68 @@ export function gate1View(rounds: GateRow[], zone: string, domain: DomainStop = 
   };
 }
 
-export function gate2View(g: GateRow, zone: string): { title: string; chip: string | null; pending: string | null; failed: string | null; conditions: GateCondition[] } {
+export function gate2View(g: GateRow, zone: string): {
+  title: string; chip: string | null; pending: string | null; failed: string | null; conditions: GateCondition[]; sends: number; size: number;
+} {
   const c = g.counts;
   const positive = num(c.positive);
   const booked = num(c.booked);
+  const size = num(c.size ?? 1000) || 1000; // Task R6e-1 (C233): 1,000 sends, or 200 in the strength 4 round
   const judged = typeof c.judged_on === "string" ? `; judged on ${day(new Date(c.judged_on), zone)}` : "";
   return {
-    title: `Gate 2: ${formatCount(Math.min(num(c.sends), 1000))} of 1,000 sends`,
+    title: `Gate 2${(g.round ?? 1) > 1 ? `, round ${g.round}` : ""}: ${formatCount(Math.min(num(c.sends), size))} of ${formatCount(size)} sends`,
     chip: g.result === "pass" && g.decided_at ? `Gate 2 passed ${day(new Date(g.decided_at), zone)}` : null,
     pending: g.result === "pending"
       ? `Gate 2 pending: ${formatCount(num(c.ready))} of ${formatCount(num(c.cohort))} leads ready to judge; ${formatCount(num(c.waiting))} still in their sequence or reply window${judged}.`
       : null,
     failed: g.result === "fail"
-      ? `Gate 2 failed: ${positive} positive repl${positive === 1 ? "y" : "ies"} and ${booked} booked call${booked === 1 ? "" : "s"} in 1,000 sends (it needs at least 2 and at least 1), ` +
-        `judged on all ${formatCount(num(c.cohort))} leads behind the first 1,000 sends, once each had finished its sequence and 10 business days had passed. ` +
-        "Sending from this domain holds at its cap: its mailboxes do not step up."
+      ? `Gate 2 failed: ${positive} positive repl${positive === 1 ? "y" : "ies"} and ${booked} booked call${booked === 1 ? "" : "s"} in ${formatCount(size)} sends (it needs at least 2 and at least 1), ` +
+        `judged on all ${formatCount(num(c.cohort))} leads behind ${(g.round ?? 1) > 1 ? "the round's" : "the first"} ${formatCount(size)} sends, once each had finished its sequence and 10 business days had passed. ` +
+        "Sending from this domain holds at its cap until an owner chooses what happens next."
       : null,
     conditions: [
       { ok: positive >= 2, name: "Positive replies", words: `${positive} so far, needs at least 2` },
       { ok: booked >= 1, name: "Booked calls", words: `${booked} so far, needs at least 1` },
     ],
+    sends: Math.min(num(c.sends), size),
+    size,
+  };
+}
+
+/** An owner's gate 2 choice on a round, in words: what changed and when. */
+function choiceWords(g: GateRow, zone: string): string | null {
+  const on = g.chosen_at ? day(new Date(g.chosen_at), zone) : "";
+  switch (g.choice) {
+    case "new_offer": {
+      const phrase = g.choice_phrase ? phraseOf(g.choice_phrase)?.text : null;
+      return `An owner changed the offer on ${on}: first emails leave out ${phrase ? `"${phrase}"` : "this round's offer"} Gate 2 is judged again on the next 1,000 sends.`;
+    }
+    case "strength_4":
+      return `An owner chose strength 4 on ${on}: the next 200 sends from this domain have first emails only to strength 4 leads, then gate 2 is judged on those 200.`;
+    case "stop_email":
+      return `An owner stopped email on this domain on ${on}: prospecting email from it is off for good. Replies are still read.`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Gate 2 now, from its rounds (newest first or in any order): the current round's view (a choice that opens the next round shows that round,
+ * not written yet, at 0 sends); whether it waits for an owner's choice; and the newest choice in words.
+ */
+export function gate2Now(rounds: GateRow[], zone: string): { view: ReturnType<typeof gate2View> | null; choose: boolean; chose: string | null } {
+  const sorted = [...rounds].sort((a, b) => (b.round ?? 1) - (a.round ?? 1));
+  const newest = sorted[0];
+  if (!newest) return { view: null, choose: false, chose: null };
+  const chosen = sorted.find((g) => g.choice);
+  const opens = newest.choice === "new_offer" || newest.choice === "strength_4";
+  const current: GateRow = opens
+    ? { result: "pending", round: (newest.round ?? 1) + 1, counts: { sends: 0, size: newest.choice === "strength_4" ? 200 : 1000, cohort: 0, ready: 0, waiting: 0, positive: 0, booked: 0 }, decided_at: null }
+    : newest;
+  const view = gate2View(current, zone);
+  return {
+    view: newest.choice === "stop_email" ? { ...view, failed: null } : view,
+    choose: newest.result === "fail" && !newest.choice,
+    chose: chosen ? choiceWords(chosen, zone) : null,
   };
 }

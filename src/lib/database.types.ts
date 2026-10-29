@@ -2141,14 +2141,14 @@ isOneToOne: false
                   ]
                 },"messaging_settings": {
                   Row: {
-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"created_at": string,"email_provider": string | null,"google_warning_handled_at": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"outreach_email_mode": string,"outreach_stopped": boolean,"outreach_voice": Json | null,"paused_reason": string | null,"postal_address": string | null,"quiet_end": string,"quiet_start": string,"rate_cents_per_hour": number,"sms_per_day": number,"sms_provider": string,"state_settings": NonNullable<Json>,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"cost_domains_cents": number | null,"cost_seats_cents": number | null,"cost_seeds_cents": number | null,"created_at": string,"email_provider": string | null,"google_warning_handled_at": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"outreach_email_mode": string,"outreach_stopped": boolean,"outreach_voice": Json | null,"paused_reason": string | null,"postal_address": string | null,"quiet_end": string,"quiet_start": string,"rate_cents_per_hour": number,"sms_per_day": number,"sms_provider": string,"state_settings": NonNullable<Json>,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"cost_domains_cents"?: number | null,"cost_seats_cents"?: number | null,"cost_seeds_cents"?: number | null,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"cost_domains_cents"?: number | null,"cost_seats_cents"?: number | null,"cost_seeds_cents"?: number | null,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2319,14 +2319,14 @@ isOneToOne: false
                   ]
                 },"outbound_runs": {
                   Row: {
-                    "calendar_id": number | null,"client_id": number,"coverage_plan": NonNullable<Json>,"created_at": string,"created_by": string | null,"daily_cap": number | null,"email_mode": string,"ends_on": string | null,"find_counts": NonNullable<Json>,"find_day": string | null,"find_lease": string | null,"find_lease_until": string | null,"find_left": number,"id": number,"kind": string,"min_strength": number,"name": string,"paused_reason": string | null,"reviewers": (string)[],"sources": (string)[],"status": string,"trades": (string)[],"updated_at": string,"weekly_target": number | null,"workflow_id": number | null,"yield_gate": string
+                    "avoid_phrases": NonNullable<Json>,"calendar_id": number | null,"client_id": number,"coverage_plan": NonNullable<Json>,"created_at": string,"created_by": string | null,"daily_cap": number | null,"email_mode": string,"ends_on": string | null,"find_counts": NonNullable<Json>,"find_day": string | null,"find_lease": string | null,"find_lease_until": string | null,"find_left": number,"id": number,"kind": string,"min_strength": number,"name": string,"paused_reason": string | null,"reviewers": (string)[],"sources": (string)[],"status": string,"trades": (string)[],"updated_at": string,"weekly_target": number | null,"workflow_id": number | null,"yield_gate": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "calendar_id"?: number | null,"client_id": number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_day"?: string | null,"find_lease"?: string | null,"find_lease_until"?: string | null,"find_left"?: number,"id"?: never,"kind": string,"min_strength"?: number,"name": string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
+                    "avoid_phrases"?: NonNullable<Json>,"calendar_id"?: number | null,"client_id": number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_day"?: string | null,"find_lease"?: string | null,"find_lease_until"?: string | null,"find_left"?: number,"id"?: never,"kind": string,"min_strength"?: number,"name": string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
                   }
                   Update: {
-                    "calendar_id"?: number | null,"client_id"?: number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_day"?: string | null,"find_lease"?: string | null,"find_lease_until"?: string | null,"find_left"?: number,"id"?: never,"kind"?: string,"min_strength"?: number,"name"?: string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
+                    "avoid_phrases"?: NonNullable<Json>,"calendar_id"?: number | null,"client_id"?: number,"coverage_plan"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"daily_cap"?: number | null,"email_mode"?: string,"ends_on"?: string | null,"find_counts"?: NonNullable<Json>,"find_day"?: string | null,"find_lease"?: string | null,"find_lease_until"?: string | null,"find_left"?: number,"id"?: never,"kind"?: string,"min_strength"?: number,"name"?: string,"paused_reason"?: string | null,"reviewers"?: (string)[],"sources"?: (string)[],"status"?: string,"trades"?: (string)[],"updated_at"?: string,"weekly_target"?: number | null,"workflow_id"?: number | null,"yield_gate"?: string
                   }
                   Relationships: [
                     {
@@ -2427,14 +2427,14 @@ isOneToOne: false
                   ]
                 },"outreach_gates": {
                   Row: {
-                    "checked_at": string,"client_id": number,"counts": NonNullable<Json>,"created_at": string,"decided_at": string | null,"domain_id": number,"gate": number,"id": number,"result": string,"round": number,"updated_at": string
+                    "checked_at": string,"choice": string | null,"choice_phrase": string | null,"chosen_at": string | null,"chosen_by": string | null,"client_id": number,"counts": NonNullable<Json>,"created_at": string,"decided_at": string | null,"domain_id": number,"gate": number,"id": number,"result": string,"round": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "checked_at"?: string,"client_id": number,"counts"?: NonNullable<Json>,"created_at"?: string,"decided_at"?: string | null,"domain_id": number,"gate": number,"id"?: never,"result": string,"round"?: number,"updated_at"?: string
+                    "checked_at"?: string,"choice"?: string | null,"choice_phrase"?: string | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"client_id": number,"counts"?: NonNullable<Json>,"created_at"?: string,"decided_at"?: string | null,"domain_id": number,"gate": number,"id"?: never,"result": string,"round"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "checked_at"?: string,"client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"decided_at"?: string | null,"domain_id"?: number,"gate"?: number,"id"?: never,"result"?: string,"round"?: number,"updated_at"?: string
+                    "checked_at"?: string,"choice"?: string | null,"choice_phrase"?: string | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"decided_at"?: string | null,"domain_id"?: number,"gate"?: number,"id"?: never,"result"?: string,"round"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2475,6 +2475,32 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"outreach_suggestions": {
+                  Row: {
+                    "client_id": number,"counts": NonNullable<Json>,"created_at": string,"decided_at": string | null,"decided_by": string | null,"id": number,"phrase": string,"run_id": number,"sample_now": string,"sample_suggested": string,"status": string,"step": number,"updated_at": string,"week": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"counts": NonNullable<Json>,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"id"?: never,"phrase": string,"run_id": number,"sample_now": string,"sample_suggested": string,"status"?: string,"step": number,"updated_at"?: string,"week": string
+                  }
+                  Update: {
+                    "client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"id"?: never,"phrase"?: string,"run_id"?: number,"sample_now"?: string,"sample_suggested"?: string,"status"?: string,"step"?: number,"updated_at"?: string,"week"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "outreach_suggestions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outreach_suggestions_client_id_run_id_fkey"
+      columns: ["client_id","run_id"]
+isOneToOne: false
+      referencedRelation: "outbound_runs"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"packs": {
@@ -5188,6 +5214,9 @@ isOneToOne: false
 "outreach_answer_send":
 { Args: { "p_check_id": number,"p_client_id": number,"p_link_hash": string }; Returns: Json
                            },
+"outreach_attention":
+{ Args: { "p_client_id": number }; Returns: Json
+                           },
 "outreach_bounce_record":
 { Args: { "p_bounce": Json,"p_client_id": number,"p_mailbox_id": number }; Returns: boolean
                            },
@@ -5213,6 +5242,9 @@ isOneToOne: false
 "outreach_checks_stale":
 { Args: { "p_check_ids": (number)[],"p_client_id": number }; Returns: (number)[]
                            },
+"outreach_costs_set":
+{ Args: { "p_client_id": number,"p_domains_cents": number,"p_seats_cents": number,"p_seeds_cents": number }; Returns: undefined
+                           },
 "outreach_domain_keep":
 { Args: { "p_client_id": number,"p_domain_id": number }; Returns: undefined
                            },
@@ -5237,9 +5269,17 @@ isOneToOne: false
 "outreach_gate_apply":
 { Args: { "p_client_id": number,"p_counts": Json,"p_domain_id": number,"p_gate": number,"p_result": string,"p_round": number }; Returns: undefined
                            },
+"outreach_gate2_choose":
+{ Args: { "p_choice": string,"p_client_id": number,"p_domain_id": number }; Returns: undefined
+                           },
 "outreach_gates_read":
 { Args: { "p_at": string }; Returns: {
-              "checked_at": string,"client_id": number,"cohort": Json,"decided": (number)[],"domain_id": number,"gate1": Json,"gate1_round": number,"sends": number,"zone": string
+              "checked_at": string,"client_id": number,"cohort": Json,"decided": (number)[],"domain_id": number,"gate1": Json,"gate1_round": number,"gate2_round": number,"gate2_sends": number,"gate2_size": number,"sends": number,"zone": string
+            }[]
+                           },
+"outreach_grading_read":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "client_id": number,"phrase": string,"replies": number,"run_id": number,"sample_body": string,"sample_structure": Json,"sends": number,"step": number,"with_replies": number,"with_sends": number
             }[]
                            },
 "outreach_health_read":
@@ -5282,6 +5322,9 @@ isOneToOne: false
 "outreach_reply_wait":
 { Args: { "p_client_id": number,"p_message_id": number,"p_until": string }; Returns: undefined
                            },
+"outreach_results":
+{ Args: { "p_client_id": number,"p_run_id"?: number }; Returns: Json
+                           },
 "outreach_review_queue":
 { Args: { "p_client_id": number,"p_limit"?: number }; Returns: Json
                            },
@@ -5311,6 +5354,12 @@ isOneToOne: false
                            },
 "outreach_stop_set":
 { Args: { "p_client_id": number,"p_stopped": boolean }; Returns: undefined
+                           },
+"outreach_suggestion_add":
+{ Args: { "p_client_id": number,"p_counts": Json,"p_now": string,"p_phrase": string,"p_run_id": number,"p_step": number,"p_suggested": string,"p_week": string }; Returns: boolean
+                           },
+"outreach_suggestion_decide":
+{ Args: { "p_client_id": number,"p_suggestion_id": number,"p_use": boolean }; Returns: undefined
                            },
 "outreach_unsubscribe":
 { Args: { "p_token": string }; Returns: undefined
