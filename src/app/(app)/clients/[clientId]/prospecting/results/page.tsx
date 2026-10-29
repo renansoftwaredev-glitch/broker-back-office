@@ -187,7 +187,8 @@ export default async function ResultsPage({ params, searchParams }: PageProps<"/
             </div>
           ) : (
             <Funnel title="Outreach (its own scale)" label="Outreach" steps={[
-              { label: "Approved", count: o.approved }, { label: "Contacted", count: o.contacted }, { label: "Replied", count: o.replied }, { label: "Positive", count: o.positive },
+              // fix round 3 (EN490): "Ever approved", as approvals a new offer took back since still count
+              { label: "Ever approved", count: o.approved }, { label: "Contacted", count: o.contacted }, { label: "Replied", count: o.replied }, { label: "Positive", count: o.positive },
               { label: "Booked", count: o.booked }, { label: "Call held", count: o.held }, { label: "Proposal sent", count: o.proposals }, { label: "Won", count: o.won },
             ]} />
           )}

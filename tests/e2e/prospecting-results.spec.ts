@@ -8,7 +8,8 @@ import {
 // design/mocks/r6/results.html and todays-sends.html), in the spec's own account made Trifecta's own: Results with the funnel, this month's
 // costs entered on Settings, Sending and measured, cost per booked call with money only and with person time, the by-source rows (a rate
 // only from 100 contacted), a weekly suggestion used; Sending today's failed gate 2 with an owner's choice (a new offer opens round 2) and
-// Pause run and Resume run. axe at 1440 and 390, nothing sideways at 390. An ai-agency account that is not Trifecta's own answers 404.
+// Pause run and Resume run; Stop email asks first (fix round 3, EN490: Cancel keeps the domain, Stop email for good retires it). axe at
+// 1440 and 390, nothing sideways at 390. An ai-agency account that is not Trifecta's own answers 404.
 const ownerEmail = "e2e-prospecting-results-owner@example.com";
 const OWN = "E2E Results Trifecta";
 const OTHER = "E2E Results Client";
@@ -36,6 +37,7 @@ const bothWidths = async (page: Page, name: string, check: () => Promise<void>) 
   await shot(page, name);
   await page.setViewportSize({ width: 1440, height: 900 });
 };
+const retired = () => localQuery<{ retired: boolean }>(`select retired_at is not null as retired from public.sender_domains where id = ${domainId}`)[0]!.retired;
 async function open(page: Page, path: string) {
   await page.goto(path);
   await hydrated(page);
@@ -150,7 +152,7 @@ test.describe.serial("Prospecting results", () => {
     const finding = page.getByRole("list", { name: "Finding" }).getByRole("listitem");
     await expect(finding).toHaveText([/Businesses pulled\s*400/, /Fit the run\s*180\s*45%/, /Email on their own site\s*140\s*78%/, /Finished leads\s*125\s*89%/]);
     const outreach = page.getByRole("list", { name: "Outreach" }).getByRole("listitem");
-    await expect(outreach).toHaveText([/Approved\s*121/, /Contacted\s*121\s*100%/, /Replied\s*6\s*5\.0%/, /Positive\s*6$/, /Booked\s*1$/, /Call held\s*1$/, /Proposal sent\s*0$/, /Won\s*0$/]);
+    await expect(outreach).toHaveText([/Ever approved\s*121/, /Contacted\s*121\s*100%/, /Replied\s*6\s*5\.0%/, /Positive\s*6$/, /Booked\s*1$/, /Call held\s*1$/, /Proposal sent\s*0$/, /Won\s*0$/]);
     await expect(page.getByText("121 emails sent. Won: 0 deals, $0.00. Booked, did not join: 0.")).toBeVisible();
 
     const table = page.getByRole("table", { name: "Costs this month" });
@@ -165,7 +167,7 @@ test.describe.serial("Prospecting results", () => {
     await expect(page.getByText(/^\$31\.00 of money, plus about 0\.7 hours of person time at \$25\.00 an hour, \$16\.81\./)).toBeVisible();
     await expect(page.getByText("Not entered: Seed inboxes. The total and the cost per booked call leave them out.")).toBeVisible();
     await expect(page.getByText("The costs above include the agency's site checks and all of the account's AI use.")).toBeVisible(); // EN488 M5
-    await expect(page.getByText(/^Person time is counted, not timed \(estimates\): 121 approvals at 20 seconds/)).toBeVisible(); // EN488 M6
+    await expect(page.getByText(/Person time is counted, not timed \(estimates\): 121 approvals at 20 seconds/)).toBeVisible(); // EN488 M6
 
     // by source (Screen decision 15): exactly these rows while paid contact data is off; a rate only from 100 contacted
     const sources = page.getByRole("table", { name: "Results by source" });
@@ -209,6 +211,8 @@ test.describe.serial("Prospecting results", () => {
     const confirm = page.getByRole("group", { name: /^Stop email on / });
     await expect(confirm).toContainText("for good? Prospecting email from it stays off, and this cannot be undone.");
     await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+    expect(retired()).toBe(false); // EN490: Cancel keeps the domain
     await choice.getByRole("radio", { name: /Change the offer and send another 1,000/ }).check();
     await page.getByRole("button", { name: "Choose" }).click();
     await expect(page.getByText("first emails of every run leave out the online booking offer. Gate 2 is judged again on the next 1,000 sends.", { exact: false }))
@@ -228,6 +232,26 @@ test.describe.serial("Prospecting results", () => {
     await runs.getByRole("button", { name: `Resume ${RUN}` }).click();
     await expect(runs).toContainText("Running", { timeout: PAGE_LOAD_MS });
     expect(localQuery<{ status: string }>(`select status from public.outbound_runs where id = ${runId}`)[0]!.status).toBe("running");
+  });
+
+  // fix round 3 (EN490): round 2 is pending, so an owner may stop email on the domain instead; it asks first, as the choice does
+  test("Sending today: Stop email on a pending round asks first; Cancel keeps the domain, Stop email for good retires it", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/prospecting/sending`);
+    await expect(page.getByRole("heading", { name: "Gate 2, round 2: 0 of 1,000 sends" })).toBeVisible();
+    const confirm = page.getByRole("group", { name: /^Stop email on / });
+    await page.getByRole("button", { name: "Stop email on this domain" }).click();
+    await expect(confirm).toContainText("for good? Prospecting email from it stays off, and this cannot be undone.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+    expect(retired()).toBe(false);
+    await page.getByRole("button", { name: "Stop email on this domain" }).click();
+    await confirm.getByRole("button", { name: "Stop email for good" }).click();
+    await expect(page.getByText(/^An owner stopped email on this domain on .+: prospecting email from it is off for good\. Replies are still read\.$/))
+      .toBeVisible({ timeout: PAGE_LOAD_MS });
+    expect(retired()).toBe(true);
+    await expect(page.getByRole("button", { name: "Stop email on this domain" })).toHaveCount(0);
   });
 
   test("an ai-agency account that is not Trifecta's own has no Results: 404 at its address", async ({ page }) => {
