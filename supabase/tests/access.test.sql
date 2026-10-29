@@ -278,6 +278,9 @@ insert into seed_tests (client_id, mailbox_id, sent_at, results)
 insert into postmaster_entries (client_id, domain_id, week_start) select client_id, id, '2026-10-19' from sender_domains;
 insert into outreach_gates (client_id, domain_id, gate, result) select client_id, id, 1, 'pending' from sender_domains;
 insert into outreach_source_stops (client_id, address_source, reason) select distinct client_id, 'paid', 'gate_1' from sender_domains;
+-- Task R6e-1: a weekly suggestion (written by the grading job and its definers only)
+insert into outreach_suggestions (client_id, run_id, step, phrase, counts, sample_now, sample_suggested, week)
+  select client_id, id, 1, 'offer_booking', '{}', 'Now', 'Suggested', '2026-10-26' from outbound_runs;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

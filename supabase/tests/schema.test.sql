@@ -174,6 +174,7 @@ select is(
                                  'outreach_checks', 'linkedin_notes', -- R6b-1, R6b-4: written by definers and the service role only
                                  'sender_domains', 'sender_mailboxes', -- R6c-2: written by the sender_* functions and the service role only
                                  'seed_tests', 'postmaster_entries', 'outreach_gates', 'outreach_source_stops', -- R6c-4: written by their definers and the health and gates jobs only
+                                 'outreach_suggestions', -- R6e-1: written by the grading job and outreach_suggestion_decide only
                                  'appointments') -- R5a-3 (C181, fix round 1 I1): members change appointments only through the calendar functions
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')
