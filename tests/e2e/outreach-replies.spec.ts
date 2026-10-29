@@ -421,12 +421,11 @@ test.describe.serial("Replies", () => {
       await answer.getByRole("button", { name: "Send" }).click();
       await expect(answer.getByRole("status").filter({ hasText: "Not sent yet: prospecting email goes Monday to Friday" }))
         .toContainText(/Send when the window opens: it goes by itself from .+, through both checks and the sending rules again\. Cancel stops that\./, { timeout: PAGE_LOAD_MS });
-      await page.reload();
-      await hydrated(page);
+      // fix round (EN491 M1): no reload: the card shows the later send and Cancel works at once
       await expect(answer).toContainText(/Send when the window opens: it goes by itself from .+, through both checks and the sending rules again\. Held now: prospecting email goes Monday to Friday/);
       await expect(answer.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
       const cancel = answer.getByRole("button", { name: "Cancel the later send" });
-      await expect(cancel).toBeVisible();
+      await expect(cancel).toBeEnabled();
       expect(localQuery<{ code: string; later: boolean }>(`select send_code as code, send_at > now() as later from public.outreach_checks
         where reply_message_id = ${pelican!.reply} and kind = 'answer' and superseded_by is null`)).toEqual([{ code: "OUTREACH_WINDOW", later: true }]);
       await axe(page);
@@ -438,7 +437,7 @@ test.describe.serial("Replies", () => {
       // cancelled: it no longer goes by itself, and Send is back
       await cancel.click();
       await expect(answer.getByRole("status").filter({ hasText: "The later send is cancelled. Press Send to send it yourself." })).toBeVisible({ timeout: PAGE_LOAD_MS });
-      await expect(answer.getByRole("button", { name: "Send", exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
+      await expect(answer.getByRole("button", { name: "Send", exact: true })).toBeEnabled({ timeout: PAGE_LOAD_MS });
       await expect(answer.getByRole("button", { name: "Cancel the later send" })).toHaveCount(0);
       await expect(answer).not.toContainText("Send when the window opens");
       expect(localQuery<{ n: number }>(`select count(*)::int as n from public.outreach_checks where reply_message_id = ${pelican!.reply} and send_at is not null`)).toEqual([{ n: 0 }]);

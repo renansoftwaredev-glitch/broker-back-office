@@ -28,6 +28,9 @@ export function AnswerActions({ clientId, checkId, replyId, business, structure,
   const router = useRouter();
   const { formRef, busy, error, submit } = useSubmit();
   const [status, setStatus] = useState("");
+  // fix round (EN491 M1): busy only while the press runs; once it went the card is leaving (so Send cannot go twice), but a held Send stays
+  // here with Cancel the later send ready
+  const [leaving, setLeaving] = useState(false);
   const errorId = useId();
 
   async function onSend(event: FormEvent) {
@@ -35,12 +38,15 @@ export function AnswerActions({ clientId, checkId, replyId, business, structure,
     setStatus("");
     // each press is its own attempt: one that went is never sent again (outreach_answer_send's once, and the gate's same-day duplicate
     // check under the contact's lock)
-    const sent = await submit(() => sendAnswer({ client_id: clientId, check_id: checkId, request_id: crypto.randomUUID() }), true);
+    const sent = await submit(() => sendAnswer({ client_id: clientId, check_id: checkId, request_id: crypto.randomUUID() }));
     if (sent) {
       setStatus(sent.words);
       // held, it goes by itself later (R6f-1, C244): the card shows when, with Cancel the later send
       if (sent.status === "held") router.refresh();
-      else router.replace(`?answered=${replyId}#answered`);
+      else {
+        setLeaving(true);
+        router.replace(`?answered=${replyId}#answered`);
+      }
     }
   }
   async function again() {
@@ -63,7 +69,7 @@ export function AnswerActions({ clientId, checkId, replyId, business, structure,
         {checkAgain && <Button type="button" variant="outline" disabled={busy} onClick={() => void again()}>Check again</Button>}
         {later ? (
           <Button type="button" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void cancel()}>Cancel the later send</Button>
-        ) : send && <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>{busy ? "Sending…" : "Send"}</Button>}
+        ) : send && <Button type="submit" disabled={busy || leaving} aria-describedby={error ? errorId : undefined}>{busy || leaving ? "Sending…" : "Send"}</Button>}
       </div>
       <FormError id={errorId} message={error} />
       <p role="status" className="text-sm font-medium">{status}</p>
