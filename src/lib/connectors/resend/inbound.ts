@@ -109,7 +109,7 @@ function headersOf(given: unknown): Record<string, string | null> {
 export type InboundOutcome = "stored" | "duplicate" | "ignored" | "unreadable";
 
 // The client's contact for a reply: by the sender's address (contacts.email_key, the stored lower-case address and its index), else by the
-// reply address it was sent to, else a new contact (a lead from "Email", made as the inbound text's are: fill-only import, then a lead).
+// reply address it was sent to, else a new contact (a lead from "Email", made as the inbound text's are: a fill-only import of a lead).
 // Task R6d-3c (C239): the sender's address counts only for mail that authenticates (`verified`); mail that does not reaches here only with
 // a reply address whose tag verifies (receiveResendInbound), and files on the contact that tag names, or nowhere.
 async function contactFor(db: ScopedDb, clientId: number, mail: Received, replyTo: string[], replyDomain: string): Promise<number | null> {
@@ -128,15 +128,10 @@ async function contactFor(db: ScopedDb, clientId: number, mail: Received, replyT
   if (!mail.verified) return null; // its tag names a contact no longer there: no new contact from an address not shown to be the sender's
   const row = prepareImportRows([{ email: mail.from, first_name: mail.first ?? undefined, last_name: mail.last ?? undefined, source: "Email" }], []).rows[0];
   if (!row?.email) return null;
-  const imported = await db.rpc("import_contacts", { p_rows: [row] as unknown as Json, p_fill_only: true });
+  // R6d-3c (C241): a lead in the import itself (`lead`), so no second write can fail and leave it an import that a retry finds by address
+  const imported = await db.rpc("import_contacts", { p_rows: [{ ...row, lead: true }] as unknown as Json, p_fill_only: true });
   if (imported.error) throw new DbError("save the contact", imported.error.code);
-  const made = imported.data?.[0];
-  if (!made?.contact_id) return null;
-  if (made.created) {
-    const lead = await db.update("contacts", { imported_at: null }).eq("id", made.contact_id);
-    if (lead.error) throw new DbError("mark the lead", lead.error.code);
-  }
-  return made.contact_id;
+  return imported.data?.[0]?.contact_id ?? null;
 }
 
 /**

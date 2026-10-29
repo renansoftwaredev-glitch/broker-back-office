@@ -242,6 +242,21 @@ test("21610 on a send suppresses the number", async () => {
   ]);
 });
 
+// Task R6d-3c (C241): the new texter's contact is a lead in the one import that makes it (its row's `lead`), so no write after the import can
+// fail and leave it an import, which Twilio's retry would then find by its number and never mark (here every change of imported_at fails)
+test("a new texter's contact is a lead from the one import, with no write after it", async () => {
+  const c = await textingClient("Inbound lead");
+  const fn = `test_lead_fail_${c.clientId}`;
+  trackTestTrigger(fn, "contacts");
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '40001'; end $f$`);
+  superuserExec(`create trigger ${fn} before update of imported_at on public.contacts for each row when (new.client_id = ${c.clientId}) execute function public.${fn}()`);
+  const from = "+13125550178";
+  await expectTwiml(inbound(c, "Hi there", { from, messageSid: sid("SM") }));
+  expect(ok(await admin.from("contacts").select("phone, source, imported_at").eq("client_id", c.clientId), "read contacts")).toEqual([
+    { phone: from, source: "Text message", imported_at: null },
+  ]);
+});
+
 test("a text from an unknown number creates a contact and a reply event", async () => {
   const c = await textingClient("Inbound new");
   const from = "+13125550177";

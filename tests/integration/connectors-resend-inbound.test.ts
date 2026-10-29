@@ -16,7 +16,7 @@ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definiti
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { replyAddress } from "@/lib/connectors/resend/reply-address";
 import { REPLIES_ELSEWHERE, REPLIES_REFUSED, REPLIES_UNREACHED } from "@/lib/connectors/resend/spec";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
 
@@ -266,6 +266,26 @@ test("an unknown sender lands in the client's Conversations as a new contact's i
   expect((await admin.from("conversations").select("contact_id, unread, last_direction").eq("client_id", c.clientId)).data).toEqual([{ contact_id: made[0]!.id, unread: 1, last_direction: "in" }]);
   expect(replied(c.clientId)).toHaveLength(1);
   expect(ok(await admin.from("consents").select("id").eq("contact_id", made[0]!.id), "read consents")).toEqual([]); // writing in grants nothing
+});
+
+// Task R6d-3c (C241): a new sender's contact is a lead in the one import that makes it (its row's `lead`), so no write after the import
+// can fail and leave it an import, which a retry would then find by its address and never mark (here every change of imported_at fails)
+test("a new sender's contact is a lead from the one import, with no write after it", async () => {
+  const c = await resendClient("Inbound lead");
+  const fn = `test_lead_fail_${c.clientId}`;
+  trackTestTrigger(fn, "contacts");
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '40001'; end $f$`);
+  superuserExec(`create trigger ${fn} before update of imported_at on public.contacts for each row when (new.client_id = ${c.clientId}) execute function public.${fn}()`);
+  try {
+    const { event } = resend.receive(c.account, { from: "sam@newcomer.example.test", to: [`reply@${c.replyDomain}`], text: "Hi, do you do roofs?" });
+    expect(await post(c, event)).toBe(200);
+    expect(ok(await admin.from("contacts").select("email, source, imported_at").eq("client_id", c.clientId), "read contacts")).toEqual([
+      { email: "sam@newcomer.example.test", source: "Email", imported_at: null },
+    ]);
+    expect(await inbound(c.clientId)).toHaveLength(1);
+  } finally {
+    dropTestTriggers();
+  }
 });
 
 test("a reply from another address finds the contact by the reply address it was sent to; a forged reply address does not", async () => {

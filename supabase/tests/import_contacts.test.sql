@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(80);
+select plan(84);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -205,6 +205,14 @@ select is((select imported_at from contacts where first_name = 'Manual' and clie
 update contacts set imported_at = '2020-01-01T00:00:00Z' where email = 'many@x.com';
 create temp table r_again as select * from import_contacts((select a from fx), '[{"email":"many@x.com","last_name":"Again"}]'::jsonb);
 select is((select imported_at from contacts where email = 'many@x.com'), '2020-01-01T00:00:00Z'::timestamptz, 'a later import that matches the contact does not touch imported_at');
+-- Task R6d-3c (C241): a row's "lead": true makes the contact it creates a lead (no imported_at) in that same insert, so a webhook's new
+-- contact (an email or a text from someone new) is never left an import when a second write fails; a contact it matches is unchanged
+create temp table r_lead as select * from import_contacts((select a from fx),
+  '[{"email":"lead@x.com","lead":true},{"email":"notlead@x.com","lead":"true"},{"email":"many@x.com","lead":true}]'::jsonb, true);
+select is((select array_agg(created order by idx) from r_lead), array[true, true, false], 'lead rows create, or match, as any row does');
+select is((select imported_at from contacts where email = 'lead@x.com'), null::timestamptz, 'a row with lead true creates a lead: no imported_at');
+select is((select imported_at from contacts where email = 'notlead@x.com'), now(), 'only the JSON true counts: the text "true" still makes an import');
+select is((select imported_at from contacts where email = 'many@x.com'), '2020-01-01T00:00:00Z'::timestamptz, 'a lead row that matches a contact leaves its imported_at');
 
 -- overlapping imports into one client wait for each other: the transaction holds an advisory lock on the client
 select is(
