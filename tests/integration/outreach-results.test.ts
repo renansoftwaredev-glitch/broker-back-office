@@ -208,3 +208,27 @@ test("a new offer sends a released lead back to Ready: its sequence is removed; 
   const tile = await loadOutreachTile(NOW);
   expect(tile!.lines.map((l) => l.text)).toContain(`Gate 2 on ${domain}: This round waits for first emails written without the old offer: 1 lead ready. Each one approved and sent counts.`);
 }, 120_000);
+
+// Task R6f-2 (carry C262): the round the new offer opened, with no first email for 10 business days (the choice and every send moved a month
+// back), is a Health line with the round's wait words; a first email in the round clears it
+test("a later round with no first email for 10 business days is a Health line saying what it waits for; a first email in it clears it", async () => {
+  const box = ok(await admin.from("sender_mailboxes").select("domain_id, sender_domains(domain)").eq("id", mailbox).single(), "the domain");
+  const domain = (Array.isArray(box.sender_domains) ? box.sender_domains[0] : box.sender_domains)!.domain;
+  const key = `outreach_round_stalled:${box.domain_id}`;
+  const open = () => superuserQuery(`select words from public.health_problems where key = '${key}' and resolved_at is null`);
+  try {
+    superuserExec(`update public.outreach_gates set chosen_at = chosen_at - interval '31 days' where client_id = ${own} and gate = 2 and choice is not null`);
+    superuserExec(`update public.messages set created_at = created_at - interval '32 days' where client_id = ${own} and purpose = 'outreach'`);
+    superuserQuery("select private.health_check()");
+    expect(open()).toEqual([{ words: `Gate 2 on ${domain} has had no first email in this round for 10 business days. This round waits for first emails written without the old ` +
+      "offer: 1 lead ready. Each one approved and sent counts." }]);
+    // a first email in the round: the line clears
+    await emails(1, ["close_reply"], 0);
+    superuserQuery("select private.health_check()");
+    expect(open()).toEqual([]);
+  } finally {
+    const mine = superuserQuery(`select id from public.sender_mailboxes where client_id = ${own}`) as { id: number }[];
+    superuserExec(`delete from public.health_problems where key = '${key}' or key in (${mine.flatMap((m) =>
+      [`'outreach_paused:${m.id}'`, `'outreach_broken:${m.id}'`, `'outreach_poll_silent:${m.id}'`]).join(", ") || "''"})`);
+  }
+}, 120_000);

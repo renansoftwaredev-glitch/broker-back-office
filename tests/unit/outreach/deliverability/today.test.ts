@@ -1,4 +1,6 @@
 // Task R6c-4 (spec "Today's sends"; mocks todays-sends, settings-sending): Sending today's words, from the mailboxes, today's sends and the gates.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { GATE2_CHOICES, roundWaitWords } from "@/lib/outreach/deliverability/gates";
 import {
@@ -16,6 +18,15 @@ test("a pending later round says what it waits for and how many leads are ready"
   expect(roundWaitWords("strength_4", 1)).toBe("This round waits for strength 4 leads: 1 ready. A person's call or seen reviews makes one.");
   expect(roundWaitWords("new_offer", 0)).toBe("This round waits for first emails written without the old offer: 0 leads ready. Each one approved and sent counts.");
   expect(roundWaitWords("new_offer", 1)).toBe("This round waits for first emails written without the old offer: 1 lead ready. Each one approved and sent counts.");
+});
+
+// Task R6f-2 (carry C262): the Health line for a round with no first email in 10 business days says the same wait words, written in SQL
+test("the stalled round's Health line says the round's wait words, as roundWaitWords says them", () => {
+  const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261029214410_outreach_results_health.sql"), "utf8").replace(/\r\n/g, "\n");
+  const quoted = (words: string) => words.replace(/'/g, "''");
+  expect(sql).toContain(quoted(roundWaitWords("strength_4", 7).replace("7 ready", "%s ready")));
+  expect(sql).toContain(quoted(roundWaitWords("new_offer", 7).replace("7 leads ready", "%s lead%s ready")));
+  expect(sql).toContain("'Gate 2 on %s has had no first email in this round for 10 business days. %s'");
 });
 
 const ZONE = "America/New_York";

@@ -7,6 +7,7 @@
 --  * C251: the later job's read (outreach_later_due): the not-now replies whose day came, for a light audit, then the answer from its findings.
 --  * C260: a client's Resend replies going off (connections.replies_off_at, kept by a trigger) alert the owners of its agency in the client and
 --    open a Health problem; both clear once replies are read again. private.health_check is re-created from its newest body.
+--  * C262: a Health line when a later gate 2 round has had no first email for 10 business days [A], with the round's wait words.
 
 -- ---------------------------------------------------------------- C246: the reply-started audit on its deal (newest body: 20261026035730)
 
@@ -221,7 +222,8 @@ revoke execute on function private.resend_replies_off_words(text), private.resen
 
 -- ---------------------------------------------------------------- Health (newest body: 20261029061925_outreach_results.sql)
 
--- As in 20261029061925, with Task R6f-2's problems: a client's Resend replies that went off (C260).
+-- As in 20261029061925, with Task R6f-2's problems: a client's Resend replies that went off (C260), and a later gate 2 round with no first
+-- email for 10 business days (C262).
 create or replace function private.health_check() returns integer
 language plpgsql security definer set search_path = ''
 as $$
@@ -510,6 +512,40 @@ begin
            'its From address. This clears by itself once replies are read again.'
     from public.connections c join public.clients k on k.id = c.client_id
     where c.provider = 'resend' and c.replies_off_at is not null and not ('receiving' = any (c.scopes)) and k.deleted_at is null
+    union all
+    -- Task R6f-2 (carry C262): a later gate 2 round (opened by an owner's new-offer or strength 4 choice) still waiting, with no first email in
+    -- it for 10 business days [A] in the account's zone: since the choice, else since its newest first email (a lead's step 1 email from the
+    -- domain's mailboxes after the choice; a strength 4 lead's in the strength 4 round), with what it waits for (roundWaitWords' words, gates.ts)
+    select 'outreach_round_stalled:' || x.domain_id,
+           format('Gate 2 on %s has had no first email in this round for 10 business days. %s', left(x.domain, 40),
+                  case when x.opened_by = 'strength_4'
+                       then format('This round waits for strength 4 leads: %s ready. A person''s call or seen reviews makes one.', to_char(x.ready, 'FM999,999,990'))
+                       else format('This round waits for first emails written without the old offer: %s lead%s ready. Each one approved and sent counts.',
+                                   to_char(x.ready, 'FM999,999,990'), case when x.ready = 1 then '' else 's' end) end),
+           'Open Sending today in Trifecta''s own account: approve and send first emails to the ready leads (for strength 4, a person''s call or ' ||
+           'seen reviews makes a lead strength 4), or an owner chooses Stop email on the domain. This clears by itself once a first email goes in ' ||
+           'this round or the round is decided.'
+    from (
+      select d.id as domain_id, d.domain, o.opened_by, coalesce(nullif(c.timezone, ''), 'UTC') as zone,
+             coalesce((select max(m.created_at) from public.messages m
+                       join public.sender_mailboxes b on b.client_id = m.client_id and b.id = m.mailbox_id and b.domain_id = d.id
+                       join public.outreach_checks k on k.client_id = m.client_id and k.id = m.check_id and k.kind = 'draft' and k.step = 1
+                       join public.outbound_leads l on l.client_id = k.client_id and l.id = k.lead_id
+                       where m.client_id = d.client_id and m.purpose = 'outreach' and m.direction = 'out'
+                         and m.status in ('sent', 'delivered', 'undelivered', 'unknown') and m.created_at > o.chosen_at
+                         and (o.opened_by <> 'strength_4' or coalesce(l.strength, 0) >= 4)), o.chosen_at) as since,
+             -- the leads that could fill it, as HQ counts them (outreach_attention's rounds): Ready or approved and not yet released
+             (select count(*) from public.outbound_leads l join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id
+              where l.client_id = d.client_id and r.kind = 'prospecting' and l.state in ('ready', 'approved') and l.released_at is null
+                and (o.opened_by <> 'strength_4' or coalesce(l.strength, 0) >= 4)) as ready
+      from public.sender_domains d join public.clients c on c.id = d.client_id
+      cross join lateral (select g.choice as opened_by, g.chosen_at, g.round + 1 as opened from public.outreach_gates g
+                          where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 2 and g.choice in ('new_offer', 'strength_4')
+                          order by g.round desc limit 1) o
+      where d.retired_at is null and c.deleted_at is null and private.is_trifecta_account(c.id)
+        and not exists (select 1 from public.outreach_gates g where g.client_id = d.client_id and g.domain_id = d.id and g.gate = 2 and g.round >= o.opened
+                        and g.decided_at is not null)) x
+    where private.add_business_days((x.since at time zone x.zone)::date, 10) <= (now() at time zone x.zone)::date
   loop
     v_keys := v_keys || v_found.key;
     insert into public.health_problems as h (key, words, todo) values (v_found.key, left(v_found.words, 220), v_found.todo)

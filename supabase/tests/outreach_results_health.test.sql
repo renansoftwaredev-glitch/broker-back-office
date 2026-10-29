@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(38);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -208,6 +208,75 @@ select ok(not has_column_privilege('authenticated', 'public.connections', 'repli
 select is((select bool_or(has_function_privilege(r, f, 'execute'))
            from unnest(array['private.resend_replies_set()', 'private.resend_replies_alert()', 'private.resend_replies_off_words(text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r), false, 'C260: its functions are no role''s');
+
+-- ---------------------------------------------------------------- C262: a later gate 2 round with no first email for 10 business days
+
+-- t1's gate 2 round 1 failed and an owner chose a new offer 30 days ago (over 10 business days in New York, whatever the holidays): round 2
+-- waits for first emails written without the old offer. A's lead "ready3" (strength 3) is Ready; "sent3" (strength 3) gets first emails.
+insert into outreach_gates (client_id, domain_id, gate, round, result, counts, decided_at, choice, chosen_by, chosen_at)
+  select d.client_id, d.id, 2, 1, 'fail', '{"sends": 1000}', now() - interval '31 days', 'new_offer', '11111111-1111-1111-1111-111111111111', now() - interval '30 days'
+  from sender_domains d where d.domain = 't1.example';
+insert into ids select 't1', id from sender_domains where domain = 't1.example';
+insert into outbound_leads (client_id, run_id, state, strength, email)
+  select r.client_id, r.id, 'ready', 3, 'ready3@ready3.example' from outbound_runs r where r.client_id = (select a from fx);
+select pg_temp.reply('sent3', 'A', 'interested', null);
+update outbound_leads set strength = 3 where contact_id = pg_temp.id('sent3.contact');
+-- a first email to sent3 from dana@t1, sent p_ago
+create function pg_temp.first_email(p_ago interval) returns void language sql as $$
+  with c as (
+    insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, subject, body)
+    select l.client_id, l.id, 'draft', 1, (select coalesce(max(k.revision), 0) + 1 from public.outreach_checks k where k.lead_id = l.id),
+           encode(sha256(convert_to('S' || E'\n\n' || 'First', 'UTF8')), 'hex'), '{"sentences": []}', 'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed',
+           'supported', 'S', 'First'
+    from public.outbound_leads l where l.contact_id = pg_temp.id('sent3.contact') returning client_id, id)
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id, created_at)
+  select c.client_id, pg_temp.id('sent3.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'first_' || p_ago, 'S', 'First', (select dana from fx),
+         encode(sha256(convert_to('first' || p_ago, 'UTF8')), 'hex'), c.id, now() - p_ago from c;
+$$;
+create function pg_temp.stalled() returns text language sql as $$
+  select string_agg(h.words, ' # ' order by h.id) from public.health_problems h where h.key = 'outreach_round_stalled:' || pg_temp.id('t1') and h.resolved_at is null $$;
+select private.health_check();
+select is(pg_temp.stalled(),
+  'Gate 2 on t1.example has had no first email in this round for 10 business days. This round waits for first emails written without the old offer: 1 lead ready. '
+  || 'Each one approved and sent counts.', 'C262: a round with no first email 10 business days after the choice says so, with what it waits for');
+select is((select todo from health_problems where key = 'outreach_round_stalled:' || pg_temp.id('t1') and resolved_at is null),
+  'Open Sending today in Trifecta''s own account: approve and send first emails to the ready leads (for strength 4, a person''s call or seen reviews makes a lead '
+  || 'strength 4), or an owner chooses Stop email on the domain. This clears by itself once a first email goes in this round or the round is decided.',
+  'C262: what to do');
+-- a first email 25 days ago: none since for 10 business days, still stalled; one 2 days ago: it clears
+select pg_temp.first_email(interval '25 days');
+select private.health_check();
+select ok(pg_temp.stalled() is not null, 'C262: the newest first email in the round was over 10 business days ago: still stalled');
+select pg_temp.first_email(interval '2 days');
+select private.health_check();
+select is(pg_temp.stalled(), null, 'C262: a first email in the round in the last 10 business days: no problem');
+-- a strength 4 round counts only strength 4 leads' first emails, and only strength 4 leads ready
+update outreach_gates set choice = 'strength_4' where domain_id = pg_temp.id('t1') and gate = 2 and round = 1;
+select private.health_check();
+select is(pg_temp.stalled(),
+  'Gate 2 on t1.example has had no first email in this round for 10 business days. This round waits for strength 4 leads: 0 ready. A person''s call or seen reviews makes one.',
+  'C262: a strength 4 round: a strength 3 lead''s first email is not in it, in strength 4''s words');
+update outbound_leads set strength = 4 where contact_id = pg_temp.id('sent3.contact');
+select private.health_check();
+select is(pg_temp.stalled(), null, 'C262: a strength 4 lead''s first email 2 days ago is');
+-- an owner's choice 6 days ago (5 business days at most): not yet
+update outbound_leads set strength = 3 where contact_id = pg_temp.id('sent3.contact');
+update outreach_gates set chosen_at = now() - interval '6 days' where domain_id = pg_temp.id('t1') and gate = 2 and round = 1;
+delete from messages where provider_id like 'first\_%';
+select private.health_check();
+select is(pg_temp.stalled(), null, 'C262: 6 days after the choice: not yet');
+-- the round decided, or the domain retired: no problem
+update outreach_gates set chosen_at = now() - interval '30 days' where domain_id = pg_temp.id('t1') and gate = 2 and round = 1;
+select private.health_check();
+select ok(pg_temp.stalled() is not null, 'C262: (stalled again)');
+insert into outreach_gates (client_id, domain_id, gate, round, result, counts, decided_at)
+  select client_id, id, 2, 2, 'fail', '{"sends": 200}', now() from sender_domains where id = pg_temp.id('t1');
+select private.health_check();
+select is(pg_temp.stalled(), null, 'C262: a round decided is no longer waiting');
+delete from outreach_gates where domain_id = pg_temp.id('t1') and round = 2;
+update sender_domains set retired_at = now() where id = pg_temp.id('t1');
+select private.health_check();
+select is(pg_temp.stalled(), null, 'C262: a retired domain has no round to wait for');
 
 select * from finish();
 rollback;
