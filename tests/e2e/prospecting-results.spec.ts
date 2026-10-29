@@ -146,7 +146,7 @@ test.describe.serial("Prospecting results", () => {
     await open(page, `/clients/${clientId}/prospecting/results`);
     await expect(page.getByRole("heading", { level: 1, name: "Results" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Prospecting pages" }).getByRole("link", { name: "Results" })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByText(/^1 booked call from 121 businesses contacted since the first send on [A-Z][a-z]{2} \d{1,2}\. Since [A-Z][a-z]{2} 1, a booked call cost \$31\.00 in money, \$47\.81 with person time\.$/)).toBeVisible();
+    await expect(page.getByText(/^1 booked call from 121 businesses contacted since the first send on [A-Z][a-z]{2} \d{1,2}\. Since [A-Z][a-z]{2} 1 \(UTC\), a booked call cost \$31\.00 in money, \$47\.81 with person time\.$/)).toBeVisible();
     const finding = page.getByRole("list", { name: "Finding" }).getByRole("listitem");
     await expect(finding).toHaveText([/Businesses pulled\s*400/, /Fit the run\s*180\s*45%/, /Email on their own site\s*140\s*78%/, /Finished leads\s*125\s*89%/]);
     const outreach = page.getByRole("list", { name: "Outreach" }).getByRole("listitem");
@@ -164,6 +164,8 @@ test.describe.serial("Prospecting results", () => {
     await expect(page.getByText("With person time", { exact: true }).locator("..")).toContainText("$47.81");
     await expect(page.getByText(/^\$31\.00 of money, plus about 0\.7 hours of person time at \$25\.00 an hour, \$16\.81\./)).toBeVisible();
     await expect(page.getByText("Not entered: Seed inboxes. The total and the cost per booked call leave them out.")).toBeVisible();
+    await expect(page.getByText("The costs above include the agency's site checks and all of the account's AI use.")).toBeVisible(); // EN488 M5
+    await expect(page.getByText(/^Person time is counted, not timed \(estimates\): 121 approvals at 20 seconds/)).toBeVisible(); // EN488 M6
 
     // by source (Screen decision 15): exactly these rows while paid contact data is off; a rate only from 100 contacted
     const sources = page.getByRole("table", { name: "Results by source" });
@@ -201,9 +203,16 @@ test.describe.serial("Prospecting results", () => {
     await bothWidths(page, "sending-gate2", async () => {
       await expect(choice).toBeVisible();
     });
+    // EN488 M1: stop email asks first, as Retire this domain does; Cancel keeps the choice open
+    await choice.getByRole("radio", { name: /Stop email on this domain/ }).check();
+    await page.getByRole("button", { name: "Choose" }).click();
+    const confirm = page.getByRole("group", { name: /^Stop email on / });
+    await expect(confirm).toContainText("for good? Prospecting email from it stays off, and this cannot be undone.");
+    await confirm.getByRole("button", { name: "Cancel" }).click();
     await choice.getByRole("radio", { name: /Change the offer and send another 1,000/ }).check();
     await page.getByRole("button", { name: "Choose" }).click();
-    await expect(page.getByText(`first emails leave out "${OFFER}" Gate 2 is judged again on the next 1,000 sends.`, { exact: false })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(page.getByText("first emails of every run leave out the online booking offer. Gate 2 is judged again on the next 1,000 sends.", { exact: false }))
+      .toBeVisible({ timeout: PAGE_LOAD_MS }); // EN488 M2, M3
     await expect(page.getByRole("heading", { name: "Gate 2, round 2: 0 of 1,000 sends" })).toBeVisible();
     expect(localQuery<{ choice: string; phrase: string }>(`select choice, choice_phrase as phrase from public.outreach_gates where domain_id = ${domainId} and gate = 2`))
       .toEqual([{ choice: "new_offer", phrase: "offer_booking" }]);

@@ -49,6 +49,7 @@ type Suggestion = { id: number; run_id: number; step: number; phrase: string; co
 const STRENGTH_WORDS: Record<string, string> = {
   "1": "1: below the bar", "2": "2: a site weakness", "3": "3: automatic findings", "4": "4: a person's call or reviews seen", "5": "5: they asked us", none: "No strength",
 };
+// the month the costs count, in UTC (as ai_usage and the caps count it), said so (fix round, EN488 M5)
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const hours = (minutes: number) => {
   const h = Math.round(minutes / 6) / 10;
@@ -136,13 +137,14 @@ export default async function ResultsPage({ params, searchParams }: PageProps<"/
   const monthStart = DAY.format(new Date(m.start));
   const rate = formatMoney(m.rate_cents_per_hour);
   const peopleCents = Math.round((minutes * m.rate_cents_per_hour) / 60);
-  const first = o.first_send_at ? DAY.format(new Date(o.first_send_at)) : null;
+  // EN488 M5: the first send's day in the account's own zone
+  const first = o.first_send_at ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: zone }).format(new Date(o.first_send_at)) : null;
   const headline = o.contacted === 0
     ? "No prospecting email has gone yet. The finding numbers count from the first day."
     : `${formatCount(o.booked)} booked call${o.booked === 1 ? "" : "s"} from ${formatCount(o.contacted)} business${o.contacted === 1 ? "" : "es"} contacted since the first send on ${first}. ` +
       (perCall.moneyOnlyCents === null
-        ? `No call booked since ${monthStart}, so this month has no cost per booked call yet.`
-        : `Since ${monthStart}, a booked call cost ${formatMoney(perCall.moneyOnlyCents)} in money, ${formatMoney(perCall.withPeopleCents!)} with person time.`);
+        ? `No call booked since ${monthStart} (UTC), so this month has no cost per booked call yet.`
+        : `Since ${monthStart} (UTC), a booked call cost ${formatMoney(perCall.moneyOnlyCents)} in money, ${formatMoney(perCall.withPeopleCents!)} with person time.`);
   const didnt = didntRows(c.finding.didnt, c.finding.by_person);
   const tiers = Object.entries(c.tiers).sort(([, a], [, b]) => b - a);
   const keyed = (list: (RowCounts & { key: string })[]) => new Map(list.map((r) => [r.key, r]));
@@ -215,8 +217,8 @@ export default async function ResultsPage({ params, searchParams }: PageProps<"/
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <section aria-labelledby="costs-title" className="card flex min-w-0 flex-col">
           <div className="flex flex-wrap items-baseline justify-between gap-2 px-5 pt-4 pb-3 max-md:px-4">
-            <h2 id="costs-title" className="section-title">Costs this month</h2>
-            <p className="meta">{`Since ${monthStart}, for the whole account`}</p>
+            <h2 id="costs-title" className="section-title">Costs this month (UTC)</h2>
+            <p className="meta">{`Since ${monthStart} (UTC)`}</p>
           </div>
           <table className="data-table w-full">
             <caption className="sr-only">Costs this month</caption>
@@ -233,14 +235,15 @@ export default async function ResultsPage({ params, searchParams }: PageProps<"/
             </tbody>
           </table>
           <div className="flex flex-col gap-2 border-t px-5 py-4 max-md:px-4">
-            <h3 className="text-sm font-semibold">{`Cost per booked call (${formatCount(m.booked)} booked this month)`}</h3>
+            <p className="meta">The costs above include the agency&apos;s site checks and all of the account&apos;s AI use.</p>
+            <h3 className="text-sm font-semibold">{`Cost per booked call (${formatCount(m.booked)} booked this month, UTC)`}</h3>
             <dl className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border px-3 py-2"><dt className="meta">Money only</dt><dd className="text-xl font-semibold tabular-nums">{money(perCall.moneyOnlyCents)}</dd></div>
               <div className="rounded-lg border px-3 py-2"><dt className="meta">With person time</dt><dd className="text-xl font-semibold tabular-nums">{money(perCall.withPeopleCents)}</dd></div>
             </dl>
             <p className="text-sm">
               {`${formatMoney(costs.totalCents)} of money, plus about ${hours(minutes)} of person time at ${rate} an hour, ${formatMoney(peopleCents)}. `}
-              {`Person time is counted, not timed: ${formatCount(m.approvals)} approval${m.approvals === 1 ? "" : "s"} at ${PERSON_SECONDS.approval} seconds, ${formatCount(m.checks)} lead decision${m.checks === 1 ? "" : "s"} at ${PERSON_SECONDS.check} seconds, `}
+              {`Person time is counted, not timed (estimates): ${formatCount(m.approvals)} approval${m.approvals === 1 ? "" : "s"} at ${PERSON_SECONDS.approval} seconds, ${formatCount(m.checks)} lead decision${m.checks === 1 ? "" : "s"} at ${PERSON_SECONDS.check} seconds, `}
               {`${formatCount(m.answers)} answer${m.answers === 1 ? "" : "s"} at ${PERSON_SECONDS.answer / 60} minutes and ${formatCount(m.test_calls)} test call${m.test_calls === 1 ? "" : "s"} at ${PERSON_SECONDS.testCall / 60} minutes.`}
             </p>
             {costs.missing.length > 0 && <p className="flex items-start gap-2 text-sm"><CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />{`Not entered: ${costs.missing.join(", ")}. The total and the cost per booked call leave them out.`}</p>}
@@ -252,7 +255,7 @@ export default async function ResultsPage({ params, searchParams }: PageProps<"/
         </section>
 
         <section aria-labelledby="budgets-title" className="card flex min-w-0 flex-col gap-3 p-5 max-md:p-4">
-          <h2 id="budgets-title" className="section-title">Budgets this month</h2>
+          <h2 id="budgets-title" className="section-title">Budgets this month (UTC)</h2>
           <p className="meta">Each stops what it pays for when it is reached; nothing goes over.</p>
           <ul className="flex flex-col gap-3">
             <li className="flex flex-col gap-1">
