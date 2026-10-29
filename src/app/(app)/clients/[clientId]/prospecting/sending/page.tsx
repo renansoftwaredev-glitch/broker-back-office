@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { PageHeader } from "@/components/page-header";
-import { DomainDecision, LiftSourceButton, MoveLeads, ResumeButton } from "@/components/prospecting/deliverability";
+import { DomainDecision, Gate2Choice, LiftSourceButton, MoveLeads, ResumeButton, RunPauseButton } from "@/components/prospecting/deliverability";
 import { WaitingForSend, type WaitingRow } from "@/components/prospecting/sending-controls";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
@@ -15,9 +15,10 @@ import { formatDateTime } from "@/lib/format";
 import type { SlowReason } from "@/lib/outreach/deliverability/health";
 import type { RampHeld } from "@/lib/outreach/deliverability/ramp";
 import {
-  accountLine, type GateCondition, gate1View, gate2View, type GateRow, heldEndWords, LIFT_ONLY_WHEN, mailboxView, type SourceStop, sourceLabel, stopWords,
+  accountLine, type GateCondition, gate1View, gate2Now, type GateRow, heldEndWords, LIFT_ONLY_WHEN, mailboxView, type SourceStop, sourceLabel, stopWords,
   type TodayMailbox,
 } from "@/lib/outreach/deliverability/today";
+import { pausedWords as runPausedWords } from "@/lib/outreach/lead-words";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Sending today" };
@@ -32,6 +33,8 @@ export const metadata = { title: "Sending today" };
 // sources stopped for bounces (D3); when held leads end, from the job's own computation (D6); a failed settings read is an error (D13).
 // Fix round 2 (Ruling EN465): the stopped address sources once, for the account, each with how many Ready leads wait and its Lift (owners and
 // admins; N1, N4); a domain gate 1 stopped shows an owner's decision, Keep this domain or Retire this domain (N3).
+// Task R6e-1 (carry C233): gate 2's rounds; a failed one shows an owner's choice (a new offer and another 1,000 sends, strength 4 for the next 200,
+// or stop email on the domain), and the choice made since; each running or paused run with Pause run or Resume run (owners and admins).
 const INTRO = "Each outreach mailbox today: what it sent, what waits and why, and the pilot gates. Nothing goes out until a person approves it.";
 
 type BoxRead = {
@@ -89,7 +92,7 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
   // the layout answers 404 for any other account; the page and the layout render side by side, so the page asks too (cached) before reading
   if (!(await getOwnAccount(clientId, (await getClient(clientId)).pack_key))) notFound();
   const supabase = await createServerSupabase();
-  const [client, powers, team, me, roles, domainRead, boxRead, todayRead, gateRead, seedRead, settingsRead, waitingRead, stopRead] = await Promise.all([
+  const [client, powers, team, me, roles, domainRead, boxRead, todayRead, gateRead, seedRead, settingsRead, waitingRead, stopRead, runRead] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getClientTeam(clientId),
@@ -100,17 +103,20 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
       .select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, paused_kind, paused_at, cap_today, ramp_cap, ramp_at, ramp_held, connected_at, slowed_until, slowed_reason, signals")
       .eq("client_id", clientId).order("id"),
     supabase.rpc("outreach_sending_today", { p_client_id: clientId }),
-    supabase.from("outreach_gates").select("domain_id, gate, round, result, counts, decided_at, checked_at").eq("client_id", clientId),
+    supabase.from("outreach_gates").select("domain_id, gate, round, result, counts, decided_at, checked_at, choice, choice_phrase, chosen_at").eq("client_id", clientId),
     supabase.from("seed_tests").select("mailbox_id, sent_at, passed, major_spam, spam").eq("client_id", clientId).order("sent_at", { ascending: false }).limit(200),
-    supabase.from("messaging_settings").select("outreach_stopped").eq("client_id", clientId).maybeSingle(),
+    supabase.from("messaging_settings").select("outreach_stopped, rate_cents_per_hour").eq("client_id", clientId).maybeSingle(),
     supabase.rpc("outbound_waiting", { p_client_id: clientId }),
     supabase.from("outreach_source_stops").select("address_source, reason, stopped_at").eq("client_id", clientId).is("lifted_at", null).order("stopped_at"),
+    supabase.from("outbound_runs").select("id, name, status, paused_reason").eq("client_id", clientId).eq("kind", "prospecting").in("status", ["running", "paused"]).order("id"),
   ]);
   const zone = client.timezone;
   const now = new Date();
   // Stop all decides whether Send is offered: a failed read is an error, never "not stopped" (EN463 D13)
   if (settingsRead.error) throw new Error(`could not load the sending settings (${settingsRead.error.code})`);
   const stopped = Boolean((settingsRead.data as { outreach_stopped?: boolean } | null)?.outreach_stopped);
+  const rateCents = (settingsRead.data as { rate_cents_per_hour?: number } | null)?.rate_cents_per_hour ?? 2500;
+  const runs = rows(runRead, "load the runs") as { id: number; name: string; status: string; paused_reason: string | null }[];
   const stops = rows(stopRead, "load the stopped address sources") as SourceStop[];
   const domains = rows(domainRead, "load the domains") as { id: number; domain: string; gate_stopped_at: string | null; retired_at: string | null }[];
   const owner = roles.some((r) => r.role === "owner" && r.agency_id === client.agency_id); // the domain decision is an owner's (EN465 N3)
@@ -190,6 +196,32 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
         </p>
       )}
 
+      {runs.length > 0 && (
+        <section aria-labelledby="runs-title" className="card flex min-w-0 flex-col">
+          <div className="flex flex-col gap-1 px-5 pt-4 pb-3 max-md:px-4">
+            <h2 id="runs-title" className="section-title">Runs</h2>
+            <p className="meta max-w-prose">Pause a run to turn it off: nothing sends from it and no new leads are found. Its approved emails wait; replies are still read.</p>
+          </div>
+          <ul aria-label="Running and paused runs" className="flex flex-col">
+            {runs.map((r) => (
+              <li key={r.id} className="flex min-w-0 flex-col gap-3 border-t px-5 py-4 md:flex-row md:items-start md:justify-between max-md:px-4">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Link href={`/clients/${clientId}/prospecting/runs/${r.id}`} className="font-semibold [overflow-wrap:anywhere] underline-offset-2 hover:underline">{r.name}</Link>
+                  {r.status === "paused" ? (
+                    <p className="flex items-start gap-2 text-sm"><Pause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+                      <span>{`${r.paused_reason && r.paused_reason !== "manual" ? (runPausedWords(r.paused_reason) ?? "Paused.") : "Paused by a person."} Its run is off: nothing sends and no new leads are found. Approved emails wait here; replies are still read.`}</span>
+                    </p>
+                  ) : (
+                    <p className="flex items-center gap-2 text-sm"><CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />Running</p>
+                  )}
+                </div>
+                {powers.admin ? <RunPauseButton clientId={clientId} runId={r.id} name={r.name} paused={r.status === "paused"} /> : <p className="meta">An owner or admin pauses or resumes a run.</p>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {stops.length > 0 && (
         <section aria-labelledby="stops-title" className="card flex min-w-0 flex-col">
           <div className="flex flex-col gap-1 px-5 pt-4 pb-3 max-md:px-4">
@@ -238,9 +270,10 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
         const mine = connected.filter((b) => b.domainId === d.id);
         if (mine.length === 0) return null;
         const g1 = gates.filter((g) => g.domain_id === d.id && g.gate === 1).sort((a, b) => b.round - a.round);
-        const g2 = gates.find((g) => g.domain_id === d.id && g.gate === 2);
+        const g2 = gates.filter((g) => g.domain_id === d.id && g.gate === 2); // Task R6e-1 (C233): its rounds
         const one = gate1View(g1, zone, { stoppedAt: d.gate_stopped_at, retiredAt: d.retired_at });
-        const two = g2 && one.chip ? gate2View(g2, zone) : null;
+        const now2 = one.chip ? gate2Now(g2, zone) : null;
+        const two = now2?.view ?? null;
         // Move's targets: healthy mailboxes on the domain with room today under their own cap (the database's rule, outreach_mailbox_room)
         const healthyTargets = (from: number) => mine
           .filter((b) => b.id !== from && b.readable && b.pausedReason === null && !(b.slowedUntil && b.slowedUntil > now) && b.room > 0 && b.address)
@@ -345,15 +378,21 @@ export default async function SendingTodayPage({ params }: PageProps<"/clients/[
                 </>
               ) : two ? (
                 two.failed ? (
-                  <Panel tone="danger" icon={<Flag className="size-4" />}><p>{two.failed}</p></Panel>
+                  <Panel tone="danger" icon={<Flag className="size-4" />}>
+                    <p>{two.failed}</p>
+                    {now2?.choose && (owner ? <Gate2Choice clientId={clientId} domainId={d.id} domain={d.domain} rateCents={rateCents} /> : <p className="meta">An owner chooses what happens next.</p>)}
+                  </Panel>
+                ) : now2?.chose && d.retired_at ? (
+                  <Panel tone="danger" icon={<Flag className="size-4" />}><p>{now2.chose}</p></Panel>
                 ) : two.chip ? (
                   <p className="flex items-start gap-1.5 text-sm"><CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />Both pilot gates passed.</p>
                 ) : (
                   <>
                     <h3 className="flex items-center gap-1.5 font-semibold"><Flag aria-hidden="true" className="size-4" />{two.title}</h3>
+                    {now2?.chose && <p className="flex items-start gap-1.5 text-sm"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info" /><span>{now2.chose}</span></p>}
                     <p className="flex items-start gap-1.5 text-sm"><Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{two.pending}</span></p>
-                    <p className="meta">The gate counts the leads behind the first 1,000 sends, each once its sequence has finished and 10 business days have passed.</p>
-                    <Bar value={Number(g2?.counts.sends ?? 0)} of={1000} label={two.title} />
+                    <p className="meta">{`The gate counts the leads behind the round's first ${two.size.toLocaleString("en-US")} sends, each once its sequence has finished and 10 business days have passed.`}</p>
+                    <Bar value={two.sends} of={two.size} label={two.title} />
                     <Conditions list={two.conditions} />
                   </>
                 )

@@ -6,7 +6,11 @@ import { type FormEvent, useId, useMemo, useState } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { keepDomain, liftSourceStop, moveLeads, type NotMoved, recordSeedTest, resumeMailbox, retireDomain, saveRate, saveSpamRate } from "@/lib/actions/deliverability";
+import {
+  chooseGate2, decideSuggestion, keepDomain, liftSourceStop, moveLeads, type NotMoved, recordSeedTest, resumeMailbox, retireDomain, saveOutreachCosts, saveRate, saveSpamRate,
+} from "@/lib/actions/deliverability";
+import { moveProspectingRun } from "@/lib/actions/prospecting";
+import { GATE2_CHOICES } from "@/lib/outreach/deliverability/gates";
 
 // Task R6c-4 (spec "Deliverability plan", "Today's sends", Screen decisions 10 and 12; mocks todays-sends and settings-sending): Resume and Move
 // on Sending today; the seed test entry, Google's spam rate and the person-time rate on Settings → Sending. Words and a shape for every state;
@@ -376,5 +380,117 @@ export function RateForm({ clientId, cents, admin }: { clientId: number; cents: 
       <FormError id={errorId} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <p role="status" className="min-h-5 text-sm">{status}</p>
     </form>
+  );
+}
+
+const dollarsOf = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2));
+
+/** The month's entered costs (Task R6e-1; spec "Costs"): seats, domains and seed inboxes, each in dollars a month or blank (not entered). */
+export function CostsForm({ clientId, costs, admin }: { clientId: number; costs: { seats: number | null; domains: number | null; seeds: number | null }; admin: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const errorId = useId();
+  if (!admin) {
+    const said = (cents: number | null) => (cents === null ? "not entered" : `$${dollarsOf(cents)}`);
+    return <p className="px-5 pb-4 text-sm max-md:px-4">{`Seats ${said(costs.seats)}, domains ${said(costs.domains)}, seed inboxes ${said(costs.seeds)} a month. Owners and admins change them.`}</p>;
+  }
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    const form = new FormData(event.currentTarget);
+    const text = (name: string) => String(form.get(name) ?? "");
+    if (!(await submit(() => saveOutreachCosts({ client_id: clientId, seats: text("cost_seats"), domains: text("cost_domains"), seeds: text("cost_seeds") })))) return;
+    setStatus("Saved. Results counts them as entered costs.");
+    router.refresh();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2 px-5 pb-4 max-md:px-4">
+      <div className="grid max-w-2xl gap-3 sm:grid-cols-3">
+        <TextField id="cost_seats" label="Workspace seats, $ a month" inputMode="decimal" defaultValue={dollarsOf(costs.seats)} error={fieldErrors.seats} disabled={busy} />
+        <TextField id="cost_domains" label="Domains, $ a month" inputMode="decimal" defaultValue={dollarsOf(costs.domains)} error={fieldErrors.domains} disabled={busy} />
+        <TextField id="cost_seeds" label="Seed inboxes, $ a month" inputMode="decimal" defaultValue={dollarsOf(costs.seeds)} error={fieldErrors.seeds} disabled={busy} />
+      </div>
+      <p className="meta">Leave one blank when you do not know it: Results then says it is not entered.</p>
+      <div>
+        <Button type="submit" variant="outline" disabled={busy} aria-describedby={error && Object.keys(fieldErrors).length === 0 ? errorId : undefined}>{busy ? "Saving…" : "Save the costs"}</Button>
+      </div>
+      <FormError id={errorId} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      <p role="status" className="min-h-5 text-sm">{status}</p>
+    </form>
+  );
+}
+
+/**
+ * Gate 2's owner choice (Task R6e-1, carry C233; mock todays-sends "Gate 2 failed: the owner chooses the next step"): one of the three, then
+ * Choose. Owners; the database refuses anyone else. The strength 4 choice says its person time at the account's rate.
+ */
+export function Gate2Choice({ clientId, domainId, domain, rateCents }: { clientId: number; domainId: number; domain: string; rateCents: number }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [choice, setChoice] = useState<string | null>(null);
+  const errorId = useId();
+  const name = useId();
+  // [A] spec "Person time": about 71 leads at 20 minutes each, about 24 person-hours once
+  const people = `About 24 person-hours once (about 71 leads at 20 minutes each, an estimate), about $${dollarsOf(24 * rateCents)} at $${dollarsOf(rateCents)} an hour.`;
+  async function choose(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (choice === null) return;
+    if ((await submit(() => chooseGate2({ client_id: clientId, domain_id: domainId, choice }))) !== null) router.refresh();
+  }
+  return (
+    <form onSubmit={choose} noValidate className="flex flex-col gap-3">
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-sm font-semibold">{`What happens next for ${domain}`}</legend>
+        {GATE2_CHOICES.map((c) => (
+          <label key={c.value} className="flex items-start gap-2 rounded-md border p-3 text-sm has-[:checked]:border-primary">
+            <input type="radio" name={name} value={c.value} checked={choice === c.value} onChange={() => setChoice(c.value)} className="mt-0.5 size-4 shrink-0" disabled={busy} />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <b>{c.label}</b>
+              <span className="meta whitespace-normal">{c.value === "strength_4" ? `${c.detail} ${people}` : c.detail}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <div>
+        <Button type="submit" disabled={busy || choice === null} aria-describedby={error ? errorId : undefined}>{busy ? "Saving…" : "Choose"}</Button>
+      </div>
+      <FormError id={errorId} message={error} />
+    </form>
+  );
+}
+
+/** Use or Ignore a weekly suggestion (Task R6e-1; spec "Weekly grading"). Owners and admins. */
+export function SuggestionActions({ clientId, suggestionId }: { clientId: number; suggestionId: number }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const errorId = useId();
+  async function decide(use: boolean) {
+    if ((await submit(() => decideSuggestion({ client_id: clientId, suggestion_id: suggestionId, use }))) !== null) router.refresh();
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => decide(true)}>{busy ? "Saving…" : "Use the suggestion"}</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => decide(false)}>Ignore</Button>
+      </div>
+      <FormError id={errorId} message={error} />
+    </div>
+  );
+}
+
+/** Pause a run, or resume it, from Sending today (Task R6e-1, carry C233; mock todays-sends "Pause a run"). Owners and admins. */
+export function RunPauseButton({ clientId, runId, name, paused }: { clientId: number; runId: number; name: string; paused: boolean }) {
+  const { busy, error, submit } = useSubmit();
+  const errorId = useId();
+  // the action refreshes the page itself (as RunControls' moves do); its answer carries no data
+  const move = () => submit(() => moveProspectingRun({ clientId, runId, to: paused ? "running" : "paused" }));
+  return (
+    <div className="flex flex-col gap-1">
+      <Button type="button" variant={paused ? "default" : "outline"} disabled={busy} aria-label={`${paused ? "Resume" : "Pause"} ${name}`} aria-describedby={error ? errorId : undefined} onClick={move}>
+        {busy ? "Saving…" : paused ? "Resume run" : "Pause run"}
+      </Button>
+      <FormError id={errorId} message={error} />
+    </div>
   );
 }

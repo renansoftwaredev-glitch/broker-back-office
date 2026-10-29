@@ -175,3 +175,50 @@ export async function saveRate(input: { client_id: number; dollars: string }): P
     return { ok: true, data: { cents } };
   });
 }
+
+// Task R6e-1 (spec "Costs": seats, domains and seed accounts are typed in, "entered"): a month's amount in dollars, blank for not entered
+const monthly = (what: string) =>
+  z.string().trim().refine((t) => t === "" || (/^\d{1,5}(\.\d{1,2})?$/.test(t) && Number(t) <= 10000), `Enter ${what} a month in dollars, like 28 or 9.50, or leave it blank`);
+const costsSchema = z.object({ client_id: clientId, seats: monthly("the seats"), domains: monthly("the domains"), seeds: monthly("the seed inboxes") });
+const centsOf = (t: string) => (t === "" ? null : Math.round(Number(t) * 100));
+
+/** The month's entered costs (owners and admins): outreach workspace seats, domains and seed inboxes; a blank one is "not entered". */
+export async function saveOutreachCosts(input: { client_id: number; seats: string; domains: string; seeds: string }): Promise<
+  ActionResult<{ seats: number | null; domains: number | null; seeds: number | null }>
+> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(costsSchema, input);
+    const cents = { seats: centsOf(data.seats), domains: centsOf(data.domains), seeds: centsOf(data.seeds) };
+    const { error } = await supabase.rpc("outreach_costs_set", {
+      p_client_id: data.client_id, p_seats_cents: cents.seats as number, p_domains_cents: cents.domains as number, p_seeds_cents: cents.seeds as number,
+    });
+    if (error) throw dbFailure(error, "save the costs");
+    return { ok: true, data: cents };
+  });
+}
+
+const choiceSchema = z.object({
+  client_id: clientId, domain_id: recordId("Choose the domain"), choice: z.enum(["new_offer", "strength_4", "stop_email"], "Choose what happens next"),
+});
+
+/** Gate 2's owner choice (carry C233; owners): a new offer and another 1,000 sends, strength 4 for the next 200, or stop email on the domain. */
+export async function chooseGate2(input: { client_id: number; domain_id: number; choice: string }): Promise<ActionResult<{ choice: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(choiceSchema, input);
+    const { error } = await supabase.rpc("outreach_gate2_choose", { p_client_id: data.client_id, p_domain_id: data.domain_id, p_choice: data.choice });
+    if (error) throw dbFailure(error, "save the choice");
+    return { ok: true, data: { choice: data.choice } };
+  });
+}
+
+const suggestionSchema = z.object({ client_id: clientId, suggestion_id: recordId("Choose the suggestion"), use: z.boolean() });
+
+/** Use or Ignore a weekly suggestion (owners and admins): Use leaves the phrase out of the run's emails on that step from now on. */
+export async function decideSuggestion(input: { client_id: number; suggestion_id: number; use: boolean }): Promise<ActionResult<{ use: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(suggestionSchema, input);
+    const { error } = await supabase.rpc("outreach_suggestion_decide", { p_client_id: data.client_id, p_suggestion_id: data.suggestion_id, p_use: data.use });
+    if (error) throw dbFailure(error, "save the decision");
+    return { ok: true, data: { use: data.use } };
+  });
+}

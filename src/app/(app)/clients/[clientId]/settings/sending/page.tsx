@@ -1,6 +1,6 @@
 import { ArrowRight, CircleAlert, Info } from "lucide-react";
 import Link from "next/link";
-import { RateForm, SeedTestForm, SpamRateForm } from "@/components/prospecting/deliverability";
+import { CostsForm, RateForm, SeedTestForm, SpamRateForm } from "@/components/prospecting/deliverability";
 import { type EmailMode, EmailModeForm, PostalAddressForm, StopAllControl } from "@/components/prospecting/sending-controls";
 import { VoiceSection } from "@/components/prospecting/voice-section";
 import { AddDomainForm, ConnectMailboxForm, DomainList, type DomainRow, MailboxList, type MailboxRow } from "@/components/prospecting/sending-settings";
@@ -48,7 +48,10 @@ function returnedNotice(query: { connected?: unknown; error?: unknown }): { kind
 }
 
 type DomainRead = { id: number; domain: string; status: DomainRow["status"]; records: DomainRow["records"]; checked_at: string | null; links_aligned_at: string | null };
-type SettingsRead = { outreach_stopped: boolean; outreach_email_mode: EmailMode; postal_address: string | null; rate_cents_per_hour: number };
+type SettingsRead = {
+  outreach_stopped: boolean; outreach_email_mode: EmailMode; postal_address: string | null; rate_cents_per_hour: number;
+  cost_seats_cents: number | null; cost_domains_cents: number | null; cost_seeds_cents: number | null; // Task R6e-1: the entered costs
+};
 type MailboxRead = { id: number; domain_id: number; address: string | null; first_name: string; last_name: string; status: MailboxRow["status"]; readable: boolean; paused_reason: string | null;
   paused_kind: string | null; cap_today: number; paused_at: string | null; connected_at: string | null; ramp_cap: number; slowed_until: string | null; slowed_reason: string | null };
 type SeedRead = { id: number; mailbox_id: number; sent_at: string; spam: number; major_spam: number; passed: boolean };
@@ -84,13 +87,16 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
       .select("id, domain_id, address, first_name, last_name, status, readable, paused_reason, paused_kind, cap_today, paused_at, connected_at, ramp_cap, slowed_until, slowed_reason")
       .eq("client_id", clientId).order("id"),
     getClientTeam(clientId),
-    supabase.from("messaging_settings").select("outreach_stopped, outreach_email_mode, postal_address, rate_cents_per_hour").eq("client_id", clientId).maybeSingle(),
+    supabase.from("messaging_settings").select("outreach_stopped, outreach_email_mode, postal_address, rate_cents_per_hour, cost_seats_cents, cost_domains_cents, cost_seeds_cents")
+      .eq("client_id", clientId).maybeSingle(),
     supabase.from("seed_tests").select("id, mailbox_id, sent_at, spam, major_spam, passed").eq("client_id", clientId).order("sent_at", { ascending: false }).limit(50),
     supabase.from("postmaster_entries").select("id, domain_id, week_start, rate").eq("client_id", clientId).order("week_start", { ascending: false }).limit(12),
     supabase.rpc("postmaster_weeks", { p_client_id: clientId }),
   ]);
   if (settingsRead.error) throw new Error(`could not load the sending settings (${settingsRead.error.code})`);
-  const settings: SettingsRead = (settingsRead.data as SettingsRead | null) ?? { outreach_stopped: false, outreach_email_mode: "by_hand", postal_address: null, rate_cents_per_hour: 2500 };
+  const settings: SettingsRead = (settingsRead.data as SettingsRead | null) ?? {
+    outreach_stopped: false, outreach_email_mode: "by_hand", postal_address: null, rate_cents_per_hour: 2500, cost_seats_cents: null, cost_domains_cents: null, cost_seeds_cents: null,
+  };
   const zone = client.timezone;
   const now = new Date();
   const seeds = rows(seedRead, "load the seed tests") as SeedRead[];
@@ -322,6 +328,15 @@ export default async function SendingPage({ params, searchParams }: PageProps<"/
           <p className="meta max-w-prose">What an hour of a person&apos;s time costs. Results shows cost per booked call with money only and with person time at this rate.</p>
         </div>
         <RateForm clientId={clientId} cents={settings.rate_cents_per_hour} admin={powers.admin} />
+      </section>
+
+      {/* Task R6e-1 (spec "Costs"): what Results counts as entered: the outreach workspace seats, the domains and the seed inboxes */}
+      <section aria-labelledby="costs-title" className="card flex min-w-0 flex-col">
+        <div className="px-5 pt-4 pb-3 max-md:px-4">
+          <h2 id="costs-title" className="section-title">Costs you pay each month</h2>
+          <p className="meta max-w-prose">Results adds these, marked Entered, to the costs it measures (AI use and site checks).</p>
+        </div>
+        <CostsForm clientId={clientId} costs={{ seats: settings.cost_seats_cents, domains: settings.cost_domains_cents, seeds: settings.cost_seeds_cents }} admin={powers.admin} />
       </section>
 
       {/* EN428 C23: lane 2's writing voice (R6b-4), in its slot; it renders nothing until R6b-4 fills it */}

@@ -5,6 +5,7 @@ import { AttentionList } from "@/components/attention-list";
 import { EmptyState } from "@/components/empty-state";
 import { GettingStarted } from "@/components/getting-started";
 import { HqSystemHealth } from "@/components/hq-health";
+import { HqOutreach } from "@/components/hq-outreach";
 import { HqNumbers, HqTable } from "@/components/hq-panels";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import { loadAgencyChecklist } from "@/lib/home/load";
 import { needsYou } from "@/lib/hq/attention";
 import { loadHealth } from "@/lib/hq/health";
 import { loadHq } from "@/lib/hq/load";
+import { loadOutreachTile } from "@/lib/hq/outreach";
 import { filterHq, parseShow } from "@/lib/hq/summary";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -25,7 +27,8 @@ const SHOWING = { attention: "clients that need attention", renewals: "renewals 
 
 // The agency's front door (Task 98-1c, mock-98-hq): what needs a person first (every client's flags, the state deadlines of its funding
 // clients and its stuck funding files, each with one button to where it is fixed), then four numbers, then one row per client, then one
-// line of system health for owners. The tiles link here with ?show= (words only, no ids). Marking a deadline done or not applying happens on
+// line of system health for owners. The tiles link here with ?show= (words only, no ids). Task R6e-1: "Outreach needs you" for a member of
+// Trifecta's own account, under Needs you. Marking a deadline done or not applying happens on
 // the client's Funding HQ, where its official source is.
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const supabase = await createServerSupabase();
@@ -35,12 +38,13 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const hqClients = hq.then((read) => read.clients);
   hqClients.catch(() => {}); // unread for staff (no checklist): hq's own failure surfaces through the Promise.all below
   const rolesRead = getMemberRoles();
-  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows, health, ready] = await Promise.all([
+  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows, health, ready, outreach] = await Promise.all([
     hq,
     rolesRead,
     supabase.rpc("state_deadlines_due"),
     rolesRead.then((all) => (all.some((member) => member.role === "owner") ? loadHealth() : null)),
     rolesRead.then((all) => loadAgencyChecklist(all, hqClients)),
+    loadOutreachTile(),
   ]);
   const now = new Date();
   const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
@@ -101,6 +105,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
           aside={items.length > 0 && <AppLink href="/hq?show=attention#clients" className="inline-flex min-h-6 items-center text-sm">See every client&apos;s flags</AppLink>}
         />
       )}
+      {outreach && <HqOutreach tile={outreach} />}
       <HqNumbers tiles={tiles} money={money} clients={clients} />
       <section aria-labelledby="clients-heading" id="clients" className="flex scroll-mt-6 flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4">
