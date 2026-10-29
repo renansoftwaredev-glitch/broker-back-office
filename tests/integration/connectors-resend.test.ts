@@ -289,6 +289,40 @@ test("a domain on a later page of the account's domain list is found, never adde
   }
 });
 
+// Task R6d-3c (C243, the rule EN478 R2 gave the reply subdomain): Check again reads the sending domain first and asks Resend to verify it
+// only when it is not verified (a verify marks it pending while Resend checks, task-58-verify.md row 13); a pending or temporary_failure
+// read says nothing lasting, so a connected client stays connected and keeps sending; a record Resend could not find is lasting
+test("Check again leaves a verified sending domain read, and pending or temporary_failure keeps the connection as stored", async () => {
+  const { clientId, account, domain } = await resendClient("Resend recheck");
+  const sending = account.domains.find((d) => d.name === domain)!;
+  const verified = sending.verifyCalls;
+  sending.verifyTo = "pending";
+  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: true, words: "Verified" } });
+  expect(sending.verifyCalls).toBe(verified); // not verified again
+  expect((await connectionOf(clientId))!.status).toBe("connected");
+  for (const status of ["pending", "temporary_failure"]) {
+    [sending.status, sending.verifyTo] = [status, status];
+    expect(await check(clientId), status).toMatchObject({ ok: true, data: { sendable: false } });
+    expect((await connectionOf(clientId))!.status, status).toBe("connected");
+  }
+  // a connection still waiting stays pending on such a read (nothing is made connected by it)
+  ok(await admin.from("connections").update({ status: "pending" }).eq("client_id", clientId).eq("provider", "resend").select("id"), "waiting");
+  [sending.status, sending.verifyTo] = ["pending", "pending"];
+  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: false } });
+  expect((await connectionOf(clientId))!.status).toBe("pending");
+  // and one marked invalid whose key answers again is no longer invalid: only a connected client is kept as it was
+  ok(await admin.from("connections").update({ status: "invalid", last_error_code: "RESEND_HTTP_401" }).eq("client_id", clientId).eq("provider", "resend").select("id"), "invalid");
+  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: false } });
+  expect((await connectionOf(clientId))!.status).toBe("pending");
+  sending.verifyTo = undefined;
+  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: true } });
+  expect((await connectionOf(clientId))!.status).toBe("connected");
+  // records Resend could not find are lasting: the connection waits again
+  [sending.status, sending.verifyTo] = ["failed", "failed"];
+  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: false } });
+  expect((await connectionOf(clientId))!.status).toBe("pending");
+});
+
 test("email steps wait with nothing connected: there is no shared sender", async () => {
   const c = await client("Resend none");
   const { workflowId } = await emailContact(c);

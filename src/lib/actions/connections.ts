@@ -1653,8 +1653,12 @@ export async function checkResendDomain(input: { client_id: number }): Promise<A
     try {
       const id = await domainIdOf(client, saved.key, domain);
       if (!id) throw fail(RESEND_DOMAIN_GONE);
-      await verifyDomain(client, saved.key, id);
+      // Task R6d-3c (C243, EN478 R2's rule): read first; verify only one that is not verified yet (a verify marks it pending meanwhile)
       view = await readDomain(client, saved.key, id);
+      if (view.status !== "verified") {
+        await verifyDomain(client, saved.key, id);
+        view = await readDomain(client, saved.key, id);
+      }
     } catch (failure) {
       if (!(failure instanceof ProviderError)) throw failure;
       // the saved key no longer works: the card says so until the owner connects again
@@ -1669,7 +1673,10 @@ export async function checkResendDomain(input: { client_id: number }): Promise<A
     // the first time it can send, the member is written too: the connections trigger audits connection.connected (provider only) with
     // them, once (review I1)
     const first = view.sendable && saved.status !== "connected";
-    const replies = await saveResend(db, { status: view.sendable ? "connected" : "pending", ...(first && { connected_by: userId }) }, subdomain, "check Resend", true);
+    // C243: pending (Resend checking) and temporary_failure (it could not check) say nothing lasting: a connected client stays connected
+    const kept = saved.status === "connected" && (view.status === "pending" || view.status === "temporary_failure");
+    const status = view.sendable ? "connected" : kept ? saved.status : "pending";
+    const replies = await saveResend(db, { status, ...(first && { connected_by: userId }) }, subdomain, "check Resend", true);
     if (view.sendable) await resendVerified(db, client);
     return { ok: true, data: { ...view, dmarc: await dmarcOf(saved.from, domain), replies } };
   });
