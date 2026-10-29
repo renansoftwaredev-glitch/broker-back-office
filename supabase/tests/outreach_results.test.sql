@@ -252,6 +252,19 @@ insert into outreach_checks (client_id, lead_id, kind, reply_message_id, revisio
 insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id, created_at)
   select a, pg_temp.id('g3.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_g3a', 'S', 'Answer', dana, encode(sha256(convert_to('g3a', 'UTF8')), 'hex'),
          (select id from outreach_checks where kind = 'answer'), t + interval '34 minutes' from fx;
+-- X, an ai-agency account of the same agency that is not Trifecta's own: its run's email is never graded
+with d as (insert into sender_domains (client_id, domain) select x, 'x1.example' from fx returning client_id, id),
+     b as (insert into sender_mailboxes (client_id, domain_id, first_name, last_name, address, status, readable)
+           select client_id, id, 'Dana', 'Reyes', 'dana@x1.example', 'connected', true from d returning client_id, id),
+     r as (insert into outbound_runs (client_id, kind, name, status, email_mode) select x, 'prospecting', 'x run', 'running', 'automatic' from fx returning client_id, id),
+     k as (insert into contacts (client_id, first_name, email) select x, 'xia', 'xia@x1.example' from fx returning client_id, id),
+     l as (insert into outbound_leads (client_id, run_id, contact_id, state) select r.client_id, r.id, k.id, 'contacted' from r, k returning client_id, id, contact_id),
+     c as (insert into outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, subject, body)
+           select client_id, id, 'draft', 1, 1, encode(sha256(convert_to('S' || E'\n\n' || 'X', 'UTF8')), 'hex'), '{"sentences": [{"phrase": "greet_team", "slots": []}]}',
+                  'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', 'supported', 'S', 'X' from l returning client_id, id, lead_id)
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id, created_at)
+  select c.client_id, l.contact_id, 'email', 'out', 'outreach', 'sent', 'gmail', 'g_xia', 'S', 'X', b.id, encode(sha256(convert_to('xia', 'UTF8')), 'hex'), c.id, now()
+  from c join l on l.id = c.lead_id, b;
 select ok(not has_function_privilege('authenticated', 'public.outreach_grading_read()', 'execute'), 'members do not read the grading counts');
 set local role service_role;
 select results_eq($$ select step, sends, replies, phrase, with_sends, with_replies, sample_body from public.outreach_grading_read() order by step, phrase $$,
