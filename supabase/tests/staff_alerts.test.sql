@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(107);
+select plan(114);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -320,31 +320,65 @@ update messaging_settings set email_provider = 'gmail' where client_id = (select
 update agencies set is_demo = true where name = 'agency-1';
 select is(pg_temp.refused(pg_temp.job('44444444-4444-4444-4444-444444444444', 'email', 'booked')), 'DEMO', 'a demo agency: nothing goes');
 update agencies set is_demo = false where name = 'agency-1';
--- fix round (EN494 M6): a text held through the night is checked again at 8 AM
+-- fix round (EN494 M6, EN496 R1): a text held through the night is checked again at 8 AM, against the booking as it is then
 create function pg_temp.held(p_user text, p_appointment bigint, p_kind text, p_created interval, p_assignee boolean default true) returns bigint
 language sql as $$
   insert into private.staff_alert_jobs (client_id, appointment_id, user_id, channel, kind, assignee, starts_at, zone, created_at, due_at)
-  select a, p_appointment, p_user::uuid, 'sms', p_kind, p_assignee, at, (select day from zones), now() - p_created, now() from fx returning id
+  select a.client_id, a.id, p_user::uuid, 'sms', p_kind, p_assignee, a.starts_at, (select day from zones), now() - p_created, now()
+  from appointments a where a.id = p_appointment returning id
 $$;
+-- a booking of S's that M made (its own jobs taken away, so only the held one is in play)
+create function pg_temp.visit(p_at timestamptz) returns bigint language plpgsql as $$
+declare v bigint;
+begin
+  v := pg_temp.book((select visit from fx), '44444444-4444-4444-4444-444444444444', p_at, '11111111-1111-1111-1111-111111111111');
+  delete from private.staff_alert_jobs where appointment_id = v;
+  return v;
+end $$;
+-- a change after the held job that made no job of its own for this channel (the person does not text that kind): the jobs it made go
+create function pg_temp.unseen(p_held bigint, p_change text) returns bigint language plpgsql as $$
+begin
+  execute p_change;
+  delete from private.staff_alert_jobs x where x.appointment_id = (select appointment_id from private.staff_alert_jobs where id = p_held) and x.id > p_held;
+  return p_held;
+end $$;
 update user_alert_settings set sms_kinds = '{booked,cancelled,moved,confirmed,no_show}', others = true where user_id = '44444444-4444-4444-4444-444444444444';
-select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b1 from fx), 'moved', interval '9 hours')), 'HANDED_OUT',
-  'a held text with nothing newer is handed out at 8 AM');
-create temp table older as select pg_temp.held('44444444-4444-4444-4444-444444444444', (select b1 from fx), 'booked', interval '10 hours') as id;
-select pg_temp.held('44444444-4444-4444-4444-444444444444', (select b1 from fx), 'cancelled', interval '9 hours');
-select is(pg_temp.refused((select id from older)), 'SUPERSEDED', 'a held text a newer change of that booking replaced');
-update fx set b2 = pg_temp.book((select visit from fx), '44444444-4444-4444-4444-444444444444', date_trunc('hour', now()) - interval '1 hour', '11111111-1111-1111-1111-111111111111');
-delete from private.staff_alert_jobs where appointment_id = (select b2 from fx);
-select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b2 from fx), 'booked', interval '9 hours')), 'SUPERSEDED',
-  'a held text whose visit has started');
-select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b2 from fx), 'no_show', interval '8 hours')), 'HANDED_OUT',
-  'a held no-show still goes: a no-show comes after its start');
+create temp table v as select pg_temp.visit((select at from fx) + interval '1 day') as v1, pg_temp.visit((select at from fx) + interval '1 day 2 hours') as v2,
+  pg_temp.visit((select at from fx) + interval '1 day 4 hours') as v3, pg_temp.visit((select at from fx) + interval '1 day 6 hours') as v4,
+  pg_temp.visit((select at from fx) + interval '1 day 8 hours') as v5, pg_temp.visit((select at from fx) + interval '1 day 10 hours') as v6,
+  pg_temp.visit(date_trunc('hour', now()) - interval '1 hour') as ended, pg_temp.visit(now() - interval '30 minutes') as under_way;
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select v1 from v), 'booked', interval '9 hours')), 'HANDED_OUT',
+  'a held text the booking still matches, with nothing newer, goes at 8 AM');
+create temp table older as select pg_temp.held('44444444-4444-4444-4444-444444444444', (select v2 from v), 'booked', interval '10 hours') as id;
+select pg_temp.held('44444444-4444-4444-4444-444444444444', (select v2 from v), 'booked', interval '9 hours');
+select is(pg_temp.refused((select id from older)), 'SUPERSEDED', 'a held text a newer job of that booking replaced');
+select is(pg_temp.refused(pg_temp.unseen(pg_temp.held('44444444-4444-4444-4444-444444444444', (select v3 from v), 'booked', interval '9 hours'),
+                                         format('update appointments set status = %L where id = %s', 'cancelled', (select v3 from v)))), 'SUPERSEDED',
+  'EN496 R1: a held new booking, cancelled overnight with no cancel job of its own');
+select is(pg_temp.refused(pg_temp.unseen(pg_temp.held('44444444-4444-4444-4444-444444444444', (select v4 from v), 'booked', interval '9 hours'),
+                                         format('update appointments set starts_at = starts_at + interval %L, ends_at = ends_at + interval %L where id = %s', '1 hour', '1 hour', (select v4 from v)))),
+  'SUPERSEDED', 'EN496 R1: a held new booking, moved overnight with no move job: its time is not the booking''s');
+select is(pg_temp.refused(pg_temp.unseen(pg_temp.held('44444444-4444-4444-4444-444444444444', (select v5 from v), 'booked', interval '9 hours'),
+                                         format('update appointments set assigned_user_id = %L where id = %s', '55555555-5555-5555-5555-555555555555', (select v5 from v)))),
+  'SUPERSEDED', 'EN496 R1: a held new booking, given to someone else overnight');
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select v6 from v), 'cancelled', interval '9 hours')), 'SUPERSEDED',
+  'EN496 R1: a held cancellation of a booking that is on (set on again)');
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select v6 from v), 'no_show', interval '9 hours')), 'SUPERSEDED',
+  'EN496 R1: a held no-show of a booking not marked no-show');
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select ended from v), 'booked', interval '9 hours')), 'SUPERSEDED',
+  'a held text whose visit has ended (EN496: the end, not the start)');
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select under_way from v), 'booked', interval '9 hours')), 'HANDED_OUT',
+  'a held text whose visit is under way still goes');
+select is(pg_temp.refused(pg_temp.unseen(pg_temp.held('44444444-4444-4444-4444-444444444444', (select ended from v), 'no_show', interval '8 hours'),
+                                         format('update appointments set status = %L where id = %s', 'no_show', (select ended from v)))), 'HANDED_OUT',
+  'a held no-show still goes after its visit''s end');
 create temp table pair as select pg_temp.job('44444444-4444-4444-4444-444444444444', 'sms', 'booked', (select day from zones)) as first;
 select pg_temp.job('44444444-4444-4444-4444-444444444444', 'sms', 'moved', (select day from zones));
 select is(pg_temp.refused((select first from pair)), 'HANDED_OUT', 'a text never held goes though a newer one follows: it said what was just true');
 select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b3 from fx), 'cancelled', interval '9 hours', false)), 'HANDED_OUT',
   'someone else''s booking on a calendar the person is still on');
 delete from calendar_members where calendar_id = (select team from fx) and user_id = '44444444-4444-4444-4444-444444444444';
-select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b3 from fx), 'moved', interval '9 hours', false)), 'SUPERSEDED',
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b3 from fx), 'cancelled', interval '9 hours', false)), 'SUPERSEDED',
   'someone else''s booking on a calendar the person has left');
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, s.owner_user_id, s.id from calendars k join availability_schedules s on s.client_id = k.client_id
@@ -447,6 +481,8 @@ update agencies set is_demo = false where name = 'agency-1';
 
 -- ---------------------------------------------------------------- I1: a reply from a staff member's checked cell (EN494)
 
+update user_call_settings set cell_e164 = '+13125550190' where user_id = '44444444-4444-4444-4444-444444444444';
+
 set local role service_role;
 select is(array[staff_cell_of_client((select a from fx), '+13125550190'), staff_cell_of_client((select a from fx), '+13125550191'),
                 staff_cell_of_client((select a from fx), '+13125550101'), staff_cell_of_client((select c from fx), '+13125550190')],
@@ -457,6 +493,11 @@ set local role service_role;
 select is(staff_cell_of_client((select a from fx), '+13125550191'), false, 'nor a person who left the client');
 reset role;
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '55555555-5555-5555-5555-555555555555' from clients where name = 'A';
+update user_call_settings set cell_e164 = '+13125550194' where user_id = '44444444-4444-4444-4444-444444444444';
+set local role service_role;
+select is(staff_cell_of_client((select a from fx), '+13125550190'), false, 'EN496 R3: nor a checked cell My calls no longer holds');
+reset role;
+update user_call_settings set cell_e164 = '+13125550190' where user_id = '44444444-4444-4444-4444-444444444444';
 
 -- ---------------------------------------------------------------- grants
 

@@ -19,10 +19,10 @@
 --    agency sends nothing; an email needs the client's sender and an address that never bounced; a text the client's own Twilio texting,
 --    approved, never a funding or credit-repair client (texts through GoHighLevel reach contacts only), a checked cell that never texted
 --    STOP, and waits through the person's quiet hours (9 PM to 8 AM [A] in their zone; no kind is urgent [A]). A job begun whose outcome
---    was lost is never sent again (its message unknown); one claimed 5 times [A] with no outcome gives up. Fix round (EN494 M6): a text held
---    through the night is dropped (SUPERSEDED) when a newer change of that booking replaced it, when its visit has started, or when the
---    booking is someone else's on a calendar the person has left. M1: the words name the service, else the calendar, never the title a
---    person typed.
+--    was lost is never sent again (its message unknown); one claimed 5 times [A] with no outcome gives up. Fix rounds (EN494 M6, EN496 R1):
+--    a text held through the night is dropped (SUPERSEDED) when a newer job of that booking replaced it, when the booking no longer says what
+--    the text says (its status, its time, its person), when its visit has ended, or when the booking is someone else's on a calendar the
+--    person has left. M1: the words name the service, else the calendar, never the title a person typed.
 --  * public.staff_alert_begin and public.staff_message_done (service role): the message row before the send (purpose internal, no contact,
 --    so it never reaches a conversation or a contact's timeline) and its outcome after.
 --  * public.my_alerts (members): Settings, My appointment alerts: the person's kinds, the opt-in, their My calls cell, whether a code
@@ -233,12 +233,14 @@ $$;
 revoke execute on function public.my_alerts(bigint) from public, anon, authenticated, service_role;
 grant execute on function public.my_alerts(bigint) to authenticated;
 
--- EN494 I1: true when p_phone is the checked cell of someone who works on p_client_id (src/lib/connectors/sms-inbound.ts: their reply
--- records its opt-out or opt-in and nothing else). A customer who shares that number is read as the team member.
+-- EN494 I1: true when p_phone is the checked cell of someone who works on p_client_id, while My calls still holds it (EN496 R3: the test
+-- of private.staff_cell). src/lib/connectors/sms-inbound.ts asks only for a number no contact of the client has (EN496 R2), and then
+-- records the reply's opt-out or opt-in and nothing else.
 create function public.staff_cell_of_client(p_client_id bigint, p_phone text) returns boolean
 language sql stable security definer set search_path = ''
 as $$
   select exists (select 1 from public.user_alert_settings s
+                 join public.user_call_settings c on c.user_id = s.user_id and c.cell_e164 = s.verified_cell
                  where s.verified_cell = p_phone and p_client_id in (select private.client_ids_of(s.user_id)));
 $$;
 revoke execute on function public.staff_cell_of_client(bigint, text) from public, anon, authenticated, service_role;
@@ -373,12 +375,20 @@ begin
     return query select 'TURNED_OFF'::text, null::timestamptz, null::text;
     return;
   end if;
-  -- EN494 M6: a job held through the person's night (due later than it was made) that no longer says what is true
+  -- EN494 M6, EN496 R1: a job held through the person's night (due later than it was made) that no longer says what is true: a newer job
+  -- of that booking, person and channel; or the booking as it is now: a booking (booked, again, moved, confirmed) no longer on, at another
+  -- time, or whose visit has ended (EN496: the end, not the start); a cancellation of a booking that is not cancelled; a no-show of one not
+  -- marked no-show; the person's own booking now someone else's
   if j.due_at > j.created_at
      and (exists (select 1 from private.staff_alert_jobs x
                   where x.appointment_id = j.appointment_id and x.user_id = j.user_id and x.channel = j.channel and x.id > j.id)
           or exists (select 1 from public.appointments a
-                     where a.id = j.appointment_id and j.kind in ('booked', 'again', 'moved', 'confirmed') and a.starts_at <= now())
+                     where a.id = j.appointment_id
+                       and ((j.kind in ('booked', 'again', 'moved', 'confirmed')
+                             and (a.status not in ('booked', 'confirmed') or a.starts_at is distinct from j.starts_at or a.ends_at <= now()))
+                            or (j.kind = 'cancelled' and a.status <> 'cancelled')
+                            or (j.kind = 'no_show' and a.status <> 'no_show')
+                            or (j.assignee and a.assigned_user_id is distinct from j.user_id)))
           or (not j.assignee and not exists (select 1 from public.appointments a join public.calendar_members m on m.calendar_id = a.calendar_id
                                              where a.id = j.appointment_id and m.user_id = j.user_id))) then
     return query select 'SUPERSEDED'::text, null::timestamptz, null::text;
