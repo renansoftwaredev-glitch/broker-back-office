@@ -438,6 +438,10 @@ export const REASON_TEXT: Record<string, string> = {
   OB054: "their reply asked us to wait, so the follow-up waits until the day after the date they gave",
   // Task R6f-1 (carry C248): an answer only to the address that wrote
   OB059: "an answer goes only to the address the reply came from, and the contact's email is not that address now",
+  // Task R6f-1 fix round (Ruling EN491): a later send that waited too long (M2), a newer reply (M5), someone else at the business (M4)
+  OB060: "the answer waited too long to go by itself (3 business days), so a person presses Send again",
+  OB061: "they wrote again since, so their newest reply is the one answered",
+  OB062: "someone else at the business wrote this reply; add them as a contact to answer them",
   // Task R6e-1 (carry C233; weekly grading): a person's choice or decision, never a run's reason; said for completeness
   OB056: "only a failed gate 2 that waits for an owner's choice takes one",
   OB057: "no offer phrase went in the round's first emails, so there is no offer to change",

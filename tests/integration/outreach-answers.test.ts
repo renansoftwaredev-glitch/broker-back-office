@@ -595,3 +595,83 @@ test("C252: a later automatic reply voids the out-of-office wait and wakes the f
   const woken = ok(await admin.from("enrollments").select("next_run_at").eq("id", run).single(), "the follow-up");
   expect(Date.parse(woken.next_run_at!)).toBeLessThanOrEqual(Date.now());
 }, 120_000);
+
+// ---------------------------------------------------------------- Task R6f-1 fix round (Ruling EN491: I1, M2, M4, M5)
+
+const outsOf = async (contactId: number) => ok(await admin.from("messages").select("id").eq("contact_id", contactId).eq("direction", "out"), "their emails").length;
+
+test("EN491 I1: an interested reply leaves the follow-up held for an earlier wait asleep; message.replied ends the sequence; nothing is sent", async () => {
+  const back = new Date(Date.now() + 10 * DAY);
+  const words = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" }).format(back);
+  const s = await freshLead();
+  await replied(s, "out of office", `I am out of the office until ${words}.`);
+  const run = ok(await admin.from("enrollments").select("id").eq("contact_id", s.contactId).eq("workflow_id", workflowId).single(), "its sequence").id;
+  const asleep = new Date(back.getTime() + DAY).toISOString();
+  ok(await admin.from("enrollments").update({ error_code: "OB054", next_run_at: asleep }).eq("id", run).select("id"), "held for the wait");
+  const before = await outsOf(s.contactId);
+  await replied(s, "interested", "Back early. Yes, send over what you found.");
+  // labelled: the held step is not due, so an engine tick before the matcher sends nothing
+  expect(Date.parse(ok(await admin.from("enrollments").select("next_run_at").eq("id", run).single(), "the follow-up").next_run_at!)).toBeGreaterThan(Date.now());
+  await tick({ providers: { email: fakeEmail().sender } });
+  expect(await outsOf(s.contactId)).toBe(before);
+  for (let j = 0; j < 5 && (await admin.rpc("engine_match_events", { p_limit: 50 })).data; j++);
+  expect(ok(await admin.from("enrollments").select("status").eq("id", run).single(), "the sequence").status).not.toBe("active");
+  await tick({ providers: { email: fakeEmail().sender } });
+  expect(await outsOf(s.contactId)).toBe(before);
+}, 120_000);
+
+const unusedLinks = (contactId: number) =>
+  (superuserQuery(`select count(*)::int as n from private.booking_once where contact_id = ${contactId} and used_at is null`) as { n: number }[])[0]!.n;
+const triedOutcomes = (checkId: number) =>
+  (superuserQuery(`select after ->> 'outcome' as outcome from public.audit_log where action = 'outreach.answer_send_later_tried' and object_id = '${checkId}' order by id`) as
+    { outcome: string }[]).map((r) => r.outcome);
+
+test("EN491 M2: a held try waits again and leaves no link, each try audited; 3 business days after the press it is back in Needs you", async () => {
+  const { s, answerId } = await heldAnswer();
+  expect(unusedLinks(s.contactId)).toBe(0); // the press was held: its link is gone
+  superuserExec(CLOSED);
+  try {
+    await timeCame(answerId);
+    expect(await runAnswers()).toMatchObject({ held: 1, sent: 0 });
+  } finally {
+    superuserExec(OPEN);
+  }
+  expect(await laterOfCheck(answerId)).toEqual({ send_at: expect.any(String), send_code: "OUTREACH_WINDOW" });
+  expect(unusedLinks(s.contactId)).toBe(0);
+  expect(triedOutcomes(answerId)).toEqual(["OUTREACH_WINDOW"]);
+  ok(await admin.from("outreach_checks").update({ send_pressed_at: new Date(Date.now() - 6 * DAY).toISOString() }).eq("id", answerId).select("id"), "pressed 6 days ago");
+  await timeCame(answerId);
+  const sent = google.sent.length;
+  expect(await runAnswers()).toMatchObject({ back: 1, sent: 0 });
+  expect(google.sent).toHaveLength(sent);
+  expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: "OB060" });
+  expect(triedOutcomes(answerId)).toEqual(["OUTREACH_WINDOW", "OB060"]);
+}, 120_000);
+
+test("EN491 M5: once they wrote again, the earlier answer never goes by itself; their newer reply has its own answer", async () => {
+  const { s, answerId } = await heldAnswer();
+  const newer = await replied(s, "has a question", "One more question: do you work on weekends?");
+  await timeCame(answerId);
+  const sent = google.sent.length;
+  expect(await runAnswers()).toMatchObject({ back: 1, sent: 0 });
+  expect(google.sent).toHaveLength(sent);
+  expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: "OB061" });
+  expect(await answerOf(newer)).toMatchObject({ rules_result: "passed" });
+}, 120_000);
+
+test("EN491 M4: a reply someone else at the business wrote is refused in the ruling's words; nothing goes", async () => {
+  const s = await freshLead();
+  model("interested");
+  const gmailId = google.deliver({ from: `Pat Owner <pat@harbor-air-${RUN}-${s.n}.example>`, subject: `Re: About the Harbor Air ${s.n} website`,
+    text: "I run the place. Yes, send it over.", threadId: s.gmailId });
+  expect(await pollMailbox(db(), mailboxId)).toMatchObject({ read: 1 });
+  const replyId = ok(await admin.from("messages").select("id, contact_id").eq("provider", "gmail").eq("provider_id", gmailId).single(), "the reply");
+  expect(replyId.contact_id).toBe(s.contactId); // filed on the contact whose email it answers
+  const answer = await answerOf(replyId.id);
+  const sent = google.sent.length;
+  session.client = owner.client;
+  expect(await sendAnswerAction({ client_id: own, check_id: answer.id, request_id: randomUUID() }))
+    .toEqual({ ok: false, error: "Someone else at the business wrote this reply; add them as a contact to answer them." });
+  expect(google.sent).toHaveLength(sent);
+  expect(await laterOfCheck(answer.id)).toEqual({ send_at: null, send_code: "OB062" });
+}, 120_000);

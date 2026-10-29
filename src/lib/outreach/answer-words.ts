@@ -24,7 +24,8 @@ export function answerOutcomeWords(outcome: AnswerOutcome, when: (iso: string) =
     case "unknown":
       return `It is not known whether the answer went (${reasonText(outcome.reason)}). Look in the mailbox's Sent folder before sending it again.`;
     default:
-      return `Not sent: ${reasonText(outcome.reason)}.`;
+      // fix round (EN491 M4): someone else at the business wrote the reply: said as the ruling words it
+      return Object.hasOwn(ANSWER_REFUSALS, outcome.reason) ? ANSWER_REFUSALS[outcome.reason]! : `Not sent: ${reasonText(outcome.reason)}.`;
   }
 }
 
@@ -36,6 +37,10 @@ export const ANSWER_REFUSALS: Readonly<Record<string, string>> = {
   "55000": "This answer changed or was sent already. Reload to see it.",
   "42501": "This answer was not found. Reload to see the newest.",
   CR007: "Only owners, admins, the run's reviewers and the person whose mailbox got the reply send its answer.",
+  // fix round (Ruling EN491): its later send waited too long (M2), they wrote again (M5), someone else at the business wrote it (M4)
+  OB060: "It waited too long to go by itself (3 business days): press Send again.",
+  OB061: "They wrote again since: answer their newest reply.",
+  OB062: "Someone else at the business wrote this reply; add them as a contact to answer them.",
 };
 
 const laterLine = (from: string) => `Send when the window opens: it goes by itself from ${from}, through both checks and the sending rules again.`;

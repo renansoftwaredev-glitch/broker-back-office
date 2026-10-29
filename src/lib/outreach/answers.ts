@@ -336,12 +336,12 @@ export async function sendAnswer(
   const once = newLinkToken();
   const { data, error } = await people.rpc("outreach_answer_send", { p_client_id: input.clientId, p_check_id: input.checkId, p_link_hash: once.hash });
   if (error || !data) throw new DbError("send the answer", error?.code);
-  return keepLater(db, input.checkId, await deliver(db, data as AnswerSend, { ...input, once }));
+  return keepLater(db, input.checkId, await deliver(db, data as AnswerSend, { ...input, once }), "press", once.hash);
 }
 
 // outreach_answer_send_later's refusals: the same checks as a person's Send (who may send it, the newest version, both checks, current facts,
-// not gone, a reply that asks for an answer)
-const LATER_REFUSALS = new Set(["CR007", "55000", "OB024", "OB033", "OB055"]);
+// not gone, a reply that asks for an answer); fix round (EN491): within 3 business days of the press (OB060), and no newer reply (OB061)
+const LATER_REFUSALS = new Set(["CR007", "55000", "OB024", "OB033", "OB055", "OB060", "OB061"]);
 
 /**
  * Task R6f-1 (carry C244): the answers job's later send of answer `checkId`, held after a person's Send, once its time came:
@@ -353,7 +353,7 @@ export async function sendAnswerLater(db: ScopedDb, input: { checkId: number; no
   const once = newLinkToken();
   const { data, error } = await db.rpc("outreach_answer_send_later", { p_check_id: input.checkId, p_link_hash: once.hash });
   if (error) {
-    if (error.code && LATER_REFUSALS.has(error.code)) return keepLater(db, input.checkId, { status: "blocked", reason: error.code });
+    if (error.code && LATER_REFUSALS.has(error.code)) return keepLater(db, input.checkId, { status: "blocked", reason: error.code }, "later", null);
     throw new DbError("send the held answer", error.code);
   }
   if (!data) return null;
@@ -363,15 +363,20 @@ export async function sendAnswerLater(db: ScopedDb, input: { checkId: number; no
     outcome = await deliver(db, answer, { checkId: input.checkId, userId: answer.user_id, requestId: randomUUID(), now: input.now, once });
   } catch (failure) {
     // it was taken: back in Needs you with the failure's code (never left looking held); the job logs it
-    await keepLater(db, input.checkId, { status: "failed", reason: failureCode(failure) });
+    await keepLater(db, input.checkId, { status: "failed", reason: failureCode(failure) }, "later", once.hash);
     throw failure;
   }
-  return keepLater(db, input.checkId, outcome);
+  return keepLater(db, input.checkId, outcome, "later", once.hash);
 }
 
-// C244: what a Send left for later, kept on the answer (laterOf)
-async function keepLater(db: ScopedDb, checkId: number, outcome: AnswerOutcome): Promise<AnswerOutcome> {
-  const { error } = await db.update("outreach_checks", laterOf(outcome)).eq("id", checkId).eq("kind", "answer");
+// C244: what a Send left for later, kept on the answer (laterOf) by its one writer, outreach_answer_later_set (fix round EN491 M3); the try's
+// one-time link goes when nothing went with it (M2: held, blocked or failed; one that may have gone keeps it), and a later try is audited
+async function keepLater(db: ScopedDb, checkId: number, outcome: AnswerOutcome, attempt: "press" | "later", linkHash: string | null): Promise<AnswerOutcome> {
+  const later = laterOf(outcome);
+  const unused = outcome.status === "held" || outcome.status === "blocked" || outcome.status === "failed";
+  const { error } = await db.rpc("outreach_answer_later_set", {
+    p_check_id: checkId, p_at: later.send_at as string, p_code: later.send_code as string, p_try: attempt, p_link_hash: (unused ? linkHash : null) as string,
+  });
   if (error) throw new DbError("keep the answer's later send", error.code);
   return outcome;
 }

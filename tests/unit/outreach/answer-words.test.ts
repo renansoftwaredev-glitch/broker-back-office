@@ -50,6 +50,11 @@ describe("laterOf and laterWords", () => {
   test("back in Needs you: a refusal in its own words, a gate code as the gate says it", () => {
     expect(laterWords(null, "OB033", when)).toBe("This answer quotes a fact that is out of date or no longer open. Edit it to leave that fact out.");
     expect(laterWords(null, "OB059", when)).toBe("Not sent: an answer goes only to the address the reply came from, and the contact's email is not that address now.");
+    // fix round (Ruling EN491): M4 someone else at the business wrote it; M2 it waited too long; M5 they wrote again
+    expect(laterWords(null, "OB062", when)).toBe("Someone else at the business wrote this reply; add them as a contact to answer them.");
+    expect(laterWords(null, "OB060", when)).toBe("It waited too long to go by itself (3 business days): press Send again.");
+    expect(laterWords(null, "OB061", when)).toBe("They wrote again since: answer their newest reply.");
+    expect(answerOutcomeWords({ status: "blocked", reason: "OB062" }, when)).toBe("Someone else at the business wrote this reply; add them as a contact to answer them.");
     expect(laterWords(null, "toString", when)).toBe("Not sent: something went wrong."); // never a property of the words' object
   });
   test("nothing waiting, nothing said", () => expect(laterWords(null, null, when)).toBeNull());

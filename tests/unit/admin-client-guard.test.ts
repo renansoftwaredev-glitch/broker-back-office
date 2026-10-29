@@ -763,7 +763,9 @@ test("the Replies actions and the answer's editor reach the service role only af
 // Task R6f-1 (carry C244): and the held answer's later send, outreach_answer_send_later, the same way
 test("outreach_yes_start, outreach_reply_wait and outreach_answer_send_later are called only from answers.ts, through scopedDb", () => {
   const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
-  for (const name of ["outreach_yes_start", "outreach_reply_wait", "outreach_answer_send_later"]) {
+  // fix round (EN491 M3): and what a Send leaves for later, written only by outreach_answer_later_set: answers.ts never updates outreach_checks
+  expect(readFileSync("src/lib/outreach/answers.ts", "utf8")).not.toMatch(/\.update\(\s*["']outreach_checks["']/);
+  for (const name of ["outreach_yes_start", "outreach_reply_wait", "outreach_answer_send_later", "outreach_answer_later_set"]) {
     // every call, whatever client makes it (the names also appear in comments)
     const calls = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\s*\\.\\s*rpc\\(\\s*["'\`]${name}["'\`]`, "g")) ?? []).map((m) => `${f}: ${m}`));
     expect(calls).toEqual([`src/lib/outreach/answers.ts: db.rpc("${name}"`]);
