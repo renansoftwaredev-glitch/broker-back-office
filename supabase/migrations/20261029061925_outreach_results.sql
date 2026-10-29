@@ -219,17 +219,21 @@ create function public.outreach_grading_read()
 returns table (client_id bigint, run_id bigint, step int, sends int, replies int, phrase text, with_sends int, with_replies int, sample_body text, sample_structure jsonb)
 language sql stable security definer set search_path = ''
 as $$
-  with went as (
+  -- Trifecta's own account(s) once, before any message is read (the gate's integration run: the test once per message timed out, 57014)
+  with own as materialized (
+    select k.id from public.clients k
+    where k.deleted_at is null and k.pack_key = 'ai-agency' and k.agency_id = (select s.own_agency_id from private.platform_settings s)
+      and private.is_trifecta_account(k.id)),
+  went as (
     select m.client_id, l.run_id, m.contact_id, m.created_at, m.id, c.body, c.structure,
            row_number() over (partition by m.client_id, m.contact_id order by m.created_at, m.id) as step,
            lead(m.created_at) over (partition by m.client_id, m.contact_id order by m.created_at, m.id) as next_at
-    from public.messages m
+    from own
+    join public.messages m on m.client_id = own.id
     join public.outreach_checks c on c.client_id = m.client_id and c.id = m.check_id and c.kind = 'draft'
     join public.outbound_leads l on l.client_id = c.client_id and l.id = c.lead_id
     join public.outbound_runs r on r.client_id = l.client_id and r.id = l.run_id and r.kind = 'prospecting' and r.status in ('running', 'paused')
-    join public.clients k on k.id = m.client_id and k.deleted_at is null
-    where m.purpose = 'outreach' and m.direction = 'out' and m.status in ('sent', 'delivered', 'undelivered', 'unknown')
-      and private.is_trifecta_account(m.client_id)),
+    where m.purpose = 'outreach' and m.direction = 'out' and m.status in ('sent', 'delivered', 'undelivered', 'unknown')),
   graded as (
     select w.*,
            exists (select 1 from public.messages x where x.client_id = w.client_id and x.contact_id = w.contact_id and x.direction = 'in'
