@@ -89,6 +89,10 @@ select pg_temp.reply('c_before', 'A', 'not_now', (select today from fx));
 select pg_temp.answer('c_before', now() - interval '2 days');
 select pg_temp.reply('c_away', 'A', 'not_now', (select today from fx));
 select pg_temp.again('c_away', 'out_of_office');
+-- c_sms: a later inbound message that came through no outreach mailbox (a text, say) is no newer reply
+select pg_temp.reply('c_sms', 'A', 'not_now', (select today from fx));
+select pg_temp.again('c_sms', 'interested');
+update messages set mailbox_id = null where provider_id = 'again_c_sms';
 -- not due: c_tomorrow (its day is tomorrow); c_drafted (an answer drafted today); c_went (an answer that went, drafted before the day);
 -- c_wrote (a newer reply a person wrote); c_new (a newer reply not labelled yet); c_interested (not a not-now reply); c_x (not Trifecta's own
 -- account)
@@ -113,7 +117,7 @@ select pg_temp.reply('c_noday', 'A', 'not_now', null);
 set local role service_role;
 create temp table due as select * from public.outreach_later_due(now());
 reset role;
-select is((select string_agg(k, ',' order by k) from due join ids on ids.id = due.message_id), 'c_away,c_before,c_due,c_running',
+select is((select string_agg(k, ',' order by k) from due join ids on ids.id = due.message_id), 'c_away,c_before,c_due,c_running,c_sms',
           'C251: due are the not-now replies of the own account whose day came, with no answer drafted on it or sent, still the newest a person wrote');
 select results_eq($$ select url, pack_key, day_start = (select day_start from fx), audit_status, audit_started_at is null from due where message_id = pg_temp.id('c_due') $$,
                   $$ values ('https://c_due.example/', 'hvac', true, null::text, true) $$,
