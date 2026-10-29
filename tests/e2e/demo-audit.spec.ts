@@ -75,4 +75,28 @@ test.describe.serial("the demo audit", () => {
     await hydrated(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
+
+  // Task R6e-1 (docs/demo.md "Prospecting", Results): the demo run's results as its first days look: the finding numbers, no email yet, the
+  // month's entered and measured costs, no cost per booked call yet, the by-source rows too few to judge. axe at 1440 and 390.
+  test("the demo run's results: the finding numbers, no email yet, the entered costs, too few to judge", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, admin);
+    await open(page, `/clients/${clientId}/prospecting/results`);
+    await expect(page.getByText("No prospecting email has gone yet. The finding numbers count from the first day.")).toBeVisible();
+    await expect(page.getByRole("list", { name: "Finding" }).getByRole("listitem")).toHaveText([/Businesses pulled\s*12$/, /Fit the run\s*7$/, /Email on their own site\s*5$/, /Finished leads\s*5$/]);
+    await expect(page.getByText("No emails sent yet. 1 lead approved so far; outreach results start with the first send.")).toBeVisible();
+    const costs = page.getByRole("table", { name: "Costs this month" });
+    await expect(costs.getByRole("row", { name: /Outreach workspace seats/ })).toContainText(/Entered\s*\$28\.00/);
+    await expect(costs.getByRole("row", { name: /Outreach domains/ })).toContainText(/Entered\s*\$3\.00/);
+    await expect(costs.getByRole("row", { name: /Seed inboxes/ })).toContainText(/Entered\s*\$9\.00/);
+    await expect(page.getByText("Money only").locator("..")).toContainText("—");
+    await expect(page.getByRole("table", { name: "Results by source" }).getByRole("row", { name: /Open map data/ })).toContainText("Too few to judge (0 of 100)");
+    await expect(page.getByText("No outreach domain yet.")).toBeVisible();
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await hydrated(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await axe(page);
+  });
 });

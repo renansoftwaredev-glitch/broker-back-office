@@ -162,6 +162,11 @@ and Settings → Data sources (Task R6a-7); no other account has either. It hold
   is not asked in the demo.
 - **New run** works on the demo's account, but its preview finds nothing: the demo imports no open map data, so it reads "Free steps ran on
   0 of today's businesses".
+- **Results** (Task R6e-1) shows the run as its first days look: the finding numbers (12 businesses pulled, 7 that fit the run, 5 with an
+  email on their own site, 5 finished leads, and why the rest didn't make it), "No emails sent yet" with the one approved lead, this month's
+  costs (the seats $28, domains $3 and seed inboxes $9 entered on Settings → Sending, and the AI use and light checks measured), no cost per
+  booked call yet, the budgets, and the by-source rows reading "Too few to judge (0 of 100)". The demo sends nothing, so no pilot gate or
+  weekly suggestion shows.
 
 ## The team
 

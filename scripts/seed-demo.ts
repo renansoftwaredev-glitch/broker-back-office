@@ -826,6 +826,9 @@ async function seedProspecting(db: Db, owner: DemoUser, plan: DemoClient, ids: S
     } as never).select("id").single(),
     "add the prospecting run",
   );
+  // Task R6e-1: the month's entered costs, as an owner types them on Settings, Sending (Results shows them as Entered)
+  must(await db.from("messaging_settings").upsert({ client_id: clientId, cost_seats_cents: p.costs.seatsCents, cost_domains_cents: p.costs.domainsCents,
+    cost_seeds_cents: p.costs.seedsCents }, { onConflict: "client_id" }).select("client_id"), "enter the month's prospecting costs");
   let emails = 0;
   for (const l of p.leads) {
     const createdAt = new Date(now.getTime() - l.foundHoursAgo * 3_600_000).toISOString();

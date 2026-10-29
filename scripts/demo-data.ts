@@ -1894,6 +1894,8 @@ export type DemoProspectingPlan = {
   today: string; // the account's day the counts are of
   sender: { firstName: string; name: string }; // the fictional sender the demo's first emails are written for
   postalAddress: string;
+  // Task R6e-1: the month's costs an owner entered (Results labels them Entered): the spec's outreach workspace seats, domains and seed inboxes
+  costs: { seatsCents: number; domainsCents: number; seedsCents: number };
 };
 
 /**
@@ -1916,6 +1918,7 @@ export function demoProspecting(client: DemoClient, now: Date): DemoProspectingP
     today,
     sender: { firstName: "Jordan", name: "Jordan Hale" },
     postalAddress: "PO Box 2210, Tampa, FL 33601",
+    costs: { seatsCents: 2800, domainsCents: 300, seedsCents: 900 },
     leads: [
       { name: "Kestrel Air & Heat (Demo)", domain: "kestrelair.example", trade: "hvac", city: "Brandon", phone: "+18135550142", foundHoursAgo: 2, state: "ready", hook: "only_phone",
         licence: { number: "CAC1820417", expires: "2028-08-31" } },
