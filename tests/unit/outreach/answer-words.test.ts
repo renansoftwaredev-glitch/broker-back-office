@@ -2,7 +2,7 @@
 // the Replies board. A failed Rules or Fact check blocks the send (never a warning); Check again only while the Fact check could not run; a
 // fact no longer current blocks it too. What a person's Send did, and the wait a "not now" or out-of-office reply asked for.
 import { describe, expect, test } from "vitest";
-import { answerOutcomeWords, answerState, draftedBeforeDay, taskReplyLink, waitCame, waitWords } from "@/lib/outreach/answer-words";
+import { type AnswerOutcome, answerOutcomeWords, answerState, draftedBeforeDay, laterOf, laterWords, taskReplyLink, waitCame, waitWords } from "@/lib/outreach/answer-words";
 import { claimProblems } from "@/lib/funding/claims";
 
 const passed = { rulesResult: "passed", factResult: "supported", passed: true, stale: false, problems: [], factReasons: [] };
@@ -30,14 +30,40 @@ describe("answerState: Send only once both checks passed", () => {
   test("a fact no longer current blocks it", () => expect(answerState({ ...passed, stale: true })).toMatchObject({ state: "stale", send: false }));
 });
 
+// Task R6f-1 (carry C244): what a Send leaves for later, and its words on the board
+describe("laterOf and laterWords", () => {
+  const at = "2026-10-29T13:00:00Z";
+  test.each([
+    [{ status: "sent", messageId: 1 }, { send_at: null, send_code: null }],
+    [{ status: "demo", messageId: 1 }, { send_at: null, send_code: null }],
+    [{ status: "held", reason: "OUTREACH_WINDOW", until: at }, { send_at: at, send_code: "OUTREACH_WINDOW" }],
+    [{ status: "held", reason: "OUTREACH_STOPPED", until: at }, { send_at: at, send_code: "OUTREACH_STOPPED" }],
+    [{ status: "held", reason: "OUTREACH_DUPLICATE", until: at }, { send_at: null, send_code: null }], // it went today
+    [{ status: "held", reason: "GATE_ERROR", until: null }, { send_at: null, send_code: "GATE_ERROR" }],
+    [{ status: "blocked", reason: "OB059" }, { send_at: null, send_code: "OB059" }],
+    [{ status: "failed", reason: "GMAIL_SEND_FAILED" }, { send_at: null, send_code: "GMAIL_SEND_FAILED" }],
+    [{ status: "unknown", reason: "UNEXPECTED" }, { send_at: null, send_code: "UNEXPECTED" }],
+  ] as [AnswerOutcome, unknown][])("%j", (outcome, later) => expect(laterOf(outcome)).toEqual(later));
+  test("a later send waiting says when, and the hold it waits for", () =>
+    expect(laterWords(at, "OUTREACH_WINDOW", when)).toBe("Send when the window opens: it goes by itself from [2026-10-29T13:00:00Z], through both checks and the "
+      + "sending rules again. Held now: prospecting email goes Monday to Friday, 9 a.m. to 5 p.m. where the business is."));
+  test("back in Needs you: a refusal in its own words, a gate code as the gate says it", () => {
+    expect(laterWords(null, "OB033", when)).toBe("This answer quotes a fact that is out of date or no longer open. Edit it to leave that fact out.");
+    expect(laterWords(null, "OB059", when)).toBe("Not sent: an answer goes only to the address the reply came from, and the contact's email is not that address now.");
+    expect(laterWords(null, "toString", when)).toBe("Not sent: something went wrong."); // never a property of the words' object
+  });
+  test("nothing waiting, nothing said", () => expect(laterWords(null, null, when)).toBeNull());
+});
+
 describe("answerOutcomeWords", () => {
   test("sent, and a demo", () => {
     expect(answerOutcomeWords({ status: "sent", messageId: 1 }, when)).toBe("Answer sent. It is in Waiting on them now.");
     expect(answerOutcomeWords({ status: "demo", messageId: 1 }, when)).toBe("Answer recorded as sent. This is demo data, so nothing left the app.");
   });
-  test("held, with when it can go", () => {
+  test("held, with when it goes by itself (R6f-1, carry C244: Send when the window opens)", () => {
     expect(answerOutcomeWords({ status: "held", reason: "OUTREACH_WINDOW", until: "2026-10-28T13:00:00Z" }, when))
-      .toBe("Not sent yet: prospecting email goes Monday to Friday, 9 a.m. to 5 p.m. where the business is. It can go from [2026-10-28T13:00:00Z]: press Send again then.");
+      .toBe("Not sent yet: prospecting email goes Monday to Friday, 9 a.m. to 5 p.m. where the business is. Send when the window opens: it goes by itself from "
+        + "[2026-10-28T13:00:00Z], through both checks and the sending rules again. Cancel stops that.");
     expect(answerOutcomeWords({ status: "held", reason: "OUTREACH_STOPPED", until: null }, when)).toBe("Not sent yet: Stop all prospecting email is on (Settings, Sending). Press Send again once that changes.");
   });
   test("blocked and failed say why; unknown says to look first", () => {

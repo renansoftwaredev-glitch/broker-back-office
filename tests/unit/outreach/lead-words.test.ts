@@ -141,8 +141,9 @@ describe("an ended lead (R6c-3's state ended)", () => {
   // R6c-4 merge gate (C232): every hold that can end a prospecting lead (held_too_long:<code>): the outreach gate's holds, read from the send
   // gate's outreach branch, and the engine's own holds of an outreach step
   it("says every hold R6c-4 can end a lead with, in words", () => {
-    const sql = readFileSync("supabase/migrations/20261029032540_outreach_answers.sql", "utf8"); // the newest send gate (R6d-2, EN479 M1)
-    const gate = sql.slice(sql.indexOf("create or replace function private.send_gate("));
+    const sql = readFileSync("supabase/migrations/20261029032540_outreach_answers.sql", "utf8"); // R6d-2's outbound_held_end (EN479 M1)
+    const newest = readFileSync("supabase/migrations/20261029141220_outreach_send_later.sql", "utf8"); // the newest send gate (R6f-1)
+    const gate = newest.slice(newest.indexOf("create or replace function private.send_gate("));
     const branch = gate.slice(gate.indexOf("if p_purpose = 'outreach' then"), gate.indexOf("return private.gate_result('send', null, null, null, false);"));
     // a wait the prospect asked for (OB054) never ends a lead: outbound_held_end passes it over, so it needs no words here
     const heldEnd = sql.slice(sql.indexOf("create or replace function public.outbound_held_end("));

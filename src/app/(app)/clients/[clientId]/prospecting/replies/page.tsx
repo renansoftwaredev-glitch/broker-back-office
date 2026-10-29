@@ -13,7 +13,7 @@ import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } f
 import type { Json } from "@/lib/database.types";
 import { getClientTeam } from "@/lib/data/team";
 import { dayWords, formatCount, formatDateTime } from "@/lib/format";
-import { answerState, BOOKING_NOTE, draftedBeforeDay, waitCame, waitWords } from "@/lib/outreach/answer-words";
+import { answerState, BOOKING_NOTE, draftedBeforeDay, laterWords, waitCame, waitWords } from "@/lib/outreach/answer-words";
 import { waitsUntil } from "@/lib/outreach/answers";
 import { answerDue, type BoardGroup, clockWords, groupOf, needsLine } from "@/lib/outreach/replies/board";
 import { stopKeptWords } from "@/lib/outreach/lead-words";
@@ -49,6 +49,7 @@ type ReplyRead = {
 type AnswerRead = {
   id: number; lead_id: number; reply_message_id: number; revision: number; subject: string | null; body: string | null; structure: Json; rules_result: string;
   rules_problems: Json; fact_result: string | null; fact_reasons: Json; passed: boolean | null; edited_by: string | null; created_at: string;
+  send_at: string | null; send_code: string | null;
 };
 // the problems and reasons a check stored, as their words
 const textsOf = (value: Json, key: "message" | "reason"): string[] =>
@@ -176,7 +177,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   // the open reply's drafted answer (its newest revision), whether it quotes a fact no longer current, and whether Send adds a link (fix round,
   // EN479 M4: the database's answer, outreach_answer_link: the run's calendar books now)
   const answerRead = open ? await supabase.from("outreach_checks")
-    .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by, created_at")
+    .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by, created_at, send_at, send_code")
     .eq("client_id", clientId).eq("kind", "answer").eq("reply_message_id", open.reply.id).is("superseded_by", null).limit(1) : null;
   const drafted = answerRead ? ((rows(answerRead, "load the answer") as AnswerRead[])[0] ?? null) : null;
   // EN484 C-3: on a not-now reply's day, an answer drafted before it (for its earlier positive label) is not offered: "Draft the answer"
@@ -191,6 +192,8 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     rulesResult: answer.rules_result, factResult: answer.fact_result, passed: answer.passed === true, stale: stale.has(answer.id),
     problems: textsOf(answer.rules_problems, "message"), factReasons: textsOf(answer.fact_reasons, "reason"),
   });
+  // Task R6f-1 (carry C244): its later send waiting (Send when the window opens), or why it is back here
+  const later = answer && laterWords(answer.send_at, answer.send_code, (iso) => formatDateTime(iso, zone));
   // the wait a "not now" or out-of-office reply asked for, and whether its day was read from the reply
   const waitLine = (c: Card) => {
     const label = c.reply.reply_label;
@@ -339,8 +342,14 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
                             {answerCheck.send ? <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> : <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
                             <span className="[overflow-wrap:anywhere]">{answerCheck.words}</span>
                           </p>
+                          {later && (
+                            <p className={cn("flex items-start gap-2 text-sm", answer.send_at ? "" : "text-warning")}>
+                              {answer.send_at ? <Clock aria-hidden="true" className="mt-0.5 size-4 shrink-0" /> : <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
+                              <span className="[overflow-wrap:anywhere]">{later}</span>
+                            </p>
+                          )}
                           <AnswerActions clientId={clientId} checkId={answer.id} replyId={open.reply.id} business={open.business} structure={answer.structure} editHref={`${base}/replies/answer/${answer.id}`}
-                            send={answerCheck.send} checkAgain={answerCheck.checkAgain} />
+                            send={answerCheck.send} checkAgain={answerCheck.checkAgain} later={answer.send_at !== null} />
                         </>
                       ) : open.reply.reply_label !== null && POSITIVE.has(open.reply.reply_label) ? (
                         <>

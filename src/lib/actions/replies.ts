@@ -10,7 +10,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { DbError } from "@/lib/automation/errors";
-import { waitCame } from "@/lib/outreach/answer-words";
+import { ANSWER_REFUSALS, laterOf, waitCame } from "@/lib/outreach/answer-words";
 import { formatDateTime } from "@/lib/format";
 import { afterReplyLabel, draftAnswer, sendAnswer as sendTheAnswer } from "@/lib/outreach/answers";
 import { answerOutcomeWords } from "@/lib/outreach/answer-words";
@@ -105,15 +105,6 @@ export async function draftReplyAnswer(input: { client_id: number; message_id: n
 }
 
 const sendSchema = z.object({ client_id: recordId("Choose a client"), check_id: recordId("Open the answer again"), request_id: z.uuid("Open the answer again") });
-// outreach_answer_send's refusals, in an answer's words
-const SEND_WORDS: Record<string, string> = {
-  OB024: "This answer can be sent once it passes the Rules check and the Fact check.",
-  OB033: "This answer quotes a fact that is out of date or no longer open. Edit it to leave that fact out.",
-  OB055: "This reply asks for no answer now: an answer goes to a reply that is interested, wants a time or has a question, or to a not-now reply from the day it gave.",
-  "55000": "This answer changed or was sent already. Reload to see it.",
-  "42501": "This answer was not found. Reload to see the newest.",
-  CR007: "Only owners, admins, the run's reviewers and the person whose mailbox got the reply send its answer.",
-};
 
 /**
  * Send: a person sends the opened answer (Screen decisions 4 and 7: sending it is their approval). Answers what happened in words: sent, or
@@ -128,11 +119,31 @@ export async function sendAnswer(input: { client_id: number; check_id: number; r
     try {
       outcome = await sendTheAnswer(supabase, scopedDb(createAdminSupabase(), data.client_id), { clientId: data.client_id, checkId: data.check_id, userId, requestId: data.request_id });
     } catch (error) {
-      if (error instanceof DbError && error.code && Object.hasOwn(SEND_WORDS, error.code)) throw fail(SEND_WORDS[error.code]!);
+      if (error instanceof DbError && error.code && Object.hasOwn(ANSWER_REFUSALS, error.code)) throw fail(ANSWER_REFUSALS[error.code]!);
       if (error instanceof DbError) throw dbFailure(error, "send the answer");
       throw error;
     }
     const words = answerOutcomeWords(outcome, (until) => formatDateTime(until, client?.timezone ?? "America/New_York"));
-    return outcome.status === "sent" || outcome.status === "demo" ? { ok: true, data: { status: outcome.status, words } } : { ok: false, error: words };
+    // Task R6f-1 (carry C244): a hold it sends by itself later is no failure: the card says when
+    const done = outcome.status === "sent" || outcome.status === "demo" || laterOf(outcome).send_at !== null;
+    return done ? { ok: true, data: { status: outcome.status, words } } : { ok: false, error: words };
+  });
+}
+
+const cancelSchema = z.object({ client_id: recordId("Choose a client"), check_id: recordId("Open the answer again") });
+
+/**
+ * Task R6f-1 (carry C244): cancels a held answer's later send ("Send when the window opens"), with the person's own session
+ * (outreach_answer_send_cancel: those who may send it); the answer stays in Needs you for a person's Send.
+ */
+export async function cancelLaterSend(input: { client_id: number; check_id: number }): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(cancelSchema, input);
+    const { error } = await supabase.rpc("outreach_answer_send_cancel", { p_client_id: data.client_id, p_check_id: data.check_id });
+    if (error?.code === "55000") throw fail("It is not waiting any more: it went, it is going now, or it was cancelled. Reload to see it.");
+    if (error?.code === "CR007") throw fail(ANSWER_REFUSALS.CR007!);
+    if (error) throw dbFailure(error, "cancel the later send");
+    refresh();
+    return { ok: true, data: true };
   });
 }

@@ -443,7 +443,9 @@ export async function approvedFirstEmail(db: ScopedDb, leadId: number): Promise<
 /** What an answer to a reply is written and checked with, its lead, and the subject of the email the reply answered. */
 // notNow (fix round 2, EN482 R1): it answers a "not now" reply on the day it gave
 export type AnswerDraft = { leadId: number; companyId: number | null; subject: DraftStructure["subject"]; context: DraftContext; notNow: boolean };
-type ReplyRow = { id: number; contact_id: number; mailbox_id: number | null; body: string | null; created_at: string; direction: string; reply_label: string | null };
+type ReplyRow = {
+  id: number; contact_id: number; mailbox_id: number | null; body: string | null; created_at: string; direction: string; reply_label: string | null; answered_id: number | null;
+};
 
 /**
  * The answer to reply `messageId` (the poll's draft and a person's edit share it): its lead's sheet and the renderer's context as a
@@ -451,7 +453,7 @@ type ReplyRow = { id: number; contact_id: number; mailbox_id: number | null; bod
  * (its own fact-bound line, else its words), shown as "Re:", and the reply's words for the Rules check (EN428 C31).
  */
 export async function answerDraftContext(db: ScopedDb, messageId: number, now = new Date()): Promise<AnswerDraft> {
-  const [reply] = rows<ReplyRow>(await db.select("messages", "id, contact_id, mailbox_id, body, created_at, direction, reply_label").eq("id", messageId), "read the reply");
+  const [reply] = rows<ReplyRow>(await db.select("messages", "id, contact_id, mailbox_id, body, created_at, direction, reply_label, answered_id").eq("id", messageId), "read the reply");
   if (!reply || reply.direction !== "in" || reply.mailbox_id === null) throw new DbError("read the reply", "P0002");
   const [lead] = rows<{ id: number; company_id: number | null }>(
     await db.select("outbound_leads", "id, company_id, outbound_runs!inner(kind)").eq("contact_id", reply.contact_id).eq("outbound_runs.kind", "prospecting")
@@ -462,8 +464,10 @@ export async function answerDraftContext(db: ScopedDb, messageId: number, now = 
   const [base, boxes, sends, read] = await Promise.all([
     outreachContext(db, lead.id, 2, { now }),
     db.select("sender_mailboxes", "person_id, first_name, last_name").eq("id", reply.mailbox_id),
-    db.select("messages", "subject, check_id").eq("contact_id", reply.contact_id).eq("mailbox_id", reply.mailbox_id).eq("purpose", "outreach").eq("direction", "out")
-      .lte("created_at", reply.created_at).order("created_at", { ascending: false }).limit(1),
+    // Task R6f-1 (carry C247): the email the reply answered (kept with it: the one in its own thread), else, for a reply kept before, the newest before it
+    reply.answered_id !== null ? db.select("messages", "subject, check_id").eq("id", reply.answered_id)
+      : db.select("messages", "subject, check_id").eq("contact_id", reply.contact_id).eq("mailbox_id", reply.mailbox_id).eq("purpose", "outreach").eq("direction", "out")
+        .lte("created_at", reply.created_at).order("created_at", { ascending: false }).limit(1),
     siteReadEver(db, lead.id), // fix round 2 (EN482 R1): the footer's day, whatever its age
   ]);
   const box = rows<{ person_id: string | null; first_name: string; last_name: string }>(boxes, "read the mailbox")[0];

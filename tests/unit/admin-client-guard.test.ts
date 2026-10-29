@@ -623,6 +623,9 @@ test("the booking page calls the service-role client only for its definers, and 
 // as engine_claim). Later jobs add their own lines (EN428 C13).
 const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/app/api/outreach-worker/route.ts: createAdminSupabase() in CallExpression", // made per run and handed to runJobs, the registry
+  // Task R6f-1 (carry C244): the answers job lists the answers the gate held whose later send is due, across Trifecta's own account
+  // (outreach_answers_due), then sends each through scopedDb for its client (sendAnswerLater)
+  "src/lib/outreach/jobs/answers.ts: rpc outreach_answers_due",
   // Task R6a-6: the callback job reads the leads' test calls still watched, and the audits whose findings it has still to rebuild, across
   // clients (EN442); each answer, rebuild and mark goes through scopedDb for its client; the dnc job's check of the platform's do-not-call
   // lists (it alerts Trifecta's owners only)
@@ -757,9 +760,10 @@ test("the Replies actions and the answer's editor reach the service role only af
   expect(person.indexOf('people.rpc("outreach_draft_revise"')).toBeLessThan(person.indexOf("answerDraftContext(db"));
 });
 
-test("outreach_yes_start and outreach_reply_wait are called only from answers.ts, through scopedDb", () => {
+// Task R6f-1 (carry C244): and the held answer's later send, outreach_answer_send_later, the same way
+test("outreach_yes_start, outreach_reply_wait and outreach_answer_send_later are called only from answers.ts, through scopedDb", () => {
   const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
-  for (const name of ["outreach_yes_start", "outreach_reply_wait"]) {
+  for (const name of ["outreach_yes_start", "outreach_reply_wait", "outreach_answer_send_later"]) {
     // every call, whatever client makes it (the names also appear in comments)
     const calls = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\s*\\.\\s*rpc\\(\\s*["'\`]${name}["'\`]`, "g")) ?? []).map((m) => `${f}: ${m}`));
     expect(calls).toEqual([`src/lib/outreach/answers.ts: db.rpc("${name}"`]);

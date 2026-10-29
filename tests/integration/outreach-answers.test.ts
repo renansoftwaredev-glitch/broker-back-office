@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("next/cache", async (original) => ({ ...(await original<typeof import("next/cache")>()), refresh: () => {} }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { draftReplyAnswer, relabelReply } from "@/lib/actions/replies";
+import { cancelLaterSend, draftReplyAnswer, relabelReply, sendAnswer as sendAnswerAction } from "@/lib/actions/replies";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { DbError } from "@/lib/automation/errors";
 import { oneOffAction, readRecipient } from "@/lib/automation/one-off";
@@ -27,6 +27,7 @@ import { reviseOutreachDraft } from "@/lib/automation/outreach-draft";
 import { bookingView } from "@/lib/booking/server";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
 import { BOOKING_LINE, draftAnswer, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
+import { answersJob } from "@/lib/outreach/jobs/answers";
 import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
 import { releaseLeads } from "@/lib/outreach/release";
 import { pollMailbox } from "@/lib/outreach/replies/poll";
@@ -471,4 +472,108 @@ test("on a not-now reply's day, an unsent answer drafted for its positive label 
   ok(await admin.from("outreach_checks").update({ created_at: new Date(Date.now() - 2 * DAY).toISOString() }).eq("id", gone.id).select("id"), "drafted days before");
   await draftReplyAnswer({ client_id: own, message_id: sentReply });
   expect((await answerOf(sentReply)).id).toBe(gone.id);
+}, 120_000);
+
+// ---------------------------------------------------------------- Task R6f-1 (carries C244, C247, C248, C252)
+
+const CLOSED = "create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select p_at + interval '1 hour' $$";
+const OPEN = "create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select null::timestamptz $$";
+// the mailbox's day has room again: this file's earlier sends moved to two days ago (a mailbox takes 25 outreach sends a day)
+const freshLead = () => {
+  superuserExec(`update public.messages set created_at = created_at - interval '2 days' where client_id = ${own} and mailbox_id = ${mailboxId} and direction = 'out'`);
+  return sentLead();
+};
+const laterOfCheck = async (id: number) => ok(await admin.from("outreach_checks").select("send_at, send_code").eq("id", id).single(), "its later send");
+// a person's Send while the window is shut: held, and kept to go by itself when it opens
+async function heldAnswer(): Promise<{ s: Sent; answerId: number }> {
+  const s = await freshLead();
+  const answer = await answerOf(await replied(s, "interested", "Yes, send it over."));
+  superuserExec(CLOSED);
+  try {
+    const outcome = await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() });
+    expect(outcome).toMatchObject({ status: "held", reason: "OUTREACH_WINDOW" });
+    expect(await laterOfCheck(answer.id)).toEqual({ send_at: expect.any(String), send_code: "OUTREACH_WINDOW" });
+  } finally {
+    superuserExec(OPEN);
+  }
+  return { s, answerId: answer.id };
+}
+// its time has come (the window opened)
+const timeCame = async (id: number) => ok(await admin.from("outreach_checks").update({ send_at: new Date(Date.now() - 60_000).toISOString() }).eq("id", id).select("id"), "its time came");
+const runAnswers = () => answersJob.run(admin, new Date(), Date.now() + 60_000);
+
+test("C244: a held answer goes by itself once, when the window opens, in the reply's thread, as the person who pressed Send", async () => {
+  const sent = google.sent.length;
+  const { s, answerId } = await heldAnswer();
+  expect(google.sent).toHaveLength(sent + 1); // the first email only: the answer was held
+  await timeCame(answerId);
+  expect(await runAnswers()).toMatchObject({ sent: 1, failed: 0 });
+  expect(google.sent).toHaveLength(sent + 2);
+  expect(google.sent.at(-1)).toMatchObject({ to: s.email, threadId: s.gmailId, subject: `Re: About the Harbor Air ${s.n} website` });
+  expect(ok(await admin.from("messages").select("status, sent_by").eq("check_id", answerId).single(), "the answer sent")).toEqual({ status: "sent", sent_by: owner.id });
+  expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: null });
+  expect(await runAnswers()).toMatchObject({ sent: 0 }); // once
+  expect(google.sent).toHaveLength(sent + 2);
+}, 120_000);
+
+test("C244: a fact gone out of date since the press puts the answer back in Needs you with the reason; nothing goes", async () => {
+  const { s, answerId } = await heldAnswer();
+  ok(await admin.from("business_audit_findings").update({ measured_at: new Date(Date.now() - 40 * DAY).toISOString() }).eq("company_id", s.companyId).select("id"), "its facts aged");
+  await timeCame(answerId);
+  const sent = google.sent.length;
+  expect(await runAnswers()).toMatchObject({ back: 1, sent: 0 });
+  expect(google.sent).toHaveLength(sent);
+  expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: "OB033" });
+}, 120_000);
+
+test("C244: a person cancels the later send; it never goes by itself", async () => {
+  const { answerId } = await heldAnswer();
+  session.client = owner.client;
+  expect(await cancelLaterSend({ client_id: own, check_id: answerId })).toEqual({ ok: true, data: true });
+  expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: null });
+  expect(await cancelLaterSend({ client_id: own, check_id: answerId }))
+    .toEqual({ ok: false, error: "It is not waiting any more: it went, it is going now, or it was cancelled. Reload to see it." });
+  const sent = google.sent.length;
+  expect(await runAnswers()).toMatchObject({ sent: 0, back: 0 });
+  expect(google.sent).toHaveLength(sent);
+}, 120_000);
+
+test("C247: a reply to email 1 after email 2 went is answered in email 1's thread, with its subject", async () => {
+  const s = await freshLead();
+  // email 2 went after it, from the same mailbox, in a thread of its own
+  ok(await admin.from("messages").insert({
+    client_id: own, contact_id: s.contactId, channel: "email", direction: "out", purpose: "outreach", status: "sent", provider: "gmail", provider_id: `email-2-${RUN}-${s.n}`,
+    subject: "A second note", body: "B", mailbox_id: mailboxId, content_sha256: createHash("sha256").update(`second ${RUN} ${s.n}`).digest("hex"),
+  }).select("id"), "email 2");
+  const replyId = await replied(s, "interested", "Yes, about your first email: send it over.");
+  const answer = await answerOf(replyId);
+  expect(answer.subject).toBe(`Re: About the Harbor Air ${s.n} website`);
+  const outcome = await sendAnswer(owner.client, db(), { clientId: own, checkId: answer.id, userId: owner.id, requestId: randomUUID() });
+  expect(outcome).toMatchObject({ status: "sent" });
+  expect(google.sent.at(-1)).toMatchObject({ to: s.email, threadId: s.gmailId, subject: `Re: About the Harbor Air ${s.n} website` });
+}, 120_000);
+
+test("C248: after the contact's email is edited, the answer is refused in plain words and nothing goes", async () => {
+  const s = await freshLead();
+  const answer = await answerOf(await replied(s, "interested", "Yes, send it over."));
+  ok(await admin.from("contacts").update({ email: `maria.new@harbor-air-${RUN}-${s.n}.example` }).eq("id", s.contactId).select("id"), "staff edit the email");
+  const sent = google.sent.length;
+  session.client = owner.client;
+  expect(await sendAnswerAction({ client_id: own, check_id: answer.id, request_id: randomUUID() }))
+    .toEqual({ ok: false, error: "Not sent: an answer goes only to the address the reply came from, and the contact's email is not that address now." });
+  expect(google.sent).toHaveLength(sent);
+  expect(await laterOfCheck(answer.id)).toEqual({ send_at: null, send_code: "OB059" });
+}, 120_000);
+
+test("C252: a later automatic reply voids the out-of-office wait and wakes the follow-up held for it", async () => {
+  const back = new Date(Date.now() + 10 * DAY);
+  const words = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" }).format(back);
+  const s = await freshLead();
+  await replied(s, "out of office", `I am out of the office until ${words}.`);
+  // its follow-up, held for the wait (as the gate holds it, OB054)
+  const run = ok(await admin.from("enrollments").select("id").eq("contact_id", s.contactId).eq("workflow_id", workflowId).single(), "its sequence").id;
+  ok(await admin.from("enrollments").update({ error_code: "OB054", next_run_at: new Date(back.getTime() + DAY).toISOString() }).eq("id", run).select("id"), "held for the wait");
+  await replied(s, "automatic reply", "Thanks for your email. This mailbox is read once a week.");
+  const woken = ok(await admin.from("enrollments").select("next_run_at").eq("id", run).single(), "the follow-up");
+  expect(Date.parse(woken.next_run_at!)).toBeLessThanOrEqual(Date.now());
 }, 120_000);

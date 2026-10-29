@@ -19,12 +19,50 @@ export function answerOutcomeWords(outcome: AnswerOutcome, when: (iso: string) =
       return "Answer recorded as sent. This is demo data, so nothing left the app.";
     case "held":
       if (outcome.reason === "OUTREACH_DUPLICATE") return "Already sent or sending today."; // EN479 M13, EN482 M-e: a double press; Send would refuse again
-      return `Not sent yet: ${reasonText(outcome.reason)}.${outcome.until ? ` It can go from ${when(outcome.until)}: press Send again then.` : " Press Send again once that changes."}`;
+      // Task R6f-1 (carry C244): a hold with its time is sent by itself then (laterOf)
+      return `Not sent yet: ${reasonText(outcome.reason)}.${outcome.until ? ` ${laterLine(when(outcome.until))} Cancel stops that.` : " Press Send again once that changes."}`;
     case "unknown":
       return `It is not known whether the answer went (${reasonText(outcome.reason)}). Look in the mailbox's Sent folder before sending it again.`;
     default:
       return `Not sent: ${reasonText(outcome.reason)}.`;
   }
+}
+
+/** outreach_answer_send's refusals (and its later send's, outreach_answer_send_later), in an answer's words. */
+export const ANSWER_REFUSALS: Readonly<Record<string, string>> = {
+  OB024: "This answer can be sent once it passes the Rules check and the Fact check.",
+  OB033: "This answer quotes a fact that is out of date or no longer open. Edit it to leave that fact out.",
+  OB055: "This reply asks for no answer now: an answer goes to a reply that is interested, wants a time or has a question, or to a not-now reply from the day it gave.",
+  "55000": "This answer changed or was sent already. Reload to see it.",
+  "42501": "This answer was not found. Reload to see the newest.",
+  CR007: "Only owners, admins, the run's reviewers and the person whose mailbox got the reply send its answer.",
+};
+
+const laterLine = (from: string) => `Send when the window opens: it goes by itself from ${from}, through both checks and the sending rules again.`;
+
+/**
+ * Task R6f-1 (carry C244): what an answer's Send leaves for later (outreach_checks.send_at and send_code). A hold with its time (but a same-day
+ * duplicate: it went) is sent by itself then, through the same checks and the gate; a block, a failure or a refusal puts it back in Needs you
+ * with its code; once it went, nothing is left.
+ */
+export function laterOf(outcome: AnswerOutcome): { send_at: string | null; send_code: string | null } {
+  switch (outcome.status) {
+    case "sent":
+    case "demo":
+      return { send_at: null, send_code: null };
+    case "held":
+      if (outcome.reason === "OUTREACH_DUPLICATE") return { send_at: null, send_code: null };
+      return { send_at: outcome.until, send_code: outcome.reason };
+    default:
+      return { send_at: null, send_code: outcome.reason };
+  }
+}
+
+/** The board's line for what laterOf left: the later send waiting (when, and the hold it waits for), or why it is back in Needs you. */
+export function laterWords(at: string | null, code: string | null, when: (iso: string) => string): string | null {
+  if (at) return `${laterLine(when(at))} Held now: ${reasonText(code)}.`;
+  if (code) return Object.hasOwn(ANSWER_REFUSALS, code) ? ANSWER_REFUSALS[code]! : `Not sent: ${reasonText(code)}.`;
+  return null;
 }
 
 /** A drafted answer's checks as the board reads them (outreach_checks; `stale`: it quotes a fact no longer current, R6b-4's rule). */

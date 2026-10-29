@@ -6,14 +6,15 @@ import { type FormEvent, useId, useState } from "react";
 import { FormError } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { draftReplyAnswer, sendAnswer } from "@/lib/actions/replies";
+import { cancelLaterSend, draftReplyAnswer, sendAnswer } from "@/lib/actions/replies";
 import { saveDraft } from "@/lib/actions/review";
 
 // Task R6d-2 (lead engine spec rev 8 R6d "The yes flow"; Screen decisions 4 and 7; EN418): the drafted answer's buttons in Needs you. Edit opens
 // the structured editor; Check again saves the same words so the Fact check runs again (while it could not run); Send exists only on the
 // opened answer once both checks passed, and a person's Send is their approval. Sent, the board opens again with the reply in Waiting on
-// them and says so (?answered=); held or refused, the reason is said here.
-export function AnswerActions({ clientId, checkId, replyId, business, structure, editHref, send, checkAgain }: {
+// them and says so (?answered=); held or refused, the reason is said here. Task R6f-1 (carry C244): a held answer goes by itself once it
+// may ("Send when the window opens"); while it waits, Cancel the later send takes the place of Send.
+export function AnswerActions({ clientId, checkId, replyId, business, structure, editHref, send, checkAgain, later }: {
   clientId: number;
   checkId: number;
   replyId: number;
@@ -22,6 +23,7 @@ export function AnswerActions({ clientId, checkId, replyId, business, structure,
   editHref: string;
   send: boolean;
   checkAgain: boolean;
+  later: boolean;
 }) {
   const router = useRouter();
   const { formRef, busy, error, submit } = useSubmit();
@@ -36,7 +38,9 @@ export function AnswerActions({ clientId, checkId, replyId, business, structure,
     const sent = await submit(() => sendAnswer({ client_id: clientId, check_id: checkId, request_id: crypto.randomUUID() }), true);
     if (sent) {
       setStatus(sent.words);
-      router.replace(`?answered=${replyId}#answered`);
+      // held, it goes by itself later (R6f-1, C244): the card shows when, with Cancel the later send
+      if (sent.status === "held") router.refresh();
+      else router.replace(`?answered=${replyId}#answered`);
     }
   }
   async function again() {
@@ -45,13 +49,21 @@ export function AnswerActions({ clientId, checkId, replyId, business, structure,
     setStatus(saved ? "Checked again." : "");
     if (saved) router.refresh();
   }
+  async function cancel() {
+    setStatus("");
+    const done = await submit(() => cancelLaterSend({ client_id: clientId, check_id: checkId }));
+    setStatus(done ? "The later send is cancelled. Press Send to send it yourself." : "");
+    if (done) router.refresh();
+  }
 
   return (
     <form ref={formRef} method="post" onSubmit={onSend} aria-label={`Send the answer to ${business}`} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <Link href={editHref} className={buttonVariants({ variant: "outline" })}>Edit</Link>
         {checkAgain && <Button type="button" variant="outline" disabled={busy} onClick={() => void again()}>Check again</Button>}
-        {send && <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>{busy ? "Sending…" : "Send"}</Button>}
+        {later ? (
+          <Button type="button" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void cancel()}>Cancel the later send</Button>
+        ) : send && <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>{busy ? "Sending…" : "Send"}</Button>}
       </div>
       <FormError id={errorId} message={error} />
       <p role="status" className="text-sm font-medium">{status}</p>

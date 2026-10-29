@@ -11,6 +11,7 @@
 // out-of-office reply asks us to wait until (or the default, said as not read); afterReplyLabel, what a reply's label starts (the yes flow, or
 // the wait it asked for), for the poll and a person's label alike.
 import "server-only";
+import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { appUrl } from "@/lib/app-url";
@@ -26,7 +27,7 @@ import { CompanyFactError } from "./company-facts";
 import type { FactSheet } from "./fact-sheet";
 import { sendFromMailbox } from "./mailboxes";
 import { PHRASES, type PhraseId, phraseAvailable, slotsOf } from "./phrases";
-import { type AnswerOutcome, draftedBeforeDay, waitCame } from "./answer-words";
+import { type AnswerOutcome, draftedBeforeDay, laterOf, waitCame } from "./answer-words";
 import { answerDue } from "./replies/board";
 import { POSITIVE, type ReplyLabel, stopText } from "./replies/labels";
 import { outreachFooter, OutreachSendError } from "./send";
@@ -323,7 +324,8 @@ async function finish(db: ScopedDb, messageId: number, status: "sent" | "failed"
  * reviewers and the mailbox's own person send an answer that passed both checks, quotes only current facts and has not gone). It makes the
  * one-time booking link (its token here, only its hash stored), puts it and the footer under the checked text, and begins the send through
  * message_begin, so the gate decides it (carry C227: the reply's contact, mailbox and thread; never the caps; every block and hold); the
- * mailbox then sends it in the reply's Gmail thread. Throws DbError with outreach_answer_send's code, or for the database.
+ * mailbox then sends it in the reply's Gmail thread. Throws DbError with outreach_answer_send's code, or for the database. Task R6f-1 (carry
+ * C244): what it leaves for later is kept (keepLater): a hold with its time is sent by itself then (sendAnswerLater).
  */
 export async function sendAnswer(
   people: SupabaseClient<Database>,
@@ -333,7 +335,45 @@ export async function sendAnswer(
   const once = newLinkToken();
   const { data, error } = await people.rpc("outreach_answer_send", { p_client_id: input.clientId, p_check_id: input.checkId, p_link_hash: once.hash });
   if (error || !data) throw new DbError("send the answer", error?.code);
-  const answer = data as AnswerSend;
+  return keepLater(db, input.checkId, await deliver(db, data as AnswerSend, { ...input, once }));
+}
+
+// outreach_answer_send_later's refusals: the same checks as a person's Send (who may send it, the newest version, both checks, current facts,
+// not gone, a reply that asks for an answer)
+const LATER_REFUSALS = new Set(["CR007", "55000", "OB024", "OB033", "OB055"]);
+
+/**
+ * Task R6f-1 (carry C244): the answers job's later send of answer `checkId`, held after a person's Send, once its time came:
+ * outreach_answer_send_later takes it once through the same checks, for the person who pressed Send, and it goes as their Send goes (the
+ * gate decides it again). A refusal puts it back in Needs you with its code; held again, it waits for the new time. Null when nothing was
+ * due (cancelled, taken by another run, or not its time); any other failure leaves it for the next run.
+ */
+export async function sendAnswerLater(db: ScopedDb, input: { checkId: number; now?: Date }): Promise<AnswerOutcome | null> {
+  const once = newLinkToken();
+  const { data, error } = await db.rpc("outreach_answer_send_later", { p_check_id: input.checkId, p_link_hash: once.hash });
+  if (error) {
+    if (error.code && LATER_REFUSALS.has(error.code)) return keepLater(db, input.checkId, { status: "blocked", reason: error.code });
+    throw new DbError("send the held answer", error.code);
+  }
+  if (!data) return null;
+  const answer = data as AnswerSend & { user_id: string };
+  return keepLater(db, input.checkId, await deliver(db, answer, { checkId: input.checkId, userId: answer.user_id, requestId: randomUUID(), now: input.now, once }));
+}
+
+// C244: what a Send left for later, kept on the answer (laterOf)
+async function keepLater(db: ScopedDb, checkId: number, outcome: AnswerOutcome): Promise<AnswerOutcome> {
+  const { error } = await db.update("outreach_checks", laterOf(outcome)).eq("id", checkId).eq("kind", "answer");
+  if (error) throw new DbError("keep the answer's later send", error.code);
+  return outcome;
+}
+
+// The send of an answer outreach_answer_send (or its later send) took: the link, the footer, message_begin and the gate, then the mailbox.
+async function deliver(
+  db: ScopedDb,
+  answer: AnswerSend,
+  input: { checkId: number; userId: string; requestId: string; now?: Date; once: ReturnType<typeof newLinkToken> },
+): Promise<AnswerOutcome> {
+  const { once } = input;
   if (answer.contact_id === null || answer.mailbox_id === null || answer.subject === null || answer.body === null) return { status: "blocked", reason: "OUTREACH_ANSWER" };
   let footer: Awaited<ReturnType<typeof outreachFooter>>;
   try {

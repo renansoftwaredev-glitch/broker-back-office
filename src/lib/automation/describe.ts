@@ -436,6 +436,8 @@ export const REASON_TEXT: Record<string, string> = {
   OB053: "a prospect who booked no call is answered from Prospecting, Replies (one who booked and then cancelled cannot be written to yet)",
   OB055: "an answer goes only to a reply that is interested, wants a time or has a question, or to a not-now reply from the day it gave",
   OB054: "their reply asked us to wait, so the follow-up waits until the day after the date they gave",
+  // Task R6f-1 (carry C248): an answer only to the address that wrote
+  OB059: "an answer goes only to the address the reply came from, and the contact's email is not that address now",
   // Task R6e-1 (carry C233; weekly grading): a person's choice or decision, never a run's reason; said for completeness
   OB056: "only a failed gate 2 that waits for an owner's choice takes one",
   OB057: "no offer phrase went in the round's first emails, so there is no offer to change",

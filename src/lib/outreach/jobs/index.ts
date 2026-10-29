@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ProviderError } from "@/lib/automation/errors";
 import type { Database } from "@/lib/database.types";
 import { failureCode } from "@/lib/sync/worker";
+import { answersJob } from "./answers";
 import { callbackJob } from "./callback";
 import { dncJob } from "./dnc";
 import { expireJob } from "./expire";
@@ -18,7 +19,7 @@ import { pollJob } from "./poll";
 import { releaseJob } from "./release";
 
 export type Admin = SupabaseClient<Database>;
-export const JOB_NAMES = ["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading"] as const;
+export const JOB_NAMES = ["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading", "answers"] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 export type JobReport = Record<string, unknown>;
 export type Job = {
@@ -27,7 +28,7 @@ export type Job = {
 };
 
 // Every owner task has added its job (R6a-5 find and expire, R6a-6 callback and dnc, R6c-3 release, R6c-4 health and gates, R6d-1 poll,
-// R6e-1 grading); Partial stays, so a test can run a few. Jobs run in the registry's order, except the import, which runs last whatever its place (fix round 1, M1): it
+// R6e-1 grading, R6f-1 answers); Partial stays, so a test can run a few. Jobs run in the registry's order, except the import, which runs last whatever its place (fix round 1, M1): it
 // can use the whole budget, so it takes only what the others left.
 export const JOBS: Partial<Record<JobName, Job>> = {
   import: importJob,
@@ -40,6 +41,7 @@ export const JOBS: Partial<Record<JobName, Job>> = {
   gates: gatesJob, // Task R6c-4: daily, the pilot gates per outreach domain
   poll: pollJob, // Task R6d-1: every 5 minutes per mailbox, replies, bounces, stops and Google's warnings
   grading: gradingJob, // Task R6e-1: weekly, a side-by-side change for a step with at least 100 sends
+  answers: answersJob, // Task R6f-1 (C244): every minute, the answers the gate held whose later send is due
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */
