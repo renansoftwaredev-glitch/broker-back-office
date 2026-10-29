@@ -132,6 +132,20 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     suppressed = result.data === true;
   }
   if (client.deleted) return optOut ? (phone ? "opt_out" : "no_number") : "reply";
+  // Task R5c-4 fix round (EN494 I1): the checked cell of someone who works on this client (its appointment alerts and codes come from this
+  // number) answers as a team member: its opt-out above and its START below are honoured; nothing else is kept (no contact, no message, no
+  // event, no AI reply)
+  if (phone) {
+    const staff = await db.rpc("staff_cell_of_client", { p_phone: phone });
+    if (staff.error) throw new DbError("read whether the number is the team's", staff.error.code);
+    if (staff.data === true) {
+      if (optOut) return "opt_out";
+      if (kind !== "opt_in") return "reply";
+      const lifted = await db.rpc("sms_opt_in", { p_phone: phone });
+      if (lifted.error) throw new DbError("record the opt-in", lifted.error.code);
+      return lifted.data === true ? "opt_in" : "reply";
+    }
+  }
 
   const contact = phone ? await contactFor(db, phone) : null;
   const contactId = contact?.id ?? null;

@@ -5,7 +5,7 @@
 // cancel and reschedule by email and SMS): the same, and better: per person and per kind, quiet hours, a texted cell checked by a code,
 // never the customer's details in a text. The cell's code goes through the client's own Twilio account (the stand-in): nothing reaches
 // Twilio, TWILIO_BASE_URL points at the mock for the whole file.
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -17,6 +17,9 @@ import { checkCellCode, saveMyAlerts, sendCellCode } from "@/lib/actions/my-aler
 import { bookAppointment, cancelAppointment, moveAppointment } from "@/lib/actions/calendars";
 import { saveMyCalls } from "@/lib/actions/calls";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
+import { ProviderError } from "@/lib/automation/errors";
+import { handleInboundSms } from "@/lib/connectors/sms-inbound";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, fakeSms, tick } from "./engine-fixture";
 import { startTwilioMock, type TwilioMock } from "./mocks/twilio";
@@ -144,6 +147,9 @@ test("GHL D17: a booking, a move, the customer's confirmation, a no-show and a c
     expect(text.body).toContain(`Open it: ${APP}/clients/${c.clientId}/calendar?`);
   }
   expect(await staffMessages(c.clientId)).toEqual(Array.from({ length: 10 }, (_, i) => ({ channel: i % 2 ? "sms" : "email", purpose: "internal", contact_id: null, kind: "staff_alert", status: "sent" })));
+  // EN494 M5: the copy every member of the client can read leaves out the customer; the email sent named them
+  const copies = ok(await admin.from("messages").select("body").eq("client_id", c.clientId).eq("kind", "staff_alert").eq("channel", "email"), "the stored copies");
+  expect(copies.map((m) => m.body).filter((body) => /Kim|Avery/.test(body ?? ""))).toEqual([]);
   // the owner made every change but the confirmation: the owner is never told, by any way
   expect(email.sent.some((m) => m.to === (owner as unknown as { email?: string }).email)).toBe(false);
   // the team's own "confirmed" is no customer's confirmation: nothing goes
@@ -223,4 +229,54 @@ test("checking a cell: a code from the client's own number, kept without the cod
   expect((await s.client.rpc("my_alerts", { p_client_id: c.clientId })).data).toMatchObject({ cell: S_CELL, verified: true, texts_off: null });
   must(await as(s, () => saveMyCalls({ cell: "(312) 555-0199" })));
   expect((await s.client.rpc("my_alerts", { p_client_id: c.clientId })).data).toMatchObject({ verified: false });
+});
+
+// Fix round (EN494 I1): a reply from a checked cell of someone on the client records its opt-out or opt-in and nothing else; M2: a staff
+// text Twilio refuses with 21610 records the opt-out; M3: Settings then says so.
+const inbound = (c: Team, from: string, body: string) =>
+  handleInboundSms(scopedDb(admin, c.clientId), { provider: "twilio", from, body, providerId: `SM${randomBytes(16).toString("hex")}`, receivedAt: new Date().toISOString() },
+    { id: c.clientId, name: c.name, deleted: false });
+const leftovers = async (c: Team, phone: string) => ({
+  contacts: ok(await admin.from("contacts").select("id").eq("client_id", c.clientId).eq("phone", phone), "contacts with the cell").length,
+  texts_in: ok(await admin.from("messages").select("id").eq("client_id", c.clientId).eq("direction", "in"), "texts in").length,
+  replied: (superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${c.clientId} and kind = 'message.replied'`) as { n: number }[])[0]!.n,
+  ai: (superuserQuery(`select count(*)::int as n from private.ai_reply_queue where client_id = ${c.clientId}`) as { n: number }[])[0]!.n,
+});
+const suppressed = (c: Team, phone: string) =>
+  (superuserQuery(`select count(*)::int as n from private.sms_suppressions where client_id = ${c.clientId} and phone_sha256 = private.phone_hash('${phone}') and lifted_at is null`) as { n: number }[])[0]!.n;
+
+test("I1: a reply from a person's checked cell makes no contact, no event and no AI reply; STOP still stops their texts", { timeout: 90_000 }, async () => {
+  const c = await teamClient("Alerts reply", dayZone());
+  await checkedCell(s, S_CELL);
+  must(await as(s, () => saveMyAlerts({ email: [], sms: ["booked"], others: false })));
+  expect(await inbound(c, S_CELL, "ok")).toBe("reply");
+  expect(await leftovers(c, S_CELL)).toEqual({ contacts: 0, texts_in: 0, replied: 0, ai: 0 });
+  expect(await inbound(c, S_CELL, "STOP")).toBe("opt_out");
+  expect(await leftovers(c, S_CELL)).toEqual({ contacts: 0, texts_in: 0, replied: 0, ai: 0 });
+  expect(suppressed(c, S_CELL)).toBe(1);
+  const sms = fakeSms();
+  must(await as(owner, () => bookAppointment({ calendarId: c.visit, startsAt: iso(hourAhead(2)), contactId: c.kim })));
+  await tick({ providers: { email: fakeEmail().sender, sms: sms.sender } });
+  expect(sms.sent).toEqual([]);
+  expect(superuserQuery(`select code from private.staff_alert_jobs where client_id = ${c.clientId} and channel = 'sms'`)).toEqual([{ code: "OPTED_OUT" }]);
+  expect((await s.client.rpc("my_alerts", { p_client_id: c.clientId })).data).toMatchObject({ verified: true, opted_out: true });
+  // START lifts it, and is no reply either
+  expect(await inbound(c, S_CELL, "START")).toBe("opt_in");
+  expect(suppressed(c, S_CELL)).toBe(0);
+  expect(await leftovers(c, S_CELL)).toEqual({ contacts: 0, texts_in: 0, replied: 0, ai: 0 });
+  // a customer's reply is read as before
+  expect(await inbound(c, "+13125550177", "ok")).toBe("reply");
+  expect((await leftovers(c, "+13125550177")).contacts).toBe(1);
+});
+
+test("M2: a staff text the carrier refuses as opted out (21610) records the opt-out, and Settings says so", { timeout: 90_000 }, async () => {
+  const c = await teamClient("Alerts 21610", dayZone());
+  await checkedCell(s, S_CELL);
+  must(await as(s, () => saveMyAlerts({ email: [], sms: ["booked"], others: false })));
+  const refusing = { send: async () => { throw new ProviderError("TWILIO_21610", 400, true, null); } };
+  must(await as(owner, () => bookAppointment({ calendarId: c.visit, startsAt: iso(hourAhead(2)), contactId: c.kim })));
+  await tick({ providers: { email: fakeEmail().sender, sms: refusing } });
+  expect(superuserQuery(`select code from private.staff_alert_jobs where client_id = ${c.clientId} and channel = 'sms'`)).toEqual([{ code: "TWILIO_21610" }]);
+  expect(suppressed(c, S_CELL)).toBe(1);
+  expect((await s.client.rpc("my_alerts", { p_client_id: c.clientId })).data).toMatchObject({ opted_out: true });
 });

@@ -35,7 +35,7 @@ test("each kind's words", () => {
 });
 
 test("an email: the same facts, the calendar and the customer's name (never their phone, email or notes), and the way to change the alerts", () => {
-  expect(alertEmail(facts)).toEqual({
+  expect(alertEmail(facts)).toMatchObject({
     subject: "New booking: Diagnostic visit, Wednesday, November 4 at 2:00 PM",
     body: [
       "New booking at Northside Heating & Air.",
@@ -88,4 +88,17 @@ test("every word passes claimProblems and names no tool or AI", () => {
     expect(claimProblems(w), w).toEqual([]);
     expect(w, w).not.toMatch(/\b(AI|GoHighLevel|GHL|Trifecta|Twilio|Google|Resend|Gmail)\b/);
   }
+});
+
+// Fix round (EN494)
+test("M5: the email's stored copy leaves out the customer line, and nothing else", () => {
+  const { body, stored } = alertEmail(facts);
+  expect(stored).toBe(body.replace("Customer: Kim Avery\n", ""));
+  expect(stored).not.toContain("Kim");
+  expect(alertEmail({ ...facts, contactName: null }).stored).toBe(alertEmail({ ...facts, contactName: null }).body);
+});
+
+test("M10: the intro claims only what the bell does", () => {
+  expect(MY_ALERTS_WORDS.intro).toMatch(/^The bell in the app tells you when your appointments change\. /);
+  expect(MY_ALERTS_WORDS.intro).not.toContain("every booking change");
 });

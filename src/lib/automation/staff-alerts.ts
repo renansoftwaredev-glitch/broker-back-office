@@ -61,14 +61,21 @@ async function sendAlert(db: ScopedDb, job: Claimed, providers: Providers): Prom
     link: appUrl(`/clients/${job.client_id}/calendar?view=day&date=${day}&open=${job.appointment_id}`),
     settingsLink: appUrl(`/clients/${job.client_id}/settings/my-alerts`),
   };
-  const words = job.channel === "email" ? alertEmail(facts) : { subject: null, body: alertText(facts) };
+  // the stored copy of an email leaves out the customer (fix round EN494 M5); a text never names them
+  const words = job.channel === "email" ? alertEmail(facts) : { subject: null, body: alertText(facts), stored: null };
   const read = await db.select("messaging_settings", "email_provider, sms_provider").maybeSingle();
   if (read.error) throw new DbError("read the sending settings", read.error.code);
   const settings = read.data as Pick<Tables<"messaging_settings">, "email_provider" | "sms_provider"> | null;
   const email = job.channel === "email" ? (providers.email ?? emailSenderFor(db, settings)) : null;
   const sms = job.channel === "sms" ? (providers.sms ?? smsSenderFor(db, settings)) : null;
   // the generated types call every argument a string; a text has no subject
-  const begun = await db.rpc("staff_alert_begin", { p_job_id: job.job_id, p_lock: job.locked_until, p_subject: words.subject as string, p_body: words.body });
+  const begun = await db.rpc("staff_alert_begin", {
+    p_job_id: job.job_id,
+    p_lock: job.locked_until,
+    p_subject: words.subject as string,
+    p_body: words.body,
+    p_stored: words.stored as string,
+  });
   if (begun.error) throw new DbError("record the staff alert", begun.error.code);
   const messageId = begun.data as number | null;
   if (messageId === null) return false; // the lease ran out, or another claim began it
@@ -81,6 +88,12 @@ async function sendAlert(db: ScopedDb, job: Claimed, providers: Providers): Prom
   } catch (error) {
     // at most once: a send that may have reached the provider is unknown, never tried again
     outcome = { p_outcome: classify(error, "at_most_once") === "unknown" ? "unknown" : "failed", p_provider_id: null, p_code: failureCode(error) };
+  }
+  // fix round (EN494 M2): the carrier says the person's cell opted out (Twilio 21610): recorded as the client's opt-out of that number, as a
+  // customer's is (one-off.ts), so the gate refuses the next ones and Settings says so
+  if (sms && outcome.p_code === "TWILIO_21610") {
+    const { error } = await db.rpc("sms_opt_out", { p_phone: job.to_address, p_source: "21610" });
+    if (error) throw new DbError("record the opt-out", error.code);
   }
   const done = await db.rpc("staff_message_done", { p_message_id: messageId, p_outcome: outcome.p_outcome, p_provider_id: outcome.p_provider_id as string, p_code: outcome.p_code as string });
   if (done.error) throw new DbError("record the staff alert's outcome", done.error.code);

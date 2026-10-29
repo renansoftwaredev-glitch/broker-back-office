@@ -46,24 +46,24 @@ const when = (f: AlertFacts) => `${f.kind === "moved" ? "now " : ""}${whenWords(
 /** The text: "<business>: New booking: <service>, <when> (<zone>). Open it: <link>". */
 export const alertText = (f: AlertFacts): string => `${f.business}: ${HEADS[f.kind]}: ${f.service}, ${when(f)} (${zoneTitle(f.zone)}). Open it: ${f.link}`;
 
-/** The email: what happened at the business, what, when, the calendar and the customer when known, the link, and the way to change it. */
-export function alertEmail(f: AlertFacts): { subject: string; body: string } {
-  return {
-    subject: `${HEADS[f.kind]}: ${f.service}, ${whenWords(f.startsAt, f.zone)}`,
-    body: [
+/** The email: what happened at the business, what, when, the calendar and the customer when known, the link, and the way to change it.
+ *  `stored`: the copy kept in the app (fix round EN494 M5), without the customer line, as every member of the client can read it. */
+export function alertEmail(f: AlertFacts): { subject: string; body: string; stored: string } {
+  const lines = (customer: boolean) =>
+    [
       `${HEADS[f.kind]} at ${f.business}.`,
       "",
       `What: ${f.service}`,
       `When: ${when(f)} (${zoneTitle(f.zone)})`,
       ...(f.calendar ? [`Calendar: ${f.calendar}`] : []),
-      ...(f.contactName ? [`Customer: ${f.contactName}`] : []),
+      ...(customer && f.contactName ? [`Customer: ${f.contactName}`] : []),
       "",
       `Open it in the app: ${f.link}`,
       "",
       `You get this email because of your appointment alert settings. Change them: ${f.settingsLink}`,
       "",
-    ].join("\n"),
-  };
+    ].join("\n");
+  return { subject: `${HEADS[f.kind]}: ${f.service}, ${whenWords(f.startsAt, f.zone)}`, body: lines(true), stored: lines(false) };
 }
 
 /** The code's text, from the business's own number. */
@@ -83,7 +83,8 @@ export function textsOffWords(code: string | null): string | null {
 
 export const MY_ALERTS_WORDS = {
   title: "My appointment alerts",
-  intro: "The bell in the app tells you of every booking change. Choose which also reach you by email and by text. These settings are yours: they apply on every client you work on.",
+  // fix round (EN494 M10): the bell tells a person of their own appointments' changes (and their calendars' when they opt in), never their own
+  intro: "The bell in the app tells you when your appointments change. Choose which changes also reach you by email and by text. These settings are yours: they apply on every client you work on.",
   who: "You get alerts for appointments that are yours. Bookings you make or change yourself never alert you.",
   email: "By email",
   emailHint: "To the address you sign in with.",
@@ -108,7 +109,7 @@ export const MY_ALERTS_WORDS = {
   cellChecked: "Your cell is checked. Alerts you chose by text go to it.",
   tooSoon: "A code was just sent. Wait a minute before asking for another.",
   tooMany: "Too many codes today. Try again tomorrow.",
-  optedOut: "Your cell replied STOP to this business. Text START to its number to get texts again, then ask for a code.",
+  optedOut: "Your cell texted STOP to this business, so no alerts go to it by text. Text START to the business's number to get them again.",
   notMember: "You do not work on this business.",
   codeFailed: "The code could not be sent. Try again in a minute.",
 };
