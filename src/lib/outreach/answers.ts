@@ -81,7 +81,7 @@ export function answerStructure(sheet: FactSheet, input: { subject: DraftStructu
 
 // ---------------------------------------------------------------- the booking link (made when it is sent; never checked or stored in clear)
 
-/** The link's paragraph, word for word as message_begin reads it (20261028112956_outreach_answers.sql). */
+/** The link's paragraph, word for word as message_begin reads it (20261029032540_outreach_answers.sql). */
 // fix round (EN479 M5): its 7 days said, as calendars.ts says them, so the sentence is still true after a week
 export const BOOKING_LINE = "If it helps to talk it through, pick a time that suits you: {link}. The link works for one booking within 7 days.";
 export const bookingParagraph = (link: string) => BOOKING_LINE.replace("{link}", link);
