@@ -40,6 +40,7 @@ import { startGoogleConnect } from "@/lib/actions/connections";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { bookOnPage, confirmUse, confirmView, leadOnPage, loadStamp } from "@/lib/booking/server";
 import { BOOKING_WORDS } from "@/lib/booking/words";
+import { normalizePhone } from "@/lib/contacts/phone";
 import { loadAllPacks } from "@/lib/packs/load";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
@@ -104,6 +105,8 @@ beforeAll(async () => {
   google = await startCalendarMock({ clientId: GOOGLE_ID, clientSecret: GOOGLE_SECRET });
   fx = await Fixture.create(admin);
   owner = await fx.owner();
+  // Task R5c-4: the calendar person's own alerts by email are off here (these tests count the customers' emails; staff-alerts.test.ts has the team's)
+  ok(await admin.from("user_alert_settings").upsert({ user_id: owner.id, email_kinds: [] }, { onConflict: "user_id" }).select("user_id"), "no alert emails");
   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
     const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
     if (error) throw new Error(`could not drain the event queue: ${error.code}`);
@@ -315,9 +318,10 @@ test("Confirm new bookers: a first-time booker's link, masked in the stored copy
   }
 });
 
-// Fix round 1 (m3): the link by text for a booker who ticked the reminders box; by email instead only when the gate offers it (texting not
-// approved yet); one that cannot go anywhere is recorded with a line on the timeline. The contact's zone is set to one where it is now
-// 1 to 7 PM, inside the texting window every day of the week (Monday to Saturday 9 to 8, Sunday 12 to 8), so quiet hours never decide it.
+// Fix round 1 (m3), Task R5c-4 (C204, EN423): the link by email whenever the contact has an address, and by text too when the booker ticked
+// the reminders box; by text alone for a contact with no address, by email alone when texting is not approved; one that cannot go anywhere
+// is recorded with a line on the timeline. The contact's zone is set to one where it is now 1 to 7 PM, inside the texting window every day
+// of the week (Monday to Saturday 9 to 8, Sunday 12 to 8), so quiet hours never decide it.
 const ZONES_AROUND = ["Pacific/Kiritimati", "Pacific/Auckland", "Australia/Sydney", "Asia/Tokyo", "Asia/Shanghai", "Asia/Kolkata", "Asia/Dubai", "Europe/Moscow",
   "Europe/Berlin", "Europe/London", "Atlantic/Azores", "America/Sao_Paulo", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
   "America/Anchorage", "Pacific/Honolulu"];
@@ -326,35 +330,45 @@ const daytimeZone = () =>
     const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: zone }).format(new Date()));
     return hour >= 13 && hour < 19;
   })!;
+const normal = (phone: string) => normalizePhone(phone)!;
 const confirmRows = (clientId: number) =>
   superuserQuery(`select sent_via, send_code from private.booking_confirms where client_id = ${Number(clientId)} order by appointment_id`) as { sent_via: string | null; send_code: string | null }[];
 
-test("Confirm new bookers by text, by email when the gate offers it, and recorded when it cannot go", { timeout: 90_000 }, async () => {
+test("C204: Confirm new bookers by email and by text, by each alone, and recorded when it cannot go", { timeout: 90_000 }, async () => {
   ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "a demo agency: messages are recorded, never sent");
   try {
     const page = await bookingPage("Page confirm text", { confirmNewBookers: true });
-    const book = async (who: { name: string; phone: string; email: string }, at: number) => {
+    const book = async (who: { name: string; phone: string; email: string }, at: number, reminders = true) => {
       state.afters = [];
-      expect(await bookOnPage(booker(page, at, who, { reminders: true }))).toMatchObject({ ok: true });
-      const contact = ok(await admin.from("contacts").select("id").eq("client_id", page.clientId).eq("email", who.email).single(), "the booker").id;
+      expect(await bookOnPage(booker(page, at, who, { reminders }))).toMatchObject({ ok: true });
+      const contact = ok(await admin.from("contacts").select("id").eq("client_id", page.clientId).eq("phone", normal(who.phone)).single(), "the booker").id;
       ok(await admin.from("contacts").update({ timezone: daytimeZone() }).eq("id", contact).select("id"), "a daytime zone");
       expect(state.afters).toHaveLength(1);
       await state.afters[0]!();
       return ok(await admin.from("messages").select("channel, status, body").eq("contact_id", contact).order("id"), "the messages");
     };
-    // the reminders box ticked and texting approved: by text
-    const texted = await book({ name: "Tex Ann", phone: "(773) 555-0220", email: "tex@example.test" }, hourAhead(3));
-    expect(texted.map((m) => [m.channel, m.status])).toEqual([["sms", "demo"]]);
-    expect(texted[0]!.body).toContain("[confirmation link]");
-    // texting not approved: the gate offers the email, which goes instead
+    // the reminders box ticked and texting approved: by email and by text, the same link
+    const both = await book({ name: "Tex Ann", phone: "(773) 555-0220", email: "tex@example.test" }, hourAhead(3));
+    expect(both.map((m) => [m.channel, m.status])).toEqual([["email", "demo"], ["sms", "demo"]]);
+    for (const m of both) expect(m.body).toContain("[confirmation link]");
+    // no box: by email alone
+    const emailOnly = await book({ name: "Ed Box", phone: "(773) 555-0223", email: "edbox@example.test" }, hourAhead(4), false);
+    expect(emailOnly.map((m) => [m.channel, m.status])).toEqual([["email", "demo"]]);
+    // a contact the business has with a phone and no address (nothing else of theirs): by text alone
+    ok(await admin.from("contacts").insert({ client_id: page.clientId, first_name: "Phil", phone: "+17735550224" }).select("id"), "a contact with a phone only");
+    const textOnly = await book({ name: "Phil Only", phone: "(773) 555-0224", email: "phil@example.test" }, hourAhead(5));
+    expect(textOnly.map((m) => [m.channel, m.status])).toEqual([["sms", "demo"]]);
+    // texting not approved: the email goes, the text cannot
     ok(await admin.from("messaging_settings").update({ a2p_status: "submitted" }).eq("client_id", page.clientId).select("client_id"), "texting not approved");
-    const emailed = await book({ name: "Em Bee", phone: "(773) 555-0221", email: "em@example.test" }, hourAhead(4));
+    const emailed = await book({ name: "Em Bee", phone: "(773) 555-0221", email: "em@example.test" }, hourAhead(6));
     expect(emailed.map((m) => [m.channel, m.status])).toEqual([["email", "demo"]]);
-    // the email bounced for good before: nowhere to go, recorded, and a line for the team
+    // the email bounced for good before and no text can go: nowhere to go, recorded, and a line for the team
     superuserQuery(`insert into private.email_suppressions (client_id, email_sha256, source) values (${page.clientId}, private.email_hash('no@example.test'), 'bounce') returning client_id`);
-    const nowhere = await book({ name: "No Way", phone: "(773) 555-0222", email: "no@example.test" }, hourAhead(5));
+    const nowhere = await book({ name: "No Way", phone: "(773) 555-0222", email: "no@example.test" }, hourAhead(7));
     expect(nowhere).toEqual([]);
     expect(confirmRows(page.clientId)).toEqual([
+      { sent_via: "both", send_code: null },
+      { sent_via: "email", send_code: null },
       { sent_via: "sms", send_code: null },
       { sent_via: "email", send_code: null },
       { sent_via: null, send_code: "EMAIL_BOUNCED" },

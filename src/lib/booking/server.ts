@@ -367,10 +367,10 @@ async function nextTimes(view: BookingView, taken: string, zone: string, change?
   }
 }
 
-// The confirmation link, through the send gate and quiet hours like any message (sendOneOff): by text when the booker ticked the reminders
-// box (the gate needs that consent), else by email. Fix round 1 (m3): a text goes by email instead only when the gate offers it (emailInstead,
-// as other callers), never after a text that may have gone (SEND_UNKNOWN); whether the link went, and how, is recorded (booking_confirm_sent:
-// one that did not go leaves a line on the contact's timeline). The link is masked in the stored copy (EN14). Never throws.
+// The confirmation link, through the send gate and quiet hours like any message (sendOneOff). Task R5c-4 (C204, EN423): by email whenever the
+// contact has an address, and by text too when the booker ticked the reminders box (the gate needs that consent): the same link, used once.
+// Whether it went, and how (by email, by text or both), is recorded (booking_confirm_sent: one that went nowhere leaves a line on the
+// contact's timeline, with the first refusal's code). The link is masked in the stored copy (EN14). Never throws.
 type ConfirmLink = { contactId: number; appointmentId: number; channel: "sms" | "email"; token: string };
 async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: BookingView, link: ConfirmLink, startsAt: string, zone: string): Promise<void> {
   const { contactId, appointmentId, channel, token } = link;
@@ -395,18 +395,23 @@ async function sendConfirm(admin: ReturnType<typeof createAdminSupabase>, view: 
         contentClass: "appointment",
         sendAnyway: false,
       });
-    let used = channel;
-    let sent = await send(channel);
-    if (!sent.ok && channel === "sms" && sent.emailInstead) {
-      used = "email";
-      sent = await send("email");
+    const ways: ("sms" | "email")[] = [...(to.contact.email ? (["email"] as const) : []), ...(channel === "sms" ? (["sms"] as const) : [])];
+    const went: ("sms" | "email")[] = [];
+    let failed: string | null = ways.length === 0 ? "NO_EMAIL" : null;
+    for (const way of ways) {
+      const sent = await send(way);
+      if (sent.ok) {
+        went.push(way);
+        continue;
+      }
+      failed ??= sent.code.slice(0, 64);
+      // fix round 2 (n4): a lost outcome (SEND_UNKNOWN) may have gone
+      console.error(`booking page: the confirmation link by ${way} ${sent.code === "SEND_UNKNOWN" ? "may not have been sent" : "did not go"}`, { code: sent.code, clientId: view.clientId });
     }
-    // fix round 2 (n4): a lost outcome (SEND_UNKNOWN) may have gone
-    if (!sent.ok) console.error(`booking page: the confirmation link ${sent.code === "SEND_UNKNOWN" ? "may not have been sent" : "did not go"}`, { code: sent.code, clientId: view.clientId });
     const { error } = await db.rpc("booking_confirm_sent", {
       p_appointment_id: appointmentId,
-      p_channel: (sent.ok ? used : null) as string,
-      p_code: (sent.ok ? null : sent.code.slice(0, 64)) as string,
+      p_channel: (went.length === 2 ? "both" : (went[0] ?? null)) as string,
+      p_code: (went.length > 0 ? null : failed) as string,
     });
     if (error) console.error("booking page: whether the confirmation link went was not recorded", { code: error.code, clientId: view.clientId });
   } catch (error) {
