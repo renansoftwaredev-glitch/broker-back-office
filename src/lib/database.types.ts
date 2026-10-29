@@ -3949,6 +3949,20 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"user_alert_settings": {
+                  Row: {
+                    "created_at": string,"email_kinds": (string)[],"others": boolean,"sms_kinds": (string)[],"updated_at": string,"user_id": string,"verified_at": string | null,"verified_cell": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"email_kinds"?: (string)[],"others"?: boolean,"sms_kinds"?: (string)[],"updated_at"?: string,"user_id"?: string,"verified_at"?: string | null,"verified_cell"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"email_kinds"?: (string)[],"others"?: boolean,"sms_kinds"?: (string)[],"updated_at"?: string,"user_id"?: string,"verified_at"?: string | null,"verified_cell"?: string | null
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"user_call_settings": {
                   Row: {
                     "cell_e164": string | null,"created_at": string,"mode": string,"updated_at": string,"user_id": string
@@ -5099,6 +5113,9 @@ isOneToOne: false
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
                            },
+"my_alerts":
+{ Args: { "p_client_id": number }; Returns: Json
+                           },
 "notification_add":
 { Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
                            },
@@ -5846,6 +5863,23 @@ isOneToOne: false
                            },
 "sms_opt_out":
 { Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
+                           },
+"staff_alert_begin":
+{ Args: { "p_body": string,"p_client_id": number,"p_job_id": number,"p_lock": string,"p_subject": string }; Returns: number
+                           },
+"staff_alerts_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "appointment_id": number,"business": string,"calendar": string,"channel": string,"client_id": number,"client_zone": string,"contact_id": number,"contact_name": string,"job_id": number,"kind": string,"locked_until": string,"service": string,"starts_at": string,"to_address": string,"zone": string
+            }[]
+                           },
+"staff_cell_code_make":
+{ Args: { "p_client_id": number,"p_code": string,"p_stored": string,"p_user_id": string }; Returns: Json
+                           },
+"staff_cell_verify":
+{ Args: { "p_code": string }; Returns: boolean
+                           },
+"staff_message_done":
+{ Args: { "p_client_id": number,"p_code": string,"p_message_id": number,"p_outcome": string,"p_provider_id": string }; Returns: boolean
                            },
 "state_deadline_done":
 { Args: { "p_client_id": number,"p_kind": string,"p_state": string }; Returns: boolean
