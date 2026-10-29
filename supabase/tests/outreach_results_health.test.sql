@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(12);
+select plan(28);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -138,6 +138,76 @@ select ok(has_function_privilege('service_role', 'public.outreach_later_due(time
 select is((select p.prosecdef and p.proconfig @> array['search_path=""'] from pg_proc p where p.oid = 'public.outreach_later_due(timestamptz)'::regprocedure), true,
           'a definer with an empty search path');
 select is((select count(*)::int from pg_proc p where p.proname = 'outreach_later_due' and p.pronamespace = 'public'::regnamespace), 1, 'no overload');
+
+-- ---------------------------------------------------------------- C260: a client's Resend replies going off
+
+-- K and K2: clients of agency 1 (not the own account), each sending through its own Resend account; K's replies are on.
+insert into clients (agency_id, name, timezone) select id, v.n, 'America/New_York' from agencies, (values ('Kite Plumbing'), ('K2')) v (n);
+insert into connections (client_id, provider, status, account_ref, scopes)
+  select id, 'resend', 'connected', case name when 'K2' then 'hello@k2.example' else 'hello@kite.example' end, case name when 'K2' then '{}'::text[] else '{receiving}' end
+  from clients where name in ('Kite Plumbing', 'K2');
+insert into connections (client_id, provider, status, account_ref, scopes) select id, 'google', 'connected', 'k@kite.example', '{gmail}' from clients where name = 'Kite Plumbing';
+insert into ids select 'k', id from clients where name = 'Kite Plumbing';
+insert into ids select 'k2', id from clients where name = 'K2';
+create function pg_temp.off_at() returns timestamptz language sql as $$
+  select replies_off_at from public.connections where client_id = pg_temp.id('k') and provider = 'resend' $$;
+create function pg_temp.alerts() returns text language sql as $$
+  select string_agg(n.user_id || '|' || n.link || '|' || (n.read_at is not null) || '|' || n.text, ' # ' order by n.id)
+  from public.notifications n where n.client_id = pg_temp.id('k') $$;
+create function pg_temp.problem() returns text language sql as $$
+  select string_agg(h.words || '|' || (h.resolved_at is null), ' # ' order by h.id) from public.health_problems h where h.key = 'resend_replies_off:' || pg_temp.id('k') $$;
+select is(pg_temp.off_at(), null, 'C260: replies on: no time they went off');
+-- the daily re-check finds the record gone: receiving leaves the scopes
+update connections set scopes = '{}' where client_id = pg_temp.id('k') and provider = 'resend';
+select ok(pg_temp.off_at() between now() and clock_timestamp(), 'C260: the time replies went off is kept');
+select is(pg_temp.alerts(),
+  '11111111-1111-1111-1111-111111111111|/clients/' || pg_temp.id('k') || '/settings/connections|false|Replies to this business''s email are no longer read: Resend no longer '
+  || 'finds the record for replies at its domain host. Its email goes out with no reply address, so replies go to its From address. Open Settings, Connections, the '
+  || 'Resend card, and press Check again.',
+  'C260: each owner of the client''s agency is alerted in the client, in plain words, with the way to Connections');
+select private.health_check();
+select is(pg_temp.problem(),
+  'Replies to Kite Plumbing''s email are no longer read (since ' || to_char(now() at time zone 'America/New_York', 'Mon FMDD') || '): Resend no longer finds the record '
+  || 'for replies at its domain host.|true', 'C260: and Health names it');
+select is((select todo from health_problems where key = 'resend_replies_off:' || pg_temp.id('k')),
+  'Open the client, Settings, Connections, the Resend card, and press Check again: it shows the record for replies to add at the domain host, or says why replies are '
+  || 'read in another business''s account. Until then the client''s email goes out with no reply address, so replies go to its From address. This clears by itself once '
+  || 'replies are read again.', 'C260: what to do');
+-- still off (a later write of the row): the same time, no second alert
+update connections set scopes = '{}', last_error_code = null, next_poll_at = null where client_id = pg_temp.id('k') and provider = 'resend';
+select is((select count(*)::int from notifications where client_id = pg_temp.id('k')), 1, 'C260: still off is no new alert');
+-- back on: the time clears, the alert is read, and the problem clears
+update connections set scopes = '{receiving}' where client_id = pg_temp.id('k') and provider = 'resend';
+select is(pg_temp.off_at(), null, 'C260: replies back on clear the time');
+select is((select read_at is not null from notifications where client_id = pg_temp.id('k')), true, 'C260: the alert is marked read');
+select private.health_check();
+select is((select bool_or(resolved_at is null) from health_problems where key = 'resend_replies_off:' || pg_temp.id('k')), false, 'C260: and the Health problem clears');
+-- another client reads that domain's replies now; then Resend refused the reply subdomain: each in its own words
+update connections set scopes = '{}', last_error_code = 'RESEND_REPLIES_ELSEWHERE' where client_id = pg_temp.id('k') and provider = 'resend';
+update connections set scopes = '{receiving}', last_error_code = null where client_id = pg_temp.id('k') and provider = 'resend';
+select private.health_check();
+update connections set scopes = '{}', last_error_code = 'RESEND_REPLY_DOMAIN_REFUSED' where client_id = pg_temp.id('k') and provider = 'resend';
+select is((select string_agg(x.cause, ' # ' order by x.id)
+           from (select n.id, substring(n.text from ': (.*?)\. Its email') as cause from notifications n where n.client_id = pg_temp.id('k') order by n.id offset 1) x),
+          'another business in the agency reads replies to its sending domain now # Resend did not keep its reply subdomain set up',
+          'C260: another holder and a refusal, each in its own words, each its own alert');
+select private.health_check();
+select is((select words from health_problems where key = 'resend_replies_off:' || pg_temp.id('k') and resolved_at is null),
+  'Replies to Kite Plumbing''s email are no longer read (since ' || to_char(now() at time zone 'America/New_York', 'Mon FMDD') || '): Resend did not keep its reply '
+  || 'subdomain set up.', 'C260: Health says the refusal');
+-- never on (K2), another provider's scopes: nothing; a client in Deleted: no problem
+update connections set scopes = '{}', status = 'connected' where client_id = pg_temp.id('k2') and provider = 'resend';
+update connections set scopes = '{}' where client_id = pg_temp.id('k') and provider = 'google';
+select is((select count(*)::int from connections where replies_off_at is not null), 1, 'C260: replies never on, or another provider, keep no time');
+select is((select count(*)::int from notifications where client_id = pg_temp.id('k2')), 0, 'C260: and alert nobody');
+update clients set deleted_at = now() where id = pg_temp.id('k');
+select private.health_check();
+select is((select count(*)::int from health_problems where key like 'resend\_replies\_off:%' and resolved_at is null), 0, 'C260: a client in Deleted is no Health problem');
+update clients set deleted_at = null where id = pg_temp.id('k');
+select ok(not has_column_privilege('authenticated', 'public.connections', 'replies_off_at', 'select'), 'C260: members do not read the time (the card says it)');
+select is((select bool_or(has_function_privilege(r, f, 'execute'))
+           from unnest(array['private.resend_replies_set()', 'private.resend_replies_alert()', 'private.resend_replies_off_words(text)']) f,
+                unnest(array['anon', 'authenticated', 'service_role']) r), false, 'C260: its functions are no role''s');
 
 select * from finish();
 rollback;

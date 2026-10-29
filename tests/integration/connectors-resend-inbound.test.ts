@@ -16,7 +16,7 @@ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definiti
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { replyAddress } from "@/lib/connectors/resend/reply-address";
 import { REPLIES_ELSEWHERE, REPLIES_REFUSED, REPLIES_UNREACHED, repliesLine } from "@/lib/connectors/resend/spec";
-import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "./db";
+import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
 
@@ -446,6 +446,46 @@ test("the daily re-check turns replies off only on a lasting read of the reply s
   expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: true } } });
   reply.capabilities = { sending: "enabled", receiving: "disabled" };
   expect(await daily()).toMatchObject({ scopes: [], next_poll_at: null });
+});
+
+// Task R6f-2 (carry C260): replies going off for a client (the daily re-check, a refusal on Check again) alert each owner of its agency in
+// the client, in plain words, and open a Health problem; once replies are read again the alert is marked read and the problem clears
+test("replies going off alert the client's owners and open a Health problem, cleared once replies are read again", async () => {
+  const c = await resendClient("Inbound off");
+  const reply = domainOf(c.account, c.replyDomain);
+  const key = `resend_replies_off:${c.clientId}`;
+  const alerts = async () =>
+    ok(await admin.from("notifications").select("user_id, text, link, read_at").eq("client_id", c.clientId).like("engine_key", "replies\\_off:%").order("id"), "the alerts");
+  const problem = () => superuserQuery(`select words, resolved_at is null as open from public.health_problems where key = '${key}' order by id desc limit 1`);
+  try {
+    // the daily re-check finds the record gone
+    reply.status = "failed";
+    ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", c.clientId).eq("provider", "resend").select("id"),
+      "make the re-check due");
+    await tick();
+    expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: null });
+    expect(await alerts()).toEqual([{ user_id: owner.id, link: `/clients/${c.clientId}/settings/connections`, read_at: null,
+      text: "Replies to this business's email are no longer read: Resend no longer finds the record for replies at its domain host. Its email goes out with no reply " +
+        "address, so replies go to its From address. Open Settings, Connections, the Resend card, and press Check again." }]);
+    superuserQuery("select private.health_check()");
+    expect(problem()).toEqual([{ open: true,
+      words: expect.stringMatching(/^Replies to Inbound off [0-9a-f]{6}'s email are no longer read \(since [A-Z][a-z]{2} \d{1,2}\): Resend no longer finds the record for replies at its domain host\.$/) }]);
+    // the record found again: Check again reads replies again; the alert is read and the problem clears
+    [reply.status, reply.verifyTo] = ["verified", undefined];
+    expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: true } } });
+    expect((await alerts()).map((a) => a.read_at !== null)).toEqual([true]);
+    superuserQuery("select private.health_check()");
+    expect(problem()).toEqual([{ open: false, words: expect.any(String) }]);
+    // a refusal on Check again (receiving switched off for the subdomain in Resend): its own alert, in its own words
+    reply.capabilities = { sending: "enabled", receiving: "disabled" };
+    expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: false } } });
+    expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: "RESEND_REPLY_DOMAIN_REFUSED" });
+    expect((await alerts()).at(-1)).toMatchObject({ read_at: null, text: expect.stringMatching(/^Replies to this business's email are no longer read: Resend did not keep its reply subdomain set up\. /) });
+    superuserQuery("select private.health_check()");
+    expect(problem()).toEqual([{ open: true, words: expect.stringMatching(/: Resend did not keep its reply subdomain set up\.$/) }]);
+  } finally {
+    superuserExec(`delete from public.health_problems where key = '${key}'`);
+  }
 });
 
 // EN478 R5: an account that already holds reply.<domain> as a sending domain (made by hand, or another client's) does not receive there:
