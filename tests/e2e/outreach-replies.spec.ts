@@ -25,6 +25,7 @@ let owner: Credentials;
 let clientId = 0;
 let ownerBefore: number | null = null;
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6d-2"; // the ledger's design record: never staged
+const SHOTS_R6F = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6f-1";
 const MEETING = "https://meet.example.test/trifecta-discovery";
 // a statement that returns no rows (a function re-created), as the superuser: localQuery reads rows as JSON (winback.spec.ts's)
 const localStatement = (sql: string) =>
@@ -249,7 +250,10 @@ test.describe.serial("Replies", () => {
       r as (insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
             select ${clientId}, k.id, 'email', 'in', 'received', 'gmail', 'e2e-osprey-reply', 'Re: About the Osprey Air website', 'Yes, please send what you found. Mornings work best.', b.id,
                    'interested', 'model', now() - interval '20 minutes' from k, b, s returning id),
-      _ as (select count(*) from f)
+      -- Task R6f-1 (carry C248): its sender's address hash, as the poll keeps it (an answer goes only to that address)
+      o as (insert into private.outreach_reply_origin (client_id, message_id, email_sha256)
+            select ${clientId}, r.id, private.email_hash(private.email_canonical('nell@ospreyair.example')) from r returning message_id),
+      _ as (select (select count(*) from f) + (select count(*) from o))
       select k.id as contact, l.id as lead, r.id as reply from k, l, r`);
     // the footer's unsubscribe link on the domain's own alias (an https address: the app here is on http, which the gate never takes for a link)
     localQuery(`update public.sender_domains set links_aligned_at = now() where client_id = ${clientId} and domain = '${DOMAIN}' returning id`);
@@ -360,6 +364,86 @@ test.describe.serial("Replies", () => {
       await page.goto(`/clients/${clientId}/prospecting/replies`);
       await hydrated(page);
       await expect(page.getByRole("region", { name: /Booked/ }).getByRole("listitem").filter({ hasText: "Osprey Air" })).toContainText("Call booked for");
+    } finally {
+      localQuery(`update public.agencies set is_demo = false where id = ${agency} returning id`);
+      localStatement(WINDOW);
+    }
+  });
+
+  // Task R6f-1 (carry C244): an answer the gate held (the window shut) goes by itself when the window opens; the card says so and offers
+  // Cancel the later send in place of Send; cancelled, Send is back. axe at 1440 and 390, nothing sideways at 390.
+  test("a held answer: Send when the window opens, and Cancel the later send; axe at 1440 and 390", async ({ page }) => {
+    test.setTimeout(180_000);
+    const me = localQuery<{ id: string }>(`select id from auth.users where email = '${ownerEmail}'`)[0]!.id;
+    const agency = localQuery<{ id: number }>(`select agency_id as id from public.clients where id = ${clientId}`)[0]!.id;
+    // the account's postal address and link alias; Dana's mailbox is the owner's; a run with no calendar (so Send adds no link); and a
+    // prospect, Pelican Air, emailed from Dana's mailbox, who replied
+    localQuery(`insert into public.messaging_settings (client_id, postal_address) values (${clientId}, '100 Main St, Tampa, FL 33602')
+      on conflict (client_id) do update set postal_address = excluded.postal_address returning client_id`);
+    localQuery(`update public.sender_mailboxes set person_id = '${me}' where client_id = ${clientId} and address = 'dana@${DOMAIN}' returning id`);
+    localQuery(`update public.sender_domains set links_aligned_at = now() where client_id = ${clientId} and domain = '${DOMAIN}' returning id`);
+    const run = localQuery<{ id: number }>(`insert into public.outbound_runs (client_id, kind, name, status, email_mode, created_by)
+      values (${clientId}, 'prospecting', 'Sarasota HVAC', 'running', 'by_hand', '${me}') returning id`)[0]!.id;
+    const [pelican] = localQuery<{ reply: number }>(`
+      with co as (insert into public.companies (client_id, name, domain) values (${clientId}, 'Pelican Air', 'pelicanair.example') returning id),
+      k as (insert into public.contacts (client_id, first_name, email, timezone, company_id) select ${clientId}, 'Nora', 'nora@pelicanair.example', 'America/New_York', co.id from co returning id, company_id),
+      b as (select id from public.sender_mailboxes where client_id = ${clientId} and address = 'dana@${DOMAIN}'),
+      l as (insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email, address_source, mailbox_id)
+            select ${clientId}, ${run}, k.company_id, k.id, 'contacted', 'nora@pelicanair.example', 'site', b.id from k, b returning id),
+      a as (insert into public.business_audits (client_id, company_id, url, mode, status) select ${clientId}, k.company_id, 'https://pelicanair.example/', 'light', 'auto_done' from k returning id, company_id),
+      e as (insert into public.business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
+            select ${clientId}, a.id, 'booking', 'pages_read', array['https://pelicanair.example/'], now() - interval '1 day' from a returning id, audit_id),
+      f as (insert into public.business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+            select ${clientId}, a.id, a.company_id, 'booking', 'no_online_booking', 'lack', 3, 'We did not find a way to book online on the pages we read.', array[e.id], now() - interval '1 day'
+            from a join e on e.audit_id = a.id returning id),
+      s as (insert into public.messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, created_at)
+            select ${clientId}, k.id, 'email', 'out', 'outreach', 'sent', 'gmail', 'e2e-pelican-send', 'About the Pelican Air website', 'Hi Nora,', b.id,
+                   encode(sha256(convert_to('e2e-pelican', 'UTF8')), 'hex'), now() - interval '2 days' from k, b returning id),
+      r as (insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
+            select ${clientId}, k.id, 'email', 'in', 'received', 'gmail', 'e2e-pelican-reply', 'Re: About the Pelican Air website', 'Yes, send what you found.', b.id,
+                   'interested', 'model', now() - interval '10 minutes' from k, b, s returning id),
+      o as (insert into private.outreach_reply_origin (client_id, message_id, email_sha256)
+            select ${clientId}, r.id, private.email_hash(private.email_canonical('nora@pelicanair.example')) from r returning message_id),
+      _ as (select (select count(*) from f) + (select count(*) from o) + (select count(*) from l))
+      select r.id as reply from r`);
+    // the window shut until an hour on: the gate holds the answer
+    localStatement("create or replace function private.outreach_window_opens(p_at timestamptz, p_zone text) returns timestamptz language sql as $$ select p_at + interval '1 hour' $$");
+    localQuery(`update public.agencies set is_demo = true where id = ${agency} returning id`); // no model is called and nothing leaves
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginWithMfa(page, owner);
+      await page.goto(`/clients/${clientId}/prospecting/replies?reply=${pelican!.reply}#open-reply`);
+      await hydrated(page);
+      const open = page.getByRole("article", { name: "Pelican Air" });
+      const answer = open.getByRole("region", { name: /^Your answer/ });
+      await answer.getByRole("button", { name: "Draft the answer" }).click();
+      await expect(answer.getByText("Both checks passed.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+      await answer.getByRole("button", { name: "Send" }).click();
+      await expect(answer.getByRole("status").filter({ hasText: "Not sent yet: prospecting email goes Monday to Friday" }))
+        .toContainText(/Send when the window opens: it goes by itself from .+, through both checks and the sending rules again\. Cancel stops that\./, { timeout: PAGE_LOAD_MS });
+      await page.reload();
+      await hydrated(page);
+      await expect(answer).toContainText(/Send when the window opens: it goes by itself from .+, through both checks and the sending rules again\. Held now: prospecting email goes Monday to Friday/);
+      await expect(answer.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+      const cancel = answer.getByRole("button", { name: "Cancel the later send" });
+      await expect(cancel).toBeVisible();
+      expect(localQuery<{ code: string; later: boolean }>(`select send_code as code, send_at > now() as later from public.outreach_checks
+        where reply_message_id = ${pelican!.reply} and kind = 'answer' and superseded_by is null`)).toEqual([{ code: "OUTREACH_WINDOW", later: true }]);
+      await axe(page);
+      await open.screenshot({ path: `${SHOTS_R6F}/answer-held-1440.png` });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await noSidewaysScroll(page);
+      await axe(page);
+      await open.screenshot({ path: `${SHOTS_R6F}/answer-held-390.png` });
+      // cancelled: it no longer goes by itself, and Send is back
+      await cancel.click();
+      await expect(answer.getByRole("status").filter({ hasText: "The later send is cancelled. Press Send to send it yourself." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+      await expect(answer.getByRole("button", { name: "Send", exact: true })).toBeVisible({ timeout: PAGE_LOAD_MS });
+      await expect(answer.getByRole("button", { name: "Cancel the later send" })).toHaveCount(0);
+      await expect(answer).not.toContainText("Send when the window opens");
+      expect(localQuery<{ n: number }>(`select count(*)::int as n from public.outreach_checks where reply_message_id = ${pelican!.reply} and send_at is not null`)).toEqual([{ n: 0 }]);
+      await noSidewaysScroll(page);
+      await axe(page);
     } finally {
       localQuery(`update public.agencies set is_demo = false where id = ${agency} returning id`);
       localStatement(WINDOW);
