@@ -8,7 +8,6 @@
 // Fix round 3 (Ruling EN466 P2): a gate_stop pause offers no Resume (only an owner's decision lifts it) and does not say Resume restarts.
 import { reasonText } from "@/lib/automation/describe";
 import { SOURCE_STOPPED_LINE } from "../lead-words";
-import { phraseOf } from "../phrases";
 import { formatCount } from "@/lib/format";
 import { addBusinessDays } from "@/lib/time/business-days";
 import type { ChipTone } from "@/components/ui/chip";
@@ -311,16 +310,22 @@ export function gate2View(g: GateRow, zone: string): {
   };
 }
 
+// The library's offers by name (phrases.ts), as an owner's gate 2 choice says them
+const OFFER_NAMES: Record<string, string> = {
+  offer_answering: "the offer to answer or return every call", offer_booking: "the online booking offer", offer_messages: "the offer of a way to message from the site",
+  offer_reviews: "the reviews offer",
+};
+
 /** An owner's gate 2 choice on a round, in words: what changed and when. */
 function choiceWords(g: GateRow, zone: string): string | null {
   const on = g.chosen_at ? day(new Date(g.chosen_at), zone) : "";
   switch (g.choice) {
-    case "new_offer": {
-      const phrase = g.choice_phrase ? phraseOf(g.choice_phrase)?.text : null;
-      return `An owner changed the offer on ${on}: first emails leave out ${phrase ? `"${phrase}"` : "this round's offer"} Gate 2 is judged again on the next 1,000 sends.`;
-    }
-    case "strength_4":
-      return `An owner chose strength 4 on ${on}: the next 200 sends from this domain have first emails only to strength 4 leads, then gate 2 is judged on those 200.`;
+    case "new_offer": // fix round (EN488 M2, M3): the offer by its name, never its {slots}; every run
+      return `An owner changed the offer on ${on}: first emails of every run leave out ${(g.choice_phrase && OFFER_NAMES[g.choice_phrase]) || "this round's offer"}. ` +
+        "Gate 2 is judged again on the next 1,000 sends.";
+    case "strength_4": // fix round (EN488 M9)
+      return `An owner chose strength 4 on ${on}: the next 200 sends from this domain have first emails only to strength 4 leads (a person's call or seen reviews), ` +
+        "then gate 2 is judged on those 200.";
     case "stop_email":
       return `An owner stopped email on this domain on ${on}: prospecting email from it is off for good. Replies are still read.`;
     default:

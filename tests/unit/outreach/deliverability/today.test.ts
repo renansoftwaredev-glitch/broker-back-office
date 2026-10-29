@@ -94,17 +94,25 @@ test("gate 2: a failed round waits for an owner's choice; a new offer or strengt
     ({ result: "fail", round, counts: { sends: round === 1 ? 1000 : 200, size: round === 1 ? 1000 : 200, cohort: 30, ready: 30, waiting: 0, positive: 1, booked: 0 }, decided_at: "2027-01-14T12:00:00Z", ...choice });
   expect(GATE2_CHOICES.map((c) => c.value)).toEqual(["new_offer", "strength_4", "stop_email"]);
   expect(GATE2_CHOICES.map((c) => c.label)).toEqual(["Change the offer and send another 1,000", "Strength 4 for the next 200 sends", "Stop email on this domain"]);
+  expect(GATE2_CHOICES[0].detail).toContain("First emails of every run leave out"); // EN488 M3
+  expect(GATE2_CHOICES[0].detail).toContain("go back for a new draft"); // EN488 I1
+  expect(GATE2_CHOICES[1].detail).toContain("strength 4 leads (a person's call or seen reviews)"); // EN488 M9
+  expect(GATE2_CHOICES[2].confirm).toBe("Stop email on this domain for good? Prospecting email from it stays off, and this cannot be undone."); // EN488 M1
   const waiting = gate2Now([fail(1)], ZONE);
   expect(waiting).toMatchObject({ choose: true, chose: null });
   expect(waiting.view?.failed).toContain("until an owner chooses what happens next");
   const offer = gate2Now([fail(1, { choice: "new_offer", choice_phrase: "offer_booking", chosen_at: "2027-01-15T15:00:00Z" })], ZONE);
   expect(offer.choose).toBe(false);
   expect(offer.view).toMatchObject({ title: "Gate 2, round 2: 0 of 1,000 sends", failed: null });
-  expect(offer.chose).toBe('An owner changed the offer on Jan 15: first emails leave out "We set up online booking that works any hour." Gate 2 is judged again on the next 1,000 sends.');
+  // EN488 M2, M3: the offer by its name (never a raw {slot}), with its period; every run
+  expect(offer.chose).toBe("An owner changed the offer on Jan 15: first emails of every run leave out the online booking offer. Gate 2 is judged again on the next 1,000 sends.");
+  const answering = gate2Now([fail(1, { choice: "new_offer", choice_phrase: "offer_answering", chosen_at: "2027-01-15T15:00:00Z" })], ZONE).chose;
+  expect(answering).toBe("An owner changed the offer on Jan 15: first emails of every run leave out the offer to answer or return every call. Gate 2 is judged again on the next 1,000 sends.");
+  expect(answering).not.toContain("{");
   const pending = { result: "pending", round: 3, counts: { sends: 120, size: 200, cohort: 40, ready: 0, waiting: 40, positive: 0, booked: 0 }, decided_at: null };
   const strength = gate2Now([pending, fail(2, { choice: "strength_4", chosen_at: "2027-03-01T15:00:00Z" }), fail(1, { choice: "new_offer", choice_phrase: "offer_booking", chosen_at: "2027-01-15T15:00:00Z" })], ZONE);
   expect(strength.view?.title).toBe("Gate 2, round 3: 120 of 200 sends");
-  expect(strength.chose).toBe("An owner chose strength 4 on Mar 1: the next 200 sends from this domain have first emails only to strength 4 leads, then gate 2 is judged on those 200.");
+  expect(strength.chose).toBe("An owner chose strength 4 on Mar 1: the next 200 sends from this domain have first emails only to strength 4 leads (a person's call or seen reviews), then gate 2 is judged on those 200.");
   expect(strength.choose).toBe(false);
   // the strength 4 round before the gates job writes it: 0 of its 200
   expect(gate2Now([fail(2, { choice: "strength_4", chosen_at: "2027-03-01T15:00:00Z" })], ZONE).view?.title).toBe("Gate 2, round 3: 0 of 200 sends");

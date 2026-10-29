@@ -423,20 +423,39 @@ export function CostsForm({ clientId, costs, admin }: { clientId: number; costs:
 
 /**
  * Gate 2's owner choice (Task R6e-1, carry C233; mock todays-sends "Gate 2 failed: the owner chooses the next step"): one of the three, then
- * Choose. Owners; the database refuses anyone else. The strength 4 choice says its person time at the account's rate.
+ * Choose. Owners; the database refuses anyone else. The strength 4 choice says its person time at the account's rate. Fix round (EN488 M1):
+ * stop email asks first, as Retire this domain does: it cannot be undone.
  */
 export function Gate2Choice({ clientId, domainId, domain, rateCents }: { clientId: number; domainId: number; domain: string; rateCents: number }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [choice, setChoice] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const errorId = useId();
   const name = useId();
   // [A] spec "Person time": about 71 leads at 20 minutes each, about 24 person-hours once
   const people = `About 24 person-hours once (about 71 leads at 20 minutes each, an estimate), about $${dollarsOf(24 * rateCents)} at $${dollarsOf(rateCents)} an hour.`;
-  async function choose(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const stop = GATE2_CHOICES[2]; // stop email
+  async function send() {
     if (choice === null) return;
     if ((await submit(() => chooseGate2({ client_id: clientId, domain_id: domainId, choice }))) !== null) router.refresh();
+  }
+  async function choose(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (choice === "stop_email") return setConfirming(true);
+    await send();
+  }
+  if (confirming) {
+    return (
+      <div role="group" aria-label={`Stop email on ${domain}`} className="flex flex-col gap-2">
+        <p className="text-sm font-medium">{stop.confirm.replace("this domain", domain)}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="destructive" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={send}>{busy ? "Stopping…" : "Stop email for good"}</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+        </div>
+        <FormError id={errorId} message={error} />
+      </div>
+    );
   }
   return (
     <form onSubmit={choose} noValidate className="flex flex-col gap-3">
