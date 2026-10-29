@@ -39,3 +39,9 @@ export const GATE2_CHOICES = [
     confirm: "Stop email on this domain for good? Prospecting email from it stays off, and this cannot be undone." },
 ] as const;
 export type Gate2Choice = (typeof GATE2_CHOICES)[number]["value"];
+
+/** Task R6e-1 fix round 2 (EN489): what a later gate 2 round still pending waits for, and how many leads are ready to fill it. */
+export function roundWaitWords(openedBy: string, ready: number): string {
+  if (openedBy === "strength_4") return `This round waits for strength 4 leads: ${ready.toLocaleString("en-US")} ready. A person's call or seen reviews makes one.`;
+  return `This round waits for first emails written without the old offer: ${ready.toLocaleString("en-US")} lead${ready === 1 ? "" : "s"} ready. Each one approved and sent counts.`;
+}

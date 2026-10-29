@@ -2,6 +2,7 @@ import "server-only";
 import { getClient, getClientPowers, getTrifectaClientIds, rows } from "@/lib/data/load";
 import { plural } from "@/lib/format";
 import { waitCame } from "@/lib/outreach/answer-words";
+import { roundWaitWords } from "@/lib/outreach/deliverability/gates";
 import { answerDue, clockWords, groupOf, needsLine } from "@/lib/outreach/replies/board";
 import { loadReviewQueue } from "@/lib/outreach/review";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -15,7 +16,10 @@ import { createServerSupabase } from "@/lib/supabase/server";
 
 export type OutreachLine = { key: string; tone: "danger" | "warning" | "info"; text: string; href: string; label: string };
 export type OutreachTile = { clientId: number; name: string; stopped: boolean; admin: boolean; lines: OutreachLine[] };
-type Attention = { stopped: boolean; ready: number; paused: number; broken: number; seed_due: number; gates: string[]; problems: string[] };
+type Attention = {
+  stopped: boolean; ready: number; paused: number; broken: number; seed_due: number; gates: string[]; problems: string[];
+  rounds?: { domain: string; opened_by: string; ready: number }[]; // EN489: later gate 2 rounds still pending
+};
 type Reply = { contact_id: number; reply_label: string | null; created_at: string; waits_until: string | null };
 
 /** The replies that need an answer now and how many are past 2 business hours, by the Replies board's rules. */
@@ -71,6 +75,8 @@ export async function loadOutreachTile(now = new Date()): Promise<OutreachTile |
   const sending = `/clients/${clientId}/settings/sending`;
   const lines: OutreachLine[] = [
     ...(a.gates.length ? [{ key: "gates", tone: "danger" as const, text: `A pilot gate waits for an owner's choice: ${a.gates.join(", ")}.`, href: `${base}/sending`, label: "Open Sending today" }] : []),
+    ...(a.rounds ?? []).map((r) => ({ key: `round-${r.domain}`, tone: "warning" as const, text: `Gate 2 on ${r.domain}: ${roundWaitWords(r.opened_by, r.ready)}`,
+      href: `${base}/sending`, label: "Open Sending today" })),
     ...(a.broken ? [{ key: "broken", tone: "danger" as const, text: `${plural(a.broken, "mailbox", "mailboxes")} we can't read, so nothing sends from ${a.broken === 1 ? "it" : "them"}.`, href: sending, label: "Reconnect" }] : []),
     ...(a.paused ? [{ key: "paused", tone: "danger" as const, text: `${plural(a.paused, "mailbox", "mailboxes")} paused.`, href: `${base}/sending`, label: "Open Sending today" }] : []),
     ...(replies.needs ? [{ key: "replies", tone: replies.late ? ("warning" as const) : ("info" as const), text: needsLine(replies.needs, replies.late), href: `${base}/replies`, label: "Open Replies" }] : []),

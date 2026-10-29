@@ -1,7 +1,22 @@
 // Task R6c-4 (spec "Today's sends"; mocks todays-sends, settings-sending): Sending today's words, from the mailboxes, today's sends and the gates.
 import { expect, test } from "vitest";
-import { GATE2_CHOICES } from "@/lib/outreach/deliverability/gates";
-import { accountLine, canResume, gate1View, gate2Now, gate2View, heldEndWords, mailboxView, stopWords, type TodayMailbox } from "@/lib/outreach/deliverability/today";
+import { GATE2_CHOICES, roundWaitWords } from "@/lib/outreach/deliverability/gates";
+import {
+  accountLine, canResume, gate1View, gate2Now, gate2View, heldEndWords, mailboxView, stoppedWords, stopWords, type TodayMailbox,
+} from "@/lib/outreach/deliverability/today";
+
+// EN489: a domain whose email an owner stopped (on a failed round, or a pending later one) says so from its retirement
+test("stopped email in words, from the day the domain was retired", () => {
+  expect(stoppedWords("2027-01-15T15:00:00Z", "America/New_York")).toBe("An owner stopped email on this domain on Jan 15: prospecting email from it is off for good. Replies are still read.");
+});
+
+// Task R6e-1 fix round 2 (EN489): a later round still pending says what it waits for
+test("a pending later round says what it waits for and how many leads are ready", () => {
+  expect(roundWaitWords("strength_4", 3)).toBe("This round waits for strength 4 leads: 3 ready. A person's call or seen reviews makes one.");
+  expect(roundWaitWords("strength_4", 1)).toBe("This round waits for strength 4 leads: 1 ready. A person's call or seen reviews makes one.");
+  expect(roundWaitWords("new_offer", 0)).toBe("This round waits for first emails written without the old offer: 0 leads ready. Each one approved and sent counts.");
+  expect(roundWaitWords("new_offer", 1)).toBe("This round waits for first emails written without the old offer: 1 lead ready. Each one approved and sent counts.");
+});
 
 const ZONE = "America/New_York";
 const DAY = 86_400_000;

@@ -316,6 +316,10 @@ const OFFER_NAMES: Record<string, string> = {
   offer_reviews: "the reviews offer",
 };
 
+/** A domain whose prospecting email an owner stopped at gate 2 (EN489: on a failed round or a pending later one), from its retirement. */
+export const stoppedWords = (retiredAt: string, zone: string): string =>
+  `An owner stopped email on this domain on ${day(new Date(retiredAt), zone)}: prospecting email from it is off for good. Replies are still read.`;
+
 /** An owner's gate 2 choice on a round, in words: what changed and when. */
 function choiceWords(g: GateRow, zone: string): string | null {
   const on = g.chosen_at ? day(new Date(g.chosen_at), zone) : "";
@@ -327,7 +331,7 @@ function choiceWords(g: GateRow, zone: string): string | null {
       return `An owner chose strength 4 on ${on}: the next 200 sends from this domain have first emails only to strength 4 leads (a person's call or seen reviews), ` +
         "then gate 2 is judged on those 200.";
     case "stop_email":
-      return `An owner stopped email on this domain on ${on}: prospecting email from it is off for good. Replies are still read.`;
+      return g.chosen_at ? stoppedWords(g.chosen_at, zone) : null;
     default:
       return null;
   }

@@ -479,6 +479,33 @@ export function Gate2Choice({ clientId, domainId, domain, rateCents }: { clientI
   );
 }
 
+/** Stop email on a domain whose later gate 2 round is still pending (Task R6e-1 fix round 2, EN489): the same confirm as the choice. Owners. */
+export function StopEmailButton({ clientId, domainId, domain }: { clientId: number; domainId: number; domain: string }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [confirming, setConfirming] = useState(false);
+  const errorId = useId();
+  async function stop() {
+    if ((await submit(() => chooseGate2({ client_id: clientId, domain_id: domainId, choice: "stop_email" }))) !== null) router.refresh();
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {confirming ? (
+        <div role="group" aria-label={`Stop email on ${domain}`} className="flex flex-col gap-2">
+          <p className="text-sm font-medium">{GATE2_CHOICES[2].confirm.replace("this domain", domain)}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="destructive" disabled={busy} aria-describedby={error ? errorId : undefined} onClick={stop}>{busy ? "Stopping…" : "Stop email for good"}</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <div><Button type="button" variant="outline" onClick={() => setConfirming(true)}>Stop email on this domain</Button></div>
+      )}
+      <FormError id={errorId} message={error} />
+    </div>
+  );
+}
+
 /** Use or Ignore a weekly suggestion (Task R6e-1; spec "Weekly grading"). Owners and admins. */
 export function SuggestionActions({ clientId, suggestionId }: { clientId: number; suggestionId: number }) {
   const router = useRouter();
