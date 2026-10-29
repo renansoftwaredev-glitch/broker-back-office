@@ -517,6 +517,47 @@ test("after a holder swap, replies to the old holder's email file nothing in the
   expect((await inbound(b)).map((m) => [m.contact_id, m.body])).toEqual([[anaB, "Do you do roofs?"]]);
 });
 
+// Task R6d-3c (C253): the client moves to another sending domain in its Resend account; replies to email sent before the move go to the
+// old reply subdomain and still file here: a reply address whose tag verifies for this client counts on every reply domain its connection
+// has used (connections.reply_domains), and only there. Never another client's tag, and an address with no tag on an old domain is not
+// this client's (that domain may be another client's now). Moving back takes the domain off the list (it is the current one again).
+test("after a domain change, a reply to older email still files; another client's tag or an untagged address there does not", async () => {
+  const c = await resendClient("Inbound moved");
+  const ana = await contactIn(c.clientId);
+  const older = replyAddress(c.clientId, ana, c.replyDomain, SECRET)!;
+  const moveTo = async (domain: string) => {
+    expect(await as(owner, () => connectResend({ client_id: c.clientId, api_key: c.account.key, domain, from_email: `hello@${domain}` }))).toMatchObject({ ok: true });
+    domainOf(c.account, domain).dnsAdded = true;
+    domainOf(c.account, `reply.${domain}`).dnsAdded = true;
+    expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: true } } });
+  };
+  const usedOf = async () => ok(await admin.from("connections").select("reply_domains").eq("client_id", c.clientId).eq("provider", "resend").single(), "read the connection").reply_domains;
+  const domain2 = `mail-${randomUUID().slice(0, 8)}.example.test`;
+  await moveTo(domain2);
+  expect(await usedOf()).toEqual([c.replyDomain]);
+  const { event } = resend.receive(c.account, { from: "ana.personal@elsewhere.example.test", to: [older], text: "Replying to your old email." });
+  expect(await post(c, event)).toBe(200);
+  expect((await inbound(c.clientId)).map((m) => [m.contact_id, m.body])).toEqual([[ana, "Replying to your old email."]]);
+  // an address with no tag on the old domain, another client's tag there, and this client's tag on a domain it never used: none of them
+  const other = await client("Inbound other");
+  for (const to of [`hello@${c.replyDomain}`, replyAddress(other, ana, c.replyDomain, SECRET)!, replyAddress(c.clientId, ana, "reply.never-used.example.test", SECRET)!]) {
+    const { event: e } = resend.receive(c.account, { from: "ana@example.test", to: [to] });
+    expect(await post(c, e), to).toBe(200);
+  }
+  expect(await inbound(c.clientId)).toHaveLength(1);
+  // moving back: the first domain is the current one again, the second is the one used before
+  await moveTo(c.domain);
+  expect(await usedOf()).toEqual([`reply.${domain2}`]);
+  const { event: back } = resend.receive(c.account, { from: "ana.personal@elsewhere.example.test", to: [older], text: "Back again." });
+  expect(await post(c, back)).toBe(200);
+  expect((await inbound(c.clientId)).at(-1)).toMatchObject({ contact_id: ana, body: "Back again." });
+  // the list keeps the 10 newest (the column's check): a move past them drops the oldest
+  const ten = Array.from({ length: 10 }, (_, i) => `reply.old-${i}.example.test`);
+  ok(await admin.from("connections").update({ reply_domains: ten }).eq("client_id", c.clientId).eq("provider", "resend").select("id"), "ten used");
+  await moveTo(domain2);
+  expect(await usedOf()).toEqual([c.replyDomain, ...ten.slice(0, 9)]);
+});
+
 // EN478 R1: a client that lost `receiving` but is still connected keeps filing the replies to its own email (it issued those addresses),
 // while the new holder files none of them
 test("a client that lost receiving still files replies to its own email; the new holder does not", async () => {

@@ -111,16 +111,15 @@ export type InboundOutcome = "stored" | "duplicate" | "ignored" | "unreadable";
 // The client's contact for a reply: by the sender's address (contacts.email_key, the stored lower-case address and its index), else by the
 // reply address it was sent to, else a new contact (a lead from "Email", made as the inbound text's are: a fill-only import of a lead).
 // Task R6d-3c (C239): the sender's address counts only for mail that authenticates (`verified`); mail that does not reaches here only with
-// a reply address whose tag verifies (receiveResendInbound), and files on the contact that tag names, or nowhere.
-async function contactFor(db: ScopedDb, clientId: number, mail: Received, replyTo: string[], replyDomain: string): Promise<number | null> {
+// a reply address whose tag verifies (receiveResendInbound), and files on the contact that tag names, or nowhere. `tagged`: the contacts the
+// verified tags name, in the recipients' order.
+async function contactFor(db: ScopedDb, mail: Received, tagged: number[]): Promise<number | null> {
   if (mail.verified) {
     const byAddress = await db.select("contacts", "id").eq("email_key", mail.from).order("id").limit(1).maybeSingle();
     if (byAddress.error) throw new DbError("find the contact", byAddress.error.code);
     if (byAddress.data) return (byAddress.data as { id: number }).id;
   }
-  for (const address of replyTo) {
-    const named = replyContactOf(address, clientId, replyDomain);
-    if (named === null) continue;
+  for (const named of tagged) {
     const found = await db.select("contacts", "id").eq("id", named).maybeSingle();
     if (found.error) throw new DbError("find the contact", found.error.code);
     if (found.data) return named;
@@ -145,7 +144,7 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
     console.error("resend inbound: not read", { code, clientId });
     return "unreadable" as const;
   };
-  let connection: { key: string; from: string; receiving: boolean };
+  let connection: { key: string; from: string; receiving: boolean; replyDomains: string[] };
   try {
     connection = await resendKey(db, { connected: false });
   } catch (error) {
@@ -154,14 +153,22 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
   }
   const replyDomain = replyDomainOf(connection.from.slice(connection.from.lastIndexOf("@") + 1));
   const recipients = ["to", "cc", "bcc", "received_for"].flatMap((field) => (Array.isArray(data[field]) ? (data[field] as unknown[]) : [])).filter((v): v is string => typeof v === "string");
-  const replyTo = recipients.map((a) => (/<([^>]+)>/.exec(a)?.[1] ?? a).trim()).filter((a) => a.toLowerCase().endsWith(`@${replyDomain}`));
+  const addresses = recipients.map((a) => (/<([^>]+)>/.exec(a)?.[1] ?? a).trim());
+  const replyTo = addresses.filter((a) => a.toLowerCase().endsWith(`@${replyDomain}`));
   // Resend's webhooks cover the whole account, and another client may share it and the domain, now (EN477 I1) or before (EN478 R1: a holder
   // swap). The tag decides first: a reply address whose tag verifies for this client is its mail, even when it no longer holds `receiving`
   // (it issued that address); one shaped like a reply address whose tag does not is another client's, or forged: ignored, never read. Only
   // an address with no tag (typed by hand) goes to the client that holds `receiving` for the reply domain (one per domain,
-  // connections_resend_reply_domain_key), so a reply is filed once, by the client that sent the email.
-  const ours = replyTo.filter((address) => replyContactOf(address, clientId, replyDomain) !== null);
-  if (ours.length === 0) {
+  // connections_resend_reply_domain_key), so a reply is filed once, by the client that sent the email. R6d-3c (C253): a tag that verifies
+  // counts on every reply domain this connection has used (replies to email sent before a domain change), and only this client's tag
+  // verifies for it; the foreign-tag and untagged rules stay on the current domain (an old one may be another client's now).
+  const domains = [replyDomain, ...connection.replyDomains];
+  const tagOf = (address: string) => {
+    const domain = address.slice(address.lastIndexOf("@") + 1).toLowerCase();
+    return domains.includes(domain) ? replyContactOf(address, clientId, domain) : null;
+  };
+  const tagged = addresses.map(tagOf).filter((id) => id !== null);
+  if (tagged.length === 0) {
     if (replyTo.some((address) => replyShaped(address, replyDomain))) {
       console.warn("resend inbound: ignored", { code: "RESEND_INBOUND_FOREIGN_TAG", clientId });
       return "ignored";
@@ -182,11 +189,11 @@ export async function receiveResendInbound(db: ScopedDb, clientId: number, email
   // Task R6d-3c (C239): mail whose sender does not authenticate, to no reply address of this client's, is not filed: on the contact its
   // From names it could put words in that person's mouth, and as a new contact it would split one person in two (it is spam or a forgery
   // nearly always: a person's reply goes to the tagged Reply-To). It stays in the client's Resend account; logged by code only.
-  if (ours.length === 0 && !mail.verified) {
+  if (tagged.length === 0 && !mail.verified) {
     console.warn("resend inbound: ignored", { code: "RESEND_INBOUND_UNVERIFIED", clientId });
     return "ignored";
   }
-  const contactId = await contactFor(db, clientId, mail, ours, replyDomain);
+  const contactId = await contactFor(db, mail, tagged);
   if (contactId === null) return unreadable("RESEND_INBOUND_NO_CONTACT");
 
   const stored = await db.insert("messages", { contact_id: contactId, channel: "email", direction: "in", status: "received", provider: "resend", provider_id: emailId, subject: mail.subject, body: mail.body });

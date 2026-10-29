@@ -76,18 +76,19 @@ export async function resendCall<T>(
 /**
  * The client's connection and its key, read for this call only. Not connected (or no key): RESEND_NOT_CONNECTED, auth, nothing sent.
  * Task R6d-3: `receiving` once the reply subdomain's MX record was found (connections.scopes holds "receiving", written by Connect and
- * Check again: what the connection is used for, as Google's scopes say for Google).
+ * Check again: what the connection is used for, as Google's scopes say for Google). R6d-3c (C253): `replyDomains`, the reply domains it used
+ * before the current one (connections.reply_domains).
  */
-export async function resendKey(db: ScopedDb, opts: { connected?: boolean } = {}): Promise<{ key: string; from: string; status: string; receiving: boolean }> {
-  const { data, error } = await db.select("connections", "status, account_ref, vault_secret_name, scopes").eq("provider", "resend").maybeSingle();
+export async function resendKey(db: ScopedDb, opts: { connected?: boolean } = {}): Promise<{ key: string; from: string; status: string; receiving: boolean; replyDomains: string[] }> {
+  const { data, error } = await db.select("connections", "status, account_ref, vault_secret_name, scopes, reply_domains").eq("provider", "resend").maybeSingle();
   if (error) throw notReached(new DbError("read the Resend connection", error.code));
-  const connection = data as { status: string; account_ref: string | null; vault_secret_name: string | null; scopes: string[] | null } | null;
+  const connection = data as { status: string; account_ref: string | null; vault_secret_name: string | null; scopes: string[] | null; reply_domains: string[] | null } | null;
   const off = new ProviderError("RESEND_NOT_CONNECTED", 401, false, null);
   if (!connection?.vault_secret_name || !connection.account_ref || ((opts.connected ?? true) && connection.status !== "connected")) throw off;
   const secret = await db.rpc("connection_secret_read", { p_name: connection.vault_secret_name });
   if (secret.error) throw notReached(new DbError("read the Resend key", secret.error.code));
   if (!secret.data) throw off;
-  return { key: secret.data, from: connection.account_ref, status: connection.status, receiving: connection.scopes?.includes("receiving") ?? false };
+  return { key: secret.data, from: connection.account_ref, status: connection.status, receiving: connection.scopes?.includes("receiving") ?? false, replyDomains: connection.reply_domains ?? [] };
 }
 
 // Task R6d-3: the Reply-To of the client's email when its replies are read: the reply address of the contact it goes to, so a reply lands in

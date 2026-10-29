@@ -1189,14 +1189,14 @@ isOneToOne: false
                   ]
                 },"connections": {
                   Row: {
-                    "account_ref": string | null,"client_id": number,"connected_by": string | null,"created_at": string,"hook_key": string | null,"id": number,"last_error_code": string | null,"next_poll_at": string | null,"poll_cursor": string | null,"poll_locked_until": string | null,"provider": string,"scopes": (string)[],"status": string,"updated_at": string,"vault_secret_name": string | null
+                    "account_ref": string | null,"client_id": number,"connected_by": string | null,"created_at": string,"hook_key": string | null,"id": number,"last_error_code": string | null,"next_poll_at": string | null,"poll_cursor": string | null,"poll_locked_until": string | null,"provider": string,"reply_domains": (string)[],"scopes": (string)[],"status": string,"updated_at": string,"vault_secret_name": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "account_ref"?: string | null,"client_id": number,"connected_by"?: string | null,"created_at"?: string,"hook_key"?: string | null,"id"?: never,"last_error_code"?: string | null,"next_poll_at"?: string | null,"poll_cursor"?: string | null,"poll_locked_until"?: string | null,"provider": string,"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"vault_secret_name"?: string | null
+                    "account_ref"?: string | null,"client_id": number,"connected_by"?: string | null,"created_at"?: string,"hook_key"?: string | null,"id"?: never,"last_error_code"?: string | null,"next_poll_at"?: string | null,"poll_cursor"?: string | null,"poll_locked_until"?: string | null,"provider": string,"reply_domains"?: (string)[],"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"vault_secret_name"?: string | null
                   }
                   Update: {
-                    "account_ref"?: string | null,"client_id"?: number,"connected_by"?: string | null,"created_at"?: string,"hook_key"?: string | null,"id"?: never,"last_error_code"?: string | null,"next_poll_at"?: string | null,"poll_cursor"?: string | null,"poll_locked_until"?: string | null,"provider"?: string,"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"vault_secret_name"?: string | null
+                    "account_ref"?: string | null,"client_id"?: number,"connected_by"?: string | null,"created_at"?: string,"hook_key"?: string | null,"id"?: never,"last_error_code"?: string | null,"next_poll_at"?: string | null,"poll_cursor"?: string | null,"poll_locked_until"?: string | null,"provider"?: string,"reply_domains"?: (string)[],"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"vault_secret_name"?: string | null
                   }
                   Relationships: [
                     {
@@ -4778,6 +4778,7 @@ isOneToOne: false
 "poll_cursor": string | null,
 "poll_locked_until": string | null,
 "provider": string,
+"reply_domains": (string)[],
 "scopes": (string)[],
 "status": string,
 "updated_at": string,

@@ -52,7 +52,7 @@ import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
 import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
 import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, replyDomainView, verifyDomain } from "@/lib/connectors/resend/domains";
-import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords, REPLIES_ELSEWHERE, type ReplyView, RESEND_REPLIES_ELSEWHERE, RESEND_REPLY_DOMAIN_REFUSED } from "@/lib/connectors/resend/spec";
+import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords, REPLIES_ELSEWHERE, replyDomainOf, type ReplyView, RESEND_REPLIES_ELSEWHERE, RESEND_REPLY_DOMAIN_REFUSED } from "@/lib/connectors/resend/spec";
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
 import { INVITE_STARTERS, type InviteProvider, invitePath } from "@/lib/connectors/invites";
 import { newLinkToken } from "@/lib/proposals/token";
@@ -1612,10 +1612,17 @@ export async function connectResend(input: { client_id: number; api_key: string;
     }
     // Task R6d-3: the reply subdomain for replies, added in the client's account (a failure there never stops the connection)
     const subdomain = await replyDomainView(client, key, data.domain, { verify: false });
-    const before = await db.select("connections", "account_ref").eq("provider", "resend").maybeSingle();
+    const before = await db.select("connections", "account_ref, reply_domains").eq("provider", "resend").maybeSingle();
     if (before.error) throw dbFailure(before.error, "connect Resend");
-    const was = (before.data as { account_ref: string | null } | null)?.account_ref ?? null;
-    const sameDomain = was !== null && was.slice(was.lastIndexOf("@") + 1).toLowerCase() === data.domain;
+    const prior = before.data as { account_ref: string | null; reply_domains: string[] | null } | null;
+    const was = prior?.account_ref ?? null;
+    const wasDomain = was === null ? null : was.slice(was.lastIndexOf("@") + 1).toLowerCase();
+    const sameDomain = wasDomain === data.domain;
+    // Task R6d-3c (C253): the reply domains used before, newest first, so replies to email sent from an old domain still file (inbound.ts);
+    // the current one is never on the list; at most 10 (the column's check)
+    const current = replyDomainOf(data.domain);
+    const used = [...(wasDomain !== null && !sameDomain ? [replyDomainOf(wasDomain)] : []), ...(prior?.reply_domains ?? [])];
+    const replyDomains = used.filter((d) => d !== current).slice(0, 10);
 
     // then Vault and the connection (a new row stays 'pending' until the end, and its delete removes the key)
     const hookSecret = await db.rpc("connection_secret_store", { p_name: `conn_hook_${endpoint.id}`, p_secret: signing });
@@ -1625,7 +1632,7 @@ export async function connectResend(input: { client_id: number; api_key: string;
     if (named.error) throw dbFailure(named.error, "connect Resend");
     const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: key });
     if (stored.error) throw dbFailure(stored.error, "connect Resend");
-    const replies = await saveResend(db, { status: view.sendable ? "connected" : "pending", account_ref: data.from_email, connected_by: userId }, subdomain, "connect Resend", sameDomain);
+    const replies = await saveResend(db, { status: view.sendable ? "connected" : "pending", account_ref: data.from_email, connected_by: userId, reply_domains: replyDomains }, subdomain, "connect Resend", sameDomain);
     if (view.sendable) await resendVerified(db, client);
     return { ok: true, data: { ...view, dmarc: await dmarcOf(data.from_email, data.domain), replies } };
   });
