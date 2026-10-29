@@ -27,6 +27,7 @@ let own = 0;
 let runId = 0;
 let mailbox = 0;
 let lead = 0;
+let finding = 0; // Task R6f-2 (C263): the "no online booking" finding the emails state, so the booking offer is graded within them
 const as = (member: Member) => void (session.client = member.client);
 const hash = () => createHash("sha256").update(randomUUID()).digest("hex");
 
@@ -41,7 +42,7 @@ async function emails(n: number, phrases: string[], replied: number) {
   const checks = ok(await admin.from("outreach_checks").insert(leads.map((l) => ({
     client_id: own, lead_id: l.id, kind: "draft", step: 1, revision: 1, content_sha256: createHash("sha256").update(`S\n\n${body}`).digest("hex"),
     structure: { subject: { text: "S", facts: [] }, sentences: [{ phrase: "greet_team", slots: [{ name: "business_name", value: "Pat" }] },
-      { text: "Your site has no way to book online.", facts: ["finding:1"] }, ...phrases.map((p) => ({ phrase: p, slots: [] }))] },
+      { text: "Your site has no way to book online.", facts: [`finding:${finding}`] }, ...phrases.map((p) => ({ phrase: p, slots: [] }))] },
     company_name: "Trifecta", sender_id: owner.id, rules_result: "passed", fact_result: "supported", approved_by: owner.id, approved_at: NOW.toISOString(), subject: "S", body,
   }))).select("id, lead_id"), "the first emails");
   const at = (i: number) => new Date(NOW.getTime() - 3 * 3_600_000 + i * 1000).toISOString();
@@ -75,6 +76,14 @@ beforeAll(async () => {
     .select("id").single(), "the mailbox").id;
   runId = ok(await admin.from("outbound_runs").insert({ client_id: own, kind: "prospecting", name: "Grading run", status: "running", email_mode: "by_hand", created_by: owner.id })
     .select("id").single(), "the run").id;
+  // the finding each email states (C263: the booking offer is compared within the emails that state "no online booking")
+  const company = ok(await admin.from("companies").insert({ client_id: own, name: "Pat Air", domain: `patair-${randomUUID().slice(0, 6)}.example` }).select("id").single(), "a company").id;
+  const audit = ok(await admin.from("business_audits").insert({ client_id: own, company_id: company, url: "https://patair.example/", mode: "light", status: "auto_done" })
+    .select("id").single(), "its light audit").id;
+  const evidence = ok(await admin.from("business_audit_evidence").insert({ client_id: own, audit_id: audit, check_key: "booking", kind: "pages_read", pages: ["https://patair.example/"],
+    captured_at: NOW.toISOString() }).select("id").single(), "its evidence").id;
+  finding = ok(await admin.from("business_audit_findings").insert({ client_id: own, audit_id: audit, company_id: company, check_key: "booking", key: "no_online_booking", kind: "lack",
+    severity: 3, sentence: "We did not find a way to book online on the pages we read.", evidence_ids: [evidence], measured_at: NOW.toISOString() }).select("id").single(), "its finding").id;
   // step 1: 150 emails with the booking offer, 1 replied (0.7%); 150 without it, 8 replied (5.3%)
   await emails(150, ["offer_booking", "close_reply"], 1);
   await emails(150, ["close_reply"], 8);

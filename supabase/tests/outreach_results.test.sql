@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(110);
+select plan(113);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -266,13 +266,71 @@ with d as (insert into sender_domains (client_id, domain) select x, 'x1.example'
 insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id, created_at)
   select c.client_id, l.contact_id, 'email', 'out', 'outreach', 'sent', 'gmail', 'g_xia', 'S', 'X', b.id, encode(sha256(convert_to('xia', 'UTF8')), 'hex'), c.id, now()
   from c join l on l.id = c.lead_id, b;
-select ok(not has_function_privilege('authenticated', 'public.outreach_grading_read()', 'execute'), 'members do not read the grading counts');
+select ok(not has_function_privilege('authenticated', 'public.outreach_grading_read(jsonb)', 'execute'), 'members do not read the grading counts');
 select ok(not has_function_privilege('authenticated', 'public.outreach_grading_week_take(date)', 'execute'), 'members do not mark a week graded');
 set local role service_role;
-select results_eq($$ select step, hook, sends, replies, phrase, with_sends, with_replies, sample_body from public.outreach_grading_read() order by step, hook, phrase $$,
+select results_eq($$ select step, hook, sends, replies, phrase, with_sends, with_replies, sample_body from public.outreach_grading_read('{}') order by step, hook, phrase $$,
                   $$ values (1, 'no_booking', 1, 1, 'greet_team', 1, 1, 'Body g21'), (1, 'only_phone', 2, 0, 'greet_team', 2, 0, 'Body g31'),
                             (1, 'only_phone', 2, 0, 'offer_booking', 2, 0, 'Body g31'), (2, 'only_phone', 1, 1, 'followup', 1, 1, 'Body g12') $$,
                   'each step''s sends and replies before the next email, per hook (EN488 M4) and phrase, with the newest email; an answer is no step, an out-of-office no reply');
+reset role;
+-- Task R6f-2 (carry C263): an offer is compared only within emails that state one of the findings it answers (p_answers, from phrases.ts),
+-- on both sides; any other phrase within the step's emails to the hook, as before. Hook "reviews": k1 states no online booking and offers
+-- booking; k2 states it in its subject, no offer, and was replied to; k3 offers booking but states no finding; k4 states only no chat or
+-- text and was replied to; k5 states another client's no-online-booking finding (never this client's). Removed again after.
+insert into companies (client_id, name, domain) select x, 'X Co', 'xco.example' from fx;
+insert into business_audits (client_id, company_id, url, mode, status)
+  select a, company, 'https://harborair.example/', 'light', 'auto_done' from fx
+  union all select x, (select id from companies where name = 'X Co'), 'https://xco.example/', 'light', 'auto_done' from fx;
+insert into business_audit_evidence (client_id, audit_id, check_key, kind, pages, captured_at)
+  select b.client_id, b.id, 'booking', 'pages_read', array[b.url], now() from business_audits b where b.url in ('https://harborair.example/', 'https://xco.example/');
+insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select b.client_id, b.id, b.company_id, v.c, v.k, 'lack', 3, v.s, array[e.id], now()
+  from business_audits b join business_audit_evidence e on e.audit_id = b.id,
+       (values ('booking', 'no_online_booking', 'We did not find a way to book online.'), ('tools', 'no_chat_or_text', 'We did not find a chat or text option.')) v (c, k, s)
+  where b.url = 'https://harborair.example/' or (b.url = 'https://xco.example/' and v.k = 'no_online_booking');
+create function pg_temp.stated(p_k text, p_phrases text[], p_subject_fact text, p_fact text) returns void language plpgsql as $$
+declare
+  v_lead bigint := pg_temp.lead(p_k, 3, 'reviews', 'site', 'contacted', 0);
+  v_check bigint;
+begin
+  insert into public.outreach_checks (client_id, lead_id, kind, step, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result, subject, body)
+  select a, v_lead, 'draft', 1, 1, encode(sha256(convert_to('S' || E'\n\n' || 'Body ' || p_k, 'UTF8')), 'hex'),
+         jsonb_build_object('subject', jsonb_build_object('text', 'S', 'facts', case when p_subject_fact is null then '[]'::jsonb else jsonb_build_array(p_subject_fact) end),
+                            'sentences', coalesce((select jsonb_agg(jsonb_build_object('phrase', p, 'slots', '[]'::jsonb)) from unnest(p_phrases) p), '[]'::jsonb)
+                                         || case when p_fact is null then '[]'::jsonb else jsonb_build_array(jsonb_build_object('text', 'A finding.', 'facts', jsonb_build_array(p_fact))) end),
+         'Trifecta', '11111111-1111-1111-1111-111111111111', 'passed', 'supported', 'S', 'Body ' || p_k
+  from fx returning id into v_check;
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id, created_at)
+  select a, pg_temp.id(p_k || '.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'g_' || p_k, 'S', 'Body ' || p_k, dana,
+         encode(sha256(convert_to(p_k || 'm', 'UTF8')), 'hex'), v_check, t + interval '40 minutes' from fx;
+end $$;
+select pg_temp.stated('k1', array['greet_team', 'offer_booking'], null,
+                      'finding:' || (select id from business_audit_findings where key = 'no_online_booking' and client_id = (select a from fx)));
+select pg_temp.stated('k2', array['greet_team'], 'finding:' || (select id from business_audit_findings where key = 'no_online_booking' and client_id = (select a from fx)), null);
+select pg_temp.reply_at('k2', 'question', 45);
+select pg_temp.stated('k3', array['greet_team', 'offer_booking'], null, null);
+select pg_temp.stated('k4', array['greet_team'], null, 'finding:' || (select id from business_audit_findings where key = 'no_chat_or_text' and client_id = (select a from fx)));
+select pg_temp.reply_at('k4', 'question', 46);
+select pg_temp.stated('k5', array['greet_team', 'offer_booking'], null, 'finding:' || (select id from business_audit_findings where client_id = (select x from fx)));
+set local role service_role;
+select results_eq($$ select step, hook, sends, replies, phrase, with_sends, with_replies from public.outreach_grading_read('{"offer_booking": ["no_online_booking"]}')
+                     where hook = 'reviews' order by phrase $$,
+                  $$ values (1, 'reviews', 5, 2, 'greet_team', 5, 2), (1, 'reviews', 2, 1, 'offer_booking', 1, 0) $$,
+                  'C263: an offer within the emails that state a finding it answers (a subject''s too, never another client''s), both sides; a greeting within the hook');
+select is((select string_agg(phrase || ':' || sends || ':' || with_sends, ',' order by phrase) from public.outreach_grading_read('{"offer_booking": ["no_online_booking"]}')
+           where hook = 'only_phone' and step = 1), 'greet_team:2:2',
+          'C263: g1''s and g3''s booking offers state no finding, so the offer is not compared there');
+select is((select string_agg(phrase || ':' || sends || ':' || with_sends, ',' order by phrase) from public.outreach_grading_read('{"offer_booking": ["no_chat_or_text"]}')
+           where hook = 'reviews'), 'greet_team:5:5', 'C263: the findings named for the offer are the ones read');
+reset role;
+delete from messages where provider_id in ('g_k1', 'g_k2', 'g_k3', 'g_k4', 'g_k5', 'r_k245', 'r_k446');
+delete from outreach_checks where lead_id in (select id from ids where k in ('k1', 'k2', 'k3', 'k4', 'k5'));
+delete from outbound_leads where id in (select id from ids where k in ('k1', 'k2', 'k3', 'k4', 'k5'));
+delete from contacts where id in (select id from ids where k in ('k1.contact', 'k2.contact', 'k3.contact', 'k4.contact', 'k5.contact'));
+delete from business_audits where url in ('https://harborair.example/', 'https://xco.example/');
+delete from companies where name = 'X Co';
+set local role service_role;
 -- EN488 M10: the job reads once a week
 select is(public.outreach_grading_week_take('2026-10-26') || ':' || public.outreach_grading_week_take('2026-10-26') || ':' || public.outreach_grading_week_take('2026-11-02'),
           'true:false:true', 'each week is graded once');

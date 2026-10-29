@@ -5315,7 +5315,7 @@ isOneToOne: false
             }[]
                            },
 "outreach_grading_read":
-{ Args: Record<PropertyKey, never>; Returns: {
+{ Args: { "p_answers": Json }; Returns: {
               "client_id": number,"hook": string,"phrase": string,"replies": number,"run_id": number,"sample_body": string,"sample_structure": Json,"sends": number,"step": number,"with_replies": number,"with_sends": number
             }[]
                            },

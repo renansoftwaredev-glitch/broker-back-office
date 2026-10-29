@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { grade, gradingDue, type GradingRow, suggestionsOf } from "@/lib/outreach/jobs/grading";
+import { grade, GRADED_OFFERS, gradingDue, type GradingRow, suggestionsOf } from "@/lib/outreach/jobs/grading";
+import { PHRASES } from "@/lib/outreach/phrases";
 
 // Task R6e-1 (spec "Weekly grading": steps with at least 100 sends; a side-by-side change a person uses or ignores; the plan's job table:
 // grading, weekly). The rule: leave out a phrase whose emails of a step replied less than half as often as the same step's emails without
@@ -37,10 +38,12 @@ test("a phrase replied to less than half as often as the step without it is prop
 });
 
 test("a phrase's words are as the email said them, its slots filled (EN488 M2)", () => {
-  const local = { phrase: "intro_local", slots: [{ name: "trade", value: "HVAC" }, { name: "area", value: "Tampa Bay" }] };
-  const [s] = suggestionsOf([row({ phrase: "intro_local", sample_body: "Hi Harbor Air team,\n\nWe work with HVAC businesses around Tampa Bay. Your site has no way to book online.",
-    sample_structure: { subject: { text: "S", facts: [] }, sentences: [greet, local, { text: "Your site has no way to book online.", facts: ["finding:1"] }] } })]);
-  expect(s!.words).toContain('with "We work with HVAC businesses around Tampa Bay." got');
+  // Task R6f-2 (C263): intro_local is no longer graded, so an offer with a slot shows it
+  const answering = { phrase: "offer_answering", slots: [{ name: "trade", value: "HVAC" }] };
+  const [s] = suggestionsOf([row({ phrase: "offer_answering",
+    sample_body: "Hi Harbor Air team,\n\nWe did not reach anyone when we called. We help HVAC businesses answer or return every call, including after hours.",
+    sample_structure: { subject: { text: "S", facts: [] }, sentences: [greet, { text: "We did not reach anyone when we called.", facts: ["finding:1"] }, answering] } })]);
+  expect(s!.words).toContain('with "We help HVAC businesses answer or return every call, including after hours." got');
   expect(s!.words).not.toContain("{");
 });
 
@@ -86,4 +89,44 @@ test("only steps and sides with 100 sends, a clear gap, and never a greeting or 
   expect(suggestionsOf([row({ phrase: "not_a_phrase" })])).toEqual([]);
   // the sample does not hold the phrase's words: nothing to show side by side
   expect(suggestionsOf([row({ sample_body: "Hi Harbor Air team,\n\nSomething else." })])).toEqual([]);
+});
+
+// Task R6f-2 (carry C263): a phrase a lead could take or not for a reason other than its findings is never graded: the sender's own
+// introduction, the area's, and the follow-ups (a colleague's or an earlier send's); each would compare leads who could not take it
+test("the sender's and the area's introductions and the follow-ups are never graded", () => {
+  const sample = (phrase: string, slots: { name: string; value: string }[], words: string) => ({
+    phrase, sample_body: `Hi Harbor Air team,\n\n${words} Your site has no way to book online.`,
+    sample_structure: { subject: { text: "S", facts: [] }, sentences: [greet, { phrase, slots }, { text: "Your site has no way to book online.", facts: ["finding:1"] }] },
+  });
+  const day = { name: "previous_send_day", value: "Oct 20" };
+  const topic = { name: "finding_topic", value: "online booking" };
+  const cases = [
+    sample("intro", [{ name: "sender_first_name", value: "Dana" }, { name: "company_name", value: "Trifecta" }], "I'm Dana at Trifecta."),
+    sample("intro_local", [{ name: "trade", value: "HVAC" }, { name: "area", value: "Tampa Bay" }], "We work with HVAC businesses around Tampa Bay."),
+    sample("followup", [day, topic], "I wrote on Oct 20 about online booking."),
+    sample("followup_colleague", [{ name: "colleague_first_name", value: "Sam" }, day, topic], "My colleague Sam wrote on Oct 20 about online booking."),
+  ];
+  for (const c of cases) expect(suggestionsOf([row(c)]), c.phrase).toEqual([]);
+  // an offer with the same counts is graded (the read counted it only within emails that state a finding it answers)
+  expect(suggestionsOf([row({})])).toHaveLength(1);
+});
+
+test("the read is told each offer's findings, so an offer is compared only within emails that state one of them (C263)", async () => {
+  const calls: { name: string; args?: unknown }[] = [];
+  const admin = {
+    rpc: async (name: string, args?: unknown) => {
+      calls.push({ name, args });
+      return { data: name === "outreach_grading_week_take" ? true : [], error: null };
+    },
+  } as unknown as Parameters<typeof grade>[0];
+  await grade(admin, new Date("2026-11-02T12:15:00Z"));
+  expect(calls.find((c) => c.name === "outreach_grading_read")!.args).toEqual({
+    p_answers: {
+      offer_answering: ["call_not_answered", "no_callback", "after_hours_not_answered"],
+      offer_booking: ["no_online_booking"],
+      offer_messages: ["no_chat_or_text", "no_web_form"],
+      offer_reviews: ["reviews_unreplied", "reviews_stale"],
+    },
+  });
+  expect(GRADED_OFFERS).toEqual(Object.fromEntries(Object.entries(PHRASES).filter(([, p]) => p.answers).map(([id, p]) => [id, [...p.answers!]])));
 });

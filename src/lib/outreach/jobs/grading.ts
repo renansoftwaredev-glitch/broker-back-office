@@ -6,13 +6,16 @@
 // Results; either way it is never proposed again (outreach_suggestion_add). Greetings and closings are never proposed. Mondays, 7:15 to 7:29
 // in New York (after the gates). Fix round (EN488): each side is within one hook, the leads whose first email leads with the same finding (M4,
 // ruled); the words quote the phrase as the email said it (M2); the week is read once (outreach_grading_week_take, M10).
+// Task R6f-2 (carry C263): an offer is compared only within emails that state one of the findings it answers, on both sides (the read is
+// told each offer's findings, GRADED_OFFERS); a phrase a lead could take or not for a reason other than its findings (the sender's or the
+// area's introduction, a follow-up of an earlier send or a colleague's) is never graded.
 import { DbError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import { localDate } from "@/lib/time";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { HOOK_WORDS } from "../lead-words";
-import { phraseOf } from "../phrases";
+import { PHRASES, phraseOf } from "../phrases";
 import { phraseText } from "../structure";
 import { HEALTH_ZONE } from "./health";
 import type { Admin, Job } from "./index";
@@ -20,6 +23,13 @@ import type { Admin, Job } from "./index";
 export const GRADE_MIN_SENDS = 100; // [A] spec: a step, and each side of a phrase, with at least 100 sends
 export const GRADE_MIN_REPLIES = 3; // [A] the side without the phrase needs this many replies
 export const GRADE_RATIO = 2; // [A] the side without replies at least twice as often
+
+/** C263: each offer phrase and the finding keys it answers, as the library has them (the read compares an offer within those emails). */
+export const GRADED_OFFERS: Record<string, string[]> = Object.fromEntries(
+  Object.entries(PHRASES).flatMap(([id, p]) => (p.answers ? [[id, [...p.answers]]] : [])),
+);
+// C263: available by the sender (intro: their own name; intro_local: the area the run serves) or by an earlier send (`later`), not by findings
+const NOT_GRADED = new Set(["intro", "intro_local"]);
 
 const LOCAL = new Intl.DateTimeFormat("en-US", { timeZone: HEALTH_ZONE, weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23" });
 
@@ -59,7 +69,7 @@ const hookWords = (hook: string) => (HOOK_WORDS[hook] ?? hook).replace(/^./, (c)
 export function suggestionsOf(rows: GradingRow[]): Suggestion[] {
   return rows.flatMap((r): Suggestion[] => {
     const phrase = phraseOf(r.phrase);
-    if (!phrase || phrase.greeting || phrase.closing || r.sample_body === null) return [];
+    if (!phrase || phrase.greeting || phrase.closing || phrase.later || NOT_GRADED.has(r.phrase) || r.sample_body === null) return [];
     const withoutSends = r.sends - r.with_sends;
     const withoutReplies = r.replies - r.with_replies;
     // each side with 100 sends (so the step has at least 200, past the spec's 100)
@@ -86,7 +96,7 @@ export async function grade(admin: Admin, now: Date): Promise<{ proposed: number
   const { data: first, error: weekError } = await admin.rpc("outreach_grading_week_take", { p_week: week });
   if (weekError) throw new DbError("mark the week graded", weekError.code);
   if (!first) return { ...report, read: false };
-  const { data, error } = await admin.rpc("outreach_grading_read");
+  const { data, error } = await admin.rpc("outreach_grading_read", { p_answers: GRADED_OFFERS });
   if (error) {
     const { error: releaseError } = await admin.rpc("outreach_grading_week_release", { p_week: week });
     if (releaseError) console.error("grading week not let go", { code: failureCode(new DbError("let go of the week", releaseError.code)) });
