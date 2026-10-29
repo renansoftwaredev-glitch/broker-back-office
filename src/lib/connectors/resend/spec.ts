@@ -44,6 +44,9 @@ export type DomainView = { domain: string; status: string; words: string; sendab
 // capability is verified (row 15) [A: read as capabilities.sending = "verified"]. No verification time is promised (row 18).
 const WAITING = "Waiting for your DNS records";
 const NOT_FOUND = "Resend could not find the records; check them and press Check again";
+// R6d-3c fold EN487 F7: Check again kept a connected client on a pending read (C243): Resend is checking again, so the domain's own words
+// (waiting for the records) would contradict the card's Connected
+export const RECHECKING = "Resend is checking the records again; the connection stays as it was meanwhile";
 export function domainState(domain: { status: string; capabilities?: unknown }): { sendable: boolean; words: string } {
   switch (domain.status) {
     case "not_started":

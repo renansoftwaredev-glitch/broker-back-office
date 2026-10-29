@@ -291,7 +291,9 @@ test("a domain on a later page of the account's domain list is found, never adde
 
 // Task R6d-3c (C243, the rule EN478 R2 gave the reply subdomain): Check again reads the sending domain first and asks Resend to verify it
 // only when it is not verified (a verify marks it pending while Resend checks, task-58-verify.md row 13); a pending or temporary_failure
-// read says nothing lasting, so a connected client stays connected and keeps sending; a record Resend could not find is lasting
+// read says nothing lasting, so a connected client stays connected and keeps sending; a record Resend could not find is lasting.
+// Fold EN487: F2, a status Resend has not documented keeps it too; F7, a kept client on a pending read is told Resend is checking again,
+// not that it waits for its records
 test("Check again leaves a verified sending domain read, and pending or temporary_failure keeps the connection as stored", async () => {
   const { clientId, account, domain } = await resendClient("Resend recheck");
   const sending = account.domains.find((d) => d.name === domain)!;
@@ -300,15 +302,20 @@ test("Check again leaves a verified sending domain read, and pending or temporar
   expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: true, words: "Verified" } });
   expect(sending.verifyCalls).toBe(verified); // not verified again
   expect((await connectionOf(clientId))!.status).toBe("connected");
-  for (const status of ["pending", "temporary_failure"]) {
+  const kept: Record<string, string> = {
+    pending: "Resend is checking the records again; the connection stays as it was meanwhile",
+    temporary_failure: "Resend could not check right now; press Check again later",
+    some_new_status: "Resend says: some new status",
+  };
+  for (const [status, words] of Object.entries(kept)) {
     [sending.status, sending.verifyTo] = [status, status];
-    expect(await check(clientId), status).toMatchObject({ ok: true, data: { sendable: false } });
+    expect(await check(clientId), status).toMatchObject({ ok: true, data: { sendable: false, words } });
     expect((await connectionOf(clientId))!.status, status).toBe("connected");
   }
   // a connection still waiting stays pending on such a read (nothing is made connected by it)
   ok(await admin.from("connections").update({ status: "pending" }).eq("client_id", clientId).eq("provider", "resend").select("id"), "waiting");
   [sending.status, sending.verifyTo] = ["pending", "pending"];
-  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: false } });
+  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: false, words: "Waiting for your DNS records" } });
   expect((await connectionOf(clientId))!.status).toBe("pending");
   // and one marked invalid whose key answers again is no longer invalid: only a connected client is kept as it was
   ok(await admin.from("connections").update({ status: "invalid", last_error_code: "RESEND_HTTP_401" }).eq("client_id", clientId).eq("provider", "resend").select("id"), "invalid");
@@ -317,10 +324,13 @@ test("Check again leaves a verified sending domain read, and pending or temporar
   sending.verifyTo = undefined;
   expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: true } });
   expect((await connectionOf(clientId))!.status).toBe("connected");
-  // records Resend could not find are lasting: the connection waits again
-  [sending.status, sending.verifyTo] = ["failed", "failed"];
-  expect(await check(clientId)).toMatchObject({ ok: true, data: { sendable: false } });
-  expect((await connectionOf(clientId))!.status).toBe("pending");
+  // a status that says something lasting (records not found, never checked, or verified for receiving only): the connection waits again
+  for (const status of ["failed", "not_started", "partially_failed", "partially_verified"]) {
+    ok(await admin.from("connections").update({ status: "connected" }).eq("client_id", clientId).eq("provider", "resend").select("id"), "connected");
+    [sending.status, sending.verifyTo] = [status, status];
+    expect(await check(clientId), status).toMatchObject({ ok: true, data: { sendable: false } });
+    expect((await connectionOf(clientId))!.status, status).toBe("pending");
+  }
 });
 
 test("email steps wait with nothing connected: there is no shared sender", async () => {

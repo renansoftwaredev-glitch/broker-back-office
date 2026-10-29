@@ -52,7 +52,7 @@ import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
 import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
 import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, replyDomainView, resendRepliesPoll, verifyDomain } from "@/lib/connectors/resend/domains";
-import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords, REPLIES_ELSEWHERE, replyDomainOf, type ReplyView, RESEND_REPLIES_ELSEWHERE, RESEND_REPLY_DOMAIN_REFUSED } from "@/lib/connectors/resend/spec";
+import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords, RECHECKING, REPLIES_ELSEWHERE, replyDomainOf, type ReplyView, RESEND_REPLIES_ELSEWHERE, RESEND_REPLY_DOMAIN_REFUSED } from "@/lib/connectors/resend/spec";
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
 import { INVITE_STARTERS, type InviteProvider, invitePath } from "@/lib/connectors/invites";
 import { newLinkToken } from "@/lib/proposals/token";
@@ -1641,6 +1641,9 @@ export async function connectResend(input: { client_id: number; api_key: string;
   });
 }
 
+// The sending domain's statuses that say something lasting on Check again (domainState); any other keeps a connected client (C243, F2)
+const DECIDED = new Set(["verified", "partially_verified", "not_started", "failed", "partially_failed"]);
+
 /**
  * "Check again" (EN138): Resend's verify, then the domain read again (row 13: verify answers no statuses), each record with its status.
  * A domain that can send makes the connection connected (held email steps go on); any other status keeps it pending, in words.
@@ -1683,12 +1686,15 @@ export async function checkResendDomain(input: { client_id: number }): Promise<A
     // the first time it can send, the member is written too: the connections trigger audits connection.connected (provider only) with
     // them, once (review I1)
     const first = view.sendable && saved.status !== "connected";
-    // C243: pending (Resend checking) and temporary_failure (it could not check) say nothing lasting: a connected client stays connected
-    const kept = saved.status === "connected" && (view.status === "pending" || view.status === "temporary_failure");
+    // C243: pending (Resend checking), temporary_failure (it could not check) and (fold EN487 F2, as EN483 M-c for replies) a status Resend
+    // has not documented say nothing lasting: a connected client stays connected
+    const kept = saved.status === "connected" && !DECIDED.has(view.status);
     const status = view.sendable ? "connected" : kept ? saved.status : "pending";
     const replies = await saveResend(db, { status, ...(first && { connected_by: userId }) }, subdomain, "check Resend", true);
     if (view.sendable) await resendVerified(db, client);
-    return { ok: true, data: { ...view, dmarc: await dmarcOf(saved.from, domain), replies } };
+    // fold EN487 F7: kept on a pending read, the card says Resend is checking again, not that the records are awaited
+    const words = kept && view.status === "pending" ? RECHECKING : view.words;
+    return { ok: true, data: { ...view, words, dmarc: await dmarcOf(saved.from, domain), replies } };
   });
 }
 
