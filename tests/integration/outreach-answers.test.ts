@@ -526,6 +526,24 @@ test("C244: a fact gone out of date since the press puts the answer back in Need
   expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: "OB033" });
 }, 120_000);
 
+test("C244: a later send that fails after it was taken is back in Needs you with the failure's code, never left looking held", async () => {
+  const { answerId } = await heldAnswer();
+  await timeCame(answerId);
+  const sent = google.sent.length;
+  // the database refuses the send's message row after the take (a fault put in for this answer only)
+  superuserExec("create function public.r6f1_refuse() returns trigger language plpgsql as $$ begin raise exception 'refused for the test' using errcode = 'XX001'; end $$");
+  superuserExec(`create trigger r6f1_refuse before insert on public.messages for each row when (new.check_id = ${answerId}) execute function public.r6f1_refuse()`);
+  try {
+    expect(await runAnswers()).toMatchObject({ failed: 1, sent: 0 });
+  } finally {
+    superuserExec("drop trigger r6f1_refuse on public.messages"); // one statement a call
+    superuserExec("drop function public.r6f1_refuse()");
+  }
+  expect(google.sent).toHaveLength(sent);
+  expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: "DB_XX001" });
+  expect(await runAnswers()).toMatchObject({ failed: 0, sent: 0 }); // not taken again
+}, 120_000);
+
 test("C244: a person cancels the later send; it never goes by itself", async () => {
   const { answerId } = await heldAnswer();
   session.client = owner.client;

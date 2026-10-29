@@ -22,6 +22,7 @@ import { type ClosedDay, type HoursRange } from "@/lib/conversations/hours";
 import type { Database, Json } from "@/lib/database.types";
 import { newLinkToken } from "@/lib/proposals/token";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
 import { runChecks, saveCheck } from "./checks-pipeline";
 import { CompanyFactError } from "./company-facts";
 import type { FactSheet } from "./fact-sheet";
@@ -357,7 +358,15 @@ export async function sendAnswerLater(db: ScopedDb, input: { checkId: number; no
   }
   if (!data) return null;
   const answer = data as AnswerSend & { user_id: string };
-  return keepLater(db, input.checkId, await deliver(db, answer, { checkId: input.checkId, userId: answer.user_id, requestId: randomUUID(), now: input.now, once }));
+  let outcome: AnswerOutcome;
+  try {
+    outcome = await deliver(db, answer, { checkId: input.checkId, userId: answer.user_id, requestId: randomUUID(), now: input.now, once });
+  } catch (failure) {
+    // it was taken: back in Needs you with the failure's code (never left looking held); the job logs it
+    await keepLater(db, input.checkId, { status: "failed", reason: failureCode(failure) });
+    throw failure;
+  }
+  return keepLater(db, input.checkId, outcome);
 }
 
 // C244: what a Send left for later, kept on the answer (laterOf)
