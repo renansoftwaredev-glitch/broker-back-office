@@ -423,6 +423,8 @@ test.describe.serial("Replies", () => {
         .toContainText(/Send when the window opens: it goes by itself from .+, through both checks and the sending rules again\. Cancel stops that\./, { timeout: PAGE_LOAD_MS });
       // fix round (EN491 M1): no reload: the card shows the later send and Cancel works at once
       await expect(answer).toContainText(/Send when the window opens: it goes by itself from .+, through both checks and the sending rules again\. Held now: prospecting email goes Monday to Friday/);
+      // fold (EN492 N3): and until when it goes by itself (3 business days after the press)
+      await expect(answer).toContainText(/It goes by itself until .+; after that, press Send again\./);
       await expect(answer.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
       const cancel = answer.getByRole("button", { name: "Cancel the later send" });
       await expect(cancel).toBeEnabled();
