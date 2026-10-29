@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(89);
+select plan(94);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -177,10 +177,11 @@ select is(pg_temp.bell('44444444-4444-4444-4444-444444444444', 'Marked no-show: 
 delete from private.staff_alert_jobs;
 
 -- the calendar's other people: only when they opt in, never on a reassignment, never the one who made it
+insert into user_alert_settings (user_id) values ('55555555-5555-5555-5555-555555555555'); -- T's row, the opt-in off
 update fx set b3 = pg_temp.book((select team from fx), '44444444-4444-4444-4444-444444444444', (select at from fx) + interval '5 hours', null);
 select is(pg_temp.jobs('55555555-5555-5555-5555-555555555555') || '|' || pg_temp.bell('55555555-5555-5555-5555-555555555555', '%'), '|0',
   'another person of the round robin hears nothing by default');
-insert into user_alert_settings (user_id, others) values ('55555555-5555-5555-5555-555555555555', true);
+update user_alert_settings set others = true where user_id = '55555555-5555-5555-5555-555555555555';
 select pg_temp.change((select b3 from fx), 'cancelled', null, null);
 select is(pg_temp.jobs('55555555-5555-5555-5555-555555555555'), 'email:cancelled', 'opted in: the cancellation of a booking given to S');
 select is(pg_temp.bell('55555555-5555-5555-5555-555555555555', 'Appointment cancelled: %'), 1::bigint, 'in the app as well');
@@ -189,10 +190,17 @@ select pg_temp.change((select b3 from fx), 'booked', null, '55555555-5555-5555-5
 select is(pg_temp.jobs('55555555-5555-5555-5555-555555555555'), 'email:cancelled', 'T set it on again: T is not told of their own change');
 select is(pg_temp.jobs('44444444-4444-4444-4444-444444444444'), 'email:booked,email:cancelled,email:again', 'S, the assigned person, is');
 reset role;
+update user_alert_settings set others = true where user_id = '44444444-4444-4444-4444-444444444444';
 update appointments set assigned_user_id = '55555555-5555-5555-5555-555555555555' where id = (select b3 from fx);
 select is(pg_temp.jobs('44444444-4444-4444-4444-444444444444'), 'email:booked,email:cancelled,email:again',
   'given to T: S is not told of it as another person of the calendar');
 select is(pg_temp.jobs('55555555-5555-5555-5555-555555555555'), 'email:cancelled,email:booked', 'T hears it as a new booking');
+update user_alert_settings set others = false where user_id = '44444444-4444-4444-4444-444444444444';
+-- someone who no longer works on the client hears nothing, opted in or not
+delete from client_assignments where user_id = '55555555-5555-5555-5555-555555555555';
+select pg_temp.change((select b3 from fx), 'cancelled', null, '11111111-1111-1111-1111-111111111111');
+select is(pg_temp.jobs('55555555-5555-5555-5555-555555555555'), 'email:cancelled,email:booked', 'T left the client: nothing new for T');
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '55555555-5555-5555-5555-555555555555' from clients where name = 'A';
 delete from private.staff_alert_jobs;
 
 -- ---------------------------------------------------------------- the staff gate, through the claim
@@ -321,8 +329,32 @@ update fx set m1 = (staff_cell_code_make((select a from fx), '55555555-5555-5555
 select is(staff_cell_code_make((select a from fx), '55555555-5555-5555-5555-555555555555', '434343', 'Your code: [code]') ->> 'refused', 'TOO_SOON',
   'one code a minute [A]');
 reset role;
+update private.staff_cell_codes set sent_at = now() - interval '2 minutes', sends = 5 where user_id = '55555555-5555-5555-5555-555555555555';
+set local role service_role;
+select is(staff_cell_code_make((select a from fx), '55555555-5555-5555-5555-555555555555', '434343', 'Your code: [code]') ->> 'refused', 'TOO_MANY',
+  'and 5 a day [A]');
+reset role;
+update private.staff_cell_codes set sends = 1 where user_id = '55555555-5555-5555-5555-555555555555';
+update agencies set is_demo = true where name = 'agency-1';
+set local role service_role;
+select is(staff_cell_code_make((select a from fx), '44444444-4444-4444-4444-444444444444', '434343', 'Your code: [code]') ->> 'refused', 'DEMO',
+  'a demo business texts no code');
+reset role;
+update agencies set is_demo = false where name = 'agency-1';
+insert into private.sms_suppressions (client_id, phone_sha256, source) select a, private.phone_hash('+13125550190'), 'stop' from fx;
+set local role service_role;
+select is(staff_cell_code_make((select a from fx), '44444444-4444-4444-4444-444444444444', '434343', 'Your code: [code]') ->> 'refused', 'OPTED_OUT',
+  'nor to a cell that texted STOP');
+reset role;
+delete from private.sms_suppressions;
+set local role service_role;
+reset role;
 select is((select row(m.contact_id, m.channel, m.purpose, m.kind, m.status, m.body)::text from messages m where m.id = (select m1 from fx)),
   row(null, 'sms', 'internal', 'staff_code', 'sending', 'Your code: [code]')::text, 'the code''s text is recorded without the code');
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1","role":"authenticated"}';
+set local role authenticated;
+select throws_ok($$select staff_cell_verify('424242')$$, '42501', null, 'never before MFA');
+reset role;
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select is(staff_cell_verify('000000'), false, 'a wrong code');
