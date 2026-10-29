@@ -44,20 +44,22 @@ describe("laterOf and laterWords", () => {
     [{ status: "failed", reason: "GMAIL_SEND_FAILED" }, { send_at: null, send_code: "GMAIL_SEND_FAILED" }],
     [{ status: "unknown", reason: "UNEXPECTED" }, { send_at: null, send_code: "UNEXPECTED" }],
   ] as [AnswerOutcome, unknown][])("%j", (outcome, later) => expect(laterOf(outcome)).toEqual(later));
-  test("a later send waiting says when, and the hold it waits for", () =>
-    expect(laterWords(at, "OUTREACH_WINDOW", when)).toBe("Send when the window opens: it goes by itself from [2026-10-29T13:00:00Z], through both checks and the "
-      + "sending rules again. Held now: prospecting email goes Monday to Friday, 9 a.m. to 5 p.m. where the business is."));
+  // fold (EN492 N3): and until when it may (its deadline, 3 business days after the press)
+  test("a later send waiting says when, the hold it waits for, and until when it goes by itself", () =>
+    expect(laterWords(at, "OUTREACH_WINDOW", when, "2026-11-03T13:00:00Z")).toBe("Send when the window opens: it goes by itself from [2026-10-29T13:00:00Z], through both "
+      + "checks and the sending rules again. Held now: prospecting email goes Monday to Friday, 9 a.m. to 5 p.m. where the business is. It goes by itself until "
+      + "[2026-11-03T13:00:00Z]; after that, press Send again."));
   test("back in Needs you: a refusal in its own words, a gate code as the gate says it", () => {
-    expect(laterWords(null, "OB033", when)).toBe("This answer quotes a fact that is out of date or no longer open. Edit it to leave that fact out.");
-    expect(laterWords(null, "OB059", when)).toBe("Not sent: an answer goes only to the address the reply came from, and the contact's email is not that address now.");
+    expect(laterWords(null, "OB033", when, null)).toBe("This answer quotes a fact that is out of date or no longer open. Edit it to leave that fact out.");
+    expect(laterWords(null, "OB059", when, null)).toBe("Not sent: an answer goes only to the address the reply came from, and the contact's email is not that address now.");
     // fix round (Ruling EN491): M4 someone else at the business wrote it; M2 it waited too long; M5 they wrote again
-    expect(laterWords(null, "OB062", when)).toBe("Someone else at the business wrote this reply; add them as a contact to answer them.");
-    expect(laterWords(null, "OB060", when)).toBe("It waited too long to go by itself (3 business days): press Send again.");
-    expect(laterWords(null, "OB061", when)).toBe("They wrote again since: answer their newest reply.");
+    expect(laterWords(null, "OB062", when, null)).toBe("Someone else at the business wrote this reply; add them as a contact to answer them.");
+    expect(laterWords(null, "OB060", when, null)).toBe("It waited too long to go by itself (3 business days): press Send again.");
+    expect(laterWords(null, "OB061", when, null)).toBe("They wrote again since: answer their newest reply.");
     expect(answerOutcomeWords({ status: "blocked", reason: "OB062" }, when)).toBe("Someone else at the business wrote this reply; add them as a contact to answer them.");
-    expect(laterWords(null, "toString", when)).toBe("Not sent: something went wrong."); // never a property of the words' object
+    expect(laterWords(null, "toString", when, null)).toBe("Not sent: something went wrong."); // never a property of the words' object
   });
-  test("nothing waiting, nothing said", () => expect(laterWords(null, null, when)).toBeNull());
+  test("nothing waiting, nothing said", () => expect(laterWords(null, null, when, "2026-11-03T13:00:00Z")).toBeNull());
 });
 
 describe("answerOutcomeWords", () => {

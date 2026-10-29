@@ -362,8 +362,9 @@ export async function sendAnswerLater(db: ScopedDb, input: { checkId: number; no
   try {
     outcome = await deliver(db, answer, { checkId: input.checkId, userId: answer.user_id, requestId: randomUUID(), now: input.now, once });
   } catch (failure) {
-    // it was taken: back in Needs you with the failure's code (never left looking held); the job logs it
-    await keepLater(db, input.checkId, { status: "failed", reason: failureCode(failure) }, "later", once.hash);
+    // it was taken: back in Needs you with the failure's code (never left looking held); the job logs it. Fold (EN492 N1): its link stays,
+    // since a step after the take (the mailbox's send, its record) may have failed with the email gone
+    await keepLater(db, input.checkId, { status: "failed", reason: failureCode(failure) }, "later", null);
     throw failure;
   }
   return keepLater(db, input.checkId, outcome, "later", once.hash);

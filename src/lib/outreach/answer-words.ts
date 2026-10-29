@@ -63,9 +63,12 @@ export function laterOf(outcome: AnswerOutcome): { send_at: string | null; send_
   }
 }
 
-/** The board's line for what laterOf left: the later send waiting (when, and the hold it waits for), or why it is back in Needs you. */
-export function laterWords(at: string | null, code: string | null, when: (iso: string) => string): string | null {
-  if (at) return `${laterLine(when(at))} Held now: ${reasonText(code)}.`;
+/**
+ * The board's line for what laterOf left: the later send waiting (when, the hold it waits for and, fold EN492 N3, until when it goes by
+ * itself: `until`, 3 business days after the press), or why it is back in Needs you.
+ */
+export function laterWords(at: string | null, code: string | null, when: (iso: string) => string, until: string | null): string | null {
+  if (at) return `${laterLine(when(at))} Held now: ${reasonText(code)}.${until ? ` It goes by itself until ${when(until)}; after that, press Send again.` : ""}`;
   if (code) return Object.hasOwn(ANSWER_REFUSALS, code) ? ANSWER_REFUSALS[code]! : `Not sent: ${reasonText(code)}.`;
   return null;
 }

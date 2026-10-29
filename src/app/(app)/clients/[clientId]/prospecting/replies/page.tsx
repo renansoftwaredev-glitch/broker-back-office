@@ -49,7 +49,7 @@ type ReplyRead = {
 type AnswerRead = {
   id: number; lead_id: number; reply_message_id: number; revision: number; subject: string | null; body: string | null; structure: Json; rules_result: string;
   rules_problems: Json; fact_result: string | null; fact_reasons: Json; passed: boolean | null; edited_by: string | null; created_at: string;
-  send_at: string | null; send_code: string | null;
+  send_at: string | null; send_code: string | null; send_until: string | null;
 };
 // the problems and reasons a check stored, as their words
 const textsOf = (value: Json, key: "message" | "reason"): string[] =>
@@ -177,7 +177,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   // the open reply's drafted answer (its newest revision), whether it quotes a fact no longer current, and whether Send adds a link (fix round,
   // EN479 M4: the database's answer, outreach_answer_link: the run's calendar books now)
   const answerRead = open ? await supabase.from("outreach_checks")
-    .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by, created_at, send_at, send_code")
+    .select("id, lead_id, reply_message_id, revision, subject, body, structure, rules_result, rules_problems, fact_result, fact_reasons, passed, edited_by, created_at, send_at, send_code, send_until")
     .eq("client_id", clientId).eq("kind", "answer").eq("reply_message_id", open.reply.id).is("superseded_by", null).limit(1) : null;
   const drafted = answerRead ? ((rows(answerRead, "load the answer") as AnswerRead[])[0] ?? null) : null;
   // EN484 C-3: on a not-now reply's day, an answer drafted before it (for its earlier positive label) is not offered: "Draft the answer"
@@ -193,7 +193,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     problems: textsOf(answer.rules_problems, "message"), factReasons: textsOf(answer.fact_reasons, "reason"),
   });
   // Task R6f-1 (carry C244): its later send waiting (Send when the window opens), or why it is back here
-  const later = answer && laterWords(answer.send_at, answer.send_code, (iso) => formatDateTime(iso, zone));
+  const later = answer && laterWords(answer.send_at, answer.send_code, (iso) => formatDateTime(iso, zone), answer.send_until);
   // the wait a "not now" or out-of-office reply asked for, and whether its day was read from the reply
   const waitLine = (c: Card) => {
     const label = c.reply.reply_label;

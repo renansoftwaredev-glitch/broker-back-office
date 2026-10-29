@@ -527,7 +527,7 @@ test("C244: a fact gone out of date since the press puts the answer back in Need
 }, 120_000);
 
 test("C244: a later send that fails after it was taken is back in Needs you with the failure's code, never left looking held", async () => {
-  const { answerId } = await heldAnswer();
+  const { s, answerId } = await heldAnswer();
   await timeCame(answerId);
   const sent = google.sent.length;
   // the database refuses the send's message row after the take (a fault put in for this answer only)
@@ -541,6 +541,8 @@ test("C244: a later send that fails after it was taken is back in Needs you with
   }
   expect(google.sent).toHaveLength(sent);
   expect(await laterOfCheck(answerId)).toEqual({ send_at: null, send_code: "DB_XX001" });
+  // fold (EN492 N1): the try's link stays: when a step after the take fails, its email may have gone with it
+  expect(unusedLinks(s.contactId)).toBe(1);
   expect(await runAnswers()).toMatchObject({ failed: 0, sent: 0 }); // not taken again
 }, 120_000);
 
@@ -639,7 +641,7 @@ test("EN491 M2: a held try waits again and leaves no link, each try audited; 3 b
   expect(await laterOfCheck(answerId)).toEqual({ send_at: expect.any(String), send_code: "OUTREACH_WINDOW" });
   expect(unusedLinks(s.contactId)).toBe(0);
   expect(triedOutcomes(answerId)).toEqual(["OUTREACH_WINDOW"]);
-  ok(await admin.from("outreach_checks").update({ send_pressed_at: new Date(Date.now() - 6 * DAY).toISOString() }).eq("id", answerId).select("id"), "pressed 6 days ago");
+  ok(await admin.from("outreach_checks").update({ send_until: new Date(Date.now() - 3_600_000).toISOString() }).eq("id", answerId).select("id"), "its deadline passed");
   await timeCame(answerId);
   const sent = google.sent.length;
   expect(await runAnswers()).toMatchObject({ back: 1, sent: 0 });
