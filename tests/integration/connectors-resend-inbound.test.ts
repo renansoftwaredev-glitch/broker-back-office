@@ -15,7 +15,7 @@ import { sendContactMessage } from "@/lib/actions/messages";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import { replyAddress } from "@/lib/connectors/resend/reply-address";
-import { REPLIES_ELSEWHERE, REPLIES_REFUSED, REPLIES_UNREACHED } from "@/lib/connectors/resend/spec";
+import { REPLIES_ELSEWHERE, REPLIES_REFUSED, REPLIES_UNREACHED, repliesLine } from "@/lib/connectors/resend/spec";
 import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
@@ -383,6 +383,62 @@ test("Check again leaves a verified reply subdomain read, and pending or tempora
   expect(await repliesOf(c.clientId)).toEqual({ scopes: [], last_error_code: null });
 });
 
+// Task R6d-3c (C254): a reply subdomain that receives is read again once a day (the poll seam), read only. Resend re-checks a verified
+// domain's records itself and reads temporary_failure while it cannot find them (72 hours), then failed [R]. Only a lasting read turns
+// replies off, and the card at rest then says replies are not read yet; pending, temporary_failure, a status we do not know or a Resend
+// failure change nothing. A client whose replies are off is not re-checked.
+test("the daily re-check turns replies off only on a lasting read of the reply subdomain", async () => {
+  const c = await resendClient("Inbound daily");
+  const reply = domainOf(c.account, c.replyDomain);
+  const row = async () => ok(await admin.from("connections").select("scopes, last_error_code, next_poll_at").eq("client_id", c.clientId).eq("provider", "resend").single(), "read the connection");
+  const daily = async () => {
+    ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", c.clientId).eq("provider", "resend").select("id"), "make the re-check due");
+    await tick();
+    return row();
+  };
+  // Check again stored receiving, and the first re-check a day out
+  expect(Date.parse((await row()).next_poll_at ?? "")).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+  const verifies = reply.verifyCalls;
+  for (const status of ["pending", "temporary_failure", "partially_verified"]) {
+    reply.status = status;
+    expect(await daily(), status).toMatchObject({ scopes: ["receiving"] });
+  }
+  // a subdomain missing from the account's list: Check again adds it again; the re-check changes nothing
+  const at = c.account.domains.indexOf(reply);
+  c.account.domains.splice(at, 1);
+  expect(await daily()).toMatchObject({ scopes: ["receiving"] });
+  c.account.domains.splice(at, 0, reply);
+  reply.status = "failed";
+  resend.failNext = [{ method: "GET", path: new RegExp(`^/domains/${reply.id}$`), answer: { status: 503, body: {} } }];
+  expect(await daily()).toMatchObject({ scopes: ["receiving"] }); // Resend could not answer: nothing changes
+  // a Connect from another domain lands while the subdomain is read: the lasting read is the old domain's, so nothing is written
+  const from = `hello@${c.domain}`;
+  const moveDuringRead = () => {
+    superuserExec(`update public.connections set account_ref = 'hello@moved.example.test' where client_id = ${c.clientId} and provider = 'resend'`);
+    return false; // the read itself is answered as usual
+  };
+  resend.failNext = [{ method: "GET", path: new RegExp(`^/domains/${reply.id}$`), when: moveDuringRead, answer: { status: 500 } }];
+  expect(await daily()).toMatchObject({ scopes: ["receiving"] });
+  superuserExec(`update public.connections set account_ref = '${from}' where client_id = ${c.clientId} and provider = 'resend'`);
+  resend.failNext = [];
+  const off = await daily();
+  expect(off).toMatchObject({ scopes: [], last_error_code: null });
+  expect(repliesLine(off)).toBe("Replies are not read yet. Press Check again to see the record for replies to add at your domain host.");
+  expect(reply.verifyCalls).toBe(verifies); // never verified by the re-check
+  // replies off: the next re-check asks Resend nothing
+  const asked = resend.requests.filter((r) => r.key === c.account.key).length;
+  await daily();
+  expect(resend.requests.filter((r) => r.key === c.account.key)).toHaveLength(asked);
+  // the next email to a contact carries no reply address
+  const ana = await contactIn(c.clientId);
+  expect(await as(owner, () => sendContactMessage({ contact_id: ana, channel: "email", subject: "Visit", body: "See you Friday.", request_id: randomUUID() }))).toMatchObject({ ok: true });
+  expect(c.account.emails.at(-1)!.reply_to).toBeUndefined();
+  // Check again with the record still missing: replies stay off, and no re-check is due
+  reply.verifyTo = "failed";
+  expect(await as(owner, () => checkResendDomain({ client_id: c.clientId }))).toMatchObject({ ok: true, data: { replies: { receiving: false } } });
+  expect(await row()).toMatchObject({ scopes: [], next_poll_at: null });
+});
+
 // EN478 R5: an account that already holds reply.<domain> as a sending domain (made by hand, or another client's) does not receive there:
 // it is not taken as the reply subdomain (no Reply-To to a mailbox Resend does not read), and the card says so, with no record to add
 test("an existing reply subdomain that does not receive is not used for replies", async () => {
@@ -457,6 +513,10 @@ test("two clients on one Resend account and domain: one reads the replies; the o
   expect(await as(owner, () => checkResendDomain({ client_id: b }))).toMatchObject({ ok: true, data: { sendable: true, replies: { receiving: false, words: REPLIES_ELSEWHERE, records: [] } } });
   expect(await repliesOf(a.clientId)).toEqual({ scopes: ["receiving"], last_error_code: null });
   expect(await repliesOf(b)).toEqual({ scopes: [], last_error_code: "RESEND_REPLIES_ELSEWHERE" });
+  // R6d-3c (C254): only the holder is re-checked daily; the other's code is never cleared by a re-check's outcome
+  const recheckOf = async (id: number) => ok(await admin.from("connections").select("next_poll_at").eq("client_id", id).eq("provider", "resend").single(), "read").next_poll_at;
+  expect(await recheckOf(a.clientId)).not.toBeNull();
+  expect(await recheckOf(b)).toBeNull();
   expect(a.account.webhooks).toHaveLength(2); // one per client, each to the client's own address
   const { public_id: publicB } = await endpointOf(b);
   const hookB = a.account.webhooks.find((w) => w.endpoint.endsWith(`/api/hooks/resend/${publicB}`))!;

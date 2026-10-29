@@ -1,9 +1,11 @@
 // The client's domain and webhook in its own Resend account (engine Task 58), with its Full access key (EN137). Facts: task-58-verify.md
-// rows 7-17 (domains) and 24-25 (webhooks). Nothing here is stored: the connect and check actions decide what to keep.
+// rows 7-17 (domains) and 24-25 (webhooks). Nothing here is stored (the connect and check actions decide what to keep), but for the daily
+// re-check of the reply subdomain (resendRepliesPoll), which can turn replies off.
 import "server-only";
-import { ProviderError } from "@/lib/automation/errors";
+import type { PollSpec } from "@/lib/automation/polls";
+import { DbError, ProviderError } from "@/lib/automation/errors";
 import { domainState, type DomainView, REPLIES_REFUSED, REPLIES_UNREACHED, RESEND_EVENTS, RESEND_REPLY_DOMAIN_REFUSED, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
-import { resendCall } from "./client";
+import { resendCall, resendKey } from "./client";
 
 type Domain = { id: string; name: string; status: string; records?: unknown; capabilities?: unknown };
 type Webhook = { id: string; endpoint?: unknown; signing_secret?: unknown; events?: unknown };
@@ -69,6 +71,44 @@ export async function replyDomainView(clientId: number, key: string, domain: str
 }
 const passing = (failure: ProviderError) =>
   failure.status === null || failure.status === 408 || failure.status === 429 || failure.status >= 500 || failure.code === "RESEND_ANSWER_INVALID";
+
+/**
+ * Task R6d-3c (C254): whether the client's reply subdomain still receives, read only (never added, never verified: a verify marks it
+ * pending, task-58-verify.md row 13). False only on a lasting answer: Resend could not find its record (replyState false: not_started,
+ * failed, partially_failed). Null when the read says nothing lasting: pending, temporary_failure (Resend re-checks a
+ * verified domain's records periodically and, not finding them, reads temporary_failure for 72 hours, then failed [R:
+ * https://resend.com/docs/dashboard/domains/manage-domains]), a status we do not know, or a subdomain not in the account's list (Check
+ * again adds it again). A Resend failure throws.
+ */
+export async function replyReceiving(clientId: number, key: string, domain: string): Promise<boolean | null> {
+  const found = await domainNamed(clientId, key, replyDomainOf(domain));
+  if (!found) return null;
+  const got = await getDomain(clientId, key, found.id);
+  return replyState(got).receiving;
+}
+
+/**
+ * Task R6d-3c (C254): the daily re-check of a reply subdomain that receives, through the poll seam (polls.ts; Twilio's and Calendly's daily
+ * pattern), so a removed MX record does not leave the Reply-To on while replies bounce. Due a day after Connect or Check again stored
+ * `receiving` (saveResend sets next_poll_at). Receiving goes off only on a lasting answer (replyReceiving false), and only while the
+ * connection still sends from the domain read (a Connect meanwhile may have moved it); the card then says, in its words at rest, that
+ * replies are not read yet and that Check again shows the record to add (repliesLine). A Resend failure throws: the poll logs its code and
+ * nothing about replies changes (a key Resend stopped marks the connection invalid, as Check again does).
+ */
+export const resendRepliesPoll: PollSpec = {
+  provider: "resend",
+  everyMs: 24 * 3_600_000,
+  jitterMs: 3_600_000,
+  async run({ db, connection }) {
+    if (!connection.scopes.includes("receiving")) return { cursor: null };
+    const { key, from } = await resendKey(db, { connected: false });
+    if ((await replyReceiving(connection.client_id, key, from.slice(from.lastIndexOf("@") + 1))) === false) {
+      const off = await db.update("connections", { scopes: [] }).eq("provider", "resend").eq("account_ref", from).contains("scopes", ["receiving"]);
+      if (off.error) throw new DbError("turn replies off", off.error.code);
+    }
+    return { cursor: null };
+  },
+};
 
 /** The domain's id by name; null when the client's account no longer has it. */
 export async function domainIdOf(clientId: number, key: string, name: string): Promise<string | null> {
