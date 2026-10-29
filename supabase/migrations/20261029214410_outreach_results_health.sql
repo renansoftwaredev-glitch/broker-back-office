@@ -136,7 +136,7 @@ as $$
   left join lateral (select b.status, b.started_at from public.business_audits b
                      where b.client_id = m.client_id and b.company_id = l.company_id and b.started_at >= x.day_start
                      order by b.started_at desc, b.id desc limit 1) a on true
-  where m.direction = 'in' and m.mailbox_id is not null and m.reply_label = 'not_now' and m.waits_until is not null and x.day_start <= p_at
+  where m.direction = 'in' and m.mailbox_id is not null and m.reply_label = 'not_now' and x.day_start <= p_at -- no day kept: never due
     and private.is_trifecta_account(m.client_id)
     and not exists (select 1 from public.outreach_checks c where c.client_id = m.client_id and c.kind = 'answer' and c.reply_message_id = m.id
                     and c.created_at >= x.day_start)
@@ -511,7 +511,7 @@ begin
            'or says why replies are read in another business''s account. Until then the client''s email goes out with no reply address, so replies go to ' ||
            'its From address. This clears by itself once replies are read again.'
     from public.connections c join public.clients k on k.id = c.client_id
-    where c.provider = 'resend' and c.replies_off_at is not null and not ('receiving' = any (c.scopes)) and k.deleted_at is null
+    where c.provider = 'resend' and c.replies_off_at is not null and k.deleted_at is null -- null again once receiving is back (its trigger)
     union all
     -- Task R6f-2 (carry C262): a later gate 2 round (opened by an owner's new-offer or strength 4 choice) still waiting, with no first email in
     -- it for 10 business days [A] in the account's zone: since the choice, else since its newest first email (a lead's step 1 email from the
