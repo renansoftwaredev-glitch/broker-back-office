@@ -187,6 +187,7 @@ const NOT_REASONS: Record<string, string> = {
   NO_CELL: "a code asked for with no cell on My calls",
   TOO_SOON: "a code asked for within a minute of the last",
   TOO_MANY: "a sixth code in a day",
+  SUPERSEDED: "a staff text held through the night that a newer change replaced, or whose visit started (EN494 M6)",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK)\d{3}$/.test(code);
