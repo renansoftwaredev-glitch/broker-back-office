@@ -15,11 +15,12 @@ import { gatesJob } from "./gates";
 import { gradingJob } from "./grading";
 import { healthJob } from "./health";
 import { importJob } from "./import";
+import { laterJob } from "./later";
 import { pollJob } from "./poll";
 import { releaseJob } from "./release";
 
 export type Admin = SupabaseClient<Database>;
-export const JOB_NAMES = ["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading", "answers"] as const;
+export const JOB_NAMES = ["import", "find", "expire", "callback", "dnc", "release", "health", "gates", "poll", "grading", "answers", "later"] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 export type JobReport = Record<string, unknown>;
 export type Job = {
@@ -28,7 +29,7 @@ export type Job = {
 };
 
 // Every owner task has added its job (R6a-5 find and expire, R6a-6 callback and dnc, R6c-3 release, R6c-4 health and gates, R6d-1 poll,
-// R6e-1 grading, R6f-1 answers); Partial stays, so a test can run a few. Jobs run in the registry's order, except the import, which runs last whatever its place (fix round 1, M1): it
+// R6e-1 grading, R6f-1 answers, R6f-2 later); Partial stays, so a test can run a few. Jobs run in the registry's order, except the import, which runs last whatever its place (fix round 1, M1): it
 // can use the whole budget, so it takes only what the others left.
 export const JOBS: Partial<Record<JobName, Job>> = {
   import: importJob,
@@ -42,6 +43,7 @@ export const JOBS: Partial<Record<JobName, Job>> = {
   poll: pollJob, // Task R6d-1: every 5 minutes per mailbox, replies, bounces, stops and Google's warnings
   grading: gradingJob, // Task R6e-1: weekly, a side-by-side change for a step with at least 100 sends
   answers: answersJob, // Task R6f-1 (C244): every minute, the answers the gate held whose later send is due
+  later: laterJob, // Task R6f-2 (C251): every minute, the not-now replies whose day came: a light audit, then the answer from its findings
 };
 
 /** A failure as a code: a provider's own, DB_<sqlstate> for a database call, else UNEXPECTED. Never a message (it can quote a row). */

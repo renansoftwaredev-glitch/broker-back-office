@@ -5330,6 +5330,11 @@ isOneToOne: false
               "client_id": number,"connected_at": string,"domain": string,"domain_id": number,"gate_failed": boolean,"health_checked_at": string,"mailbox_id": number,"paused": boolean,"paused_kind": string,"ramp_at": string,"ramp_cap": number,"read_at": string,"readable": boolean,"seed_required": boolean,"signals": Json,"slowed_reason": string,"slowed_until": string,"zone": string
             }[]
                            },
+"outreach_later_due":
+{ Args: { "p_at": string }; Returns: {
+              "audit_started_at": string,"audit_status": string,"client_id": number,"company_id": number,"day_start": string,"message_id": number,"pack_key": string,"url": string
+            }[]
+                           },
 "outreach_link_thread":
 { Args: { "p_client_id": number,"p_thread": string,"p_token": string }; Returns: boolean
                            },

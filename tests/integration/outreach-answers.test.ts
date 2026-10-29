@@ -30,6 +30,7 @@ import { CATALOG } from "@/lib/proposals/catalog";
 import { exchangeGoogleCode, googleRedirectUri } from "@/lib/connectors/google/oauth";
 import { BOOKING_LINE, draftAnswer, sendAnswer, waitsUntil } from "@/lib/outreach/answers";
 import { answersJob } from "@/lib/outreach/jobs/answers";
+import { LATER_WAIT_MS, laterJob } from "@/lib/outreach/jobs/later";
 import { mailboxAuthUrl } from "@/lib/outreach/mailboxes";
 import { releaseLeads } from "@/lib/outreach/release";
 import { pollMailbox } from "@/lib/outreach/replies/poll";
@@ -694,3 +695,66 @@ test("EN491 M4: a reply someone else at the business wrote is refused in the rul
   expect(google.sent).toHaveLength(sent);
   expect(await laterOfCheck(answer.id)).toEqual({ send_at: null, send_code: "OB062" });
 }, 120_000);
+
+// Task R6f-2 (carry C251; Ruling EN482 R1, option b): on a not-now reply's day the later job starts a light audit of the company's site
+// (automated checks only, no person task, the month's light cap) and drafts the answer once its findings land, from them; one that has not
+// landed in LATER_WAIT_MS [A] is drafted from what exists, and so is one whose site asked not to be read (no audit can start)
+const todayIn = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+async function notNowDue(): Promise<{ s: Sent; replyId: number }> {
+  const s = await sentLead();
+  const replyId = await replied(s, "not now", "Not right now, maybe later.");
+  const read = new Date(Date.now() - 40 * DAY).toISOString(); // the site was read 40 days ago: none of its findings is current
+  ok(await admin.from("business_audits").update({ started_at: read }).eq("company_id", s.companyId).select("id"), "the light audit 40 days ago");
+  ok(await admin.from("business_audit_findings").update({ measured_at: read }).eq("company_id", s.companyId).select("id"), "its findings 40 days old");
+  ok(await admin.from("messages").update({ waits_until: todayIn() }).eq("id", replyId).select("id"), "its day has come");
+  return { s, replyId };
+}
+const later = () => laterJob.run(admin, new Date(), Date.now() + 60_000);
+const answersTo = async (replyId: number) => ok(await admin.from("outreach_checks").select("id").eq("kind", "answer").eq("reply_message_id", replyId), "the answers");
+const auditsToday = async (companyId: number) =>
+  ok(await admin.from("business_audits").select("id, mode, status, url, requested_by, opportunity_id").eq("company_id", companyId)
+    .gte("started_at", new Date(Date.now() - DAY).toISOString()), "the audits started today");
+
+test("C251: on a not-now reply's day a light audit reads the site again, and the answer is drafted from its findings once they land", async () => {
+  const { s, replyId } = await notNowDue();
+  await later();
+  const fresh = await auditsToday(s.companyId);
+  expect(fresh).toEqual([expect.objectContaining({ mode: "light", status: "running", url: `https://harbor-air-${RUN}-${s.n}.example/`, requested_by: null, opportunity_id: null })]);
+  expect(ok(await admin.from("tasks").select("id").eq("client_id", own).like("title", `%(Harbor Air ${s.n})`), "no person task")).toEqual([]);
+  expect(await answersTo(replyId)).toEqual([]); // it waits for the audit's findings
+  await later();
+  expect(await auditsToday(s.companyId)).toHaveLength(1); // started once
+  expect(await answersTo(replyId)).toEqual([]);
+  // its findings land: the answer is drafted from them
+  const audit = fresh[0]!.id;
+  const evidence = ok(await admin.from("business_audit_evidence").insert({
+    client_id: own, audit_id: audit, check_key: "booking", kind: "pages_read", pages: [`https://harbor-air-${RUN}-${s.n}.example/`], captured_at: new Date().toISOString(),
+  }).select("id").single(), "its evidence").id;
+  ok(await admin.from("business_audit_findings").insert({ client_id: own, audit_id: audit, company_id: s.companyId, check_key: "booking", key: "no_web_form", kind: "lack",
+    severity: 3, sentence: "We did not find a contact form on the pages we read.", evidence_ids: [evidence], measured_at: new Date().toISOString() }).select("id"), "its finding");
+  ok(await admin.from("business_audits").update({ status: "auto_done" }).eq("id", audit).select("id"), "the light audit done");
+  await later();
+  const answer = await answerOf(replyId);
+  expect(answer).toMatchObject({ rules_result: "passed", fact_result: "supported", passed: true });
+  expect(answer.body).toMatch(/^Hi Maria,\n\nYou asked to hear back around now\. We did not find a contact form on the pages we read\. /);
+  expect(answer.body).toMatch(/If now is a better time to talk, just reply to this email\.$/);
+  expect(answer.body).not.toContain("book online"); // the 40-day-old findings are not quoted
+  await later(); // drafted once
+  expect(await answersTo(replyId)).toHaveLength(1);
+}, 180_000);
+
+test("C251: a light audit that has not landed in its time, or a site that asked not to be read: the answer is drafted from what exists", async () => {
+  const slow = await notNowDue();
+  await later();
+  const [audit] = await auditsToday(slow.s.companyId);
+  expect(audit).toMatchObject({ mode: "light", status: "running" });
+  ok(await admin.from("business_audits").update({ started_at: new Date(Date.now() - LATER_WAIT_MS - 60_000).toISOString() }).eq("id", audit!.id).select("id"), "started over 2 hours ago");
+  await later();
+  expect((await answerOf(slow.replyId)).body).toBe("Hi Maria,\n\nYou asked to hear back around now. If now is a better time to talk, just reply to this email.");
+  // a site that asked not to be read: no audit, the answer at once
+  const opted = await notNowDue();
+  ok(await admin.from("business_audit_optouts").insert({ agency_id: fx.agencyId, domain: `harbor-air-${RUN}-${opted.s.n}.example` }).select("id"), "the site asked not to be read");
+  await later();
+  expect(await auditsToday(opted.s.companyId)).toEqual([]);
+  expect(await answersTo(opted.replyId)).toHaveLength(1);
+}, 180_000);

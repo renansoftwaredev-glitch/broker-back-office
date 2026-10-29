@@ -108,3 +108,41 @@ as $$
 $$;
 revoke execute on function public.outreach_grading_read(jsonb) from public, anon, authenticated;
 grant execute on function public.outreach_grading_read(jsonb) to service_role;
+
+-- ---------------------------------------------------------------- C251: a not-now reply's answer from fresh findings
+
+-- The later job's read (service role; src/lib/outreach/jobs/later.ts): Trifecta's own not-now replies (never a client in Deleted) whose day
+-- has come in the account's zone (waits_until, from its start), with no answer drafted on or after that day and no answer that went (or is
+-- going), and that are still the contact's newest reply a person wrote (an out-of-office or automatic reply after it does not count; a newer
+-- one has its own flow). Each with its prospecting lead's company, the site and pack its newest audit read (for the light audit), its day's
+-- start, and the newest audit of the company started on or after that start (null before one starts). At most 50 a run [A], oldest day first.
+create function public.outreach_later_due(p_at timestamptz)
+returns table (client_id bigint, message_id bigint, company_id bigint, url text, pack_key text, day_start timestamptz, audit_status text,
+               audit_started_at timestamptz)
+language sql stable security definer set search_path = ''
+as $$
+  select m.client_id, m.id, l.company_id, n.url, n.pack_key, x.day_start, a.status, a.started_at
+  from public.messages m
+  join public.clients k on k.id = m.client_id and k.deleted_at is null
+  cross join lateral (select m.waits_until::timestamp at time zone coalesce(nullif(k.timezone, ''), 'UTC') as day_start) x
+  join lateral (select o.company_id from public.outbound_leads o join public.outbound_runs r on r.client_id = o.client_id and r.id = o.run_id
+                where o.client_id = m.client_id and o.contact_id = m.contact_id and r.kind = 'prospecting' order by o.id desc limit 1) l on true
+  left join lateral (select b.url, b.pack_key from public.business_audits b where b.client_id = m.client_id and b.company_id = l.company_id
+                     order by b.started_at desc, b.id desc limit 1) n on true
+  left join lateral (select b.status, b.started_at from public.business_audits b
+                     where b.client_id = m.client_id and b.company_id = l.company_id and b.started_at >= x.day_start
+                     order by b.started_at desc, b.id desc limit 1) a on true
+  where m.direction = 'in' and m.mailbox_id is not null and m.reply_label = 'not_now' and m.waits_until is not null and x.day_start <= p_at
+    and private.is_trifecta_account(m.client_id)
+    and not exists (select 1 from public.outreach_checks c where c.client_id = m.client_id and c.kind = 'answer' and c.reply_message_id = m.id
+                    and c.created_at >= x.day_start)
+    and not exists (select 1 from public.outreach_checks c join public.messages s on s.client_id = c.client_id and s.check_id = c.id
+                    where c.client_id = m.client_id and c.kind = 'answer' and c.reply_message_id = m.id)
+    and not exists (select 1 from public.messages y where y.client_id = m.client_id and y.contact_id = m.contact_id and y.direction = 'in'
+                    and y.mailbox_id is not null and (y.created_at, y.id) > (m.created_at, m.id)
+                    and (y.reply_label is null or y.reply_label not in ('out_of_office', 'auto_reply')))
+  order by x.day_start, m.id
+  limit 50;
+$$;
+revoke execute on function public.outreach_later_due(timestamptz) from public, anon, authenticated;
+grant execute on function public.outreach_later_due(timestamptz) to service_role;

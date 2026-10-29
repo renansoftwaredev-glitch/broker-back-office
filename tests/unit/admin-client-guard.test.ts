@@ -693,6 +693,9 @@ const OUTREACH_WORKER_DIRECT_CALLS = [
   "src/lib/outreach/jobs/import.ts: rpc place_records_import", // a batch, under the chunk's lease
   "src/lib/outreach/jobs/index.ts: handed to job.due", // each registered job's due check
   "src/lib/outreach/jobs/index.ts: handed to job.run", // and its run
+  // Task R6f-2 (carry C251): the later job lists Trifecta's own not-now replies whose day came (outreach_later_due), then starts each one's
+  // light audit or drafts its answer through scopedDb for its client (answerLater)
+  "src/lib/outreach/jobs/later.ts: rpc outreach_later_due",
   // Task R6d-1: the poll job lists the mailboxes due to be read across Trifecta's own account (outreach_poll_due), then reads each through
   // scopedDb for its client (pollMailbox)
   "src/lib/outreach/jobs/poll.ts: rpc outreach_poll_due",

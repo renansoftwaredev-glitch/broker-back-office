@@ -1,0 +1,143 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(12);
+
+-- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Task R6f-2 (lead engine spec rev 8 R6d, R6e, "HQ tile and Health"; carries C251, C260, C262): the later job's read of the not-now replies
+-- whose day came.
+-- Fixtures (superuser; rolled back): agency 1 is Trifecta's: client A, its own ai-agency account (New York), and client X, an ai-agency
+-- account that is not an own account. M owner. A's run R sends from dana@t1.example; X's from xi@x1.example. Each case is a contact with a
+-- lead of a prospecting run, its own company (with its newest audit: the site and pack), and a reply from it.
+insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
+insert into agencies (name) values ('agency-1');
+insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
+insert into packs (key, version, archetype, name, definition) values ('ai-agency', 1, 'consult', 'AI agency', '{}') on conflict (key, version) do nothing;
+insert into clients (agency_id, name, pack_key, pack_version, timezone) select id, v.n, 'ai-agency', 1, 'America/New_York' from agencies, (values ('A'), ('X')) v (n);
+insert into client_plans (client_id, internal) select id, name = 'A' from clients on conflict (client_id) do update set internal = excluded.internal;
+update private.platform_settings set own_agency_id = (select id from agencies);
+insert into outbound_runs (client_id, kind, name, status, email_mode, created_by)
+  select id, 'prospecting', 'run', 'running', 'automatic', '11111111-1111-1111-1111-111111111111' from clients;
+insert into sender_domains (client_id, domain, records)
+  select id, case name when 'A' then 't1.example' else 'x1.example' end, '{"mx": true, "spf": true, "dkim": true, "dmarc": "none"}' from clients;
+insert into sender_mailboxes (client_id, domain_id, person_id, first_name, last_name, address, status, readable, cap_today)
+  select d.client_id, d.id, '11111111-1111-1111-1111-111111111111', 'Dana', 'Reyes', case d.domain when 't1.example' then 'dana@t1.example' else 'xi@x1.example' end,
+         'connected', true, 25 from sender_domains d;
+
+create temp table fx as
+select (select id from clients where name = 'A') as a, (select id from clients where name = 'X') as x,
+       (select id from sender_mailboxes where address = 'dana@t1.example') as dana, (select id from sender_mailboxes where address = 'xi@x1.example') as xi,
+       (now() at time zone 'America/New_York')::date as today,
+       (now() at time zone 'America/New_York')::date::timestamp at time zone 'America/New_York' as day_start;
+grant select on fx to authenticated, service_role;
+create temp table ids (k text primary key, id bigint);
+grant all on ids to authenticated, service_role;
+create function pg_temp.id(p_k text) returns bigint language sql as $$ select id from ids where k = p_k $$;
+-- case p_k in client p_client: its company (its site read 40 days ago by a light audit, pack hvac), contact, lead, and a reply labelled
+-- p_label that waits until p_wait, received two days ago
+create function pg_temp.reply(p_k text, p_client text, p_label text, p_wait date) returns bigint language plpgsql as $$
+declare
+  v_client bigint := case p_client when 'A' then (select a from fx) else (select x from fx) end;
+  v_company bigint;
+  v_contact bigint;
+  v_reply bigint;
+begin
+  insert into public.companies (client_id, name, domain) values (v_client, p_k, p_k || '.example') returning id into v_company;
+  insert into public.business_audits (client_id, company_id, url, pack_key, mode, status, started_at)
+  values (v_client, v_company, 'https://' || p_k || '.example/', 'hvac', 'light', 'auto_done', now() - interval '40 days');
+  insert into public.contacts (client_id, first_name, email, company_id) values (v_client, p_k, p_k || '@' || p_k || '.example', v_company) returning id into v_contact;
+  insert into public.outbound_leads (client_id, run_id, company_id, contact_id, state, email)
+  select v_client, r.id, v_company, v_contact, 'contacted', p_k || '@' || p_k || '.example' from public.outbound_runs r where r.client_id = v_client;
+  insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, waits_until, created_at)
+  select v_client, v_contact, 'email', 'in', 'received', 'gmail', 'r_' || p_k, 'Re: S', 'Not now', case p_client when 'A' then dana else xi end, p_label, 'model', p_wait,
+         now() - interval '2 days' from fx
+  returning id into v_reply;
+  insert into ids values (p_k, v_reply), (p_k || '.company', v_company), (p_k || '.contact', v_contact);
+  return v_reply;
+end $$;
+-- an answer to case p_k's reply, drafted at p_at
+create function pg_temp.answer(p_k text, p_at timestamptz) returns bigint language sql as $$
+  insert into public.outreach_checks (client_id, lead_id, kind, reply_message_id, revision, content_sha256, structure, company_name, sender_id, rules_result, fact_result,
+                                      subject, body, created_at)
+  select l.client_id, l.id, 'answer', pg_temp.id(p_k), 1, encode(sha256(convert_to('S' || E'\n\n' || 'Answer', 'UTF8')), 'hex'), '{"sentences": []}', 'Trifecta',
+         '11111111-1111-1111-1111-111111111111', 'passed', 'supported', 'S', 'Answer', p_at
+  from public.outbound_leads l where l.contact_id = pg_temp.id(p_k || '.contact')
+  returning id;
+$$;
+-- a later reply from case p_k's contact, labelled p_label, received an hour ago
+create function pg_temp.again(p_k text, p_label text) returns void language sql as $$
+  insert into public.messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at)
+  select a, pg_temp.id(p_k || '.contact'), 'email', 'in', 'received', 'gmail', 'again_' || p_k, 'Re: S', 'Again', dana, p_label, case when p_label is not null then 'model' end,
+         now() - interval '1 hour' from fx;
+$$;
+
+-- ---------------------------------------------------------------- C251: the not-now replies whose day came
+
+-- due: c_due (today, no audit since); c_running (today, a light audit of its company started today, running); c_before (an answer drafted
+-- two days ago, for its earlier label, not sent); c_away (a later out-of-office reply: it still counts as the newest a person wrote)
+select pg_temp.reply('c_due', 'A', 'not_now', (select today from fx));
+select pg_temp.reply('c_running', 'A', 'not_now', (select today - 3 from fx));
+insert into business_audits (client_id, company_id, url, mode, status, started_at)
+  select a, pg_temp.id('c_running.company'), 'https://c_running.example/', 'light', 'running', now() from fx;
+select pg_temp.reply('c_before', 'A', 'not_now', (select today from fx));
+select pg_temp.answer('c_before', now() - interval '2 days');
+select pg_temp.reply('c_away', 'A', 'not_now', (select today from fx));
+select pg_temp.again('c_away', 'out_of_office');
+-- not due: c_tomorrow (its day is tomorrow); c_drafted (an answer drafted today); c_went (an answer that went, drafted before the day);
+-- c_wrote (a newer reply a person wrote); c_new (a newer reply not labelled yet); c_interested (not a not-now reply); c_x (not Trifecta's own
+-- account)
+select pg_temp.reply('c_tomorrow', 'A', 'not_now', (select today + 1 from fx));
+select pg_temp.reply('c_drafted', 'A', 'not_now', (select today from fx));
+select pg_temp.answer('c_drafted', now());
+select pg_temp.reply('c_went', 'A', 'not_now', (select today from fx));
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, subject, body, mailbox_id, content_sha256, check_id)
+  select a, pg_temp.id('c_went.contact'), 'email', 'out', 'outreach', 'sent', 'gmail', 'went', 'Re: S', 'Answer', dana, encode(sha256(convert_to('went', 'UTF8')), 'hex'),
+         pg_temp.answer('c_went', now() - interval '2 days') from fx;
+select pg_temp.reply('c_wrote', 'A', 'not_now', (select today from fx));
+select pg_temp.again('c_wrote', 'interested');
+select pg_temp.reply('c_new', 'A', 'not_now', (select today from fx));
+select pg_temp.again('c_new', null);
+select pg_temp.reply('c_interested', 'A', 'interested', (select today from fx));
+select pg_temp.reply('c_x', 'X', 'not_now', (select today from fx));
+
+set local role service_role;
+create temp table due as select * from public.outreach_later_due(now());
+reset role;
+select is((select string_agg(k, ',' order by k) from due join ids on ids.id = due.message_id), 'c_away,c_before,c_due,c_running',
+          'C251: due are the not-now replies of the own account whose day came, with no answer drafted on it or sent, still the newest a person wrote');
+select results_eq($$ select url, pack_key, day_start = (select day_start from fx), audit_status, audit_started_at is null from due where message_id = pg_temp.id('c_due') $$,
+                  $$ values ('https://c_due.example/', 'hvac', true, null::text, true) $$,
+                  'its company''s site and pack from the newest audit, its day''s start in the account''s zone, no audit started on its day');
+select results_eq($$ select company_id = pg_temp.id('c_running.company'), audit_status, url from due where message_id = pg_temp.id('c_running') $$,
+                  $$ values (true, 'running', 'https://c_running.example/') $$,
+                  'the audit started on or after its day, running, and its site (the newest audit''s)');
+select is((select (day_start = (select day_start from fx) - interval '3 days') from due where message_id = pg_temp.id('c_running')), true,
+          'a day that came three days ago starts then');
+-- an audit that started before the day is not the day's
+update business_audits set started_at = (select day_start from fx) - interval '1 minute' where client_id = (select a from fx) and company_id = pg_temp.id('c_due.company');
+set local role service_role;
+select is((select audit_started_at is null from public.outreach_later_due(now()) where message_id = pg_temp.id('c_due')), true, 'an audit from before the day does not count');
+select is((select count(*)::int from public.outreach_later_due((select day_start from fx) - interval '1 second') where message_id = pg_temp.id('c_due')), 0,
+          'before the day starts in the account''s zone, it is not due');
+reset role;
+-- a client in Deleted: none of its replies is due
+update clients set deleted_at = now() where id = (select a from fx);
+set local role service_role;
+select is((select count(*)::int from public.outreach_later_due(now())), 0, 'a client in Deleted has nothing due');
+reset role;
+update clients set deleted_at = null where id = (select a from fx);
+select ok(not has_function_privilege('authenticated', 'public.outreach_later_due(timestamptz)', 'execute'), 'members do not read it');
+select ok(not has_function_privilege('anon', 'public.outreach_later_due(timestamptz)', 'execute'), 'anon does not read it');
+select ok(has_function_privilege('service_role', 'public.outreach_later_due(timestamptz)', 'execute'), 'the later job reads it');
+select is((select p.prosecdef and p.proconfig @> array['search_path=""'] from pg_proc p where p.oid = 'public.outreach_later_due(timestamptz)'::regprocedure), true,
+          'a definer with an empty search path');
+select is((select count(*)::int from pg_proc p where p.proname = 'outreach_later_due' and p.pronamespace = 'public'::regnamespace), 1, 'no overload');
+
+select * from finish();
+rollback;
