@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { gradingDue, type GradingRow, suggestionsOf } from "@/lib/outreach/jobs/grading";
+import { grade, gradingDue, type GradingRow, suggestionsOf } from "@/lib/outreach/jobs/grading";
 
 // Task R6e-1 (spec "Weekly grading": steps with at least 100 sends; a side-by-side change a person uses or ignores; the plan's job table:
 // grading, weekly). The rule: leave out a phrase whose emails of a step replied less than half as often as the same step's emails without
@@ -12,7 +12,7 @@ const SAMPLE = {
   sample_structure: { subject: { text: "S", facts: [] }, sentences: [greet, { text: "Your site has no way to book online.", facts: ["finding:1"] }, offer, { phrase: "close_reply", slots: [] }] },
 };
 const row = (over: Partial<GradingRow>): GradingRow =>
-  ({ client_id: 1, run_id: 7, step: 1, sends: 300, replies: 9, phrase: "offer_booking", with_sends: 150, with_replies: 1, ...SAMPLE, ...over });
+  ({ client_id: 1, run_id: 7, step: 1, hook: "no_booking", sends: 300, replies: 9, phrase: "offer_booking", with_sends: 150, with_replies: 1, ...SAMPLE, ...over });
 
 test("weekly: Mondays from 7:15 to 7:29 in New York", () => {
   expect(gradingDue(new Date("2026-11-02T12:15:00Z"))).toBe(true); // Monday 7:15 EST
@@ -30,8 +30,33 @@ test("a phrase replied to less than half as often as the step without it is prop
     counts: { sends: 300, replies: 9, with_sends: 150, with_replies: 1, without_sends: 150, without_replies: 8 },
     now: SAMPLE.sample_body,
     suggested: "Hi Harbor Air team,\n\nYour site has no way to book online.\n\nIf it would help, just reply to this email.",
-    words: "Email 1 with \"We set up online booking that works any hour.\" got 1 reply in 150 sends (0.7%); without it, 8 in 150 (5.3%). Try email 1 without it.",
+    // EN488 M4: within one hook, said; M2: the phrase as the email said it, slots filled
+    words: "To leads whose first email leads with no online booking: email 1 with \"We set up online booking that works any hour.\" got 1 reply in 150 sends (0.7%); " +
+      "without it, 8 in 150 (5.3%). Try email 1 without it.",
   });
+});
+
+test("a phrase's words are as the email said them, its slots filled (EN488 M2)", () => {
+  const local = { phrase: "intro_local", slots: [{ name: "trade", value: "HVAC" }, { name: "area", value: "Tampa Bay" }] };
+  const [s] = suggestionsOf([row({ phrase: "intro_local", sample_body: "Hi Harbor Air team,\n\nWe work with HVAC businesses around Tampa Bay. Your site has no way to book online.",
+    sample_structure: { subject: { text: "S", facts: [] }, sentences: [greet, local, { text: "Your site has no way to book online.", facts: ["finding:1"] }] } })]);
+  expect(s!.words).toContain('with "We work with HVAC businesses around Tampa Bay." got');
+  expect(s!.words).not.toContain("{");
+});
+
+test("the week is graded once: a second read that week reads nothing (EN488 M10)", async () => {
+  const calls: string[] = [];
+  let taken = false;
+  const admin = {
+    rpc: async (name: string) => {
+      calls.push(name);
+      if (name === "outreach_grading_week_take") { const first = !taken; taken = true; return { data: first, error: null }; }
+      return { data: [], error: null };
+    },
+  } as unknown as Parameters<typeof grade>[0];
+  expect(await grade(admin, new Date("2026-11-02T12:15:00Z"))).toEqual({ proposed: 0, failed: 0 });
+  expect(await grade(admin, new Date("2026-11-02T12:16:00Z"))).toEqual({ proposed: 0, failed: 0, read: false });
+  expect(calls).toEqual(["outreach_grading_week_take", "outreach_grading_read", "outreach_grading_week_take"]);
 });
 
 test("only steps and sides with 100 sends, a clear gap, and never a greeting or a closing", () => {

@@ -86,13 +86,17 @@ afterAll(async () => {
 }, 120_000);
 
 test("the grading job proposes leaving out the weaker phrase once; an owner's Use leaves it out of the writer's choices on that step", async () => {
+  const week = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(NOW); // the job's week mark (EN488 M10)
+  superuserExec(`delete from private.outreach_grading_weeks where week = '${week}'`);
   expect(await grade(admin, NOW)).toEqual({ proposed: 1, failed: 0 });
   const [s] = ok(await admin.from("outreach_suggestions").select("run_id, step, phrase, status, counts, sample_now, sample_suggested").eq("client_id", own), "the suggestions");
   expect(s).toMatchObject({ run_id: runId, step: 1, phrase: "offer_booking", status: "open",
     counts: { sends: 300, replies: 9, with_sends: 150, with_replies: 1, without_sends: 150, without_replies: 8 } });
   expect(s!.sample_now).toContain("We set up online booking that works any hour.");
   expect(s!.sample_suggested).toBe("Hi Pat team,\n\nYour site has no way to book online.");
-  expect(await grade(admin, NOW)).toEqual({ proposed: 0, failed: 0 }); // never twice
+  expect(await grade(admin, NOW)).toEqual({ proposed: 0, failed: 0, read: false }); // the week is read once (EN488 M10)
+  superuserExec(`delete from private.outreach_grading_weeks where week = '${week}'`);
+  expect(await grade(admin, NOW)).toEqual({ proposed: 0, failed: 0 }); // read again: never proposed twice
 
   const id = ok(await admin.from("outreach_suggestions").select("id").eq("client_id", own).single(), "the suggestion").id;
   as(owner);

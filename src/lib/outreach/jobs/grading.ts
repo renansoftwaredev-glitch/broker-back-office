@@ -4,12 +4,14 @@
 // least 100 sends and the side without with at least 3 replies [A], is proposed as a side-by-side change: the step's newest email with it,
 // and the same email without its sentence. An owner or admin uses it (the run's emails on that step leave the phrase out) or ignores it on
 // Results; either way it is never proposed again (outreach_suggestion_add). Greetings and closings are never proposed. Mondays, 7:15 to 7:29
-// in New York (after the gates); each due minute reads again, and a proposal already made is not made twice.
+// in New York (after the gates). Fix round (EN488): each side is within one hook, the leads whose first email leads with the same finding (M4,
+// ruled); the words quote the phrase as the email said it (M2); the week is read once (outreach_grading_week_take, M10).
 import { DbError } from "@/lib/automation/errors";
 import type { Json } from "@/lib/database.types";
 import { localDate } from "@/lib/time";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
+import { HOOK_WORDS } from "../lead-words";
 import { phraseOf } from "../phrases";
 import { phraseText } from "../structure";
 import { HEALTH_ZONE } from "./health";
@@ -28,7 +30,7 @@ export function gradingDue(now: Date): boolean {
 }
 
 export type GradingRow = {
-  client_id: number; run_id: number; step: number; sends: number; replies: number; phrase: string; with_sends: number; with_replies: number;
+  client_id: number; run_id: number; step: number; hook: string; sends: number; replies: number; phrase: string; with_sends: number; with_replies: number;
   sample_body: string | null; sample_structure: Json;
 };
 export type Suggestion = {
@@ -39,18 +41,19 @@ export type Suggestion = {
 const pct = (n: number, of: number) => `${((n / of) * 100).toFixed(1)}%`;
 const replies = (n: number) => `${n.toLocaleString("en-US")} repl${n === 1 ? "y" : "ies"}`;
 
-// The sample email without the phrase's sentence: its rendered words cut out with the space or blank line beside them; null when the
-// sample does not hold them
-function without(body: string, structure: Json, phrase: string): string | null {
+// The sample email without the phrase's sentence (its rendered words cut out with the space or blank line beside them) and those words;
+// null when the sample does not hold them
+function without(body: string, structure: Json, phrase: string): { suggested: string; text: string } | null {
   const sentences = (structure as { sentences?: unknown[] } | null)?.sentences;
   const sentence = (Array.isArray(sentences) ? sentences : []).find((s): s is { phrase: string; slots: { name: string; value: string }[] } =>
     typeof s === "object" && s !== null && (s as { phrase?: unknown }).phrase === phrase && Array.isArray((s as { slots?: unknown }).slots));
   if (!sentence) return null;
   const text = phraseText(sentence).normalize("NFC");
   if (!text) return null;
-  for (const cut of [` ${text}`, `${text} `, `\n\n${text}`, `${text}\n\n`, text]) if (body.includes(cut)) return body.replace(cut, "");
+  for (const cut of [` ${text}`, `${text} `, `\n\n${text}`, `${text}\n\n`, text]) if (body.includes(cut)) return { suggested: body.replace(cut, ""), text };
   return null;
 }
+const hookWords = (hook: string) => (HOOK_WORDS[hook] ?? hook).replace(/^./, (c) => c.toLowerCase());
 
 /** The week's proposals from the read's rows (pure). */
 export function suggestionsOf(rows: GradingRow[]): Suggestion[] {
@@ -63,22 +66,28 @@ export function suggestionsOf(rows: GradingRow[]): Suggestion[] {
     if (r.with_sends < GRADE_MIN_SENDS || withoutSends < GRADE_MIN_SENDS || withoutReplies < GRADE_MIN_REPLIES) return [];
     // the side without replies at least GRADE_RATIO times as often (cross-multiplied: no division)
     if (withoutReplies * r.with_sends < GRADE_RATIO * r.with_replies * withoutSends) return [];
-    const suggested = without(r.sample_body, r.sample_structure, r.phrase);
-    if (suggested === null) return [];
+    const cut = without(r.sample_body, r.sample_structure, r.phrase);
+    if (cut === null) return [];
     return [{
-      clientId: r.client_id, runId: r.run_id, step: r.step, phrase: r.phrase, now: r.sample_body, suggested,
+      clientId: r.client_id, runId: r.run_id, step: r.step, phrase: r.phrase, now: r.sample_body, suggested: cut.suggested,
       counts: { sends: r.sends, replies: r.replies, with_sends: r.with_sends, with_replies: r.with_replies, without_sends: withoutSends, without_replies: withoutReplies },
-      words: `Email ${r.step} with "${phrase.text}" got ${replies(r.with_replies)} in ${r.with_sends.toLocaleString("en-US")} sends (${pct(r.with_replies, r.with_sends)}); ` +
-        `without it, ${withoutReplies.toLocaleString("en-US")} in ${withoutSends.toLocaleString("en-US")} (${pct(withoutReplies, withoutSends)}). Try email ${r.step} without it.`,
+      words: `To leads whose first email leads with ${hookWords(r.hook)}: email ${r.step} with "${cut.text}" got ${replies(r.with_replies)} in ` +
+        `${r.with_sends.toLocaleString("en-US")} sends (${pct(r.with_replies, r.with_sends)}); without it, ${withoutReplies.toLocaleString("en-US")} in ` +
+        `${withoutSends.toLocaleString("en-US")} (${pct(withoutReplies, withoutSends)}). Try email ${r.step} without it.`,
     }];
   });
 }
 
-export async function grade(admin: Admin, now: Date): Promise<{ proposed: number; failed: number }> {
+export async function grade(admin: Admin, now: Date): Promise<{ proposed: number; failed: number; read?: false }> {
   const report = { proposed: 0, failed: 0 };
+  const week = localDate(now, HEALTH_ZONE);
+  // fix round (EN488 M10): the week is graded once; a later due minute reads nothing. ponytail: a read that fails after the mark loses that
+  // week's proposals (the next week reads the same history again); release the mark on failure if a week ever matters on its own
+  const { data: first, error: weekError } = await admin.rpc("outreach_grading_week_take", { p_week: week });
+  if (weekError) throw new DbError("mark the week graded", weekError.code);
+  if (!first) return { ...report, read: false };
   const { data, error } = await admin.rpc("outreach_grading_read");
   if (error) throw new DbError("read the grading counts", error.code);
-  const week = localDate(now, HEALTH_ZONE);
   for (const s of suggestionsOf((data ?? []) as GradingRow[])) {
     const { data: added, error: addError } = await scopedDb(admin, s.clientId).rpc("outreach_suggestion_add", {
       p_run_id: s.runId, p_step: s.step, p_phrase: s.phrase, p_counts: { ...s.counts, words: s.words } as Json, p_now: s.now, p_suggested: s.suggested, p_week: week,
