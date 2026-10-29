@@ -14,16 +14,23 @@
 --    the assigned person and the calendar's other people who opted in (never on a reassignment, never whoever made the change), in the app,
 --    then queues an email and a text per each one's settings (a text only to a checked cell; nothing by email or text for a visit recorded
 --    as already done).
---  * public.staff_alerts_claim (service role, across clients, a 120 s lease each): the due jobs through the staff gate
+--  * public.staff_alerts_claim (service role, across clients, a 120 s [A] lease each): the due jobs through the staff gate
 --    (private.staff_alert_gate): still a member of the client, the kind still ticked (and the opt-in, for someone else's booking), a demo
 --    agency sends nothing; an email needs the client's sender and an address that never bounced; a text the client's own Twilio texting,
 --    approved, never a funding or credit-repair client (texts through GoHighLevel reach contacts only), a checked cell that never texted
 --    STOP, and waits through the person's quiet hours (9 PM to 8 AM [A] in their zone; no kind is urgent [A]). A job begun whose outcome
---    was lost is never sent again (its message unknown); one claimed 5 times with no outcome gives up.
+--    was lost is never sent again (its message unknown); one claimed 5 times [A] with no outcome gives up. Fix round (EN494 M6): a text held
+--    through the night is dropped (SUPERSEDED) when a newer change of that booking replaced it, when its visit has started, or when the
+--    booking is someone else's on a calendar the person has left. M1: the words name the service, else the calendar, never the title a
+--    person typed.
 --  * public.staff_alert_begin and public.staff_message_done (service role): the message row before the send (purpose internal, no contact,
 --    so it never reaches a conversation or a contact's timeline) and its outcome after.
 --  * public.my_alerts (members): Settings, My appointment alerts: the person's kinds, the opt-in, their My calls cell, whether a code
---    checked it, and why this business cannot text the team, if it cannot.
+--    checked it, whether that cell texted STOP to this business (EN494 M3), and why this business cannot text the team, if it cannot.
+--  * public.staff_cell_of_client (service role; EN494 I1): whether a number is the checked cell of someone who works on the client, so an
+--    inbound text from it records its opt-out or opt-in and nothing else (no contact, no event, no AI reply).
+--  * Fix round (EN494 M5): staff_alert_begin keeps the stored copy it is given (an email's leaves out the customer); M8: a checked code
+--    keeps its row (spent), so the day's count of codes holds.
 --  * C204: private.booking_confirms.sent_via takes 'both'; public.booking_confirm_sent re-created from its only body
 --    (20261024223817_booking_page.sql) to take it. Grants restated.
 
@@ -173,7 +180,7 @@ revoke execute on function public.staff_cell_code_make(bigint, uuid, text, text)
 grant execute on function public.staff_cell_code_make(bigint, uuid, text, text) to service_role;
 
 -- The person's code: true when it is the one texted to the cell My calls still holds, unexpired, within 5 tries; the cell is then theirs
--- for texts. Every wrong code counts a try.
+-- for texts, and the code is spent. Every wrong code counts a try.
 create function public.staff_cell_verify(p_code text) returns boolean
 language plpgsql security definer set search_path = ''
 as $$
@@ -195,14 +202,16 @@ begin
   end if;
   insert into public.user_alert_settings as s (user_id, verified_cell, verified_at) values (v_user, r.cell, now())
   on conflict (user_id) do update set verified_cell = excluded.verified_cell, verified_at = excluded.verified_at;
-  delete from private.staff_cell_codes c where c.user_id = v_user;
+  -- spent, not deleted (EN494 M8): the row keeps the day's count of codes
+  update private.staff_cell_codes c set expires_at = now() where c.user_id = v_user;
   return true;
 end;
 $$;
 revoke execute on function public.staff_cell_verify(text) from public, anon, authenticated, service_role;
 grant execute on function public.staff_cell_verify(text) to authenticated;
 
--- Settings, My appointment alerts, for the person on p_client_id: {email, sms, others, cell, verified, texts_off}.
+-- Settings, My appointment alerts, for the person on p_client_id: {email, sms, others, cell, verified, opted_out, texts_off}. opted_out:
+-- the My calls cell texted STOP to this business (EN494 M3; the gate refuses its texts OPTED_OUT).
 create function public.my_alerts(p_client_id bigint) returns jsonb
 language plpgsql stable security definer set search_path = ''
 as $$
@@ -216,11 +225,24 @@ begin
     'others', coalesce((select s.others from public.user_alert_settings s where s.user_id = v_user), false),
     'cell', (select s.cell_e164 from public.user_call_settings s where s.user_id = v_user),
     'verified', private.staff_cell(v_user) is not null,
+    'opted_out', exists (select 1 from public.user_call_settings s join private.sms_suppressions x on x.phone_sha256 = private.phone_hash(s.cell_e164)
+                         where s.user_id = v_user and x.client_id = p_client_id and x.lifted_at is null),
     'texts_off', private.staff_texts_off(p_client_id));
 end;
 $$;
 revoke execute on function public.my_alerts(bigint) from public, anon, authenticated, service_role;
 grant execute on function public.my_alerts(bigint) to authenticated;
+
+-- EN494 I1: true when p_phone is the checked cell of someone who works on p_client_id (src/lib/connectors/sms-inbound.ts: their reply
+-- records its opt-out or opt-in and nothing else). A customer who shares that number is read as the team member.
+create function public.staff_cell_of_client(p_client_id bigint, p_phone text) returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select exists (select 1 from public.user_alert_settings s
+                 where s.verified_cell = p_phone and p_client_id in (select private.client_ids_of(s.user_id)));
+$$;
+revoke execute on function public.staff_cell_of_client(bigint, text) from public, anon, authenticated, service_role;
+grant execute on function public.staff_cell_of_client(bigint, text) to service_role;
 
 -- ---------------------------------------------------------------- the alerts waiting for email and text
 
@@ -247,6 +269,7 @@ create index staff_alert_jobs_client_id_idx on private.staff_alert_jobs (client_
 create index staff_alert_jobs_appointment_id_idx on private.staff_alert_jobs (appointment_id);
 create index staff_alert_jobs_user_id_idx on private.staff_alert_jobs (user_id);
 create index staff_alert_jobs_message_id_idx on private.staff_alert_jobs (message_id);
+create index staff_alert_jobs_done_at_idx on private.staff_alert_jobs (done_at) where done_at is not null; -- the claim's 7-day purge
 alter table private.staff_alert_jobs enable row level security;
 revoke all on private.staff_alert_jobs from public, anon, authenticated, service_role;
 
@@ -350,6 +373,17 @@ begin
     return query select 'TURNED_OFF'::text, null::timestamptz, null::text;
     return;
   end if;
+  -- EN494 M6: a job held through the person's night (due later than it was made) that no longer says what is true
+  if j.due_at > j.created_at
+     and (exists (select 1 from private.staff_alert_jobs x
+                  where x.appointment_id = j.appointment_id and x.user_id = j.user_id and x.channel = j.channel and x.id > j.id)
+          or exists (select 1 from public.appointments a
+                     where a.id = j.appointment_id and j.kind in ('booked', 'again', 'moved', 'confirmed') and a.starts_at <= now())
+          or (not j.assignee and not exists (select 1 from public.appointments a join public.calendar_members m on m.calendar_id = a.calendar_id
+                                             where a.id = j.appointment_id and m.user_id = j.user_id))) then
+    return query select 'SUPERSEDED'::text, null::timestamptz, null::text;
+    return;
+  end if;
   if (select g.is_demo from public.clients c join public.agencies g on g.id = c.agency_id where c.id = j.client_id) then
     return query select 'DEMO'::text, null::timestamptz, null::text;
     return;
@@ -380,8 +414,9 @@ end;
 $$;
 revoke execute on function private.staff_alert_gate(private.staff_alert_jobs) from public, anon, authenticated, service_role;
 
--- The due alerts across clients (none of a client in Deleted), each under a 120 s lease, with what their words need. A job refused by the
--- gate is done with its reason, one that waits is due again then; done jobs are kept 7 days [A].
+-- The due alerts across clients (none of a client in Deleted), each under a 120 s [A] lease, with what their words need: the service's
+-- name, else the calendar's (EN494 M1: never the appointment's title, which a person may have typed). A job refused by the gate is done
+-- with its reason, one that waits is due again then; done jobs are kept 7 days [A].
 create function public.staff_alerts_claim(p_limit int)
 returns table (job_id bigint, client_id bigint, locked_until timestamptz, channel text, kind text, to_address text, business text, service text,
                starts_at timestamptz, zone text, client_zone text, calendar text, contact_name text, contact_id bigint, appointment_id bigint)
@@ -409,7 +444,7 @@ begin
       update private.staff_alert_jobs x set done_at = now(), code = 'SEND_UNKNOWN', locked_until = null where x.id = j.id;
       continue;
     end if;
-    if j.tries >= 5 then
+    if j.tries >= 5 then -- [A]
       update private.staff_alert_jobs x set done_at = now(), code = 'TRIES', locked_until = null where x.id = j.id;
       continue;
     end if;
@@ -422,14 +457,16 @@ begin
       update private.staff_alert_jobs x set due_at = g.until, locked_until = null where x.id = j.id;
       continue;
     end if;
-    update private.staff_alert_jobs x set locked_until = now() + interval '120 seconds', tries = x.tries + 1 where x.id = j.id;
+    update private.staff_alert_jobs x set locked_until = now() + interval '120 seconds', tries = x.tries + 1 where x.id = j.id; -- [A]
     return query
-      select x.id, x.client_id, x.locked_until, x.channel, x.kind, g.to_address, c.name, a.title, x.starts_at, x.zone, c.timezone, k.name,
+      select x.id, x.client_id, x.locked_until, x.channel, x.kind, g.to_address, c.name, coalesce(sv.name, k.name, 'Appointment'), x.starts_at,
+             x.zone, c.timezone, k.name,
              nullif(btrim(concat_ws(' ', t.first_name, t.last_name)), ''), a.contact_id, a.id
       from private.staff_alert_jobs x
       join public.clients c on c.id = x.client_id
       join public.appointments a on a.id = x.appointment_id
       left join public.calendars k on k.id = a.calendar_id
+      left join public.services sv on sv.id = a.service_id
       left join public.contacts t on t.client_id = a.client_id and t.id = a.contact_id
       where x.id = j.id;
   end loop;
@@ -439,8 +476,10 @@ revoke execute on function public.staff_alerts_claim(int) from public, anon, aut
 grant execute on function public.staff_alerts_claim(int) to service_role;
 
 -- A claimed job's message, made under its lease before anything is sent (sending; a text's id is its status address's): its id, or null
--- when the lease is gone or the job was begun already. An email has a subject; a text has none and at most 1600 characters.
-create function public.staff_alert_begin(p_client_id bigint, p_job_id bigint, p_lock timestamptz, p_subject text, p_body text) returns bigint
+-- when the lease is gone or the job was begun already. An email has a subject; a text has none and at most 1600 characters. p_stored: the
+-- copy kept (EN494 M5: an email's leaves out the customer), else the body.
+create function public.staff_alert_begin(p_client_id bigint, p_job_id bigint, p_lock timestamptz, p_subject text, p_body text, p_stored text default null)
+returns bigint
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -460,14 +499,14 @@ begin
   insert into public.messages (client_id, contact_id, channel, direction, purpose, kind, status, provider, subject, body)
   values (p_client_id, null, j.channel, 'out', 'internal', 'staff_alert', 'sending',
           case j.channel when 'sms' then 'twilio' else (select m.email_provider from public.messaging_settings m where m.client_id = p_client_id) end,
-          p_subject, p_body)
+          p_subject, coalesce(p_stored, p_body))
   returning id into v_id;
   update private.staff_alert_jobs x set message_id = v_id where x.id = j.id;
   return v_id;
 end;
 $$;
-revoke execute on function public.staff_alert_begin(bigint, bigint, timestamptz, text, text) from public, anon, authenticated, service_role;
-grant execute on function public.staff_alert_begin(bigint, bigint, timestamptz, text, text) to service_role;
+revoke execute on function public.staff_alert_begin(bigint, bigint, timestamptz, text, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.staff_alert_begin(bigint, bigint, timestamptz, text, text, text) to service_role;
 
 -- A staff message's outcome (an alert's or a code's): sent with the provider's id, failed with a code, or unknown (it may have gone).
 -- Recorded once (false after); an alert's job is then done.

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(94);
+select plan(105);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -226,8 +226,14 @@ select (select z from unnest(array['Pacific/Kiritimati', 'Pacific/Auckland', 'As
 grant select on zones to service_role;
 
 update user_alert_settings set sms_kinds = '{booked,cancelled,moved,confirmed,no_show}' where user_id = '44444444-4444-4444-4444-444444444444';
+-- fix round (EN494 M1): a title typed by a person (a recorded visit's) may name the customer; the words get the service, else the calendar
+insert into services (client_id, name, duration_min) select a, 'Diagnostic visit', 60 from fx;
+update appointments set title = 'Visit with Jane Smith, roof leak', service_id = (select id from services where name = 'Diagnostic visit')
+where id = (select b1 from fx);
+update appointments set title = 'Jane Smith call back' where id = (select b3 from fx);
 select pg_temp.job('44444444-4444-4444-4444-444444444444', 'email', 'booked');
-select pg_temp.job('44444444-4444-4444-4444-444444444444', 'sms', 'booked', (select day from zones));
+insert into private.staff_alert_jobs (client_id, appointment_id, user_id, channel, kind, assignee, starts_at, zone)
+  select a, b3, '44444444-4444-4444-4444-444444444444', 'sms', 'booked', true, at, (select day from zones) from fx;
 select pg_temp.job('44444444-4444-4444-4444-444444444444', 'sms', 'cancelled', (select night from zones));
 set local role service_role;
 create temp table claimed as select * from staff_alerts_claim(10);
@@ -236,6 +242,7 @@ select is((select string_agg(channel || ':' || to_address, ',' order by job_id) 
   'the email to the person''s sign-in address, the daytime text to their checked cell');
 select is((select row(kind, service, business, calendar, contact_name, client_zone)::text from claimed where channel = 'email'),
   row('booked', 'Diagnostic visit', 'A', 'Visit', 'Kim Avery', 'America/Chicago')::text, 'with what the words need: the service, the business, the calendar, the customer''s name');
+select is((select service from claimed where channel = 'sms'), 'Team', 'no service: the calendar''s name, never the typed title (EN494 M1)');
 select ok((select bool_and(locked_until > now()) from claimed), 'each under a lease');
 select is((select row(j.done_at is null, j.locked_until is null, j.due_at > now())::text from private.staff_alert_jobs j where j.kind = 'cancelled'),
   row(true, true, true)::text, 'the night text waits for 8 AM in the person''s zone');
@@ -262,8 +269,11 @@ select is((select row(j.done_at is not null, j.code)::text from private.staff_al
 
 -- a begun job whose outcome was lost: never sent again
 set local role service_role;
-select staff_alert_begin((select a from fx), (select job_id from claimed where channel = 'email'), (select locked_until from claimed where channel = 'email'), 'New booking', 'Body');
+select staff_alert_begin((select a from fx), (select job_id from claimed where channel = 'email'), (select locked_until from claimed where channel = 'email'), 'New booking',
+                         'Body', 'Body without the customer');
 reset role;
+select is((select m.body from private.staff_alert_jobs j join messages m on m.id = j.message_id where j.id = (select job_id from claimed where channel = 'email')),
+  'Body without the customer', 'the stored copy is the one given, not the sent body (EN494 M5)');
 update private.staff_alert_jobs set locked_until = now() - interval '1 second' where id = (select job_id from claimed where channel = 'email');
 set local role service_role;
 select is_empty($$select * from staff_alerts_claim(10)$$, 'claimed again after its lease: not handed out');
@@ -310,6 +320,31 @@ update messaging_settings set email_provider = 'gmail' where client_id = (select
 update agencies set is_demo = true where name = 'agency-1';
 select is(pg_temp.refused(pg_temp.job('44444444-4444-4444-4444-444444444444', 'email', 'booked')), 'DEMO', 'a demo agency: nothing goes');
 update agencies set is_demo = false where name = 'agency-1';
+-- fix round (EN494 M6): a text held through the night is checked again at 8 AM
+create function pg_temp.held(p_user text, p_appointment bigint, p_kind text, p_created interval, p_assignee boolean default true) returns bigint
+language sql as $$
+  insert into private.staff_alert_jobs (client_id, appointment_id, user_id, channel, kind, assignee, starts_at, zone, created_at, due_at)
+  select a, p_appointment, p_user::uuid, 'sms', p_kind, p_assignee, at, (select day from zones), now() - p_created, now() from fx returning id
+$$;
+update user_alert_settings set sms_kinds = '{booked,cancelled,moved,confirmed,no_show}', others = true where user_id = '44444444-4444-4444-4444-444444444444';
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b1 from fx), 'moved', interval '9 hours')), 'HANDED_OUT',
+  'a held text with nothing newer is handed out at 8 AM');
+create temp table older as select pg_temp.held('44444444-4444-4444-4444-444444444444', (select b1 from fx), 'booked', interval '10 hours') as id;
+select pg_temp.held('44444444-4444-4444-4444-444444444444', (select b1 from fx), 'cancelled', interval '9 hours');
+select is(pg_temp.refused((select id from older)), 'SUPERSEDED', 'a held text a newer change of that booking replaced');
+update fx set b2 = pg_temp.book((select visit from fx), '44444444-4444-4444-4444-444444444444', date_trunc('hour', now()) - interval '1 hour', '11111111-1111-1111-1111-111111111111');
+delete from private.staff_alert_jobs where appointment_id = (select b2 from fx);
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b2 from fx), 'booked', interval '9 hours')), 'SUPERSEDED',
+  'a held text whose visit has started');
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b3 from fx), 'cancelled', interval '9 hours', false)), 'HANDED_OUT',
+  'someone else''s booking on a calendar the person is still on');
+delete from calendar_members where calendar_id = (select team from fx) and user_id = '44444444-4444-4444-4444-444444444444';
+select is(pg_temp.refused(pg_temp.held('44444444-4444-4444-4444-444444444444', (select b3 from fx), 'moved', interval '9 hours', false)), 'SUPERSEDED',
+  'someone else''s booking on a calendar the person has left');
+insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
+  select k.client_id, k.id, s.owner_user_id, s.id from calendars k join availability_schedules s on s.client_id = k.client_id
+  where k.slug = 'team' and s.owner_user_id = '44444444-4444-4444-4444-444444444444';
+update user_alert_settings set others = false where user_id = '44444444-4444-4444-4444-444444444444';
 update private.staff_alert_jobs set tries = 5 where done_at is null;
 select is(pg_temp.refused(pg_temp.job('44444444-4444-4444-4444-444444444444', 'email', 'booked')), 'HANDED_OUT', 'a due email is handed out');
 update private.staff_alert_jobs set tries = 5, locked_until = null where done_at is null;
@@ -361,10 +396,24 @@ select is(staff_cell_verify('000000'), false, 'a wrong code');
 select is((select (my_alerts((select a from fx)) ->> 'verified')::boolean), false, 'not checked yet');
 select is(staff_cell_verify('424242'), true, 'the code texted');
 select is(my_alerts((select a from fx)) - 'email' - 'sms',
-  '{"cell": "+13125550191", "others": false, "verified": true, "texts_off": null}'::jsonb, 'Settings reads the cell as checked, and whether the business texts the team');
+  '{"cell": "+13125550191", "others": false, "verified": true, "texts_off": null, "opted_out": false}'::jsonb, 'Settings reads the cell as checked, and whether the business texts the team');
+reset role;
+insert into private.sms_suppressions (client_id, phone_sha256, source) select a, private.phone_hash('+13125550191'), 'stop' from fx;
+set local role authenticated;
+select is((my_alerts((select a from fx)) ->> 'opted_out')::boolean, true, 'after STOP, Settings says so (EN494 M3)');
+reset role;
+delete from private.sms_suppressions;
+set local role authenticated;
 select is(staff_cell_verify('424242'), false, 'a code works once');
 reset role;
 select is((select verified_cell from user_alert_settings where user_id = '55555555-5555-5555-5555-555555555555'), '+13125550191', 'the cell it proved');
+-- fix round (EN494 M8): a checked code keeps the day's count, so 5 a day holds across checks
+update private.staff_cell_codes set sent_at = now() - interval '2 minutes', sends = 5 where user_id = '55555555-5555-5555-5555-555555555555';
+set local role service_role;
+select is(staff_cell_code_make((select a from fx), '55555555-5555-5555-5555-555555555555', '454545', 'Your code: [code]') ->> 'refused', 'TOO_MANY',
+  'the day''s count outlives a checked code');
+reset role;
+delete from private.staff_cell_codes where user_id = '55555555-5555-5555-5555-555555555555';
 update private.staff_cell_codes set sent_at = now() - interval '2 minutes';
 set local role service_role;
 select staff_cell_code_make((select a from fx), '44444444-4444-4444-4444-444444444444', '515151', 'Your code: [code]');
@@ -391,14 +440,27 @@ select throws_ok($$select my_alerts((select c from fx))$$, '42501', null, 'anoth
 reset role;
 update agencies set is_demo = false where name = 'agency-1';
 
+-- ---------------------------------------------------------------- I1: a reply from a staff member's checked cell (EN494)
+
+set local role service_role;
+select is(array[staff_cell_of_client((select a from fx), '+13125550190'), staff_cell_of_client((select a from fx), '+13125550191'),
+                staff_cell_of_client((select a from fx), '+13125550101'), staff_cell_of_client((select c from fx), '+13125550190')],
+  array[true, true, false, false], 'the checked cell of someone on the client; never a customer''s number, nor another client''s person');
+reset role;
+delete from client_assignments where user_id = '55555555-5555-5555-5555-555555555555';
+set local role service_role;
+select is(staff_cell_of_client((select a from fx), '+13125550191'), false, 'nor a person who left the client');
+reset role;
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '55555555-5555-5555-5555-555555555555' from clients where name = 'A';
+
 -- ---------------------------------------------------------------- grants
 
 select is((select string_agg(p.proname || ':' || array_to_string(array(select g.rolname from aclexplode(p.proacl) x join pg_roles g on g.oid = x.grantee
                                                                       where g.rolname in ('anon', 'authenticated', 'service_role') order by g.rolname), '+'),
                              ',' order by p.proname)
            from pg_proc p where p.pronamespace = 'public'::regnamespace
-             and p.proname in ('staff_alerts_claim', 'staff_alert_begin', 'staff_message_done', 'staff_cell_code_make', 'staff_cell_verify', 'my_alerts')),
-  'my_alerts:authenticated,staff_alert_begin:service_role,staff_alerts_claim:service_role,staff_cell_code_make:service_role,staff_cell_verify:authenticated,staff_message_done:service_role',
+             and p.proname in ('staff_alerts_claim', 'staff_alert_begin', 'staff_message_done', 'staff_cell_code_make', 'staff_cell_verify', 'my_alerts', 'staff_cell_of_client')),
+  'my_alerts:authenticated,staff_alert_begin:service_role,staff_alerts_claim:service_role,staff_cell_code_make:service_role,staff_cell_of_client:service_role,staff_cell_verify:authenticated,staff_message_done:service_role',
   'the claim, the begin, the outcome and the code are the service role''s; a person checks their own code and reads their own settings');
 select is((select count(*) from pg_proc p where p.pronamespace = 'private'::regnamespace
              and p.proname in ('alert_kinds', 'staff_cell', 'staff_quiet_until', 'staff_texts_off', 'staff_alert_gate')

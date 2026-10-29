@@ -5865,7 +5865,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
                            },
 "staff_alert_begin":
-{ Args: { "p_body": string,"p_client_id": number,"p_job_id": number,"p_lock": string,"p_subject": string }; Returns: number
+{ Args: { "p_body": string,"p_client_id": number,"p_job_id": number,"p_lock": string,"p_stored"?: string,"p_subject": string }; Returns: number
                            },
 "staff_alerts_claim":
 { Args: { "p_limit": number }; Returns: {
@@ -5874,6 +5874,9 @@ isOneToOne: false
                            },
 "staff_cell_code_make":
 { Args: { "p_client_id": number,"p_code": string,"p_stored": string,"p_user_id": string }; Returns: Json
+                           },
+"staff_cell_of_client":
+{ Args: { "p_client_id": number,"p_phone": string }; Returns: boolean
                            },
 "staff_cell_verify":
 { Args: { "p_code": string }; Returns: boolean
