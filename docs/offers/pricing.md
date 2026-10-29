@@ -29,6 +29,8 @@ Everything Trifecta sells. Our cost includes people time at $50 an hour and card
 | Hiring pack | $97 | $297 | $31 | 68% | Approved |
 | Outside software connection, each (gated systems) | $97 ($197) | $497 | $30 ($58) | 69% (71%) | Approved |
 | Reactivation runs | $147 | $197 | $57 | 61% | Approved |
+| **AI staff roles** (done for you, need a package): Front Desk · Sales Assistant · Billing Clerk · Office Manager · Accountant · Finance Agent · Property Manager | $497 · $297 · $197 · $297 · $897 · $897 · $897 | build $1,997 · $1,997 · $1,497 · $1,497 · $4,997 · $4,997 · $4,497 (everyday roles: light −$500, heavy compliance +$1,000) | $199 · $111 · $81 · $111 · $336 · $281 · $336 | 60% · 63% · 59% · 63% · 63% · 69% · 63%; builds 47–54% | Approved 2026-10-28 (EN485); costs [A] `docs/offers/ai-staff/README.md` |
+| **AI staff bundles**: core office · back office · whole office · property office | $1,097 · $1,497 · $2,497 · $2,697 | build $5,997 · $8,497 · $14,997 · $14,997 | $445 · $559 · $976 · $1,138 | 59% · 63% · 61% · 58%; builds 45–49% | Approved 2026-10-28 (EN485); costs [A] same |
 | **White-label** (logo, colors, own web address, branded emails and links) | $49 | $297 | $15 | 70%; setup 49% | [A] §5.1 |
 | **Branded mobile app** (after the app ships; client pays Apple $99/yr, Google $25 once) | $197 | $1,497 | $91 | 54%; setup 50% | [A] §5.1 |
 | **Services only (C):** AI receptionist | $297 | $997 | $124 | 58% | Approved §6 C |
