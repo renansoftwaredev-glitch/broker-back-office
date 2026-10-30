@@ -204,10 +204,18 @@ export function placeWords(kind: string, text: string | null, outreach?: { phone
   return text?.trim() || "In person";
 }
 
+/**
+ * Ruling EN499: the one rule for "a calendar's fixed meeting link", the database's too (private.meeting_link matches this very pattern, in
+ * any case): all whitespace around it trimmed; https in any case; a host of dotted names whose last ends in a letter (never an address the
+ * URL parser refuses), no port, no space. Changing it means changing the migration's copy (tests/unit/booking/words.test.ts checks both).
+ */
+export const MEETING_LINK = "^https://([a-z0-9-]+\\.)+[a-z][a-z0-9-]*([/?#]\\S*)?$";
+const MEETING_LINK_RE = new RegExp(MEETING_LINK, "i");
+
 /** The calendar's location when it is one https link (a video meeting's), else null. */
 export function meetingLink(text: string | null): string | null {
   const t = text?.trim() ?? "";
-  return URL.canParse(t) && new URL(t).protocol === "https:" && !/\s/.test(t) ? t : null;
+  return MEETING_LINK_RE.test(t) ? t : null;
 }
 
 /**

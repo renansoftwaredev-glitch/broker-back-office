@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(119);
+select plan(126);
 
 -- Self-contained, as google_write_back.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
 -- back at the rollback).
@@ -421,6 +421,32 @@ select google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('sb'
 reset role;
 update calendars set location_text = null where id = pg_temp.cal((select b from fx), 'sb');
 
+-- Ruling EN499 (1): one rule for a fixed meeting link, the code's (booking/words.ts meetingLink): every edge decides the same way
+select is(private.meeting_link(E'https://zoom.example.test/j/1\n'), 'https://zoom.example.test/j/1', 'EN499: a trailing newline is trimmed');
+select is(private.meeting_link(E'\t https://zoom.example.test/j/1 \r\n'), 'https://zoom.example.test/j/1', 'EN499: all whitespace around it is trimmed');
+select is(private.meeting_link('HTTPS://Zoom.Example.test/j/1'), 'HTTPS://Zoom.Example.test/j/1', 'EN499: https in any case');
+select is(private.meeting_link('https://1.2.3.999/x'), null, 'EN499: a link the URL parser refuses is no link');
+select is(private.meeting_link('https://zoom example.test/j'), null, 'EN499: nor one with a space');
+update calendars set location_text = E'HTTPS://zoom.example.test/j/1\n' where id = pg_temp.cal((select b from fx), 'sb');
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select appointment_move(pg_temp.id('sb'), pg_temp.at(12));
+reset role;
+set local role service_role;
+select is((select video::text from google_events_claim(10, pg_temp.id('sb'))), 'false', 'EN499: "HTTPS://…" with a trailing newline is the calendar''s own link: no Meet');
+select google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('sb'), 1, 'synced', 'trb1a2', p_event_user => '44444444-4444-4444-4444-444444444444');
+reset role;
+update calendars set location_text = 'https://1.2.3.999/x' where id = pg_temp.cal((select b from fx), 'sb');
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select appointment_move(pg_temp.id('sb'), pg_temp.at(10));
+reset role;
+set local role service_role;
+select is((select video::text from google_events_claim(10, pg_temp.id('sb'))), 'true', 'EN499: an unparseable one is no link: a Meet');
+select google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('sb'), 1, 'synced', 'trb1a2', p_event_user => '44444444-4444-4444-4444-444444444444');
+reset role;
+update calendars set location_text = null where id = pg_temp.cal((select b from fx), 'sb');
+
 -- S connects again on A: S's bookings ahead there are queued for S's own calendar, among them the round robin one now in the client's
 update appointments set google_event_id = 'trb9a9', google_event_user = null, google_sync = 'synced' where id = pg_temp.id('rr16');
 delete from private.google_event_jobs where appointment_id = pg_temp.id('rr16');
@@ -531,8 +557,8 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
                                             ('private', 'google_write_off_for'), ('private', 'google_holder_on'), ('private', 'person_google_backfill'),
                                             ('private', 'person_google_changed'), ('private', 'person_google_forget'), ('private', 'person_google_secret_name'),
                                             ('public', 'google_events_claim'), ('public', 'google_event_done'), ('public', 'person_google_account_shared'),
-                                            ('public', 'booking_change_view'))
-             and p.prosecdef and p.proconfig @> array['search_path=""']), 22::bigint, 'every new function: security definer, an empty search_path');
+                                            ('public', 'booking_change_view'), ('private', 'meeting_link'))
+             and p.prosecdef and p.proconfig @> array['search_path=""']), 23::bigint, 'every new function: security definer, an empty search_path');
 select ok(not has_function_privilege('authenticated', 'public.google_events_claim(int, bigint)', 'execute')
           and not has_function_privilege('anon', 'public.my_google_state_create(bigint)', 'execute')
           and not has_function_privilege('authenticated', 'public.engine_person_google_alerts_due()', 'execute')

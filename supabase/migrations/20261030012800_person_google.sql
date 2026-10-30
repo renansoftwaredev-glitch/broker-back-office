@@ -749,6 +749,17 @@ as $$
 $$;
 revoke execute on function private.google_write_off_for(bigint, uuid) from public, anon, authenticated, service_role;
 
+-- Ruling EN499: a calendar's fixed meeting link, by the one rule the code shares (src/lib/booking/words.ts MEETING_LINK, the very same
+-- pattern, in any case): all whitespace around it trimmed, https in any case, a host of dotted names whose last ends in a letter (never an
+-- address the URL parser refuses), no port, no space; else null.
+create function private.meeting_link(p_text text) returns text
+language sql immutable security definer set search_path = ''
+as $$
+  select x.t from (select regexp_replace(p_text, '^\s+|\s+$', '', 'g') as t) x
+  where x.t ~* '^https://([a-z0-9-]+\.)+[a-z][a-z0-9-]*([/?#]\S*)?$';
+$$;
+revoke execute on function private.meeting_link(text) from public, anon, authenticated, service_role;
+
 -- Whether the calendar that holds an event can still be reached: p_user's own Google (null: the client's).
 create function private.google_holder_on(p_client_id bigint, p_user uuid) returns boolean
 language sql stable security definer set search_path = ''
@@ -863,7 +874,7 @@ create trigger person_google_backfill after insert or update of status, scopes, 
 -- A job is turned off only when it goes nowhere and nothing it holds can be removed. `own` is true on the person's own calendar too.
 -- Fix round (EN497 I2): a deleted booking's delete for the calendar of a person whose own Google is broken is kept, a day later [A], until they
 -- connect it again (person_google_backfill makes it due) or it is removed. M2: a Meet only for a video calendar with no meeting link of its
--- own in its location (booking/words.ts meetingLink).
+-- own in its location (private.meeting_link, Ruling EN499: the code's own rule).
 drop function public.google_events_claim(int);
 create function public.google_events_claim(p_limit int, p_appointment bigint default null)
 returns table (client_id bigint, appointment_id bigint, locked_until timestamptz, gen int, tries int, event_id text, status text,
@@ -919,7 +930,7 @@ begin
              coalesce(left(nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''), 200), u.email::text),
              case when c.calendar_google_invite and w.writer is null and not o.own then u.email::text end, w.writer is not null or o.own,
              c.calendar_google_invite, r.holder::uuid, w.writer, v_off is null, v_holder_on,
-             coalesce(cal.location_kind = 'video', false) and coalesce(btrim(cal.location_text) !~ '^https://[^[:space:]]+$', true), a.meeting_url
+             coalesce(cal.location_kind = 'video', false) and private.meeting_link(cal.location_text) is null, a.meeting_url
       from private.google_event_jobs j
       join public.clients c on c.id = j.client_id
       left join public.appointments a on a.id = j.appointment_id and not j.gone

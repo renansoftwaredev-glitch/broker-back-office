@@ -181,3 +181,26 @@ test("videoWords: the Meet link Google made, else the calendar's own link; a pro
   expect(videoWords(null, null, { phone: null })).toBe("Video call");
   for (const words of [videoWords(meet, null, null), videoWords(null, "https://zoom.example.test/j/1", null)]) expect(claimProblems(words!)).toEqual([]);
 });
+
+// Ruling EN499 (1): one rule for "a calendar's fixed meeting link", the database's and the code's: all whitespace around it trimmed, https in
+// any case, and nothing Google's URL parser would refuse (a host of dotted names ending in a letter, no port, no space)
+test("EN499: meetingLink and the database share one rule for a fixed meeting link", async () => {
+  const { MEETING_LINK, meetingLink } = await import("@/lib/booking/words");
+  expect(meetingLink("https://zoom.example.test/j/1\n")).toBe("https://zoom.example.test/j/1");
+  expect(meetingLink("\t https://zoom.example.test/j/1 \r\n")).toBe("https://zoom.example.test/j/1");
+  expect(meetingLink("HTTPS://Zoom.Example.test/j/1")).toBe("HTTPS://Zoom.Example.test/j/1");
+  expect(meetingLink("https://zoom.example.test")).toBe("https://zoom.example.test");
+  for (const refused of ["https://1.2.3.999/x", "https://zoom example.test/j", "https://zoom.example.test:99999/j", "https://[::1", "https://", "http://zoom.example.test/j",
+    "https://zoom.example.test/j 1", "Join from the link we send", "", null]) {
+    expect(meetingLink(refused), String(refused)).toBeNull();
+  }
+  // whatever the rule takes, the URL parser takes too
+  for (const taken of ["https://a.b", "https://zoom.example.test/j/1?pwd=x#y", "HTTPS://A-1.example.test/%zz/\\x"]) {
+    expect(meetingLink(taken), taken).toBe(taken);
+    expect(URL.canParse(taken), taken).toBe(true);
+  }
+  // the database's private.meeting_link uses the very same pattern
+  const { readFileSync } = await import("node:fs");
+  const migration = readFileSync("supabase/migrations/20261030012800_person_google.sql", "utf8");
+  expect(migration).toContain(`~* '${MEETING_LINK}'`);
+});
