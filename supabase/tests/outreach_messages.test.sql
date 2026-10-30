@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(60);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -217,8 +217,19 @@ select is(message_begin((select a from fx), (select maria from fx), pg_temp.send
 
 -- ---------------------------------------------------------------- existing purposes unchanged
 
+-- Task R6f-3 (carry C249): an email to a prospect that is not the prospecting engine's own is refused (OB053), so the plain transactional
+-- email goes to Vera, a contact who is no prospect
+reset role;
+insert into contacts (client_id, first_name, email, timezone) select a, 'Vera', 'vera@elsewhere.example', 'America/New_York' from fx;
+create temp table vera as select id from contacts where first_name = 'Vera';
+grant select on vera to service_role;
+set local role service_role;
+select is(message_begin((select a from fx), (select maria from fx),
+                        jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Your visit', 'body', 'Your visit is confirmed.',
+                                           'provider', 'gmail', 'request_id', 'aaaaaaaa-0000-4000-8000-000000000033')) ->> 'reason',
+          'OB053', 'C249: the same email to a prospect who booked no call is refused');
 create temp table plain as
-select message_begin((select a from fx), (select maria from fx),
+select message_begin((select a from fx), (select id from vera),
                      jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Your visit', 'body', 'Your visit is confirmed.',
                                         'provider', 'gmail', 'request_id', 'aaaaaaaa-0000-4000-8000-000000000030')) as r;
 select is((select (r ->> 'go')::boolean from plain), true, 'a transactional email still begins');

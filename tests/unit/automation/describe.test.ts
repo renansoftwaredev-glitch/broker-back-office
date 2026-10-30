@@ -173,6 +173,9 @@ const NOT_REASONS: Record<string, string> = {
   RESEND_REPLIES_ELSEWHERE: "a client whose replies another client on the same sending domain reads",
   // EN477 M10: a connected Resend row whose reply subdomain Resend would not add (the card's words); never a run's reason
   RESEND_REPLY_DOMAIN_REFUSED: "a reply subdomain Resend would not add",
+  // Task R6f-3 (M2): the daily re-check found the record for replies gone (the write that turns replies off; the card says the default words);
+  // never a run's reason
+  RESEND_REPLY_RECORD_GONE: "a reply subdomain whose record for replies the daily re-check no longer finds",
   // EN478 R1: a received email to another client's (or a forged) reply address, logged by code on the webhook; never a run's reason
   RESEND_INBOUND_FOREIGN_TAG: "a received email to a reply address another client issued, or a forged one",
   // R6d-3c C239: a received email whose sender does not authenticate, to no reply address of the client, logged by code; never a run's reason

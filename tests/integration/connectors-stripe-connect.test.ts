@@ -313,6 +313,9 @@ test("a paid event that fails the same way on every retry answers 200 with a log
   superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
   clearWebhookFailures();
   const name = ok(await admin.from("clients").select("name").eq("id", c).single(), "read the client").name;
+  // Task R6f-3 (P1): Health is the platform's own agency's, so this test's agency is made it, and put back after
+  const ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
+  expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull();
   try {
     const paid = paidSession(account, link.providerInvoiceId, 9_000);
     expect((await deliver(paid.event)).status).toBe(500);
@@ -332,7 +335,7 @@ test("a paid event that fails the same way on every retry answers 200 with a log
     expect(JSON.stringify(problem)).not.toMatch(/cs_|pi_/); // the event's id only: no session or payment id
     // Agency HQ's System health shows it to an owner
     session.client = owner.client;
-    expect((await loadHealth()).problems).toContainEqual(expect.objectContaining({ id: problem!.id, words: problem!.words, todo: problem!.todo }));
+    expect((await loadHealth())!.problems).toContainEqual(expect.objectContaining({ id: problem!.id, words: problem!.words, todo: problem!.todo }));
     // the same failure again (a resend from Stripe's dashboard) does not open a second one
     expect((await deliver(paid.event)).status).toBe(200);
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -345,6 +348,7 @@ test("a paid event that fails the same way on every retry answers 200 with a log
     expect(await webhookFailureProblems()).toEqual([]);
     expect(await markHealthProblemDone({ id: problem!.id })).toEqual({ ok: true, data: { done: false } });
   } finally {
+    expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull();
     superuserExec(`drop trigger if exists ${fn} on public.payments`);
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
