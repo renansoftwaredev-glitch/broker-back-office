@@ -5586,6 +5586,9 @@ isOneToOne: false
 "payout_void":
 { Args: { "p_client_id": number,"p_payout_id": number,"p_reason": string }; Returns: undefined
                            },
+"person_google_account_shared":
+{ Args: { "p_client_id": number,"p_user": string }; Returns: boolean
+                           },
 "person_google_connected":
 { Args: { "p_account": string,"p_client_id": number,"p_scopes": (string)[],"p_secret": string,"p_user": string }; Returns: undefined
                            },

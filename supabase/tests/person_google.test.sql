@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(106);
+select plan(119);
 
 -- Self-contained, as google_write_back.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
 -- back at the rollback).
@@ -167,6 +167,23 @@ select is(person_google_secret_read((select a from fx), '44444444-4444-4444-4444
 reset role;
 select is((select status || ' ' || account_ref from person_google where client_id = (select a from fx) and user_id = '44444444-4444-4444-4444-444444444444'),
   'connected s@gmail.test', 'connected, as the account in lower case');
+
+-- EN497 I1: Google's revoke ends the app's grant for the whole account, so Disconnect revokes only when nothing else holds that account
+set local role service_role;
+select ok(person_google_account_shared((select a from fx), '44444444-4444-4444-4444-444444444444'), 'S''s account is S''s own Google on B too: shared');
+select person_google_connected((select a from fx), '11111111-1111-1111-1111-111111111111', array['https://www.googleapis.com/auth/calendar.events'], 'M@A.test', 'refresh-m');
+select ok(person_google_account_shared((select a from fx), '11111111-1111-1111-1111-111111111111'), 'M''s account is the business''s own Google connection: shared');
+select person_google_connected((select a from fx), '55555555-5555-5555-5555-555555555555', array['https://www.googleapis.com/auth/calendar.events'], 't.only@gmail.test', 'refresh-t-only');
+select ok(not person_google_account_shared((select a from fx), '55555555-5555-5555-5555-555555555555'), 'T''s account is held nowhere else: not shared');
+reset role;
+update person_google set account_ref = null where client_id = (select a from fx) and user_id = '55555555-5555-5555-5555-555555555555';
+set local role service_role;
+select ok(person_google_account_shared((select a from fx), '55555555-5555-5555-5555-555555555555'), 'an account not known is never revoked');
+reset role;
+delete from person_google where user_id in ('11111111-1111-1111-1111-111111111111', '55555555-5555-5555-5555-555555555555');
+set local role authenticated;
+select throws_ok($$select person_google_account_shared((select a from fx), '44444444-4444-4444-4444-444444444444')$$, '42501', null, 'the check is the service role''s');
+reset role;
 select is(pg_temp.held((select a from fx), '44444444-4444-4444-4444-444444444444'), 'none', 'the busy times the client''s connection saved for S go');
 set local role authenticated;
 select throws_ok($$select person_google_secret_read((select a from fx), '44444444-4444-4444-4444-444444444444')$$, '42501', null, 'members never read a token');
@@ -256,6 +273,18 @@ reset role;
 update appointments set google_event_id = 'trb7a13', google_event_user = '44444444-4444-4444-4444-444444444444', google_sync = 'synced' where id = pg_temp.id('s13');
 update appointments set status = 'cancelled' where id = pg_temp.id('s13');
 select is(pg_temp.sync('s13'), 'off NO_GOOGLE', 'cancelled while S''s own Google is broken: its event cannot be reached, so nothing is queued');
+-- EN497 I2: one deleted (with its contact) meanwhile keeps its delete for S's calendar, a day later [A], until S connects again or leaves
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+insert into booked select 'g15', appointment_book(pg_temp.cal((select a from fx), 'scal'), pg_temp.at(15), pg_temp.pat((select a from fx)));
+reset role;
+update appointments set google_event_id = 'trb7a15', google_event_user = '44444444-4444-4444-4444-444444444444', google_sync = 'synced' where id = pg_temp.id('g15');
+delete from appointments where id = pg_temp.id('g15');
+set local role service_role;
+select is((select count(*) from google_events_claim(10, pg_temp.id('g15'))), 0::bigint, 'its delete waits: S''s calendar cannot be reached now');
+reset role;
+select ok((select gone and gone_event_user = '44444444-4444-4444-4444-444444444444' and due_at > now() + interval '23 hours' from private.google_event_jobs where appointment_id = pg_temp.id('g15')),
+  'EN497 I2: kept for a day later, not dropped');
 set local role service_role;
 select is((select string_agg(email, ',' order by email) from engine_busy_people((select a from fx))), 'm@a.test,t@a.test', 'nobody reads S on A while it is broken');
 reset role;
@@ -365,6 +394,33 @@ select ok(google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('
 reset role;
 select is((select meeting_url from appointments where id = pg_temp.id('sb')), 'https://meet.google.com/abc-defg-hij', 'moves keep the same link');
 
+-- EN497 M1: the change link's view names the booking's Meet link (the moved step and its calendar file)
+insert into private.booking_changes (appointment_id, client_id, token_hash) values (pg_temp.id('sb'), (select b from fx), sha256('sb-change'::bytea));
+set local role service_role;
+select is(booking_change_view(sha256('sb-change'::bytea)) ->> 'meeting', 'https://meet.google.com/abc-defg-hij', 'EN497 M1: the change link''s view has the Meet link');
+reset role;
+
+-- EN497 M2: a video calendar that holds its own meeting link gets no Meet
+update calendars set location_text = ' https://zoom.example.test/j/123 ' where id = pg_temp.cal((select b from fx), 'sb');
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select appointment_move(pg_temp.id('sb'), pg_temp.at(12));
+reset role;
+set local role service_role;
+select is((select video::text from google_events_claim(10, pg_temp.id('sb'))), 'false', 'EN497 M2: a calendar with its own link: no Meet asked for');
+select google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('sb'), 1, 'synced', 'trb1a2', p_event_user => '44444444-4444-4444-4444-444444444444');
+reset role;
+update calendars set location_text = 'Join from the link we send' where id = pg_temp.cal((select b from fx), 'sb');
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select appointment_move(pg_temp.id('sb'), pg_temp.at(10));
+reset role;
+set local role service_role;
+select is((select video::text from google_events_claim(10, pg_temp.id('sb'))), 'true', 'words that are no link: a Meet as before');
+select google_event_done((select b from fx), pg_temp.id('sb'), pg_temp.lock('sb'), 1, 'synced', 'trb1a2', p_event_user => '44444444-4444-4444-4444-444444444444');
+reset role;
+update calendars set location_text = null where id = pg_temp.cal((select b from fx), 'sb');
+
 -- S connects again on A: S's bookings ahead there are queued for S's own calendar, among them the round robin one now in the client's
 update appointments set google_event_id = 'trb9a9', google_event_user = null, google_sync = 'synced' where id = pg_temp.id('rr16');
 delete from private.google_event_jobs where appointment_id = pg_temp.id('rr16');
@@ -374,6 +430,12 @@ select is((select string_agg(concat_ws(' ', event_id, coalesce(event_user::text,
   'trb9a9 client 44444444-4444-4444-4444-444444444444 true true', 'a reconnect moves the event from the client''s calendar to S''s');
 reset role;
 select is(pg_temp.sync('sa'), 'pending', 'and S''s booking that was off goes to S''s calendar now');
+select is(pg_temp.sync('s13'), 'pending', 'EN497 I2: the visit cancelled while it was broken is queued too, so its event leaves S''s calendar');
+select ok((select due_at <= now() from private.google_event_jobs where appointment_id = pg_temp.id('g15')), 'EN497 I2: and the kept delete is due now');
+set local role service_role;
+select is((select concat_ws(' ', status, event_id, event_user, holder_on::text) from google_events_claim(10, pg_temp.id('g15'))),
+  'cancelled trb7a15 44444444-4444-4444-4444-444444444444 true', 'claimed as a delete from S''s calendar');
+reset role;
 
 -- given to T (the client's calendar): the claim says it is held in S's and goes to the client's
 update appointments set google_event_id = 'trb9a9', google_event_user = '44444444-4444-4444-4444-444444444444', google_sync = 'synced' where id = pg_temp.id('rr16');
@@ -468,8 +530,9 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
                                             ('public', 'engine_person_google_alerts_due'), ('public', 'engine_person_google_alert_sent'), ('private', 'google_writer'),
                                             ('private', 'google_write_off_for'), ('private', 'google_holder_on'), ('private', 'person_google_backfill'),
                                             ('private', 'person_google_changed'), ('private', 'person_google_forget'), ('private', 'person_google_secret_name'),
-                                            ('public', 'google_events_claim'), ('public', 'google_event_done'))
-             and p.prosecdef and p.proconfig @> array['search_path=""']), 20::bigint, 'every new function: security definer, an empty search_path');
+                                            ('public', 'google_events_claim'), ('public', 'google_event_done'), ('public', 'person_google_account_shared'),
+                                            ('public', 'booking_change_view'))
+             and p.prosecdef and p.proconfig @> array['search_path=""']), 22::bigint, 'every new function: security definer, an empty search_path');
 select ok(not has_function_privilege('authenticated', 'public.google_events_claim(int, bigint)', 'execute')
           and not has_function_privilege('anon', 'public.my_google_state_create(bigint)', 'execute')
           and not has_function_privilege('authenticated', 'public.engine_person_google_alerts_due()', 'execute')

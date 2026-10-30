@@ -23,6 +23,10 @@
 --     Settings page shows "Fix this".
 --  7. google_busy_forget_connection and google_busy_broken (re-created from 20261024120147_google_busy.sql) leave the people with their own
 --     Google out: their busy times are not the client connection's.
+-- Fix round (EN497): I1 person_google_account_shared (Disconnect revokes at Google only when nothing else in the app holds that account);
+-- I2 a reconnect also queues the person's cancelled visits whose event is still in their calendar, and a deleted booking's delete for a
+-- person whose own Google is broken is kept (a day later [A]) instead of dropped; M1 booking_change_view (re-created from
+-- 20261025001057_booking_after.sql) names the Meet link; M2 a video calendar that holds its own meeting link gets no Meet.
 -- Every new or re-created function: security definer, search_path '', one signature, grants restated.
 
 -- ---------------------------------------------------------------- 1. the person's own Google
@@ -228,6 +232,22 @@ end;
 $$;
 revoke execute on function public.my_google_disconnect(bigint) from public, anon, authenticated, service_role;
 grant execute on function public.my_google_disconnect(bigint) to authenticated;
+
+-- Fix round (EN497 I1): whether the person's Google account is held anywhere else in the app (another person's own Google on any client, or
+-- any client's Google connection), or is not known: Google's revoke ends the app's grant for the whole account, so Disconnect revokes only
+-- when this is false; otherwise it deletes only our copy.
+create function public.person_google_account_shared(p_client_id bigint, p_user uuid) returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce((
+    select g.account_ref is null
+           or exists (select 1 from public.person_google o
+                      where lower(o.account_ref) = g.account_ref and (o.client_id, o.user_id) is distinct from (g.client_id, g.user_id))
+           or exists (select 1 from public.connections k where k.provider = 'google' and lower(btrim(k.account_ref)) = g.account_ref)
+    from public.person_google g where g.client_id = p_client_id and g.user_id = p_user), true);
+$$;
+revoke execute on function public.person_google_account_shared(bigint, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.person_google_account_shared(bigint, uuid) to service_role;
 
 -- Who on the client has their own Google, as on or broken: what Settings → Calendars and My availability say of each person. Nothing else
 -- of it (no account, no scope, no time) for anyone.
@@ -797,6 +817,8 @@ revoke execute on function private.google_write_gone() from public, anon, authen
 -- A person's own Google connected (or again, or another account) with calendar events: their bookings ahead go to their own calendar (those
 -- in the client's move there). Removed (Disconnect, or they left the client): their bookings ahead go back to the client's calendar when it
 -- takes bookings (their events stay in their own calendar: the app can no longer reach it). Appointments first, then their jobs (R5b-4 M1).
+-- Fix round (EN497 I2): connected again, their visits ahead cancelled while it was broken, whose event is still in their calendar, are queued
+-- too (the claim gives each as a delete), and the deletes kept for their calendar are due now.
 create function private.person_google_backfill() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -812,7 +834,9 @@ begin
   end if;
   with due as (
     select a.id from public.appointments a
-    where a.client_id = v_client and a.assigned_user_id = v_user and a.source = 'manual' and a.ends_at > now() and a.status in ('booked', 'confirmed')
+    where a.client_id = v_client and a.source = 'manual' and a.ends_at > now()
+      and ((a.assigned_user_id = v_user and a.status in ('booked', 'confirmed'))
+           or (tg_op <> 'DELETE' and a.status = 'cancelled' and a.google_event_id is not null and a.google_event_user = v_user))
     order by a.id
     for update of a
   ), queued as (
@@ -821,6 +845,9 @@ begin
     returning j.appointment_id
   )
   update public.appointments a set google_sync = 'pending', google_sync_code = null from queued q where a.id = q.appointment_id;
+  if tg_op <> 'DELETE' then
+    update private.google_event_jobs j set due_at = now(), locked_until = null where j.client_id = v_client and j.gone and j.gone_event_user = v_user;
+  end if;
   return null;
 end;
 $$;
@@ -834,6 +861,9 @@ create trigger person_google_backfill after insert or update of status, scopes, 
 --  * target_on: the booking goes to Google (its person's, or the client's); holder_on: the calendar holding its event can be reached;
 --  * video: its calendar's place is a video call (a Meet link is made, D22); meeting_url: the link made already.
 -- A job is turned off only when it goes nowhere and nothing it holds can be removed. `own` is true on the person's own calendar too.
+-- Fix round (EN497 I2): a deleted booking's delete for the calendar of a person whose own Google is broken is kept, a day later [A], until they
+-- connect it again (person_google_backfill makes it due) or it is removed. M2: a Meet only for a video calendar with no meeting link of its
+-- own in its location (booking/words.ts meetingLink).
 drop function public.google_events_claim(int);
 create function public.google_events_claim(p_limit int, p_appointment bigint default null)
 returns table (client_id bigint, appointment_id bigint, locked_until timestamptz, gen int, tries int, event_id text, status text,
@@ -867,6 +897,10 @@ begin
     v_off := case when r.gone then 'NO_GOOGLE' else private.google_write_off_for(r.client, r.person) end; -- a tombstone goes nowhere
     v_holder_on := (r.held_id is not null or r.gone) and private.google_holder_on(r.client, r.holder);
     if v_off is not null and not v_holder_on then
+      if r.gone and exists (select 1 from public.person_google g where g.client_id = r.client and g.user_id = r.holder) then
+        update private.google_event_jobs j set due_at = now() + interval '1 day', locked_until = null where j.appointment_id = r.id;
+        continue;
+      end if;
       if not r.gone then
         perform 1 from public.appointments a where a.id = r.id for update skip locked;
         if not found then
@@ -884,7 +918,8 @@ begin
              a.starts_at, a.ends_at, coalesce(a.timezone, c.timezone), c.timezone, a.title, a.location_text, nullif(btrim(k.first_name), ''),
              coalesce(left(nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''), 200), u.email::text),
              case when c.calendar_google_invite and w.writer is null and not o.own then u.email::text end, w.writer is not null or o.own,
-             c.calendar_google_invite, r.holder::uuid, w.writer, v_off is null, v_holder_on, coalesce(cal.location_kind = 'video', false), a.meeting_url
+             c.calendar_google_invite, r.holder::uuid, w.writer, v_off is null, v_holder_on,
+             coalesce(cal.location_kind = 'video', false) and coalesce(btrim(cal.location_text) !~ '^https://[^[:space:]]+$', true), a.meeting_url
       from private.google_event_jobs j
       join public.clients c on c.id = j.client_id
       left join public.appointments a on a.id = j.appointment_id and not j.gone
@@ -993,3 +1028,25 @@ as $$
 $$;
 revoke execute on function public.engine_person_google_alerts_due(), public.engine_person_google_alert_sent(bigint, uuid) from public, anon, authenticated, service_role;
 grant execute on function public.engine_person_google_alerts_due(), public.engine_person_google_alert_sent(bigint, uuid) to service_role;
+
+-- ---------------------------------------------------------------- fix round (EN497 M1): the change link's view names the Meet link
+
+-- Re-created from its newest body (20261025001057_booking_after.sql), same signature; new: 'meeting', the booking's Google Meet link, so
+-- the moved step and its calendar file show the same link as its messages.
+create or replace function public.booking_change_view(p_hash bytea) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_build_object(
+    'cancel', private.booking_change_state(a, k, 'cancel'), 'reschedule', private.booking_change_state(a, k, 'reschedule'),
+    'message', k.change_message, 'hours', k.change_hours, 'business', c.name,
+    'phone', (select l.phone from public.locations l where l.client_id = c.id order by l.id limit 1),
+    'title', a.title, 'starts_at', a.starts_at, 'ends_at', a.ends_at, 'timezone', coalesce(a.timezone, c.timezone),
+    'client', c.booking_slug, 'calendar', k.slug, 'meeting', a.meeting_url)
+  from private.booking_changes b
+  join public.appointments a on a.id = b.appointment_id
+  join public.clients c on c.id = a.client_id
+  left join public.calendars k on k.client_id = a.client_id and k.id = a.calendar_id
+  where b.token_hash = p_hash and c.deleted_at is null;
+$$;
+revoke execute on function public.booking_change_view(bytea) from public, anon, authenticated, service_role;
+grant execute on function public.booking_change_view(bytea) to service_role;
