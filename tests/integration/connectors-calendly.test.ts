@@ -173,6 +173,28 @@ test("a signed invitee.created makes a contact and an appointment and starts the
   expect(both.map((x) => x.contact_id)).toEqual([a!.contact_id, a!.contact_id]);
 });
 
+// Task R5c-3 (C258, the C241 pattern): a new booker's contact is a lead in the one import that makes it (its row's `lead`), so no write after
+// the import can fail and leave it an import, which Calendly's retry would then find by its address and never mark (here every change of
+// imported_at fails)
+test("a new booker's contact is a lead from the one import, with no write after it", async () => {
+  const s = await shop("Calendly lead");
+  const fn = `test_lead_fail_${s.c}`;
+  trackTestTrigger(fn, "contacts");
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '40001'; end $f$`);
+  superuserExec(`create trigger ${fn} before update of imported_at on public.contacts for each row when (new.client_id = ${s.c}) execute function public.${fn}()`);
+  try {
+    const start = minute(Date.now()) + 3 * DAY;
+    const d = calendly.deliver(s.account, "invitee.created", { uri: inviteeUri(), name: "Bo Ray", email: "bo.lead@example.test", start: iso(start), end: iso(start + HOUR) });
+    expect((await post(s.hookKey, d)).status).toBe(200);
+    expect(ok(await admin.from("contacts").select("email, source, imported_at").eq("client_id", s.c), "read contacts")).toEqual([
+      { email: "bo.lead@example.test", source: "Calendly", imported_at: null },
+    ]);
+    expect(await appointmentsOf(s.c)).toHaveLength(1);
+  } finally {
+    dropTestTriggers();
+  }
+});
+
 test("a cancel cancels the appointment and ends its reminders", async () => {
   const s = await shop("Calendly cancel");
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, reminders);

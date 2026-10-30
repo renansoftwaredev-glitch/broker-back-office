@@ -71,8 +71,8 @@ async function find(db: ScopedDb, source: BookingSource, externalId: string): Pr
 // The invitee's contact, else a new one (fill-only: a stored value is never replaced). An invitee with an email is matched by that email
 // only, and the number goes nowhere (fix round 1, I3): a booking page's phone field is anyone's typing, so it never picks another person's
 // contact or fills one in. Only an invitee with no email is matched, and kept, by number (with no consent). A contact made here is a new
-// lead (imported_at cleared, as a webhook lead is) and emits contact.created itself, the import inside emitting nothing (EN35, the intake
-// carry).
+// lead (imported_at null from the import itself, C258) and emits contact.created itself, the import inside emitting nothing (EN35, the
+// intake carry).
 async function contactFor(db: ScopedDb, source: BookingSource, invitee: BookingEvent["invitee"]): Promise<number | null> {
   const name = invitee.name?.trim() ?? "";
   const space = name.indexOf(" ");
@@ -80,13 +80,13 @@ async function contactFor(db: ScopedDb, source: BookingSource, invitee: BookingE
   const cleaned = prepareImportRows([{ first_name: first, last_name: last, email: invitee.email, phone: invitee.phone, source: SOURCE_WORDS[source] }], []).rows[0];
   if (!cleaned || (!cleaned.email && !cleaned.phone)) return null;
   const row = cleaned.email ? { ...cleaned, phone: null } : cleaned;
-  const imported = await db.rpc("import_contacts", { p_rows: [row] as unknown as Json, p_fill_only: true });
+  // Task R5c-3 (C258, the C241 pattern): a lead in the import itself (`lead`), so no second write can fail and leave it an import that the
+  // booking tool's retry then finds by its address and never marks
+  const imported = await db.rpc("import_contacts", { p_rows: [{ ...row, lead: true }] as unknown as Json, p_fill_only: true });
   if (imported.error) throw new DbError("save the contact", imported.error.code);
   const made = imported.data?.[0];
   if (!made?.contact_id) return null;
   if (made.created) {
-    const lead = await db.update("contacts", { imported_at: null }).eq("id", made.contact_id);
-    if (lead.error) throw new DbError("mark the lead", lead.error.code);
     const emitted = await db.rpc("engine_event_add", {
       p_kind: "contact.created",
       p_source: "db",
