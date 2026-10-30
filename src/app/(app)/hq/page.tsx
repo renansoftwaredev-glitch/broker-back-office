@@ -32,8 +32,9 @@ const SHOWING = { attention: "clients that need attention", renewals: "renewals 
 // the client's Funding HQ, where its official source is.
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const supabase = await createServerSupabase();
-  // Each read starts as soon as what it needs is known (Task 99): Health and Errors (Task 89) are for agency owners, and the database shows
-  // them to nobody else; the agency's own Getting started (Task 96d) is for owners and admins, until its four steps are done.
+  // Each read starts as soon as what it needs is known (Task 99): Health and Errors (Task 89) are for the owners of the platform's own
+  // agency (R6f-3; asked only of owners here), and the database shows them to nobody else; the agency's own Getting started (Task 96d) is
+  // for owners and admins, until its four steps are done.
   const hq = loadHq();
   const hqClients = hq.then((read) => read.clients);
   hqClients.catch(() => {}); // unread for staff (no checklist): hq's own failure surfaces through the Promise.all below

@@ -83,6 +83,9 @@ export async function loadOutreachTile(now = new Date()): Promise<OutreachTile |
     ...(a.ready ? [{ key: "ready", tone: "info" as const, text: `${plural(a.ready, "lead")} ready to approve, each with its first email.`, href: base, label: "Open the runs" }] : []),
     ...(queue.total ? [{ key: "review", tone: "info" as const, text: `${plural(queue.total, "draft")} to review.`, href: `${base}/review`, label: "Open To review" }] : []),
     ...(a.seed_due ? [{ key: "seeds", tone: "warning" as const, text: `A seed test is due for ${plural(a.seed_due, "mailbox", "mailboxes")}.`, href: `${sending}#seed-tests-title`, label: "Record a seed test" }] : []),
+    // Task R6f-3 fix round (EN502 M1): Health words for any member of Trifecta's own account, not only its owners (System health is the
+    // platform owners'). Acceptable: outreach_attention reads only this account's own domains', mailboxes' and light checks' problems and
+    // the platform's imports, whose words name no client (health_privacy.test.sql pins those kinds)
     ...a.problems.map((words, i) => ({ key: `problem-${i}`, tone: "warning" as const, text: words, href: sending, label: "Open Sending settings" })),
   ];
   return { clientId, name: client.name, stopped: a.stopped, admin: powers.admin, lines };

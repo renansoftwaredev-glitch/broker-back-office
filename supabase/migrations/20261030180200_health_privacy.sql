@@ -11,19 +11,38 @@
 --    words lead its what to do.
 --  * C249: the send gate (private.send_gate, newest body 20261029141220) refuses any email to a prospect who is no customer and has booked no
 --    call (private.outreach_answered_only) that is not the prospecting engine's own: a workflow's email step or the engine's own send too, in
---    OB053's words, with a task. A person's own was refused already (message_begin, unchanged).
+--    OB053's words, with a task. A person's own was refused already (message_begin's own check, unchanged).
+-- Fix round (task-r6f-3-review.md; Rulings EN502, EN503):
+--  * I1: a demo agency is never the platform's own for Health (private.platform_agency_id): locally the demo seed makes it the own one
+--    (EN434), and then nobody reads Health or app errors, marks a problem done or gets an alert. Prospecting still reads own_agency_id itself.
+--  * M2: app errors are read by the platform's own agency's owners only (app_errors_select), as HQ already showed them.
+--  * M7: a problem counts as alerted only once an alert went (private.health_alert), so one opened while nobody could be told alerts on the
+--    next health check once someone can; none twice.
+--  * M1 (accepted): public.outreach_attention shows open Health words to any member (with MFA) of Trifecta's own account, not only its
+--    owners. Acceptable: it reads only the problems of that account's own domains, mailboxes and light checks and the platform's imports,
+--    whose words name no client (health_privacy.test.sql pins those kinds).
 -- Re-created from their newest bodies (grants restated, same signatures, so no overloads): public.webhook_failure_record,
 -- public.health_problem_done, private.health_check, public.business_audit_reply_start, private.resend_replies_set, private.send_gate.
+-- New: private.platform_agency_id, private.health_alert.
 
 -- ---------------------------------------------------------------- P1: Health is Trifecta's own
 
--- Whether the caller is an owner (with MFA) of the platform's own agency (private.platform_settings.own_agency_id: Trifecta's; nobody while
--- it is null). Health's policy reads it, and Agency HQ asks it before it shows System health.
+-- The platform's own agency as Health knows it (private.platform_settings.own_agency_id: Trifecta's), or null while it is null or names a
+-- demo agency (fix round, EN502 I1: locally the demo seed makes the demo agency the own one, EN434, and a demo login must never read
+-- another agency's client names). Prospecting is not Health: private.is_trifecta_account reads own_agency_id itself, a demo agency too.
+create function private.platform_agency_id() returns bigint
+language sql stable set search_path = ''
+as $$
+  select a.id from private.platform_settings s join public.agencies a on a.id = s.own_agency_id and not a.is_demo;
+$$;
+revoke execute on function private.platform_agency_id() from public, anon, authenticated, service_role;
+
+-- Whether the caller is an owner (with MFA) of the platform's own agency (nobody while there is none). Health's and Errors' policies read
+-- it, and Agency HQ asks it before it shows System health.
 create function public.is_platform_owner() returns boolean
 language sql stable security definer set search_path = ''
 as $$
-  select exists (select 1 from private.agency_ids_with_role(array['owner']) x
-                 where x = (select s.own_agency_id from private.platform_settings s));
+  select exists (select 1 from private.agency_ids_with_role(array['owner']) x where x = private.platform_agency_id());
 $$;
 revoke execute on function public.is_platform_owner() from public, anon, authenticated, service_role;
 grant execute on function public.is_platform_owner() to authenticated; -- the policy runs as the caller
@@ -32,6 +51,38 @@ drop policy health_problems_select on public.health_problems;
 create policy health_problems_select on public.health_problems for select to authenticated using ((select public.is_platform_owner()));
 comment on table public.health_problems is
   'Health problems found by the health-check job (Task 89): one open row per problem until the check stops finding it. Owners of the platform''s own agency read it (R6f-3).';
+
+-- fix round (EN502 M2): app errors too (no personal data, but the platform's: HQ shows them with System health)
+drop policy app_errors_select on public.app_errors;
+create policy app_errors_select on public.app_errors for select to authenticated using ((select public.is_platform_owner()));
+comment on table public.app_errors is
+  'Server and browser errors, no personal data (Task 89). Written only by app_error_record; read by the platform''s own agency''s owners on Agency HQ (R6f-3).';
+
+-- A Health problem's alert: one for each owner of the platform's own agency once it chose its alert client (Task 82's channel), each once
+-- (its key). Fix round (EN502 M7): the problem counts as alerted only once an alert went, so one opened while nobody could be told (no own
+-- agency, a demo one, no alert client) stays unalerted, and the health check tries every such problem again.
+create function private.health_alert(p_id bigint) returns void
+language plpgsql set search_path = ''
+as $$
+declare
+  v_words text := (select h.words from public.health_problems h where h.id = p_id);
+  v_to record;
+  v_sent boolean := false;
+begin
+  for v_to in
+    select a.alert_client_id, m.user_id from public.agencies a join public.agency_members m on m.agency_id = a.id and m.role = 'owner'
+    where a.alert_client_id is not null and a.id = private.platform_agency_id()
+  loop
+    perform public.notification_add(v_to.alert_client_id, v_to.user_id, 'Health problem: ' || v_words || ' Open Agency HQ for what to do.',
+                                    null, 'health:' || p_id || ':' || v_to.user_id); -- per owner (review I1): the step key is per client
+    v_sent := true;
+  end loop;
+  if v_sent then
+    update public.health_problems h set alerted_at = now() where h.id = p_id;
+  end if;
+end;
+$$;
+revoke execute on function private.health_alert(bigint) from public, anon, authenticated, service_role;
 
 -- Health's alerts (newest body: 20261030034219_outreach_results_health.sql, re-created below with M3) and the money webhooks' alerts
 -- (newest body: 20261016033709_webhook_alert_kinds.sql) go only to the owners of the platform's own agency.
@@ -50,7 +101,6 @@ declare
   v_todo text;
   v_id bigint;
   v_alerted timestamptz;
-  v_to record;
 begin
   if p_provider is null or p_provider not in ('stripe', 'authorize_net', 'twilio', 'resend', 'calendly', 'hooks_in')
      or coalesce(p_code, '') !~ '^[A-Za-z0-9_.-]{1,64}$' or (p_event is not null and p_event !~ '^[A-Za-z0-9_.:-]{1,255}$')
@@ -118,16 +168,8 @@ begin
   if v_alerted is not null then
     return; -- open already, and alerted
   end if;
-  update public.health_problems h set alerted_at = now() where h.id = v_id;
-  -- one alert for each owner of the platform's own agency once it chose its alert client, as the health check sends (Task 82's channel;
-  -- R6f-3 P1)
-  for v_to in
-    select a.alert_client_id, m.user_id from public.agencies a join public.agency_members m on m.agency_id = a.id and m.role = 'owner'
-    where a.alert_client_id is not null and a.id = (select s.own_agency_id from private.platform_settings s)
-  loop
-    perform public.notification_add(v_to.alert_client_id, v_to.user_id, 'Health problem: ' || left(v_words, 220) || ' Open Agency HQ for what to do.',
-                                    null, 'health:' || v_id || ':' || v_to.user_id);
-  end loop;
+  -- the platform's own agency's owners, as the health check alerts (R6f-3 P1; fix round EN502 I1, M7: private.health_alert)
+  perform private.health_alert(v_id);
 end;
 $$;
 revoke execute on function public.webhook_failure_record(text, bigint, text, text, text) from public, anon, authenticated;
@@ -138,8 +180,7 @@ create or replace function public.health_problem_done(p_id bigint) returns boole
 language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_agency bigint := (select x from private.agency_ids_with_role(array['owner', 'admin']) x
-                      where x = (select s.own_agency_id from private.platform_settings s));
+  v_agency bigint := (select x from private.agency_ids_with_role(array['owner', 'admin']) x where x = private.platform_agency_id());
   v_key text;
 begin
   if v_agency is null then
@@ -172,7 +213,6 @@ declare
   v_id bigint;
   v_alerted timestamptz;
   v_keys text[] := '{}';
-  v_to record;
   v_bulk text;
 begin
   perform pg_advisory_xact_lock(hashtextextended('health_check', 0));
@@ -499,17 +539,14 @@ begin
     -- review N2: the same problem alerted less than 6 hours ago [A]: open again on Agency HQ, but no new alert (a flapping problem alerts at
     -- most every 6 hours, and a problem that alerted long ago alerts again however recently it cleared)
     continue when exists (select 1 from public.health_problems p where p.key = v_found.key and p.id <> v_id and p.alerted_at > now() - interval '6 hours');
-    update public.health_problems h set alerted_at = now() where h.id = v_id;
-    -- one alert per newly opened problem, for each owner of the platform's own agency once it chose its alert client (Task 82's channel;
-    -- R6f-3 P1: Health is Trifecta's own)
-    for v_to in
-      select a.alert_client_id, m.user_id from public.agencies a join public.agency_members m on m.agency_id = a.id and m.role = 'owner'
-      where a.alert_client_id is not null and a.id = (select s.own_agency_id from private.platform_settings s)
-    loop
-      perform public.notification_add(v_to.alert_client_id, v_to.user_id, 'Health problem: ' || left(v_found.words, 220) || ' Open Agency HQ for what to do.',
-                                      null, 'health:' || v_id || ':' || v_to.user_id); -- per owner (review I1): the step key is per client
-    end loop;
+    -- one alert per newly opened problem, for each owner of the platform's own agency (R6f-3 P1: Health is Trifecta's own; fix round EN502
+    -- I1, M7: private.health_alert, which marks it alerted only once one went, so a problem found while nobody could be told alerts here later)
+    perform private.health_alert(v_id);
   end loop;
+  -- fix round (EN502 M7): and a problem only a person closes (a money webhook's, a repeating webhook's: webhook_failure_record) that opened
+  -- while nobody could be told
+  perform private.health_alert(h.id) from public.health_problems h
+  where h.resolved_at is null and h.alerted_at is null and split_part(h.key, ':', 1) in ('payment_unrecorded', 'webhook_repeat');
   update public.health_problems h set resolved_at = now() where h.resolved_at is null and h.key <> all (v_keys);
   return cardinality(v_keys);
 end;

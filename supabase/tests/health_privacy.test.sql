@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(38);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -139,6 +139,81 @@ select is(public.health_problem_done((select id from money)), true, 'Trifecta''s
 reset role;
 select is((select agency_id from audit_log where action = 'health.problem_done'), (select id from agencies where name = 'Trifecta'),
   'audited in Trifecta''s agency');
+
+-- ---------------------------------------------------------------- app errors (fix round, EN502 M2)
+insert into app_errors (fingerprint, source, kind, route, name) values (md5('health privacy'), 'server', 'render', '/', 'Error');
+create temp table errors_all as select count(*)::int as n from app_errors;
+grant select on errors_all to authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+set local role authenticated;
+select is((select count(*)::int from app_errors), (select n from errors_all), 'M2: Trifecta''s owner reads every app error');
+reset role;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+set local role authenticated;
+select is((select count(*)::int from app_errors), 0, 'M2: another agency''s owner reads none');
+reset role;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select is((select count(*)::int from app_errors), 0, 'M2: nor the demo agency''s owner');
+reset role;
+
+-- ---------------------------------------------------------------- the demo agency as the platform's own (fix round, EN502 I1)
+-- Locally the demo seed makes the demo agency the platform's own (seed-demo.ts, EN434). Health is nobody's then: a demo login shown to a
+-- prospect never reads another agency's client names, and nobody is alerted (the problems stay unalerted until a real agency is set, M7).
+-- (each alert's key: notification_add folds an alert of the same words into the last one, so its row alone may not show it went)
+create temp table alerts_before as select count(*)::int as n from private.notification_keys where engine_key like 'health:%';
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'Demo') where true;
+select is(pg_temp.owner_is('44444444-4444-4444-4444-444444444444'), false, 'I1: the demo agency''s owner is not the platform''s owner, though it is the own one');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+set local role authenticated;
+select is((select count(*)::int from health_problems), 0, 'I1: and reads no Health problem');
+select is((select count(*)::int from app_errors), 0, 'I1: and no app error');
+select throws_ok($$select public.health_problem_done((select id from money))$$, 'CR007', null, 'I1: nor marks one done');
+reset role;
+-- a money webhook's problem and one the health check finds (Demo Spa's replies went off), each opened while the demo is the own agency
+set local role service_role;
+select public.webhook_failure_record('stripe', (select kite from fx), 'evt_demo_own', 'DB_23505', 'payment');
+reset role;
+insert into connections (client_id, provider, status, account_ref, scopes, replies_off_at)
+  select id, 'resend', 'connected', 'hello@spa.example', '{}', now() - interval '1 hour' from clients where name = 'Demo Spa';
+select private.health_check();
+select is((select count(*)::int from private.notification_keys where engine_key like 'health:%'), (select n from alerts_before),
+  'I1: no alert goes to anybody, the demo agency''s owner included');
+
+-- ---------------------------------------------------------------- problems opened while nobody can be told (fix round, EN502 M7)
+update private.platform_settings set own_agency_id = null where true;
+set local role service_role;
+select public.webhook_failure_record('stripe', (select kite from fx), 'evt_no_own', 'DB_23505', 'payment');
+-- (and a webhook that failed the same way a fourth time within the hour: a problem only a person closes, too)
+select public.webhook_failure_record('twilio', (select kite from fx), null, 'DB_22023', null) from generate_series(1, 4);
+reset role;
+insert into connections (client_id, provider, status, account_ref, scopes, replies_off_at)
+  select id, 'resend', 'connected', 'hello@dental.example', '{}', now() - interval '1 hour' from clients where name = 'Other Dental';
+select private.health_check();
+create temp table waiting as
+  select h.id from health_problems h
+  where h.resolved_at is null and (h.todo like '%evt\_demo\_own%' or h.todo like '%evt\_no\_own%' or h.key = 'webhook_repeat:twilio.DB_22023'
+                                   or h.key in (select 'resend_replies_off:' || c.id from clients c where c.name in ('Demo Spa', 'Other Dental')));
+select is((select array[count(*)::int, count(*) filter (where h.alerted_at is null)::int] from health_problems h where h.id in (select id from waiting)),
+  array[5, 5], 'M7: the five problems are open, none of them marked alerted');
+select is((select count(*)::int from private.notification_keys where engine_key like 'health:%'), (select n from alerts_before), 'M7: and nobody was alerted');
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'Trifecta') where true;
+select private.health_check();
+create function pg_temp.waiting_alerts() returns int[] language sql as $$
+  select array[count(*)::int, count(distinct k.engine_key)::int, count(*) filter (where k.engine_key <> 'health:' || w.id || ':11111111-1111-1111-1111-111111111111')::int]
+  from private.notification_keys k join waiting w on k.engine_key like 'health:' || w.id || ':%' $$;
+select is(pg_temp.waiting_alerts(), array[5, 5, 0], 'M7: once a real agency is the own one, the next check alerts each of them to Trifecta''s owner, nobody else');
+select is((select count(*)::int from health_problems h where h.id in (select id from waiting) and h.alerted_at is null), 0, 'M7: and marks them alerted');
+select private.health_check();
+select is(pg_temp.waiting_alerts(), array[5, 5, 0], 'M7: no alert goes twice');
+
+-- ---------------------------------------------------------------- Health words for any member of Trifecta's own account (EN502 M1)
+-- public.outreach_attention (HQ's "Outreach needs you", Sending today) shows the open problems of the account's own domains, mailboxes and
+-- light checks, and the platform's imports, to any member of Trifecta's own account: none of those words names a client. A Health kind
+-- added to its filter must name no client either, so its keys are pinned here.
+select set_eq($$select distinct m[1] from regexp_matches(pg_get_functiondef('public.outreach_attention(bigint)'::regprocedure), '''([a-z][^'' ]*):', 'g') m$$,
+  array['links_not_aligned', 'outreach_dns', 'outreach_light_stuck', 'outreach_poll_silent', 'outreach\_import\_failed'],
+  'M1: outreach_attention reads only Health kinds whose words name no client');
 
 -- ---------------------------------------------------------------- grants
 select is((select array_agg(has_function_privilege(r, 'public.is_platform_owner()', 'execute') order by r)
