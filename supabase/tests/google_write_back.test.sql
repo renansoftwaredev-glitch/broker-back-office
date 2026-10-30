@@ -308,11 +308,11 @@ select throws_ok($$select google_event_done((select a from fx), 1, now(), 1, 'sy
 select throws_ok($$select google_event_done((select a from fx), 1, now(), 1, 'failed', null)$$, '22023', null, 'failed needs its reason');
 select throws_ok($$select google_event_done((select a from fx), 1, now(), 1, 'retry', null, 'CALENDAR_HTTP_503')$$, '22023', null, 'retry needs its time');
 reset role;
-select ok(has_function_privilege('service_role', 'public.google_events_claim(int)', 'execute')
-          and has_function_privilege('service_role', 'public.google_event_done(bigint, bigint, timestamptz, int, text, text, text, timestamptz)', 'execute')
-          and not has_function_privilege('authenticated', 'public.google_events_claim(int)', 'execute')
-          and not has_function_privilege('authenticated', 'public.google_event_done(bigint, bigint, timestamptz, int, text, text, text, timestamptz)', 'execute')
-          and not has_function_privilege('anon', 'public.google_events_claim(int)', 'execute')
+select ok(has_function_privilege('service_role', 'public.google_events_claim(int, bigint)', 'execute')
+          and has_function_privilege('service_role', 'public.google_event_done(bigint, bigint, timestamptz, int, text, text, text, timestamptz, uuid, text)', 'execute')
+          and not has_function_privilege('authenticated', 'public.google_events_claim(int, bigint)', 'execute')
+          and not has_function_privilege('authenticated', 'public.google_event_done(bigint, bigint, timestamptz, int, text, text, text, timestamptz, uuid, text)', 'execute')
+          and not has_function_privilege('anon', 'public.google_events_claim(int, bigint)', 'execute')
           and not has_function_privilege('service_role', 'private.google_write_off(bigint)', 'execute')
           and not has_function_privilege('authenticated', 'private.google_write_enqueue()', 'execute'),
   'the claim and done are the service role''s only; the helpers nobody''s');

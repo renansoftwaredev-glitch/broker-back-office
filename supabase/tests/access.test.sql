@@ -322,6 +322,8 @@ begin
     where c.table_schema = 'public' and c.column_name = 'client_id'
       -- a table the role holds no privilege on (the partner portal's links and sessions, Task 94a) shows it nothing
       and case when c.table_schema = 'public' then has_any_column_privilege(format('public.%I', c.table_name), 'SELECT') else false end
+      -- Task R5c-3: a person's own Google, read by that person alone, whoever else reaches the client (person_google.test.sql)
+      and c.table_name <> 'person_google'
     union all
     select 'clients', 'id'
   loop

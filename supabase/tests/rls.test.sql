@@ -161,6 +161,9 @@ insert into availability_overrides (client_id, schedule_id, starts_on, ends_on) 
 insert into calendars (client_id, name, slug, type) select id, 'Book a visit', 'book-a-visit', 'service_menu' from clients;
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, '11111111-1111-1111-1111-111111111111', s.id from calendars k join availability_schedules s on s.client_id = k.client_id;
+-- Task R5c-3: each person's own Google on a client (written by the service role only; read by that person alone): the owners' own rows (before the busy
+-- times below, which a new row of its person's would clear)
+insert into person_google (client_id, user_id) select c.id, m.user_id from clients c join agency_members m on m.agency_id = c.agency_id and m.role = 'owner';
 -- Task R5b-1: Google busy times (written by the service role only): one person's row per client
 insert into calendar_busy (client_id, user_id) select client_id, user_id from calendar_members;
 -- Task R5c-1: calendar groups (written by calendar_group_save only): one per client
@@ -599,6 +602,7 @@ select is(
                                  'services', 'availability_schedules', 'availability_rules', 'availability_overrides', 'calendars', 'calendar_members',
                                  'calendar_busy', -- Task R5b-1: written by the service role only
                                  'calendar_groups', -- Task R5c-1: written by calendar_group_save and calendar_group_delete only
+                                 'person_google', -- Task R5c-3: written by the service role and my_google_disconnect only
                                  'business_audits', 'business_audit_checks', 'business_audit_evidence', 'business_audit_findings', 'business_audit_tests',
                                  'business_audit_observations', 'business_audit_optouts', 'business_audit_usage',
                                  'outbound_runs', 'outbound_leads', 'lead_facts', 'lead_signals', 'outbound_seen', -- R6a-1: the lead engine's definers write

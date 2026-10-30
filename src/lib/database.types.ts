@@ -171,14 +171,14 @@ isOneToOne: false
                   ]
                 },"appointments": {
                   Row: {
-                    "assigned_user_id": string | null,"booked_via": string,"calendar_id": number | null,"cancel_reason": string | null,"cancelled_by_staff": boolean,"client_id": number,"contact_id": number,"created_at": string,"ends_at": string,"external_id": string | null,"google_event_id": string | null,"google_sync": string | null,"google_sync_code": string | null,"google_synced_at": string | null,"id": number,"location_text": string | null,"notes": string | null,"opportunity_id": number | null,"service_id": number | null,"source": string,"starts_at": string,"status": string,"timezone": string | null,"title": string,"updated_at": string
+                    "assigned_user_id": string | null,"booked_via": string,"calendar_id": number | null,"cancel_reason": string | null,"cancelled_by_staff": boolean,"client_id": number,"contact_id": number,"created_at": string,"ends_at": string,"external_id": string | null,"google_event_id": string | null,"google_event_user": string | null,"google_sync": string | null,"google_sync_code": string | null,"google_synced_at": string | null,"id": number,"location_text": string | null,"meeting_url": string | null,"notes": string | null,"opportunity_id": number | null,"service_id": number | null,"source": string,"starts_at": string,"status": string,"timezone": string | null,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"cancelled_by_staff"?: boolean,"client_id": number,"contact_id": number,"created_at"?: string,"ends_at": string,"external_id"?: string | null,"google_event_id"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at": string,"status"?: string,"timezone"?: string | null,"title": string,"updated_at"?: string
+                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"cancelled_by_staff"?: boolean,"client_id": number,"contact_id": number,"created_at"?: string,"ends_at": string,"external_id"?: string | null,"google_event_id"?: string | null,"google_event_user"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"meeting_url"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at": string,"status"?: string,"timezone"?: string | null,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"cancelled_by_staff"?: boolean,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"ends_at"?: string,"external_id"?: string | null,"google_event_id"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at"?: string,"status"?: string,"timezone"?: string | null,"title"?: string,"updated_at"?: string
+                    "assigned_user_id"?: string | null,"booked_via"?: string,"calendar_id"?: number | null,"cancel_reason"?: string | null,"cancelled_by_staff"?: boolean,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"ends_at"?: string,"external_id"?: string | null,"google_event_id"?: string | null,"google_event_user"?: string | null,"google_sync"?: string | null,"google_sync_code"?: string | null,"google_synced_at"?: string | null,"id"?: never,"location_text"?: string | null,"meeting_url"?: string | null,"notes"?: string | null,"opportunity_id"?: number | null,"service_id"?: number | null,"source"?: string,"starts_at"?: string,"status"?: string,"timezone"?: string | null,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2769,6 +2769,26 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"person_google": {
+                  Row: {
+                    "account_ref": string | null,"client_id": number,"connected_at": string,"created_at": string,"last_error_code": string | null,"next_poll_at": string,"poll_locked_until": string | null,"scopes": (string)[],"status": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_ref"?: string | null,"client_id": number,"connected_at"?: string,"created_at"?: string,"last_error_code"?: string | null,"next_poll_at"?: string,"poll_locked_until"?: string | null,"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "account_ref"?: string | null,"client_id"?: number,"connected_at"?: string,"created_at"?: string,"last_error_code"?: string | null,"next_poll_at"?: string,"poll_locked_until"?: string | null,"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "person_google_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"phone_numbers": {
                   Row: {
                     "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null,"ring_to": (string)[] | null
@@ -4397,6 +4417,11 @@ isOneToOne: false
 "calendar_next_up":
 { Args: { "p_calendar": number }; Returns: (string)[]
                            },
+"calendar_people_google":
+{ Args: { "p_client_id": number }; Returns: {
+              "state": string,"user_id": string
+            }[]
+                           },
 "calendar_save":
 { Args: { "p_calendar": Json,"p_client_id": number,"p_id": number }; Returns: number
                            },
@@ -4728,7 +4753,7 @@ isOneToOne: false
                            },
 "engine_busy_people":
 { Args: { "p_calendar"?: number,"p_client_id": number }; Returns: {
-              "days": number,"email": string,"user_id": string
+              "days": number,"email": string,"own": boolean,"user_id": string
             }[]
                            },
 "engine_busy_save":
@@ -4878,6 +4903,22 @@ isOneToOne: false
 "engine_owners_and_admins":
 { Args: { "p_client_id": number }; Returns: string[]
                            },
+"engine_person_google_alert_sent":
+{ Args: { "p_client_id": number,"p_user": string }; Returns: boolean
+                           },
+"engine_person_google_alerts_due":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "alert_client_id": number,"client_id": number,"user_id": string
+            }[]
+                           },
+"engine_person_google_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"days": number,"locked_until": string,"user_id": string
+            }[]
+                           },
+"engine_person_google_done":
+{ Args: { "p_client_id": number,"p_code"?: string,"p_lock": string,"p_user": string }; Returns: boolean
+                           },
 "engine_pick_owner":
 { Args: { "p_client_id": number,"p_rotation_key": string,"p_users": (string)[],"p_weights": (number)[] }; Returns: string
                            },
@@ -4973,11 +5014,11 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: string
                            },
 "google_event_done":
-{ Args: { "p_appointment_id": number,"p_client_id": number,"p_code"?: string,"p_event_id"?: string,"p_gen": number,"p_lock": string,"p_outcome": string,"p_retry_at"?: string }; Returns: boolean
+{ Args: { "p_appointment_id": number,"p_client_id": number,"p_code"?: string,"p_event_id"?: string,"p_event_user"?: string,"p_gen": number,"p_lock": string,"p_meeting_url"?: string,"p_outcome": string,"p_retry_at"?: string }; Returns: boolean
                            },
 "google_events_claim":
-{ Args: { "p_limit": number }; Returns: {
-              "appointment_id": number,"client_id": number,"client_zone": string,"ends_at": string,"event_id": string,"first_name": string,"gen": number,"invite": boolean,"location": string,"locked_until": string,"own": boolean,"person": string,"person_email": string,"service": string,"starts_at": string,"status": string,"time_zone": string,"tries": number
+{ Args: { "p_appointment"?: number,"p_limit": number }; Returns: {
+              "appointment_id": number,"client_id": number,"client_zone": string,"ends_at": string,"event_id": string,"event_user": string,"first_name": string,"gen": number,"holder_on": boolean,"invite": boolean,"location": string,"locked_until": string,"meeting_url": string,"own": boolean,"person": string,"person_email": string,"service": string,"starts_at": string,"status": string,"target_on": boolean,"time_zone": string,"tries": number,"video": boolean,"writer": string
             }[]
                            },
 "grant_set":
@@ -5116,6 +5157,12 @@ isOneToOne: false
                            },
 "my_alerts":
 { Args: { "p_client_id": number }; Returns: Json
+                           },
+"my_google_disconnect":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
+"my_google_state_create":
+{ Args: { "p_client_id": number }; Returns: string
                            },
 "notification_add":
 { Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
@@ -5538,6 +5585,15 @@ isOneToOne: false
                            },
 "payout_void":
 { Args: { "p_client_id": number,"p_payout_id": number,"p_reason": string }; Returns: undefined
+                           },
+"person_google_connected":
+{ Args: { "p_account": string,"p_client_id": number,"p_scopes": (string)[],"p_secret": string,"p_user": string }; Returns: undefined
+                           },
+"person_google_failed":
+{ Args: { "p_client_id": number,"p_code": string,"p_user": string }; Returns: boolean
+                           },
+"person_google_secret_read":
+{ Args: { "p_client_id": number,"p_user": string }; Returns: string
                            },
 "phone_number_default_set":
 { Args: { "p_phone_number_id": number }; Returns: undefined
