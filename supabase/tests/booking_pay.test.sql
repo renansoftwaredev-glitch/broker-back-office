@@ -1,0 +1,341 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(104);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Task R5d-1 (D19): paid bookings and deposits. A service's deposit (none, a fixed amount, or a percent of its price) under the state's
+-- cap; a paid booking held as Pending payment; paid: confirmed with the normal events; unpaid: released; never charged twice; a late
+-- payment re-booked or refunded; the cancel rule; the balance invoice once after the visit; who reads and runs what.
+-- Fixtures (superuser; rolled back at the end):
+-- M = owner of agency 1, S = staff of agency 1 on client A (on no calendar), O = owner of agency 2.
+-- Client A (agency 1, Chicago) with a location, Stripe connected and its default, its deposits' state Texas (no cap); client C (agency 2).
+-- Service rep on A: "Repair", $100.00, a 25% deposit. Calendar paid (personal, M, rep, 60 min every 60, notice 0, 365 days, change window
+-- 24 hours); calendar free (the same, no service). mon is the Monday 7 to 13 days ahead.
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('11111111-1111-1111-1111-111111111111', 'm@a.test', '{"full_name": "Maria Diaz"}'),
+  ('22222222-2222-2222-2222-222222222222', 's@a.test', '{}'),
+  ('33333333-3333-3333-3333-333333333333', 'o@c.test', '{}');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r from agencies a
+  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '22222222-2222-2222-2222-222222222222', 'staff'),
+               ('agency-2', '33333333-3333-3333-3333-333333333333', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name, timezone, created_at)
+  select a.id, v.c, 'America/Chicago', now() - interval '1 day'
+  from agencies a join (values ('agency-1', 'A'), ('agency-2', 'C')) v (n, c) on v.n = a.name;
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '22222222-2222-2222-2222-222222222222' from clients where name = 'A';
+insert into locations (client_id, name, phone) select id, 'Main', '+13125550100' from clients where name = 'A';
+insert into payment_settings (client_id, default_provider, deposit_state) select id, 'stripe', 'TX' from clients where name = 'A';
+insert into connections (client_id, provider, status, account_ref) select id, 'stripe', 'connected', 'acct_paidbooking1' from clients where name = 'A';
+insert into services (client_id, name, duration_min, price_cents, deposit_percent_bp) select id, 'Repair', 60, 10000, 2500 from clients where name = 'A';
+insert into availability_schedules (client_id, owner_user_id, name, timezone)
+  select id, '11111111-1111-1111-1111-111111111111', 'sm', 'America/Chicago' from clients where name = 'A';
+insert into availability_rules (client_id, schedule_id, weekday, opens, closes)
+  select s.client_id, s.id, d, '00:00', '24:00' from availability_schedules s, generate_series(0, 6) d;
+insert into calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, service_id, confirm_new_bookers)
+  select c.id, v.n, v.n, 'personal', '11111111-1111-1111-1111-111111111111', 60, 60, 0, 365, case when v.n = 'paid' then s.id end, v.n = 'paid'
+  from clients c join services s on s.client_id = c.id cross join (values (1, 'paid'), (2, 'free')) v (o, n)
+  where c.name = 'A' order by v.o;
+insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
+  select k.client_id, k.id, s.owner_user_id, s.id from calendars k join availability_schedules s on s.client_id = k.client_id;
+
+create temp table fx as
+select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
+       (select id from calendars where slug = 'paid') as paid, (select id from calendars where slug = 'free') as free,
+       (select id from services where name = 'Repair') as rep,
+       current_date + 7 + (8 - extract(dow from current_date + 7)::int) % 7 as mon;
+grant select on fx to authenticated, service_role;
+create function pg_temp.at(p_hour int, p_days int default 0) returns timestamptz language sql as $$
+  select ((select mon from fx) + p_days + make_time(p_hour, 0, 0)) at time zone 'America/Chicago' $$;
+create function pg_temp.book(p_calendar bigint, p_at timestamptz, p_name text, p_phone text, p_email text) returns jsonb language sql as $$
+  select public.booking_page_book(p_calendar, p_at, jsonb_build_object('name', p_name, 'phone', p_phone, 'email', p_email, 'reminders', false, 'offers', false),
+                                  'America/New_York', '{}', decode(repeat('ab', 32), 'hex')) $$;
+create function pg_temp.events(p_kind text, p_subject bigint) returns bigint language sql as $$
+  select count(*) from private.automation_events e where e.kind = p_kind and e.subject_type = 'appointment' and e.subject_id = p_subject $$;
+-- a Stripe payment of the booking's invoice (as the webhook records it)
+create function pg_temp.pay(p_appointment bigint, p_ref text, p_cents bigint default null) returns bigint language sql as $$
+  select public.payment_record((select a from fx), jsonb_build_object('type', 'succeeded', 'provider', 'stripe', 'providerPaymentId', p_ref,
+           'providerInvoiceId', (select i.provider_invoice_id from booking_payments b join invoices i on i.id = b.invoice_id where b.appointment_id = p_appointment),
+           'amountCents', coalesce(p_cents, (select b.deposit_cents from booking_payments b where b.appointment_id = p_appointment)), 'method', 'card')) $$;
+create function pg_temp.keep(p_appointment bigint, p_link text) returns text language sql as $$
+  select public.booking_pay_keep((select a from fx), p_appointment, 'stripe', p_link, 'https://buy.stripe.com/test_' || p_link) $$;
+create function pg_temp.state(p_appointment bigint) returns text language sql as $$
+  select state from booking_payments where appointment_id = p_appointment $$;
+grant execute on function pg_temp.at(int, int), pg_temp.book(bigint, timestamptz, text, text, text), pg_temp.events(text, bigint),
+                          pg_temp.pay(bigint, text, bigint), pg_temp.keep(bigint, text), pg_temp.state(bigint) to service_role, authenticated;
+grant usage on schema private to service_role; -- rolled back: the checks below read the engine's queue and the holds
+grant select on private.automation_events, private.booking_confirms, private.invoice_send_queue to service_role;
+
+-- ---------------------------------------------------------------- 1. the deposit: a fixed amount or a percent, under the state's cap
+
+select is(private.booking_deposit_cents(10000, null, 2500, 'TX'), 2500::bigint, 'a percent of the price, in a state with no cap');
+select is(private.booking_deposit_cents(1, null, 5000, 'TX'), 1::bigint, 'with no cap the percent is rounded half up (half a cent is a cent)');
+select is(private.booking_deposit_cents(10000, null, 5000, 'MD'), 3333::bigint, 'Maryland: at most one third, rounded down');
+select is(private.booking_deposit_cents(10000, null, 5000, 'PA'), 3333::bigint, 'Pennsylvania: at most one third');
+select is(private.booking_deposit_cents(10000, null, 5000, 'CA'), 1000::bigint, 'California: at most 10%');
+select is(private.booking_deposit_cents(2000000, null, 5000, 'CA'), 100000::bigint, 'California: and never more than $1,000');
+select is(private.booking_deposit_cents(10000, null, 5000, null), 1000::bigint, 'no state: the strictest cap (California''s)');
+select is(private.booking_deposit_cents(10000, null, 500, 'CA'), 500::bigint, 'a percent under the cap is the percent');
+select is(private.booking_deposit_cents(10000, 4000, null, 'TX'), 4000::bigint, 'a fixed deposit, in a state with no cap');
+select is(private.booking_deposit_cents(10000, 4000, null, 'CA'), 1000::bigint, 'a fixed deposit is held under the cap too');
+select is(private.booking_deposit_cents(10000, 4000, null, 'MD'), 3333::bigint, 'a fixed deposit under one third');
+select is(private.booking_deposit_cents(10000, null, 10000, 'TX'), 10000::bigint, 'the full price (100%) where no cap applies');
+select is(private.booking_deposit_cents(10000, null, null, 'TX'), 0::bigint, 'no deposit rule: nothing due now');
+select is(private.booking_deposit_cents(null, 4000, null, 'TX'), 0::bigint, 'no price: nothing due now');
+select is(private.booking_deposit_cents(999, null, 2500, 'TX'), 250::bigint, '25% of $9.99 is $2.50 (half up)');
+
+select throws_ok($$insert into services (client_id, name, duration_min, price_cents, deposit_cents, deposit_percent_bp)
+                   select a, 'Both', 30, 10000, 1000, 1000 from fx$$, '23514', null, 'one deposit rule: a fixed amount or a percent, never both');
+select throws_ok($$insert into services (client_id, name, duration_min, price_cents, deposit_cents) select a, 'Over', 30, 10000, 10001 from fx$$,
+                 '23514', null, 'a fixed deposit is never more than the price');
+select throws_ok($$insert into services (client_id, name, duration_min, deposit_cents) select a, 'No price', 30, 1000 from fx$$,
+                 '23514', null, 'a fixed deposit needs a price');
+
+-- ---------------------------------------------------------------- 2. Settings: a deposit only with a provider that takes it
+
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select is(public.booking_pay_ready((select a from fx)), true, 'Stripe connected and chosen: the client can take deposits');
+select lives_ok($$select public.service_save((select a from fx), null, '{"name": "Tune-up", "duration_min": 30, "price_cents": 8000, "deposit_cents": 2000}')$$,
+                'an owner saves a service with a fixed deposit');
+select is((select deposit_cents from services where name = 'Tune-up'), 2000::bigint, 'the fixed deposit is kept');
+reset role;
+update connections set status = 'invalid' where client_id = (select a from fx) and provider = 'stripe';
+set local role authenticated;
+select is(public.booking_pay_ready((select a from fx)), false, 'Stripe stopped: no deposits');
+select throws_ok($$select public.service_save((select a from fx), null, '{"name": "Install", "duration_min": 30, "price_cents": 8000, "deposit_percent_bp": 1000}')$$,
+                 'BK028', null, 'a new deposit rule needs a connected provider (Settings says why)');
+select lives_ok($$select public.service_save((select a from fx), (select id from services where name = 'Tune-up'),
+                  '{"name": "Tune-up", "duration_min": 45, "price_cents": 8000, "deposit_cents": 2000}')$$,
+                'a service keeps the rule it has while the provider is away (a reorder or a rename never fails)');
+select throws_ok($$select public.service_save((select a from fx), null, '{"name": "Free deposit", "duration_min": 30, "deposit_cents": 100}')$$,
+                 'BK029', null, 'a deposit needs a price');
+reset role;
+update connections set status = 'connected' where client_id = (select a from fx) and provider = 'stripe';
+update payment_settings set default_provider = 'manual' where client_id = (select a from fx);
+select is(private.booking_pay_provider((select a from fx)), null, 'Manual takes no deposit online');
+update payment_settings set default_provider = 'stripe' where client_id = (select a from fx);
+insert into clients (agency_id, name, pack_key) select id, 'F', 'funding' from agencies where name = 'agency-1';
+insert into payment_settings (client_id, default_provider) select id, 'authorize_net' from clients where name = 'F';
+insert into connections (client_id, provider, status) select id, 'authorize_net', 'connected' from clients where name = 'F';
+select is(private.booking_pay_provider((select id from clients where name = 'F')), null, 'a status-only (funding) client takes no paid bookings');
+select is(private.booking_pay_provider((select a from fx)), 'stripe', 'otherwise the client''s chosen, connected provider');
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select is(public.booking_pay_ready((select a from fx)), false, 'another agency''s owner reads false (no oracle)');
+reset role;
+
+-- ---------------------------------------------------------------- 3. the page: amounts before paying; the hold
+
+set local role service_role;
+select is((select (v ->> 'deposit_cents')::bigint from booking_page_view((select booking_slug from clients where name = 'A'), 'paid') v), 2500::bigint,
+          'the page shows the deposit due now');
+select is((select (v ->> 'balance_cents')::bigint from booking_page_view((select booking_slug from clients where name = 'A'), 'paid') v), 7500::bigint,
+          'and the balance after the visit');
+select is((select (v ->> 'pay_ready')::boolean from booking_page_view((select booking_slug from clients where name = 'A'), 'paid') v), true, 'and that it can take it');
+select is((select v ->> 'deposit_cents' from booking_page_view((select booking_slug from clients where name = 'A'), 'free') v), null, 'a calendar with no price asks for nothing');
+
+create temp table r1 as select pg_temp.book((select paid from fx), pg_temp.at(9), 'Ana Ruiz', '+13125550101', 'ana@example.test') as j;
+select is((select (j -> 'pay' ->> 'deposit_cents')::bigint from r1), 2500::bigint, 'a paid booking answers what is due now');
+create temp table h as select (j ->> 'appointment_id')::bigint as id from r1;
+grant select on h, r1 to service_role;
+select is((select status from appointments where id = (select id from h)), 'booked', 'held as booked (its time is reserved)');
+select is(pg_temp.state((select id from h)), 'pending', 'Pending payment');
+select ok((select held and hold_until between now() + interval '29 minutes' and now() + interval '31 minutes' from booking_payments where appointment_id = (select id from h)),
+          'held for 30 minutes');
+select is((select (price_cents, deposit_cents, balance_cents)::text from booking_payments where appointment_id = (select id from h)), '(10000,2500,7500)',
+          'the price, the deposit and the balance as they were when it was booked');
+select is(pg_temp.events('appointment.booked', (select id from h)), 0::bigint, 'nothing fires while it waits for the payment (no confirmation, no reminders)');
+select is((select count(*) from notifications where text like 'New booking%'), 0::bigint, 'and the team is not told yet');
+select is((select count(*) from private.booking_confirms where appointment_id = (select id from h)), 0::bigint,
+          'Confirm new bookers asks nothing of a paid booking: the payment confirms it');
+select is((select count(*) from calendar_slots_service((select paid from fx), pg_temp.at(9), pg_temp.at(10), 'America/Chicago') s where s.starts_at = pg_temp.at(9)),
+          0::bigint, 'the held time is not offered to anyone else');
+select throws_ok($$select pg_temp.book((select paid from fx), pg_temp.at(9), 'Ben Ito', '+13125550102', 'ben@example.test')$$, 'BK001', null,
+                 'a second booker of the held time is told it is taken');
+
+-- ---------------------------------------------------------------- 4. one pay link per booking (EN230)
+
+select is(pg_temp.keep((select id from h), 'plink_one'), 'https://buy.stripe.com/test_plink_one', 'the link is kept as the booking''s deposit');
+select is((select (kind, status, total_cents, deposit, provider)::text from invoices i join booking_payments b on b.invoice_id = i.id where b.appointment_id = (select id from h)),
+          '(payment_link,open,2500,t,stripe)', 'a payment link for the deposit, marked a deposit');
+select is(pg_temp.keep((select id from h), 'plink_one'), 'https://buy.stripe.com/test_plink_one', 'the same link again: the same answer');
+select is(pg_temp.keep((select id from h), 'plink_two'), 'https://buy.stripe.com/test_plink_one', 'another link: the kept one wins');
+select is((select count(*) from invoices where client_id = (select a from fx) and kind = 'payment_link'), 1::bigint, 'one invoice for the booking');
+
+-- ---------------------------------------------------------------- 5. paid: confirmed, the normal flow; a webhook paid twice records once
+
+create temp table p1 as select pg_temp.pay((select id from h), 'pi_paid_once') as id;
+select is(pg_temp.state((select id from h)), 'paid', 'paid');
+select is((select status from appointments where id = (select id from h)), 'confirmed', 'the booking is confirmed');
+select is(pg_temp.events('appointment.booked', (select id from h)), 1::bigint, 'appointment.booked fires once (confirmations and reminders start)');
+select is(pg_temp.events('appointment.confirmed', (select id from h)), 1::bigint, 'and appointment.confirmed');
+select is((select count(*) from notifications where text like 'New booking: Repair%'), 1::bigint, 'the person is told of the new booking now');
+select is((select status from invoices i join booking_payments b on b.invoice_id = i.id where b.appointment_id = (select id from h)), 'paid', 'the deposit is paid');
+select is(pg_temp.pay((select id from h), 'pi_paid_once'), (select id from p1), 'the same payment again (a webhook delivered twice): the same row');
+select is((select count(*) from payments where provider_payment_id = 'pi_paid_once'), 1::bigint, 'recorded once');
+select is(pg_temp.events('appointment.booked', (select id from h)), 1::bigint, 'and nothing fires twice');
+select is((select held from booking_payments where appointment_id = (select id from h)), false, 'the hold is over');
+select is(pg_temp.keep((select id from h), 'plink_three'), null, 'a paid booking takes no new link');
+
+-- ---------------------------------------------------------------- 6. unpaid: released after the hold
+
+create temp table r2 as select (pg_temp.book((select paid from fx), pg_temp.at(11), 'Cy Moe', '+13125550103', 'cy@example.test') ->> 'appointment_id')::bigint as id;
+create temp table r3 as select (pg_temp.book((select paid from fx), pg_temp.at(13), 'Di Lu', '+13125550104', 'di@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r2, r3 to service_role;
+select pg_temp.keep((select id from r2), 'plink_cy');
+reset role;
+update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = (select id from r2);
+set local role service_role;
+select is((select array_agg(provider_invoice_id) from booking_holds_release(10)), array['plink_cy'], 'the hold that ran out is released, and its link named for turning off');
+select is((select (status, cancel_reason)::text from appointments where id = (select id from r2)), '(cancelled,"Payment not received")', 'its booking is cancelled, in words');
+select is(pg_temp.state((select id from r2)), 'expired', 'unpaid: expired');
+select is((select status from invoices where provider_invoice_id = 'plink_cy'), 'void', 'its link is void');
+select is(pg_temp.events('appointment.cancelled', (select id from r2)), 0::bigint, 'nothing fires for a booking nobody was told of');
+select is((select count(*) from notifications where text like 'Appointment cancelled%'), 0::bigint, 'nor is the team told');
+select is(pg_temp.state((select id from r3)), 'pending', 'a hold still in time stays');
+select is((select count(*) from booking_holds_release(10)), 0::bigint, 'a second run releases nothing');
+select is((select count(*) from calendar_slots_service((select paid from fx), pg_temp.at(11), pg_temp.at(12), 'America/Chicago') s where s.starts_at = pg_temp.at(11)),
+          1::bigint, 'the released time is free again');
+
+-- ---------------------------------------------------------------- 7. a late payment: re-booked while the time is free, else refunded
+
+select pg_temp.pay((select id from r2), 'pi_late_free');
+select is((select status from appointments where id = (select id from r2)), 'confirmed', 'paid late with the time still free: booked again and confirmed');
+select is(pg_temp.state((select id from r2)), 'paid', 'and paid');
+select is((select status from invoices where provider_invoice_id = 'plink_cy'), 'paid', 'its deposit is paid');
+select is(pg_temp.events('appointment.booked', (select id from r2)), 1::bigint, 'the normal flow starts once');
+
+create temp table r4 as select (pg_temp.book((select paid from fx), pg_temp.at(15), 'Ed Po', '+13125550105', 'ed@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r4 to service_role;
+select pg_temp.keep((select id from r4), 'plink_ed');
+reset role;
+update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = (select id from r4);
+set local role service_role;
+select count(*) from booking_holds_release(10);
+select pg_temp.book((select paid from fx), pg_temp.at(15), 'Fay Ng', '+13125550106', 'fay@example.test');
+select pg_temp.pay((select id from r4), 'pi_late_taken');
+select is((select status from appointments where id = (select id from r4)), 'cancelled', 'paid late after someone else took the time: it stays released');
+select is((select (state, refund_reason)::text from booking_payments where appointment_id = (select id from r4)), '(refund_due,late)', 'the payment is to be refunded');
+create temp table q as select * from booking_refunds_claim(10);
+grant select on q to service_role;
+select is((select (appointment_id, provider, provider_payment_id, cents)::text from q), format('(%s,stripe,pi_late_taken,2500)', (select id from r4)),
+          'the refund names its payment and the whole amount');
+select is((select count(*) from booking_refunds_claim(10)), 0::bigint, 'one claim at a time (a lease)');
+select is(booking_refund_done((select a from fx), (select id from r4), null), true, 'refunded');
+select is(pg_temp.state((select id from r4)), 'refunded', 'the booking says so');
+select is(booking_refund_done((select a from fx), (select id from r4), null), false, 'refunded once (the booker is told once)');
+
+-- ---------------------------------------------------------------- 8. a paid booking cancelled: refunded inside the window, kept outside
+
+select pg_temp.keep((select id from r3), 'plink_di');
+select pg_temp.pay((select id from r3), 'pi_di');
+select appointment_cancel((select id from r3), 'Cancelled by the customer');
+select is((select (state, refund_reason)::text from booking_payments where appointment_id = (select id from r3)), '(refund_due,cancelled)',
+          'cancelled more than 24 hours ahead: the deposit is refunded');
+create temp table r5 as select (pg_temp.book((select paid from fx), now() + interval '20 hours' - (extract(minute from now()) * interval '1 minute')
+                                            - (extract(second from now()) * interval '1 second') + interval '1 hour',
+                                             'Gus Ho', '+13125550107', 'gus@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r5 to service_role;
+select pg_temp.keep((select id from r5), 'plink_gus');
+select pg_temp.pay((select id from r5), 'pi_gus');
+select appointment_cancel((select id from r5), null);
+select is(pg_temp.state((select id from r5)), 'kept', 'cancelled inside 24 hours: the deposit is kept');
+create temp table r6 as select (pg_temp.book((select paid from fx), pg_temp.at(17), 'Hal Ra', '+13125550108', 'hal@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r6 to service_role;
+select pg_temp.keep((select id from r6), 'plink_hal');
+select appointment_cancel((select id from r6), null);
+select is(pg_temp.state((select id from r6)), 'void', 'a pending booking cancelled before it is paid: void');
+select is((select status from invoices where provider_invoice_id = 'plink_hal'), 'void', 'and its link');
+select pg_temp.pay((select id from r6), 'pi_hal_late');
+select is(pg_temp.state((select id from r6)), 'refund_due', 'paid after it was cancelled: refunded, never booked again');
+select is((select status from appointments where id = (select id from r6)), 'cancelled', 'it stays cancelled');
+
+-- ---------------------------------------------------------------- 9. the balance invoice, once, after the visit
+
+reset role;
+update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = (select id from h);
+select appointment_status_set((select id from h), 'completed');
+select is((select count(*) from invoices i join booking_payments b on b.balance_invoice_id = i.id where b.appointment_id = (select id from h)), 1::bigint,
+          'completed: the balance is invoiced');
+select is((select (i.kind, i.status, i.total_cents, i.deposit, i.lines -> 0 ->> 'unit_cents')::text from invoices i join booking_payments b on b.balance_invoice_id = i.id
+           where b.appointment_id = (select id from h)), '(invoice,draft,7500,f,7500)', 'an invoice of the balance (price minus deposit)');
+select is((select count(*) from private.invoice_send_queue q join booking_payments b on b.balance_invoice_id = q.invoice_id where b.appointment_id = (select id from h)),
+          1::bigint, 'queued to go out through the invoices path');
+select appointment_status_set((select id from h), 'booked');
+select appointment_status_set((select id from h), 'completed');
+select is((select count(*) from invoices where client_id = (select a from fx) and kind = 'invoice'), 1::bigint, 'marked completed again: still one balance invoice');
+insert into services (client_id, name, duration_min, price_cents, deposit_percent_bp) select a, 'Full', 60, 5000, 10000 from fx;
+update calendars set service_id = (select id from services where name = 'Full') where id = (select free from fx);
+set local role service_role;
+create temp table r7 as select (pg_temp.book((select free from fx), pg_temp.at(19), 'Ivy Ko', '+13125550109', 'ivy@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r7 to service_role;
+select pg_temp.keep((select id from r7), 'plink_ivy');
+select pg_temp.pay((select id from r7), 'pi_ivy');
+reset role;
+update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = (select id from r7);
+select appointment_status_set((select id from r7), 'completed');
+select is((select balance_invoice_id from booking_payments where appointment_id = (select id from r7)), null, 'paid in full at booking: no balance to invoice');
+
+-- ---------------------------------------------------------------- 10. the team's deposit link (Book from the record)
+
+update calendars set service_id = (select rep from fx) where id = (select free from fx);
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+create temp table st as select appointment_book((select free from fx), pg_temp.at(10, 1), null,
+                                                '{"name": "Jo Le", "phone": "+13125550110", "email": "jo@example.test"}', null, null, 'staff') as id;
+select lives_ok($$select booking_deposit_ask((select id from st))$$, 'the team asks for the deposit of a booking it made');
+reset role;
+select is((select (state, held, hold_until)::text from booking_payments where appointment_id = (select id from st)), '(pending,f,)',
+          'Pending payment, but never released by itself and never held back (the team made it)');
+select is(pg_temp.events('appointment.booked', (select id from st)), 1::bigint, 'a booking the team made goes on as usual');
+set local role authenticated;
+select lives_ok($$select booking_deposit_ask((select id from st))$$, 'asked again: the same deposit');
+select throws_ok($$select booking_deposit_ask(-1)$$, 'BK006', null, 'an appointment that is not there reads as not found');
+reset role;
+
+-- ---------------------------------------------------------------- 11. who reads and runs what
+
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select ok((select count(*) from booking_payments) > 0, 'staff on the client read its bookings'' payments (the Calendar shows them)');
+select throws_ok($$update booking_payments set state = 'paid'$$, '42501', null, 'no member writes them');
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+select is((select count(*) from booking_payments), 0::bigint, 'another agency reads none');
+select throws_ok($$select booking_deposit_ask((select id from st))$$, 'BK006', null, 'nor asks for one');
+reset role;
+select ok(not has_function_privilege('authenticated', 'public.booking_pay_keep(bigint, bigint, text, text, text)', 'execute')
+          and not has_function_privilege('authenticated', 'public.booking_pay_view(bigint, bigint)', 'execute')
+          and not has_function_privilege('authenticated', 'public.booking_holds_release(integer)', 'execute')
+          and not has_function_privilege('authenticated', 'public.booking_refunds_claim(integer)', 'execute')
+          and not has_function_privilege('authenticated', 'public.booking_refund_done(bigint, bigint, text)', 'execute')
+          and not has_function_privilege('anon', 'public.booking_pay_ready(bigint)', 'execute')
+          and not has_function_privilege('anon', 'public.booking_deposit_ask(bigint)', 'execute')
+          and not has_function_privilege('service_role', 'public.booking_deposit_ask(bigint)', 'execute')
+          and has_function_privilege('service_role', 'public.booking_pay_keep(bigint, bigint, text, text, text)', 'execute')
+          and has_function_privilege('authenticated', 'public.booking_pay_ready(bigint)', 'execute'),
+          'the page''s and the engine''s functions are the service role''s; members ask for a deposit and read whether one can be taken');
+select ok(not has_function_privilege('service_role', 'private.booking_deposit_paid(bigint, bigint)', 'execute')
+          and not has_function_privilege('authenticated', 'private.booking_deposit_cents(bigint, bigint, integer, text)', 'execute'),
+          'the private helpers are no one''s');
+select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.proname in ('booking_pay_ready', 'booking_pay_keep', 'booking_pay_view', 'booking_holds_release', 'booking_refunds_claim',
+                                                        'booking_refund_done', 'booking_deposit_ask', 'booking_page_book', 'booking_page_view', 'service_save')
+             and p.prosecdef and p.proconfig = array['search_path=""']), 10::bigint, 'each one signature, a definer with an empty search_path');
+set local role service_role;
+select is((select v ->> 'state' from booking_pay_view((select a from fx), (select id from r4)) v), 'refunded', 'the pay page reads the booking''s state');
+select is((select booking_pay_view((select c from fx), (select id from r4))), null, 'another client''s booking reads as nothing (no oracle)');
+reset role;
+
+select * from finish();
+rollback;

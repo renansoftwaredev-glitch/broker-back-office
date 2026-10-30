@@ -357,6 +357,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"booking_payments": {
+                  Row: {
+                    "appointment_id": number,"balance_cents": number | null,"balance_invoice_id": number | null,"client_id": number,"created_at": string,"deposit_cents": number,"held": boolean,"hold_until": string | null,"invoice_id": number | null,"paid_at": string | null,"price_cents": number,"refund_code": string | null,"refund_lease_until": string | null,"refund_reason": string | null,"refund_tries": number,"refunded_at": string | null,"state": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "appointment_id": number,"balance_cents"?: never,"balance_invoice_id"?: number | null,"client_id": number,"created_at"?: string,"deposit_cents": number,"held"?: boolean,"hold_until"?: string | null,"invoice_id"?: number | null,"paid_at"?: string | null,"price_cents": number,"refund_code"?: string | null,"refund_lease_until"?: string | null,"refund_reason"?: string | null,"refund_tries"?: number,"refunded_at"?: string | null,"state"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "appointment_id"?: number,"balance_cents"?: never,"balance_invoice_id"?: number | null,"client_id"?: number,"created_at"?: string,"deposit_cents"?: number,"held"?: boolean,"hold_until"?: string | null,"invoice_id"?: number | null,"paid_at"?: string | null,"price_cents"?: number,"refund_code"?: string | null,"refund_lease_until"?: string | null,"refund_reason"?: string | null,"refund_tries"?: number,"refunded_at"?: string | null,"state"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "booking_payments_client_id_appointment_id_fkey"
+      columns: ["client_id","appointment_id"]
+isOneToOne: false
+      referencedRelation: "appointments"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "booking_payments_client_id_balance_invoice_id_fkey"
+      columns: ["client_id","balance_invoice_id"]
+isOneToOne: false
+      referencedRelation: "invoices"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "booking_payments_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "booking_payments_client_id_invoice_id_fkey"
+      columns: ["client_id","invoice_id"]
+isOneToOne: false
+      referencedRelation: "invoices"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"broker_profiles": {
                   Row: {
                     "address": string | null,"client_id": number,"created_at": string,"dba": string | null,"email": string | null,"entity_type": string | null,"formed_on": string | null,"id": number,"insurance_carrier": string | null,"insurance_expires_on": string | null,"legal_name": string | null,"phone": string | null,"privacy_policy_url": string | null,"sales_staff": number | null,"states_served": (string)[] | null,"trade_references": Json | null,"updated_at": string,"website": string | null
@@ -3337,14 +3375,14 @@ isOneToOne: false
                   ]
                 },"services": {
                   Row: {
-                    "active": boolean,"client_id": number,"created_at": string,"deposit_percent_bp": number | null,"description": string | null,"duration_min": number,"id": number,"name": string,"price_cents": number | null,"sort": number,"updated_at": string
+                    "active": boolean,"client_id": number,"created_at": string,"deposit_cents": number | null,"deposit_percent_bp": number | null,"description": string | null,"duration_min": number,"id": number,"name": string,"price_cents": number | null,"sort": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "active"?: boolean,"client_id": number,"created_at"?: string,"deposit_percent_bp"?: number | null,"description"?: string | null,"duration_min": number,"id"?: never,"name": string,"price_cents"?: number | null,"sort"?: number,"updated_at"?: string
+                    "active"?: boolean,"client_id": number,"created_at"?: string,"deposit_cents"?: number | null,"deposit_percent_bp"?: number | null,"description"?: string | null,"duration_min": number,"id"?: never,"name": string,"price_cents"?: number | null,"sort"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "active"?: boolean,"client_id"?: number,"created_at"?: string,"deposit_percent_bp"?: number | null,"description"?: string | null,"duration_min"?: number,"id"?: never,"name"?: string,"price_cents"?: number | null,"sort"?: number,"updated_at"?: string
+                    "active"?: boolean,"client_id"?: number,"created_at"?: string,"deposit_cents"?: number | null,"deposit_percent_bp"?: number | null,"description"?: string | null,"duration_min"?: number,"id"?: never,"name"?: string,"price_cents"?: number | null,"sort"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4308,8 +4346,16 @@ isOneToOne: false
 "booking_confirm_view":
 { Args: { "p_hash": string }; Returns: Json
                            },
+"booking_deposit_ask":
+{ Args: { "p_appointment_id": number }; Returns: undefined
+                           },
 "booking_group_view":
 { Args: { "p_client": string,"p_group": string }; Returns: Json
+                           },
+"booking_holds_release":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"provider": string,"provider_invoice_id": string
+            }[]
                            },
 "booking_once_make":
 { Args: { "p_calendar": number,"p_client_id": number,"p_contact": number,"p_hash": string }; Returns: string
@@ -4328,6 +4374,23 @@ isOneToOne: false
                            },
 "booking_page_view":
 { Args: { "p_calendar": string,"p_client": string }; Returns: Json
+                           },
+"booking_pay_keep":
+{ Args: { "p_appointment_id": number,"p_client_id": number,"p_provider": string,"p_provider_invoice_id": string,"p_url": string }; Returns: string
+                           },
+"booking_pay_ready":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
+"booking_pay_view":
+{ Args: { "p_appointment_id": number,"p_client_id": number }; Returns: Json
+                           },
+"booking_refund_done":
+{ Args: { "p_appointment_id": number,"p_client_id": number,"p_code": string }; Returns: boolean
+                           },
+"booking_refunds_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "appointment_id": number,"cents": number,"client_id": number,"provider": string,"provider_payment_id": string,"reason": string,"tries": number
+            }[]
                            },
 "business_audit_check_save":
 { Args: { "p_check_id": number,"p_client_id": number,"p_cost_microcents": number,"p_evidence": Json,"p_findings": Json,"p_lock": string,"p_reason_code": string,"p_result": Json,"p_status": string }; Returns: undefined

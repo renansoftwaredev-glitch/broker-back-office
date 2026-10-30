@@ -89,8 +89,9 @@ select ok((select prosecdef from pg_proc where oid = 'private.client_booking_slu
 -- ---------------------------------------------------------------- 2. what the page shows, and the same nothing for the rest
 
 set local role service_role;
--- Task R5b-3: the change policy is read by its own file (booking_after.test.sql)
-select is((select booking_page_view('a', 'cal') - 'calendar_id' - 'client_id' - 'allow_cancel' - 'allow_reschedule' - 'change_hours'),
+-- Task R5b-3: the change policy is read by its own file (booking_after.test.sql); R5d-1: so are the deposit's (booking_pay.test.sql)
+select is((select booking_page_view('a', 'cal') - 'calendar_id' - 'client_id' - 'allow_cancel' - 'allow_reschedule' - 'change_hours'
+                  - 'deposit_cents' - 'balance_cents' - 'pay_ready'),
           jsonb_build_object('business', 'A', 'timezone', 'America/Chicago', 'status_only', false, 'logo_url', 'https://logo.example.test/a.png',
                              'phone', '+13125550100', 'name', 'cal', 'description', null, 'duration_min', 60, 'price_cents', null,
                              'location_kind', 'customer_address', 'location_text', null, 'max_days_ahead', 365, 'search_listed', false,
@@ -270,7 +271,7 @@ select is((select count(*) from consents c join contacts k on k.id = c.contact_i
 set local role service_role;
 select is((select array_agg(k order by k) from jsonb_object_keys(booking_page_book((select cal from fx), pg_temp.at(12), pg_temp.booker('P Lee', '+13125550111', 'new@example.test', true),
                                                                                    'America/Chicago', '{}', null)) k),
-          '{appointment_id,confirm,contact_id,with}'::text[], 'a matched booker gets the same answer as a new one (R5c-1: with, who took it)');
+          '{appointment_id,confirm,contact_id,pay,with}'::text[], 'a matched booker gets the same answer as a new one (R5c-1: with, who took it; R5d-1: pay)');
 reset role;
 select is((select row(first_name, last_name, phone, email)::text from contacts where id = (select pat from fx)), row('Pat', 'Lee', '+13125550111', 'pat@example.test')::text,
           'a match never changes the name, phone or email');
