@@ -22,7 +22,7 @@ test("a pending later round says what it waits for and how many leads are ready"
 
 // Task R6f-2 (carry C262): the Health line for a round with no first email in 10 business days says the same wait words, written in SQL
 test("the stalled round's Health line says the round's wait words, as roundWaitWords says them", () => {
-  const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261029214410_outreach_results_health.sql"), "utf8").replace(/\r\n/g, "\n");
+  const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261030034219_outreach_results_health.sql"), "utf8").replace(/\r\n/g, "\n");
   const quoted = (words: string) => words.replace(/'/g, "''");
   expect(sql).toContain(quoted(roundWaitWords("strength_4", 7).replace("7 ready", "%s ready")));
   expect(sql).toContain(quoted(roundWaitWords("new_offer", 7).replace("7 leads ready", "%s lead%s ready")));
