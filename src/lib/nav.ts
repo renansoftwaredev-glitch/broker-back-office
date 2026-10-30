@@ -175,6 +175,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { slug: "my-availability", label: "My availability", does: "The hours you take bookings on this client, and your days off." },
       // Task R5c-4: each person's own appointment alerts by email and by text, and the cell a code checked
       { slug: "my-alerts", label: "My appointment alerts", does: "Which booking changes reach you by email and by text. Yours alone, on every client." },
+      // Task R5c-3: each person's own Google Calendar on this client: their bookings in it (with Meet links), their busy times kept out
+      { slug: "my-calendar", label: "My calendar", does: "Your own Google Calendar: your bookings go into it, with Meet links, and its busy times stay out of your booking times." },
       { slug: "registrations", label: "State registrations", does: "Where the business is registered, with renewal dates and bonds.", packs: FUNDING_AND_CREDIT },
     ],
   },

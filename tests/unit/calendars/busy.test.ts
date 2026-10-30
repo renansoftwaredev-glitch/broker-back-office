@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { busyOf, clientBusyWords, clientWriteWords, googleSyncWords, PERSON_BUSY_WORDS, personBusy, writeOf } from "@/lib/calendars/busy";
+import { busyOf, clientBusyWords, clientWriteWords, googleSyncWords, MY_CALENDAR_WORDS, myGoogleNotice, myGoogleOf, PERSON_BUSY_WORDS, personBusy, writeOf } from "@/lib/calendars/busy";
 import { claimProblems } from "@/lib/funding/claims";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 
@@ -94,4 +94,30 @@ test("an appointment's Google line: added, on its way, removed, why not, and not
   );
   expect(googleSyncWords({ google_sync: "failed", google_event_id: null, google_sync_code: "CALENDAR_HTTP_400" }, false)).toBe("Not in Google Calendar: Google did not take it.");
   expect(googleSyncWords({ google_sync: null, google_event_id: null, google_sync_code: null })).toBeNull();
+});
+
+// Task R5c-3: a person's own Google, as the people screens and Settings → My calendar say it
+test("someone with their own Google is on while it works, needs reconnecting once Google stopped it, off with the business's switch", () => {
+  const connected = { status: "connected", scopes: [GOOGLE_SCOPES.busy, GOOGLE_SCOPES.calendar], account_ref: "owner@example.test" };
+  const own = [{ user_id: "u1", state: "on" }, { user_id: "u2", state: "broken" }];
+  for (const connection of [connected, null, { ...connected, status: "invalid" }]) {
+    const busy = busyOf(connection, [], true, own);
+    expect(personBusy(busy, "u1")).toBe("on");
+    expect(personBusy(busy, "u2")).toBe("reconnect");
+  }
+  expect(personBusy(busyOf(null, [], true, own), "u3")).toBe("not_connected"); // no Google of their own or the business's
+  expect(personBusy(busyOf(connected, [], false, own), "u1")).toBe("off");
+});
+
+test("My calendar: none, connected or broken; the callback's outcome in words", () => {
+  expect(myGoogleOf(null)).toEqual({ state: "none" });
+  expect(myGoogleOf({ status: "connected", scopes: [GOOGLE_SCOPES.calendar], account_ref: "sam@gmail.test" })).toEqual({ state: "on", account: "sam@gmail.test" });
+  expect(myGoogleOf({ status: "connected", scopes: [], account_ref: "sam@gmail.test" })).toEqual({ state: "broken", account: "sam@gmail.test" });
+  expect(myGoogleOf({ status: "invalid", scopes: [GOOGLE_SCOPES.calendar], account_ref: null })).toEqual({ state: "broken", account: null });
+  expect(myGoogleNotice({ connected: "google" })).toEqual({ kind: "status", text: "Your Google Calendar is connected." });
+  expect(myGoogleNotice({ error: "denied" })?.kind).toBe("alert");
+  expect(myGoogleNotice({ error: "constructor" })).toBeNull();
+  expect(myGoogleNotice({})).toBeNull();
+  const words = [MY_CALENDAR_WORDS.intro, MY_CALENDAR_WORDS.broken, MY_CALENDAR_WORDS.on("sam@gmail.test"), MY_CALENDAR_WORDS.fallback("on", null), MY_CALENDAR_WORDS.fallback("none", null)];
+  for (const w of words) expect(claimProblems(w), w).toEqual([]);
 });

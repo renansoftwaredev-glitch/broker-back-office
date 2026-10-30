@@ -13,7 +13,7 @@ import { getClientTeam } from "./team";
 // Task R5c-1: its groups (listCalendars) and who gets each round robin calendar's next booking.
 export async function getCalendarSettings(clientId: number) {
   const supabase = await createServerSupabase();
-  const [listed, team, hours, prefs, google, seen, fields] = await Promise.all([
+  const [listed, team, hours, prefs, google, seen, fields, own] = await Promise.all([
     listCalendars({ clientId }),
     getClientTeam(clientId),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId).order("weekday").order("opens"),
@@ -22,6 +22,8 @@ export async function getCalendarSettings(clientId: number) {
     supabase.from("calendar_busy").select("user_id, seen").eq("client_id", clientId),
     // Task R5b-2: the contact fields a booking page may ask about
     supabase.from("field_definitions").select("key, label").eq("client_id", clientId).eq("object", "contact").order("position").order("id"),
+    // Task R5c-3: who has their own Google, on or broken (nothing else of it)
+    supabase.rpc("calendar_people_google", { p_client_id: clientId }),
   ]);
   if (!listed.ok) throw new Error(`could not load the calendars (${listed.error})`);
   const client = row(prefs, "load the calendar preferences")!; // .single(): a client it reaches (getClient ran first)
@@ -43,7 +45,7 @@ export async function getCalendarSettings(clientId: number) {
     },
     defaultZone: client.calendar_timezone ?? client.timezone,
     timeZones: [...Intl.supportedValuesOf("timeZone"), "UTC"],
-    busy: busyOf(row(google, "load the Google connection"), rows(seen, "load the Google busy times"), client.calendar_google_busy),
+    busy: busyOf(row(google, "load the Google connection"), rows(seen, "load the Google busy times"), client.calendar_google_busy, rows(own, "load who has their own Google")),
     write: writeOf(row(google, "load the Google connection")), // Task R5b-4: bookings added to Google Calendar
     fields: rows(fields, "load the contact fields"),
     bookingBase: appUrl(`/b/${client.booking_slug}/`), // Task R5b-2: the start of each personal calendar's booking link

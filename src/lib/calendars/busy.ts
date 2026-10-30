@@ -6,13 +6,15 @@ import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
  *  the client's own switch off (fix round 2, R2). */
 export type ClientBusy = "none" | "on" | "reconnect" | "broken" | "off";
 export type PersonBusy = "on" | "not_connected" | "reconnect" | "off";
-/** What the screens need: the client's state, whom Google last showed (user ids), and the connected account's address. */
-export type Busy = { client: ClientBusy; seen: string[]; account: string | null };
+/** What the screens need: the client's state, whom Google last showed (user ids), and the connected account's address. Task R5c-3: who
+ *  has their own Google on the client, on or broken (calendar_people_google: nothing else of it). */
+export type Busy = { client: ClientBusy; seen: string[]; account: string | null; own?: Record<string, "on" | "broken"> };
 
 export function busyOf(
   connection: { status: string; scopes: string[] | null; account_ref: string | null } | null,
   rows: { user_id: string; seen: boolean }[],
   switchOn = true, // clients.calendar_google_busy: "Block busy times from Google"
+  own: { user_id: string; state: string }[] = [], // Task R5c-3: calendar_people_google
 ): Busy {
   const client: ClientBusy = !switchOn
     ? "off"
@@ -23,14 +25,24 @@ export function busyOf(
         : (connection.scopes ?? []).includes(GOOGLE_SCOPES.busy)
           ? "on"
           : "reconnect";
-  return { client, seen: rows.filter((r) => r.seen).map((r) => r.user_id), account: connection?.account_ref ?? null };
+  return {
+    client,
+    seen: rows.filter((r) => r.seen).map((r) => r.user_id),
+    account: connection?.account_ref ?? null,
+    own: Object.fromEntries(own.map((o) => [o.user_id, o.state === "on" ? ("on" as const) : ("broken" as const)])),
+  };
 }
 
-/** One person's state: on only once Google has shown their calendar through the connection. */
+/** One person's state: on only once Google has shown their calendar through the connection. Task R5c-3: someone with their own Google is
+ *  on while it works and needs reconnecting once Google stopped it (whatever the client's own connection does), off with the client's switch. */
 export const personBusy = (busy: Busy, userId: string): PersonBusy =>
   busy.client === "off"
     ? "off"
-    : busy.client === "none"
+    : busy.own?.[userId]
+      ? busy.own[userId] === "on"
+        ? "on"
+        : "reconnect"
+      : busy.client === "none"
       ? "not_connected"
       : busy.client === "on"
         ? busy.seen.includes(userId)
@@ -59,6 +71,53 @@ export function clientBusyWords(busy: Busy, admin: boolean): string {
     case "on":
       return `Busy times in Google Calendar stay out of booking times. They are read through ${busy.account ?? "the connected Google account"}, which sees its own calendar and those shared with it (such as colleagues' in the same Google Workspace). Someone it cannot see shows "not connected" and is offered on their hours in the app only.`;
   }
+}
+
+// ---------------------------------------------------------------- Task R5c-3: Settings → My calendar, each person's own Google
+
+/** A person's own Google on a client: none yet, connected (its account), or broken (Google stopped it: Fix this). */
+export type MyGoogle = { state: "none" } | { state: "on"; account: string | null } | { state: "broken"; account: string | null };
+
+export const myGoogleOf = (row: { status: string; scopes: string[] | null; account_ref: string | null } | null): MyGoogle =>
+  !row
+    ? { state: "none" }
+    : row.status === "connected" && (row.scopes ?? []).includes(GOOGLE_SCOPES.calendar)
+      ? { state: "on", account: row.account_ref }
+      : { state: "broken", account: row.account_ref };
+
+export const MY_CALENDAR_WORDS = {
+  title: "My calendar",
+  intro:
+    "Connect your own Google Calendar for this business: your bookings go into it, with a Google Meet link for video calls, and times that are busy in it are kept out of your booking times. Only busy or free is read, never what an event is. Nobody else sees your calendar, only that you are busy.",
+  connect: "Connect my Google",
+  reconnect: "Fix this",
+  disconnect: "Disconnect",
+  disconnecting: "Disconnecting…",
+  connecting: "Opening Google…",
+  on: (account: string | null) => `Connected${account ? ` as ${account}` : ""}. Your bookings here go to its calendar, and its busy times are kept out of your booking times.`,
+  broken:
+    "Google stopped your connection, so your bookings are not added to your calendar and its busy times are not kept out of your booking times. Until you fix it, your booking times come from your hours in the app only.",
+  none: "Not connected.",
+  // what happens for them until they connect their own, from the client's own Google
+  fallback: (client: ClientWrite, account: string | null) =>
+    client === "on"
+      ? `Until you connect your own, your bookings go to the business's Google Calendar (${account ?? "the connected Google account"}), as everyone's do.`
+      : "Until you connect your own, your bookings are not added to any Google Calendar and your booking times come from your hours in the app only.",
+  disconnected: "Your Google Calendar was disconnected. Your bookings here go back to the business's calendar, if it has one.",
+};
+
+/** What Google's sign-in answered, as the page's notice (?connected=google or ?error=<kind>); nothing for anything else. */
+const MY_RETURN_ERRORS: Record<string, string> = {
+  denied: "Your Google Calendar was not connected: access was not allowed on Google's page, so nothing was saved. Select Connect my Google to try again.",
+  no_refresh_token: "Google did not give lasting access, so nothing was saved. Select Connect my Google again and allow access.",
+  scopes: "Your Google Calendar was not connected: calendar access was not left ticked on Google's page, so nothing was saved. Select Connect my Google again and leave it ticked.",
+  admin: "Your Google Calendar was not connected: your Google Workspace admin does not allow this app, so nothing was saved. Ask them to allow it, then try again.",
+  google: "Google did not finish connecting, so nothing was saved. Select Connect my Google to try again.",
+};
+export function myGoogleNotice(query: { connected?: unknown; error?: unknown }): { kind: "status" | "alert"; text: string } | null {
+  if (query.connected === "google") return { kind: "status", text: "Your Google Calendar is connected." };
+  if (typeof query.error === "string" && Object.hasOwn(MY_RETURN_ERRORS, query.error)) return { kind: "alert", text: MY_RETURN_ERRORS[query.error]! };
+  return null;
 }
 
 // ---------------------------------------------------------------- Task R5b-4: bookings added to Google Calendar
