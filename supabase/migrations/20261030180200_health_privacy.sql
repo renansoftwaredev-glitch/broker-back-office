@@ -7,6 +7,8 @@
 --    (business_audit_reply_start); it still never lands on another company's deal.
 --  * M2: replies_off_at (the owners' alert and the Health problem) only when replies went off on their own: the write carries one of the three
 --    replies codes (the daily re-check's new RESEND_REPLY_RECORD_GONE, a refusal's or another holder's), never a person's own Connect.
+--  * M3: the C262 Health line is "Gate 2 on <domain>: no first email in 10 business days." (always within 220 characters); the round's wait
+--    words lead its what to do.
 
 -- ---------------------------------------------------------------- P1: Health is Trifecta's own
 
@@ -448,13 +450,15 @@ begin
     union all
     -- Task R6f-2 (carry C262): a later gate 2 round (opened by an owner's new-offer or strength 4 choice) still waiting, with no first email in
     -- it for 10 business days [A] in the account's zone: since the choice, else since its newest first email (a lead's step 1 email from the
-    -- domain's mailboxes after the choice; a strength 4 lead's in the strength 4 round), with what it waits for (roundWaitWords' words, gates.ts)
+    -- domain's mailboxes after the choice; a strength 4 lead's in the strength 4 round), with what it waits for (roundWaitWords' words, gates.ts).
+    -- R6f-3 (M3): short fixed words, so the line always fits Health's 220 characters (the domain up to 100: 147 at most); what the round waits
+    -- for leads what to do (600 allows it)
     select 'outreach_round_stalled:' || x.domain_id,
-           format('Gate 2 on %s has had no first email in this round for 10 business days. %s', left(x.domain, 40),
-                  case when x.opened_by = 'strength_4'
-                       then format('This round waits for strength 4 leads: %s ready. A person''s call or seen reviews makes one.', to_char(x.ready, 'FM999,999,990'))
-                       else format('This round waits for first emails written without the old offer: %s lead%s ready. Each one approved and sent counts.',
-                                   to_char(x.ready, 'FM999,999,990'), case when x.ready = 1 then '' else 's' end) end),
+           format('Gate 2 on %s: no first email in 10 business days.', left(x.domain, 100)),
+           case when x.opened_by = 'strength_4'
+                then format('This round waits for strength 4 leads: %s ready. A person''s call or seen reviews makes one. ', to_char(x.ready, 'FM999,999,990'))
+                else format('This round waits for first emails written without the old offer: %s lead%s ready. Each one approved and sent counts. ',
+                            to_char(x.ready, 'FM999,999,990'), case when x.ready = 1 then '' else 's' end) end ||
            'Open Sending today in Trifecta''s own account: approve and send first emails to the ready leads (for strength 4, a person''s call or ' ||
            'seen reviews makes a lead strength 4), or an owner chooses Stop email on the domain. This clears by itself once a first email goes in ' ||
            'this round or the round is decided.'

@@ -215,13 +215,14 @@ test("a later round with no first email for 10 business days is a Health line sa
   const box = ok(await admin.from("sender_mailboxes").select("domain_id, sender_domains(domain)").eq("id", mailbox).single(), "the domain");
   const domain = (Array.isArray(box.sender_domains) ? box.sender_domains[0] : box.sender_domains)!.domain;
   const key = `outreach_round_stalled:${box.domain_id}`;
-  const open = () => superuserQuery(`select words from public.health_problems where key = '${key}' and resolved_at is null`);
+  const open = () => superuserQuery(`select words, split_part(todo, ' Open Sending', 1) as waits from public.health_problems where key = '${key}' and resolved_at is null`);
   try {
     superuserExec(`update public.outreach_gates set chosen_at = chosen_at - interval '31 days' where client_id = ${own} and gate = 2 and choice is not null`);
     superuserExec(`update public.messages set created_at = created_at - interval '32 days' where client_id = ${own} and purpose = 'outreach'`);
     superuserQuery("select private.health_check()");
-    expect(open()).toEqual([{ words: `Gate 2 on ${domain} has had no first email in this round for 10 business days. This round waits for first emails written without the old ` +
-      "offer: 1 lead ready. Each one approved and sent counts." }]);
+    // R6f-3 (M3): short fixed words; the wait words lead what to do
+    expect(open()).toEqual([{ words: `Gate 2 on ${domain}: no first email in 10 business days.`,
+      waits: "This round waits for first emails written without the old offer: 1 lead ready. Each one approved and sent counts." }]);
     // a first email in the round: the line clears
     await emails(1, ["close_reply"], 0);
     superuserQuery("select private.health_check()");

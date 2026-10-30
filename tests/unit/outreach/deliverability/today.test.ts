@@ -20,13 +20,14 @@ test("a pending later round says what it waits for and how many leads are ready"
   expect(roundWaitWords("new_offer", 1)).toBe("This round waits for first emails written without the old offer: 1 lead ready. Each one approved and sent counts.");
 });
 
-// Task R6f-2 (carry C262): the Health line for a round with no first email in 10 business days says the same wait words, written in SQL
+// Task R6f-2 (carry C262): the Health line for a round with no first email in 10 business days says the same wait words, written in SQL.
+// R6f-3 (M3): short fixed words (always within Health's 220 characters), the wait words in what to do; health_check's newest body
 test("the stalled round's Health line says the round's wait words, as roundWaitWords says them", () => {
-  const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261030034219_outreach_results_health.sql"), "utf8").replace(/\r\n/g, "\n");
+  const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261030180200_health_privacy.sql"), "utf8").replace(/\r\n/g, "\n");
   const quoted = (words: string) => words.replace(/'/g, "''");
   expect(sql).toContain(quoted(roundWaitWords("strength_4", 7).replace("7 ready", "%s ready")));
   expect(sql).toContain(quoted(roundWaitWords("new_offer", 7).replace("7 leads ready", "%s lead%s ready")));
-  expect(sql).toContain("'Gate 2 on %s has had no first email in this round for 10 business days. %s'");
+  expect(sql).toContain("format('Gate 2 on %s: no first email in 10 business days.', left(x.domain, 100))");
 });
 
 const ZONE = "America/New_York";
