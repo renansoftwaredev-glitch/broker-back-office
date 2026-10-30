@@ -38,3 +38,14 @@ export function depositCents(dealCents: number, percentBp: number, state: string
   const cents = Math.floor((dealCents * Math.min(percentBp, cap.maxBp)) / 10_000);
   return cap.maxCents === undefined ? cents : Math.min(cents, cap.maxCents);
 }
+
+/** Task R5d-1: what a booking pays now, in cents: a service's fixed deposit (at most its price) or its percent of the price, under the state's
+ *  cap as depositCents holds it; 0 with no price or no rule. The database's private.booking_deposit_cents is the same rule (an integration
+ *  test holds the two equal); the booking page shows the database's. */
+export function bookingDepositCents(priceCents: number | null, fixedCents: number | null, percentBp: number | null, state: string | null): number {
+  if (priceCents === null || priceCents <= 0 || (fixedCents === null && percentBp === null)) return 0;
+  if (fixedCents === null) return depositCents(priceCents, percentBp!, state);
+  const cap = state === null ? STRICTEST : DEPOSIT_CAPS[state];
+  if (!cap) return Math.min(fixedCents, priceCents);
+  return Math.min(fixedCents, priceCents, Math.floor((priceCents * cap.maxBp) / 10_000), cap.maxCents ?? priceCents);
+}

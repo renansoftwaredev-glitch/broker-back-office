@@ -311,3 +311,81 @@ export function dayName(day: string, state: { open: boolean; today: boolean; sel
   parts.push(state.selected ? "selected" : state.open ? "open" : (state.reason ?? "no open times").toLowerCase());
   return parts.join(", ");
 }
+
+// ---------------------------------------------------------------- paid bookings (Task R5d-1, D19)
+
+/** What the booker reads before paying: "$25 due now to hold your time. The other $75 after your visit." */
+export function payNowWords(priceCents: number, depositCents: number): string {
+  const balance = priceCents - depositCents;
+  return balance > 0
+    ? `${priceAmount(depositCents)} due now to hold your time. The other ${priceAmount(balance)} after your visit.`
+    : `${priceAmount(depositCents)} due now to hold your time (the full price).`;
+}
+
+/** The cancel rule, shown before paying; the database keeps it (booking_payment_status: refunded at least the change window before, else
+ *  kept; a missed visit keeps it) [A]. */
+export const refundRule = (hours: number): string =>
+  hours === 0
+    ? "Cancel any time before it starts for a full refund of the deposit. A missed visit keeps it."
+    : `Cancel at least ${hoursWords(hours)} before for a full refund of the deposit. A later cancellation or a missed visit keeps it.`;
+
+/** The pay page's words (/b/pay/<token>). Nothing here names the provider: its own page does. */
+export const PAY_WORDS = {
+  pendingTitle: "Pending payment",
+  holding: (when: string, until: string) => `We're holding ${when} for you until ${until}. Pay the deposit to confirm your booking.`,
+  asked: (business: string) => `${business} asks for a deposit to confirm this booking.`,
+  pay: (amount: string) => `Pay ${amount} now`,
+  paying: "Opening the payment page…",
+  confirming: "Thanks. We're confirming your payment. This page updates by itself.",
+  stillConfirming: "Your payment has not reached us yet. If you paid, it can take a few minutes. Reload this page to check.",
+  paidTitle: "You're booked",
+  paidText: (business: string) => `${business} has your booking and your deposit. A confirmation is on its way.`,
+  balanceAfter: (amount: string) => `The other ${amount} is due after your visit.`,
+  expiredTitle: "This time was released",
+  expiredText: "The deposit did not arrive within 30 minutes, so the time was released. Nothing was charged.",
+  bookAgain: "Book a time",
+  voidTitle: "This booking is cancelled",
+  voidText: "Nothing was charged.",
+  lateTitle: "Your payment is being refunded",
+  lateText: "Your payment arrived after the time was released, and someone else has booked it, so it is being refunded in full.",
+  lateDoneTitle: "Your payment was refunded",
+  lateDone: "Your payment arrived after the time was released, and someone else has booked it, so it was refunded in full.",
+  cancelledTitle: "Your booking is cancelled",
+  refunding: "Your deposit is being refunded in full.",
+  refunded: "Your deposit was refunded in full.",
+  kept: "It was cancelled close to the visit, so the deposit is kept.",
+  noPay: "Online payment is not available right now. Please call the business.",
+  payFailed: "The payment page did not open. Please try again.",
+  dueNow: "Due now",
+  afterVisit: "After your visit",
+  cancelRule: "If you cancel",
+};
+
+export type PayRow = { state: string; held: boolean; hold_until: string | null; deposit_cents: number; balance_cents: number; refund_code: string | null };
+
+/** The team's words for a paid booking (the Calendar's chip, and the appointment panel's line); `balance` is the balance invoice's status. */
+export function bookingPayWords(row: PayRow, balance: string | null, zone: string): { chip: string | null; text: string } {
+  const deposit = formatMoney(row.deposit_cents);
+  const rest = formatMoney(row.balance_cents);
+  switch (row.state) {
+    case "pending":
+      return { chip: "Pending payment", text: row.held && row.hold_until ? `Pending payment: ${deposit} deposit, held until ${clock(row.hold_until, zone)}` : `Pending payment: ${deposit} deposit asked for` };
+    case "paid":
+      if (row.balance_cents === 0) return { chip: "Paid", text: `Paid in full: ${deposit}` };
+      if (balance === "paid") return { chip: "Balance paid", text: `Deposit paid: ${deposit}. Balance paid: ${rest}` };
+      if (balance && balance !== "void") return { chip: "Balance invoiced", text: `Deposit paid: ${deposit}. Balance invoiced: ${rest}` };
+      return { chip: "Deposit paid", text: `Deposit paid: ${deposit}. Balance ${rest} after the visit` };
+    case "expired":
+      return { chip: "Payment not received", text: "Payment not received in time, so the time was released" };
+    case "void":
+      return { chip: null, text: "Cancelled before the deposit was paid" };
+    case "refund_due":
+      return row.refund_code
+        ? { chip: "Refund failed", text: `The deposit was not refunded. Refund ${deposit} in your payment provider` }
+        : { chip: "Refund on its way", text: `Deposit refund on its way: ${deposit}` };
+    case "refunded":
+      return { chip: "Deposit refunded", text: `Deposit refunded: ${deposit}` };
+    default:
+      return { chip: "Deposit kept", text: `Deposit kept: ${deposit} (cancelled late)` };
+  }
+}

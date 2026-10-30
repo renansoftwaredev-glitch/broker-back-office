@@ -3,7 +3,7 @@
 // 43 base64url characters, so the booking page and every message give one link per appointment; the database keeps its SHA-256 only
 // (booking_change_issue, service role). The token is the link's only check: never logged, and stored copies mask it (redact).
 import "server-only";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
 import { tokenHash } from "@/lib/proposals/token";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -43,3 +43,33 @@ export function eventUid(token: string): string {
 /** {{business.booking_link}}: the client's default booking page (client_booking_path's "/b/<client>/<calendar>") on the app's address, else
  *  the booking link saved in its sending rules (clients.booking_url), as before. */
 export const bookingLink = (path: string | null | undefined, saved: string | null): string | null => (path ? appUrl(path) : saved);
+
+// ---------------------------------------------------------------- the pay page (/b/pay/<token>, Task R5d-1)
+
+// "<base64url of client.appointment>.<HMAC>" under LINK_TOKEN_SECRET with its own label (never a change token): the page reads the booking's
+// ids from it and the database's booking_pay_view decides the rest. A booking has one pay link, so a message and the page give the same one.
+const PAY_TOKEN = /^([A-Za-z0-9_-]{1,40})\.([A-Za-z0-9_-]{43})$/;
+const payTag = (secret: string, body: string) => createHmac("sha256", secret).update(`bpay.${body}`).digest("base64url");
+const usable = (secret: string | undefined): secret is string => secret !== undefined && Buffer.byteLength(secret, "utf8") >= SECRET_MIN_BYTES;
+
+/** The booking's pay token. Throws LINK_SECRET_MISSING without a usable secret. */
+export function payToken(clientId: number, appointmentId: number, secret = process.env.LINK_TOKEN_SECRET): string {
+  if (!usable(secret)) throw new Error("LINK_SECRET_MISSING");
+  const body = Buffer.from(`${clientId}.${appointmentId}`).toString("base64url");
+  return `${body}.${payTag(secret, body)}`;
+}
+
+/** The token's client and booking, or null for anything else (a changed token, another secret, no secret). */
+export function readPayToken(token: string): { clientId: number; appointmentId: number } | null {
+  const secret = process.env.LINK_TOKEN_SECRET;
+  const match = PAY_TOKEN.exec(token);
+  if (!usable(secret) || !match) return null;
+  const [, body, given] = match as unknown as [string, string, string];
+  const expected = Buffer.from(payTag(secret, body));
+  if (expected.length !== Buffer.byteLength(given) || !timingSafeEqual(expected, Buffer.from(given))) return null;
+  const ids = /^([1-9]\d{0,15})\.([1-9]\d{0,15})$/.exec(Buffer.from(body, "base64url").toString("utf8"));
+  return ids ? { clientId: Number(ids[1]), appointmentId: Number(ids[2]) } : null;
+}
+
+/** The booking's pay page, on the app's address. */
+export const payLink = (clientId: number, appointmentId: number) => appUrl(`/b/pay/${payToken(clientId, appointmentId)}`);
