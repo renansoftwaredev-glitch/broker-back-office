@@ -16,8 +16,10 @@ import { connectionFailed, failureCode } from "./step";
 /** google_events_claim's row. */
 export type ClaimedWrite = WriteJob & { locked_until: string; gen: number; tries: number };
 type Deps = { now: () => number; random: () => number; log: Pick<Console, "error"> };
-/** Fix round (EN497 I2): how soon a booking refused by the calendar that held it is tried again [A]. */
+/** Fix round (EN497 I2): how soon a booking refused by the calendar that held it is tried again [A]; Ruling EN499: that many times at most
+ *  [A], then on the retry ladder (an old calendar that keeps refusing, such as the business's own token dead while its connection reads on). */
 const HOLDER_RETRY_MS = 60_000;
+const HOLDER_TRIES = 3;
 
 /** One claimed job, written and recorded. Never throws; answers the Meet link the booking has now (null: none). */
 export async function runWriteJob(db: ScopedDb, job: ClaimedWrite, { now, random, log }: Deps): Promise<string | null> {
@@ -39,14 +41,11 @@ export async function runWriteJob(db: ScopedDb, job: ClaimedWrite, { now, random
       if (marked.error) log.error("engine: a refused Google Calendar write could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
     }
     // fix round (EN497 I2): refused by the calendar that held the event, not the one it goes to (a booking given to someone else, the old
-    // calendar's token dead): tried again soon, when the claim finds that calendar out of reach and writes to the new one; never failed
-    const oldHolder = held.failedOn !== undefined && held.failedOn !== job.writer;
-    outcome =
-      kind === "auth" && oldHolder
-        ? { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + HOLDER_RETRY_MS).toISOString() }
-        : wait === null
-          ? { p_outcome: "failed", p_code: code }
-          : { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + wait).toISOString() };
+    // calendar's token dead): tried again soon, when the claim finds that calendar out of reach and writes to the new one. Ruling EN499: a
+    // minute apart HOLDER_TRIES times [A], then on the retry ladder (failed past it)
+    const oldHolder = kind === "auth" && held.failedOn !== undefined && held.failedOn !== job.writer;
+    const retryIn = oldHolder ? (job.tries <= HOLDER_TRIES ? HOLDER_RETRY_MS : retryDelayMs(job.tries - 1, null, now(), random)) : wait;
+    outcome = retryIn === null ? { p_outcome: "failed", p_code: code } : { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + retryIn).toISOString() };
   }
   // the generated types call every argument a string; the event id, its calendar and the link may be null
   const done = await db.rpc("google_event_done", {

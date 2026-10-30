@@ -566,3 +566,28 @@ test("EN497 M6: one person's refused own Google never stops the fresh read of th
   const held = superuserQuery(`select lower(r)::text as s from public.calendar_busy b, unnest(b.busy) r where b.client_id = ${t.clientId} and b.user_id = '${live.member.id}'`) as { s: string }[];
   expect(held.map((r) => Date.parse(r.s))).toContain(day + 12 * HOUR);
 });
+
+// Ruling EN499 (2): an old calendar that keeps refusing (the business's own token dead while its connection still reads connected) is tried
+// again every minute a few times only [A], then on the retry ladder
+test("EN499: the old calendar's refusals are retried a few times a minute apart, then on the ladder", { timeout: 120_000 }, async () => {
+  const t = await team("Dead business", null);
+  await connectClient(t.clientId);
+  const id = must(await as(owner, () => bookAppointment({ calendarId: t.ownerCalendar, startsAt: iso(hourAhead(3, 15)), contactId: t.ana }))).id;
+  await tick();
+  expect(await appointmentOf(id)).toMatchObject({ google_sync: "synced", google_event_user: null }); // in the business's calendar
+  calendar.revoke(calendar.refreshTokens.at(-1)!); // the business's token dies; its connection still reads connected
+  await connectMine(t.clientId);
+  ok(await admin.from("person_google").update({ next_poll_at: iso(Date.now() + DAY) }).eq("client_id", t.clientId).select("user_id"), "put the own poll off");
+  ok(await admin.from("appointments").update({ assigned_user_id: staff.id }).eq("id", id).select("id"), "given to the staff member");
+  const waits: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    superuserQuery(`update private.google_event_jobs set due_at = now() - interval '1 second', locked_until = null where appointment_id = ${id} returning 1`);
+    const before = Date.now();
+    await tick({ random: () => 0.9 });
+    const due = (superuserQuery(`select due_at from private.google_event_jobs where appointment_id = ${id}`) as { due_at: string }[])[0]!.due_at;
+    waits.push(Date.parse(due) - before);
+  }
+  expect(waits.slice(0, 3).every((w) => w > 50_000 && w < 70_000), JSON.stringify(waits)).toBe(true); // a minute apart, three times
+  expect(waits[3]!, JSON.stringify(waits)).toBeGreaterThan(3_600_000); // then the ladder (its 2-hour rung)
+  expect((await appointmentOf(id)).google_sync).toBe("pending");
+});
