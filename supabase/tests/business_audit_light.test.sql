@@ -203,9 +203,10 @@ reset role;
 set local role service_role;
 select throws_ok($$select business_audit_reply_start((select a from fx), (select co from fx), '22222222-2222-2222-2222-222222222222', (select lumen from deals))$$,
   '42501', null, 'the run owner must reach the client');
--- C246: the deal must be the company's own, so one prospect's audit never lands on another prospect's deal
-select throws_ok($$select business_audit_reply_start((select a from fx), (select co from fx), '11111111-1111-1111-1111-111111111111', (select other from deals))$$,
-  '23503', 'Deal not found.', 'C246: another company''s deal is refused');
+-- C246: the deal must be the company's own, so one prospect's audit never lands on another prospect's deal. R6f-3 (M1): with a deal of
+-- another company the audit still starts, without the deal (as before C246)
+insert into started select 'mismatch', business_audit_reply_start((select a from fx), (select co_fresh from fx), '11111111-1111-1111-1111-111111111111',
+                                                                  (select lumen from deals));
 insert into started select 'reply', business_audit_reply_start((select a from fx), (select co from fx), '11111111-1111-1111-1111-111111111111', (select lumen from deals));
 reset role;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -217,6 +218,8 @@ select is((select mode || ':' || status || ':' || requested_by || ':' || url || 
   'full:running:11111111-1111-1111-1111-111111111111:https://lumen.example/:med-spa:true',
   'a reply starts a full audit of the company''s site, requested by the run owner');
 select is((select count(*) from business_audit_checks where audit_id = pg_temp.audit('reply')), 14::bigint, 'with all 14 checks');
+select is((select company_id || ':' || coalesce(opportunity_id::text, 'none') || ':' || mode from business_audits where id = pg_temp.audit('mismatch')),
+  (select co_fresh from fx) || ':none:full', 'M1: with another company''s deal, the full audit starts without the deal');
 select is((select opportunity_id from business_audits where id = pg_temp.audit('reply')), (select lumen from deals),
   'C246: the audit is on the deal the reply made, so "Use audit findings" finds it from the deal');
 select is((select string_agg(distinct coalesce(opportunity_id::text, 'none'), ',') from tasks where client_id = (select a from fx) and title like '%(Lumen)'),

@@ -3,6 +3,8 @@
 --  * P1: Health is Trifecta's own. Health words name clients, so only owners (with MFA) of the platform's own agency
 --    (private.platform_settings.own_agency_id) read Health problems (public.is_platform_owner, the policy) and get their alerts (the health
 --    check's and the money webhooks'), and only its owners and admins mark one done. Before, any agency's owner did.
+--  * M1: a positive reply's full audit with a deal of another company starts without the deal instead of being refused
+--    (business_audit_reply_start); it still never lands on another company's deal.
 
 -- ---------------------------------------------------------------- P1: Health is Trifecta's own
 
@@ -502,3 +504,33 @@ begin
 end;
 $$;
 revoke execute on function private.health_check() from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- M1: the reply's audit with a deal of another company (newest body: 20261030034219)
+
+-- As in 20261030034219_outreach_results_health.sql, except that a deal which is not the company's own in this client (a person moved it to
+-- another company) is left off instead of refused (23503 stopped the audit altogether): the audit starts with no deal, as before C246, and
+-- never lands on another company's deal. Same signature, so no overload.
+create or replace function public.business_audit_reply_start(p_client_id bigint, p_company_id bigint, p_owner_user_id uuid, p_opportunity_id bigint) returns bigint
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_url text;
+  v_pack text;
+  v_city text;
+  v_deal bigint;
+begin
+  if p_owner_user_id is null or p_client_id not in (select private.client_ids_of(p_owner_user_id)) then
+    raise exception 'You do not have access to this client.' using errcode = '42501';
+  end if;
+  -- R6f-3 (M1): the deal only when it is the company's own in this client; another one starts the audit without a deal, as before C246
+  select o.id into v_deal from public.opportunities o where o.client_id = p_client_id and o.id = p_opportunity_id and o.company_id = p_company_id;
+  select a.url, a.pack_key, a.city into v_url, v_pack, v_city from public.business_audits a
+  where a.client_id = p_client_id and a.company_id = p_company_id order by a.started_at desc, a.id desc limit 1;
+  if v_url is null then
+    select 'https://' || c.domain into v_url from public.companies c where c.id = p_company_id and c.client_id = p_client_id;
+  end if;
+  return private.business_audit_start_impl(p_client_id, v_url, p_company_id, null, v_deal, v_pack, null, v_city, false, 'full', p_owner_user_id, true);
+end;
+$$;
+revoke execute on function public.business_audit_reply_start(bigint, bigint, uuid, bigint) from public, anon, authenticated;
+grant execute on function public.business_audit_reply_start(bigint, bigint, uuid, bigint) to service_role;
