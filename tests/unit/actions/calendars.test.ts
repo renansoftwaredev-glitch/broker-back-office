@@ -120,7 +120,7 @@ test("saveService keeps the price in cents (blank is no price) and says when the
   fake.ok("rpc.service_save", 5);
   expect(await saveService({ clientId: 7, name: "Diagnostic visit", durationMin: 60, price: "$89.50", active: true })).toEqual({ ok: true, data: { id: 5 } });
   expect(fake.one("rpc.service_save").payload).toEqual({
-    p_client_id: 7, p_id: null, p_service: { name: "Diagnostic visit", description: null, duration_min: 60, price_cents: 8950, active: true, sort: 0 },
+    p_client_id: 7, p_id: null, p_service: { name: "Diagnostic visit", description: null, duration_min: 60, price_cents: 8950, active: true, sort: 0, deposit_cents: null, deposit_percent_bp: null },
   });
   await saveService({ clientId: 7, id: 5, name: "Diagnostic visit", durationMin: 60, price: "", active: true });
   expect(fake.all("rpc.service_save")[1]!.payload).toMatchObject({ p_id: 5, p_service: { price_cents: null } });
@@ -129,6 +129,28 @@ test("saveService keeps the price in cents (blank is no price) and says when the
   expect(await saveService({ clientId: 7, name: "Diagnostic visit", durationMin: 60, active: true })).toEqual({ ok: false, error: "Another service already has this name." });
   fake.fail("rpc.service_delete", failure("BK010"));
   expect(await deleteService({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.BK010 });
+});
+
+// Task R5d-1: what a booking pays to hold its time, as the database keeps it; the database's refusals in words
+test("saveService keeps the deposit rule: a fixed amount in cents, a percent in basis points, the full price as 100%", async () => {
+  fake.ok("rpc.service_save", 5);
+  const base = { clientId: 7, name: "Repair", durationMin: 60, price: "100", active: true };
+  const rule = async (depositKind: "none" | "fixed" | "percent" | "full", deposit = "") => {
+    const answer = await saveService({ ...base, depositKind, deposit });
+    return answer.ok ? (fake.all("rpc.service_save").at(-1)!.payload as { p_service: Record<string, unknown> }).p_service : answer;
+  };
+  expect(await rule("fixed", "$25.50")).toMatchObject({ deposit_cents: 2550, deposit_percent_bp: null });
+  expect(await rule("percent", "25%")).toMatchObject({ deposit_cents: null, deposit_percent_bp: 2500 });
+  expect(await rule("percent", "0.01")).toMatchObject({ deposit_percent_bp: 1 });
+  expect(await rule("full")).toMatchObject({ deposit_cents: null, deposit_percent_bp: 10_000 });
+  expect(await rule("none", "25")).toMatchObject({ deposit_cents: null, deposit_percent_bp: null });
+  expect(await rule("fixed", "101")).toMatchObject({ ok: false, fieldErrors: { deposit: "The deposit is more than the price" } });
+  expect(await rule("fixed", "0")).toMatchObject({ ok: false, fieldErrors: { deposit: "Enter an amount like 25 or 25.50" } });
+  expect(await rule("percent", "101")).toMatchObject({ ok: false, fieldErrors: { deposit: "Enter a percent from 0.01 to 100" } });
+  fake.fail("rpc.service_save", failure("BK028"));
+  expect(await saveService({ ...base, depositKind: "fixed", deposit: "25" })).toEqual({ ok: false, error: CODE_MESSAGES.BK028 });
+  fake.fail("rpc.service_save", failure("BK029"));
+  expect(await saveService({ ...base, price: "", depositKind: "fixed", deposit: "25" })).toEqual({ ok: false, error: CODE_MESSAGES.BK029 });
 });
 
 test("saveSchedule refuses hours that overlap, close before they open or pass 3 a day before any call", async () => {

@@ -7,9 +7,12 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
+import { payLink } from "@/lib/booking/links";
+import { whenWords, zoneTitle } from "@/lib/booking/words";
 import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import type { Json } from "@/lib/database.types";
+import { toCents } from "@/lib/money";
 import { newLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -275,7 +278,25 @@ const serviceSchema = z.object({
   price: optionalDollars("89").optional(), // blank: no price yet
   active: z.boolean(),
   sort: whole(0, 1000).default(0),
+  // Task R5d-1: what a booking pays to hold its time: nothing, a fixed amount (dollars), a percent of the price, or the full price
+  depositKind: z.enum(["none", "fixed", "percent", "full"], "Choose what to take at booking").default("none"),
+  deposit: z.string().trim().max(20).default(""),
 });
+
+// The deposit rule as the database keeps it (deposit_cents or deposit_percent_bp), or the field's words.
+function depositRule(kind: string, typed: string, price: number | null): { deposit_cents: number | null; deposit_percent_bp: number | null } {
+  if (kind === "none") return { deposit_cents: null, deposit_percent_bp: null };
+  if (kind === "full") return { deposit_cents: null, deposit_percent_bp: 10_000 };
+  if (kind === "percent") {
+    const bp = toCents(typed.replace(/%$/, "").trim());
+    if (bp === null || bp < 1 || bp > 10_000) throw invalid({ deposit: "Enter a percent from 0.01 to 100" });
+    return { deposit_cents: null, deposit_percent_bp: bp };
+  }
+  const cents = toCents(typed.replace(/^\$/, "").replaceAll(",", ""));
+  if (cents === null || cents < 1) throw invalid({ deposit: "Enter an amount like 25 or 25.50" });
+  if (price !== null && cents > price) throw invalid({ deposit: "The deposit is more than the price" });
+  return { deposit_cents: cents, deposit_percent_bp: null };
+}
 
 /** Adds a service (no id) or saves it; the price is typed in dollars and kept in cents. Returns its id. */
 export async function saveService(input: z.input<typeof serviceSchema>): Promise<ActionResult<{ id: number }>> {
@@ -284,7 +305,10 @@ export async function saveService(input: z.input<typeof serviceSchema>): Promise
     const { data: id, error } = await supabase.rpc("service_save", {
       p_client_id: data.clientId,
       p_id: idOrNew(data.id),
-      p_service: { name: data.name, description: data.description ?? null, duration_min: data.durationMin, price_cents: data.price ?? null, active: data.active, sort: data.sort },
+      p_service: {
+        name: data.name, description: data.description ?? null, duration_min: data.durationMin, price_cents: data.price ?? null, active: data.active, sort: data.sort,
+        ...depositRule(data.depositKind, data.deposit, data.price ?? null),
+      },
     });
     if (error) throw error.code === "23505" ? fail("Another service already has this name.") : dbFailure(error, "save the service");
     return done({ id: id as number });
@@ -299,7 +323,7 @@ const reorderSchema = z.object({ clientId: recordId(), ids: z.array(recordId()).
 export async function reorderServices(input: z.input<typeof reorderSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(reorderSchema, input);
-    const read = await supabase.from("services").select("id, name, description, duration_min, price_cents, deposit_percent_bp, active, sort").eq("client_id", data.clientId);
+    const read = await supabase.from("services").select("id, name, description, duration_min, price_cents, deposit_percent_bp, deposit_cents, active, sort").eq("client_id", data.clientId);
     if (read.error) throw dbFailure(read.error, "load the services");
     const services = new Map((read.data ?? []).map((s) => [s.id, s]));
     // the whole list, each service once (fix round 1, m7): a part of it would give a left-out service the same place as a listed one
@@ -307,7 +331,7 @@ export async function reorderServices(input: z.input<typeof reorderSchema>): Pro
     for (const [sort, id] of data.ids.entries()) {
       const s = services.get(id)!;
       if (s.sort === sort) continue;
-      const service = { name: s.name, description: s.description, duration_min: s.duration_min, price_cents: s.price_cents, deposit_percent_bp: s.deposit_percent_bp, active: s.active, sort };
+      const service = { name: s.name, description: s.description, duration_min: s.duration_min, price_cents: s.price_cents, deposit_percent_bp: s.deposit_percent_bp, deposit_cents: s.deposit_cents, active: s.active, sort };
       const { error } = await supabase.rpc("service_save", { p_client_id: data.clientId, p_id: id, p_service: service });
       if (error) throw dbFailure(error, "move the service");
     }
@@ -614,6 +638,42 @@ export async function sendOnceLink(input: z.input<typeof onceSendSchema>): Promi
       userId,
       values: { link: url },
       masked: { link: "[booking link]" },
+      contentClass: "appointment",
+    });
+  });
+}
+
+// ---------------------------------------------------------------- Task R5d-1: the deposit of a booking the team made (Book from the record)
+
+const depositSchema = z.object({ appointmentId: recordId(), channel: z.enum(["sms", "email"], "Choose text or email"), requestId: z.uuid("Open the form again") });
+
+// The message's words (the gate's content checks run on them as rendered); the pay link is masked in the stored copy (EN14).
+const DEPOSIT_WORDS = {
+  subject: "Your deposit for {{business.name}}",
+  sms: "{{business.name}}: to confirm your booking for {{event.when}}, pay the deposit here: {{event.link}}",
+  email: "Hello,\n\nTo confirm your booking for {{event.when}}, please pay the deposit here: {{event.link}}\n\n{{business.name}}",
+} as const;
+
+/** "Ask for the deposit" (the Book dialog, once a booking is made): the booking becomes Pending payment (booking_deposit_ask: the member
+ *  may change it, its service takes a deposit, a provider takes it) and its pay page goes by text or email through the send gate. */
+export async function sendDepositLink(input: z.input<typeof depositSchema>): Promise<ActionResult<{ message_id: number; status: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(depositSchema, input);
+    const { error } = await supabase.rpc("booking_deposit_ask", { p_appointment_id: data.appointmentId });
+    if (error) throw dbFailure(error, "ask for the deposit");
+    const { data: row, error: readError } = await supabase.from("appointments").select("client_id, contact_id, starts_at, timezone").eq("id", data.appointmentId).single();
+    if (readError) throw dbFailure(readError, "read the booking");
+    const to = await recipientOf(supabase, row.contact_id);
+    if (to.clientId !== row.client_id) throw fail("Contact not found.");
+    const zone = row.timezone ?? to.client.timezone;
+    return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
+      channel: data.channel,
+      subject: DEPOSIT_WORDS.subject,
+      body: data.channel === "sms" ? DEPOSIT_WORDS.sms : DEPOSIT_WORDS.email,
+      requestId: data.requestId,
+      userId,
+      values: { link: payLink(row.client_id, data.appointmentId), when: `${whenWords(row.starts_at, zone)} (${zoneTitle(zone)})` },
+      masked: { link: "[pay link]" },
       contentClass: "appointment",
     });
   });

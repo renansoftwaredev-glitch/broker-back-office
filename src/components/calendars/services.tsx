@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { EmptyState } from "@/components/empty-state";
-import { FormError, TextAreaField, TextField } from "@/components/text-field";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
@@ -12,15 +12,28 @@ import { RowMenu } from "@/components/ui/row-menu";
 import { useReorder } from "@/components/use-reorder";
 import { useSubmit } from "@/components/use-submit";
 import { deleteService, reorderServices, saveService } from "@/lib/actions/calendars";
-import { CALENDAR_WORDS, priceWords } from "@/lib/calendars/words";
+import { CALENDAR_WORDS, DEPOSIT_KINDS, priceWords } from "@/lib/calendars/words";
 import { dollarsText } from "@/lib/money";
 import { type CalendarRow, ConfirmDelete, Modal, openModal, type ServiceRow } from "./shared";
 
 // The Services tab (Task R5a-2, the approved mockup): what customers can book, in the order a service menu shows them. Add, Edit, Archive
 // (a service menu stops offering it), Delete, and Move up or down in each row's ⋮. A price is optional (none is free), typed in dollars and
-// kept in cents; the deposit comes with paid bookings (R5d).
+// kept in cents. Task R5d-1: what a booking pays to hold its time (nothing, a fixed deposit, a percent, the full price), only while a provider
+// takes it (else the field says why); the database checks both again.
 
-export function Services({ clientId, services, calendars }: { clientId: number; services: ServiceRow[]; calendars: CalendarRow[] }) {
+type Deposits = { ready: boolean; state: string | null };
+type Rule = { kind: "none" | "fixed" | "percent" | "full"; amount: string };
+const ruleOf = (s: ServiceRow | null): Rule =>
+  s?.deposit_cents ? { kind: "fixed", amount: dollarsText(s.deposit_cents) }
+  : s?.deposit_percent_bp === 10_000 ? { kind: "full", amount: "" }
+  : s?.deposit_percent_bp ? { kind: "percent", amount: String(s.deposit_percent_bp / 100) }
+  : { kind: "none", amount: "" };
+const depositShort = (s: ServiceRow) => {
+  const r = ruleOf(s);
+  return r.kind === "fixed" ? `${priceWords(s.deposit_cents)} deposit` : r.kind === "percent" ? `${r.amount}% deposit` : r.kind === "full" ? "paid at booking" : null;
+};
+
+export function Services({ clientId, services, calendars, deposits }: { clientId: number; services: ServiceRow[]; calendars: CalendarRow[]; deposits: Deposits }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [editing, setEditing] = useState<{ service: ServiceRow | null; n: number } | null>(null);
@@ -39,7 +52,10 @@ export function Services({ clientId, services, calendars }: { clientId: number; 
   async function archive(s: ServiceRow) {
     setSaid("");
     const saved = await submit(() =>
-      saveService({ clientId, id: s.id, name: s.name, description: s.description ?? "", durationMin: s.duration_min, price: dollarsText(s.price_cents), active: !s.active, sort: s.sort }),
+      saveService({
+        clientId, id: s.id, name: s.name, description: s.description ?? "", durationMin: s.duration_min, price: dollarsText(s.price_cents), active: !s.active, sort: s.sort,
+        depositKind: ruleOf(s).kind, deposit: ruleOf(s).amount,
+      }),
     );
     if (saved) setSaid(s.active ? `Archived ${s.name}. Service menus no longer offer it.` : `${s.name} is offered again.`);
   }
@@ -57,7 +73,7 @@ export function Services({ clientId, services, calendars }: { clientId: number; 
       ),
     },
     { header: "Length", phone: "meta", num: true, className: "whitespace-nowrap", cell: (s) => `${s.duration_min} min` },
-    { header: "Price", phone: "aside", num: true, className: "whitespace-nowrap", cell: (s) => priceWords(s.price_cents) },
+    { header: "Price", phone: "aside", num: true, className: "whitespace-nowrap", cell: (s) => [priceWords(s.price_cents), depositShort(s)].filter(Boolean).join(", ") },
     { header: "Offered on", phone: "below", className: "meta [overflow-wrap:anywhere]", cell: offeredOn },
     {
       header: "Status",
@@ -118,6 +134,7 @@ export function Services({ clientId, services, calendars }: { clientId: number; 
             clientId={clientId}
             service={editing.service}
             nextSort={Math.min(1000, Math.max(-1, ...services.map((s) => s.sort)) + 1)}
+            deposits={deposits}
             onClose={() => setEditing(null)}
             onDone={(message) => {
               setSaid(message);
@@ -139,10 +156,14 @@ export function Services({ clientId, services, calendars }: { clientId: number; 
   );
 }
 
-function ServiceDialog({ dialog, clientId, service, nextSort, onClose, onDone }: {
-  dialog: RefObject<HTMLDialogElement | null>; clientId: number; service: ServiceRow | null; nextSort: number; onClose: () => void; onDone: (message: string) => void;
+function ServiceDialog({ dialog, clientId, service, nextSort, deposits, onClose, onDone }: {
+  dialog: RefObject<HTMLDialogElement | null>; clientId: number; service: ServiceRow | null; nextSort: number; deposits: Deposits; onClose: () => void; onDone: (message: string) => void;
 }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const kept = ruleOf(service);
+  const [kind, setKind] = useState<Rule["kind"]>(kept.kind);
+  // no provider takes deposits: the rule a service already has stays as it is (the database keeps it), and no new one is offered
+  const locked = !deposits.ready;
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -151,7 +172,7 @@ function ServiceDialog({ dialog, clientId, service, nextSort, onClose, onDone }:
     const saved = await submit(() =>
       saveService({
         clientId, id: service?.id ?? null, name, description: text("svc-description"), durationMin: Number(text("svc-duration")), price: text("svc-price"),
-        active: service?.active ?? true, sort: service?.sort ?? nextSort,
+        active: service?.active ?? true, sort: service?.sort ?? nextSort, depositKind: kind, deposit: text("svc-deposit"),
       }),
     );
     if (!saved) return;
@@ -168,7 +189,16 @@ function ServiceDialog({ dialog, clientId, service, nextSort, onClose, onDone }:
           <TextField label="Price in dollars (optional)" id="svc-price" inputMode="decimal" autoComplete="off" defaultValue={dollarsText(service?.price_cents)} error={err("price")} hint={CALENDAR_WORDS.priceHint} />
         </div>
         <TextAreaField label="Description (optional)" id="svc-description" maxLength={500} defaultValue={service?.description ?? ""} error={err("description")} />
-        <TextField label="Deposit" id="svc-deposit" disabled placeholder="None" hint={CALENDAR_WORDS.depositSoon} />
+        <SelectField label={CALENDAR_WORDS.depositKind} id="svc-deposit-kind" value={kind} disabled={locked} onChange={(e) => setKind(e.target.value as Rule["kind"])}
+          hint={locked ? CALENDAR_WORDS.depositOff : CALENDAR_WORDS.depositCap} error={err("depositKind")}>
+          {(Object.keys(DEPOSIT_KINDS) as Rule["kind"][]).map((k) => (
+            <option key={k} value={k}>{DEPOSIT_KINDS[k]}</option>
+          ))}
+        </SelectField>
+        {(kind === "fixed" || kind === "percent") && (
+          <TextField label={kind === "fixed" ? CALENDAR_WORDS.depositFixed : CALENDAR_WORDS.depositPercent} id="svc-deposit" inputMode="decimal" autoComplete="off"
+            readOnly={locked} defaultValue={kept.kind === kind ? kept.amount : ""} error={err("deposit")} />
+        )}
         <FormError id="svc-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>

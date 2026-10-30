@@ -17,6 +17,7 @@ import {
   type Viewer,
   viewDays,
 } from "@/lib/calendars/board";
+import { bookingPayWords, type PayRow } from "@/lib/booking/words";
 import { googleSyncWords } from "@/lib/calendars/busy";
 import { priceWords } from "@/lib/calendars/words";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
@@ -39,7 +40,7 @@ async function readCalendars(supabase: Supabase, clientId: number) {
   const [calendars, members, services, team, powers, me] = await Promise.all([
     supabase.from("calendars").select("id, name, color, type, active, service_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead").eq("client_id", clientId).order("name"),
     supabase.from("calendar_members").select("calendar_id, user_id, priority, id").eq("client_id", clientId).order("priority").order("id"),
-    supabase.from("services").select("id, name, duration_min, price_cents, active, sort").eq("client_id", clientId).order("sort").order("name"),
+    supabase.from("services").select("id, name, duration_min, price_cents, deposit_cents, deposit_percent_bp, active, sort").eq("client_id", clientId).order("sort").order("name"),
     getClientTeam(clientId),
     getClientPowers(clientId),
     getUserId(),
@@ -51,6 +52,10 @@ async function readCalendars(supabase: Supabase, clientId: number) {
   const visible = powers.admin ? all : all.filter((c) => c.members.includes(me));
   return { all, visible, services: rows(services, "load the services"), emails, admin: powers.admin, me };
 }
+
+// Task R5d-1: a service with a deposit rule and a price (what is due is the database's: the state's cap holds it)
+const takesDeposit = (s: { price_cents: number | null; deposit_cents: number | null; deposit_percent_bp: number | null }) =>
+  (s.price_cents ?? 0) > 0 && (s.deposit_cents !== null || s.deposit_percent_bp !== null);
 
 function bookable(read: Awaited<ReturnType<typeof readCalendars>>): BookCalendar[] {
   const active = read.services.filter((s) => s.active);
@@ -66,7 +71,8 @@ function bookable(read: Awaited<ReturnType<typeof readCalendars>>): BookCalendar
         minNoticeMin: c.min_notice_min,
         maxDaysAhead: c.max_days_ahead,
         lengthMin: own?.duration_min ?? c.duration_min,
-        services: c.type === "service_menu" ? active.map((s) => ({ id: s.id, name: s.name, durationMin: s.duration_min })) : [],
+        services: c.type === "service_menu" ? active.map((s) => ({ id: s.id, name: s.name, durationMin: s.duration_min, deposit: takesDeposit(s) })) : [],
+        deposit: !!own && takesDeposit(own), // Task R5d-1: its booking can ask for a deposit
         members: c.members.map((userId) => ({ userId, email: read.emails.get(userId) || FORMER })),
       };
     });
@@ -145,10 +151,17 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
   const contactIds = [...new Set(appointments.map((a) => a.contact_id))];
   const dealIds = [...new Set(appointments.flatMap((a) => (a.opportunity_id ? [a.opportunity_id] : [])))];
   // fix round 1 (M5): the ids in chunks, so a read of up to 1,000 stays a short address
-  const [contacts, deals] = await Promise.all([
+  const [contacts, deals, pays] = await Promise.all([
     Promise.all(chunk(contactIds, ID_CHUNK).map((ids) => supabase.from("contacts").select("id, first_name, last_name, phone, email").eq("client_id", clientId).in("id", ids))),
     Promise.all(chunk(dealIds, ID_CHUNK).map((ids) => supabase.from("opportunities").select("id, name").eq("client_id", clientId).in("id", ids))),
+    // Task R5d-1: paid bookings' deposits (Pending payment, Deposit paid, Balance invoiced or paid)
+    Promise.all(chunk(appointments.map((a) => a.id), ID_CHUNK).map((ids) =>
+      supabase.from("booking_payments").select("appointment_id, state, held, hold_until, deposit_cents, balance_cents, refund_code, balance_invoice_id").eq("client_id", clientId).in("appointment_id", ids))),
   ]);
+  const payById = new Map(pays.flatMap((read) => rows(read, "load the bookings' deposits")).map((p) => [p.appointment_id, p]));
+  const balanceIds = [...payById.values()].flatMap((p) => (p.balance_invoice_id ? [p.balance_invoice_id] : []));
+  const balances = await Promise.all(chunk(balanceIds, ID_CHUNK).map((ids) => supabase.from("invoices").select("id, status").eq("client_id", clientId).in("id", ids)));
+  const balanceById = new Map(balances.flatMap((read) => rows(read, "load the balance invoices")).map((i) => [i.id, i.status]));
   const contactById = new Map(contacts.flatMap((read) => rows(read, "load the contacts")).map((k) => [k.id, k]));
   const dealById = new Map(deals.flatMap((read) => rows(read, "load the deals")).map((d) => [d.id, d]));
   const calendarById = new Map(read.all.map((c) => [c.id, c]));
@@ -196,6 +209,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       canChange,
       canMove: moveAllowed({ canChange, open, calendarActive: !!cal?.active, assigned: !!a.assigned_user_id, left }), // m7: Reassign first
       google: googleSyncWords(a, read.admin),
+      payment: payOf(payById.get(a.id), balanceById, timeZone),
       left,
       reassign,
     };
@@ -251,3 +265,9 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
   };
 }
 export type CalendarBoardData = Awaited<ReturnType<typeof getCalendarBoard>>;
+
+// Task R5d-1: a paid booking's words, with its balance invoice's status (one the member cannot read reads as invoiced).
+function payOf(p: (Omit<PayRow, "balance_cents"> & { balance_cents: number | null; balance_invoice_id: number | null }) | undefined, balances: Map<number, string>, zone: string) {
+  if (!p) return null;
+  return bookingPayWords({ ...p, balance_cents: p.balance_cents ?? 0 }, p.balance_invoice_id ? (balances.get(p.balance_invoice_id) ?? "open") : null, zone);
+}

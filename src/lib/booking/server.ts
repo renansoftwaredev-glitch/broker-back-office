@@ -16,8 +16,8 @@ import { isLinkToken, LINK_TOKEN, newLinkToken, tokenHash } from "@/lib/proposal
 import { isRecord } from "@/lib/record";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
-import { eventUid, issueChangeToken } from "./links";
-import { type BookAnswer, type BookingQuestion, BOOKING_WORDS, consentText, consentWords, isMonth, isZone, monthSpan, moveSequence, stepMonth, todayIn, whenWords, zoneTitle } from "./words";
+import { eventUid, issueChangeToken, payToken } from "./links";
+import { type BookAnswer, type BookingQuestion, BOOKING_WORDS, PAY_WORDS, consentText, consentWords, isMonth, isZone, monthSpan, moveSequence, stepMonth, todayIn, whenWords, zoneTitle } from "./words";
 
 // Task R5b-2 (spec R5b; Rulings EN368 amendments 2 and 4, EN389, EN391): the public booking page's server side. Visitors have no session;
 // every read and write goes through a service-role definer that takes the link's parts or a calendar the page resolved and decides for
@@ -52,6 +52,9 @@ export type BookingView = {
   allowCancel: boolean; // Task R5b-3: the calendar's change policy, so the booked step offers only the links it allows
   allowReschedule: boolean;
   changeHours: number;
+  depositCents: number | null; // Task R5d-1: due now to hold the time (null: nothing), the rest after the visit, and whether it can be paid
+  balanceCents: number | null;
+  payReady: boolean;
 };
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
@@ -81,6 +84,9 @@ export function parseView(v: unknown): BookingView | null {
     allowCancel: v.allow_cancel !== false,
     allowReschedule: v.allow_reschedule !== false,
     changeHours: whole(v.change_hours) ?? 24,
+    depositCents: whole(v.deposit_cents),
+    balanceCents: whole(v.balance_cents),
+    payReady: v.pay_ready === true,
     questions: (Array.isArray(v.questions) ? v.questions : []).flatMap((q) =>
       isRecord(q) && text(q.key) && text(q.label) && text(q.type)
         ? [{ key: q.key as string, label: q.label as string, type: q.type as string, options: Array.isArray(q.options) ? q.options.filter((o): o is string => typeof o === "string") : [] }]
@@ -291,7 +297,9 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   // a filled hidden field (a bot) gets the booked answer (with links that read expired), and nothing is stored or counted. Task R5c-1 fix
   // round 1 (m3): its `with` is null, where a real booking names who took it; accepted: telling it apart costs a bot a booking it never
   // made, and naming the next person here would read the calendar's order for every bot
-  if (input.trap !== "") return booked(newLinkToken().token);
+  // Task R5d-1: for a paid booking, the pay page of a token nobody holds (it reads as expired), the same shape a real one gets
+  if (input.trap !== "") return view.depositCents ? { ok: true, booked: { ...(booked(null) as Extract<BookAnswer, { ok: true }>).booked, pay: `/b/pay/${newLinkToken().token.slice(0, 11)}.${newLinkToken().token}` } } : booked(newLinkToken().token);
+  if (view.depositCents && !view.payReady) return refused(PAY_WORDS.noPay); // Task R5d-1: no provider takes it now
   if (holdsSensitive([input.name, input.email, input.address, input.notes, ...Object.values(input.answers).flat()])) return refused(BOOKING_WORDS.sensitive);
   if (!stampOk(input.stamp, view.calendarId)) return refused(BOOKING_WORDS.stale);
   const fieldErrors: Record<string, string> = {};
@@ -329,8 +337,15 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   if (error?.code === "BK002") return refused(BOOKING_WORDS.unavailable, { gone: true });
   if (error?.code === "CR020") return refused(BOOKING_WORDS.sensitive);
   if (error?.code === "BK025") return refused(BOOKING_WORDS.expired, { gone: true }); // a one-time link spent or out of date meanwhile
+  if (error?.code === "BK028") return refused(PAY_WORDS.noPay); // Task R5d-1: its provider stopped meanwhile
   if (error) return failed(error.code);
-  const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null; with?: string | null } | null;
+  const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null; with?: string | null; pay?: unknown } | null;
+  // Task R5d-1: held as Pending payment: the pay page next; its change links, its confirmation and its Google event wait for the payment
+  // (the Meet link comes with the confirmation)
+  if (made?.pay && made.appointment_id) {
+    const answer = booked(null, text(made.with)) as Extract<BookAnswer, { ok: true }>;
+    return { ok: true, booked: { ...answer.booked, pay: `/b/pay/${payToken(view.clientId, made.appointment_id)}` } };
+  }
   // Task R5b-3: the booking's reschedule and cancel links, shown on the booked step (the same links its messages carry)
   const change = made?.appointment_id ? await changeTokenFor(scopedDb(admin, view.clientId), view.clientId, made.appointment_id) : null;
   // the confirmation link (Confirm new bookers) goes after the answer, so no booker waits on it or can time it
@@ -592,5 +607,5 @@ export const serviceOf = (view: BookingView) => ({
   name: view.name, description: view.description, durationMin: view.durationMin, priceCents: view.priceCents, locationKind: view.locationKind,
   locationText: view.locationText, business: view.business, phone: view.phone, questions: view.questions, startedLeads: view.startedLeads,
   confirmNewBookers: view.confirmNewBookers, allowCancel: view.allowCancel, allowReschedule: view.allowReschedule, changeHours: view.changeHours,
-  outreach: view.outreach,
+  outreach: view.outreach, depositCents: view.depositCents,
 });

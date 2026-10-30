@@ -53,3 +53,15 @@ export async function getCalendarSettings(clientId: number) {
     groupBase: appUrl(`/b/${client.booking_slug}/g/`), // Task R5c-1: the start of each group's link
   };
 }
+
+/** Task R5d-1: whether the client takes deposits at booking now (its chosen provider is Stripe or Authorize.net, connected), and the state
+ *  whose cap holds them (Settings, Payments). */
+export async function getDepositSettings(clientId: number): Promise<{ ready: boolean; state: string | null }> {
+  const supabase = await createServerSupabase();
+  const [ready, settings] = await Promise.all([
+    supabase.rpc("booking_pay_ready", { p_client_id: clientId }),
+    supabase.from("payment_settings").select("deposit_state").eq("client_id", clientId).maybeSingle(),
+  ]);
+  if (ready.error) throw Object.assign(new Error("Could not read whether deposits can be taken"), { code: ready.error.code });
+  return { ready: ready.data === true, state: row(settings, "load the payment settings")?.deposit_state ?? null };
+}

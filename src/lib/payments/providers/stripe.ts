@@ -50,6 +50,8 @@ export const stripeProvider: PaymentProvider = {
         {
           line_items: [{ price_data: { currency: "usd", unit_amount: input.amountCents, product_data: { name: input.description } }, quantity: 1 }],
           restrictions: { completed_sessions: { limit: 1 } },
+          // Task R5d-1: a booking's link sends the payer back to its pay page once paid (https://docs.stripe.com/api/payment-link/create)
+          ...(input.returnUrl && { after_completion: { type: "redirect" as const, redirect: { url: input.returnUrl } } }),
         },
         { stripeAccount: account, idempotencyKey: `${key}:link` },
       ),

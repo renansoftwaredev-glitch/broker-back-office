@@ -244,7 +244,8 @@ export type BookCalendar = {
   minNoticeMin: number;
   maxDaysAhead: number;
   lengthMin: number;
-  services: { id: number; name: string; durationMin: number }[]; // a service menu's (each its own length); none: the calendar's length
+  services: { id: number; name: string; durationMin: number; deposit?: boolean }[]; // a service menu's (each its own length); none: the calendar's length
+  deposit?: boolean; // Task R5d-1: its own service takes a deposit (a service menu's: each service says)
   members: { userId: string; email: string }[]; // by priority
 };
 
@@ -271,18 +272,20 @@ export type BoardAppointment = {
   canChange: boolean; // the member may change it (staff: their own calendars', EN pattern; the database checks again)
   canMove: boolean; // booked or confirmed, on a calendar with its person: moves to that person's free times
   google: string | null; // Task R5b-4: googleSyncWords ("Added to Google Calendar"), null while write-back is off for it
+  payment?: { chip: string | null; text: string } | null; // Task R5d-1: a paid booking's deposit (bookingPayWords), null for any other
   left: boolean; // Task R5c-1 (C193): its person no longer reaches the client (the team does not have them)
   reassign: { userId: string; email: string }[] | null; // owners and admins: who it may go to (a round robin one, or a flagged one ahead); else null
 };
 
 // ---------------------------------------------------------------- names, counts and reads (fix round 1: M2, M5)
 
-type Named = Pick<BoardAppointment, "title" | "status" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person"> & { left?: boolean };
+type Named = Pick<BoardAppointment, "title" | "status" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person" | "payment"> & { left?: boolean };
 /** An appointment's full name for assistive tech, starting with the name the block shows (WCAG 2.5.3); Task R5c-1: flagged when its person left. */
 export const appointmentName = (a: Named) =>
   [
     a.contact?.name ?? a.title, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`,
     a.person && (a.left ? BOARD_WORDS.left.toLowerCase() : `with ${a.person.email}`), (STATUS_WORDS[a.status] ?? a.status).toLowerCase(),
+    a.payment?.chip?.toLowerCase(), // Task R5d-1: "pending payment", "deposit paid"
   ]
     .filter(Boolean)
     .join(", ");

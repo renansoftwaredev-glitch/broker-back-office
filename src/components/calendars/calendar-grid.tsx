@@ -176,6 +176,9 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
                         ) : (
                           <span aria-hidden="true" className="max-w-full truncate tabular-nums">{`${clock(a.startsAt, timeZone).replace(/ [AP]M$/, "")}${a.person ? ` · ${a.person.email}` : ""}`}</span>
                         )}
+                        {a.payment?.chip && h >= 40 && (
+                          <span aria-hidden="true" className="max-w-full truncate font-medium">{a.payment.chip}</span>
+                        )}
                         {a.status === "confirmed" && h >= 54 && (
                           <span aria-hidden="true" className="mt-auto inline-flex items-center gap-1 font-medium">
                             <Check className="size-3.5" />
@@ -359,7 +362,10 @@ export function Agenda({ days, today, appointments, hours, nowIso, timeZone, fol
                       <span className="truncate">{[a.calendar?.name ?? BOARD_WORDS.noCalendar, a.person?.email].filter(Boolean).join(" · ")}</span>
                     </span>
                   </span>
-                  <span aria-hidden="true">{statusChip(a.status)}</span>
+                  <span aria-hidden="true" className="flex flex-col items-end gap-1">
+                    {statusChip(a.status)}
+                    {a.payment?.chip && <Chip tone={a.payment.chip === "Pending payment" || a.payment.chip === "Refund failed" ? "warning" : "neutral"}>{a.payment.chip}</Chip>}
+                  </span>
                 </button>
               </li>
             ))}

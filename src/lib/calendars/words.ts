@@ -84,7 +84,12 @@ export const CALENDAR_WORDS = {
   servicesIntro: "What customers can book, how long it takes and what it costs. A service menu calendar offers every active service.",
   noServices: "No services yet",
   priceHint: "Leave empty if it is free.",
-  depositSoon: "Comes with paid bookings",
+  // Task R5d-1: paid bookings
+  depositKind: "Take when people book",
+  depositFixed: "Deposit in dollars",
+  depositPercent: "Deposit percent of the price",
+  depositOff: "To take a deposit when people book, connect Stripe or Authorize.net on the Connections page, then choose it in Settings, Payments.",
+  depositCap: "Held under the state limit in Settings, Payments: California at most $1,000 or 10%, Maryland and Pennsylvania one third; with no state set, California's limit. The booking page shows what is due now and after the visit.",
   newSchedule: "New schedule",
   availabilityIntro: "Weekly hours that calendars book on, each in its own time zone. Special dates close a day or change its hours.",
   fromBusinessHours: "A new schedule starts from the business hours.",
@@ -237,6 +242,9 @@ export function weekSummary(rules: Range[]): string {
 const whole = /* @__PURE__ */ new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const exact = /* @__PURE__ */ new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 /** A service's price: none (or 0) is "Free"; whole dollars without cents ("$89"), else with them ("$89.50"). */
+/** Task R5d-1: what a service's booking pays to hold its time. */
+export const DEPOSIT_KINDS = { none: "Nothing (paid at or after the visit)", fixed: "A fixed deposit", percent: "A percent of the price", full: "The full price" } as const;
+
 export const priceWords = (cents: number | null): string => (!cents ? "Free" : (cents % 100 ? exact : whole).format(cents / 100));
 
 const DATE = /* @__PURE__ */ new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });

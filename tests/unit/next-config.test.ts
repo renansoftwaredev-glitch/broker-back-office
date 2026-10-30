@@ -83,9 +83,9 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the priva
     // same-origin, as the partner pages; the confirmation link is never indexed
     { source: "/b/:path*", headers: BOOKING },
     // Task R5b-3: a calendar's own page may be framed by any site (never the token pages); the token pages are never indexed
-    { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/:calendar", headers: EMBED },
-    { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/g/:group", headers: EMBED }, // Task R5c-1: a group's page, embedded the same way
-    { source: "/b/:kind(t|confirm|cancel|reschedule)/:token", headers: [...BOOKING, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
+    { source: "/b/:client((?!(?:t|confirm|cancel|reschedule|pay)/)[^/]+)/:calendar", headers: EMBED },
+    { source: "/b/:client((?!(?:t|confirm|cancel|reschedule|pay)/)[^/]+)/g/:group", headers: EMBED }, // Task R5c-1: a group's page, embedded the same way
+    { source: "/b/:kind(t|confirm|cancel|reschedule|pay)/:token", headers: [...BOOKING, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
   ]);
   expect(nextConfig.poweredByHeader).toBe(false);
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token
@@ -122,12 +122,13 @@ test("the embed rule frames a calendar's own booking page only: never a token pa
   const { pathToRegexp } = (await import("next/dist/compiled/path-to-regexp" as string)) as { pathToRegexp: (path: string, keys: unknown[], options: object) => RegExp };
   const rules = await nextConfig.headers!();
   const framed = rules.filter((r) => r.headers.some((h) => h.key === "Content-Security-Policy" && h.value.endsWith("frame-ancestors *")));
-  expect(framed.map((r) => r.source)).toEqual(["/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/:calendar", "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/g/:group"]);
+  expect(framed.map((r) => r.source)).toEqual(["/b/:client((?!(?:t|confirm|cancel|reschedule|pay)/)[^/]+)/:calendar", "/b/:client((?!(?:t|confirm|cancel|reschedule|pay)/)[^/]+)/g/:group"]);
   const re = pathToRegexp(framed[0]!.source, [], {});
   const token = "A".repeat(43);
   expect(["/b/northside/diagnostic-visit", "/b/tt/x", "/b/cancelled/x"].map((p) => re.test(p))).toEqual([true, true, true]);
-  expect([`/b/t/${token}`, `/b/confirm/${token}`, `/b/cancel/${token}`, `/b/reschedule/${token}`, "/b/a/cal/extra", `/p/${token}`, "/clients/1"].map((p) => re.test(p))).toEqual(
-    [false, false, false, false, false, false, false],
+  // Task R5d-1: the pay page (/b/pay/<token>) is a token page too
+  expect([`/b/t/${token}`, `/b/confirm/${token}`, `/b/cancel/${token}`, `/b/reschedule/${token}`, `/b/pay/${token}`, "/b/a/cal/extra", `/p/${token}`, "/clients/1"].map((p) => re.test(p))).toEqual(
+    [false, false, false, false, false, false, false, false],
   );
   // Task R5c-1: a group's page (/b/<client>/g/<group>), never a token page's path
   const group = pathToRegexp(framed[1]!.source, [], {});

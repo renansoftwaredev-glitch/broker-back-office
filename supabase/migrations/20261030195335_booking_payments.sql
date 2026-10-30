@@ -992,3 +992,43 @@ end;
 $$;
 revoke execute on function public.invoice_send_done(bigint, bigint, boolean, timestamptz) from public, anon, authenticated;
 grant execute on function public.invoice_send_done(bigint, bigint, boolean, timestamptz) to service_role;
+
+-- ---------------------------------------------------------------- 9. the pay page's link part
+
+-- /b/pay/<token> is the pay page, so "pay" joins the kept link parts (a client already named so moves to "pay-<id>").
+update public.clients set booking_slug = 'pay-' || id where booking_slug = 'pay';
+alter table public.clients drop constraint clients_booking_slug_check;
+alter table public.clients
+  add constraint clients_booking_slug_check check (booking_slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(booking_slug) <= 60
+                                                   and booking_slug not in ('t', 'confirm', 'cancel', 'reschedule', 'pay'));
+
+-- As in 20261025001057_booking_after.sql, with "pay" kept too.
+create or replace function private.client_booking_slug() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v text;
+  v_base text;
+  v_n int := 0;
+  v_member boolean := coalesce(current_setting('role', true), '') in ('authenticated', 'anon');
+begin
+  if tg_op = 'UPDATE' then
+    if v_member then
+      new.booking_slug := old.booking_slug;
+    end if;
+    return new;
+  end if;
+  if v_member or coalesce(new.booking_slug, '') = '' then
+    v_base := private.booking_slug_of(new.name);
+    perform pg_advisory_xact_lock(hashtextextended('client_booking_slug', 0));
+    v := v_base;
+    while v in ('t', 'confirm', 'cancel', 'reschedule', 'pay') or exists (select 1 from public.clients c where c.booking_slug = v) loop
+      v_n := v_n + 1;
+      v := left(v_base, 30) || '-' || new.id || case when v_n > 1 then '-' || v_n else '' end;
+    end loop;
+    new.booking_slug := v;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function private.client_booking_slug() from public, anon, authenticated, service_role;

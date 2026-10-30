@@ -114,6 +114,10 @@ const ALLOWED = [
   // only through the booking definers, which take the link's parts or the calendar the page resolved and decide everything; pinned in
   // BOOKING_DIRECT_CALLS, with the order of a booking
   "src/lib/booking/server.ts",
+  // Task R5d-1: the pay page (no user, as the booking page) and the engine's paid-booking jobs: the pay definers, which take the signed
+  // link's ids and decide everything, the cross-client claims (holds that ran out, refunds due), and each booking's own client through
+  // scopedDb; pinned in BOOKING_PAY_DIRECT_CALLS
+  "src/lib/booking/pay.ts",
   // Task R6a-2: the outreach worker runs without a user (pg_cron, the worker secret). Its route hands the service role to the job registry;
   // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
   // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS
@@ -324,6 +328,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: handed to drainAiReplies", // Auto-pilot and auto-suggest (Task R4c-2), whose own uses are listed below
   "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
   "src/lib/automation/run.ts: handed to drainStaffAlerts", // appointment alerts to the team (Task R5c-4), whose own use is below
+  "src/lib/automation/run.ts: handed to runBookingPayments", // Task R5d-1: paid bookings' holds and refunds (booking/pay.ts, pinned below)
   "src/lib/automation/run.ts: rpc engine_busy_alerts_due", // the daily "Google busy times stopped" email's clients, across clients (Task R5b-1)
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)
@@ -633,6 +638,22 @@ test("the booking page calls the service-role client only for its definers, and 
   for (const other of globSync("src/{app/(public)/b,components/booking}/**/*.tsx").concat(["src/lib/booking/actions.ts", "src/lib/booking/words.ts"])) {
     expect(SERVICE_ROLE.test(readFileSync(other, "utf8")), other).toBe(false);
   }
+});
+
+// Task R5d-1: the pay page's and the engine's paid-booking uses: the pay view and the client's own row by the signed link's ids, the two
+// cross-client claims, and the booker's contact for the refund message (readRecipient, then sendOneOff through scopedDb).
+const BOOKING_PAY_DIRECT_CALLS = [
+  "src/lib/booking/pay.ts: from clients",
+  "src/lib/booking/pay.ts: handed to readRecipient",
+  "src/lib/booking/pay.ts: handed to tellRefunded",
+  "src/lib/booking/pay.ts: rpc booking_holds_release",
+  "src/lib/booking/pay.ts: rpc booking_pay_view",
+  "src/lib/booking/pay.ts: rpc booking_refunds_claim",
+];
+
+test("the pay page and the paid-booking jobs call the service-role client only for their definers and claims", () => {
+  const file = "src/lib/booking/pay.ts";
+  expect(serviceRoleUses(file, readFileSync(file, "utf8")).sort()).toEqual(BOOKING_PAY_DIRECT_CALLS);
 });
 
 // Task R6a-2: the outreach worker's service-role uses. The route makes the client and hands it to the registry; the registry hands it to each

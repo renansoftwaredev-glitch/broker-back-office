@@ -161,7 +161,8 @@ export type BookingQuestion = { key: string; label: string; type: string; option
 // moveSequence when moved).
 export type BookAnswer =
 // Task R5c-3 (D22): `meeting`, the booking's Google Meet link when Google made it before the answer (null: none, or not yet).
-  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number; with: string | null; meeting: string | null } }
+// Task R5d-1: `pay`, the pay page of a booking held as Pending payment (the page goes there next).
+  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number; with: string | null; meeting: string | null; pay?: string } }
   | { ok: false; error: string; fieldErrors?: Record<string, string>; taken?: string[]; gone?: boolean };
 
 // ---------------------------------------------------------------- consent (D15): two separate boxes, never ticked for the visitor
@@ -357,6 +358,8 @@ export const PAY_WORDS = {
   noPay: "Online payment is not available right now. Please call the business.",
   payFailed: "The payment page did not open. Please try again.",
   dueNow: "Due now",
+  bookAndPay: "Book and pay the deposit",
+  payNext: "Next, you pay the deposit on a secure payment page. Your time is held for 30 minutes.",
   afterVisit: "After your visit",
   cancelRule: "If you cancel",
 };

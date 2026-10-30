@@ -56,7 +56,8 @@ export type PaymentProvider = {
   key: PaymentProviderKey;
   createLink(
     ctx: PayContext,
-    input: { amountCents: number; description: string; contact: { email: string | null; name: string | null } },
+    // returnUrl (Task R5d-1): where the provider's page sends the payer once paid (a booking's pay page); a provider without one ignores it
+    input: { amountCents: number; description: string; contact: { email: string | null; name: string | null }; returnUrl?: string },
     idempotencyKey: string,
   ): Promise<{ providerInvoiceId: string; url: string }>;
   // triedAt: the first try at this invoice (invoices.provider_tried_at), so every retry under the same key sends the same values (Task 26 N1)

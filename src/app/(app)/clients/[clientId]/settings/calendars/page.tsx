@@ -7,7 +7,7 @@ import { Schedules } from "@/components/calendars/schedules";
 import { Services } from "@/components/calendars/services";
 import { CalendarsHead, CalendarTabs, Panel } from "@/components/calendars/shared";
 import { CALENDAR_WORDS, hasBookingPage, type Tab, TABS } from "@/lib/calendars/words";
-import { getCalendarSettings } from "@/lib/data/calendars";
+import { getCalendarSettings, getDepositSettings } from "@/lib/data/calendars";
 import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
 
 export const metadata = { title: "Calendars" };
@@ -33,7 +33,7 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
       </section>
     );
 
-  const settings = await getCalendarSettings(clientId);
+  const [settings, deposits] = await Promise.all([getCalendarSettings(clientId), tab === "services" ? getDepositSettings(clientId) : null]);
   const base = `/clients/${clientId}/settings/calendars`;
   // Task R5b-1's busy times, then Task R5b-4's bookings into Google Calendar
   const busy = (
@@ -67,7 +67,7 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
           {busy}
           <CalendarTabs base={base} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length, groups: settings.groups.length }} />
           <Panel tab={tab}>
-            {tab === "services" && <Services clientId={clientId} services={settings.services} calendars={settings.calendars} />}
+            {tab === "services" && <Services clientId={clientId} services={settings.services} calendars={settings.calendars} deposits={deposits!} />}
             {tab === "groups" && <Groups clientId={clientId} groups={settings.groups} calendars={settings.calendars} groupBase={settings.groupBase} />}
             {tab === "availability" && (
               <Schedules

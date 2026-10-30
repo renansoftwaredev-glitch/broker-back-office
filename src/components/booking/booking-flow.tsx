@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { bookTime, moveTime, startedBooking } from "@/lib/booking/actions";
 import {
   type BookAnswer, bookingEvent, type BookingQuestion, BOOKING_WORDS, CALENDAR_APPS, changePaths, type ConsentWords, dayName, googleCalendarUrl, groupTimes, icsText,
-  isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, placeWords, priceAmount, priceWords, spanTimes, videoWords, whenWords, ZONES, zoneLabel, zoneTitle,
+  isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, PAY_WORDS, payNowWords, placeWords, priceAmount, priceWords, refundRule, spanTimes, videoWords, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
 import { clock, dayLong, dayShort } from "@/lib/calendars/board";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
@@ -26,6 +26,7 @@ type Service = {
   business: string; phone: string | null; questions: BookingQuestion[]; startedLeads: boolean; confirmNewBookers: boolean;
   allowCancel: boolean; allowReschedule: boolean; changeHours: number;
   outreach?: boolean; // Task R6d-2: a prospecting run's calendar: a video meeting, or they call us
+  depositCents?: number | null; // Task R5d-1: due now to hold the time (the pay page takes it next)
 };
 type Change = { token: string; startsAt: string; endsAt: string; cancelHref: string | null };
 type Props = {
@@ -195,6 +196,8 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
       } catch {
         answer = { ok: false, error: change ? BOOKING_WORDS.moveFailed : BOOKING_WORDS.failed };
       }
+      // Task R5d-1: held as Pending payment: its pay page next
+      if (answer.ok && answer.booked.pay) return router.push(answer.booked.pay);
       if (answer.ok) {
         setBooked(answer.booked);
         setStep("booked");
@@ -218,7 +221,9 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
 
   const facts = [
     { icon: Clock, text: minutesWords(service.durationMin) },
-    ...(priceWords(service.priceCents) ? [{ icon: Receipt, text: priceWords(service.priceCents)! }] : []),
+    ...(service.depositCents && service.priceCents
+      ? [{ icon: Receipt, text: `${priceAmount(service.priceCents)}. ${payNowWords(service.priceCents, service.depositCents)}` }]
+      : priceWords(service.priceCents) ? [{ icon: Receipt, text: priceWords(service.priceCents)! }] : []),
     { icon: MapPin, text: placeWords(service.locationKind, service.locationText, service.outreach ? { phone: service.phone } : undefined) },
   ];
   const zones = useMemo(() => (zoneOpen ? [...ZONES].map((z) => ({ z, label: zoneLabel(z) })).sort((a, b) => a.label.localeCompare(b.label)) : []), [zoneOpen]);
@@ -496,8 +501,16 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
                   {problem}
                 </p>
               )}
+              {/* Task R5d-1: what is due now, the rest, and the cancel rule, before anything is paid */}
+              {!change && service.depositCents && service.priceCents && (
+                <div className="flex flex-col gap-1.5 rounded-lg border bg-secondary px-3.5 py-3 text-sm leading-5">
+                  <p className="font-medium">{payNowWords(service.priceCents, service.depositCents)}</p>
+                  <p className="text-muted-foreground">{refundRule(service.changeHours)}</p>
+                  <p className="text-muted-foreground">{PAY_WORDS.payNext}</p>
+                </div>
+              )}
               <Button type="submit" size="lg" className="h-12 w-full text-base font-semibold" disabled={pending}>
-                {pending ? BOOKING_WORDS.booking : BOOKING_WORDS.book}
+                {pending ? BOOKING_WORDS.booking : !change && service.depositCents ? PAY_WORDS.bookAndPay : BOOKING_WORDS.book}
               </Button>
               <p className="flex items-start justify-center gap-2 text-[0.8125rem] leading-5 text-muted-foreground">
                 <LockKeyhole aria-hidden="true" className="mt-0.5 size-4 shrink-0" />

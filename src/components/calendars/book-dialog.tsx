@@ -6,7 +6,7 @@ import { AppLink } from "@/components/app-link";
 import { ContactPicker, type PickedContact } from "@/components/contact-picker";
 import { FormError, SelectField, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { bookAppointment, calendarSlots, moveAppointment, sendOnceLink } from "@/lib/actions/calendars";
+import { bookAppointment, calendarSlots, moveAppointment, sendDepositLink, sendOnceLink } from "@/lib/actions/calendars";
 import { anywayQuestion, BOARD_WORDS, type BookCalendar, clock, dayLong, localSpot, memberFor, zoneName } from "@/lib/calendars/board";
 import { hasBookingPage } from "@/lib/calendars/words";
 import { addDays, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
@@ -60,6 +60,10 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<string | null>(null);
+  // Task R5d-1: Book from the record can ask for the service's deposit: its pay link by email or text once booked (one request id each)
+  const [deposit, setDeposit] = useState<"" | "email" | "sms">("");
+  const depositIds = useRef({ sms: crypto.randomUUID(), email: crypto.randomUUID() });
+  const takesDeposit = !move && !!cal && (cal.services.length > 0 ? !!cal.services.find((s) => s.id === serviceId)?.deposit : !!cal.deposit);
   const goTo = (next: string) => (setDay(next), setDayField(next), setAsk(null)); // the day before or after: the field and the day
   const reads = useRef(0);
 
@@ -138,8 +142,14 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
             memberId: memberFor(cal, chosen, slot?.member ?? null, preset), notes: text("book-notes"), dealId: ctx.dealId ?? null, timeZone, anyway,
           });
       if (result.ok) {
+        const booked = `${move ? "Moved" : "Booked"} ${name}: ${dayLong(localSpot(when, timeZone).day)} at ${clock(when, timeZone)}.`;
+        let asked = "";
+        if (takesDeposit && deposit && !move) {
+          const sent = await sendDepositLink({ appointmentId: (result.data as { id: number }).id, channel: deposit, requestId: depositIds.current[deposit] });
+          asked = sent.ok ? ` Asked for the deposit by ${deposit === "sms" ? "text" : "email"}: it shows as Pending payment until it is paid.` : ` The deposit link did not go: ${sent.error}`;
+        }
         close();
-        onDone(`${move ? "Moved" : "Booked"} ${name}: ${dayLong(localSpot(when, timeZone).day)} at ${clock(when, timeZone)}.`);
+        onDone(booked + asked);
         return;
       }
       if (result.anyway) return setAsk(anywayQuestion(result.anyway, cal, business));
@@ -261,6 +271,14 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
             <ContactPicker clientId={clientId} create onPick={setPicked} />
           ))}
         {!move && <TextAreaField label="Notes (optional)" id="book-notes" rows={2} maxLength={2000} hint={BOARD_WORDS.notesHint} />}
+        {takesDeposit && (
+          <SelectField label="Deposit" id="book-deposit" value={deposit} onChange={(e) => setDeposit(e.target.value as "" | "email" | "sms")}
+            hint="This service takes a deposit. Its pay link goes once the time is booked; the booking shows Pending payment until it is paid.">
+            <option value="">Do not ask now</option>
+            <option value="email">Ask for it by email</option>
+            <option value="sms">Ask for it by text</option>
+          </SelectField>
+        )}
 
         <FormError id="book-error" message={error} />
         {ask && (

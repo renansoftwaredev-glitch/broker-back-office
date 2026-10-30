@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CalendarClock, CalendarSync, CircleCheck, Clock, MapPin, TriangleAlert, User, UserRoundCog, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, CalendarSync, CircleCheck, Clock, MapPin, Receipt, TriangleAlert, User, UserRoundCog, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { control, FormError, SelectField, TextAreaField } from "@/components/text-field";
@@ -206,6 +206,12 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, on
           <p className="meta flex gap-2">
             <CalendarSync aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>{a.google}</span>
+          </p>
+        )}
+        {a.payment && (
+          <p className="meta flex gap-2">
+            <Receipt aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{a.payment.text}</span>
           </p>
         )}
         {a.contact && (

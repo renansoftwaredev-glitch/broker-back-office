@@ -30,6 +30,7 @@ import { sendIssuedInvoice } from "@/lib/payments/send";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { drainStaffAlerts } from "./staff-alerts";
+import { runBookingPayments } from "@/lib/booking/pay";
 import { type ClaimedWrite, runWriteJob } from "./google-writes";
 import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
 import { type SafePost, safePost } from "./net";
@@ -226,6 +227,8 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await heldSigningEmails();
   if (Date.now() < deadline) await bulkSends();
   if (Date.now() < deadline) await invoiceSends();
+  // Task R5d-1: paid bookings' holds that ran out, and their refunds (booking/pay.ts; never throws)
+  if (Date.now() < deadline) await runBookingPayments(admin, { providers, deadline, log }).catch((error: unknown) => log.error("engine: booking payments stopped", { code: failureCode(error) }));
   if (Date.now() < deadline) await drainScheduled(admin, { providers, deadline, log }); // Send later (Task R4a-2)
   if (Date.now() < deadline) await drainAiReplies(admin, { providers, deadline, log }); // Auto-pilot and auto-suggest (Task R4c-2)
   // Task R5c-3: bookings into Google before the team's alerts, so a new video booking's alert carries the Meet link Google just made

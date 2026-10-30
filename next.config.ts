@@ -79,10 +79,10 @@ const BOOKING_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "X-Robots-Tag" &&
 
 // Task R5b-3, the embed code: a calendar's own booking page (/b/<client>/<calendar>) may be shown inside any site's frame, because
 // businesses put it on their own sites; it needs no cookie and no top-level navigation. Never a token page (/b/t/, /b/confirm/,
-// /b/cancel/, /b/reschedule/: those link parts are kept from every client), a private link or the app. Browsers that know frame-ancestors
+// /b/cancel/, /b/reschedule/, /b/pay/: those link parts are kept from every client), a private link or the app. Browsers that know frame-ancestors
 // ignore X-Frame-Options when it is set (CSP 3), so the DENY stays for those that do not, which then show the page on its own.
 const EMBEDDED_BOOKING = BOOKING_PAGES.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("*") } : h));
-const TOKEN_PAGES = "/b/:kind(t|confirm|cancel|reschedule)/:token";
+const TOKEN_PAGES = "/b/:kind(t|confirm|cancel|reschedule|pay)/:token"; // Task R5d-1: and the pay page
 
 const nextConfig: NextConfig = {
   // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
@@ -101,8 +101,8 @@ const nextConfig: NextConfig = {
       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
       { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
       { source: "/b/:path*", headers: BOOKING_PAGES }, // the public booking page and its posts (Task R5b-2)
-      { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/:calendar", headers: EMBEDDED_BOOKING }, // Task R5b-3: the embed
-      { source: "/b/:client((?!(?:t|confirm|cancel|reschedule)/)[^/]+)/g/:group", headers: EMBEDDED_BOOKING }, // Task R5c-1: a group's page
+      { source: "/b/:client((?!(?:t|confirm|cancel|reschedule|pay)/)[^/]+)/:calendar", headers: EMBEDDED_BOOKING }, // Task R5b-3: the embed
+      { source: "/b/:client((?!(?:t|confirm|cancel|reschedule|pay)/)[^/]+)/g/:group", headers: EMBEDDED_BOOKING }, // Task R5c-1: a group's page
       // the token pages (one-time, confirmation, reschedule and cancel links) are never indexed and never framed
       { source: TOKEN_PAGES, headers: [...BOOKING_PAGES, { key: "X-Robots-Tag", value: "noindex, nofollow" }] },
     ];

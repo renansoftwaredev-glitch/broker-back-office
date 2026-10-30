@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(104);
+select plan(106);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -336,6 +336,12 @@ set local role service_role;
 select is((select v ->> 'state' from booking_pay_view((select a from fx), (select id from r4)) v), 'refunded', 'the pay page reads the booking''s state');
 select is((select booking_pay_view((select c from fx), (select id from r4))), null, 'another client''s booking reads as nothing (no oracle)');
 reset role;
+
+-- ---------------------------------------------------------------- 12. the pay page's link part is kept
+
+insert into clients (agency_id, name) select id, 'Pay' from agencies where name = 'agency-1';
+select ok((select booking_slug ~ '^pay-[0-9]+$' from clients where name = 'Pay'), 'pay is kept for the pay page: a client of that name takes its id');
+select throws_ok($$update clients set booking_slug = 'pay' where name = 'Pay'$$, '23514', null, 'and no client holds it');
 
 select * from finish();
 rollback;
