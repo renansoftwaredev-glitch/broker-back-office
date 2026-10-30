@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(163);
+select plan(166);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -678,9 +678,23 @@ select pg_temp.lead('carl');
 insert into appointments (client_id, contact_id, calendar_id, title, starts_at, ends_at, status)
 select a, pg_temp.id('carl.contact'), cal, 'Discovery call', t + interval '1 day', t + interval '1 day 30 minutes', 'cancelled' from fx;
 select throws_ok(format('select pg_temp.member_email(%s)', pg_temp.id('carl.contact')), 'OB053', null, 'a prospect who booked and then cancelled is still answered from Replies');
-select lives_ok(format('select public.message_begin(%s, %s, %L)', (select a from fx), pg_temp.id('maria.contact'),
-                       jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Your visit', 'body', 'B', 'request_id', gen_random_uuid())),
-                'the engine''s own email (no person) is not this guard''s');
+-- Task R6f-3 (carry C249): the send gate keeps the same rule for every email to such a prospect that is not the prospecting engine's own:
+-- a workflow's email step or the engine's own send (no person) is refused with OB053 too, and a person is asked to act (a task)
+create function pg_temp.gate_email(p_contact bigint, p_channel text default 'email') returns jsonb language sql as $$
+  select private.send_gate((select a from fx), p_contact, p_channel, 'transactional', null, null, null, false, now(), null) $$;
+select is((select (b ->> 'decision') || ':' || (b ->> 'reason') || ':' || (b ->> 'fallback')
+           from (select public.message_begin((select a from fx), pg_temp.id('maria.contact'),
+                   jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Your visit', 'body', 'B', 'request_id', gen_random_uuid())) b) x),
+          'block:OB053:task', 'C249: the engine''s own email (no person) to a prospect is refused too');
+select is(array[pg_temp.gate_email(pg_temp.id('maria.contact')) ->> 'reason', pg_temp.gate_email(pg_temp.id('carl.contact')) ->> 'reason'],
+          array['OB053', 'OB053'], 'C249: so is a workflow''s email step, to one who booked no call or booked and then cancelled');
+-- (Maria agreed to texts about her booking, so a text gets past the consent check to where this rule would stand)
+insert into consents (client_id, contact_id, channel, purpose, status, captured_at)
+  select a, pg_temp.id('maria.contact'), 'sms', 'transactional', 'granted', now() - interval '1 day' from fx;
+select is(array[coalesce(pg_temp.gate_email((select id from contacts where first_name = 'Vic')) ->> 'reason', 'none') <> 'OB053',
+                coalesce(pg_temp.gate_email(pg_temp.id('wanda.contact')) ->> 'reason', 'none') <> 'OB053',
+                coalesce(pg_temp.gate_email(pg_temp.id('maria.contact'), 'sms') ->> 'reason', 'none') <> 'OB053'],
+          array[true, true, true], 'C249: never to anyone else, to a prospect who became a customer, or by text');
 
 -- ---------------------------------------------------------------- the booked call and after (spec R6d "Booking")
 
@@ -692,6 +706,7 @@ select is((select opportunity_id from appointments where id = pg_temp.id('maria.
 select is((select assignee_user_id::text from tasks where engine_key = 'outreach_prep:' || pg_temp.id('maria.call')), '11111111-1111-1111-1111-111111111111',
           'with a prep task for the deal''s owner');
 select lives_ok(format('select pg_temp.member_email(%s)', pg_temp.id('maria.contact')), 'once they booked, the composer writes to them');
+select is(coalesce(pg_temp.gate_email(pg_temp.id('maria.contact')) ->> 'reason', 'none') <> 'OB053', true, 'C249: and so does a workflow');
 update appointments set status = 'completed' where id = pg_temp.id('maria.call');
 select is((select s.key from opportunities o join pipeline_stages s on s.id = o.stage_id where o.id = (select opportunity_id from outbound_leads where id = pg_temp.id('maria'))),
           'discovery_held', 'a completed call moves the deal to Discovery held');
