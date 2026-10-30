@@ -62,7 +62,8 @@ comment on table public.app_errors is
 
 -- A Health problem's alert: one for each owner of the platform's own agency once it chose its alert client (Task 82's channel), each once
 -- (its key). Fix round (EN502 M7): the problem counts as alerted only once an alert went, so one opened while nobody could be told (no own
--- agency, a demo one, no alert client) stays unalerted, and the health check tries every such problem again.
+-- agency, a demo one, no alert client, fix round 2 (EN504 R2): an alert client in Deleted, which notification_add skips) stays unalerted,
+-- and the health check tries every such problem again.
 create function private.health_alert(p_id bigint) returns void
 language plpgsql set search_path = ''
 as $$
@@ -73,7 +74,8 @@ declare
 begin
   for v_to in
     select a.alert_client_id, m.user_id from public.agencies a join public.agency_members m on m.agency_id = a.id and m.role = 'owner'
-    where a.alert_client_id is not null and a.id = private.platform_agency_id()
+    join public.clients c on c.id = a.alert_client_id and c.deleted_at is null
+    where a.id = private.platform_agency_id()
   loop
     perform public.notification_add(v_to.alert_client_id, v_to.user_id, 'Health problem: ' || v_words || ' Open Agency HQ for what to do.',
                                     null, 'health:' || p_id || ':' || v_to.user_id); -- per owner (review I1): the step key is per client
@@ -977,9 +979,9 @@ revoke execute on function private.send_gate(bigint, bigint, text, text, bigint,
 --  * the signing emails (signing_message_begin: the request to sign, its reminders and turns, the signed copy, the cancellation notice; a
 --    bulk send's own check, signing_bulk_send, stays as it was: a person reaching many contacts at once);
 --  * the engine's invoice send (message_begin, "system": "invoice" from src/lib/payments/send.ts, never with a person or Auto-pilot);
---  * a run that the contact's own form (lead.received) or a booking event (appointment.*: the booking lifecycle, the cancellation
---    confirmation included) started (engine_begin, from the run's event; never from the step's send).
--- ponytail: every email of such a run is a system email, not only its first; a step-level mark if a form's run grows a sales sequence.
+--  * the first customer email of a run that the contact's own form (lead.received: the auto-confirmation) or a booking event
+--    (appointment.*: the cancellation confirmation) started (engine_begin, from the run's event and its messages; never from the step's
+--    send). Fix round 2 (EN504 R1): only the first; the run's later emails (Speed to lead's follow-ups) are workflow steps again.
 -- Re-created from their newest bodies (grants restated, same signatures): public.message_begin (20261029032540),
 -- public.engine_begin (20261027064349), public.signing_message_begin (20261013200806).
 
@@ -1225,13 +1227,19 @@ begin
       perform pg_advisory_xact_lock(hashtextextended('send:' || r.contact_id, 0));
       -- locked for share to the end of this call: the address the gate checks is the one returned
       select k.phone, k.email into v_phone, v_email from public.contacts k where k.id = r.contact_id for share;
-      -- R6f-3 fix round (EN503): a run the contact's own form (lead.received) or a booking event started sends as a system email, which the
-      -- send gate lets reach a prospect (C249): read from the run's event, which only the engine records, never from the step's send
+      -- R6f-3 fix round (EN503): a run the contact's own form (lead.received) or a booking event started sends its first customer email (the
+      -- auto-confirmation, the cancellation confirmation) as a system email, which the send gate lets reach a prospect (C249): read from the
+      -- run's event, which only the engine records, never from the step's send. Fix round 2 (EN504 R1): only while no email of the run to a
+      -- customer went (a staff notice does not count, nor a send that did not go, so its retry is still the first)
       v_gate := private.send_gate(r.client_id, r.contact_id, v_channel, v_purpose, r.workflow_id, p_send ->> 'kind', p_send ->> 'content_class',
                                   coalesce((p_send ->> 'send_anyway')::boolean, false), now(),
                                   case when exists (select 1 from private.automation_events e
                                                     where e.id = r.caused_by_event_id and e.client_id = r.client_id and e.contact_id = r.contact_id
                                                       and (e.kind = 'lead.received' or e.kind like 'appointment.%'))
+                                            and not exists (select 1 from public.step_runs x join public.messages m on m.id = x.message_id
+                                                            where x.client_id = r.client_id and x.enrollment_id = r.id and m.channel = 'email'
+                                                              and m.purpose <> 'internal'
+                                                              and m.status = any (array['sending', 'sent', 'delivered', 'unknown', 'demo']))
                                        then '{"system": true}'::jsonb end);
       -- the gate checks a text's number (NO_PHONE); an email needs an address too
       if v_gate ->> 'decision' = 'send' and v_channel = 'email' and v_email is null then

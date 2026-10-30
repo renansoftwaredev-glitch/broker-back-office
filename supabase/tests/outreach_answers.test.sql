@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(173);
+select plan(176);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -765,6 +765,78 @@ select is(array[pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist":
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999", "system": "invoice"}'),
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"system": "signing"}')],
           array['OB053', 'OB053', 'OB053'], 'EN503: an Auto-pilot reply is refused (the prospecting engine answers prospects), and only the invoice is a system email here');
+
+-- Fix round 2 (Ruling EN504, re-review R1): only a run's first customer email is the system email (the auto-confirmation, the cancellation
+-- confirmation); every later email of the run is a workflow step again. A staff notice of the run does not count, nor a send that did not
+-- go (its retry is still the first), nor a text.
+update auth.users set email = 'dana@t1.example' where id = '11111111-1111-1111-1111-111111111111'; -- the staff notice's recipient
+-- the gallery's Speed to lead (packs/shared/workflows.json speed_to_lead, started by lead.received): its message steps in the engine's order
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'Speed to lead', '{}', true, '{lead.received}' from fx;
+insert into workflow_versions (client_id, workflow_id, version, definition)
+  select a, w.id, 1, '{"nodes": [{"id": "n_alert01", "type": "action", "kind": "internal_notice", "params": {}},
+                                 {"id": "n_mail01", "type": "action", "kind": "send_email", "purpose": "transactional", "params": {}},
+                                 {"id": "n_nudge01", "type": "action", "kind": "send_sms", "purpose": "transactional", "params": {}},
+                                 {"id": "n_mail02", "type": "action", "kind": "send_email", "purpose": "transactional", "params": {}}]}'
+  from fx, workflows w where w.name = 'Speed to lead';
+update workflows w set current_version_id = v.id from workflow_versions v where v.workflow_id = w.id and w.name = 'Speed to lead';
+-- a run of workflow p_name for p_contact, started by an event of p_kind about them (the engine's record)
+create function pg_temp.new_run(p_name text, p_contact bigint, p_kind text) returns bigint language plpgsql as $$
+declare
+  v_event bigint;
+  v_run bigint;
+begin
+  insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+  values ((select a from fx), p_kind, 'test', gen_random_uuid()::text, 'contact', p_contact, p_contact, '{}') returning id into v_event;
+  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, visit_no, next_run_at, caused_by_event_id)
+  select w.client_id, w.id, w.current_version_id, p_contact, 'contact', p_contact, 'n_start', 1, now(), v_event from public.workflows w where w.name = p_name
+  returning id into v_run;
+  return v_run;
+end $$;
+-- the run at p_node (visit p_visit) begins its message on a fresh lease, as the engine does; a message it begins ends p_status
+create function pg_temp.step(p_run bigint, p_node text, p_subject text, p_purpose text default 'transactional', p_visit int default 1, p_status text default 'sent')
+returns text language plpgsql as $$
+declare
+  v_begun jsonb;
+begin
+  update public.enrollments e set node_id = p_node, visit_no = p_visit, locked_until = clock_timestamp() + interval '120 seconds' where e.id = p_run;
+  v_begun := public.engine_begin((select a from fx), p_run, (select e.locked_until from public.enrollments e where e.id = p_run), p_node, p_visit, 'gmail',
+               jsonb_build_object('channel', 'email', 'purpose', p_purpose, 'subject', p_subject, 'body', 'B', 'send_anyway', true)
+               || case when p_purpose = 'internal' then '{"to_user_ids": ["11111111-1111-1111-1111-111111111111"]}'::jsonb else '{}'::jsonb end);
+  update public.messages m set status = p_status where m.id = (v_begun ->> 'message_id')::bigint;
+  return pg_temp.went(v_begun);
+end $$;
+create temp table speed (n int, went text);
+insert into speed select 0, pg_temp.new_run('Speed to lead', pg_temp.id('maria.contact'), 'lead.received');
+insert into speed select 1, pg_temp.step((select went::bigint from speed where n = 0), 'n_alert01', 'New lead: Maria', 'internal');
+insert into speed select 2, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail01', 'Trifecta got your request');
+insert into speed select 3, pg_temp.step((select went::bigint from speed where n = 0), 'n_nudge01', 'Still want help with your request?'); -- the text's email fallback
+insert into speed select 4, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail02', 'Still need help, Maria?');
+select is((select array_agg(went order by n) from speed where n > 0), array['go', 'go', 'OB053', 'OB053'],
+          'EN504: Speed to lead for a prospect''s form: its staff notice and its auto-confirmation go, its two follow-ups are refused');
+update enrollments set status = 'completed', ended_at = now() where id = (select went::bigint from speed where n = 0);
+-- a first email that did not go: its retry is still the first
+delete from speed;
+insert into speed select 0, pg_temp.new_run('Speed to lead', pg_temp.id('maria.contact'), 'lead.received');
+insert into speed select 1, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail01', 'Trifecta got your request', 'transactional', 1, 'failed');
+insert into speed select 2, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail01', 'Trifecta got your request', 'transactional', 2);
+insert into speed select 3, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail02', 'Still need help, Maria?');
+select is((select array_agg(went order by n) from speed where n > 0), array['go', 'go', 'OB053'],
+          'EN504: a first email that failed leaves the mark for its retry, and the run''s next email is refused');
+update enrollments set status = 'completed', ended_at = now() where id = (select went::bigint from speed where n = 0);
+-- a run the cancellation started (Carl booked, then cancelled): a text it sent first, then its cancellation confirmation, then another email
+delete from speed;
+insert into speed select 0, pg_temp.new_run('EN503 runs', pg_temp.id('carl.contact'), 'appointment.cancelled');
+insert into step_runs (client_id, enrollment_id, node_id, visit_no, status) select a, (select went::bigint from speed where n = 0), 'n_text01', 1, 'done' from fx;
+insert into messages (client_id, contact_id, enrollment_id, step_run_id, channel, direction, purpose, status, provider, body)
+  select x.client_id, pg_temp.id('carl.contact'), x.enrollment_id, x.id, 'sms', 'out', 'transactional', 'sent', 'twilio', 'B'
+  from step_runs x where x.enrollment_id = (select went::bigint from speed where n = 0) and x.node_id = 'n_text01';
+update step_runs x set message_id = m.id from messages m
+where m.step_run_id = x.id and x.enrollment_id = (select went::bigint from speed where n = 0) and x.node_id = 'n_text01';
+insert into speed select 1, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail01', 'Your booking is cancelled');
+insert into speed select 2, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail02', 'Book again?');
+select is((select array_agg(went order by n) from speed where n > 0), array['go', 'OB053'],
+          'EN504: its cancellation confirmation goes (a text before it does not count), a later email in that run is refused');
+update enrollments set status = 'completed', ended_at = now() where id = (select went::bigint from speed where n = 0);
 
 -- ---------------------------------------------------------------- the booked call and after (spec R6d "Booking")
 

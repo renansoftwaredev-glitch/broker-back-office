@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(40);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -206,6 +206,22 @@ select is(pg_temp.waiting_alerts(), array[5, 5, 0], 'M7: once a real agency is t
 select is((select count(*)::int from health_problems h where h.id in (select id from waiting) and h.alerted_at is null), 0, 'M7: and marks them alerted');
 select private.health_check();
 select is(pg_temp.waiting_alerts(), array[5, 5, 0], 'M7: no alert goes twice');
+-- fix round 2 (EN504, re-review R2): an alert client in Deleted tells nobody (notification_add skips it), so the problem stays unalerted
+-- until the client is back, then alerts on the next check
+update clients set deleted_at = now() where name = 'Kite Plumbing';
+set local role service_role;
+select public.webhook_failure_record('stripe', (select kite from fx), 'evt_client_gone', 'DB_23502', 'payment');
+reset role;
+create temp table gone as select h.id from health_problems h where h.resolved_at is null and h.todo like '%evt\_client\_gone%';
+select is((select array[count(*)::int, count(*) filter (where h.alerted_at is null)::int,
+                        (select count(*)::int from private.notification_keys k, gone g where k.engine_key like 'health:' || g.id || ':%')]
+           from health_problems h where h.id in (select id from gone)),
+          array[1, 1, 0], 'R2: with the alert client in Deleted, a new problem opens unalerted and nobody is told');
+update clients set deleted_at = null where name = 'Kite Plumbing';
+select private.health_check();
+select is((select array[count(*)::int, count(*) filter (where k.engine_key = 'health:' || g.id || ':11111111-1111-1111-1111-111111111111')::int]
+           from private.notification_keys k, gone g where k.engine_key like 'health:' || g.id || ':%'),
+          array[1, 1], 'R2: once the client is back, the next check alerts Trifecta''s owner');
 
 -- ---------------------------------------------------------------- Health words for any member of Trifecta's own account (EN502 M1)
 -- public.outreach_attention (HQ's "Outreach needs you", Sending today) shows the open problems of the account's own domains, mailboxes and
