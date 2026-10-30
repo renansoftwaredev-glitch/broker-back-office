@@ -21,9 +21,11 @@
 --  * M1 (accepted): public.outreach_attention shows open Health words to any member (with MFA) of Trifecta's own account, not only its
 --    owners. Acceptable: it reads only the problems of that account's own domains, mailboxes and light checks and the platform's imports,
 --    whose words name no client (health_privacy.test.sql pins those kinds).
+--  * EN503: C249 holds for the email a person or a workflow starts; a system email that the prospect's own action or a sales step starts
+--    (a signing email, the engine's invoice send, a run the contact's own form or a booking event started) still goes (last section).
 -- Re-created from their newest bodies (grants restated, same signatures, so no overloads): public.webhook_failure_record,
--- public.health_problem_done, private.health_check, public.business_audit_reply_start, private.resend_replies_set, private.send_gate.
--- New: private.platform_agency_id, private.health_alert.
+-- public.health_problem_done, private.health_check, public.business_audit_reply_start, private.resend_replies_set, private.send_gate,
+-- public.message_begin, public.engine_begin, public.signing_message_begin. New: private.platform_agency_id, private.health_alert.
 
 -- ---------------------------------------------------------------- P1: Health is Trifecta's own
 
@@ -612,7 +614,7 @@ comment on column public.connections.replies_off_at is
 -- ---------------------------------------------------------------- C249: OB053 for every sender (newest body: 20261029141220)
 
 -- As in 20261029141220_outreach_send_later.sql, with step 4c: the OB053 rule for any email to a prospect that is not the prospecting
--- engine's own.
+-- engine's own, but a system email (fix round, EN503: p_outreach {"system": true} for any other purpose, below).
 create or replace function private.send_gate(p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint,
                                   p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamptz, p_outreach jsonb) returns jsonb
 language plpgsql set search_path = ''
@@ -911,9 +913,11 @@ begin
     return private.gate_result('block', 'EMAIL_BOUNCED', null, 'none', v_first);
   end if;
   -- 4c Task R6f-3 (carry C249): an email to a prospect of Trifecta's own account who is no customer and has booked no call goes only as the
-  -- answer on Replies (the prospecting engine's own, above), whoever sends it: a workflow's email step or the engine's own send too, in
-  -- OB053's words, with a task for a person (a person's own is refused before this, by message_begin)
-  if p_channel = 'email' and private.outreach_answered_only(p_client_id, p_contact_id) then
+  -- answer on Replies (the prospecting engine's own, above), whoever sends it: a workflow's email step or Auto-pilot too, in OB053's words,
+  -- with a task for a person (a person's own is refused before this, by message_begin). Fix round (EN503): but a system email that the
+  -- prospect's own action or a sales step starts (p_outreach {"system": true}, which only trusted callers pass: the signing emails, the
+  -- engine's invoice send, a run the contact's own form or a booking event started)
+  if p_channel = 'email' and (p_outreach -> 'system') is distinct from 'true'::jsonb and private.outreach_answered_only(p_client_id, p_contact_id) then
     return private.gate_result('block', 'OB053', null, 'task', v_first);
   end if;
   -- 5
@@ -964,3 +968,366 @@ exception
 end;
 $$;
 revoke execute on function private.send_gate(bigint, bigint, text, text, bigint, text, text, boolean, timestamptz, jsonb) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- C249 fix round (EN503): system emails reach a prospect
+
+-- C249 refuses the email a person or a workflow starts; a system email that the prospect's own action or a sales step starts still goes.
+-- The send gate reads which one an email is from {"system": true} in its last argument (any purpose but outreach), which only these
+-- callers pass, each from what only trusted code sets:
+--  * the signing emails (signing_message_begin: the request to sign, its reminders and turns, the signed copy, the cancellation notice; a
+--    bulk send's own check, signing_bulk_send, stays as it was: a person reaching many contacts at once);
+--  * the engine's invoice send (message_begin, "system": "invoice" from src/lib/payments/send.ts, never with a person or Auto-pilot);
+--  * a run that the contact's own form (lead.received) or a booking event (appointment.*: the booking lifecycle, the cancellation
+--    confirmation included) started (engine_begin, from the run's event; never from the step's send).
+-- ponytail: every email of such a run is a system email, not only its first; a step-level mark if a form's run grows a sales sequence.
+-- Re-created from their newest bodies (grants restated, same signatures): public.message_begin (20261029032540),
+-- public.engine_begin (20261027064349), public.signing_message_begin (20261013200806).
+
+create or replace function public.message_begin(p_client_id bigint, p_contact_id bigint, p_send jsonb) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_channel text := p_send ->> 'channel';
+  v_purpose text := p_send ->> 'purpose';
+  v_assist text := p_send ->> 'ai_assist';
+  v_request uuid;
+  v_user uuid;
+  v_phone text;
+  v_email text;
+  v_gate jsonb;
+  v_found public.messages;
+  v_message bigint;
+  v_check public.outreach_checks;
+  v_lead public.outbound_leads;
+  v_parts text[];
+  v_booking text;
+  v_system boolean;
+begin
+  if p_send is null or jsonb_typeof(p_send) <> 'object' or v_channel is null or v_channel not in ('sms', 'email')
+     or v_purpose is null or v_purpose not in ('marketing', 'transactional', 'outreach') or p_send ->> 'body' is null
+     or p_send ->> 'request_id' is null then
+    raise exception 'p_send is not a customer message with a request id' using errcode = '22023';
+  end if;
+  -- Task R6c-1: outreach is email only
+  if v_purpose = 'outreach' and v_channel <> 'email' then
+    raise exception 'Outreach is sent by email only.' using errcode = '22023';
+  end if;
+  -- fix round 1 (EN454 M5): an outreach email never goes as send anyway
+  if v_purpose = 'outreach' and coalesce((p_send ->> 'send_anyway')::boolean, false) then
+    raise exception 'Outreach never goes as send anyway.' using errcode = '22023';
+  end if;
+  -- Task R4c-2: only Auto-pilot's own send (no member) is marked here, with what it used
+  if v_assist is not null and (v_assist <> 'auto' or p_send ->> 'user_id' is not null or coalesce(jsonb_typeof(p_send -> 'ai_sources'), '') <> 'object'
+                               or coalesce(p_send ->> 'reply_to', '') !~ '^[0-9]{1,18}$') then
+    raise exception 'only Auto-pilot''s own send is marked as it begins, with what it used and the text it answers' using errcode = '22023';
+  end if;
+  v_request := (p_send ->> 'request_id')::uuid;
+  v_user := (p_send ->> 'user_id')::uuid;
+  -- R6f-3 fix round (EN503): the engine's own invoice send (src/lib/payments/send.ts, server code) is a system email, which the send gate
+  -- lets reach a prospect (C249); never Auto-pilot's (a person's own email to a prospect is refused below, before the gate)
+  v_system := coalesce(p_send ->> 'system' = 'invoice', false) and v_assist is null;
+  if not exists (select 1 from public.clients c where c.id = p_client_id and c.deleted_at is null) then
+    raise exception 'The client was not found' using errcode = '23503';
+  end if;
+  if v_user is not null and p_client_id not in (select private.client_ids_of(v_user)) then
+    raise exception 'That person does not work on this client.' using errcode = 'EN001';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('send:' || p_contact_id, 0));
+  select * into v_found from public.messages m where m.client_id = p_client_id and m.request_id = v_request;
+  if found then
+    return jsonb_build_object('existing', v_found.status, 'message_id', v_found.id);
+  end if;
+  -- locked for share to the end of this call: the address the gate checks is the one returned
+  select k.phone, k.email into v_phone, v_email from public.contacts k where k.id = p_contact_id and k.client_id = p_client_id for share;
+  if not found then
+    raise exception 'The contact was not found' using errcode = '23503';
+  end if;
+  -- Task R6d-2 (R6d-1 concern 5): a person's own email to a prospect of Trifecta's own account who has booked no call goes only as the
+  -- answer on Replies, from the outreach mailbox and through its gate
+  if v_user is not null and v_channel = 'email' and v_purpose <> 'outreach' and private.outreach_answered_only(p_client_id, p_contact_id) then
+    raise exception 'This prospect is answered from Prospecting, Replies.' using errcode = 'OB053';
+  end if;
+  -- Task R6c-1 (EN428 C4): an outreach email is the text of a passed check of this contact's lead, from a mailbox, with the footer
+  if v_purpose = 'outreach' then
+    if coalesce(p_send ->> 'check_id', '') ~ '^[1-9][0-9]{0,17}$' then
+      select * into v_check from public.outreach_checks c where c.client_id = p_client_id and c.id = (p_send ->> 'check_id')::bigint for share;
+      select * into v_lead from public.outbound_leads l where l.client_id = p_client_id and l.id = v_check.lead_id;
+    end if;
+    -- fix round 1 (EN453, EN454 I1): approved by a person (approved_at; approved_by is set null when a login is removed)
+    if v_check.id is null or not v_check.passed or v_check.approved_at is null or v_lead.contact_id is distinct from p_contact_id then
+      raise exception 'Outreach needs a passed and approved check of this contact''s lead.' using errcode = 'OB010';
+    end if;
+    -- the footer is the body's last paragraph; the hash is of the subject, a blank line and the body above it. Task R6d-2: an answer may
+    -- carry its one-time booking link as a paragraph of its own just above the footer (made when it is sent, so never checked or stored
+    -- in the clear); the gate checks the link
+    if v_check.kind = 'answer' then
+      v_parts := regexp_match(p_send ->> 'body', '^(.*)\n\n(If it helps to talk it through, pick a time that suits you: (https?://[^[:space:]]+)\. The link works for one booking within 7 days\.)\n\n([^\n]*)$');
+      if v_parts is not null then
+        v_booking := v_parts[3];
+        v_parts := array[v_parts[1], v_parts[4]];
+      end if;
+    end if;
+    v_parts := coalesce(v_parts, regexp_match(p_send ->> 'body', '^(.*)\n\n([^\n]*)$'));
+    if v_parts is null or v_check.content_sha256 is distinct from
+         encode(sha256(convert_to((p_send ->> 'subject') || E'\n\n' || v_parts[1], 'UTF8')), 'hex') then
+      raise exception 'Outreach is sent exactly as checked.' using errcode = 'OB010';
+    end if;
+    if coalesce(p_send ->> 'mailbox_id', '') !~ '^[1-9][0-9]{0,17}$' then
+      raise exception 'Outreach is sent from a mailbox.' using errcode = 'OB010';
+    end if;
+    -- spec "Footer": "{Person}, {company_name}, {postal address}. This is a sales email from {company_name}. Why you got it: we looked at
+    -- {site} on {date}. Not interested? Reply "stop" or use this link and we will not email you again: {link}." (R6c-3 checks its token)
+    if v_parts[2] ~ '[[:cntrl:]]' or strpos(v_parts[2], ', ' || v_check.company_name || ', ') < 2
+       or strpos(v_parts[2], '. This is a sales email from ' || v_check.company_name || '. Why you got it: we looked at ') = 0
+       or v_parts[2] !~ '\. Not interested\? Reply "stop" or use this link and we will not email you again: https?://[^[:space:]]+\.$'
+       -- fix round 1 (EN454 M1): the postal address, between the sender line and the sales sentence, is not blank (carry C217: R6c-3
+       -- compares the whole footer, the postal address and the site and day included, and checks its words)
+       or btrim(split_part(substr(v_parts[2], strpos(v_parts[2], ', ' || v_check.company_name || ', ') + char_length(v_check.company_name) + 4),
+                           '. This is a sales email from ', 1)) = '' then
+      raise exception 'Outreach ends with the footer.' using errcode = 'OB010';
+    end if;
+  end if;
+  if v_assist = 'auto' and exists (select 1 from public.messages m
+                                   where m.client_id = p_client_id and m.contact_id = p_contact_id and m.direction = 'out'
+                                     and m.sent_by is not null and m.id > (p_send ->> 'reply_to')::bigint) then
+    return jsonb_build_object('go', false, 'decision', 'block', 'reason', 'STAFF_REPLIED');
+  end if;
+  -- Task R6c-3: the gate's outreach branch reads the outreach email (its check, mailbox, subject, footer and token, who pressed Send); Task
+  -- R6d-2: an answer's Gmail thread and booking link
+  v_gate := private.send_gate(p_client_id, p_contact_id, v_channel, v_purpose, null, p_send ->> 'kind', p_send ->> 'content_class',
+                              coalesce((p_send ->> 'send_anyway')::boolean, false), now(),
+                              case when v_purpose = 'outreach' then
+                                jsonb_build_object('check_id', v_check.id, 'mailbox_id', (p_send ->> 'mailbox_id')::bigint, 'subject', p_send ->> 'subject',
+                                                   'footer', v_parts[2], 'token', p_send ->> 'unsubscribe_token', 'user_id', v_user,
+                                                   'extra', p_send ?| array['to', 'cc', 'bcc'], 'thread_id', p_send ->> 'thread_id', 'booking_link', v_booking)
+                              when v_system then '{"system": true}'::jsonb
+                              end);
+  -- the gate checks a text's number (NO_PHONE); an email needs an address too
+  if v_gate ->> 'decision' = 'send' and v_channel = 'email' and v_email is null then
+    v_gate := v_gate || '{"decision": "block", "reason": "NO_EMAIL", "fallback": "task"}';
+  end if;
+  if v_gate ->> 'decision' is distinct from 'send' then
+    return jsonb_build_object('go', false) || v_gate;
+  end if;
+  -- Ruling EN363: Auto-pilot never takes the contact's last text of the day (send_gate's CAP_SMS count over 24 hours), so the person it hands
+  -- over to can always reply ({go: false, reason: LAST_TEXT})
+  if v_assist = 'auto' and v_channel = 'sms'
+     and (select count(*) from public.messages m
+          where m.client_id = p_client_id and m.contact_id = p_contact_id and m.direction = 'out' and m.channel = 'sms'
+            and m.status = any (array['sending', 'sent', 'delivered', 'unknown', 'demo']) and m.created_at > now() - interval '24 hours') + 1
+         >= (select s.sms_per_day from public.messaging_settings s where s.client_id = p_client_id) then
+    return jsonb_build_object('go', false, 'decision', 'block', 'reason', 'LAST_TEXT');
+  end if;
+
+  -- the redact_message trigger stores the masked copy (Task 5)
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, kind, status, provider, subject, body, request_id, sent_by,
+                               ai_assist, ai_sources, check_id, content_sha256, mailbox_id, address_source)
+  values (p_client_id, p_contact_id, v_channel, 'out', v_purpose, p_send ->> 'kind', 'sending', p_send ->> 'provider', p_send ->> 'subject',
+          p_send ->> 'body', v_request, v_user, v_assist, case when v_assist is not null then p_send -> 'ai_sources' end,
+          v_check.id, v_check.content_sha256, case when v_purpose = 'outreach' then (p_send ->> 'mailbox_id')::bigint end, v_lead.address_source)
+  returning id into v_message;
+  -- Task R6c-3: the message's unsubscribe link (its token's hash and the block hash of the address it goes to; never expires). The lead is
+  -- contacted once the email went (fix round 1, EN457 M10: private.outreach_lead_contacted)
+  if v_purpose = 'outreach' and coalesce(p_send ->> 'unsubscribe_token', '') ~ '^[A-Za-z0-9_-]{43}$' then
+    insert into private.outreach_links (token_sha256, client_id, message_id, email_sha256)
+    values (sha256(convert_to(p_send ->> 'unsubscribe_token', 'UTF8')), p_client_id, v_message, private.email_hash(private.email_canonical(v_email)));
+  end if;
+  -- carry C216: a demo agency's outreach is recorded as a demo send, as every demo send is (message_finish's demo path: status demo, sent_at,
+  -- the timeline line), and is never handed to a sender: no go and no address
+  if v_purpose = 'outreach' and exists (select 1 from public.clients c join public.agencies g on g.id = c.agency_id where c.id = p_client_id and g.is_demo) then
+    perform public.message_finish(p_client_id, v_message, 'sent', 'demo', null);
+    return jsonb_build_object('go', false, 'decision', 'demo', 'message_id', v_message);
+  end if;
+  return jsonb_build_object('go', true, 'message_id', v_message, 'first_sms', coalesce((v_gate ->> 'first_sms')::boolean, false),
+                            'to', to_jsonb(case when v_channel = 'sms' then v_phone else v_email end));
+end;
+$$;
+revoke execute on function public.message_begin(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.message_begin(bigint, bigint, jsonb) to service_role;
+
+create or replace function public.engine_begin(p_client_id bigint, p_enrollment_id bigint, p_lock timestamptz, p_node_id text, p_visit_no int,
+                                    p_provider text, p_send jsonb) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  r public.enrollments;
+  s public.step_runs;
+  v_channel text := p_send ->> 'channel';
+  v_purpose text := p_send ->> 'purpose';
+  v_users uuid[];
+  v_phone text;
+  v_email text;
+  v_gate jsonb := '{"first_sms": false}';
+  v_to jsonb;
+  v_step bigint;
+  v_message bigint;
+  v_begun jsonb;
+begin
+  r := private.engine_lease(p_client_id, p_enrollment_id, p_lock);
+  -- an expired lease may be claimed again at any moment: no step begins on it
+  if r.id is null or r.node_id is distinct from p_node_id or r.visit_no is distinct from p_visit_no or r.locked_until <= now() then
+    return '{"applied": false, "reason": "STALE"}';
+  end if;
+  if r.visit_no >= 500 then
+    return private.engine_loop_pause(r);
+  end if;
+
+  select * into s from public.step_runs x where x.enrollment_id = r.id and x.node_id = r.node_id and x.visit_no = r.visit_no;
+  if found then
+    return jsonb_build_object('existing', s.status, 'step_run_id', s.id, 'message_id', s.message_id);
+  end if;
+
+  if p_send is not null then
+    if jsonb_typeof(p_send) <> 'object' or v_channel is null or v_channel not in ('sms', 'email')
+       or v_purpose is null or v_purpose not in ('marketing', 'transactional', 'internal', 'outreach') or p_send ->> 'body' is null then
+      raise exception 'p_send is not a message' using errcode = '22023';
+    end if;
+    if p_send ? 'tag' and (jsonb_typeof(p_send -> 'tag') <> 'string' or char_length(btrim(p_send ->> 'tag')) not between 1 and 50 or v_purpose = 'internal') then
+      raise exception 'a message''s tag is 1 to 50 characters, on a message to a customer' using errcode = '22023';
+    end if;
+    if v_purpose = 'outreach' then
+      -- Task R6c-3: the one way out for prospecting email (message_begin: the check, the footer, the gate); a new request each try, since a
+      -- step begins once (its step run) and a freed step's message failed
+      if r.contact_id is null or p_send ? 'tag' or p_send ? 'request_id' then
+        raise exception 'an outreach email is to the run''s contact, with no tag, and begins with its own request' using errcode = '22023';
+      end if;
+      v_begun := public.message_begin(r.client_id, r.contact_id, p_send || jsonb_build_object('request_id', gen_random_uuid()));
+      if v_begun ->> 'decision' = 'demo' then
+        v_to := null; -- recorded as a demo send by message_begin; nothing to hand over
+      elsif coalesce((v_begun ->> 'go')::boolean, false) then
+        v_message := (v_begun ->> 'message_id')::bigint;
+        v_to := v_begun -> 'to';
+      else
+        return jsonb_build_object('go', false) || (v_begun - 'go');
+      end if;
+    elsif v_purpose = 'internal' then
+      -- a staff notice: no gate and no send lock; members who reach the client only (Task 82 adds texts)
+      if v_channel <> 'email' or jsonb_typeof(p_send -> 'to_user_ids') is distinct from 'array' then
+        raise exception 'a staff notice is an email to members' using errcode = '22023';
+      end if;
+      v_users := array(select x::uuid from jsonb_array_elements_text(p_send -> 'to_user_ids') as x);
+      if cardinality(v_users) = 0 then
+        raise exception 'a staff notice needs a member' using errcode = '22023';
+      end if;
+      if exists (select 1 from unnest(v_users) as u where r.client_id not in (select private.client_ids_of(u))) then
+        raise exception 'That person does not work on this client.' using errcode = 'EN001';
+      end if;
+      select coalesce(jsonb_agg(u.email order by u.email), '[]'::jsonb) into v_to
+      from auth.users u where u.id = any (v_users) and u.email is not null;
+      if jsonb_array_length(v_to) = 0 then
+        raise exception 'None of these members has an email address' using errcode = '22023';
+      end if;
+    else
+      if r.contact_id is null then
+        raise exception 'A message to a customer needs the run''s contact' using errcode = '23514';
+      end if;
+      perform pg_advisory_xact_lock(hashtextextended('send:' || r.contact_id, 0));
+      -- locked for share to the end of this call: the address the gate checks is the one returned
+      select k.phone, k.email into v_phone, v_email from public.contacts k where k.id = r.contact_id for share;
+      -- R6f-3 fix round (EN503): a run the contact's own form (lead.received) or a booking event started sends as a system email, which the
+      -- send gate lets reach a prospect (C249): read from the run's event, which only the engine records, never from the step's send
+      v_gate := private.send_gate(r.client_id, r.contact_id, v_channel, v_purpose, r.workflow_id, p_send ->> 'kind', p_send ->> 'content_class',
+                                  coalesce((p_send ->> 'send_anyway')::boolean, false), now(),
+                                  case when exists (select 1 from private.automation_events e
+                                                    where e.id = r.caused_by_event_id and e.client_id = r.client_id and e.contact_id = r.contact_id
+                                                      and (e.kind = 'lead.received' or e.kind like 'appointment.%'))
+                                       then '{"system": true}'::jsonb end);
+      -- the gate checks a text's number (NO_PHONE); an email needs an address too
+      if v_gate ->> 'decision' = 'send' and v_channel = 'email' and v_email is null then
+        v_gate := v_gate || '{"decision": "block", "reason": "NO_EMAIL", "fallback": "task"}';
+      end if;
+      if v_gate ->> 'decision' is distinct from 'send' then
+        return jsonb_build_object('go', false) || v_gate;
+      end if;
+      v_to := to_jsonb(case when v_channel = 'sms' then v_phone else v_email end);
+      -- Task 92-8 fix round 1 (review I-1): the step's "tag when it goes" must fit. A contact with 50 tags (the most a contact holds) who
+      -- lacks it is held as the gate holds (TAGS_FULL, a day [A] as ZONE_NEEDED, a task for staff): nothing goes, so the ask is never sent
+      -- without its "asked" mark. The tag itself is added when the outcome is recorded (engine_finish, review M-1).
+      if p_send ? 'tag' and exists (select 1 from public.contacts k
+                                    where k.id = r.contact_id and not btrim(p_send ->> 'tag') = any (k.tags) and cardinality(k.tags) >= 50) then
+        return jsonb_build_object('go', false, 'decision', 'hold', 'reason', 'TAGS_FULL', 'until', now() + interval '24 hours', 'fallback', 'task');
+      end if;
+    end if;
+  end if;
+
+  insert into public.step_runs (client_id, enrollment_id, node_id, visit_no, status, attempt, provider, lease_until, tag_when_sent)
+  values (r.client_id, r.id, r.node_id, r.visit_no, 'started', r.attempt, p_provider, r.locked_until, btrim(p_send ->> 'tag'))
+  returning id into v_step;
+  if v_purpose = 'outreach' then
+    -- Task R6c-3: message_begin wrote the email; it joins this run and step
+    if v_message is not null then
+      update public.messages m set enrollment_id = r.id, step_run_id = v_step where m.client_id = r.client_id and m.id = v_message;
+      update public.step_runs x set message_id = v_message where x.id = v_step;
+    end if;
+  elsif p_send is not null then
+    -- the redact_message trigger stores the masked copy (Task 5)
+    insert into public.messages (client_id, contact_id, enrollment_id, step_run_id, channel, direction, purpose, kind, status, provider,
+                                 subject, body)
+    values (r.client_id, case when v_purpose <> 'internal' then r.contact_id end, r.id, v_step, v_channel, 'out', v_purpose, p_send ->> 'kind',
+            'sending', p_provider, p_send ->> 'subject', p_send ->> 'body')
+    returning id into v_message;
+    update public.step_runs x set message_id = v_message where x.id = v_step;
+  end if;
+  return jsonb_build_object('go', true, 'step_run_id', v_step, 'message_id', v_message,
+                            'first_sms', coalesce((v_gate ->> 'first_sms')::boolean, false), 'to', v_to);
+end;
+$$;
+revoke execute on function public.engine_begin(bigint, bigint, timestamptz, text, int, text, jsonb) from public, anon, authenticated;
+grant execute on function public.engine_begin(bigint, bigint, timestamptz, text, int, text, jsonb) to service_role;
+
+create or replace function public.signing_message_begin(p_client_id bigint, p_signer_id bigint, p_kind text, p_subject text, p_body text) returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  s public.signing_signers;
+  r public.signing_requests;
+  v_gate jsonb;
+  v_message bigint;
+begin
+  if p_kind is null or p_kind not in ('signing_request', 'signing_reminder', 'signing_done', 'signing_turn', 'signing_cancelled') then
+    raise exception 'not a signing email' using errcode = '22023';
+  end if;
+  if p_kind = 'signing_done' then
+    select x.* into s from public.signing_signers x join public.signing_requests q on q.id = x.request_id join public.clients c on c.id = x.client_id
+    where x.id = p_signer_id and x.client_id = p_client_id and x.status = 'signed' and q.status = 'signed' and c.deleted_at is null;
+    if s.id is null then
+      raise exception 'This document can no longer be signed.' using errcode = 'SG005';
+    end if;
+  elsif p_kind = 'signing_cancelled' then
+    select x.* into s from public.signing_signers x join public.signing_requests q on q.id = x.request_id join public.clients c on c.id = x.client_id
+    where x.id = p_signer_id and x.client_id = p_client_id and q.status in ('declined', 'voided', 'paper_requested') and c.deleted_at is null
+      and exists (select 1 from public.signing_events e where e.signer_id = x.id and e.kind in ('sent', 'link_sent'));
+    if s.id is null then
+      raise exception 'This document can no longer be signed.' using errcode = 'SG005';
+    end if;
+  else
+    s := private.signing_open(p_client_id, p_signer_id);
+  end if;
+  select * into r from public.signing_requests x where x.id = s.request_id;
+  if s.contact_id is not null and s.email is not null then
+    perform pg_advisory_xact_lock(hashtextextended('send:' || s.contact_id, 0));
+    -- R6f-3 fix round (EN503): a signing email is a system email (a sales step), which the send gate lets reach a prospect (C249)
+    v_gate := private.send_gate(p_client_id, s.contact_id, 'email', 'transactional', null, p_kind, 'document', false, now(), '{"system": true}');
+  elsif s.email is null or (s.user_id is null and r.contact_id is null) then
+    v_gate := '{"decision": "block", "reason": "NO_EMAIL"}';
+  elsif exists (select 1 from public.messaging_settings m where m.client_id = p_client_id and coalesce((m.holds ->> 'all')::boolean, false)) then
+    v_gate := '{"decision": "block", "reason": "COUNSEL_HOLD"}';
+  else
+    v_gate := '{"decision": "send"}';
+  end if;
+  if v_gate ->> 'decision' is distinct from 'send' then
+    perform private.signing_event(p_client_id, s.id, 'email_blocked', null, null, s.email,
+                                  jsonb_build_object('code', v_gate ->> 'reason', 'decision', v_gate ->> 'decision'));
+    return jsonb_build_object('go', false, 'decision', v_gate ->> 'decision', 'reason', v_gate ->> 'reason');
+  end if;
+  insert into public.messages (client_id, contact_id, channel, direction, purpose, kind, status, provider, subject, body)
+  values (p_client_id, s.contact_id, 'email', 'out', 'transactional', p_kind, 'sending',
+          (select m.email_provider from public.messaging_settings m where m.client_id = p_client_id), p_subject, p_body)
+  returning id into v_message;
+  insert into private.signing_messages (message_id, signer_id) values (v_message, s.id);
+  return jsonb_build_object('go', true, 'message_id', v_message, 'to', s.email);
+end;
+$$;
+revoke execute on function public.signing_message_begin(bigint, bigint, text, text, text) from public, anon, authenticated;
+grant execute on function public.signing_message_begin(bigint, bigint, text, text, text) to service_role;

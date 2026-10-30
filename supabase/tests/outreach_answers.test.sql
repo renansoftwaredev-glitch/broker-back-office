@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(166);
+select plan(173);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -679,13 +679,14 @@ insert into appointments (client_id, contact_id, calendar_id, title, starts_at, 
 select a, pg_temp.id('carl.contact'), cal, 'Discovery call', t + interval '1 day', t + interval '1 day 30 minutes', 'cancelled' from fx;
 select throws_ok(format('select pg_temp.member_email(%s)', pg_temp.id('carl.contact')), 'OB053', null, 'a prospect who booked and then cancelled is still answered from Replies');
 -- Task R6f-3 (carry C249): the send gate keeps the same rule for every email to such a prospect that is not the prospecting engine's own:
--- a workflow's email step or the engine's own send (no person) is refused with OB053 too, and a person is asked to act (a task)
+-- a workflow's email step or any other send with no person is refused with OB053 too, and a person is asked to act (a task); fix round
+-- (EN503): except the system emails the prospect's own action or a sales step starts (below)
 create function pg_temp.gate_email(p_contact bigint, p_channel text default 'email') returns jsonb language sql as $$
   select private.send_gate((select a from fx), p_contact, p_channel, 'transactional', null, null, null, false, now(), null) $$;
 select is((select (b ->> 'decision') || ':' || (b ->> 'reason') || ':' || (b ->> 'fallback')
            from (select public.message_begin((select a from fx), pg_temp.id('maria.contact'),
                    jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Your visit', 'body', 'B', 'request_id', gen_random_uuid())) b) x),
-          'block:OB053:task', 'C249: the engine''s own email (no person) to a prospect is refused too');
+          'block:OB053:task', 'C249: an email with no person to a prospect is refused too');
 select is(array[pg_temp.gate_email(pg_temp.id('maria.contact')) ->> 'reason', pg_temp.gate_email(pg_temp.id('carl.contact')) ->> 'reason'],
           array['OB053', 'OB053'], 'C249: so is a workflow''s email step, to one who booked no call or booked and then cancelled');
 -- (Maria agreed to texts about her booking, so a text gets past the consent check to where this rule would stand)
@@ -695,6 +696,75 @@ select is(array[coalesce(pg_temp.gate_email((select id from contacts where first
                 coalesce(pg_temp.gate_email(pg_temp.id('wanda.contact')) ->> 'reason', 'none') <> 'OB053',
                 coalesce(pg_temp.gate_email(pg_temp.id('maria.contact'), 'sms') ->> 'reason', 'none') <> 'OB053'],
           array[true, true, true], 'C249: never to anyone else, to a prospect who became a customer, or by text');
+
+-- Fix round (Ruling EN503): C249 refuses the email a person or a workflow starts; a system email that the prospect's own action or a sales
+-- step starts still reaches them. Only trusted code says which one an email is: the signing emails themselves, the engine's invoice send
+-- (message_begin's "system": "invoice", which only server code writes and never with a person or Auto-pilot), and a run that the
+-- contact's own form (lead.received) or a booking event started (its event, which only the engine records); never a step's own send.
+insert into workflows (client_id, name, draft, enabled, trigger_kinds) select a, 'EN503 runs', '{}', true, '{manual}' from fx;
+insert into workflow_versions (client_id, workflow_id, version, definition)
+  select a, w.id, 1, '{"nodes": [{"id": "n_mail01", "type": "action", "kind": "send_email", "purpose": "transactional", "params": {}}]}'
+  from fx, workflows w where w.name = 'EN503 runs';
+update workflows w set current_version_id = v.id from workflow_versions v where v.workflow_id = w.id and w.name = 'EN503 runs';
+-- a run of that workflow for p_contact started by an event of p_kind about p_about (the engine's record), at its email step: what
+-- engine_begin answers for the step's email (p_send added to it)
+create function pg_temp.run_email(p_contact bigint, p_kind text, p_send jsonb default '{}', p_about bigint default null) returns jsonb
+language plpgsql as $$
+declare
+  v_event bigint;
+  v_run bigint;
+  v_begun jsonb;
+begin
+  insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+  values ((select a from fx), p_kind, 'test', gen_random_uuid()::text, 'contact', coalesce(p_about, p_contact), coalesce(p_about, p_contact), '{}')
+  returning id into v_event;
+  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, visit_no, next_run_at,
+                                  caused_by_event_id, locked_until)
+  select w.client_id, w.id, w.current_version_id, p_contact, 'contact', p_contact, 'n_mail01', 1, now(), v_event, clock_timestamp() + interval '120 seconds'
+  from public.workflows w where w.name = 'EN503 runs'
+  returning id into v_run;
+  v_begun := public.engine_begin((select a from fx), v_run, (select e.locked_until from public.enrollments e where e.id = v_run), 'n_mail01', 1, 'gmail',
+                                 '{"channel": "email", "purpose": "transactional", "subject": "Hello", "body": "Hi", "send_anyway": true}'::jsonb || p_send);
+  update public.enrollments e set status = 'completed', ended_at = now() where e.id = v_run; -- one live run per contact: the next one may start
+  return v_begun;
+end $$;
+create function pg_temp.went(p_begun jsonb) returns text language sql as $$
+  select case when (p_begun ->> 'go')::boolean then 'go' else coalesce(p_begun ->> 'reason', 'none') end $$;
+-- a signing request to Maria (the document, the request, Maria its one signer)
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
+  select a, 'contract', 'agreement-1.pdf', 'application/pdf', 100, 'stored', 'staff', '11111111-1111-1111-1111-111111111111', a || '/' || gen_random_uuid() from fx;
+insert into signing_requests (client_id, contact_id, title, source, original_document_id, original_sha256, page_count)
+  select a, pg_temp.id('maria.contact'), 'Service agreement', 'upload', (select id from vault_documents where file_name = 'agreement-1.pdf'), sha256('agreement'::bytea), 1 from fx;
+insert into signing_signers (client_id, request_id, contact_id, email, role, expires_at)
+  select a, (select id from signing_requests where title = 'Service agreement'), pg_temp.id('maria.contact'), 'maria@harborair.example', 'Client', now() + interval '7 days' from fx;
+create function pg_temp.signing(p_kind text) returns text language sql as $$
+  select pg_temp.went(public.signing_message_begin((select a from fx), (select id from public.signing_signers where email = 'maria@harborair.example'),
+                                                   p_kind, 'Please sign', 'B')) $$;
+create function pg_temp.system_email(p_contact bigint, p_send jsonb) returns text language sql as $$
+  select pg_temp.went(public.message_begin((select a from fx), p_contact,
+    jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Invoice 7', 'body', 'B', 'request_id', gen_random_uuid()) || p_send)) $$;
+select is(array[pg_temp.signing('signing_request'), pg_temp.signing('signing_reminder')], array['go', 'go'],
+          'EN503: the signing request and its reminder reach a prospect');
+select is(pg_temp.system_email(pg_temp.id('maria.contact'), '{"system": "invoice"}'), 'go', 'EN503: so does the engine''s invoice send');
+select is(pg_temp.went(pg_temp.run_email(pg_temp.id('maria.contact'), 'lead.received')), 'go', 'EN503: and a form''s auto-confirmation (a run the prospect''s own form started)');
+select is(pg_temp.went(pg_temp.run_email(pg_temp.id('carl.contact'), 'appointment.cancelled')), 'go',
+          'EN503: and the cancellation confirmation (a run the booking''s cancellation started)');
+-- still refused: a workflow's step (a run a person or anything else started), with or without words claiming to be a system email
+select is(array[pg_temp.went(pg_temp.run_email(pg_temp.id('maria.contact'), 'manual')), pg_temp.went(pg_temp.run_email(pg_temp.id('maria.contact'), 'tag.added')),
+                pg_temp.went(pg_temp.run_email(pg_temp.id('maria.contact'), 'manual', '{"system": "invoice"}')),
+                pg_temp.went(pg_temp.run_email(pg_temp.id('maria.contact'), 'manual', '{"system": true}')),
+                pg_temp.went(pg_temp.run_email(pg_temp.id('maria.contact'), 'lead.received', '{}', (select id from contacts where first_name = 'Vic')))],
+          array['OB053', 'OB053', 'OB053', 'OB053', 'OB053'],
+          'EN503: a workflow''s email step to a prospect is refused, whatever its send says, and so is one another contact''s form started');
+-- a person's own send and an Auto-pilot reply, the invoice's words added or not
+select throws_ok(format($$select public.message_begin(%s, %s, jsonb_build_object('channel', 'email', 'purpose', 'transactional', 'subject', 'Invoice 7',
+                   'body', 'B', 'request_id', gen_random_uuid(), 'user_id', '11111111-1111-1111-1111-111111111111', 'system', 'invoice'))$$,
+                 (select a from fx), pg_temp.id('maria.contact')), 'OB053', 'This prospect is answered from Prospecting, Replies.',
+                 'EN503: a person''s own email is refused in OB053''s words, the invoice''s words added too');
+select is(array[pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999"}'),
+                pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999", "system": "invoice"}'),
+                pg_temp.system_email(pg_temp.id('maria.contact'), '{"system": "signing"}')],
+          array['OB053', 'OB053', 'OB053'], 'EN503: an Auto-pilot reply is refused (the prospecting engine answers prospects), and only the invoice is a system email here');
 
 -- ---------------------------------------------------------------- the booked call and after (spec R6d "Booking")
 

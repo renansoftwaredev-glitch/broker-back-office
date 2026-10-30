@@ -105,6 +105,10 @@ export type OneOff = {
   aiSources?: { keys: string[]; messages: number[] };
   // Task R4c-2 review I3: the text an Auto-pilot reply answers; a team member's message after it stops the send (STAFF_REPLIED)
   replyTo?: number;
+  // Task R6f-3 fix round (EN503): the engine's own invoice send (payments/send.ts) is a system email, which the send gate lets reach a
+  // prospect (C249). Server code sets it, never from a request or a workflow step; message_begin never honours it for Auto-pilot, and a
+  // person's own email to a prospect is refused before the gate
+  system?: "invoice";
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -201,6 +205,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     // Task R4c-2: Auto-pilot's mark and what it used, written by message_begin with the message (before the provider call), so an
     // Auto-pilot message is never unmarked; a failed send keeps it
     ...(message.aiAssist === "auto" && { ai_assist: "auto", ai_sources: message.aiSources, reply_to: message.replyTo }),
+    ...(message.system && { system: message.system }),
   };
   // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
   // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.

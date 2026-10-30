@@ -334,6 +334,7 @@ export async function sendIssuedInvoice(
         ...message,
         requestId: lease?.requestId ?? requestId(invoice.id),
         userId: null,
+        system: "invoice", // Task R6f-3 fix round (EN503): a system email, which reaches a prospect too (C249)
         sendAnyway: false, // the engine's send waits for a closed day to end
         values: messageValues(invoice, link),
         masked: { link: "[invoice link]", ...(client.statusOnly && { amount: "[amount]" }) },
