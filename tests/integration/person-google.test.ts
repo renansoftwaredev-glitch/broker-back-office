@@ -193,6 +193,10 @@ test("My calendar: a person's own Google; their busy times block their own slots
   const at16 = must(await as(owner, () => bookAppointment({ calendarId: t.roundRobin, startsAt: iso(day + 16 * HOUR), contactId: t.ana }))).id;
   expect((await appointmentOf(at14)).assigned_user_id).toBe(owner.id);
   expect((await appointmentOf(at16)).assigned_user_id).toBe(staff.id);
+  // busy at 12:00 in their own Google since the last read: the booking reads their day again first, through their own Google
+  mineOf().set("personal2", { id: "personal2", status: "confirmed", start: { dateTime: iso(day + 12 * HOUR) }, end: { dateTime: iso(day + 13 * HOUR) } });
+  const at12 = must(await as(owner, () => bookAppointment({ calendarId: t.roundRobin, startsAt: iso(day + 12 * HOUR), contactId: t.ana }))).id;
+  expect((await appointmentOf(at12)).assigned_user_id).toBe(owner.id);
 
   // C209: the staff member's own booking at 16:00, in their own Google (our event, and a busy copy under another id), never counts twice
   await tick(); // written to their own calendar
@@ -200,7 +204,8 @@ test("My calendar: a person's own Google; their busy times block their own slots
   ok(await admin.from("person_google").update({ next_poll_at: iso(Date.now() - 1_000) }).eq("client_id", t.clientId).select("user_id"), "the own poll is due");
   await tick();
   const held = superuserQuery(`select lower(r)::text as s, upper(r)::text as e from public.calendar_busy b, unnest(b.busy) r where b.client_id = ${t.clientId} and b.user_id = '${staff.id}'`) as { s: string; e: string }[];
-  expect(held.map((r) => [Date.parse(r.s), Date.parse(r.e)])).toEqual([[day + 14 * HOUR, day + 15 * HOUR]]); // 14:00 kept, the copy of 16:00 left out
+  // 12:00 and 14:00 kept, the copy of 16:00 left out
+  expect(held.map((r) => [Date.parse(r.s), Date.parse(r.e)]).sort((a, b) => a[0]! - b[0]!)).toEqual([[day + 12 * HOUR, day + 13 * HOUR], [day + 14 * HOUR, day + 15 * HOUR]]);
 });
 
 test("bookings go to the person's own calendar; a video booking gets one Google Meet link, kept through a move, gone with a cancel", { timeout: 90_000 }, async () => {
@@ -346,6 +351,18 @@ test("C245: a prospecting calendar's reminders carry its video link and \"or cal
   await tick({ providers: { email: email.sender, sms: sms.sender } });
   const words = "Video call: https://meet.example.test/trifecta, or call us at (312) 555-0100";
   expect(email.sent.filter((s) => s.to === "ana@example.test").map((s) => s.body.includes(words))).toEqual([true]);
+});
+
+test("Google refuses a person's own token on a write: their own Google reads broken, the booking says why", { timeout: 60_000 }, async () => {
+  const t = await team("Own refused", null);
+  await connectMine(t.clientId);
+  ok(await admin.from("person_google").update({ next_poll_at: iso(Date.now() + DAY) }).eq("client_id", t.clientId).select("user_id"), "put the own poll off");
+  calendar.revoke(calendar.refreshTokens.at(-1)!);
+  const id = must(await as(owner, () => bookAppointment({ calendarId: t.staffCalendar, startsAt: iso(hourAhead(3, 15)), contactId: t.ana }))).id;
+  await tick();
+  expect(ok(await admin.from("person_google").select("status, last_error_code").eq("client_id", t.clientId).single(), "read the row")).toEqual({ status: "invalid", last_error_code: "GOOGLE_AUTH_REVOKED" });
+  expect(ok(await admin.from("appointments").select("google_sync, google_sync_code").eq("id", id).single(), "read the booking")).toEqual({ google_sync: "failed", google_sync_code: "GOOGLE_AUTH_REVOKED" });
+  expect(ok(await admin.from("connections").select("id").eq("client_id", t.clientId), "the client's connections")).toEqual([]); // nothing of the client's touched
 });
 
 test("Google stops a person's own token: it reads broken, their busy times stop counting, they are emailed once a day; Disconnect revokes it", { timeout: 90_000 }, async () => {
