@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(42);
+select plan(43);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -169,8 +169,8 @@ create function pg_temp.alerts() returns text language sql as $$
 create function pg_temp.problem() returns text language sql as $$
   select string_agg(h.words || '|' || (h.resolved_at is null), ' # ' order by h.id) from public.health_problems h where h.key = 'resend_replies_off:' || pg_temp.id('k') $$;
 select is(pg_temp.off_at(), null, 'C260: replies on: no time they went off');
--- the daily re-check finds the record gone: receiving leaves the scopes
-update connections set scopes = '{}' where client_id = pg_temp.id('k') and provider = 'resend';
+-- the daily re-check finds the record gone: receiving leaves the scopes, with its code (R6f-3, M2)
+update connections set scopes = '{}', last_error_code = 'RESEND_REPLY_RECORD_GONE' where client_id = pg_temp.id('k') and provider = 'resend';
 select ok(pg_temp.off_at() between now() and clock_timestamp(), 'C260: the time replies went off is kept');
 select is(pg_temp.alerts(),
   '11111111-1111-1111-1111-111111111111|/clients/' || pg_temp.id('k') || '/settings/connections|false|Replies to this business''s email are no longer read: Resend no longer '
@@ -194,6 +194,14 @@ select is(pg_temp.off_at(), null, 'C260: replies back on clear the time');
 select is((select read_at is not null from notifications where client_id = pg_temp.id('k')), true, 'C260: the alert is marked read');
 select private.health_check();
 select is((select bool_or(resolved_at is null) from health_problems where key = 'resend_replies_off:' || pg_temp.id('k')), false, 'C260: and the Health problem clears');
+-- R6f-3 (M2): a person's own Connect to a new sending domain writes the scopes without receiving and no replies code until Check again finds
+-- the new record: replies did not go off on their own, so no time, no alert and no Health problem
+update connections set scopes = '{}', last_error_code = null, account_ref = 'hello@kite-new.example' where client_id = pg_temp.id('k') and provider = 'resend';
+select private.health_check();
+select is(array[pg_temp.off_at()::text, (select count(*) from notifications where client_id = pg_temp.id('k') and read_at is null)::text,
+                (select count(*) from health_problems where key = 'resend_replies_off:' || pg_temp.id('k') and resolved_at is null)::text],
+          array[null, '0', '0'], 'M2: a person''s Connect to a new sending domain keeps no time, alerts nobody and opens no Health problem');
+update connections set scopes = '{receiving}', account_ref = 'hello@kite.example' where client_id = pg_temp.id('k') and provider = 'resend';
 -- another client reads that domain's replies now; then Resend refused the reply subdomain: each in its own words
 update connections set scopes = '{}', last_error_code = 'RESEND_REPLIES_ELSEWHERE' where client_id = pg_temp.id('k') and provider = 'resend';
 update connections set scopes = '{receiving}', last_error_code = null where client_id = pg_temp.id('k') and provider = 'resend';

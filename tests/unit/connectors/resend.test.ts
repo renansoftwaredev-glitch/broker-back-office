@@ -204,4 +204,5 @@ test("the card at rest says where replies go", () => {
     "Resend did not set this subdomain up for replies: the account may be at its plan's domain limit, another Resend account may hold the name, or this account may use it for sending. If the account is at its domain limit, remove a domain you no longer use in Resend, then press Check again.",
   );
   expect(repliesLine({ scopes: [], last_error_code: null })).toBe("Replies are not read yet. Press Check again to see the record for replies to add at your domain host.");
+  expect(repliesLine({ scopes: [], last_error_code: "RESEND_REPLY_RECORD_GONE" })).toBe("Replies are not read yet. Press Check again to see the record for replies to add at your domain host."); // R6f-3 (M2): the re-check's code says the default
 });

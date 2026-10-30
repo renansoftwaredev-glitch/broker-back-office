@@ -5,6 +5,8 @@
 --    check's and the money webhooks'), and only its owners and admins mark one done. Before, any agency's owner did.
 --  * M1: a positive reply's full audit with a deal of another company starts without the deal instead of being refused
 --    (business_audit_reply_start); it still never lands on another company's deal.
+--  * M2: replies_off_at (the owners' alert and the Health problem) only when replies went off on their own: the write carries one of the three
+--    replies codes (the daily re-check's new RESEND_REPLY_RECORD_GONE, a refusal's or another holder's), never a person's own Connect.
 
 -- ---------------------------------------------------------------- P1: Health is Trifecta's own
 
@@ -534,3 +536,29 @@ end;
 $$;
 revoke execute on function public.business_audit_reply_start(bigint, bigint, uuid, bigint) from public, anon, authenticated;
 grant execute on function public.business_audit_reply_start(bigint, bigint, uuid, bigint) to service_role;
+
+-- ---------------------------------------------------------------- M2: replies off only on their own (newest body: 20261030034219)
+
+-- As in 20261030034219_outreach_results_health.sql, except that the time is set only when replies went off on their own: the write that drops
+-- receiving carries one of the three replies codes, the daily re-check's (RESEND_REPLY_RECORD_GONE, new: the record for replies is gone), a
+-- refusal's (RESEND_REPLY_DOMAIN_REFUSED) or another holder's (RESEND_REPLIES_ELSEWHERE). A person's own Connect to a new sending domain writes
+-- no code until Check again finds the new record, so it alerts nobody and opens no Health problem. The trigger is unchanged.
+create or replace function private.resend_replies_set() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  if new.provider <> 'resend' then
+    return new;
+  end if;
+  if 'receiving' = any (new.scopes) then
+    new.replies_off_at := null;
+  elsif tg_op = 'UPDATE' and 'receiving' = any (old.scopes)
+        and new.last_error_code in ('RESEND_REPLY_RECORD_GONE', 'RESEND_REPLY_DOMAIN_REFUSED', 'RESEND_REPLIES_ELSEWHERE') then
+    new.replies_off_at := clock_timestamp();
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function private.resend_replies_set() from public, anon, authenticated, service_role;
+comment on column public.connections.replies_off_at is
+  'Task R6f-2 (C260): when this Resend connection''s replies went off on their own (receiving left scopes with a replies code: the daily re-check, a refusal or another holder; R6f-3 M2); null while on or never on. Written only by private.resend_replies_set.';

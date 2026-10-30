@@ -4,7 +4,7 @@
 import "server-only";
 import type { PollSpec } from "@/lib/automation/polls";
 import { DbError, ProviderError } from "@/lib/automation/errors";
-import { domainState, type DomainView, REPLIES_REFUSED, REPLIES_UNREACHED, RESEND_EVENTS, RESEND_REPLY_DOMAIN_REFUSED, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
+import { domainState, type DomainView, REPLIES_REFUSED, REPLIES_UNREACHED, RESEND_EVENTS, RESEND_REPLY_DOMAIN_REFUSED, RESEND_REPLY_RECORD_GONE, type ReplyView, replyDomainOf, replyState, type ResendRecord } from "./spec";
 import { resendCall, resendKey } from "./client";
 
 type Domain = { id: string; name: string; status: string; records?: unknown; capabilities?: unknown };
@@ -106,7 +106,9 @@ export const resendRepliesPoll: PollSpec = {
     if (!connection.scopes.includes("receiving")) return { cursor: null, stop: true };
     const { key, from } = await resendKey(db, { connected: false });
     if ((await replyReceiving(connection.client_id, key, from.slice(from.lastIndexOf("@") + 1))) === false) {
-      const off = await db.update("connections", { scopes: [] }).eq("provider", "resend").eq("account_ref", from).contains("scopes", ["receiving"]);
+      // R6f-3 (M2): with its code, so this write marks replies gone off on their own (replies_off_at: the alert and the Health problem);
+      // engine_poll_done then stores the poll's own outcome (null) over it, and the card's words are the default ones either way
+      const off = await db.update("connections", { scopes: [], last_error_code: RESEND_REPLY_RECORD_GONE }).eq("provider", "resend").eq("account_ref", from).contains("scopes", ["receiving"]);
       if (off.error) throw new DbError("turn replies off", off.error.code);
       return { cursor: null, stop: true }; // fold EN487 F3: replies off, nothing to re-check until Connect or Check again turns them on
     }

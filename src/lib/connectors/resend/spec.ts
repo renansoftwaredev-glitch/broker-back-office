@@ -100,6 +100,10 @@ export const REPLIES_REFUSED =
 // EN477 I1: another client sends from the same domain and reads its replies (one client per reply domain); this one keeps sending, with no
 // reply address, so replies go to its From address. The code on the connected row (last_error_code), the words on the card.
 export const RESEND_REPLIES_ELSEWHERE = "RESEND_REPLIES_ELSEWHERE";
+// Task R6f-3 (M2): the daily re-check found the record for replies gone. With the two codes above, the write that drops receiving with it
+// marks replies that went off on their own (connections.replies_off_at: the owners' alert and the Health problem), never a person's own
+// Connect. The poll's outcome (engine_poll_done) then clears it; the card's words are the default ones either way.
+export const RESEND_REPLY_RECORD_GONE = "RESEND_REPLY_RECORD_GONE";
 // EN478 R6: in a business owner's words, naming no other client
 const ELSEWHERE_LINE =
   "Replies to this domain are read in another business's account in your agency, which sends from the same domain. This business's email goes out with no reply address, so replies go to its From address.";
