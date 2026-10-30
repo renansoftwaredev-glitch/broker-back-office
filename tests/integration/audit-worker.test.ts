@@ -366,7 +366,7 @@ test("a positive reply starts a full audit of the company's site, its person tas
   ok(await admin.from("business_audit_checks").update({ status: "skipped", reason_code: "TEST_SET_ASIDE" }).eq("audit_id", light).select("id"), "finish the light audit");
   ok(await admin.from("business_audits").update({ status: "auto_done" }).eq("id", light).select("id"), "it ends auto_done");
 
-  const id = await startFullAuditForReply(db, company, owner.id);
+  const id = await startFullAuditForReply(db, company, owner.id, null); // Task R6f-2 (C246): with no deal, as before
   expect(ok(await admin.from("business_audits").select("mode, url, pack_key, requested_by").eq("id", id).single(), "read the audit"))
     .toEqual({ mode: "full", url: "https://lumen.example/", pack_key: "med-spa", requested_by: owner.id });
   const tasks = ok(await admin.from("tasks").select("title, assignee_user_id").eq("client_id", own).order("title"), "read the tasks");

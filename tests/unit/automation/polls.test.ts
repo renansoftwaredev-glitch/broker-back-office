@@ -48,6 +48,7 @@ const connection = (): Tables<"connections"> => ({
   connected_by: null,
   hook_key: null,
   reply_domains: [],
+  replies_off_at: null, // Task R6f-2 (C260)
   created_at: "2026-10-12T05:00:00Z",
   updated_at: "2026-10-12T05:00:00Z",
 });
