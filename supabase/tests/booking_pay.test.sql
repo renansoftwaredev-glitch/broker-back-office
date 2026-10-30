@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(129);
+select plan(131);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -129,6 +129,10 @@ reset role;
 update connections set status = 'connected' where client_id = (select a from fx) and provider = 'stripe';
 update payment_settings set default_provider = 'manual' where client_id = (select a from fx);
 select is(private.booking_pay_provider((select a from fx)), null, 'Manual takes no deposit online');
+insert into connections (client_id, provider, status) select a, 'square', 'connected' from fx;
+update payment_settings set default_provider = 'square' where client_id = (select a from fx);
+select is(private.booking_pay_provider((select a from fx)), null, 'nor a provider that is not built, even connected (Square)');
+delete from connections where client_id = (select a from fx) and provider = 'square';
 update payment_settings set default_provider = 'stripe' where client_id = (select a from fx);
 insert into clients (agency_id, name, pack_key) select id, 'F', 'funding' from agencies where name = 'agency-1';
 insert into payment_settings (client_id, default_provider) select id, 'authorize_net' from clients where name = 'F';
@@ -297,8 +301,12 @@ grant select on r8 to service_role;
 select booking_pay_keep((select a from fx), (select id from r8), 'authorize_net', 'TANETREF0001', 'https://app.example.test/pay/anet');
 select appointment_cancel((select id from r8), null);
 select is((select count(*) from booking_holds_release(10)), 0::bigint, 'an Authorize.net link is our own page, void at once: nothing to turn off there');
+reset role;
+update payments set refunded_cents = 1000, status = 'partially_refunded' where provider_payment_id = 'pi_lia_late';
+set local role service_role;
 create temp table q2 as select * from booking_refunds_claim(10);
 grant select on q2 to service_role;
+select is((select cents from q2 where appointment_id = (select id from r9)), 1500::bigint, 'a refund takes what is left of the payment (the team refunded part of it already)');
 select ok((select id from r6) in (select appointment_id from q2), 'a refund due is claimed');
 select is(booking_refund_done((select a from fx), (select id from r6), 'STRIPE_REFUSED'), false, 'a refund the provider refused stops');
 reset role;

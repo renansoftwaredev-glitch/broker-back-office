@@ -219,8 +219,9 @@ test.describe.serial("settings calendars", () => {
     await expect(row(page, "Diagnostic visit")).toContainText("Free"); // the pack names services; their prices are the owner's
     await page.getByRole("button", { name: "New service" }).click();
     const dialog = page.getByRole("dialog", { name: "New service" });
-    await expect(dialog.getByLabel("Deposit")).toBeDisabled();
-    await expect(dialog.getByText("Comes with paid bookings")).toBeVisible();
+    // Task R5d-1: no provider takes deposits here, so the deposit rule is off and its hint says why
+    await expect(dialog.getByLabel("Take when people book")).toBeDisabled();
+    await expect(dialog.getByText("To take a deposit when people book, connect Stripe or Authorize.net on the Connections page, then choose it in Settings, Payments.")).toBeVisible();
     await axe(page);
     await dialog.getByLabel("Name", { exact: true }).fill("Emergency call");
     await dialog.getByLabel("Price in dollars (optional)").fill("lots");

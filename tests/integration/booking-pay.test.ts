@@ -212,6 +212,7 @@ test("a paid booking: Pending payment with its time held, one Stripe link howeve
   });
   const made = stripe.requests.filter((r) => r.method === "POST" && r.path === "/v1/payment_links" && r.account === s.account);
   expect(new Set(made.map((r) => r.idempotencyKey))).toEqual(new Set([`booking-pay:${s.clientId}:${id}:link`]));
+  expect(made.length).toBeLessThanOrEqual(2); // the two tabs at most; the third press reads the kept link
   expect(await invoiceRow((await bookingRow(id)).invoice_id!)).toMatchObject({ kind: "payment_link", status: "open", total_cents: 2500, deposit: true, provider_invoice_id: links[0]!.id });
   expect((await payView(token))!.view.url).toBe(one);
 
@@ -254,7 +255,9 @@ test("unpaid: the tick releases the hold after its 30 minutes: the time frees, t
   expect(linksOf(s)[0]!.active).toBe(false);
   expect(stripe.requests.filter((r) => r.path === `/v1/payment_links/${linksOf(s)[0]!.id}` && r.method === "POST")).toHaveLength(1);
   expect((await payView(token))!.view).toMatchObject({ state: "expired", url: null });
+  const asked = stripe.requests.length;
   expect(await payNow(token)).toEqual({ error: "closed" });
+  expect(stripe.requests).toHaveLength(asked); // nothing asked of Stripe for a booking that takes no payment
   expect(linksOf(s)).toHaveLength(1);
   expect(events("appointment.cancelled", id)).toBe(0); // nobody was told of it, so nobody is told of its release
   expect((await alerts(s.clientId)).filter((t) => t.startsWith("Appointment cancelled"))).toEqual([]);
@@ -484,6 +487,9 @@ test("Authorize.net: the pay link is the app's own pay page, made once for the b
 test("a provider that stopped: Pay says to call the business, the page books nothing, and Settings refuses a new deposit rule with why", { timeout: 120_000 }, async () => {
   const s = await shop("Stopped");
   const { token } = await book(s, hourAhead(7), ANA);
+  ok(await admin.from("payment_settings").update({ default_provider: "manual" }).eq("client_id", s.clientId).select("client_id"), "choose Manual");
+  expect(await payNow(token)).toEqual({ error: "no_provider" }); // Manual takes no payment online
+  ok(await admin.from("payment_settings").update({ default_provider: "stripe" }).eq("client_id", s.clientId).select("client_id"), "choose Stripe again");
   ok(await admin.from("connections").update({ status: "pending" }).eq("client_id", s.clientId).eq("provider", "stripe").select("id"), "stop Stripe");
   expect(await payNow(token)).toEqual({ error: "no_provider" });
   expect(linksOf(s)).toEqual([]);
