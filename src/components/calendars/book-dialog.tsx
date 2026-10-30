@@ -49,6 +49,9 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   const [serviceId, setServiceId] = useState<number | null>(move?.serviceId ?? cal?.services[0]?.id ?? null);
   const startAt = move?.startsAt ?? preset?.startsAt;
   const [day, setDay] = useState(startAt ? localSpot(startAt, timeZone).day : today);
+  // Ruling EN500: the Day field shows exactly what it holds, "" included (a part being typed that starts with 0, as in 11/01), so React never
+  // writes the last full day back over a person's typing; `day` changes only with a full date
+  const [dayField, setDayField] = useState(day);
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [reason, setReason] = useState("");
   const [chosen, setChosen] = useState<string>(preset?.startsAt ?? ""); // a free start, or "other"
@@ -57,6 +60,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<string | null>(null);
+  const goTo = (next: string) => (setDay(next), setDayField(next), setAsk(null)); // the day before or after: the field and the day
   const reads = useRef(0);
 
   useEffect(() => openModal(dialog), []);
@@ -193,18 +197,18 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
             Day
           </label>
           <div className="flex items-center gap-1.5">
-            <Button type="button" variant="outline" size="icon-sm" aria-label="The day before" onClick={() => (setDay(addDays(day, -1)), setAsk(null))}>
+            <Button type="button" variant="outline" size="icon-sm" aria-label="The day before" onClick={() => goTo(addDays(day, -1))}>
               <ChevronLeft aria-hidden="true" />
             </Button>
             <input
               id="book-day"
               type="date"
-              value={day}
+              value={dayField}
               min={move ? today : undefined}
-              onChange={(e) => e.target.value && (setDay(e.target.value), setAsk(null))}
+              onChange={(e) => (setDayField(e.target.value), e.target.value && (setDay(e.target.value), setAsk(null)))}
               className="h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-3 text-sm"
             />
-            <Button type="button" variant="outline" size="icon-sm" aria-label="The day after" onClick={() => (setDay(addDays(day, 1)), setAsk(null))}>
+            <Button type="button" variant="outline" size="icon-sm" aria-label="The day after" onClick={() => goTo(addDays(day, 1))}>
               <ChevronRight aria-hidden="true" />
             </Button>
           </div>
