@@ -404,4 +404,26 @@ test.describe.serial("calendar page", () => {
     await expect(dialog).toBeHidden();
     await expect(said(page)).toHaveText(/^Booked Kim Booker: .* at 8:00 AM\.$/);
   });
+
+  // Ruling EN500: Book's Day field keeps a day typed digit by digit when a part of it starts with 0. A half-typed "0" leaves the field with no
+  // full date for a moment, and the field once wrote the last full day back over it, so the next digits landed in the wrong part (from Oct 30,
+  // typing 11/01/2026 gave 0026-11-12). Pinned on fixed days, so the case runs whatever today is.
+  test("keyboard only: Book's Day field takes a typed day whose month or day starts with 0, from a day in the month before", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await open(page, `${base()}?view=week&date=${ids.d1}`);
+    await main(page).getByRole("button", { name: "Book appointment" }).focus();
+    await page.keyboard.press("Enter");
+    const dialog = bookDialog(page);
+    const day = dialog.getByLabel("Day", { exact: true });
+    for (const [typed, value] of [["10302026", "2026-10-30"], ["11012026", "2026-11-01"], ["01052027", "2027-01-05"]] as const) {
+      await dialog.getByRole("button", { name: "The day before" }).focus();
+      await page.keyboard.press("Tab"); // to the Day field, its month first
+      await expect(day).toBeFocused();
+      await page.keyboard.type(typed); // month, day, year
+      await expect(day, typed).toHaveValue(value);
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  });
 });
