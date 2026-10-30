@@ -201,6 +201,6 @@ test("EN499: meetingLink and the database share one rule for a fixed meeting lin
   }
   // the database's private.meeting_link uses the very same pattern
   const { readFileSync } = await import("node:fs");
-  const migration = readFileSync("supabase/migrations/20261030012800_person_google.sql", "utf8");
+  const migration = readFileSync("supabase/migrations/20261030175143_person_google.sql", "utf8");
   expect(migration).toContain(`~* '${MEETING_LINK}'`);
 });
