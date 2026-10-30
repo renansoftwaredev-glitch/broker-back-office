@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(101);
+select plan(106);
 
 -- Self-contained, as google_write_back.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
 -- back at the rollback).
@@ -247,6 +247,16 @@ reset role;
 select ok(not private.person_busy_on((select a from fx), '44444444-4444-4444-4444-444444444444'), 'S''s busy times no longer count');
 select is(pg_temp.offered(pg_temp.cal((select a from fx), 'scal'), null), '9,10,11,12,13,14,15', 'and S is offered on in-app hours (the 16:00 booking aside)');
 set local role service_role;
+select is(pg_temp.busy((select a from fx), '44444444-4444-4444-4444-444444444444', true, array[9, 10]), 0, 'an answer from a broken own Google is not saved');
+reset role;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+insert into booked select 's13', appointment_book(pg_temp.cal((select a from fx), 'scal'), pg_temp.at(13), pg_temp.pat((select a from fx)));
+reset role;
+update appointments set google_event_id = 'trb7a13', google_event_user = '44444444-4444-4444-4444-444444444444', google_sync = 'synced' where id = pg_temp.id('s13');
+update appointments set status = 'cancelled' where id = pg_temp.id('s13');
+select is(pg_temp.sync('s13'), 'off NO_GOOGLE', 'cancelled while S''s own Google is broken: its event cannot be reached, so nothing is queued');
+set local role service_role;
 select is((select string_agg(email, ',' order by email) from engine_busy_people((select a from fx))), 'm@a.test,t@a.test', 'nobody reads S on A while it is broken');
 reset role;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
@@ -290,6 +300,21 @@ select ok(not engine_person_google_done((select b from fx), '44444444-4444-4444-
 reset role;
 select ok((select next_poll_at > now() + interval '4 minutes' from person_google where client_id = (select b from fx) and user_id = '44444444-4444-4444-4444-444444444444'),
   'the next read in about 5 minutes');
+update person_google set next_poll_at = now() - interval '1 minute' where client_id = (select b from fx);
+update clients set calendar_google_busy = false where id = (select b from fx);
+set local role service_role;
+select is((select count(*) from engine_person_google_claim(10)), 0::bigint, 'the business''s busy times switch off: its people''s own Google is not read');
+reset role;
+update clients set calendar_google_busy = true where id = (select b from fx);
+-- O of another agency, with a row and hours of their own on B as only a direct write could leave them
+insert into person_google (client_id, user_id) values ((select b from fx), '66666666-6666-6666-6666-666666666666');
+insert into availability_schedules (client_id, owner_user_id, name, timezone) values ((select b from fx), '66666666-6666-6666-6666-666666666666', 'o', 'America/Chicago');
+set local role service_role;
+select is((select string_agg(user_id::text, ',') from engine_person_google_claim(10)), '44444444-4444-4444-4444-444444444444',
+  'someone who does not work on the client is never read');
+reset role;
+delete from person_google where user_id = '66666666-6666-6666-6666-666666666666';
+update person_google set poll_locked_until = null where client_id = (select b from fx);
 set local role authenticated;
 select throws_ok($$select * from engine_person_google_claim(1)$$, '42501', null, 'the claim is the engine''s');
 reset role;
@@ -304,6 +329,7 @@ insert into booked select 'sa', appointment_book(pg_temp.cal((select a from fx),
 reset role;
 select is(pg_temp.sync('sb'), 'pending', 'S''s booking on a client with no Google waits for S''s own Google');
 select is(pg_temp.sync('sa'), 'off NO_GOOGLE', 'S''s own Google stopped: off until S connects again (never the client''s meanwhile)');
+update clients set calendar_google_invite = true where id = (select b from fx); -- the invite on: still never a guest of their own event
 set local role service_role;
 select is((select string_agg(concat_ws(' ', (appointment_id = pg_temp.id('sb'))::text, writer, own::text, (person_email is null)::text, video::text, target_on::text), ',')
            from google_events_claim(10, pg_temp.id('sb'))),
@@ -373,6 +399,12 @@ select is((select gone_event_id || ' ' || gone_event_user from private.google_ev
   'trb1a2 44444444-4444-4444-4444-444444444444', 'deleted with its contact: removed from S''s calendar by its id');
 
 -- S disconnects their own Google on B, then on A: their bookings ahead go back to the client's calendar (A) or nowhere (B)
+set local role service_role;
+select person_google_connected((select a from fx), '55555555-5555-5555-5555-555555555555', array['https://www.googleapis.com/auth/calendar.events'], 't@gmail.test', 'refresh-t0');
+reset role;
+-- S's booking at 9:00 on A, written to S's own calendar meanwhile (its job done)
+delete from private.google_event_jobs where appointment_id = pg_temp.id('sa');
+update appointments set google_sync = 'synced', google_event_id = 'trb5a5', google_event_user = '44444444-4444-4444-4444-444444444444' where id = pg_temp.id('sa');
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 select ok(my_google_disconnect((select a from fx)), 'S disconnects their own Google on A');
@@ -380,6 +412,9 @@ select ok(not my_google_disconnect((select a from fx)), 'once');
 reset role;
 select is((select count(*) from person_google where client_id = (select b from fx) and user_id = '44444444-4444-4444-4444-444444444444'), 1::bigint,
   'only that client''s: S''s own Google on B stays');
+select is((select count(*) from person_google where client_id = (select a from fx) and user_id = '55555555-5555-5555-5555-555555555555'), 1::bigint,
+  'and only their own: T''s on A stays');
+delete from person_google where client_id = (select a from fx) and user_id = '55555555-5555-5555-5555-555555555555';
 select is((select count(*) from vault.secrets where name = private.person_google_secret_name((select a from fx), '44444444-4444-4444-4444-444444444444')), 0::bigint,
   'its token goes from Vault');
 select is(pg_temp.held((select a from fx), '44444444-4444-4444-4444-444444444444'), 'none', 'with the busy times read through it');
