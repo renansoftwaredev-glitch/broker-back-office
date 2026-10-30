@@ -353,6 +353,21 @@ test("C245: a prospecting calendar's reminders carry its video link and \"or cal
   expect(email.sent.filter((s) => s.to === "ana@example.test").map((s) => s.body.includes(words))).toEqual([true]);
 });
 
+test("a booking deleted with its contact while its first write's answer was lost is removed from its person's own calendar by our id", { timeout: 60_000 }, async () => {
+  const t = await team("Own gone", null);
+  await connectMine(t.clientId);
+  const bo = ok(await admin.from("contacts").insert({ client_id: t.clientId, first_name: "Bo", email: "bo.gone@example.test" }).select("id").single(), "Bo").id;
+  const id = must(await as(owner, () => bookAppointment({ calendarId: t.staffCalendar, startsAt: iso(hourAhead(3, 15)), contactId: bo }))).id;
+  calendar.loseNextInsert = true; // Google stores it, the answer never arrives
+  await tick();
+  expect((await appointmentOf(id)).google_event_id).toBeNull();
+  expect(mineOf().has(writtenId(t.clientId, id))).toBe(true);
+  ok(await admin.from("contacts").delete().eq("id", bo).select("id"), "delete the contact, and its booking with it");
+  superuserQuery(`update private.google_event_jobs set due_at = now() - interval '1 second', locked_until = null where appointment_id = ${id} returning 1`);
+  await tick();
+  expect(calendar.deletes.map((d) => [d.id, d.account])).toEqual([[writtenId(t.clientId, id), MINE]]);
+});
+
 test("Google refuses a person's own token on a write: their own Google reads broken, the booking says why", { timeout: 60_000 }, async () => {
   const t = await team("Own refused", null);
   await connectMine(t.clientId);

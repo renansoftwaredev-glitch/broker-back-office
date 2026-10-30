@@ -379,8 +379,10 @@ export async function writeAppointment(db: ScopedDb, job: WriteJob, held: Held):
   const id = writtenId(job.client_id, job.appointment_id);
   if (job.status === "cancelled" || !job.target_on) {
     // fix round 1 (I1): by the id stored, else ours, since an insert whose answer was lost may have stored it all the same (the claim gives
-    // a cancel only for one that was in Google or on its way there). Task R5c-3: in the calendar holding it, else the one it was going to
-    if (held.eventId ? job.holder_on : job.target_on) await remove(held.eventId ? held.eventUser : job.writer, held.eventId ?? id);
+    // a cancel only for one that was in Google or on its way there). Task R5c-3: in the calendar holding it; with none stored, the one its
+    // first write went to (its writer now, or, for one deleted with its contact, the one the claim names as holding it)
+    const where = held.eventId || !job.target_on ? held.eventUser : job.writer;
+    if (held.eventId || !job.target_on ? job.holder_on : true) await remove(where, held.eventId ?? id);
     held.eventId = null;
     held.eventUser = null;
     return;
