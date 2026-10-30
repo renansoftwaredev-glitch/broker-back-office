@@ -16,6 +16,8 @@ import { connectionFailed, failureCode } from "./step";
 /** google_events_claim's row. */
 export type ClaimedWrite = WriteJob & { locked_until: string; gen: number; tries: number };
 type Deps = { now: () => number; random: () => number; log: Pick<Console, "error"> };
+/** Fix round (EN497 I2): how soon a booking refused by the calendar that held it is tried again [A]. */
+const HOLDER_RETRY_MS = 60_000;
 
 /** One claimed job, written and recorded. Never throws; answers the Meet link the booking has now (null: none). */
 export async function runWriteJob(db: ScopedDb, job: ClaimedWrite, { now, random, log }: Deps): Promise<string | null> {
@@ -36,7 +38,15 @@ export async function runWriteJob(db: ScopedDb, job: ClaimedWrite, { now, random
       const marked = await connectionFailed(db, "google", code);
       if (marked.error) log.error("engine: a refused Google Calendar write could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
     }
-    outcome = wait === null ? { p_outcome: "failed", p_code: code } : { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + wait).toISOString() };
+    // fix round (EN497 I2): refused by the calendar that held the event, not the one it goes to (a booking given to someone else, the old
+    // calendar's token dead): tried again soon, when the claim finds that calendar out of reach and writes to the new one; never failed
+    const oldHolder = held.failedOn !== undefined && held.failedOn !== job.writer;
+    outcome =
+      kind === "auth" && oldHolder
+        ? { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + HOLDER_RETRY_MS).toISOString() }
+        : wait === null
+          ? { p_outcome: "failed", p_code: code }
+          : { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + wait).toISOString() };
   }
   // the generated types call every argument a string; the event id, its calendar and the link may be null
   const done = await db.rpc("google_event_done", {
@@ -54,9 +64,10 @@ export const WRITE_NOW_MS = 4_000;
 /**
  * The booking page's own booking written to Google at once, so its booked step can show the Meet link: that one job claimed (the claim's
  * service-role call, for this appointment alone, checked to be this client's), then the same job as the tick's. Google slower than
- * WRITE_NOW_MS: the answer goes without the link (the job finishes by itself, or the tick takes it after its lease). Never throws.
+ * WRITE_NOW_MS: the answer goes without the link, and the rest of the write is handed to `handOn` (the page's after(), fix round EN497 M3)
+ * so a host that freezes after the answer still finishes it. Never throws.
  */
-export async function writeNow(admin: SupabaseClient<Database>, clientId: number, appointmentId: number): Promise<string | null> {
+export async function writeNow(admin: SupabaseClient<Database>, clientId: number, appointmentId: number, handOn: (rest: Promise<unknown>) => void): Promise<string | null> {
   const work = (async () => {
     const { data, error } = await admin.rpc("google_events_claim", { p_limit: 1, p_appointment: appointmentId });
     if (error) throw new Error(`DB_${error.code}`);
@@ -68,8 +79,10 @@ export async function writeNow(admin: SupabaseClient<Database>, clientId: number
     return null;
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const slow = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), WRITE_NOW_MS)));
+  let late = false;
+  const slow = new Promise<null>((resolve) => (timer = setTimeout(() => ((late = true), resolve(null)), WRITE_NOW_MS)));
   const link = await Promise.race([work, slow]);
   clearTimeout(timer);
+  if (late) handOn(work);
   return link;
 }

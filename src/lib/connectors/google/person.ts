@@ -75,8 +75,13 @@ export async function personFailed(db: ScopedDb, userId: string, code: string): 
 }
 
 /** Disconnect (as oauth.ts revokeGoogle): the person's refresh token revoked at Google's revoke endpoint, read from Vault for this one call,
- *  before their row and its secret are removed. Nothing to revoke once Google stopped it. Best effort: the caller logs a failure by code. */
+ *  before their row and its secret are removed. Nothing to revoke once Google stopped it. Fix round (EN497 I1): Google's revoke ends the
+ *  app's grant for the whole account, so nothing is revoked while another connection of the app holds the same account (another person's
+ *  own Google, or a client's Google connection) or the account is not known: only our copy goes. Best effort: the caller logs a failure. */
 export async function revokePerson(db: ScopedDb, userId: string): Promise<void> {
+  const { data: shared, error: sharedError } = await db.rpc("person_google_account_shared", { p_user: userId });
+  if (sharedError) throw new DbError("check who else holds the Google account", sharedError.code);
+  if (shared !== false) return;
   const { data: secret, error } = await db.rpc("person_google_secret_read", { p_user: userId });
   if (error) throw new DbError("read my Google token", error.code);
   if (!secret) return;

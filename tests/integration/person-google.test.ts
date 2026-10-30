@@ -25,7 +25,7 @@ import { bookAppointment, cancelAppointment, moveAppointment, saveCalendar, save
 import { startGoogleConnect } from "@/lib/actions/connections";
 import { disconnectMyGoogle, startMyGoogleConnect } from "@/lib/actions/my-calendar";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
-import { bookOnPage, loadStamp } from "@/lib/booking/server";
+import { bookOnPage, loadStamp, moveOnPage } from "@/lib/booking/server";
 import { isZone } from "@/lib/booking/words";
 import { writtenId } from "@/lib/connectors/google/calendar";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -83,10 +83,10 @@ async function connectClient(clientId: number) {
   ok(await admin.from("connections").update({ next_poll_at: iso(Date.now() + DAY) }).eq("client_id", clientId).select("id"), "put the poll off");
 }
 // The staff member connects their own Google from Settings → My calendar
-async function connectMine(clientId: number) {
-  calendar.accountEmail = MINE;
+async function connectMine(clientId: number, who: Member = staff, account = MINE) {
+  calendar.accountEmail = account;
   calendar.newAccount();
-  await as(staff, () => redirected(() => startMyGoogleConnect({ client_id: clientId })));
+  await as(who, () => redirected(() => startMyGoogleConnect({ client_id: clientId })));
   const back = await followSignIn();
   calendar.accountEmail = ownerEmail;
   return back.headers.get("location");
@@ -154,6 +154,7 @@ beforeEach(() => {
   calendar.personal.clear();
   calendar.personal.set(MINE, new Map());
   calendar.meetPending = 0;
+  calendar.insertDelayMs = 0;
   session.afters = [];
   session.headers = { origin: APP, "x-forwarded-for": `198.51.100.${Math.floor(Math.random() * 200) + 1}`, "user-agent": "Integration browser" };
   // the team's own alert emails are off unless a test turns them on
@@ -414,3 +415,154 @@ test("GHL D20 (better): Google stops a person's own token: it reads broken, thei
   expect(ok(await admin.from("person_google").select("user_id").eq("client_id", t.clientId), "read the rows")).toEqual([]);
 });
 
+
+// ---------------------------------------------------------------- fix round (EN497)
+
+// I1: Google's revoke ends the app's grant for the whole account, so Disconnect revokes only when nothing else in the app holds that account
+test("EN497 I1: Disconnect never revokes a Google account another connection of the app still holds", { timeout: 90_000 }, async () => {
+  const a = await team("Shared A", null);
+  const b = await team("Shared B", null);
+  await connectMine(a.clientId);
+  const tokenA = calendar.refreshTokens.at(-1)!;
+  await connectMine(b.clientId);
+  const tokenB = calendar.refreshTokens.at(-1)!;
+  expect(await as(staff, () => disconnectMyGoogle({ client_id: a.clientId }))).toEqual({ ok: true, data: true });
+  expect(calendar.revocations).not.toContain(tokenA); // B still holds the same account
+  expect(calendar.revoked(tokenB)).toBe(false);
+  expect(await as(staff, () => disconnectMyGoogle({ client_id: b.clientId }))).toEqual({ ok: true, data: true });
+  expect(calendar.revocations).toContain(tokenB); // held nowhere else now
+  // the business's own Google connection with the owner's account, and the owner's own Google with the same account
+  await connectClient(a.clientId);
+  await connectMine(a.clientId, owner, ownerEmail);
+  const ownersOwn = calendar.refreshTokens.at(-1)!;
+  expect(await as(owner, () => disconnectMyGoogle({ client_id: a.clientId }))).toEqual({ ok: true, data: true });
+  expect(calendar.revocations).not.toContain(ownersOwn);
+  expect(ok(await admin.from("connections").select("status").eq("client_id", a.clientId).eq("provider", "google").single(), "the business's Google")).toEqual({ status: "connected" });
+});
+
+// I2: a person whose own Google stopped loses no delete, and never blocks the write to someone else's calendar
+const breakMine = async (clientId: number) => {
+  calendar.revoke(calendar.refreshTokens.at(-1)!);
+  ok(await admin.rpc("person_google_failed", { p_client_id: clientId, p_user: staff.id, p_code: "GOOGLE_AUTH_REVOKED" }), "Google stopped it");
+};
+test("EN497 I2: a visit cancelled while their own Google is broken leaves their calendar once they connect it again", { timeout: 90_000 }, async () => {
+  const t = await team("Broken cancel", null);
+  await connectMine(t.clientId);
+  const id = must(await as(owner, () => bookAppointment({ calendarId: t.staffCalendar, startsAt: iso(hourAhead(3, 15)), contactId: t.ana }))).id;
+  await tick();
+  const eventId = writtenId(t.clientId, id);
+  expect(mineOf().has(eventId)).toBe(true);
+  await breakMine(t.clientId);
+  expect(await as(owner, () => cancelAppointment({ id }))).toEqual({ ok: true, data: true });
+  await tick();
+  expect(calendar.deletes).toEqual([]); // it cannot be reached now
+  await connectMine(t.clientId);
+  await tick();
+  expect(calendar.deletes.map((d) => [d.id, d.account])).toEqual([[eventId, MINE]]);
+});
+
+test("EN497 I2: a booking deleted while their own Google is broken keeps its delete, which runs once they connect again", { timeout: 90_000 }, async () => {
+  const t = await team("Broken gone", null);
+  await connectMine(t.clientId);
+  const bo = ok(await admin.from("contacts").insert({ client_id: t.clientId, first_name: "Bo", email: "bo.broken@example.test" }).select("id").single(), "Bo").id;
+  const id = must(await as(owner, () => bookAppointment({ calendarId: t.staffCalendar, startsAt: iso(hourAhead(3, 15)), contactId: bo }))).id;
+  await tick();
+  await breakMine(t.clientId);
+  ok(await admin.from("contacts").delete().eq("id", bo).select("id"), "delete the contact, and its booking with it");
+  await tick();
+  expect(superuserQuery(`select gone from private.google_event_jobs where appointment_id = ${id}`)).toEqual([{ gone: true }]); // kept
+  await connectMine(t.clientId);
+  await tick();
+  expect(calendar.deletes.map((d) => [d.id, d.account])).toEqual([[writtenId(t.clientId, id), MINE]]);
+});
+
+test("EN497 I2: given to someone else while the old calendar's token died, the refusal is retried and the new calendar gets the event", { timeout: 90_000 }, async () => {
+  const t = await team("Dead holder", null);
+  await connectClient(t.clientId);
+  await connectMine(t.clientId);
+  const id = must(await as(owner, () => bookAppointment({ calendarId: t.staffCalendar, startsAt: iso(hourAhead(3, 15)), contactId: t.ana }))).id;
+  await tick();
+  ok(await admin.from("person_google").update({ next_poll_at: iso(Date.now() + DAY) }).eq("client_id", t.clientId).select("user_id"), "put the own poll off");
+  calendar.revoke(calendar.refreshTokens.at(-1)!); // Google stopped it; the app does not know yet
+  ok(await admin.from("appointments").update({ assigned_user_id: owner.id }).eq("id", id).select("id"), "given to the owner");
+  await tick();
+  expect(ok(await admin.from("appointments").select("google_sync, google_event_user").eq("id", id).single(), "after the refusal")).toEqual({ google_sync: "pending", google_event_user: staff.id });
+  expect(ok(await admin.from("person_google").select("status").eq("client_id", t.clientId).single(), "the old calendar's")).toEqual({ status: "invalid" });
+  superuserQuery(`update private.google_event_jobs set due_at = now() - interval '1 second', locked_until = null where appointment_id = ${id} returning 1`);
+  await tick();
+  expect(await appointmentOf(id)).toMatchObject({ google_sync: "synced", google_event_user: null });
+  expect(calendar.events.has(writtenId(t.clientId, id))).toBe(true); // the business's calendar
+});
+
+// M1: the moved step and its calendar file name the same Meet link as the messages
+test("EN497 M1: a move through the change link answers with the booking's Meet link", { timeout: 60_000 }, async () => {
+  const t = await team("Moved meet");
+  await connectMine(t.clientId);
+  const slug = ok(await admin.from("clients").select("booking_slug").eq("id", t.clientId).single(), "read the link").booking_slug!;
+  const start = hourAhead(5, 15);
+  const answer = await bookOnPage({
+    client: slug, calendar: "video-consult", startsAt: iso(start), timeZone: "America/Chicago", name: "Bo Ray", phone: "(773) 555-0143", email: "bo.move@example.test",
+    stamp: loadStamp(t.staffCalendar, Date.now() - 4_000)!,
+  });
+  if (!answer.ok) throw new Error(`the booking failed: ${answer.error}`);
+  const moved = await moveOnPage({ token: answer.booked.change!, startsAt: iso(start + HOUR), timeZone: "America/Chicago" });
+  expect(moved).toMatchObject({ ok: true, booked: { meeting: answer.booked.meeting } });
+  expect(answer.booked.meeting).toMatch(MEET);
+});
+
+// M2: a video calendar that holds its own meeting link gets no Meet; its messages carry its own link
+test("EN497 M2: a calendar with its own meeting link gets no Meet, and its messages carry its own link at once", { timeout: 120_000 }, async () => {
+  const t = await team("Own link", { locationText: "https://zoom.example.test/j/123" });
+  await connectMine(t.clientId);
+  const reminders = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.appointment_reminders!.definition as WorkflowDefinition;
+  await publishWorkflow(fx, { id: t.clientId }, reminders);
+  const email = fakeEmail();
+  const id = must(await as(owner, () => bookAppointment({ calendarId: t.staffCalendar, startsAt: iso(hourAhead(5, 15)), contactId: t.ana }))).id;
+  await tick({ providers: { email: email.sender, sms: fakeSms().sender } });
+  expect(calendar.inserts).toHaveLength(1);
+  expect(calendar.inserts[0]!.query).toEqual({ sendUpdates: "none" });
+  expect(calendar.inserts[0]!.body).not.toHaveProperty("conferenceData");
+  expect((await appointmentOf(id)).meeting_url).toBeNull();
+  expect(email.sent.filter((s) => s.to === "ana@example.test").map((s) => s.body.includes("Video call: https://zoom.example.test/j/123"))).toEqual([true]);
+});
+
+// M3: Google slower than the booking page waits: the answer goes without the link, and the write goes on after it
+test("EN497 M3: a write slower than the booking page's wait is handed on, and finishes with the Meet link", { timeout: 60_000 }, async () => {
+  const t = await team("Slow meet");
+  await connectMine(t.clientId);
+  const slug = ok(await admin.from("clients").select("booking_slug").eq("id", t.clientId).single(), "read the link").booking_slug!;
+  calendar.insertDelayMs = 5_000;
+  const answer = await bookOnPage({
+    client: slug, calendar: "video-consult", startsAt: iso(hourAhead(5, 15)), timeZone: "America/Chicago", name: "Bo Ray", phone: "(773) 555-0143", email: "bo.slow@example.test",
+    stamp: loadStamp(t.staffCalendar, Date.now() - 4_000)!,
+  });
+  if (!answer.ok) throw new Error(`the booking failed: ${answer.error}`);
+  expect(answer.booked.meeting).toBeNull();
+  expect(session.afters.length).toBeGreaterThan(0);
+  await Promise.all(session.afters.map((run) => run()));
+  const made = ok(await admin.from("appointments").select("meeting_url, google_sync").eq("client_id", t.clientId).single(), "the booking");
+  expect(made.google_sync).toBe("synced");
+  expect(made.meeting_url).toMatch(MEET);
+});
+
+// M6: one person's failed fresh read before a booking never skips the others'
+test("EN497 M6: one person's refused own Google never stops the fresh read of the others before a booking", { timeout: 90_000 }, async () => {
+  const t = await team("Two own", null);
+  const OLIVE = "olive.own@gmail.example.test";
+  calendar.personal.set(OLIVE, new Map());
+  await connectMine(t.clientId);
+  const staffToken = calendar.refreshTokens.at(-1)!;
+  await connectMine(t.clientId, owner, OLIVE);
+  const ownerToken = calendar.refreshTokens.at(-1)!;
+  ok(await admin.from("person_google").update({ next_poll_at: iso(Date.now() + DAY) }).eq("client_id", t.clientId).select("user_id"), "put the own polls off");
+  // the one read first (by address) is the one Google stopped; the other is busy at noon since the last read
+  const [first] = [{ member: staff, token: staffToken, account: MINE }, { member: owner, token: ownerToken, account: OLIVE }].sort((x, y) =>
+    (x.member === staff ? staffEmail : ownerEmail).localeCompare(y.member === staff ? staffEmail : ownerEmail));
+  const live = first!.member === staff ? { member: owner, account: OLIVE } : { member: staff, account: MINE };
+  calendar.revoke(first!.token);
+  const day = hourAhead(2);
+  calendar.personal.get(live.account)!.set("busy12", { id: "busy12", status: "confirmed", start: { dateTime: iso(day + 12 * HOUR) }, end: { dateTime: iso(day + 13 * HOUR) } });
+  must(await as(owner, () => bookAppointment({ calendarId: t.roundRobin, startsAt: iso(day + 15 * HOUR), contactId: t.ana })));
+  const held = superuserQuery(`select lower(r)::text as s from public.calendar_busy b, unnest(b.busy) r where b.client_id = ${t.clientId} and b.user_id = '${live.member.id}'`) as { s: string }[];
+  expect(held.map((r) => Date.parse(r.s))).toContain(day + 12 * HOUR);
+});

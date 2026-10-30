@@ -48,6 +48,8 @@ export type CalendarMock = GoogleMock & {
   personal: Map<string, Map<string, Event>>;
   /** Task R5c-3: how many of the next Meet creates answer "pending". */
   meetPending: number;
+  /** Task R5c-3 fix round (EN497 M3): milliseconds each insert waits before it answers (stored at once). */
+  insertDelayMs: number;
   /** Events per page (Google's maxResults; default 250). */
   pageSize: number;
   /** Milliseconds each list answer waits. */
@@ -240,6 +242,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       if (store.has(id)) return answer(409, error(409, "duplicate", "The requested identifier already exists."));
       const event: Event = { kind: "calendar#event", status: "confirmed", ...conference(body, undefined), id };
       keep(event);
+      if (mock.insertDelayMs) await new Promise((resolve) => setTimeout(resolve, mock.insertDelayMs));
       if (mock.loseNextInsert) {
         mock.loseNextInsert = false;
         request.socket.destroy(); // stored, but the answer never arrives
@@ -297,6 +300,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
     deletes: [] as { id: string; query: Record<string, string>; account?: string }[],
     personal: new Map<string, Map<string, Event>>(),
     meetPending: 0,
+    insertDelayMs: 0,
     pageSize: 250,
     listDelayMs: 0,
     loseNextInsert: false,

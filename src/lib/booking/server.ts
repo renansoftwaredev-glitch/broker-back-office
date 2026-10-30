@@ -340,7 +340,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   }
   // Task R5c-3 (D22): a video booking is written to Google at once (its person's own calendar, or the client's), so the booked step and its
   // calendar file carry the Meet link Google made; Google slower than 4 s [A]: the answer goes without it, and the messages carry it
-  const meeting = view.locationKind === "video" && made?.appointment_id ? await writeNow(admin, view.clientId, made.appointment_id) : null;
+  const meeting = view.locationKind === "video" && made?.appointment_id ? await writeNow(admin, view.clientId, made.appointment_id, (rest) => after(() => rest)) : null;
   return booked(change, text(made?.with), meeting);
 }
 
@@ -508,6 +508,7 @@ export type ChangeState = "open" | "closed" | "expired";
 export type ChangeView = {
   cancel: ChangeState; reschedule: ChangeState; message: string | null; hours: number; business: string; phone: string | null; title: string;
   startsAt: string; endsAt: string; timeZone: string; client: string | null; calendar: string | null;
+  meeting: string | null; // fix round (EN497 M1): the booking's Google Meet link
 };
 const changeState = (v: unknown): ChangeState => (v === "open" || v === "closed" ? v : "expired");
 
@@ -522,6 +523,7 @@ export async function changeView(token: string): Promise<ChangeView | null> {
     cancel: changeState(data.cancel), reschedule: changeState(data.reschedule), message: text(data.message), hours: whole(data.hours) ?? 24,
     business: data.business as string, phone: text(data.phone), title: text(data.title) ?? "", startsAt: new Date(data.starts_at as string).toISOString(),
     endsAt: new Date(data.ends_at as string).toISOString(), timeZone: isZone(data.timezone) ? data.timezone : "UTC", client: text(data.client), calendar: text(data.calendar),
+    meeting: text(data.meeting),
   };
 }
 
@@ -558,8 +560,8 @@ export async function moveOnPage(raw: unknown): Promise<BookAnswer> {
   if (error) return moveFailed(error.code);
   if (data) return refused(BOOKING_WORDS.moveFailed, { gone: true }); // closed or expired meanwhile
   const endsAt = new Date(Date.parse(startsAt) + (Date.parse(now.endsAt) - Date.parse(now.startsAt))).toISOString();
-  // ponytail: the moved step names no Meet link (the change link's view does not read it; the booking keeps its link and its messages carry it)
-  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token), sequence: moveSequence(), with: null, meeting: null } };
+  // fix round (EN497 M1): the booking's Meet link, which a move keeps, so the moved step and its calendar file show the same link as its messages
+  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token), sequence: moveSequence(), with: null, meeting: now.meeting } };
 }
 
 export type CancelOutcome = "cancelled" | "gone" | "ip" | "failed";

@@ -40,7 +40,7 @@ import { changeLinks } from "@/lib/booking/links";
 import { approvedFirstEmail, demoStructure, leadOfRun, OutreachDraftError, type OutreachStep, outreachContext, writeOutreachDraft } from "./outreach-draft";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
-import { videoWords } from "@/lib/booking/words";
+import { meetingLink, videoWords } from "@/lib/booking/words";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
 import type { ActionSpec, Delivery, SubjectType } from "./registry";
 import type { SafePost } from "./net";
@@ -903,7 +903,8 @@ async function videoOf(ctx: StepContext, appointmentId: number): Promise<{ words
   const outreach = (runs.data ?? []).length > 0 ? { phone: ctx.client.location?.phone ?? null } : null;
   return {
     words: videoWords(row.meeting_url, calendar.location_text, outreach),
-    pending: row.meeting_url === null && row.google_sync === "pending" && ctx.now - Date.parse(row.created_at) < MEET_WAIT_MS,
+    // fix round (EN497 M2): a calendar with a meeting link of its own gets no Meet, so nothing is waited for
+    pending: row.meeting_url === null && meetingLink(calendar.location_text) === null && row.google_sync === "pending" && ctx.now - Date.parse(row.created_at) < MEET_WAIT_MS,
   };
 }
 

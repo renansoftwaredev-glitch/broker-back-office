@@ -265,9 +265,14 @@ export async function busyBeforeBooking(db: ScopedDb, clientId: number, calendar
     const connection = data as Connection | null;
     const who = await people(db, calendarId);
     // Task R5c-3: each person with their own Google through it, the rest through the client's
+    // fix round (EN497 M6): one person's failure is logged and never skips the others' read
     for (const person of who.filter((p) => p.own)) {
-      const headers = { authorization: `Bearer ${await personToken(db, person.user_id)}`, accept: "application/json" };
-      await save(db, at - DAY_MS, at + DAY_MS, [{ user_id: person.user_id, seen: true, busy: await ownBusy(headers, clientId, at - DAY_MS, at + DAY_MS, deadline), own: true }]);
+      try {
+        const headers = { authorization: `Bearer ${await personToken(db, person.user_id)}`, accept: "application/json" };
+        await save(db, at - DAY_MS, at + DAY_MS, [{ user_id: person.user_id, seen: true, busy: await ownBusy(headers, clientId, at - DAY_MS, at + DAY_MS, deadline), own: true }]);
+      } catch (error) {
+        console.error("google busy: one person's own Google was not read before the booking", { code: codeOf(error), clientId, calendarId });
+      }
     }
     const rest = who.filter((p) => !p.own);
     if (!connection || !busyAllowed(connection) || rest.length === 0) return;
