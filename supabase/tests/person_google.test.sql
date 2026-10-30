@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(97);
+select plan(101);
 
 -- Self-contained, as google_write_back.test.sql: the guard refuses to run outside this file's transaction, then every agency goes (and comes
 -- back at the rollback).
@@ -258,6 +258,26 @@ update clients set calendar_google_busy = false where id = (select b from fx);
 select ok(not private.person_busy_on((select b from fx), '44444444-4444-4444-4444-444444444444'), 'the client''s "Block busy times from Google" off: off for S too');
 update clients set calendar_google_busy = true where id = (select b from fx);
 
+-- on B (no Google of the client's) S's own busy hour at 11:00: S's own booking then is refused (BK023, google_busy_at), and a visit with no
+-- calendar cannot be given to S then (BK026, appointment_reassign)
+set local role service_role;
+select is(pg_temp.busy((select b from fx), '44444444-4444-4444-4444-444444444444', true, array[11, 12]), 1, 'S''s own Google on B saves S''s busy hour');
+reset role;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select throws_ok($$select appointment_book(pg_temp.cal((select b from fx), 'sb'), pg_temp.at(11), pg_temp.pat((select b from fx)))$$, 'BK023', null,
+  'S cannot book their own calendar over their own Google''s busy hour, on a client with no Google of its own');
+reset role;
+with x as (
+  insert into appointments (client_id, contact_id, title, starts_at, ends_at, assigned_user_id)
+  values ((select b from fx), pg_temp.pat((select b from fx)), 'Walk-in', pg_temp.at(11), pg_temp.at(12), '11111111-1111-1111-1111-111111111111') returning id)
+insert into booked select 'walkin', id from x;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select throws_ok($$select appointment_reassign(pg_temp.id('walkin'), '44444444-4444-4444-4444-444444444444')$$, 'BK026', null,
+  'a visit with no calendar is not given to S at a time busy in their own Google');
+reset role;
+
 -- ---------------------------------------------------------------- 4. the own poll
 
 set local role service_role;
@@ -358,6 +378,8 @@ set local role authenticated;
 select ok(my_google_disconnect((select a from fx)), 'S disconnects their own Google on A');
 select ok(not my_google_disconnect((select a from fx)), 'once');
 reset role;
+select is((select count(*) from person_google where client_id = (select b from fx) and user_id = '44444444-4444-4444-4444-444444444444'), 1::bigint,
+  'only that client''s: S''s own Google on B stays');
 select is((select count(*) from vault.secrets where name = private.person_google_secret_name((select a from fx), '44444444-4444-4444-4444-444444444444')), 0::bigint,
   'its token goes from Vault');
 select is(pg_temp.held((select a from fx), '44444444-4444-4444-4444-444444444444'), 'none', 'with the busy times read through it');

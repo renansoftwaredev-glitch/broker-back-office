@@ -864,7 +864,7 @@ begin
     limit p_limit
     for update of j skip locked
   loop
-    v_off := case when r.gone then 'GONE' else private.google_write_off_for(r.client, r.person) end;
+    v_off := case when r.gone then 'NO_GOOGLE' else private.google_write_off_for(r.client, r.person) end; -- a tombstone goes nowhere
     v_holder_on := (r.held_id is not null or r.gone) and private.google_holder_on(r.client, r.holder);
     if v_off is not null and not v_holder_on then
       if not r.gone then
