@@ -208,6 +208,17 @@ test("GHL D20 (per person, same or better): My calendar: a person's own Google; 
   expect(held.map((r) => [Date.parse(r.s), Date.parse(r.e)]).sort((a, b) => a[0]! - b[0]!)).toEqual([[day + 12 * HOUR, day + 13 * HOUR], [day + 14 * HOUR, day + 15 * HOUR]]);
 });
 
+test("My calendar: calendar access unticked on Google's page saves nothing and says so", async () => {
+  const t = await team("Own scopes", null);
+  calendar.grant = ["openid", "email"]; // the person unticks calendar access
+  try {
+    expect(await connectMine(t.clientId)).toBe(`${APP}/clients/${t.clientId}/settings/my-calendar?error=scopes`);
+  } finally {
+    calendar.grant = null;
+  }
+  expect(ok(await admin.from("person_google").select("user_id").eq("client_id", t.clientId), "read the rows")).toEqual([]);
+});
+
 test("GHL D20 and D22 (same): bookings go to the person's own calendar; a video booking gets one Google Meet link, kept through a move, gone with a cancel", { timeout: 90_000 }, async () => {
   const t = await team("Own meet"); // no Google of the client's at all
   await connectMine(t.clientId);
