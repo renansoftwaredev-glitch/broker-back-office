@@ -120,12 +120,26 @@ test.describe.serial("my calendar", () => {
       await axe(page);
       await shot(page, "my-calendar-broken-1440");
 
-      // Disconnect, by the keyboard
+      // Disconnect, by the keyboard: it asks first (fix round EN497 M5), then focus goes to the outcome
       await page.setViewportSize({ width: 375, height: 812 });
       await page.locator("body").click({ position: { x: 1, y: 1 } });
       await tabTo(page, "Disconnect");
       await page.keyboard.press("Enter");
-      await expect(page.getByRole("status").filter({ hasText: "Your Google Calendar was disconnected." })).toBeVisible();
+      const ask = page.getByRole("dialog", { name: "Disconnect your Google Calendar?" });
+      await expect(ask).toContainText("Bookings already in your Google Calendar stay there and stop updating.");
+      await axe(page);
+      await shot(page, "my-calendar-disconnect-ask-375");
+      await page.keyboard.press("Escape"); // Keep it: nothing changes
+      await expect(ask).toBeHidden();
+      expect(sql<{ status: string }>(`select status from person_google where client_id = ${clientId} and user_id = '${staffId}'`)).toEqual([{ status: "invalid" }]);
+      await mine(page).getByRole("button", { name: "Disconnect" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(ask).toBeVisible();
+      await tabTo(page, "Disconnect");
+      await page.keyboard.press("Enter");
+      const done = page.getByRole("status").filter({ hasText: "Your Google Calendar was disconnected. Bookings already in it stay there and stop updating." });
+      await expect(done).toBeVisible();
+      await expect(done).toBeFocused();
       await expect(mine(page)).toContainText("Not connected.");
       expect(sql(`select 1 from person_google where client_id = ${clientId} and user_id = '${staffId}'`)).toEqual([]);
       await axe(page);

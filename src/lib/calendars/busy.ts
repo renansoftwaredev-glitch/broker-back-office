@@ -103,7 +103,12 @@ export const MY_CALENDAR_WORDS = {
     client === "on"
       ? `Until you connect your own, your bookings go to the business's Google Calendar (${account ?? "the connected Google account"}), as everyone's do.`
       : "Until you connect your own, your bookings are not added to any Google Calendar and your booking times come from your hours in the app only.",
-  disconnected: "Your Google Calendar was disconnected. Your bookings here go back to the business's calendar, if it has one.",
+  // fix round (EN497 M5): Disconnect asks first, and says what happens to the bookings already in the calendar
+  confirmTitle: "Disconnect your Google Calendar?",
+  confirmBody:
+    "Bookings already in your Google Calendar stay there and stop updating. New bookings here go to the business's Google Calendar, if it has one, and your busy times stop counting.",
+  keep: "Keep it",
+  disconnected: "Your Google Calendar was disconnected. Bookings already in it stay there and stop updating.",
 };
 
 /** What Google's sign-in answered, as the page's notice (?connected=google or ?error=<kind>); nothing for anything else. */

@@ -2,7 +2,7 @@
 
 import { CircleAlert, CircleCheck } from "lucide-react";
 import { unstable_rethrow, useRouter } from "next/navigation";
-import { type FormEvent, useId, useState, useTransition } from "react";
+import { type FormEvent, useId, useRef, useState, useTransition } from "react";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { disconnectMyGoogle, startMyGoogleConnect } from "@/lib/actions/my-calendar";
@@ -11,6 +11,8 @@ import { type ClientWrite, MY_CALENDAR_WORDS, type MyGoogle } from "@/lib/calend
 // Settings → My calendar (Task R5c-3): the signed-in person's own Google on this client. None: what it does, what happens until then, and
 // Connect my Google. Connected: the account and Disconnect. Google stopped it: a "Fix this" banner (connecting again) and Disconnect. The
 // connect is the person's own (any member); Google's sign-in is the second click. Refusals and the outcome are said in words, in a live region.
+// Fix round (EN497 M5): Disconnect asks first, in a modal dialog that says the bookings already in Google stay there and stop updating; once
+// done, focus goes to the outcome line (the button it came from is gone, WCAG 2.4.3).
 export function MyCalendar({ clientId, mine, client, account, notice }: {
   clientId: number;
   mine: MyGoogle;
@@ -23,6 +25,9 @@ export function MyCalendar({ clientId, mine, client, account, notice }: {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const outcome = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,9 +46,11 @@ export function MyCalendar({ clientId, mine, client, account, notice }: {
     setError(null);
     startTransition(async () => {
       const done = await disconnectMyGoogle({ client_id: clientId }).catch(() => ({ ok: false as const, error: "Could not reach the server. Check your connection and try again." }));
+      dialog.current?.close();
       if (!done.ok) return setError(done.error);
       setSaid(MY_CALENDAR_WORDS.disconnected);
       router.refresh();
+      outcome.current?.focus();
     });
   }
 
@@ -55,14 +62,14 @@ export function MyCalendar({ clientId, mine, client, account, notice }: {
     </form>
   );
   const disconnectButton = (
-    <Button type="button" variant="outline" disabled={pending} onClick={disconnect} className="max-sm:w-full">
-      {pending ? MY_CALENDAR_WORDS.disconnecting : MY_CALENDAR_WORDS.disconnect}
+    <Button type="button" variant="outline" disabled={pending} onClick={() => dialog.current?.showModal()} className="max-sm:w-full">
+      {MY_CALENDAR_WORDS.disconnect}
     </Button>
   );
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div role={notice?.kind === "alert" ? "alert" : "status"} className={notice || said ? "rounded-lg border px-4 py-3 text-sm" : "sr-only"}>
+      <div ref={outcome} tabIndex={-1} role={notice?.kind === "alert" ? "alert" : "status"} className={notice || said ? "rounded-lg border px-4 py-3 text-sm outline-none" : "sr-only"}>
         {said ?? notice?.text}
       </div>
       {mine.state === "broken" ? (
@@ -88,6 +95,20 @@ export function MyCalendar({ clientId, mine, client, account, notice }: {
         </section>
       )}
       <FormError id={errorId} message={error} />
+      <dialog
+        ref={dialog}
+        aria-labelledby={titleId}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-popover p-6 text-left text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+      >
+        <h3 id={titleId} className="section-title">{MY_CALENDAR_WORDS.confirmTitle}</h3>
+        <p className="mt-2 text-sm">{MY_CALENDAR_WORDS.confirmBody}</p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={() => dialog.current?.close()}>{MY_CALENDAR_WORDS.keep}</Button>
+          <Button type="button" variant="destructive" disabled={pending} onClick={disconnect}>
+            {pending ? MY_CALENDAR_WORDS.disconnecting : MY_CALENDAR_WORDS.disconnect}
+          </Button>
+        </div>
+      </dialog>
     </div>
   );
 }

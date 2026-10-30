@@ -118,6 +118,9 @@ test("My calendar: none, connected or broken; the callback's outcome in words", 
   expect(myGoogleNotice({ error: "denied" })?.kind).toBe("alert");
   expect(myGoogleNotice({ error: "constructor" })).toBeNull();
   expect(myGoogleNotice({})).toBeNull();
-  const words = [MY_CALENDAR_WORDS.intro, MY_CALENDAR_WORDS.broken, MY_CALENDAR_WORDS.on("sam@gmail.test"), MY_CALENDAR_WORDS.fallback("on", null), MY_CALENDAR_WORDS.fallback("none", null)];
+  const words = [MY_CALENDAR_WORDS.intro, MY_CALENDAR_WORDS.broken, MY_CALENDAR_WORDS.on("sam@gmail.test"), MY_CALENDAR_WORDS.fallback("on", null), MY_CALENDAR_WORDS.fallback("none", null),
+    MY_CALENDAR_WORDS.confirmTitle, MY_CALENDAR_WORDS.confirmBody, MY_CALENDAR_WORDS.disconnected];
+  // fix round (EN497 M5): Disconnect says that bookings already in Google stay there and stop updating, before and after
+  for (const w of [MY_CALENDAR_WORDS.confirmBody, MY_CALENDAR_WORDS.disconnected]) expect(w).toContain("stay there and stop updating");
   for (const w of words) expect(claimProblems(w), w).toEqual([]);
 });
