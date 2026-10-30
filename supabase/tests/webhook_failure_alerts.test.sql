@@ -29,6 +29,8 @@ insert into agency_members (agency_id, user_id, role)
             ('44444444-4444-4444-4444-444444444444', 'staff')) v (u, r);
 insert into clients (agency_id, name, created_at) select id, 'Clearflow', now() - interval '1 day' from agencies;
 update agencies set alert_client_id = (select id from clients where name = 'Clearflow');
+-- Task R6f-3 (P1): Health is the platform's own agency's (its owners read it and get its alerts): agency 1 here
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1') where true;
 create temp table fx as select (select id from clients where name = 'Clearflow') as a;
 grant select on fx to authenticated, service_role;
 create function pg_temp.open_count(p_prefix text) returns bigint language sql as $$

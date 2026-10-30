@@ -42,6 +42,8 @@ insert into clients (agency_id, name, created_at)
 insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
 update agencies set alert_client_id = (select id from clients where name = 'A') where name = 'agency-1';
+-- Task R6f-3 (P1): Health is the platform's own agency's (its owners read it and get its alerts): agency 1 here
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1') where true;
 -- A's Twilio and Resend connections: a streak counts only while its client has the connection (review N3)
 insert into connections (client_id, provider, status) select id, p, 'connected' from clients, unnest(array['twilio', 'resend']) p where name = 'A';
 

@@ -5099,6 +5099,9 @@ isOneToOne: false
 "invoice_void":
 { Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number }; Returns: boolean
                            },
+"is_platform_owner":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
 "is_trifecta_account":
 { Args: { "p_client_id": number }; Returns: boolean
                            },

@@ -83,6 +83,7 @@ test.describe.serial("agency hq", () => {
     const key = "webhook_failing:e2e-hq";
     const route = "/e2e-hq-errors";
     await seedHealthProblem(key, "E2E webhooks failed 5 times in a row (last answer 403).", "Copy the signing secret again and redeploy.");
+    const before = await makePlatformOwner(seeded.alpha); // Task R6f-3 (P1): Health is the platform's own agency's
     try {
       await loginWithMfa(page, owner);
       await page.goto("/hq");
@@ -119,6 +120,7 @@ test.describe.serial("agency hq", () => {
       expect(await appErrorCodes(`${route}/live`)).toEqual(["foreign"]);
       await expect(health.getByText(/^Not counted: \d+ kinds? of browser error from a browser extension or a script added to the page, not from the app\.$/)).toBeVisible();
     } finally {
+      await restorePlatformOwner(before, ownerEmail);
       await removeHealthProblem(key);
       await removeAppErrors(route);
     }
@@ -130,6 +132,7 @@ test.describe.serial("agency hq", () => {
     const key = "payment_unrecorded:e2e-hq-done";
     const words = "A payment notification from Stripe for E2E HQ could not be recorded (code 23505).";
     await seedHealthProblem(key, words, "Open E2E HQ, Payments, and check the payment by hand against Stripe (notification evt_e2e): record it if it is missing. Then press Mark done here.");
+    const before = await makePlatformOwner(seeded.alpha);
     try {
       await loginWithMfa(page, owner);
       await page.goto("/hq");
@@ -142,6 +145,7 @@ test.describe.serial("agency hq", () => {
       await expect(problem).toHaveCount(0);
       await expect(health.locator("summary")).toBeFocused();
     } finally {
+      await restorePlatformOwner(before, ownerEmail);
       await removeHealthProblem(key);
     }
   });
@@ -305,6 +309,24 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
     await expect(page.locator("main")).not.toContainText("$123");
     // Control: a client of the owned agency that has no record still links to its Billing tab.
     await expect(row(page, "HQ Gamma").getByRole("link", { name: "No billing record" })).toHaveAttribute("href", `/clients/${own.gamma}/settings/billing`);
+  });
+
+  // Task R6f-3 (P1): Health words name clients, so an owner of an agency that is not the platform's own sees no System health (and no
+  // error), even with a problem open
+  test("an owner of an agency that is not the platform's sees no System health", async ({ page }) => {
+    const key = "webhook_failing:e2e-hq-not-ours";
+    await seedHealthProblem(key, "E2E HQ Private webhooks failed 5 times in a row.", "Copy the signing secret again.");
+    try {
+      await loginWithMfa(page, mixed);
+      await page.goto("/hq");
+      await hydrated(page);
+      await expect(page.getByRole("heading", { level: 1, name: "Agency HQ" })).toBeVisible();
+      await expect(page.getByText("4 active clients", { exact: true })).toBeVisible();
+      await expect(page.getByRole("region", { name: "System health" })).toHaveCount(0);
+      await expect(page.locator("main")).not.toContainText("E2E HQ Private");
+    } finally {
+      await removeHealthProblem(key);
+    }
   });
 });
 

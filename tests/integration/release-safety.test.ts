@@ -23,6 +23,7 @@ let fx: Fixture;
 let owner: Member;
 let secondOwner: Member;
 let alertClient: number;
+let ownerBefore: number | null | undefined; // Task R6f-3 (P1): Health is the platform's own agency's, so this agency is made it
 
 const healthCheck = () => superuserQuery("select private.health_check() as open");
 const jobRun = (status: "failed" | "succeeded") =>
@@ -40,6 +41,8 @@ beforeAll(async () => {
   owner = await fx.member("owner");
   secondOwner = await fx.member("owner"); // review I1: every owner gets the alert
   ok(await admin.from("agencies").update({ alert_client_id: alertClient }).eq("id", fx.agencyId).select("id"), "choose the alert client");
+  ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
+  expect((await admin.rpc("platform_owner_set", { p_agency_id: fx.agencyId })).error).toBeNull();
   // a schedule the check cannot read (1 January): checked for failures only, never late
   superuserExec(`select cron.schedule('${JOB}', '0 0 1 1 *', 'select 1')`);
 });
@@ -49,6 +52,7 @@ afterAll(async () => {
   superuserExec(`select cron.unschedule('${JOB}')`);
   superuserExec(`delete from public.health_problems where key in ('cron_failed:${JOB}')`);
   superuserExec(`delete from public.app_errors where route like '/it-${stamp}%'`);
+  if (ownerBefore !== undefined) expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull();
   await fx?.cleanup();
 });
 

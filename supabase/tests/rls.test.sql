@@ -224,7 +224,9 @@ insert into contact_dnd (client_id, contact_id, channel, source) select client_i
 insert into a2p_registrations (client_id, form, brand_type) select id, '{}', 'standard' from clients;
 -- team alerts (Task 82; written by notification_add only, members read their own and mark them read): one of M's, in A
 insert into notifications (client_id, user_id, text, engine_key) select id, '11111111-1111-1111-1111-111111111111', 'Alert', 'fixture' from clients where name = 'A';
--- Task 89: not tenant rows (the app's own errors and health), read by any agency's owners; one each so every public table has a row
+-- Task 89: not tenant rows (the app's own errors and health), read by any agency's owners (Health: the platform's own agency's, R6f-3,
+-- so agency 1 is made the platform's own); one each so every public table has a row
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1') where true;
 insert into app_errors (fingerprint, source, kind, route, name) values (md5('rls fixture'), 'server', 'render', '/', 'Error');
 insert into health_problems (key, words, todo) values ('rls_fixture', 'A problem.', 'Do this.');
 -- signing (Task 84a; written by the signing functions only): a request per contact on the client's document, its signer and a sent event
