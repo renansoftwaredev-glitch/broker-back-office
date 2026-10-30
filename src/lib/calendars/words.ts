@@ -1,6 +1,7 @@
 // Settings → Calendars and My availability (Task R5a-2; Rulings EN359, EN368, EN372): the words the screens show, in one place, and the
 // small helpers that put a calendar, a week of hours, a price and a special date into words. Every string passes claimProblems
 // (tests/unit/calendars/words.test.ts); the screens' own sentences are checked again on the rendered pages (e2e).
+import { bookingDepositCents, capWords } from "@/lib/payments/deposit-caps";
 
 export type CalendarType = "personal" | "round_robin" | "class" | "service_menu";
 export type LocationKind = "in_person" | "customer_address" | "phone" | "video";
@@ -89,7 +90,12 @@ export const CALENDAR_WORDS = {
   depositFixed: "Deposit in dollars",
   depositPercent: "Deposit percent of the price",
   depositOff: "To take a deposit when people book, connect Stripe or Authorize.net on the Connections page, then choose it in Settings, Payments.",
-  depositCap: "Held under the state limit in Settings, Payments: California at most $1,000 or 10%, Maryland and Pennsylvania one third; with no state set, California's limit. The booking page shows what is due now and after the visit.",
+  depositCap:
+    "Held under the limit of the state in Settings, Payments: California at most $1,000 or 10%, Maryland and Pennsylvania one third; Florida and most states none. If you cancel a paid booking, the deposit is refunded in full; mark a missed visit No-show to keep it.",
+  depositNoState: "First enter the state your business works in on Settings, Payments: its limit decides the deposit.",
+  balanceInvoice: "Send the balance as an invoice after the visit",
+  balanceInvoiceHint:
+    "When a booking paid a deposit and you mark the visit Completed, the rest of the price goes to the customer as an invoice. Turn this off if customers pay the rest at the visit.",
   newSchedule: "New schedule",
   availabilityIntro: "Weekly hours that calendars book on, each in its own time zone. Special dates close a day or change its hours.",
   fromBusinessHours: "A new schedule starts from the business hours.",
@@ -120,6 +126,16 @@ export const CALENDAR_TYPES: { key: CalendarType; label: string; explain: string
   { key: "class", label: "Class", explain: "Many people book the same time, up to a number of seats." },
   { key: "service_menu", label: "Service menu", explain: "Customers pick a service first, then a time." },
 ];
+/** EN505 (2): what a service's booking pays at booking after the state's cap ("$5 due at booking (California's limit)"); null with no rule. */
+export function depositDueWords(priceCents: number | null, fixedCents: number | null, percentBp: number | null, state: string | null): string | null {
+  const cents = bookingDepositCents(priceCents, fixedCents, percentBp, state);
+  if (cents <= 0) return null;
+  // the cap binds when it takes less than the rule would, both rounded down (so a rounding never reads as the cap)
+  const plain = fixedCents !== null ? Math.min(fixedCents, priceCents ?? 0) : Math.floor(((priceCents ?? 0) * (percentBp ?? 0)) / 10_000);
+  const cap = cents < plain ? capWords(state) : null;
+  return `${priceWords(cents)} due at booking${cap ? ` (${cap})` : ""}`;
+}
+
 export const typeLabel = (type: string): string => CALENDAR_TYPES.find((t) => t.key === type)?.label ?? type;
 /** Class calendars can be made now; booking on them comes with R5c-2 (round robin books since R5c-1). */
 export const bookingSoon = (type: string): boolean => type === "class";

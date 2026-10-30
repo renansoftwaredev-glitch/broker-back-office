@@ -13,7 +13,8 @@ export const metadata: Metadata = { title: { absolute: "Your booking" }, robots:
 
 // /b/pay/<token> (Task R5d-1, D19): a paid booking's own page. Pending payment: the time held and until when, what is due now and after the
 // visit, the cancel rule, and "Pay $25 now" (the provider's hosted page; back from it, the page waits for the payment by itself). Then it
-// says how the booking stands: booked, released (nothing charged), refunded, or cancelled with the deposit kept. A token that is not genuine
+// says how the booking stands: booked, released, refunded, or cancelled with the deposit kept; back from the provider after the hold ended,
+// it waits for the payment and offers no new booking (I3). A token that is not genuine
 // or of no booking: "This link has expired" (one page, no oracle). Opening it changes nothing.
 export default async function PayPage({ params, searchParams }: PageProps<"/b/pay/[token]">) {
   const { token } = await params;
@@ -62,6 +63,17 @@ export default async function PayPage({ params, searchParams }: PageProps<"/b/pa
         <p className="text-[0.9375rem] leading-6">{PAY_WORDS.paidText(v.business)}</p>
         {facts}
         {v.balanceCents > 0 && <p className="text-[0.9375rem] leading-6 text-muted-foreground">{PAY_WORDS.balanceAfter(priceAmount(v.balanceCents)!)}</p>}
+        {call}
+      </Card>
+    );
+  // I3: back from the payment page after the hold ended (released, or cancelled before it was paid): the payment may still be on its way,
+  // so the page waits for it by itself, says so, and offers no new booking (never "nothing charged" beside a Book button)
+  if (back && (v.state === "expired" || v.state === "void"))
+    return (
+      <Card icon={<Clock aria-hidden="true" className="size-5" />} title={PAY_WORDS.backTitle}>
+        <p className="text-[0.9375rem] leading-6">{PAY_WORDS.backText}</p>
+        {facts}
+        <PayConfirming late={PAY_WORDS.backLate} />
         {call}
       </Card>
     );

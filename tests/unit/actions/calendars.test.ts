@@ -63,6 +63,8 @@ test("saveCalendar sends the settings by their column names, a new one with no i
       allow_cancel: true, allow_reschedule: true, change_hours: 24, change_message: null,
       // Task R5c-1: round robin's mode, left out: by priority
       rr_mode: "availability",
+      // Task R5d-1 (EN505 (4)): a paid booking's balance as an invoice after the visit, left out: on
+      balance_invoice: true,
     },
   });
   expect(refresh).toHaveBeenCalledOnce();

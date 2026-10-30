@@ -323,12 +323,26 @@ export function payNowWords(priceCents: number, depositCents: number): string {
     : `${priceAmount(depositCents)} due now to hold your time (the full price).`;
 }
 
-/** The cancel rule, shown before paying; the database keeps it (booking_payment_status: refunded at least the change window before, else
- *  kept; a missed visit keeps it) [A]. */
+/** The cancel rule, shown before paying; the database keeps it (booking_payment_status: the booker's cancel refunded at least the change
+ *  window before; the business's cancel always refunded, EN505 (1); a missed visit keeps it) [A]. */
 export const refundRule = (hours: number): string =>
-  hours === 0
-    ? "Cancel any time before it starts for a full refund of the deposit. A missed visit keeps it."
-    : `Cancel at least ${hoursWords(hours)} before for a full refund of the deposit. A later cancellation or a missed visit keeps it.`;
+  `${hours === 0 ? "Cancel any time before it starts" : `Cancel at least ${hoursWords(hours)} before`} for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.`;
+
+export type RefundReason = "late" | "cancelled" | "extra";
+
+/** The booker's words when their money went back (by email when they have an address, else by text), through the send gate. M4: "late"
+ *  also covers a time that had passed or could not be booked again, so it says only what is true of every late refund. */
+export function refundMessage(reason: RefundReason, what: string, when: string, channel: "sms" | "email"): { subject: string; body: string } {
+  const subject = "Your refund from {{business.name}}";
+  const said = {
+    late: `your payment for ${what} on ${when} came after the time was released, so we did not book it again and refunded it in full.`,
+    cancelled: `your booking for ${what} on ${when} is cancelled, and we refunded your deposit in full.`,
+    extra: `you paid the deposit for ${what} on ${when} twice, so we refunded the second payment in full. Your booking stands.`,
+  }[reason];
+  if (channel === "sms") return { subject, body: `{{business.name}}: ${said}` };
+  const more = reason === "late" ? "\n\nTo book another time, reply to this email or call us." : "";
+  return { subject, body: `Hello,\n\n${said.charAt(0).toUpperCase()}${said.slice(1)}${more}\n\n{{business.name}}` };
+}
 
 /** The pay page's words (/b/pay/<token>). Nothing here names the provider: its own page does. */
 export const PAY_WORDS = {
@@ -339,18 +353,24 @@ export const PAY_WORDS = {
   paying: "Opening the payment page…",
   confirming: "Thanks. We're confirming your payment. This page updates by itself.",
   stillConfirming: "Your payment has not reached us yet. If you paid, it can take a few minutes. Reload this page to check.",
+  // I3: back from the payment page after the hold ended: the payment may still be on its way, so never "nothing charged" and no Book button
+  backTitle: "Checking your payment",
+  backText:
+    "If you paid, your payment may still be on its way. We will confirm your booking if the time is still free, or refund you in full, and tell you by email. Please do not pay again.",
+  backLate: "We have not received a payment yet. If you paid, we will confirm your booking or refund you in full, and tell you by email. Please do not pay again.",
   paidTitle: "You're booked",
   paidText: (business: string) => `${business} has your booking and your deposit. A confirmation is on its way.`,
   balanceAfter: (amount: string) => `The other ${amount} is due after your visit.`,
   expiredTitle: "This time was released",
-  expiredText: "The deposit did not arrive within 30 minutes, so the time was released. Nothing was charged.",
+  expiredText:
+    "The deposit did not arrive within 30 minutes, so the time was released. If you paid in the last few minutes, wait for our email: we book the time again if it is still free, or refund you in full.",
   bookAgain: "Book a time",
   voidTitle: "This booking is cancelled",
-  voidText: "Nothing was charged.",
+  voidText: "Nothing more is due. If you paid, it is refunded in full.",
   lateTitle: "Your payment is being refunded",
-  lateText: "Your payment arrived after the time was released, and someone else has booked it, so it is being refunded in full.",
+  lateText: "Your payment arrived after the time was released, so we did not book it again and it is being refunded in full.",
   lateDoneTitle: "Your payment was refunded",
-  lateDone: "Your payment arrived after the time was released, and someone else has booked it, so it was refunded in full.",
+  lateDone: "Your payment arrived after the time was released, so we did not book it again and it was refunded in full.",
   cancelledTitle: "Your booking is cancelled",
   refunding: "Your deposit is being refunded in full.",
   refunded: "Your deposit was refunded in full.",

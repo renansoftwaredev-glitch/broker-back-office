@@ -20,20 +20,13 @@ async function flagOddPayment(db: ScopedDb, clientId: number, paymentId: number)
   if (paid.error) throw new DbError("read the payment", paid.error.code);
   const invoiceId = (paid.data as { invoice_id: number | null } | null)?.invoice_id;
   if (!invoiceId) return;
-  const read = await db.select("invoices", "number, status, total_cents, amount_paid_cents, contact_id, opportunity_id").eq("id", invoiceId).maybeSingle();
+  const read = await db.select("invoices", "number, status, total_cents, amount_paid_cents, contact_id, opportunity_id, booking_appointment_id").eq("id", invoiceId).maybeSingle();
   if (read.error) throw new DbError("read the paid invoice", read.error.code);
-  const inv = read.data as { number: string | null; status: string; total_cents: number; amount_paid_cents: number; contact_id: number | null; opportunity_id: number | null } | null;
+  const inv = read.data as { number: string | null; status: string; total_cents: number; amount_paid_cents: number; contact_id: number | null; opportunity_id: number | null; booking_appointment_id: number | null } | null;
   if (!inv) return;
-  // Task R5d-1: a booking's deposit paid after its booking was released or cancelled is refunded by itself (booking/pay.ts): no alert. Only
-  // its one payment: the refund takes one, so another payment on that link is the team's to refund (never lost)
-  if (inv.status === "void") {
-    const [booking, paid] = await Promise.all([
-      db.select("booking_payments", "state").eq("invoice_id", invoiceId).in("state", ["refund_due", "refunded"]).maybeSingle(),
-      db.select("payments", "id").eq("invoice_id", invoiceId).in("status", ["succeeded", "partially_refunded", "refunded"]).limit(2),
-    ]);
-    if (booking.error || paid.error) throw new DbError("read the booking's deposit", (booking.error ?? paid.error)!.code);
-    if (booking.data && (paid.data ?? []).length === 1) return;
-  }
+  // Task R5d-1: a booking's deposit link is the database's (booking_deposit_paid): a late or extra payment there, or one on an old link, is
+  // refunded by itself, per payment, and the team told there; this alert would ask them to do it twice
+  if (inv.booking_appointment_id !== null) return;
   const number = inv.number ?? "an invoice";
   const odd =
     inv.status === "void"

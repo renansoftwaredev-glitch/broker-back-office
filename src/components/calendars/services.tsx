@@ -12,14 +12,15 @@ import { RowMenu } from "@/components/ui/row-menu";
 import { useReorder } from "@/components/use-reorder";
 import { useSubmit } from "@/components/use-submit";
 import { deleteService, reorderServices, saveService } from "@/lib/actions/calendars";
-import { CALENDAR_WORDS, DEPOSIT_KINDS, priceWords } from "@/lib/calendars/words";
-import { dollarsText } from "@/lib/money";
+import { CALENDAR_WORDS, DEPOSIT_KINDS, depositDueWords, priceWords } from "@/lib/calendars/words";
+import { dollarsText, toCents } from "@/lib/money";
 import { type CalendarRow, ConfirmDelete, Modal, openModal, type ServiceRow } from "./shared";
 
 // The Services tab (Task R5a-2, the approved mockup): what customers can book, in the order a service menu shows them. Add, Edit, Archive
 // (a service menu stops offering it), Delete, and Move up or down in each row's ⋮. A price is optional (none is free), typed in dollars and
 // kept in cents. Task R5d-1: what a booking pays to hold its time (nothing, a fixed deposit, a percent, the full price), only while a provider
-// takes it (else the field says why); the database checks both again.
+// takes it and the client's state is known (else the field says why); the database checks both again. EN505 (2): the row and the dialog say
+// what is actually due at booking after the state's cap, never only the rule.
 
 type Deposits = { ready: boolean; state: string | null };
 type Rule = { kind: "none" | "fixed" | "percent" | "full"; amount: string };
@@ -28,10 +29,23 @@ const ruleOf = (s: ServiceRow | null): Rule =>
   : s?.deposit_percent_bp === 10_000 ? { kind: "full", amount: "" }
   : s?.deposit_percent_bp ? { kind: "percent", amount: String(s.deposit_percent_bp / 100) }
   : { kind: "none", amount: "" };
-const depositShort = (s: ServiceRow) => {
+const depositShort = (s: ServiceRow, state: string | null) => {
   const r = ruleOf(s);
-  return r.kind === "fixed" ? `${priceWords(s.deposit_cents)} deposit` : r.kind === "percent" ? `${r.amount}% deposit` : r.kind === "full" ? "paid at booking" : null;
+  const rule = r.kind === "fixed" ? `${priceWords(s.deposit_cents)} deposit` : r.kind === "percent" ? `${r.amount}% deposit` : r.kind === "full" ? "paid at booking" : null;
+  const due = rule && depositDueWords(s.price_cents, s.deposit_cents, s.deposit_percent_bp, state);
+  return rule && (due ? `${rule}, ${due}` : rule);
 };
+// What the dialog's fields would take at booking now (the rule as typed, under the state's cap)
+function typedDue(form: HTMLFormElement | null, kind: Rule["kind"], state: string | null): string | null {
+  if (!form || kind === "none") return null;
+  const f = new FormData(form);
+  const price = toCents(String(f.get("svc-price") ?? "").replace(/^\$/, "").replaceAll(",", ""));
+  const typed = String(f.get("svc-deposit") ?? "").trim();
+  const fixed = kind === "fixed" ? toCents(typed.replace(/^\$/, "").replaceAll(",", "")) : null;
+  const bp = kind === "full" ? 10_000 : kind === "percent" ? toCents(typed.replace(/%$/, "").trim()) : null;
+  if (price === null || (fixed === null && bp === null)) return null;
+  return depositDueWords(price, fixed, bp, state);
+}
 
 export function Services({ clientId, services, calendars, deposits }: { clientId: number; services: ServiceRow[]; calendars: CalendarRow[]; deposits: Deposits }) {
   const router = useRouter();
@@ -73,7 +87,7 @@ export function Services({ clientId, services, calendars, deposits }: { clientId
       ),
     },
     { header: "Length", phone: "meta", num: true, className: "whitespace-nowrap", cell: (s) => `${s.duration_min} min` },
-    { header: "Price", phone: "aside", num: true, className: "whitespace-nowrap", cell: (s) => [priceWords(s.price_cents), depositShort(s)].filter(Boolean).join(", ") },
+    { header: "Price", phone: "aside", num: true, className: "whitespace-nowrap", cell: (s) => [priceWords(s.price_cents), depositShort(s, deposits.state)].filter(Boolean).join(", ") },
     { header: "Offered on", phone: "below", className: "meta [overflow-wrap:anywhere]", cell: offeredOn },
     {
       header: "Status",
@@ -162,8 +176,11 @@ function ServiceDialog({ dialog, clientId, service, nextSort, deposits, onClose,
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const kept = ruleOf(service);
   const [kind, setKind] = useState<Rule["kind"]>(kept.kind);
-  // no provider takes deposits: the rule a service already has stays as it is (the database keeps it), and no new one is offered
-  const locked = !deposits.ready;
+  // no provider takes deposits, or the client's state is not known yet (EN505 (2)): the rule a service already has stays as it is (the
+  // database keeps it), and no new one is offered
+  const locked = !deposits.ready || deposits.state === null;
+  const [due, setDue] = useState<string | null>(() => (service ? depositDueWords(service.price_cents, service.deposit_cents, service.deposit_percent_bp, deposits.state) : null));
+  const reread = (next: Rule["kind"] = kind) => setDue(typedDue(formRef.current, next, deposits.state));
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -182,15 +199,20 @@ function ServiceDialog({ dialog, clientId, service, nextSort, deposits, onClose,
   const err = (field: string) => fieldErrors[field] ?? null;
   return (
     <Modal dialog={dialog} title={service ? `Edit ${service.name}` : CALENDAR_WORDS.newService} onClose={onClose}>
-      <form ref={formRef} noValidate onSubmit={onSubmit} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
+      <form ref={formRef} noValidate onSubmit={onSubmit} onInput={() => reread()} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
         <TextField label="Name" id="svc-name" autoComplete="off" maxLength={80} defaultValue={service?.name ?? ""} error={err("name")} />
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField label="Length in minutes" id="svc-duration" type="number" inputMode="numeric" min={5} max={720} defaultValue={service?.duration_min ?? 60} error={err("durationMin")} />
           <TextField label="Price in dollars (optional)" id="svc-price" inputMode="decimal" autoComplete="off" defaultValue={dollarsText(service?.price_cents)} error={err("price")} hint={CALENDAR_WORDS.priceHint} />
         </div>
         <TextAreaField label="Description (optional)" id="svc-description" maxLength={500} defaultValue={service?.description ?? ""} error={err("description")} />
-        <SelectField label={CALENDAR_WORDS.depositKind} id="svc-deposit-kind" value={kind} disabled={locked} onChange={(e) => setKind(e.target.value as Rule["kind"])}
-          hint={locked ? CALENDAR_WORDS.depositOff : CALENDAR_WORDS.depositCap} error={err("depositKind")}>
+        <SelectField label={CALENDAR_WORDS.depositKind} id="svc-deposit-kind" value={kind} disabled={locked}
+          onChange={(e) => {
+            const next = e.target.value as Rule["kind"];
+            setKind(next);
+            setTimeout(() => reread(next)); // once its amount field is in the form
+          }}
+          hint={!deposits.ready ? CALENDAR_WORDS.depositOff : deposits.state === null ? CALENDAR_WORDS.depositNoState : CALENDAR_WORDS.depositCap} error={err("depositKind")}>
           {(Object.keys(DEPOSIT_KINDS) as Rule["kind"][]).map((k) => (
             <option key={k} value={k}>{DEPOSIT_KINDS[k]}</option>
           ))}
@@ -198,6 +220,11 @@ function ServiceDialog({ dialog, clientId, service, nextSort, deposits, onClose,
         {(kind === "fixed" || kind === "percent") && (
           <TextField label={kind === "fixed" ? CALENDAR_WORDS.depositFixed : CALENDAR_WORDS.depositPercent} id="svc-deposit" inputMode="decimal" autoComplete="off"
             readOnly={locked} defaultValue={kept.kind === kind ? kept.amount : ""} error={err("deposit")} />
+        )}
+        {kind !== "none" && due && (
+          <p role="status" className="text-sm font-medium">
+            {due}
+          </p>
         )}
         <FormError id="svc-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
         <div className="flex justify-end gap-2 border-t pt-4">

@@ -73,7 +73,7 @@ export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId
           hint="Used by the deposit workflow. It is held under the state limits we know: California, Maryland and Pennsylvania. Check your own state's rules." error={fieldErrors.deposit_percent_bp}
         />
         <TextField label="State your jobs are in (optional)" id="deposit_state" autoComplete="off" maxLength={2} defaultValue={settings.deposit_state ?? ""}
-          hint="Two letters, like TX. California holds a deposit to $1,000 or 10%, whichever is less; Maryland and Pennsylvania to one third. Left blank, California's limit applies." error={fieldErrors.deposit_state}
+          hint="Two letters, like FL. California holds a deposit to $1,000 or 10%, whichever is less; Maryland and Pennsylvania to one third; Florida and most states set no limit. Booking deposits wait for it; left blank, a payment link's deposit takes California's limit." error={fieldErrors.deposit_state}
         />
       </fieldset>
       <fieldset className="flex flex-col gap-4">

@@ -214,6 +214,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK028: "To take a deposit when people book, connect Stripe or Authorize.net on the Connections page and choose it in Settings, Payments.",
   BK029: "Give the service a price before you ask for a deposit.",
   BK030: "This booking's service takes no deposit. Set one in Settings, Calendars, Services.",
+  BK031: "First enter the state your business works in on Settings, Payments: its limit decides the deposit.",
   // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
   BA001: "Audits run in the agency's own account.",
   BA002: "This site asked not to be read.",

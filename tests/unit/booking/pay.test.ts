@@ -3,9 +3,10 @@
 // the team's words on the Calendar, and the pay page's signed link.
 import { afterEach, expect, test, vi } from "vitest";
 import { payToken, readPayToken } from "@/lib/booking/links";
-import { bookingPayWords, PAY_WORDS, payNowWords, refundRule } from "@/lib/booking/words";
+import { bookingPayWords, PAY_WORDS, payNowWords, refundMessage, refundRule } from "@/lib/booking/words";
+import { CALENDAR_WORDS, depositDueWords } from "@/lib/calendars/words";
 import { claimProblems } from "@/lib/funding/claims";
-import { bookingDepositCents } from "@/lib/payments/deposit-caps";
+import { bookingDepositCents, capWords } from "@/lib/payments/deposit-caps";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -25,15 +26,32 @@ test("the deposit: a fixed amount or a percent of the price, under the state's c
   expect(bookingDepositCents(10_000, null, 10_000, "TX")).toBe(10_000); // the full price
   expect(bookingDepositCents(10_000, null, null, "TX")).toBe(0);
   expect(bookingDepositCents(null, 4000, null, "TX")).toBe(0);
+  // EN505 (2): Florida sets no cap (Fla. Stat. 489.126(2) sets permit and start deadlines above 10%, not a cap: lawyer packet)
+  expect(bookingDepositCents(5000, 2500, null, "FL")).toBe(2500);
+  expect(bookingDepositCents(5000, null, 5000, "FL")).toBe(2500);
+});
+
+test("Settings shows the deposit actually charged, after the state's cap (EN505 (2)): never a silent cut", () => {
+  expect(capWords("CA")).toBe("California's limit");
+  expect(capWords("MD")).toBe("Maryland's limit");
+  expect(capWords("FL")).toBeNull();
+  expect(capWords(null)).toBe("California's limit");
+  expect(depositDueWords(5000, 2500, null, "FL")).toBe("$25 due at booking");
+  expect(depositDueWords(5000, 2500, null, "CA")).toBe("$5 due at booking (California's limit)");
+  expect(depositDueWords(10_000, null, 2500, "MD")).toBe("$25 due at booking");
+  expect(depositDueWords(10_000, null, 5000, "MD")).toBe("$33.33 due at booking (Maryland's limit)");
+  expect(depositDueWords(null, 2500, null, "FL")).toBeNull();
+  expect(CALENDAR_WORDS.depositNoState).toBe("First enter the state your business works in on Settings, Payments: its limit decides the deposit.");
 });
 
 test("what the booker reads before paying: due now, the rest after the visit, and the cancel rule", () => {
   expect(payNowWords(10_000, 2500)).toBe("$25 due now to hold your time. The other $75 after your visit.");
   expect(payNowWords(10_050, 2525)).toBe("$25.25 due now to hold your time. The other $75.25 after your visit.");
   expect(payNowWords(10_000, 10_000)).toBe("$100 due now to hold your time (the full price).");
-  expect(refundRule(24)).toBe("Cancel at least 24 hours before for a full refund of the deposit. A later cancellation or a missed visit keeps it.");
-  expect(refundRule(72)).toBe("Cancel at least 3 days before for a full refund of the deposit. A later cancellation or a missed visit keeps it.");
-  expect(refundRule(0)).toBe("Cancel any time before it starts for a full refund of the deposit. A missed visit keeps it.");
+  // EN505 (1): the business's cancel always refunds; only a missed visit keeps it
+  expect(refundRule(24)).toBe("Cancel at least 24 hours before for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.");
+  expect(refundRule(72)).toBe("Cancel at least 3 days before for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.");
+  expect(refundRule(0)).toBe("Cancel any time before it starts for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.");
 });
 
 test("the team's words for a paid booking", () => {
@@ -54,6 +72,41 @@ test("the team's words for a paid booking", () => {
   });
   expect(bookingPayWords({ ...row, state: "refunded" }, null, zone)).toEqual({ chip: "Deposit refunded", text: "Deposit refunded: $25.00" });
   expect(bookingPayWords({ ...row, state: "kept" }, null, zone)).toEqual({ chip: "Deposit kept", text: "Deposit kept: $25.00 (cancelled late)" });
+});
+
+test("back from the payment page after the time was released: honest words, never \"nothing charged\" while a payment can be on its way (I3)", () => {
+  const all = Object.values(PAY_WORDS).filter((w): w is string => typeof w === "string");
+  expect(all.filter((w) => /Nothing was charged/.test(w))).toEqual([]);
+  expect(PAY_WORDS.expiredText).toBe(
+    "The deposit did not arrive within 30 minutes, so the time was released. If you paid in the last few minutes, wait for our email: we book the time again if it is still free, or refund you in full.",
+  );
+  expect(PAY_WORDS.backTitle).toBe("Checking your payment");
+  expect(PAY_WORDS.backText).toBe(
+    "If you paid, your payment may still be on its way. We will confirm your booking if the time is still free, or refund you in full, and tell you by email. Please do not pay again.",
+  );
+  expect(PAY_WORDS.backLate).toBe("We have not received a payment yet. If you paid, we will confirm your booking or refund you in full, and tell you by email. Please do not pay again.");
+  expect(PAY_WORDS.voidText).toBe("Nothing more is due. If you paid, it is refunded in full.");
+});
+
+test("the booker's refund words say only what is true of each refund (M4, EN505 (5))", () => {
+  const when = "Monday, November 9, 9:00 AM (Central Time)";
+  expect(refundMessage("late", "Repair", when, "sms").body).toBe(
+    `{{business.name}}: your payment for Repair on ${when} came after the time was released, so we did not book it again and refunded it in full.`,
+  );
+  expect(refundMessage("cancelled", "Repair", when, "sms").body).toBe(`{{business.name}}: your booking for Repair on ${when} is cancelled, and we refunded your deposit in full.`);
+  expect(refundMessage("extra", "Repair", when, "sms").body).toBe(
+    `{{business.name}}: you paid the deposit for Repair on ${when} twice, so we refunded the second payment in full. Your booking stands.`,
+  );
+  expect(refundMessage("late", "Repair", when, "email")).toEqual({
+    subject: "Your refund from {{business.name}}",
+    body: `Hello,\n\nYour payment for Repair on ${when} came after the time was released, so we did not book it again and refunded it in full.\n\nTo book another time, reply to this email or call us.\n\n{{business.name}}`,
+  });
+  for (const reason of ["late", "cancelled", "extra"] as const)
+    for (const channel of ["sms", "email"] as const) {
+      const { body } = refundMessage(reason, "Repair", when, channel);
+      expect(body).not.toMatch(/someone else has booked/);
+      expect(claimProblems(body), body).toEqual([]);
+    }
 });
 
 test("every pay word passes claimProblems and names no tool or AI", () => {

@@ -5,7 +5,9 @@
 
 export type DepositCap = { maxBp: number; maxCents?: number; source: string };
 
-// ponytail: the three states the template research found (section 3.6); add a state here, with its source, when a client works there
+// ponytail: the three states the template research found (section 3.6); add a state here, with its source, when a client works there.
+// Florida has no cap here (EN505 (2)): Fla. Stat. 489.126(2) sets permit and start deadlines when a contractor takes more than 10%, not a
+// limit on the deposit (lawyer packet).
 export const DEPOSIT_CAPS: Readonly<Record<string, DepositCap>> = {
   CA: {
     maxBp: 1000,
@@ -37,6 +39,14 @@ export function depositCents(dealCents: number, percentBp: number, state: string
   if (!cap) return Math.floor((dealCents * percentBp + 5000) / 10_000);
   const cents = Math.floor((dealCents * Math.min(percentBp, cap.maxBp)) / 10_000);
   return cap.maxCents === undefined ? cents : Math.min(cents, cap.maxCents);
+}
+
+const STATE_NAMES: Readonly<Record<string, string>> = { CA: "California", MD: "Maryland", PA: "Pennsylvania" };
+
+/** EN505 (2): the limit a state's cap is named by ("California's limit"), or null for a state with no cap here; no state: California's. */
+export function capWords(state: string | null): string | null {
+  const key = state ?? "CA";
+  return DEPOSIT_CAPS[key] ? `${STATE_NAMES[key] ?? key}'s limit` : null;
 }
 
 /** Task R5d-1: what a booking pays now, in cents: a service's fixed deposit (at most its price) or its percent of the price, under the state's

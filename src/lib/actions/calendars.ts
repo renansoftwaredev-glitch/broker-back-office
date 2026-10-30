@@ -69,6 +69,7 @@ const calendarSchema = z
     changeHours: whole(0, 720).default(24),
     changeMessage: optionalText(500),
     rrMode: z.enum(["availability", "equal"], "Choose who gets each booking").default("availability"), // Task R5c-1: round robin's mode
+    balanceInvoice: z.boolean().default(true), // Task R5d-1 (EN505 (4)): a paid booking's balance goes as an invoice after the visit
   })
   .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
 
@@ -81,7 +82,7 @@ const calendarRow = (data: z.output<typeof calendarSchema>) => ({
   location_text: data.locationText ?? null, active: data.active, color: data.color, search_listed: data.searchListed,
   confirm_new_bookers: data.confirmNewBookers, started_leads: data.startedLeads, questions: data.questions,
   allow_cancel: data.allowCancel, allow_reschedule: data.allowReschedule, change_hours: data.changeHours, change_message: data.changeMessage ?? null,
-  rr_mode: data.rrMode,
+  rr_mode: data.rrMode, balance_invoice: data.balanceInvoice,
 });
 const calendarSaveFailure = (error: { code?: string; message?: string }) =>
   error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");

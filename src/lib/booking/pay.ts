@@ -19,7 +19,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { readPayToken } from "./links";
-import { whenWords, zoneTitle } from "./words";
+import { type RefundReason, refundMessage, whenWords, zoneTitle } from "./words";
 
 type Admin = SupabaseClient<Database>;
 type Log = Pick<Console, "error">;
@@ -42,6 +42,7 @@ export type PayView = {
   changeHours: number;
   url: string | null;
   bookAgain: string | null;
+  round: number; // the link's round (its idempotency key's part: a deposit asked afresh gets a new link)
 };
 
 const STATES: PayState[] = ["pending", "paid", "expired", "void", "refund_due", "refunded", "kept"];
@@ -67,6 +68,7 @@ export function parsePayView(v: unknown): PayView | null {
     changeHours: whole(v.change_hours) ?? 24,
     url: text(v.url),
     bookAgain: text(v.book_again),
+    round: whole(v.round) ?? 0,
   };
 }
 
@@ -83,8 +85,9 @@ export async function payView(token: string): Promise<{ clientId: number; appoin
 
 export type PayNow = { url: string } | { error: "closed" | "no_provider" | "failed" };
 
-/** "Pay now": the booking's pay link, made once at the client's provider (its idempotency key is the booking's) and kept here; the provider's
- *  page brings the booker back to the pay page. Closed when the booking takes no payment now (paid, released, cancelled). */
+/** "Pay now": the booking's pay link, made once at the client's provider (its idempotency key is the booking's and its round's) and kept
+ *  here; the provider's page brings the booker back to the pay page. Closed when the booking takes no payment now (paid, released,
+ *  cancelled). */
 export async function payNow(token: string, registry: PaymentRegistry = paymentRegistry): Promise<PayNow> {
   const found = await payView(token);
   if (!found || found.view.state !== "pending") return { error: "closed" };
@@ -108,7 +111,7 @@ export async function payNow(token: string, registry: PaymentRegistry = paymentR
     const link = await provider.createLink(
       { clientId, db },
       { amountCents: view.depositCents, description: `Deposit for ${view.title}`.slice(0, 200), contact, returnUrl: appUrl(`/b/pay/${token}?back=1`) },
-      `booking-pay:${clientId}:${appointmentId}`,
+      `booking-pay:${clientId}:${appointmentId}:${view.round}`,
     );
     const { data: kept, error } = await db.rpc("booking_pay_keep", {
       p_appointment_id: appointmentId,
@@ -131,17 +134,22 @@ const RELEASE_BATCH = 50;
 const REFUND_BATCH = 10;
 export const REFUND_TRIES = 5; // [A] then the team refunds it themselves (they are told)
 
-/** Holds that ran out are released (their Stripe links turned off), then refunds due go through their providers. Never throws. */
+const reasonOf = (v: string): RefundReason => (v === "late" || v === "extra" ? v : "cancelled");
+
+/** Holds that ran out are released and their Stripe links turned off (link_off once Stripe confirms; M3), then refunds due go through
+ *  their providers, one per payment. Never throws. */
 export async function runBookingPayments(admin: Admin, { providers, deadline, log }: { providers: Providers; deadline: number; log: Log }): Promise<void> {
   const released = await admin.rpc("booking_holds_release", { p_limit: RELEASE_BATCH });
   if (released.error) log.error("engine: booking holds were not released", { code: `DB_${released.error.code}` });
+  // Stripe links only (an Authorize.net link is our own page, closed at once by its void invoice). A link that stays on is named again on
+  // the next tick, up to 5 tries; meanwhile a payment on it is only one the late-payment rule refunds or books again.
   for (const link of released.data ?? []) {
     if (Date.now() >= deadline) break;
-    // Authorize.net's link is our own /pay/ page, which stops at once for a void invoice; a Stripe link is turned off there. A link that stays
-    // on is only a payment the late-payment rule refunds or books again.
-    if (link.provider !== "stripe") continue;
+    const db = scopedDb(admin, link.client_id);
     try {
-      await paymentProvider("stripe")!.deactivateLink!({ clientId: link.client_id, db: scopedDb(admin, link.client_id) }, link.provider_invoice_id);
+      await paymentProvider("stripe")!.deactivateLink!({ clientId: link.client_id, db }, link.provider_invoice_id);
+      const { error } = await db.rpc("booking_link_off", { p_appointment_id: link.appointment_id, p_provider_invoice_id: link.provider_invoice_id });
+      if (error) throw new DbError("record the link off", error.code);
     } catch (failure) {
       log.error("engine: a released booking's link stayed on", { code: failure instanceof ProviderError ? failure.code : failureCode(failure), clientId: link.client_id });
     }
@@ -153,76 +161,63 @@ export async function runBookingPayments(admin: Admin, { providers, deadline, lo
     if (Date.now() >= deadline) break; // the rest wait for their lease to run out
     const db = scopedDb(admin, row.client_id);
     const ids = { clientId: row.client_id, appointmentId: row.appointment_id };
-    const stop = async (code: string) => {
-      const { error } = await db.rpc("booking_refund_done", { p_appointment_id: row.appointment_id, p_code: code });
-      if (error) log.error("engine: a stopped booking refund was not recorded", { code: `DB_${error.code}`, ...ids });
-      log.error("engine: a booking refund stopped", { code, ...ids });
+    const finish = async (code: string | null) => {
+      const { data, error } = await db.rpc("booking_refund_done", { p_payment_id: row.payment_id, p_code: code as string });
+      if (error) throw new DbError("record the booking refund", error.code);
+      return data === true;
     };
     try {
       const key = row.provider;
       const provider = key && isPaymentProvider(key) && CAPABILITIES[key].refunds ? paymentProvider(key) : null;
-      if (!row.provider_payment_id || !(row.cents > 0)) {
-        await stop("NO_PAYMENT");
+      // M5: nothing left of it (refunded already, by hand or by an earlier try whose record was lost): done, and the booker told
+      if (!(row.cents > 0)) {
+        if (await finish(null)) await tellRefunded(admin, db, row, providers, log);
         continue;
       }
-      if (!provider?.refund) {
-        await stop("REFUND_NOT_SUPPORTED");
+      if (!row.provider_payment_id || !provider?.refund) {
+        await finish(row.provider_payment_id ? "REFUND_NOT_SUPPORTED" : "NO_PAYMENT");
+        log.error("engine: a booking refund stopped", { code: row.provider_payment_id ? "REFUND_NOT_SUPPORTED" : "NO_PAYMENT", ...ids });
         continue;
       }
       try {
-        await provider.refund({ clientId: row.client_id, db }, row.provider_payment_id, row.cents, `booking-refund:${row.client_id}:${row.appointment_id}`);
+        // one key per payment (EN505 (5)): no path refunds a payment twice. Stripe saves the first answer to a key, a 500 too, so a retry
+        // under the same key helps after a lost answer, a 409 or a 429; an unclear 500 ends with the team told (M11)
+        await provider.refund({ clientId: row.client_id, db }, row.provider_payment_id, row.cents, `booking-refund:${row.client_id}:${row.payment_id}`);
       } catch (failure) {
         const code = failure instanceof ProviderError ? failure.code : failureCode(failure);
         // refused for good (a 4xx that is not a rate limit or a key in use), or tried enough: the team refunds it; else the next lease
         const refused = failure instanceof ProviderError && failure.status !== null && failure.status < 500 && failure.status !== 429 && failure.status !== 409;
-        if (refused || row.tries >= REFUND_TRIES) await stop(code);
-        else log.error("engine: a booking refund will be tried again", { code, ...ids });
+        if (refused || row.tries >= REFUND_TRIES) {
+          await finish(code);
+          log.error("engine: a booking refund stopped", { code, ...ids });
+        } else log.error("engine: a booking refund will be tried again", { code, ...ids });
         continue;
       }
-      const { data: first, error } = await db.rpc("booking_refund_done", { p_appointment_id: row.appointment_id, p_code: null as unknown as string });
-      if (error) throw new DbError("record the booking refund", error.code);
-      if (first) await tellRefunded(admin, db, row.appointment_id, row.reason === "late" ? "late" : "cancelled", providers, log);
+      if (await finish(null)) await tellRefunded(admin, db, row, providers, log);
     } catch (failure) {
       log.error("engine: a booking refund stopped", { code: failureCode(failure), ...ids });
     }
   }
 }
 
-// A UUID of the booking's own (the one-off send's request id), so a tick that stopped after its send never sends it twice.
-const requestIdOf = (appointmentId: number) => {
-  const h = createHash("sha256").update(`booking-refund:${appointmentId}`).digest("hex");
+// A UUID of the refunded payment's own (the one-off send's request id), so a tick that stopped after its send never sends it twice.
+const requestIdOf = (paymentId: number) => {
+  const h = createHash("sha256").update(`booking-refund:${paymentId}`).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 | (parseInt(h[16]!, 16) & 3)).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 };
 
-/** The booker's words when their money went back (by email when they have an address, else by text), through the send gate. */
-export function refundMessage(reason: "late" | "cancelled", what: string, when: string, channel: "sms" | "email"): { subject: string; body: string } {
-  const subject = "Your refund from {{business.name}}";
-  if (channel === "sms")
-    return {
-      subject,
-      body: reason === "late"
-        ? `{{business.name}}: your payment for ${what} on ${when} came after the time was released, and it is booked now, so we refunded it in full.`
-        : `{{business.name}}: your booking for ${what} on ${when} is cancelled, and we refunded your deposit in full.`,
-    };
-  return {
-    subject,
-    body: reason === "late"
-      ? `Hello,\n\nYour payment for ${what} on ${when} came after the time was released, and someone else has booked that time, so we refunded your payment in full.\n\nTo book another time, reply to this email or call us.\n\n{{business.name}}`
-      : `Hello,\n\nYour booking for ${what} on ${when} is cancelled, and we refunded your deposit in full.\n\n{{business.name}}`,
-  };
-}
-
-async function tellRefunded(admin: Admin, db: ScopedDb, appointmentId: number, reason: "late" | "cancelled", providers: Providers, log: Log): Promise<void> {
+type Refunded = { appointment_id: number; payment_id: number; reason: string };
+async function tellRefunded(admin: Admin, db: ScopedDb, row: Refunded, providers: Providers, log: Log): Promise<void> {
   try {
-    const { data, error } = await db.select("appointments", "contact_id, title, starts_at, timezone").eq("id", appointmentId).maybeSingle();
+    const { data, error } = await db.select("appointments", "contact_id, title, starts_at, timezone").eq("id", row.appointment_id).maybeSingle();
     if (error) throw new DbError("read the booking", error.code);
     const a = data as { contact_id: number; title: string; starts_at: string; timezone: string | null } | null;
     const to = a ? await readRecipient(admin, a.contact_id) : null;
-    if (!a || !to) return;
+    if (!a || !to) return; // the booking or its contact is gone: the refund went, nobody to tell
     const zone = a.timezone ?? to.client.timezone;
     const channel = to.contact.email ? "email" : "sms";
-    const words = refundMessage(reason, a.title, `${whenWords(a.starts_at, zone)} (${zoneTitle(zone)})`, channel);
-    const sent = await sendOneOff(db, to, { channel, ...words, requestId: requestIdOf(appointmentId), userId: null, contentClass: "appointment", sendAnyway: false }, {
+    const words = refundMessage(reasonOf(row.reason), a.title, `${whenWords(a.starts_at, zone)} (${zoneTitle(zone)})`, channel);
+    const sent = await sendOneOff(db, to, { channel, ...words, requestId: requestIdOf(row.payment_id), userId: null, contentClass: "appointment", sendAnyway: false }, {
       email: providers.email,
       sms: providers.sms,
     });

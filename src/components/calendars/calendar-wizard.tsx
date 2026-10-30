@@ -29,6 +29,7 @@ type Draft = {
   searchListed: boolean; confirmNewBookers: boolean; startedLeads: boolean; questions: string[]; // Task R5b-2: the booking page
   allowReschedule: boolean; allowCancel: boolean; changeHours: string; changeMessage: string; // Task R5b-3: changes by the customer
   rrMode: RoundRobinMode; // Task R5c-1
+  balanceInvoice: boolean; // Task R5d-1 (EN505 (4))
 };
 const STEP_WORDS = ["", CALENDAR_WORDS.step1, CALENDAR_WORDS.step2, CALENDAR_WORDS.step3, CALENDAR_WORDS.step4];
 const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, rrMode: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4, questions: 4, changeHours: 4, changeMessage: 4 };
@@ -53,7 +54,7 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
       type: "personal", name: "", slug: "", slugTouched: false, description: "", serviceId: "", durationMin: "60", locationKind: "in_person", locationText: "",
       color: "blue", ownerUserId: "", people: [], slotIntervalMin: String(data.defaultInterval), bufferBeforeMin: "0", bufferAfterMin: "0", minNoticeMin: "120",
       maxDaysAhead: "60", dailyCap: "", active: true, searchListed: false, confirmNewBookers: false, startedLeads: true, questions: [],
-      allowReschedule: true, allowCancel: true, changeHours: "24", changeMessage: "", rrMode: "availability",
+      allowReschedule: true, allowCancel: true, changeHours: "24", changeMessage: "", rrMode: "availability", balanceInvoice: true,
     };
   return {
     type: calendar.type as CalendarType, name: calendar.name, slug: calendar.slug, slugTouched: true, description: calendar.description ?? "",
@@ -64,7 +65,7 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
     minNoticeMin: String(calendar.min_notice_min), maxDaysAhead: String(calendar.max_days_ahead), dailyCap: text(calendar.daily_cap), active: calendar.active,
     searchListed: calendar.search_listed, confirmNewBookers: calendar.confirm_new_bookers, startedLeads: calendar.started_leads, questions: calendar.questions,
     allowReschedule: calendar.allow_reschedule, allowCancel: calendar.allow_cancel, changeHours: String(calendar.change_hours), changeMessage: calendar.change_message ?? "",
-    rrMode: calendar.rr_mode === "equal" ? "equal" : "availability",
+    rrMode: calendar.rr_mode === "equal" ? "equal" : "availability", balanceInvoice: calendar.balance_invoice,
   };
 }
 
@@ -131,6 +132,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         // a question whose field was deleted since is dropped (the database refuses a key the client has no field for)
         searchListed: d.searchListed, confirmNewBookers: d.confirmNewBookers, startedLeads: d.startedLeads, questions: d.questions.filter((k) => data.fields.some((f) => f.key === k)),
         allowReschedule: d.allowReschedule, allowCancel: d.allowCancel, changeHours: Number(d.changeHours), changeMessage: d.changeMessage, rrMode: d.rrMode,
+        balanceInvoice: d.balanceInvoice,
       });
       if (!result.ok) refused = Object.keys(result.fieldErrors ?? {});
       return result;
@@ -484,6 +486,10 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                   onChange={(e) => set({ changeMessage: e.target.value })}
                 />
               </fieldset>
+              {/* Task R5d-1 (EN505 (4)): a paid booking's balance as an invoice after the visit, on by default */}
+              <div className="sm:col-span-2">
+                <Switch id="cal-balance" label={CALENDAR_WORDS.balanceInvoice} hint={CALENDAR_WORDS.balanceInvoiceHint} checked={d.balanceInvoice} onChange={(v) => set({ balanceInvoice: v })} />
+              </div>
             </div>
           )}
           <FormError id="cal-error" message={general} />

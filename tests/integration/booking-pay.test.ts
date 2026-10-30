@@ -4,8 +4,10 @@
 // records one payment and confirms it once, and the normal flow follows (appointment.booked once: the confirmation, the team's alert).
 // Unpaid, the tick releases it after its hold: the time frees, the link is void here and off at Stripe, the page says so and takes no
 // payment. A late payment books it again while its time is free, else it is refunded through Stripe once and the booker told once (a second
-// payment on it is the team's to refund, never lost). The cancel rule: refunded before the calendar's window, kept inside it; a pending
-// booking cancelled is void and its link turned off. After the visit is marked completed, the balance goes out once through the invoices
+// payment on one link is refunded by itself, under its own key, and the team told: EN505 (5)). Fix round 1: the team's cancel always
+// refunds (EN505 (1)); a booker who booked again meanwhile gets the late payment back, never two bookings (I3); a released hold booked again
+// by the team is heard and asked afresh with a new link (I2); a link is off only once Stripe confirms (M3); nothing left to refund is done
+// (M5). A pending booking cancelled is void and its link turned off. After the visit is marked completed, the balance goes out once through the invoices
 // path. Book from the record asks for the deposit through the send gate. Authorize.net's link is its own page, made once. A client whose
 // provider stopped takes no deposit. Email goes to a fake sender; the page's posts carry mocked request headers.
 import { randomBytes, randomUUID } from "node:crypto";
@@ -109,6 +111,7 @@ async function payLink(token: string): Promise<string> {
 }
 const linksOf = (s: Shop) => [...stripe.links.values()].filter((l) => l.account === s.account);
 const refundsOf = (s: Shop) => stripe.requests.filter((r) => r.method === "POST" && r.path === "/v1/refunds" && r.account === s.account);
+const paymentId = async (pi: string) => ok(await admin.from("payments").select("id").eq("provider_payment_id", pi).single(), "read the payment").id;
 const bookingRow = async (id: number) =>
   ok(await admin.from("booking_payments").select("state, held, hold_until, invoice_id, balance_invoice_id, refund_reason, link_off").eq("appointment_id", id).single(), "read the deposit");
 const apptRow = async (id: number) => ok(await admin.from("appointments").select("status, cancel_reason").eq("id", id).single(), "read the booking");
@@ -211,7 +214,8 @@ test("a paid booking: Pending payment with its time held, one Stripe link howeve
     "line_items[0][price_data][unit_amount]": "2500", "restrictions[completed_sessions][limit]": "1", "after_completion[redirect][url]": `${APP}/b/pay/${token}?back=1`,
   });
   const made = stripe.requests.filter((r) => r.method === "POST" && r.path === "/v1/payment_links" && r.account === s.account);
-  expect(new Set(made.map((r) => r.idempotencyKey))).toEqual(new Set([`booking-pay:${s.clientId}:${id}:link`]));
+  expect(new Set(made.map((r) => r.idempotencyKey))).toEqual(new Set([`booking-pay:${s.clientId}:${id}:${view.round}:link`]));
+  expect(view.round).toBeGreaterThan(0);
   expect(made.length).toBeLessThanOrEqual(2); // the two tabs at most; the third press reads the kept link
   expect(await invoiceRow((await bookingRow(id)).invoice_id!)).toMatchObject({ kind: "payment_link", status: "open", total_cents: 2500, deposit: true, provider_invoice_id: links[0]!.id });
   expect((await payView(token))!.view.url).toBe(one);
@@ -235,6 +239,21 @@ test("a paid booking: Pending payment with its time held, one Stripe link howeve
   await tick({ providers: { email: email.sender }, log: quiet });
   await tick({ providers: { email: email.sender }, log: quiet });
   expect(email.sent.filter((m) => m.to === ANA.email).map((m) => m.subject)).toEqual(["Your booking is confirmed"]);
+
+  // EN505 (5): a second payment on the link (another session) is refunded by itself under its own key, the team and the booker told; the
+  // booking keeps the first
+  const second = paidSession(s, links[0]!.id);
+  expect((await deliver(second.event)).status).toBe(200);
+  expect(await bookingRow(id)).toMatchObject({ state: "paid" });
+  expect((await alerts(s.clientId)).filter((t) => /^A second deposit payment for ".+" came in\. It is being refunded in full$/.test(t))).toHaveLength(1);
+  expect(await tasksOf(s.clientId)).toEqual([]); // no "above the amount due" task: it is refunded by itself
+  await tick({ providers: { email: email.sender }, log: quiet });
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(refundsOf(s).map((r) => [r.form.payment_intent, r.form.amount, r.idempotencyKey])).toEqual([
+    [second.pi, "2500", `booking-refund:${s.clientId}:${await paymentId(second.pi)}:refund`],
+  ]);
+  expect(email.sent.filter((m) => m.to === ANA.email && /twice, so we refunded the second payment in full/.test(m.body))).toHaveLength(1);
+  expect(await bookingRow(id)).toMatchObject({ state: "paid" });
 });
 
 test("unpaid: the tick releases the hold after its 30 minutes: the time frees, the link is void here and off at Stripe, and the page says so", { timeout: 120_000 }, async () => {
@@ -248,12 +267,18 @@ test("unpaid: the tick releases the hold after its 30 minutes: the time frees, t
   expect(linksOf(s)[0]!.active).toBe(true);
 
   expire(id);
+  // M3: Stripe failing the first time: the link is named again on the next tick, and counts as off only once Stripe confirms
+  stripe.failOn.push({ path: /^\/v1\/payment_links\/plink_/, times: 2, answer: { status: 500, body: { error: { type: "api_error", message: "down" } } } });
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(await bookingRow(id)).toMatchObject({ state: "expired", link_off: false });
+  expect(linksOf(s)[0]!.active).toBe(true);
+  stripe.failOn.length = 0;
   await tick({ providers: { email: email.sender }, log: quiet });
   expect(await apptRow(id)).toEqual({ status: "cancelled", cancel_reason: "Payment not received" });
   expect(await bookingRow(id)).toMatchObject({ state: "expired", link_off: true });
   expect(ok(await admin.from("invoices").select("status").eq("client_id", s.clientId).eq("hosted_url", url).single(), "read the link").status).toBe("void");
   expect(linksOf(s)[0]!.active).toBe(false);
-  expect(stripe.requests.filter((r) => r.path === `/v1/payment_links/${linksOf(s)[0]!.id}` && r.method === "POST")).toHaveLength(1);
+  const offs = stripe.requests.filter((r) => r.path === `/v1/payment_links/${linksOf(s)[0]!.id}` && r.method === "POST").length;
   expect((await payView(token))!.view).toMatchObject({ state: "expired", url: null });
   const asked = stripe.requests.length;
   expect(await payNow(token)).toEqual({ error: "closed" });
@@ -265,7 +290,7 @@ test("unpaid: the tick releases the hold after its 30 minutes: the time frees, t
 
   // a later tick turns nothing off again, and the time is free for the next booker
   await tick({ providers: { email: email.sender }, log: quiet });
-  expect(stripe.requests.filter((r) => r.path === `/v1/payment_links/${linksOf(s)[0]!.id}` && r.method === "POST")).toHaveLength(1);
+  expect(stripe.requests.filter((r) => r.path === `/v1/payment_links/${linksOf(s)[0]!.id}` && r.method === "POST")).toHaveLength(offs);
   expect((await book(s, at, CY)).id).not.toBe(id);
 });
 
@@ -302,23 +327,87 @@ test("a late payment books it again while its time is free; once the time is tak
   expect((await payView(b.token))!.view).toMatchObject({ state: "refund_due", refundReason: "late" });
   expect(await tasksOf(s.clientId)).toEqual([]); // nothing for the team to do: it is refunded by itself
   await run();
-  expect(refundsOf(s).map((r) => [r.form.payment_intent, r.form.amount, r.idempotencyKey])).toEqual([[pi, "2500", `booking-refund:${s.clientId}:${b.id}:refund`]]);
+  expect(refundsOf(s).map((r) => [r.form.payment_intent, r.form.amount, r.idempotencyKey])).toEqual([[pi, "2500", `booking-refund:${s.clientId}:${await paymentId(pi)}:refund`]]);
   expect(await bookingRow(b.id)).toMatchObject({ state: "refunded" });
   await run();
   expect(refundsOf(s)).toHaveLength(1);
   const told = email.sent.filter((m) => m.to === BEN.email);
   expect(told.map((m) => m.subject)).toEqual([expect.stringMatching(/^Your refund from Late /)]);
-  expect(told[0]!.body).toContain("someone else has booked that time, so we refunded your payment in full");
+  expect(told[0]!.body).toContain("came after the time was released, so we did not book it again and refunded it in full"); // M4
   expect((await payView(b.token))!.view.state).toBe("refunded");
 
-  // a second payment on that released link is never lost: the team is told to refund it
-  await pay(s, linkB.id);
-  expect(await tasksOf(s.clientId)).toEqual([expect.stringMatching(/^Payment received on void invoice/)]);
+  // a second payment on that released link is never lost: refunded by itself too, under its own key, and the team told (EN505 (5))
+  const pi2 = await pay(s, linkB.id);
+  expect(await tasksOf(s.clientId)).toEqual([]);
+  expect((await alerts(s.clientId)).filter((t) => /^A second deposit payment for ".+" came in\. It is being refunded in full$/.test(t))).toHaveLength(1);
   await run();
-  expect(refundsOf(s)).toHaveLength(1);
+  expect(refundsOf(s).map((r) => [r.form.payment_intent, r.idempotencyKey])).toEqual([
+    [pi, `booking-refund:${s.clientId}:${await paymentId(pi)}:refund`],
+    [pi2, `booking-refund:${s.clientId}:${await paymentId(pi2)}:refund`],
+  ]);
+  expect(await bookingRow(b.id)).toMatchObject({ state: "refunded" });
+  expect(email.sent.filter((m) => m.to === BEN.email && /^Your refund from /.test(m.subject))).toHaveLength(2); // one email per refunded payment
 });
 
-test("the cancel rule: the booker's cancel link before the window refunds the deposit; the team's cancel inside it keeps it; a pending booking cancelled is void, its link off", { timeout: 120_000 }, async () => {
+test("I3: two bookings, two deposits: the booker who booked again after a released hold keeps the new one, and the late payment comes back", { timeout: 120_000 }, async () => {
+  const s = await shop("Twice");
+  const email = fakeEmail();
+  const run = () => tick({ providers: { email: email.sender }, log: quiet });
+  // her hold ends while she is on the payment page; back, she books 2 hours later and pays; then her first payment lands
+  const first = await book(s, hourAhead(7), ANA);
+  await payLink(first.token);
+  const linkA = linksOf(s)[0]!;
+  expire(first.id);
+  await run();
+  expect((await payView(first.token))!.view.state).toBe("expired");
+  const again = await book(s, hourAhead(7) + 2 * HOUR, ANA);
+  await payLink(again.token);
+  await pay(s, linksOf(s).find((l) => l.id !== linkA.id)!.id);
+  const late = await pay(s, linkA.id);
+  expect(await apptRow(first.id)).toMatchObject({ status: "cancelled" });
+  expect(await bookingRow(first.id)).toMatchObject({ state: "refund_due", refund_reason: "late" });
+  expect(await apptRow(again.id)).toMatchObject({ status: "confirmed" });
+  expect(await bookingRow(again.id)).toMatchObject({ state: "paid" });
+  await run();
+  expect(refundsOf(s).map((r) => r.form.payment_intent)).toEqual([late]);
+  expect(await bookingRow(first.id)).toMatchObject({ state: "refunded" });
+  expect(email.sent.filter((m) => m.to === ANA.email && /Your refund from/.test(m.subject))).toHaveLength(1);
+  expect(ok(await admin.from("appointments").select("id").eq("client_id", s.clientId).in("status", ["booked", "confirmed"]), "read the bookings")).toHaveLength(1);
+});
+
+test("I2: a released hold the team books again is heard, and its deposit asked afresh gets a new link; a payment on the old link goes back", { timeout: 120_000 }, async () => {
+  const s = await shop("Again");
+  const { token, id } = await book(s, hourAhead(7), BEN);
+  await payLink(token);
+  const old = linksOf(s)[0]!;
+  expire(id);
+  await tick({ providers: { email: fakeEmail().sender }, log: quiet });
+  expect(await bookingRow(id)).toMatchObject({ state: "expired", held: false });
+  state.client = owner.client;
+  must(await markAppointment({ id, status: "booked" }));
+  expect(events("appointment.booked", id)).toBe(1); // its confirmation and reminders start
+  const mail = fakeEmail();
+  state.email = mail.sender;
+  must(await sendDepositLink({ appointmentId: id, channel: "email", requestId: randomUUID() }));
+  expect(await bookingRow(id)).toMatchObject({ state: "pending", invoice_id: null });
+  const round = (await payView(token))!.view.round;
+  const fresh = await payLink(token);
+  expect(fresh).not.toBe(old.url);
+  expect(linksOf(s)).toHaveLength(2);
+  expect(stripe.requests.filter((r) => r.path === "/v1/payment_links" && r.account === s.account).at(-1)!.idempotencyKey).toBe(`booking-pay:${s.clientId}:${id}:${round}:link`);
+  // a payment on the old link: refunded by itself, the team told; the booking waits for its new one
+  const pi = await pay(s, old.id);
+  expect(await bookingRow(id)).toMatchObject({ state: "pending" });
+  expect(await alerts(s.clientId)).toContain("A payment came in on an old deposit link. It is being refunded in full");
+  await tick({ providers: { email: fakeEmail().sender }, log: quiet });
+  expect(refundsOf(s).map((r) => r.form.payment_intent)).toEqual([pi]);
+  // the new link's payment confirms it
+  await pay(s, linksOf(s).find((l) => l.url === fresh)!.id);
+  expect(await bookingRow(id)).toMatchObject({ state: "paid" });
+  expect(await apptRow(id)).toMatchObject({ status: "confirmed" });
+});
+
+test("the cancel rule: the booker's cancel link before the window refunds the deposit; the team's cancel always refunds it (EN505 (1)); a pending booking cancelled is void, its link off", { timeout: 120_000 }, async () => {
   const s = await shop("Cancel");
   const email = fakeEmail();
   const run = () => tick({ providers: { email: email.sender }, log: quiet });
@@ -335,16 +424,20 @@ test("the cancel rule: the booker's cancel link before the window refunds the de
   expect(await bookingRow(early.id)).toMatchObject({ state: "refunded" });
   expect(email.sent.filter((m) => m.to === ANA.email).map((m) => m.body)).toEqual([expect.stringContaining("is cancelled, and we refunded your deposit in full")]);
 
-  // paid, then the team cancels it 2 to 3 hours ahead (inside the 24-hour window): the deposit is kept, nothing refunded
+  // paid, then the team cancels it 2 to 3 hours ahead (inside the 24-hour window): the booker did nothing wrong, so it is refunded
+  // (EN505 (1)); the payment was refunded by hand meanwhile, so nothing is asked of Stripe and it is recorded done (M5)
   const late = await book(s, hourAhead(0) + 3 * HOUR, BEN);
   await payLink(late.token);
-  await pay(s, linksOf(s)[1]!.id);
+  const piLate = await pay(s, linksOf(s)[1]!.id);
   state.client = owner.client;
   must(await cancelAppointment({ id: late.id }));
-  expect(await bookingRow(late.id)).toMatchObject({ state: "kept", refund_reason: null });
+  expect(await bookingRow(late.id)).toMatchObject({ state: "refund_due", refund_reason: "cancelled" });
+  superuserExec(`update public.payments set refunded_cents = amount_cents, status = 'refunded' where provider_payment_id = '${piLate}'`);
   await run();
   expect(refundsOf(s)).toHaveLength(1);
-  expect((await payView(late.token))!.view.state).toBe("kept");
+  expect(await bookingRow(late.id)).toMatchObject({ state: "refunded" });
+  expect((await payView(late.token))!.view.state).toBe("refunded");
+  expect(email.sent.filter((m) => m.to === BEN.email).map((m) => m.body)).toEqual([expect.stringContaining("is cancelled, and we refunded your deposit in full")]);
 
   // cancelled before it was paid: void, and its Stripe link turned off at the next tick
   const pending = await book(s, hourAhead(9), CY);
@@ -362,7 +455,7 @@ test("a refund Stripe refuses for good stops at once and the team is told; one t
   const s = await shop("Refund stop");
   const email = fakeEmail();
   const run = () => tick({ providers: { email: email.sender }, log: quiet });
-  const refusedAlerts = async () => (await alerts(s.clientId)).filter((t) => /^A deposit for ".*" was not refunded\. Refund it in your payment provider$/.test(t));
+  const refusedAlerts = async () => (await alerts(s.clientId)).filter((t) => /^A deposit payment for ".*" was not refunded\. Refund it in your payment provider$/.test(t));
   const paidThenCancelled = async (at: number, who: typeof ANA) => {
     const b = await book(s, at, who);
     await payLink(b.token);
@@ -380,7 +473,7 @@ test("a refund Stripe refuses for good stops at once and the team is told; one t
     await run();
     expect(await codeOf(a.id)).not.toBeNull();
     expect(await refusedAlerts()).toHaveLength(1);
-    superuserExec(`update public.booking_payments set refund_lease_until = null where appointment_id = ${Number(a.id)}`);
+    superuserExec(`update private.booking_refunds set lease_until = null where appointment_id = ${Number(a.id)}`);
     await run();
     expect(refundsOf(s)).toHaveLength(1); // never tried again
     expect(await refusedAlerts()).toHaveLength(1);
@@ -390,7 +483,7 @@ test("a refund Stripe refuses for good stops at once and the team is told; one t
     const b = await paidThenCancelled(hourAhead(8), BEN);
     stripe.failOn.push({ path: /^\/v1\/refunds$/, times: 100, answer: { status: 500, body: { error: { type: "api_error", message: "down" } } } });
     for (let i = 1; i <= 5; i++) {
-      superuserExec(`update public.booking_payments set refund_lease_until = null where appointment_id = ${Number(b.id)}`);
+      superuserExec(`update private.booking_refunds set lease_until = null where appointment_id = ${Number(b.id)}`);
       await run();
       expect(await codeOf(b.id), `try ${i}`).toEqual(i < 5 ? null : expect.any(String));
     }
@@ -499,5 +592,12 @@ test("a provider that stopped: Pay says to call the business, the page books not
   expect(await saveService({ clientId: s.clientId, id: null, name: "Install", durationMin: 60, price: "200", active: true, sort: 1, depositKind: "fixed", deposit: "50" })).toMatchObject({
     ok: false,
     error: CODE_MESSAGES.BK028,
+  });
+  // EN505 (2): with its provider back but no state known, a deposit rule waits for the state (Settings says why)
+  ok(await admin.from("connections").update({ status: "connected" }).eq("client_id", s.clientId).eq("provider", "stripe").select("id"), "Stripe back");
+  ok(await admin.from("payment_settings").update({ deposit_state: null }).eq("client_id", s.clientId).select("client_id"), "no state");
+  expect(await saveService({ clientId: s.clientId, id: null, name: "Install", durationMin: 60, price: "200", active: true, sort: 1, depositKind: "fixed", deposit: "50" })).toMatchObject({
+    ok: false,
+    error: CODE_MESSAGES.BK031,
   });
 });
