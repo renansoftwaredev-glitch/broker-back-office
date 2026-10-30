@@ -168,7 +168,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
-test("My calendar: a person's own Google; their busy times block their own slots only, a round robin skips them, the client's Google never asks about them", { timeout: 90_000 }, async () => {
+test("GHL D20 (per person, same or better): My calendar: a person's own Google; their busy times block their own slots only, a round robin skips them, the client's Google never asks about them", { timeout: 90_000 }, async () => {
   const t = await team("Own busy", null);
   await connectClient(t.clientId);
   const day = hourAhead(2);
@@ -208,7 +208,7 @@ test("My calendar: a person's own Google; their busy times block their own slots
   expect(held.map((r) => [Date.parse(r.s), Date.parse(r.e)]).sort((a, b) => a[0]! - b[0]!)).toEqual([[day + 12 * HOUR, day + 13 * HOUR], [day + 14 * HOUR, day + 15 * HOUR]]);
 });
 
-test("bookings go to the person's own calendar; a video booking gets one Google Meet link, kept through a move, gone with a cancel", { timeout: 90_000 }, async () => {
+test("GHL D20 and D22 (same): bookings go to the person's own calendar; a video booking gets one Google Meet link, kept through a move, gone with a cancel", { timeout: 90_000 }, async () => {
   const t = await team("Own meet"); // no Google of the client's at all
   await connectMine(t.clientId);
   const start = hourAhead(3, 15);
@@ -270,7 +270,7 @@ test("a Meet link Google is still making is read again; a booking moved off its 
   expect(await appointmentOf(id)).toMatchObject({ google_event_user: null, meeting_url: link, google_sync: "synced" });
 });
 
-test("the Meet link reaches the booked step, the confirmation and the reminders by email and text, and the team's alert email", { timeout: 180_000 }, async () => {
+test("GHL D22 (better): the Meet link reaches the booked step, the confirmation and the reminders by email and text, and the team's alert email", { timeout: 180_000 }, async () => {
   const t = await team("Own reminders");
   await connectMine(t.clientId);
   const reminders = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.appointment_reminders!.definition as WorkflowDefinition;
@@ -380,7 +380,7 @@ test("Google refuses a person's own token on a write: their own Google reads bro
   expect(ok(await admin.from("connections").select("id").eq("client_id", t.clientId), "the client's connections")).toEqual([]); // nothing of the client's touched
 });
 
-test("Google stops a person's own token: it reads broken, their busy times stop counting, they are emailed once a day; Disconnect revokes it", { timeout: 90_000 }, async () => {
+test("GHL D20 (better): Google stops a person's own token: it reads broken, their busy times stop counting, they are emailed once a day; Disconnect revokes it", { timeout: 90_000 }, async () => {
   const t = await team("Own broken", null);
   ok(await admin.from("agencies").update({ alert_client_id: t.clientId }).eq("id", fx.agencyId).select("id"), "the agency's alert client");
   await connectMine(t.clientId);
