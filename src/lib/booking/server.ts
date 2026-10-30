@@ -607,5 +607,5 @@ export const serviceOf = (view: BookingView) => ({
   name: view.name, description: view.description, durationMin: view.durationMin, priceCents: view.priceCents, locationKind: view.locationKind,
   locationText: view.locationText, business: view.business, phone: view.phone, questions: view.questions, startedLeads: view.startedLeads,
   confirmNewBookers: view.confirmNewBookers, allowCancel: view.allowCancel, allowReschedule: view.allowReschedule, changeHours: view.changeHours,
-  outreach: view.outreach, depositCents: view.depositCents,
+  outreach: view.outreach, depositCents: view.depositCents, payReady: view.payReady,
 });

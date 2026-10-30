@@ -27,6 +27,7 @@ type Service = {
   allowCancel: boolean; allowReschedule: boolean; changeHours: number;
   outreach?: boolean; // Task R6d-2: a prospecting run's calendar: a video meeting, or they call us
   depositCents?: number | null; // Task R5d-1: due now to hold the time (the pay page takes it next)
+  payReady?: boolean; // Task R5d-1: false while the business's provider cannot take it (the page says to call, and books nothing)
 };
 type Change = { token: string; startsAt: string; endsAt: string; cancelHref: string | null };
 type Props = {
@@ -506,12 +507,14 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
                 <div className="flex flex-col gap-1.5 rounded-lg border bg-secondary px-3.5 py-3 text-sm leading-5">
                   <p className="font-medium">{payNowWords(service.priceCents, service.depositCents)}</p>
                   <p className="text-muted-foreground">{refundRule(service.changeHours)}</p>
-                  <p className="text-muted-foreground">{PAY_WORDS.payNext}</p>
+                  <p className={service.payReady === false ? "font-medium" : "text-muted-foreground"}>{service.payReady === false ? PAY_WORDS.noPay : PAY_WORDS.payNext}</p>
                 </div>
               )}
-              <Button type="submit" size="lg" className="h-12 w-full text-base font-semibold" disabled={pending}>
-                {pending ? BOOKING_WORDS.booking : !change && service.depositCents ? PAY_WORDS.bookAndPay : BOOKING_WORDS.book}
-              </Button>
+              {(change || !service.depositCents || service.payReady !== false) && (
+                <Button type="submit" size="lg" className="h-12 w-full text-base font-semibold" disabled={pending}>
+                  {pending ? BOOKING_WORDS.booking : !change && service.depositCents ? PAY_WORDS.bookAndPay : BOOKING_WORDS.book}
+                </Button>
+              )}
               <p className="flex items-start justify-center gap-2 text-[0.8125rem] leading-5 text-muted-foreground">
                 <LockKeyhole aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 {BOOKING_WORDS.fine(service.business)}

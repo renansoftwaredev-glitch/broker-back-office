@@ -359,14 +359,14 @@ isOneToOne: false
                   ]
                 },"booking_payments": {
                   Row: {
-                    "appointment_id": number,"balance_cents": number | null,"balance_invoice_id": number | null,"client_id": number,"created_at": string,"deposit_cents": number,"held": boolean,"hold_until": string | null,"invoice_id": number | null,"paid_at": string | null,"price_cents": number,"refund_code": string | null,"refund_lease_until": string | null,"refund_reason": string | null,"refund_tries": number,"refunded_at": string | null,"state": string,"updated_at": string
+                    "appointment_id": number,"balance_cents": number | null,"balance_invoice_id": number | null,"balance_invoiced_at": string | null,"client_id": number,"created_at": string,"deposit_cents": number,"held": boolean,"hold_until": string | null,"invoice_id": number | null,"link_off": boolean,"paid_at": string | null,"price_cents": number,"refund_code": string | null,"refund_lease_until": string | null,"refund_reason": string | null,"refund_tries": number,"refunded_at": string | null,"state": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "appointment_id": number,"balance_cents"?: never,"balance_invoice_id"?: number | null,"client_id": number,"created_at"?: string,"deposit_cents": number,"held"?: boolean,"hold_until"?: string | null,"invoice_id"?: number | null,"paid_at"?: string | null,"price_cents": number,"refund_code"?: string | null,"refund_lease_until"?: string | null,"refund_reason"?: string | null,"refund_tries"?: number,"refunded_at"?: string | null,"state"?: string,"updated_at"?: string
+                    "appointment_id": number,"balance_cents"?: never,"balance_invoice_id"?: number | null,"balance_invoiced_at"?: string | null,"client_id": number,"created_at"?: string,"deposit_cents": number,"held"?: boolean,"hold_until"?: string | null,"invoice_id"?: number | null,"link_off"?: boolean,"paid_at"?: string | null,"price_cents": number,"refund_code"?: string | null,"refund_lease_until"?: string | null,"refund_reason"?: string | null,"refund_tries"?: number,"refunded_at"?: string | null,"state"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "appointment_id"?: number,"balance_cents"?: never,"balance_invoice_id"?: number | null,"client_id"?: number,"created_at"?: string,"deposit_cents"?: number,"held"?: boolean,"hold_until"?: string | null,"invoice_id"?: number | null,"paid_at"?: string | null,"price_cents"?: number,"refund_code"?: string | null,"refund_lease_until"?: string | null,"refund_reason"?: string | null,"refund_tries"?: number,"refunded_at"?: string | null,"state"?: string,"updated_at"?: string
+                    "appointment_id"?: number,"balance_cents"?: never,"balance_invoice_id"?: number | null,"balance_invoiced_at"?: string | null,"client_id"?: number,"created_at"?: string,"deposit_cents"?: number,"held"?: boolean,"hold_until"?: string | null,"invoice_id"?: number | null,"link_off"?: boolean,"paid_at"?: string | null,"price_cents"?: number,"refund_code"?: string | null,"refund_lease_until"?: string | null,"refund_reason"?: string | null,"refund_tries"?: number,"refunded_at"?: string | null,"state"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {

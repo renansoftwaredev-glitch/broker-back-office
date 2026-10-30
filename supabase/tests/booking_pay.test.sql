@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(106);
+select plan(129);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -93,6 +93,7 @@ select is(private.booking_deposit_cents(10000, null, 10000, 'TX'), 10000::bigint
 select is(private.booking_deposit_cents(10000, null, null, 'TX'), 0::bigint, 'no deposit rule: nothing due now');
 select is(private.booking_deposit_cents(null, 4000, null, 'TX'), 0::bigint, 'no price: nothing due now');
 select is(private.booking_deposit_cents(999, null, 2500, 'TX'), 250::bigint, '25% of $9.99 is $2.50 (half up)');
+select is(private.booking_deposit_cents(999, null, 2500, 'CA'), 99::bigint, 'under a cap the cents are rounded down: 10% of $9.99 is $0.99');
 
 select throws_ok($$insert into services (client_id, name, duration_min, price_cents, deposit_cents, deposit_percent_bp)
                    select a, 'Both', 30, 10000, 1000, 1000 from fx$$, '23514', null, 'one deposit rule: a fixed amount or a percent, never both');
@@ -120,6 +121,10 @@ select lives_ok($$select public.service_save((select a from fx), (select id from
                 'a service keeps the rule it has while the provider is away (a reorder or a rename never fails)');
 select throws_ok($$select public.service_save((select a from fx), null, '{"name": "Free deposit", "duration_min": 30, "deposit_cents": 100}')$$,
                  'BK029', null, 'a deposit needs a price');
+reset role;
+set local role service_role;
+select throws_ok($$select pg_temp.book((select paid from fx), pg_temp.at(8), 'Zed Off', '+13125550199', 'zed@example.test')$$, 'BK028', null,
+                 'the page takes no booking of it while no provider takes the deposit');
 reset role;
 update connections set status = 'connected' where client_id = (select a from fx) and provider = 'stripe';
 update payment_settings set default_provider = 'manual' where client_id = (select a from fx);
@@ -172,6 +177,10 @@ select is((select (kind, status, total_cents, deposit, provider)::text from invo
 select is(pg_temp.keep((select id from h), 'plink_one'), 'https://buy.stripe.com/test_plink_one', 'the same link again: the same answer');
 select is(pg_temp.keep((select id from h), 'plink_two'), 'https://buy.stripe.com/test_plink_one', 'another link: the kept one wins');
 select is((select count(*) from invoices where client_id = (select a from fx) and kind = 'payment_link'), 1::bigint, 'one invoice for the booking');
+select throws_ok($$select booking_pay_keep((select a from fx), (select id from h), 'stripe', 'plink_http', 'http://pay.example.test/x')$$, '22023', null,
+                 'a pay link is https only');
+select throws_ok($$select booking_pay_keep((select a from fx), (select id from h), 'square', 'sq_1', 'https://pay.example.test/x')$$, '22023', null,
+                 'and only through a provider that is built (Stripe, Authorize.net)');
 
 -- ---------------------------------------------------------------- 5. paid: confirmed, the normal flow; a webhook paid twice records once
 
@@ -187,6 +196,8 @@ select is((select count(*) from payments where provider_payment_id = 'pi_paid_on
 select is(pg_temp.events('appointment.booked', (select id from h)), 1::bigint, 'and nothing fires twice');
 select is((select held from booking_payments where appointment_id = (select id from h)), false, 'the hold is over');
 select is(pg_temp.keep((select id from h), 'plink_three'), null, 'a paid booking takes no new link');
+select pg_temp.pay((select id from h), 'pi_paid_twice');
+select is(pg_temp.state((select id from h)), 'paid', 'a second payment on a paid booking changes nothing here (the team is told of it: record.ts)');
 
 -- ---------------------------------------------------------------- 6. unpaid: released after the hold
 
@@ -197,10 +208,13 @@ select pg_temp.keep((select id from r2), 'plink_cy');
 reset role;
 update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = (select id from r2);
 set local role service_role;
+select is((select v ->> 'state' from booking_pay_view((select a from fx), (select id from r2)) v), 'expired',
+          'past its hold, the page reads it as released before the tick does (no new link)');
 select is((select array_agg(provider_invoice_id) from booking_holds_release(10)), array['plink_cy'], 'the hold that ran out is released, and its link named for turning off');
 select is((select (status, cancel_reason)::text from appointments where id = (select id from r2)), '(cancelled,"Payment not received")', 'its booking is cancelled, in words');
 select is(pg_temp.state((select id from r2)), 'expired', 'unpaid: expired');
 select is((select status from invoices where provider_invoice_id = 'plink_cy'), 'void', 'its link is void');
+select is((select v ->> 'url' from booking_pay_view((select a from fx), (select id from r2)) v), null, 'the page offers no link once it is released');
 select is(pg_temp.events('appointment.cancelled', (select id from r2)), 0::bigint, 'nothing fires for a booking nobody was told of');
 select is((select count(*) from notifications where text like 'Appointment cancelled%'), 0::bigint, 'nor is the team told');
 select is(pg_temp.state((select id from r3)), 'pending', 'a hold still in time stays');
@@ -235,10 +249,25 @@ select is((select count(*) from booking_refunds_claim(10)), 0::bigint, 'one clai
 select is(booking_refund_done((select a from fx), (select id from r4), null), true, 'refunded');
 select is(pg_temp.state((select id from r4)), 'refunded', 'the booking says so');
 select is(booking_refund_done((select a from fx), (select id from r4), null), false, 'refunded once (the booker is told once)');
+create temp table r9 as select (pg_temp.book((select paid from fx), pg_temp.at(20), 'Lia Ox', '+13125550112', 'lia@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r9 to service_role;
+select pg_temp.keep((select id from r9), 'plink_lia');
+reset role;
+update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = (select id from r9);
+set local role service_role;
+select count(*) from booking_holds_release(10);
+reset role;
+update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = (select id from r9);
+set local role service_role;
+select pg_temp.pay((select id from r9), 'pi_lia_late');
+select is((select (state, refund_reason)::text from booking_payments where appointment_id = (select id from r9)), '(refund_due,late)',
+          'paid late after its time had passed: refunded, never booked into the past');
 
 -- ---------------------------------------------------------------- 8. a paid booking cancelled: refunded inside the window, kept outside
 
 select pg_temp.keep((select id from r3), 'plink_di');
+select pg_temp.pay((select id from r3), 'pi_di_part', 1000);
+select is(pg_temp.state((select id from r3)), 'pending', 'a payment short of the deposit confirms nothing');
 select pg_temp.pay((select id from r3), 'pi_di');
 select appointment_cancel((select id from r3), 'Cancelled by the customer');
 select is((select (state, refund_reason)::text from booking_payments where appointment_id = (select id from r3)), '(refund_due,cancelled)',
@@ -257,9 +286,44 @@ select pg_temp.keep((select id from r6), 'plink_hal');
 select appointment_cancel((select id from r6), null);
 select is(pg_temp.state((select id from r6)), 'void', 'a pending booking cancelled before it is paid: void');
 select is((select status from invoices where provider_invoice_id = 'plink_hal'), 'void', 'and its link');
+select is((select array_agg(provider_invoice_id) from booking_holds_release(10)), array['plink_hal'],
+          'the Stripe link of a booking cancelled before it was paid is named for turning off too');
+select is((select count(*) from booking_holds_release(10)), 0::bigint, 'once');
 select pg_temp.pay((select id from r6), 'pi_hal_late');
 select is(pg_temp.state((select id from r6)), 'refund_due', 'paid after it was cancelled: refunded, never booked again');
 select is((select status from appointments where id = (select id from r6)), 'cancelled', 'it stays cancelled');
+create temp table r8 as select (pg_temp.book((select paid from fx), pg_temp.at(18), 'Kai Wu', '+13125550111', 'kai@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r8 to service_role;
+select booking_pay_keep((select a from fx), (select id from r8), 'authorize_net', 'TANETREF0001', 'https://app.example.test/pay/anet');
+select appointment_cancel((select id from r8), null);
+select is((select count(*) from booking_holds_release(10)), 0::bigint, 'an Authorize.net link is our own page, void at once: nothing to turn off there');
+create temp table q2 as select * from booking_refunds_claim(10);
+grant select on q2 to service_role;
+select ok((select id from r6) in (select appointment_id from q2), 'a refund due is claimed');
+select is(booking_refund_done((select a from fx), (select id from r6), 'STRIPE_REFUSED'), false, 'a refund the provider refused stops');
+reset role;
+update booking_payments set refund_lease_until = null where appointment_id = (select id from r6);
+select is((select count(*) from notifications where text like 'A deposit for % was not refunded.%'), 1::bigint, 'the team is told to refund it themselves');
+set local role service_role;
+select ok((select id from r6) not in (select appointment_id from booking_refunds_claim(10)), 'and it is never claimed again');
+create temp table r10 as select (pg_temp.book((select paid from fx), pg_temp.at(21), 'Mo Pak', '+13125550113', 'mo@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r10 to service_role;
+reset role;
+update appointments set status = 'confirmed' where id = (select id from r10);
+update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = (select id from r10);
+set local role service_role;
+select count(*) from booking_holds_release(10);
+select is((select (a.status, b.state)::text from appointments a join booking_payments b on b.appointment_id = a.id where a.id = (select id from r10)),
+          '(confirmed,pending)', 'a held booking the team confirmed meanwhile keeps its time (its deposit can still be paid)');
+create temp table r11 as select (pg_temp.book((select paid from fx), pg_temp.at(22), 'Ola Fe', '+13125550115', 'ola@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r11 to service_role;
+reset role;
+update appointments set status = 'completed' where id = (select id from r11);
+update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = (select id from r11);
+set local role service_role;
+select count(*) from booking_holds_release(10);
+select is((select (a.status, b.state, b.hold_until is null)::text from appointments a join booking_payments b on b.appointment_id = a.id where a.id = (select id from r11)),
+          '(completed,pending,t)', 'one the team marked done meanwhile is never cancelled by the tick (its hold just ends)');
 
 -- ---------------------------------------------------------------- 9. the balance invoice, once, after the visit
 
@@ -275,6 +339,12 @@ select is((select count(*) from private.invoice_send_queue q join booking_paymen
 select appointment_status_set((select id from h), 'booked');
 select appointment_status_set((select id from h), 'completed');
 select is((select count(*) from invoices where client_id = (select a from fx) and kind = 'invoice'), 1::bigint, 'marked completed again: still one balance invoice');
+delete from private.invoice_send_queue q using booking_payments b where b.appointment_id = (select id from h) and q.invoice_id = b.balance_invoice_id;
+delete from invoices i using booking_payments b where b.appointment_id = (select id from h) and i.id = b.balance_invoice_id;
+select appointment_status_set((select id from h), 'booked');
+select appointment_status_set((select id from h), 'completed');
+select is((select count(*) from invoices where client_id = (select a from fx) and kind = 'invoice'), 0::bigint,
+          'a balance invoice the team removed is not made again: the balance goes out once');
 insert into services (client_id, name, duration_min, price_cents, deposit_percent_bp) select a, 'Full', 60, 5000, 10000 from fx;
 update calendars set service_id = (select id from services where name = 'Full') where id = (select free from fx);
 set local role service_role;
@@ -302,6 +372,27 @@ select is(pg_temp.events('appointment.booked', (select id from st)), 1::bigint, 
 set local role authenticated;
 select lives_ok($$select booking_deposit_ask((select id from st))$$, 'asked again: the same deposit');
 select throws_ok($$select booking_deposit_ask(-1)$$, 'BK006', null, 'an appointment that is not there reads as not found');
+reset role;
+update appointments set status = 'completed' where id = (select id from st);
+select is((select balance_invoice_id from booking_payments where appointment_id = (select id from st)), null,
+          'a visit marked completed with its deposit unpaid sends no balance (the team bills it)');
+insert into services (client_id, name, duration_min, price_cents) select a, 'Plain', 60, 5000 from fx;
+update calendars set service_id = (select id from services where name = 'Plain') where id = (select free from fx);
+set local role authenticated;
+create temp table st2 as select appointment_book((select free from fx), pg_temp.at(12, 1), null,
+                                                 '{"name": "Nia Bo", "phone": "+13125550114", "email": "nia@example.test"}', null, null, 'staff') as id;
+select throws_ok($$select booking_deposit_ask((select id from st2))$$, 'BK030', null, 'a booking whose service takes no deposit asks for none');
+reset role;
+update calendars set service_id = (select rep from fx) where id = (select free from fx);
+update appointments set service_id = (select rep from fx) where id = (select id from st2);
+update connections set status = 'invalid' where client_id = (select a from fx) and provider = 'stripe';
+set local role authenticated;
+select throws_ok($$select booking_deposit_ask((select id from st2))$$, 'BK028', null, 'nor while no provider takes it');
+reset role;
+update connections set status = 'connected' where client_id = (select a from fx) and provider = 'stripe';
+update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = (select id from st2);
+set local role authenticated;
+select throws_ok($$select booking_deposit_ask((select id from st2))$$, 'BK006', null, 'nor for a visit already past');
 reset role;
 
 -- ---------------------------------------------------------------- 11. who reads and runs what

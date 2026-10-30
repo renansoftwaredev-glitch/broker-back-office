@@ -138,7 +138,9 @@ create table public.booking_payments (
   held boolean not null default false, -- nothing fires and nobody is told until it is paid (the booking page's)
   hold_until timestamptz, -- released after this while unpaid (the booking page's; null: never by itself)
   invoice_id bigint, -- its pay link
+  link_off boolean not null default false, -- released or cancelled unpaid: its link was named for turning off at its provider (once)
   balance_invoice_id bigint,
+  balance_invoiced_at timestamptz, -- the balance went out (once, even when its invoice is removed later)
   refund_reason text check (refund_reason in ('late', 'cancelled')),
   refund_tries int not null default 0,
   refund_lease_until timestamptz,
@@ -158,6 +160,7 @@ create unique index booking_payments_invoice_idx on public.booking_payments (cli
 create index booking_payments_balance_idx on public.booking_payments (client_id, balance_invoice_id) where balance_invoice_id is not null;
 create index booking_payments_hold_idx on public.booking_payments (hold_until) where state = 'pending' and held;
 create index booking_payments_refund_idx on public.booking_payments (updated_at) where state = 'refund_due' and refund_code is null;
+create index booking_payments_link_off_idx on public.booking_payments (updated_at) where state in ('expired', 'void') and invoice_id is not null and not link_off;
 create trigger set_updated_at before update on public.booking_payments for each row execute function private.set_updated_at();
 alter table public.booking_payments enable row level security;
 revoke all on public.booking_payments from anon, authenticated, service_role;
@@ -778,7 +781,7 @@ begin
     set state = case when now() <= new.starts_at - make_interval(hours => coalesce(v_hours, 24)) then 'refund_due' else 'kept' end,
         refund_reason = case when now() <= new.starts_at - make_interval(hours => coalesce(v_hours, 24)) then 'cancelled' end
     where x.appointment_id = new.id;
-  elsif new.status = 'completed' and b.state = 'paid' and b.balance_cents > 0 and b.balance_invoice_id is null
+  elsif new.status = 'completed' and b.state = 'paid' and b.balance_cents > 0 and b.balance_invoiced_at is null
         and not exists (select 1 from public.clients k where k.id = new.client_id and k.pack_key in ('funding', 'credit-repair')) then
     insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, kind, lines, subtotal_cents, total_cents, description, due_on)
     select new.client_id, new.contact_id, new.opportunity_id, coalesce(s.default_provider, 'manual'), 'draft', 'invoice',
@@ -789,7 +792,7 @@ begin
     from public.clients k left join public.payment_settings s on s.client_id = k.id
     where k.id = new.client_id
     returning id into v_inv;
-    update public.booking_payments x set balance_invoice_id = v_inv where x.appointment_id = new.id;
+    update public.booking_payments x set balance_invoice_id = v_inv, balance_invoiced_at = now() where x.appointment_id = new.id;
     insert into private.invoice_send_queue (invoice_id, client_id) values (v_inv, new.client_id);
     perform private.engine_emit(new.client_id, 'invoice.created', 'invoice', v_inv, new.contact_id, '{"match": {"kind": "invoice"}}'::jsonb);
   end if;
@@ -805,8 +808,9 @@ create trigger booking_payment_status after update of status on public.appointme
 
 -- Holds past their time (service role, the tick), at most p_limit: each booking still Pending payment is cancelled ("Payment not received";
 -- nothing fires, nobody is told) and its link voided here; a hold whose payment is in already (a payment that did not confirm it) is
--- confirmed instead; one the team confirmed meanwhile keeps its booking. Answers the links to turn off at their provider. Each invoice is
--- locked before its booking, as a payment locks them.
+-- confirmed instead; one the team confirmed meanwhile keeps its booking. Each invoice is locked before its booking, as a payment locks them.
+-- Then it answers, once each (link_off), the Stripe links of bookings released or cancelled unpaid, at most p_limit, to turn off there (an
+-- Authorize.net link is our own page, which stops at once for a void invoice). A link left on is only a payment the late rule handles.
 create function public.booking_holds_release(p_limit int) returns table (client_id bigint, provider text, provider_invoice_id text)
 language plpgsql security definer set search_path = ''
 as $$
@@ -840,20 +844,28 @@ begin
     perform set_config('trifecta.booking_expire', 'on', true);
     update public.appointments a set status = 'cancelled', cancel_reason = 'Payment not received' where a.id = b.appointment_id;
     perform set_config('trifecta.booking_expire', '', true);
-    if v_inv.id is not null then
-      client_id := b.client_id;
-      provider := v_inv.provider;
-      provider_invoice_id := v_inv.provider_invoice_id;
-      return next;
-    end if;
   end loop;
+  return query
+  with due as materialized (
+    select x.appointment_id from public.booking_payments x
+    where x.state in ('expired', 'void') and x.invoice_id is not null and not x.link_off
+    order by x.updated_at, x.appointment_id
+    limit greatest(coalesce(p_limit, 0), 0)
+    for update skip locked
+  ), off as (
+    update public.booking_payments x set link_off = true from due where x.appointment_id = due.appointment_id
+    returning x.client_id as cid, x.invoice_id as iid
+  )
+  select o.cid, i.provider, i.provider_invoice_id from off o join public.invoices i on i.id = o.iid
+  where i.provider = 'stripe' and i.provider_invoice_id is not null;
 end;
 $$;
 revoke execute on function public.booking_holds_release(int) from public, anon, authenticated, service_role;
 grant execute on function public.booking_holds_release(int) to service_role;
 
 -- Refunds due (service role, the tick), at most p_limit, each leased for 2 minutes and counted as a try: the payment to refund (its provider,
--- its id, what is left of it). A refund stopped for good (refund_code) is the team's.
+-- its id, what is left of it; the first one on the link: any other is the team's, record.ts tells them). A refund stopped for good
+-- (refund_code) is the team's.
 create function public.booking_refunds_claim(p_limit int)
 returns table (client_id bigint, appointment_id bigint, provider text, provider_payment_id text, cents bigint, reason text, tries int)
 language sql security definer set search_path = ''
@@ -873,7 +885,7 @@ as $$
   from leased l
   left join lateral (select p.provider, p.provider_payment_id, p.amount_cents, p.refunded_cents from public.payments p
                      where p.client_id = l.client_id and p.invoice_id = l.invoice_id and p.status in ('succeeded', 'partially_refunded')
-                     order by p.id desc limit 1) y on true;
+                     order by p.id limit 1) y on true;
 $$;
 revoke execute on function public.booking_refunds_claim(int) from public, anon, authenticated, service_role;
 grant execute on function public.booking_refunds_claim(int) to service_role;

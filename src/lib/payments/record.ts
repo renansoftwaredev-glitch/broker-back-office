@@ -24,11 +24,15 @@ async function flagOddPayment(db: ScopedDb, clientId: number, paymentId: number)
   if (read.error) throw new DbError("read the paid invoice", read.error.code);
   const inv = read.data as { number: string | null; status: string; total_cents: number; amount_paid_cents: number; contact_id: number | null; opportunity_id: number | null } | null;
   if (!inv) return;
-  // Task R5d-1: a booking's deposit paid after its booking was released or cancelled is refunded by itself (booking/pay.ts): no alert
+  // Task R5d-1: a booking's deposit paid after its booking was released or cancelled is refunded by itself (booking/pay.ts): no alert. Only
+  // its one payment: the refund takes one, so another payment on that link is the team's to refund (never lost)
   if (inv.status === "void") {
-    const booking = await db.select("booking_payments", "state").eq("invoice_id", invoiceId).in("state", ["refund_due", "refunded"]).maybeSingle();
-    if (booking.error) throw new DbError("read the booking's deposit", booking.error.code);
-    if (booking.data) return;
+    const [booking, paid] = await Promise.all([
+      db.select("booking_payments", "state").eq("invoice_id", invoiceId).in("state", ["refund_due", "refunded"]).maybeSingle(),
+      db.select("payments", "id").eq("invoice_id", invoiceId).in("status", ["succeeded", "partially_refunded", "refunded"]).limit(2),
+    ]);
+    if (booking.error || paid.error) throw new DbError("read the booking's deposit", (booking.error ?? paid.error)!.code);
+    if (booking.data && (paid.data ?? []).length === 1) return;
   }
   const number = inv.number ?? "an invoice";
   const odd =
