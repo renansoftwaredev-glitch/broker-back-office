@@ -1,6 +1,6 @@
 {
   "key": "ai-agency",
-  "version": 19,
+  "version": 20,
   "name": "AI agency",
   "base": "b2b",
   "pipelines": [

@@ -7,7 +7,7 @@ const ctx = (): PlaceholderContext => ({
   location: { phone: "(312) 555-0147", address: "12 Main St, Chicago, IL" },
   contact: { first_name: "Ana", last_name: "Ruiz", email: "ana@example.com" },
   opportunity: { name: "Kitchen remodel", value_cents: 1250000 },
-  appointment: { starts_at: "2026-10-13T14:00:00Z" },
+  appointment: { starts_at: "2026-10-13T14:00:00Z", video: "Google Meet: https://meet.google.com/abc-defg-hij" },
   invoice: { hosted_url: "https://invoice.example/i/123", number: "INV-0007" },
   estimate: { number: "EST-0003" },
   owner: { name: "Maria Lopez" },
@@ -27,6 +27,7 @@ describe("PLACEHOLDERS", () => {
         "appointment.when",
         "appointment.reschedule_link", // Task R5b-3
         "appointment.cancel_link", // Task R5b-3
+        "appointment.video", // Task R5c-3
         "business.address",
         "business.booking_link",
         "business.name",
@@ -74,6 +75,7 @@ describe("PLACEHOLDERS", () => {
       "appointment.when": "Tue, Oct 13 at 9:00 AM",
       "appointment.reschedule_link": "https://app.example/b/reschedule/" + "r".repeat(43),
       "appointment.cancel_link": "https://app.example/b/cancel/" + "c".repeat(43),
+      "appointment.video": "Google Meet: https://meet.google.com/abc-defg-hij",
       "invoice.pay_link": "https://invoice.example/i/123",
       "invoice.number": "INV-0007",
       "invoice.link": "https://app.example/i/" + "t".repeat(43),
@@ -222,6 +224,27 @@ describe("renderText", () => {
 
     test("a closed link's sentence goes, the other sentences of its line stay", () =>
       expect(render("You are booked. To cancel, use {{appointment.cancel_link}} today. See you!", { links: { ...links, cancel: null } })).toEqual({ ok: true, text: "You are booked. See you!" }));
+  });
+
+  // Task R5c-3 (D22, C245): a booking with no video link leaves the line (or the sentence) out, and the message reads as it did before
+  describe("appointment.video", () => {
+    const text = "Hi {{contact.first_name}}, you are booked for {{appointment.when}}. {{appointment.video}}. To change it, call {{business.phone}}.";
+    const mail = "Hi {{contact.first_name}}, you are booked. Call us at {{business.phone}}.\n\n{{appointment.video}}\n\nTo cancel online: {{appointment.cancel_link}}";
+    const at = { starts_at: "2026-10-13T14:00:00Z" };
+
+    test("a video booking's words, in the sentence and on the line", () => {
+      expect(render(text, { appointment: { ...at, video: "Google Meet: https://meet.google.com/abc-defg-hij" } })).toEqual({
+        ok: true, text: "Hi Ana, you are booked for Tue, Oct 13 at 9:00 AM. Google Meet: https://meet.google.com/abc-defg-hij. To change it, call (312) 555-0147.",
+      });
+      expect(render(mail, { appointment: { ...at, video: "Google Meet: https://meet.google.com/abc-defg-hij" } })).toEqual({
+        ok: true, text: `Hi Ana, you are booked. Call us at (312) 555-0147.\n\nGoogle Meet: https://meet.google.com/abc-defg-hij\n\nTo cancel online: https://app.example/b/cancel/${"c".repeat(43)}`,
+      });
+    });
+
+    test("none: its sentence and its line go, the rest as before", () => {
+      expect(render(text, { appointment: { ...at, video: null } })).toEqual({ ok: true, text: "Hi Ana, you are booked for Tue, Oct 13 at 9:00 AM. To change it, call (312) 555-0147." });
+      expect(render(mail, { appointment: at })).toEqual({ ok: true, text: `Hi Ana, you are booked. Call us at (312) 555-0147.\n\nTo cancel online: https://app.example/b/cancel/${"c".repeat(43)}` });
+    });
   });
 
   describe("draft.<name> and event.<name>", () => {

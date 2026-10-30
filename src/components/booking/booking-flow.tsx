@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { bookTime, moveTime, startedBooking } from "@/lib/booking/actions";
 import {
   type BookAnswer, bookingEvent, type BookingQuestion, BOOKING_WORDS, CALENDAR_APPS, changePaths, type ConsentWords, dayName, googleCalendarUrl, groupTimes, icsText,
-  isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, placeWords, priceAmount, priceWords, spanTimes, whenWords, ZONES, zoneLabel, zoneTitle,
+  isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, placeWords, priceAmount, priceWords, spanTimes, videoWords, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
 import { clock, dayLong, dayShort } from "@/lib/calendars/board";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
@@ -521,11 +521,16 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceAmount(service.priceCents)].filter(Boolean).join(", ")}</Row>
               {/* Task R5c-1: who took it, said only now (a round robin calendar's person is chosen at booking) */}
               {booked.with && <Row term={BOOKING_WORDS.withLabel}>{booked.with}</Row>}
-              <Row term={BOOKING_WORDS.whereLabel}>{service.outreach ? <OutreachWhere service={service} /> : service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}</Row>
+              <Row term={BOOKING_WORDS.whereLabel}>
+                {service.outreach ? <OutreachWhere service={service} meeting={booked.meeting} /> : booked.meeting ? <MeetWhere link={booked.meeting} />
+                  : service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}
+              </Row>
               {booked.reminders && <Row term={BOOKING_WORDS.remindersLabel}>{booked.reminders === "text" ? BOOKING_WORDS.remindersText : BOOKING_WORDS.remindersEmail}</Row>}
             </dl>
             <AfterBooking booked={booked} service={service}
-              place={service.locationKind === "customer_address" && form.address && !service.outreach ? form.address : placeWords(service.locationKind, service.locationText, service.outreach ? { phone: service.phone } : undefined)} />
+              place={service.locationKind === "customer_address" && form.address && !service.outreach ? form.address
+                : (service.locationKind === "video" && videoWords(booked.meeting, service.locationText, service.outreach ? { phone: service.phone } : null))
+                  || placeWords(service.locationKind, service.locationText, service.outreach ? { phone: service.phone } : undefined)} />
             {service.confirmNewBookers && !change && <p className="flex items-start gap-2 rounded-lg bg-info-soft p-3.5 text-sm leading-[1.375rem] text-info"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{BOOKING_WORDS.confirmMaybe}</p>}
             {service.phone && (
               <a href={`tel:${service.phone}`} className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 w-full")}>
@@ -544,9 +549,19 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
   );
 }
 
-// Task R6d-2 (EN425): where a discovery call booked from prospecting happens: the video link (the calendar's fixed meeting link), or our number
-function OutreachWhere({ service }: { service: Service }) {
-  const link = meetingLink(service.locationText);
+// Task R5c-3 (D22): a video booking's Google Meet link, Google's own address, as a link
+function MeetWhere({ link }: { link: string }) {
+  return (
+    <span className="[overflow-wrap:anywhere]">
+      Google Meet: <a href={link} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">{link}</a>
+    </span>
+  );
+}
+
+// Task R6d-2 (EN425): where a discovery call booked from prospecting happens: the video link (the calendar's fixed meeting link; Task R5c-3:
+// its Google Meet link when Google made one), or our number
+function OutreachWhere({ service, meeting = null }: { service: Service; meeting?: string | null }) {
+  const link = meeting ?? meetingLink(service.locationText);
   return (
     <span className="[overflow-wrap:anywhere]">
       {link ? <>Video call: <a href={link} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">{link}</a></> : "Video call"}

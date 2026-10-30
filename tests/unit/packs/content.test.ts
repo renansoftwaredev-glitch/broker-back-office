@@ -914,8 +914,10 @@ test("appointment reminders: a confirmation, reminders 3 days and a day before, 
   // text as well, which keeps to their quiet hours and goes only with their consent to texts (nothing else in its place); someone with no
   // email gets the text, with its email in its place as before. The emails carry the change links (a line each, left out when not open).
   const LINKS = "\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}";
-  const text = "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out.";
-  const mail = { subject: "Your appointment with {{business.name}}", body: `Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.${LINKS}` };
+  // Task R5c-3 (D22, C245): and each message names the booking's video link (its sentence or line left out for a booking with none)
+  const VIDEO = "\n\n{{appointment.video}}";
+  const text = "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. {{appointment.video}}. To change it, call {{business.phone}}. Reply STOP to opt out.";
+  const mail = { subject: "Your appointment with {{business.name}}", body: `Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.${VIDEO}${LINKS}` };
   expect(confirm).toMatchObject({
     type: "if_else",
     branches: [
@@ -932,11 +934,11 @@ test("appointment reminders: a confirmation, reminders 3 days and a day before, 
   expect(confirm!.type === "if_else" && confirm!.branches[0]!.nodes[1]).not.toHaveProperty("params.email_fallback"); // the email went just before it
   expect(days3).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -3 * 1440 }, if_passed: "skip" });
   expect(held).toMatchObject({ params: { body: expect.not.stringContaining("_link}}") } }); // texts carry no link (EN408: "Reply R" stays)
-  expect(held).toMatchObject({ params: { body: expect.stringContaining("so someone else can have it"), email_fallback: { body: expect.stringMatching(new RegExp(`so someone else can have it\\.${LINKS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)) } } });
+  expect(held).toMatchObject({ params: { body: expect.stringContaining("so someone else can have it"), email_fallback: { body: expect.stringMatching(new RegExp(`so someone else can have it\\.${(VIDEO + LINKS).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)) } } });
   expect(day).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1440 }, if_passed: "skip" });
   expect(remind).toMatchObject({
     params: {
-      body: "Hi {{contact.first_name}}, a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply C to confirm or R to reschedule.",
+      body: "Hi {{contact.first_name}}, a reminder of your appointment with {{business.name}} on {{appointment.when}}. {{appointment.video}}. Reply C to confirm or R to reschedule.",
       email_fallback: { subject: "Reminder: your appointment with {{business.name}}", body: expect.stringContaining("Reply to this email to confirm") },
     },
   });
@@ -1294,9 +1296,10 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
   for (const p of packs) {
     expect(p.tags, p.key).toContain("web_lead");
     // Audit Task 1: med-spa is new at version 1, with the appointment base's templates; EN405 (Audit D fix round 1) makes it version 2;
-    // Task C200 (the change links and the email confirmation in the shared appointment reminders) version 3.
+    // Task C200 (the change links and the email confirmation in the shared appointment reminders) version 3; Task R5c-3 (the video link in
+    // the shared appointment reminders) version 4.
     if (p.key === "med-spa") {
-      expect(p.version).toBe(3);
+      expect(p.version).toBe(4);
       continue;
     }
     // Task 100 fix round 2: appointment, visit and roofing again (visit's review, appointment's rebook, roofing's storm check-in);
@@ -1308,7 +1311,8 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
     // Task R5a-1: every pack that lists services once more; Audit D fix round 1 (EN405): the four whose vendor sources were dropped
     const en405 = ["job-estimate", "hvac", "plumbing", "membership"].includes(p.key) ? 1 : 0;
     const c200 = 1; // Task C200: every pack (the shared appointment reminders: the change links, the email confirmation beside the text)
-    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405 + c200); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    const r5c3 = 1; // Task R5c-3: every pack (the shared appointment reminders: the booking's video link, D22 and C245)
+    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405 + c200 + r5c3); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
   }
 });
 
@@ -1557,4 +1561,24 @@ test("the estimate follow-up's cadence by channel, email only for funding, ends 
   expect(def.goals.map((g) => g.on)).toEqual(["estimate.accepted", "estimate.declined", "estimate.expired", "invoice.voided", "team.replied"]);
   expect(def.settings.stop_on_reply).toBe(true); // a reply ends it (the goals' fifth place goes to a team reply)
   for (const node of sendSteps(pack("hvac").workflows!.estimate_follow_up!.definition)) expect(JSON.stringify(node.params), node.id).toContain("{{business.address}}");
+});
+
+// Task R5c-3 (D22, C245): every appointment message of the Appointment reminders template names the booking's video link, so the
+// confirmation and every reminder (text and email) carry it; a booking with none leaves the line out (placeholders.test.ts)
+test("Appointment reminders: every text and email names {{appointment.video}}", async () => {
+  const { readFileSync } = await import("node:fs");
+  const template = JSON.parse(readFileSync("packs/shared/workflows.json", "utf8")).appointment_reminders.definition;
+  const bodies: string[] = [];
+  const walk = (nodes: Record<string, unknown>[]) => {
+    for (const n of nodes) {
+      const params = n.params as { body?: string; email_fallback?: { body?: string } } | undefined;
+      if (n.type === "action" && (n.kind === "send_sms" || n.kind === "send_email")) bodies.push(params!.body!, ...(params!.email_fallback?.body ? [params!.email_fallback.body] : []));
+      for (const b of (n.branches as { nodes: Record<string, unknown>[] }[] | undefined) ?? []) walk(b.nodes);
+      walk((n.else as Record<string, unknown>[] | undefined) ?? []);
+      walk(((n.wait as { on_timeout?: Record<string, unknown>[] } | undefined)?.on_timeout) ?? []);
+    }
+  };
+  walk(template.nodes);
+  expect(bodies.length).toBe(10);
+  for (const body of bodies) expect(body, body).toContain("{{appointment.video}}");
 });

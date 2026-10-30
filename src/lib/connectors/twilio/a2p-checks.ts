@@ -549,6 +549,7 @@ export function reopenFields(codes: string[], step?: "brand" | "campaign"): A2pF
 const BRACKETS: Record<string, string> = {
   "contact.first_name": "[first name]",
   "appointment.when": "[date and time]",
+  "appointment.video": "Google Meet: [link]", // Task R5c-3
   "business.booking_link": "[booking link]",
   "business.review_link": "[review link]",
   "review.link": "[review link]",

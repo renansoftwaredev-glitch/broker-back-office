@@ -19,6 +19,12 @@
 //                                                     404 notFound for an id it does not hold
 // A deleted event keeps only its id and status "cancelled" (row 3b). An access token the token endpoint never gave is 401. Anything else is
 // the Google mock's 404. Port 0, GOOGLE_BASE_URL set until closed.
+// Task R5c-3: "primary" is the calendar of the account the token was given for: an account in `personal` has its own events; every other
+// account reads and writes `events`. Meet (.../guides/create-events, "Video conferences", read 2026-10-30): with conferenceDataVersion=1 an
+// insert's conferenceData.createRequest makes a Meet link (the same one for the same requestId), hangoutLink and the video entry point;
+// conferenceData copied from another event is kept as it is; without conferenceDataVersion=1 conferenceData is ignored. `meetPending`
+// answers the next creates "pending" (no link yet); a later read or patch finds the link made.
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type GoogleMock, startGoogleMock } from "./google";
 
@@ -32,12 +38,16 @@ export type CalendarMock = GoogleMock & {
   events: Map<string, Event>;
   /** Every list request's query, in order. */
   lists: Record<string, string>[];
-  /** Every insert's query and body, accepted or not. */
-  inserts: { query: Record<string, string>; body: Record<string, unknown> }[];
+  /** Every insert's query and body, accepted or not (Task R5c-3: and the account, when it went to a person's own calendar). */
+  inserts: { query: Record<string, string>; body: Record<string, unknown>; account?: string }[];
   /** Task R5b-4: every patch's event id, query and body, accepted or not. */
-  patches: { id: string; query: Record<string, string>; body: Record<string, unknown> }[];
+  patches: { id: string; query: Record<string, string>; body: Record<string, unknown>; account?: string }[];
   /** Task R5b-4: every delete's event id and query, accepted or not. */
-  deletes: { id: string; query: Record<string, string> }[];
+  deletes: { id: string; query: Record<string, string>; account?: string }[];
+  /** Task R5c-3: the own calendars of these accounts (a person's own Google), by their address. */
+  personal: Map<string, Map<string, Event>>;
+  /** Task R5c-3: how many of the next Meet creates answer "pending". */
+  meetPending: number;
   /** Events per page (Google's maxResults; default 250). */
   pageSize: number;
   /** Milliseconds each list answer waits. */
@@ -63,6 +73,25 @@ export type CalendarMock = GoogleMock & {
 };
 
 const error = (code: number, reason: string, message: string) => ({ error: { code, message, errors: [{ domain: "global", reason, message }] } });
+
+// Task R5c-3: a Meet code from the create request's id ("abc-defg-hij"), the same for the same id
+function meetCode(requestId: string): string {
+  const letters = [...createHash("sha256").update(requestId).digest()].slice(0, 10).map((b) => String.fromCharCode(97 + (b % 26))).join("");
+  return `${letters.slice(0, 3)}-${letters.slice(3, 7)}-${letters.slice(7, 10)}`;
+}
+const meetData = (requestId: string, code: string) => ({
+  createRequest: { requestId, conferenceSolutionKey: { type: "hangoutsMeet" }, status: { statusCode: "success" } },
+  entryPoints: [{ entryPointType: "video", uri: `https://meet.google.com/${code}`, label: `meet.google.com/${code}` }],
+  conferenceSolution: { key: { type: "hangoutsMeet" }, name: "Google Meet" },
+  conferenceId: code,
+});
+// a pending conference is made by the time the event is read again
+function settle(event: Event): Event {
+  const data = event.conferenceData as { createRequest?: { requestId?: string; status?: { statusCode?: string } } } | undefined;
+  if (data?.createRequest?.status?.statusCode !== "pending") return event;
+  const requestId = data.createRequest.requestId ?? event.id;
+  return { ...event, conferenceData: meetData(requestId, meetCode(requestId)), hangoutLink: `https://meet.google.com/${meetCode(requestId)}` };
+}
 
 export async function startCalendarMock(options: { clientId: string; clientSecret: string; port?: number }): Promise<CalendarMock> {
   const holder: { mock?: CalendarMock } = {};
@@ -90,6 +119,34 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
     }
     const url = new URL(request.url ?? "/", "http://mock.invalid");
     const query = Object.fromEntries(url.searchParams);
+    // Task R5c-3: whose primary calendar this is
+    const account = mock.accountOf(token);
+    const store = (account && mock.personal.get(account)) || mock.events;
+    const keep = (event: Event) => {
+      if (store === mock.events) return mock.put(event);
+      store.set(event.id, event);
+      changedAt.set(event.id, ++version);
+    };
+    // Task R5c-3: conferenceData as Google treats it (see the top of this file)
+    const conference = (body: Record<string, unknown>, before: Event | undefined): Record<string, unknown> => {
+      if (query.conferenceDataVersion !== "1" || body.conferenceData === undefined) {
+        const rest = { ...body };
+        delete rest.conferenceData;
+        return rest;
+      }
+      const data = body.conferenceData as { createRequest?: { requestId?: string }; entryPoints?: { entryPointType?: string; uri?: string }[] };
+      if (data.createRequest) {
+        const requestId = data.createRequest.requestId ?? "";
+        if (mock.meetPending > 0) {
+          mock.meetPending--;
+          return { ...body, conferenceData: { createRequest: { ...data.createRequest, status: { statusCode: "pending" } } } };
+        }
+        const made = (before?.conferenceData as { conferenceId?: string } | undefined)?.conferenceId ?? meetCode(requestId);
+        return { ...body, conferenceData: meetData(requestId, made), hangoutLink: `https://meet.google.com/${made}` };
+      }
+      const video = data.entryPoints?.find((e) => e.entryPointType === "video")?.uri;
+      return { ...body, ...(video && { hangoutLink: video }) };
+    };
 
     if (request.method === "POST" && path === FREE_BUSY) {
       const chunks: Buffer[] = [];
@@ -143,12 +200,12 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
           const end = event.end as { dateTime?: string; date?: string } | undefined;
           return event.status !== "cancelled" && Date.parse(start?.dateTime ?? start?.date ?? "") < to && Date.parse(end?.dateTime ?? end?.date ?? "") > from - 86_400_000;
         };
-        const ids = [...mock.events.keys()].filter((id) => (changedAt.get(id) ?? 0) > since && (query.timeMin === undefined || inWindow(mock.events.get(id)!)));
+        const ids = [...store.keys()].filter((id) => (changedAt.get(id) ?? 0) > since && (query.timeMin === undefined || inWindow(store.get(id)!)));
         // orderBy=startTime: soonest first, and only with singleEvents=true (Google's rule)
         if (query.orderBy === "startTime") {
           if (query.singleEvents !== "true") return answer(400, error(400, "invalid", "The requested ordering is not available for the particular query."));
           const startOf = (id: string) => {
-            const start = mock.events.get(id)!.start as { dateTime?: string; date?: string } | undefined;
+            const start = store.get(id)!.start as { dateTime?: string; date?: string } | undefined;
             return Date.parse(start?.dateTime ?? start?.date ?? "");
           };
           ids.sort((a, b) => startOf(a) - startOf(b));
@@ -156,7 +213,7 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
         page = { ids, offset: 0, sync: version };
       }
       const size = Math.min(Number(query.maxResults ?? 250) || 250, mock.pageSize);
-      const items = page.ids.slice(page.offset, page.offset + size).map((id) => mock.events.get(id)!);
+      const items = page.ids.slice(page.offset, page.offset + size).map((id) => store.get(id)!);
       const body: Record<string, unknown> = { kind: "calendar#events", timeZone: mock.timeZone, items };
       if (page.offset + size < page.ids.length) {
         const next = `page-${++serial}`;
@@ -175,14 +232,14 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-      mock.inserts.push({ query, body });
+      mock.inserts.push({ query, body, ...(store !== mock.events && { account }) });
       const fail = mock.failNext.shift();
       if (fail) return answer(fail.status, fail.body, fail.headers);
       const id = typeof body.id === "string" ? body.id : `ev${++serial}`;
       if (!/^[a-v0-9]{5,1024}$/.test(id)) return answer(400, error(400, "invalid", "Invalid resource id value."));
-      if (mock.events.has(id)) return answer(409, error(409, "duplicate", "The requested identifier already exists."));
-      const event: Event = { kind: "calendar#event", status: "confirmed", ...body, id };
-      mock.put(event);
+      if (store.has(id)) return answer(409, error(409, "duplicate", "The requested identifier already exists."));
+      const event: Event = { kind: "calendar#event", status: "confirmed", ...conference(body, undefined), id };
+      keep(event);
       if (mock.loseNextInsert) {
         mock.loseNextInsert = false;
         request.socket.destroy(); // stored, but the answer never arrives
@@ -194,8 +251,10 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
 
     const one = /^\/calendar\/v3\/calendars\/primary\/events\/([^/]+)$/.exec(path);
     if (request.method === "GET" && one) {
-      const event = mock.events.get(decodeURIComponent(one[1]!));
-      if (!event) return answer(404, error(404, "notFound", "Not Found"));
+      const found = store.get(decodeURIComponent(one[1]!));
+      if (!found) return answer(404, error(404, "notFound", "Not Found"));
+      const event = settle(found);
+      if (event !== found) keep(event);
       json(200, event);
       return true;
     }
@@ -204,24 +263,24 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-      mock.patches.push({ id, query, body });
+      mock.patches.push({ id, query, body, ...(store !== mock.events && { account }) });
       const fail = mock.failNext.shift();
       if (fail) return answer(fail.status, fail.body, fail.headers);
-      const event = mock.events.get(id);
+      const event = store.get(id);
       if (!event) return answer(404, error(404, "notFound", "Not Found"));
-      const patched: Event = { ...event, ...body, id };
-      mock.put(patched);
+      const patched: Event = settle({ ...event, ...conference(body, event), id });
+      keep(patched);
       return answer(200, patched);
     }
     if (request.method === "DELETE" && one) {
       const id = decodeURIComponent(one[1]!);
-      mock.deletes.push({ id, query });
+      mock.deletes.push({ id, query, ...(store !== mock.events && { account }) });
       const fail = mock.failNext.shift();
       if (fail) return answer(fail.status, fail.body, fail.headers);
-      const event = mock.events.get(id);
+      const event = store.get(id);
       if (!event) return answer(404, error(404, "notFound", "Not Found"));
       if (event.status === "cancelled") return answer(410, error(410, "deleted", "Resource has been deleted"));
-      mock.put({ ...event, status: "cancelled" });
+      keep({ ...event, status: "cancelled" });
       response.writeHead(204);
       response.end();
       return true;
@@ -233,9 +292,11 @@ export async function startCalendarMock(options: { clientId: string; clientSecre
   holder.mock = Object.assign(google, {
     events: new Map<string, Event>(),
     lists: [] as Record<string, string>[],
-    inserts: [] as { query: Record<string, string>; body: Record<string, unknown> }[],
-    patches: [] as { id: string; query: Record<string, string>; body: Record<string, unknown> }[],
-    deletes: [] as { id: string; query: Record<string, string> }[],
+    inserts: [] as { query: Record<string, string>; body: Record<string, unknown>; account?: string }[],
+    patches: [] as { id: string; query: Record<string, string>; body: Record<string, unknown>; account?: string }[],
+    deletes: [] as { id: string; query: Record<string, string>; account?: string }[],
+    personal: new Map<string, Map<string, Event>>(),
+    meetPending: 0,
     pageSize: 250,
     listDelayMs: 0,
     loseNextInsert: false,

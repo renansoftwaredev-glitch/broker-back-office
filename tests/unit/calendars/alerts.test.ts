@@ -102,3 +102,13 @@ test("M10: the intro claims only what the bell does", () => {
   expect(MY_ALERTS_WORDS.intro).toMatch(/^The bell in the app tells you when your appointments change\. /);
   expect(MY_ALERTS_WORDS.intro).not.toContain("every booking change");
 });
+
+// Task R5c-3 (D22): a video booking's Meet link is in the email and its stored copy (not the customer's details), never in the text
+test("the alert email names the booking's Google Meet link; the text does not", () => {
+  const meet = { ...facts, meeting: "https://meet.google.com/abc-defg-hij" };
+  const email = alertEmail(meet);
+  expect(email.body).toContain("Google Meet: https://meet.google.com/abc-defg-hij");
+  expect(email.stored).toContain("Google Meet: https://meet.google.com/abc-defg-hij");
+  expect(alertText(meet)).not.toContain("meet.google.com");
+  expect(alertEmail(facts).body).not.toContain("Google Meet");
+});

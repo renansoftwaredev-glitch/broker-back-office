@@ -13,15 +13,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
 import { bookingLink } from "@/lib/booking/links";
 import type { CalendarProvider } from "@/lib/connectors/calendar";
-import { writeAppointment, type WriteJob } from "@/lib/connectors/google/calendar";
-import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
+import { refreshPersonBusy } from "@/lib/connectors/google/busy";
+import { personFailed } from "@/lib/connectors/google/person";
 import type { EmailSender } from "@/lib/connectors/email";
 import type { SmsSender } from "@/lib/connectors/sms";
 import type { PaymentRegistry } from "@/lib/payments/provider";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
-import { classify, DbError, ProviderError, retryDelayMs } from "./errors";
+import { classify, DbError } from "./errors";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner, resendHeld, sendBulkItem } from "@/lib/signing/mail";
@@ -30,6 +30,7 @@ import { sendIssuedInvoice } from "@/lib/payments/send";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { drainStaffAlerts } from "./staff-alerts";
+import { type ClaimedWrite, runWriteJob } from "./google-writes";
 import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
@@ -57,6 +58,8 @@ const INVOICE_SEND_TRIES = 3; // [A] claims of one invoice that end with no outc
 export const RESULTS_EMAIL_BATCH = 10; // monthly results emails claimed per tick [A] (Task 91)
 export const GOOGLE_WRITE_BATCH = 20; // bookings written to Google Calendar per tick [A] (Task R5b-4)
 const GOOGLE_WRITE_MS = 1_000; // the budget one is given [A]: a tick claims no more than its time left allows
+export const PERSON_POLL_BATCH = 10; // people's own Google read per tick [A] (Task R5c-3)
+const PERSON_POLL_MS = 2_000; // the budget one is given [A]
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
@@ -79,7 +82,6 @@ export type EngineDeps = {
 };
 
 type Version = { def: WorkflowDefinition; number: number };
-type ClaimedWrite = WriteJob & { locked_until: string; gen: number; tries: number }; // google_events_claim's row (Task R5b-4)
 
 const dbError = (what: string, error: { code?: string }) => new DbError(what, error.code);
 
@@ -226,10 +228,13 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await invoiceSends();
   if (Date.now() < deadline) await drainScheduled(admin, { providers, deadline, log }); // Send later (Task R4a-2)
   if (Date.now() < deadline) await drainAiReplies(admin, { providers, deadline, log }); // Auto-pilot and auto-suggest (Task R4c-2)
-  if (Date.now() < deadline) await drainStaffAlerts(admin, { providers, deadline, log }); // appointment alerts by email and text (Task R5c-4)
+  // Task R5c-3: bookings into Google before the team's alerts, so a new video booking's alert carries the Meet link Google just made
   if (Date.now() < deadline) await googleWrites();
+  if (Date.now() < deadline) await drainStaffAlerts(admin, { providers, deadline, log }); // appointment alerts by email and text (Task R5c-4)
+  if (Date.now() < deadline) await personPolls(); // Task R5c-3: people's own Google busy times
   if (alertEmails) await alerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await busyAlerts(alertEmails);
+  if (alertEmails && Date.now() < deadline) await personAlerts(alertEmails);
   if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
   return totals;
 
@@ -397,7 +402,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
 
   // Bookings into Google Calendar (Task R5b-4, EN392): the app's own appointments Google does not match yet, claimed across clients with a
   // 120 s lease each (google_events_claim; never a demo agency's, never without calendar.events), then each written through its client's
-  // own scoped client (writeAppointment: insert, patch or delete). Done under the lease with what Google holds now: synced; a rate limit,
+  // own scoped client (google-writes.ts runWriteJob: insert, patch or delete). Done under the lease with what Google holds now: synced; a rate limit,
   // a 5xx or a lost answer tried again on the retry ladder (the id is ours, so a repeat is never a second event), failed past it; a refused
   // write takes only calendar events away from the connection (carry 8b, connectionFailed), never the whole connection; anything else
   // failed with its code. A booking never waits on this. One job never fails the tick; logs are codes and ids.
@@ -415,29 +420,35 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     for (const job of due) {
       if (Date.now() >= deadline) break; // the rest wait for their lease to run out
       if (!dbs.has(job.client_id)) dbs.set(job.client_id, scopedDb(admin, job.client_id));
-      const db = dbs.get(job.client_id)!;
-      const ids = { clientId: job.client_id, appointmentId: job.appointment_id };
-      const held = { eventId: job.event_id };
-      let outcome: { p_outcome: "synced" } | { p_outcome: "failed" | "retry"; p_code: string; p_retry_at?: string } = { p_outcome: "synced" };
+      await runWriteJob(dbs.get(job.client_id)!, job, { now, random, log }); // google-writes.ts: never throws
+    }
+  }
+
+  // Task R5c-3: the busy times of people who connected their own Google (engine_person_google_claim: due every 5 minutes, a 120 s lease
+  // each), read through their own token and saved for that client (refreshPersonBusy); an auth failure marks their own Google broken
+  // (the page's Fix this, the daily email below), anything else waits for the next read. One never fails the tick; logs are codes and ids.
+  async function personPolls() {
+    const limit = Math.min(PERSON_POLL_BATCH, Math.floor((deadline - Date.now()) / PERSON_POLL_MS));
+    if (limit < 1) return;
+    let due: { client_id: number; user_id: string; locked_until: string; days: number }[];
+    try {
+      due = await rows(admin.rpc("engine_person_google_claim", { p_limit: limit }), "claim people's own Google");
+    } catch (error) {
+      return log.error("engine: people's own Google could not be claimed", { code: failureCode(error) });
+    }
+    for (const person of due) {
+      if (Date.now() >= deadline) break;
+      const db = scopedDb(admin, person.client_id);
+      let code: string | null = null;
       try {
-        await writeAppointment(db, job, held);
+        await refreshPersonBusy(db, person.client_id, person.user_id, person.days, deadline);
       } catch (error) {
-        const code = failureCode(error);
-        log.error("engine: a booking was not written to Google Calendar", { code, ...ids });
-        const kind = classify(error, "idempotent_key");
-        const ladder = kind === "rate_limit" || kind === "transient" ? retryDelayMs(job.tries - 1, null, now(), random) : null;
-        // fix round 1 (M4): never sooner than Google's Retry-After (as a step's retry, step.ts)
-        const wait = ladder === null ? null : Math.max(ladder, error instanceof ProviderError ? (error.retryAfterMs ?? 0) : 0);
-        if (kind === "auth" && Object.hasOwn(SCOPE_FAILURES, code)) {
-          const marked = await connectionFailed(db, "google", code);
-          if (marked.error) log.error("engine: a refused Google Calendar write could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
-        }
-        outcome = wait === null ? { p_outcome: "failed", p_code: code } : { p_outcome: "retry", p_code: code, p_retry_at: new Date(now() + wait).toISOString() };
+        code = failureCode(error);
+        log.error("engine: a person's own Google was not read", { code, clientId: person.client_id });
+        if (classify(error, "idempotent_key") === "auth") await personFailed(db, person.user_id, code);
       }
-      // the generated types call every argument a string; the event id may be null
-      const done = await db.rpc("google_event_done", { p_appointment_id: job.appointment_id, p_lock: job.locked_until, p_gen: job.gen, p_event_id: held.eventId as string, ...outcome });
-      if (done.error) log.error("engine: a Google Calendar write could not be recorded", { code: `DB_${done.error.code}`, ...ids });
-      else if (done.data === false) log.error("engine: a Google Calendar write's lease ran out", { code: "STALE", ...ids });
+      const done = await db.rpc("engine_person_google_done", { p_user: person.user_id, p_lock: person.locked_until, p_code: code as string });
+      if (done.error) log.error("engine: a person's own Google read could not be recorded", { code: `DB_${done.error.code}`, clientId: person.client_id });
     }
   }
 
@@ -514,6 +525,41 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         for (const to of addresses) await sender.send({ clientId: alert.alert_client_id, to, subject, body });
       } catch (error) {
         log.error("engine: a busy time alert was not sent", { code: failureCode(error), ...ids });
+      }
+    }
+  }
+  // Task R5c-3: one email a day [A] to a person whose own Google on a client stopped (engine_person_google_alerts_due), through the email
+  // account of the agency's alert client, as the busy times email above; claimed before it goes. It names the client and links to the
+  // person's own Settings → My calendar; codes and ids in the log.
+  async function personAlerts(emailsOf: (userIds: string[]) => Promise<string[]>) {
+    let due: { client_id: number; user_id: string; alert_client_id: number }[];
+    try {
+      due = await rows(admin.rpc("engine_person_google_alerts_due"), "read the own Google alerts");
+    } catch (error) {
+      return log.error("engine: own Google alerts could not be read", { code: failureCode(error) });
+    }
+    for (const alert of due) {
+      if (Date.now() >= deadline) break; // the next tick takes the rest
+      const ids = { clientId: alert.client_id, alertClientId: alert.alert_client_id };
+      try {
+        const sending = scopedDb(admin, alert.alert_client_id);
+        const from = await once(clients, alert.alert_client_id, () => readClient(admin, sending, alert.alert_client_id));
+        const sender = from.demo ? null : (providers.email ?? emailSenderFor(sending, from.settings));
+        const addresses = sender ? await emailsOf([alert.user_id]) : [];
+        const db = scopedDb(admin, alert.client_id);
+        const marked = await db.rpc("engine_person_google_alert_sent", { p_user: alert.user_id });
+        if (marked.error) throw dbError("record the own Google alert", marked.error);
+        if (marked.data !== true || !sender || addresses.length === 0) continue; // another tick has it, or skipped (claimed all the same)
+        const client = await once(clients, alert.client_id, () => readClient(admin, db, alert.client_id));
+        const link = appUrl(`/clients/${alert.client_id}/settings/my-calendar`);
+        const subject = `Your Google Calendar needs connecting again for ${client.name}`;
+        const body =
+          `Google stopped your own Google Calendar connection for ${client.name}, so your bookings there are not added to your calendar and ` +
+          `times that are busy in it are not kept out of your booking times. Until you connect it again, your booking times come from your ` +
+          `hours in the app only.\n\nConnect it again: ${link}\n`;
+        for (const to of addresses) await sender.send({ clientId: alert.alert_client_id, to, subject, body });
+      } catch (error) {
+        log.error("engine: an own Google alert was not sent", { code: failureCode(error), ...ids });
       }
     }
   }

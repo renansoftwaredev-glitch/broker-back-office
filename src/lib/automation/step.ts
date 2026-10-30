@@ -40,6 +40,7 @@ import { changeLinks } from "@/lib/booking/links";
 import { approvedFirstEmail, demoStructure, leadOfRun, OutreachDraftError, type OutreachStep, outreachContext, writeOutreachDraft } from "./outreach-draft";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
+import { videoWords } from "@/lib/booking/words";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
 import type { ActionSpec, Delivery, SubjectType } from "./registry";
 import type { SafePost } from "./net";
@@ -878,6 +879,34 @@ async function invoicePage(ctx: StepContext, invoiceId: number): Promise<string 
     return null;
   }
 }
+/** How long a message naming {{appointment.video}} waits after a video booking for the Meet link Google is making, and how often it looks
+ *  again [A]; past that it goes with the calendar's own words (or without the line). */
+export const MEET_WAIT_MS = 5 * 60_000;
+const MEET_RETRY_MS = 20_000;
+
+/**
+ * Task R5c-3 (D22, C245): where the run's video booking happens (booking/words.ts videoWords): its Google Meet link, else its calendar's
+ * meeting link; a prospecting run's calendar (the one a prospecting outbound run books, as the booking page reads it) adds "or call us at"
+ * the business's number. `pending`: a booking made under MEET_WAIT_MS ago whose Meet link Google is making now (its event is on its way).
+ */
+async function videoOf(ctx: StepContext, appointmentId: number): Promise<{ words: string | null; pending: boolean }> {
+  const read = await ctx.db.select("appointments", "calendar_id, meeting_url, google_sync, created_at").eq("id", appointmentId).maybeSingle();
+  if (read.error) throw new DbError("read the appointment's video call", read.error.code);
+  const row = read.data as { calendar_id: number | null; meeting_url: string | null; google_sync: string | null; created_at: string } | null;
+  if (!row?.calendar_id) return { words: null, pending: false };
+  const cal = await ctx.db.select("calendars", "location_kind, location_text").eq("id", row.calendar_id).maybeSingle();
+  if (cal.error) throw new DbError("read the appointment's calendar", cal.error.code);
+  const calendar = cal.data as { location_kind: string; location_text: string | null } | null;
+  if (calendar?.location_kind !== "video") return { words: null, pending: false };
+  const runs = await ctx.db.select("outbound_runs", "id").eq("calendar_id", row.calendar_id).eq("kind", "prospecting").limit(1);
+  if (runs.error) throw new DbError("read the calendar's runs", runs.error.code);
+  const outreach = (runs.data ?? []).length > 0 ? { phone: ctx.client.location?.phone ?? null } : null;
+  return {
+    words: videoWords(row.meeting_url, calendar.location_text, outreach),
+    pending: row.meeting_url === null && row.google_sync === "pending" && ctx.now - Date.parse(row.created_at) < MEET_WAIT_MS,
+  };
+}
+
 const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING"]);
 const linkFailure = (error: unknown): string | null => (error instanceof Error && LINK_CODES.has(error.message) ? error.message : null);
 
@@ -913,7 +942,9 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
   }
   // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}}); Task R5b-3: its reschedule and
   // cancel links, made only when a text asks for them (one token per appointment, so every message gives the same links)
-  const appointment = keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null;
+  const booked = keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null;
+  // Task R5c-3 (D22, C245): where a video booking happens, read only when a text names {{appointment.video}}
+  const appointment = booked && { ...booked, video: keys.includes("appointment.video") ? (await videoOf(ctx, booked.id)).words : null };
   let change: { reschedule: string | null; cancel: string | null } | null = null;
   if (appointment && (keys.includes("appointment.reschedule_link") || keys.includes("appointment.cancel_link"))) {
     // Task C200 (EN408): each link only while that change is open for the appointment, by the change pages' own rule (no calendar of ours,
@@ -1410,6 +1441,11 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   const used = draftNames(Object.values(texts)).flatMap((name) => drafts[name] ?? []);
   const authored = [...Object.values(texts), ...used, ...(sender.fromName === undefined ? [] : [sender.fromName])];
   if (ctx.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
+  // Task R5c-3 (D22): a video booking made moments ago waits a little for the Meet link Google is making, so its confirmation carries it
+  if (Object.values(texts).some((text) => placeholderKeys(text).includes("appointment.video"))) {
+    const booking = await loadAppointment(ctx.db, ctx.run, ctx.now);
+    if (booking && (await videoOf(ctx, booking.id)).pending) return void (await hold(ctx, iso(ctx.now + MEET_RETRY_MS), "MEET_LINK_PENDING", { release: true }));
+  }
   const rendered = await render(ctx, texts, true);
   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel, task: rendered.code === "DRAFT_NOT_APPROVED" });
   const out = { ...(rendered.values as Texts) };

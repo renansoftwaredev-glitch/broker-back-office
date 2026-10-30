@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { eventBusy } from "@/lib/connectors/google/busy";
-import { eventBody, eventId, mapCalendarEvent, ownEvent, type WriteJob, writeError, writtenId } from "@/lib/connectors/google/calendar";
+import { conferenceOf, eventBody, eventId, mapCalendarEvent, meetingOf, ownEvent, type WriteJob, writeError, writtenId } from "@/lib/connectors/google/calendar";
 import { GOOGLE_SCOPES, SCOPE_FAILURES } from "@/lib/connectors/google/spec";
 
 const job = (extra: Partial<WriteJob> = {}): WriteJob => ({
@@ -25,6 +25,12 @@ const job = (extra: Partial<WriteJob> = {}): WriteJob => ({
   person_email: null,
   own: false,
   invite: false,
+  event_user: null,
+  writer: null,
+  target_on: true,
+  holder_on: false,
+  video: false,
+  meeting_url: null,
   ...extra,
 });
 const error = (status: number, reason: string) => ({ error: { code: status, errors: [{ domain: "global", reason }] } });
@@ -113,4 +119,27 @@ test("writeError: slow down is a rate limit; a refused permission takes calendar
   expect(writeError(404, error(404, "notFound"))).toBeNull();
   expect(writeError(500, null)).toBeNull();
   for (const code of ["CALENDAR_WRITE_403", "CALENDAR_SCOPE_MISSING", "CALENDAR_HTTP_401"]) expect(SCOPE_FAILURES[code]).toBe(GOOGLE_SCOPES.calendar);
+});
+
+// Task R5c-3 (D22): the Meet link of Google's answer (hangoutLink, else the video entry point), Google's own address only, and the
+// conferenceData a video booking's event is written with (guides/create-events, "Video conferences", read 2026-10-30)
+test("meetingOf: Google's Meet link only, from hangoutLink or the video entry point; none while it is pending", () => {
+  expect(meetingOf({ hangoutLink: "https://meet.google.com/abc-defg-hij" })).toBe("https://meet.google.com/abc-defg-hij");
+  expect(meetingOf({ conferenceData: { entryPoints: [{ entryPointType: "phone", uri: "tel:+1-555" }, { entryPointType: "video", uri: "https://meet.google.com/xyz-abcd-efg" }] } }))
+    .toBe("https://meet.google.com/xyz-abcd-efg");
+  for (const answer of [{ conferenceData: { createRequest: { status: { statusCode: "pending" } } } }, { hangoutLink: "https://evil.example/abc" },
+    { hangoutLink: "http://meet.google.com/abc-defg-hij" }, { hangoutLink: "https://meet.google.com/abc-defg-hij?authuser=1" }, null, "x", {}]) {
+    expect(meetingOf(answer)).toBeNull();
+  }
+});
+
+test("conferenceOf: a new Meet asked for under our event id, or the link a moved booking has, copied over", () => {
+  expect(conferenceOf("trb7a42", null)).toEqual({ createRequest: { requestId: "trb7a42", conferenceSolutionKey: { type: "hangoutsMeet" } } });
+  expect(conferenceOf("trb7a42", "https://meet.google.com/abc-defg-hij")).toEqual({
+    conferenceId: "abc-defg-hij", conferenceSolution: { key: { type: "hangoutsMeet" } }, entryPoints: [{ entryPointType: "video", uri: "https://meet.google.com/abc-defg-hij" }],
+  });
+});
+
+test("eventBody: on the person's own calendar the event is theirs (opaque, their name left out)", () => {
+  expect(eventBody(job({ writer: "u1", own: true }))).toMatchObject({ summary: "Furnace tune-up — Pat", transparency: "opaque", attendees: [] });
 });

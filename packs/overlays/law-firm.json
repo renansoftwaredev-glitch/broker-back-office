@@ -1,6 +1,6 @@
 {
   "key": "law-firm",
-  "version": 16,
+  "version": 17,
   "services": [
     { "name": "Free consultation", "duration_min": 30 }
   ],

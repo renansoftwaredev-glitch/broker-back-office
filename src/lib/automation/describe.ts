@@ -306,6 +306,10 @@ export const REASON_TEXT: Record<string, string> = {
   CALENDAR_WRITE_403: "Google Calendar refused the booking: connect Google again and allow adding calendar events",
   NO_GOOGLE: "Google is not connected",
   NO_SCOPE: "Google was connected without permission to add calendar events", // DEMO (a demo agency's client) has its words above
+  // Task R5c-3: a person's own Google Calendar, and Meet links (D22)
+  PERSON_GOOGLE_NOT_CONNECTED: "the person's own Google Calendar is not connected now: they connect it again in Settings, My calendar",
+  MEET_PENDING: "Google was still making the booking's Google Meet link, so it is read again",
+  MEET_LINK_PENDING: "waiting a moment for the booking's Google Meet link, so the message carries it",
   // Google Business Profile reviews (Task 31)
   REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page), so nothing was posted",
   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",

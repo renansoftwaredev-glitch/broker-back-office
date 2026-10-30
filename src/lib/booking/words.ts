@@ -160,7 +160,8 @@ export type BookingQuestion = { key: string; label: string; type: string; option
 // id in a calendar file; a move answers the same with no `reminders`. Fix round 1 (m7): `sequence`, the calendar file's (0 when booked,
 // moveSequence when moved).
 export type BookAnswer =
-  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number; with: string | null } }
+// Task R5c-3 (D22): `meeting`, the booking's Google Meet link when Google made it before the answer (null: none, or not yet).
+  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number; with: string | null; meeting: string | null } }
   | { ok: false; error: string; fieldErrors?: Record<string, string>; taken?: string[]; gone?: boolean };
 
 // ---------------------------------------------------------------- consent (D15): two separate boxes, never ticked for the visitor
@@ -215,6 +216,18 @@ export function meetingLink(text: string | null): string | null {
  */
 export function outreachPlace(link: string | null, phone: string | null): string {
   return [link ? `Video call: ${link}` : "Video call", phone ? `or call us at ${formatPhone(phone)}` : null].filter(Boolean).join(", ");
+}
+
+/**
+ * Task R5c-3 (D22, C245): where a video booking happens, as its messages, the booked step and its calendar file say it: its Google Meet link
+ * once Google made one ("Google Meet: <link>"), else the calendar's own meeting link ("Video call: <link>"); a prospecting calendar's says
+ * "or call us at <number>" too (EN425), whichever link it has. Null for a booking with neither (its messages leave the line out).
+ */
+export function videoWords(meeting: string | null, locationText: string | null, outreach: { phone: string | null } | null): string | null {
+  const link = meeting ?? meetingLink(locationText);
+  if (outreach) return outreachPlace(link, outreach.phone);
+  if (meeting) return `Google Meet: ${meeting}`;
+  return link ? `Video call: ${link}` : null;
 }
 
 export const minutesWords = (n: number) => (n % 60 === 0 && n >= 60 ? `${n / 60} hour${n === 60 ? "" : "s"}` : `${n} minutes`);

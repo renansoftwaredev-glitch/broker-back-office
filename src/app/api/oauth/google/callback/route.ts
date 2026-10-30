@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { ProviderError } from "@/lib/automation/errors";
 import { exchangeGoogleCode, googleRedirectUri, parseStateParam } from "@/lib/connectors/google/oauth";
+import { finishPersonConnect, PERSON_PROVIDER, type PersonConnectOutcome } from "@/lib/connectors/google/person";
 import type { GoogleReturnError } from "@/lib/connectors/google/spec";
 import { storeGoogleConnection } from "@/lib/connectors/invites";
 import { finishMailboxConnect, type MailboxConnectOutcome, OUTREACH_PROVIDER } from "@/lib/outreach/mailboxes";
@@ -23,6 +24,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 //   6. back to the client's Connections page with ?connected=google ("Google connected").
 // Task R6c-2: a state made by "Connect a mailbox" (provider "outreach") goes to finishMailboxConnect after step 1 instead: the outreach
 // workspace's own app, the mailbox's token in Vault, back to Settings → Sending with ?connected=mailbox or ?error=<kind>.
+// Task R5c-3: a state made by "Connect my Google" (provider "my_google", any member who reaches the client) goes to finishPersonConnect: the
+// member's own calendar, their token in Vault, back to Settings → My calendar with ?connected=google or ?error=<kind>.
 // Every answer is a 303 to the app's own page with no-store. No token, code or secret reaches a log, an error or an address (carry 4):
 // logs carry a code and the client id.
 
@@ -31,6 +34,13 @@ const PROVIDER = "google";
 function back(request: NextRequest, clientId: number | null, outcome: `connected=google` | `error=${GoogleReturnError}`) {
   const path = clientId === null ? `/clients?${outcome}` : `/clients/${clientId}/settings/connections?${outcome}`;
   const response = NextResponse.redirect(new URL(path, request.url), 303);
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+function personBack(request: NextRequest, clientId: number, outcome: PersonConnectOutcome) {
+  const query = outcome === "connected" ? "connected=google" : `error=${outcome}`;
+  const response = NextResponse.redirect(new URL(`/clients/${clientId}/settings/my-calendar?${query}`, request.url), 303);
   response.headers.set("Cache-Control", "no-store");
   return response;
 }
@@ -57,12 +67,16 @@ export async function GET(request: NextRequest) {
   // 1. the state: the member's own, once
   const { data: found, error: stateError } = await supabase.rpc("oauth_state_consume", { p_state: state });
   if (stateError) console.error("google callback: state", { code: stateError.code ?? "UNEXPECTED", clientId: clientHint });
-  const asked = !stateError && (found?.[0]?.provider === PROVIDER || found?.[0]?.provider === OUTREACH_PROVIDER) ? found[0] : null;
+  const asked = !stateError && [PROVIDER, OUTREACH_PROVIDER, PERSON_PROVIDER].includes(found?.[0]?.provider ?? "") ? found![0]! : null;
   if (!asked) return back(request, clientHint, "error=state");
   const clientId = asked.client_id;
   if (asked.provider === OUTREACH_PROVIDER) {
     const db = scopedDb(createAdminSupabase(), clientId);
     return mailboxBack(request, clientId, await finishMailboxConnect(db, clientId, { keys: asked.scopes, code: query.get("code"), denied: query.has("error"), userId: auth.user.id }));
+  }
+  if (asked.provider === PERSON_PROVIDER) {
+    const db = scopedDb(createAdminSupabase(), clientId);
+    return personBack(request, clientId, await finishPersonConnect(db, clientId, auth.user.id, { code: query.get("code"), denied: query.has("error") }));
   }
 
   // 2. Google's own answer

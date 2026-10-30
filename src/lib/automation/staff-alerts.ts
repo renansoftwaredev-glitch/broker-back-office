@@ -50,6 +50,9 @@ export async function drainStaffAlerts(admin: SupabaseClient<Database>, { provid
 // One alert: its words, its message under the lease, the send, the outcome. True when it went.
 async function sendAlert(db: ScopedDb, job: Claimed, providers: Providers): Promise<boolean> {
   const day = localDate(new Date(job.starts_at), job.client_zone); // the Calendar's day is the client's
+  // Task R5c-3 (D22): a video booking's Meet link, for the email (the tick writes bookings to Google before these alerts)
+  const meet = job.channel === "email" ? await db.select("appointments", "meeting_url").eq("id", job.appointment_id).maybeSingle() : null;
+  if (meet?.error) throw new DbError("read the booking's video call", meet.error.code);
   const facts = {
     kind: job.kind as JobKind,
     business: job.business,
@@ -60,6 +63,7 @@ async function sendAlert(db: ScopedDb, job: Claimed, providers: Providers): Prom
     contactName: job.contact_name,
     link: appUrl(`/clients/${job.client_id}/calendar?view=day&date=${day}&open=${job.appointment_id}`),
     settingsLink: appUrl(`/clients/${job.client_id}/settings/my-alerts`),
+    meeting: (meet?.data as { meeting_url: string | null } | null)?.meeting_url ?? null,
   };
   // the stored copy of an email leaves out the customer (fix round EN494 M5); a text never names them
   const words = job.channel === "email" ? alertEmail(facts) : { subject: null, body: alertText(facts), stored: null };

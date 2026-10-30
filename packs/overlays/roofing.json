@@ -1,6 +1,6 @@
 {
   "key": "roofing",
-  "version": 18,
+  "version": 19,
   "services": [
     { "name": "Roof inspection", "duration_min": 60 },
     { "name": "Estimate", "duration_min": 45 }

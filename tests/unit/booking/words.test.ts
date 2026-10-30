@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { answerLines, bookSchema, confirmRecord, loadStamp, MIN_FILL_MS, parseGroupView, parseView, stampAge, timesOf } from "@/lib/booking/server";
 import {
   BOOKING_WORDS, consentText, consentWords, dayName, groupTimes, isMonth, isZone, minutesWords, monthSpan, monthWeeks, placeWords, priceAmount, priceWords, stepMonth,
-  whenWords,
+  videoWords, whenWords,
 } from "@/lib/booking/words";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -166,4 +166,18 @@ test("the confirmation link's record: both, one way, or the code; a lost text sa
   expect(confirmRecord([["email", no("EMAIL_BOUNCED")], ["sms", no("A2P_NOT_APPROVED")]])).toEqual({ channel: null, code: "EMAIL_BOUNCED" });
   expect(confirmRecord([["email", no("EMAIL_BOUNCED")], ["sms", no("SEND_UNKNOWN")]])).toEqual({ channel: null, code: "SEND_UNKNOWN" });
   expect(confirmRecord([])).toEqual({ channel: null, code: "NO_EMAIL" });
+});
+
+// Task R5c-3 (D22, C245): where a video booking happens, for its messages, the booked step and its calendar file
+test("videoWords: the Meet link Google made, else the calendar's own link; a prospecting calendar adds our number; nothing with neither", () => {
+  const meet = "https://meet.google.com/abc-defg-hij";
+  expect(videoWords(meet, null, null)).toBe(`Google Meet: ${meet}`);
+  expect(videoWords(meet, "https://zoom.example.test/j/1", null)).toBe(`Google Meet: ${meet}`); // the booking's own link first
+  expect(videoWords(null, "https://zoom.example.test/j/1", null)).toBe("Video call: https://zoom.example.test/j/1");
+  expect(videoWords(null, "Call in by phone", null)).toBeNull(); // the calendar's words are no link: the line is left out
+  expect(videoWords(null, null, null)).toBeNull();
+  expect(videoWords(meet, "https://meet.example.test/trifecta", { phone: "+18135550100" })).toBe(`Video call: ${meet}, or call us at (813) 555-0100`);
+  expect(videoWords(null, "https://meet.example.test/trifecta", { phone: "+18135550100" })).toBe("Video call: https://meet.example.test/trifecta, or call us at (813) 555-0100");
+  expect(videoWords(null, null, { phone: null })).toBe("Video call");
+  for (const words of [videoWords(meet, null, null), videoWords(null, "https://zoom.example.test/j/1", null)]) expect(claimProblems(words!)).toEqual([]);
 });

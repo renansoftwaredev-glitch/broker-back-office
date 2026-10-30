@@ -6,6 +6,7 @@ import { cache } from "react";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
+import { writeNow } from "@/lib/automation/google-writes";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { findSensitive } from "@/lib/funding/sensitive";
@@ -283,9 +284,9 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   if (!view) return refused(BOOKING_WORDS.unavailable, { gone: true });
   const endsAt = new Date(Date.parse(input.startsAt) + view.durationMin * 60_000).toISOString();
   // Task R5c-1: with, the first name of whoever took it (a round robin calendar's person is chosen at booking; nothing names them before)
-  const booked = (change: string | null, withWhom: string | null = null): BookAnswer => ({
+  const booked = (change: string | null, withWhom: string | null = null, meeting: string | null = null): BookAnswer => ({
     ok: true,
-    booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email", change, uid: eventUid(change ?? newLinkToken().token), sequence: 0, with: withWhom },
+    booked: { startsAt: input.startsAt, endsAt, timeZone: input.timeZone, reminders: input.reminders ? "text" : "email", change, uid: eventUid(change ?? newLinkToken().token), sequence: 0, with: withWhom, meeting },
   });
   // a filled hidden field (a bot) gets the booked answer (with links that read expired), and nothing is stored or counted. Task R5c-1 fix
   // round 1 (m3): its `with` is null, where a real booking names who took it; accepted: telling it apart costs a bot a booking it never
@@ -337,7 +338,10 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
     const link = { contactId: made.contact_id, appointmentId: made.appointment_id, channel: made.confirm, token: confirm.token };
     after(() => sendConfirm(admin, view, link, input.startsAt, input.timeZone));
   }
-  return booked(change, text(made?.with));
+  // Task R5c-3 (D22): a video booking is written to Google at once (its person's own calendar, or the client's), so the booked step and its
+  // calendar file carry the Meet link Google made; Google slower than 4 s [A]: the answer goes without it, and the messages carry it
+  const meeting = view.locationKind === "video" && made?.appointment_id ? await writeNow(admin, view.clientId, made.appointment_id) : null;
+  return booked(change, text(made?.with), meeting);
 }
 
 // The appointment's change token, or null (logged by its code) when it could not be kept: the booked step then shows no change links.
@@ -554,7 +558,8 @@ export async function moveOnPage(raw: unknown): Promise<BookAnswer> {
   if (error) return moveFailed(error.code);
   if (data) return refused(BOOKING_WORDS.moveFailed, { gone: true }); // closed or expired meanwhile
   const endsAt = new Date(Date.parse(startsAt) + (Date.parse(now.endsAt) - Date.parse(now.startsAt))).toISOString();
-  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token), sequence: moveSequence(), with: null } };
+  // ponytail: the moved step names no Meet link (the change link's view does not read it; the booking keeps its link and its messages carry it)
+  return { ok: true, booked: { startsAt, endsAt, timeZone, reminders: null, change: token, uid: eventUid(token), sequence: moveSequence(), with: null, meeting: null } };
 }
 
 export type CancelOutcome = "cancelled" | "gone" | "ip" | "failed";

@@ -284,7 +284,7 @@
                   "content_class": "appointment",
                   "params": {
                     "subject": "Your appointment with {{business.name}}",
-                    "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
+                    "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.\n\n{{appointment.video}}\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
                   },
                   "on_fail": {"mode": "task"}
                 },
@@ -295,7 +295,7 @@
                   "purpose": "transactional",
                   "content_class": "appointment",
                   "params": {
-                    "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out."
+                    "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. {{appointment.video}}. To change it, call {{business.phone}}. Reply STOP to opt out."
                   },
                   "on_fail": {"mode": "continue"}
                 }
@@ -310,10 +310,10 @@
               "purpose": "transactional",
               "content_class": "appointment",
               "params": {
-                "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out.",
+                "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. {{appointment.video}}. To change it, call {{business.phone}}. Reply STOP to opt out.",
                 "email_fallback": {
                   "subject": "Your appointment with {{business.name}}",
-                  "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
+                  "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.\n\n{{appointment.video}}\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
                 }
               },
               "on_fail": {"mode": "task"}
@@ -334,10 +334,10 @@
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your appointment is on {{appointment.when}}. Your time is held for you; if you cannot make it, call {{business.phone}} early so someone else can have it.",
+            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your appointment is on {{appointment.when}}. {{appointment.video}}. Your time is held for you; if you cannot make it, call {{business.phone}} early so someone else can have it.",
             "email_fallback": {
               "subject": "Your appointment with {{business.name}} is in 3 days",
-              "body": "Hi {{contact.first_name}}, a reminder that your appointment with {{business.name}} is on {{appointment.when}}. Your time is held for you. If you cannot make it, call us at {{business.phone}} early so someone else can have it.\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
+              "body": "Hi {{contact.first_name}}, a reminder that your appointment with {{business.name}} is on {{appointment.when}}. Your time is held for you. If you cannot make it, call us at {{business.phone}} early so someone else can have it.\n\n{{appointment.video}}\n\nTo pick a new time online: {{appointment.reschedule_link}}\nTo cancel online: {{appointment.cancel_link}}"
             }
           },
           "on_fail": {"mode": "task"}
@@ -356,10 +356,10 @@
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "body": "Hi {{contact.first_name}}, a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply C to confirm or R to reschedule.",
+            "body": "Hi {{contact.first_name}}, a reminder of your appointment with {{business.name}} on {{appointment.when}}. {{appointment.video}}. Reply C to confirm or R to reschedule.",
             "email_fallback": {
               "subject": "Reminder: your appointment with {{business.name}}",
-              "body": "Hi {{contact.first_name}}, this is a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply to this email to confirm, or call us at {{business.phone}} if you need to change it."
+              "body": "Hi {{contact.first_name}}, this is a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply to this email to confirm, or call us at {{business.phone}} if you need to change it.\n\n{{appointment.video}}"
             }
           },
           "on_fail": {"mode": "task"}
@@ -419,10 +419,10 @@
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}.",
+            "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. {{appointment.video}}. If anything changes, call us at {{business.phone}}.",
             "email_fallback": {
               "subject": "Reminder: your appointment with {{business.name}}",
-              "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}."
+              "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}.\n\n{{appointment.video}}"
             }
           },
           "on_fail": {"mode": "task"}

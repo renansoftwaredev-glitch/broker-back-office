@@ -1,6 +1,6 @@
 {
   "key": "appointment",
-  "version": 17,
+  "version": 18,
   "services": [
     { "name": "Appointment", "duration_min": 60 }
   ],

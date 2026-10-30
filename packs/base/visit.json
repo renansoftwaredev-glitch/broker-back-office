@@ -1,6 +1,6 @@
 {
   "key": "visit",
-  "version": 17,
+  "version": 18,
   "services": [
     { "name": "Visit", "duration_min": 30 }
   ],

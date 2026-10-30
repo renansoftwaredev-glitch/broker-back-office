@@ -1,6 +1,6 @@
 {
   "key": "plumbing",
-  "version": 18,
+  "version": 19,
   "services": [
     { "name": "Service call", "duration_min": 60 },
     { "name": "Maintenance inspection", "duration_min": 60 },

@@ -149,6 +149,10 @@ const ALLOWED = [
   // membership, aal2); only then is that client reached through scopedDb, to keep the code's hash (staff_cell_code_make, service role only),
   // text it from the client's own number and record the outcome (staff_message_done)
   "src/lib/actions/my-alerts.ts",
+  // Task R5c-3: Settings, My calendar's Disconnect. The person's own session reads their own row first (person_google: row-level security
+  // keeps each to their own, aal2); only then is that client reached through scopedDb, to read their token for one call and revoke it at
+  // Google (person_google_secret_read, service role only); my_google_disconnect then runs with their own session
+  "src/lib/actions/my-calendar.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -313,6 +317,9 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // a call out's end: the call by our id, holding its key's hash (Task R4b-1)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
   "src/app/api/hooks/twilio/voice/out/route.ts: from calls", // the call out by our id, holding its key's hash, and its client (Task R4b-1)
+  // Task R5c-3: the booking page's own booking, written at once: its one job claimed (google_events_claim with p_appointment), checked to be
+  // that client's, then written through its scopedDb
+  "src/lib/automation/google-writes.ts: rpc google_events_claim",
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: handed to drainAiReplies", // Auto-pilot and auto-suggest (Task R4c-2), whose own uses are listed below
   "src/lib/automation/run.ts: handed to drainScheduled", // Send later's drain (Task R4a-2), whose own uses are the two below
@@ -324,6 +331,8 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
   "src/lib/automation/run.ts: rpc engine_fire_schedules",
   "src/lib/automation/run.ts: rpc engine_match_round",
+  "src/lib/automation/run.ts: rpc engine_person_google_alerts_due", // Task R5c-3: the people to tell their own Google stopped, across clients
+  "src/lib/automation/run.ts: rpc engine_person_google_claim", // Task R5c-3: people's own Google due a busy times read, across clients (a lease each)
   "src/lib/automation/run.ts: rpc google_events_claim", // bookings to write to Google Calendar across clients (Task R5b-4; a lease each)
   "src/lib/automation/run.ts: rpc invoice_send_claim", // repeating invoices to send across clients (Task 35; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc results_email_claim", // the monthly results emails queued across clients (Task 91; the CTE claim, a lease each)
@@ -584,6 +593,7 @@ test("the ruling 53 scan catches what it must", () => {
 const BOOKING_DIRECT_CALLS = [
   "src/lib/booking/server.ts: handed to readRecipient", // the booking's contact for its confirmation link, checked against its client
   "src/lib/booking/server.ts: handed to sendConfirm", // the confirmation link, after the answer (readRecipient, then sendOneOff through scopedDb)
+  "src/lib/booking/server.ts: handed to writeNow", // Task R5c-3: the booking's own Google event at once (google-writes.ts, pinned above)
   "src/lib/booking/server.ts: rpc booking_change_cancel",
   "src/lib/booking/server.ts: rpc booking_change_move",
   "src/lib/booking/server.ts: rpc booking_change_slots",

@@ -21,6 +21,7 @@ import { localDate } from "@/lib/time";
 import { bookingTitle } from "../booking";
 import type { AppointmentUpsert, CalendarProvider } from "../calendar";
 import { googleAccessToken, googleUrl } from "./oauth";
+import { personToken } from "./person";
 import { GOOGLE_SCOPES } from "./spec";
 
 const CALENDAR = "https://www.googleapis.com";
@@ -263,9 +264,44 @@ export type WriteJob = {
   first_name: string | null;
   person: string | null; // the person booked: their name, else their sign-in address
   person_email: string | null; // only when the client invites them and they are not the connected account's own (EN412)
-  own: boolean; // the person booked is the connected account's own
+  own: boolean; // the person booked is the connected account's own (Task R5c-3: or the event goes on their own calendar)
   invite: boolean;
+  // Task R5c-3: whose calendar holds the event now (null: the client's); whose own calendar takes it (null: the client's); whether it goes
+  // to Google at all, and whether the calendar holding it can still be reached; a video booking (a Meet link); the link made already
+  event_user: string | null;
+  writer: string | null;
+  target_on: boolean;
+  holder_on: boolean;
+  video: boolean;
+  meeting_url: string | null;
 };
+
+/** What Google holds as the job's calls land (Task R5b-4; R5c-3: whose calendar, the Meet link, and the calendar a refusal came from). */
+export type Held = { eventId: string | null; eventUser: string | null; meetingUrl: string | null; failedOn?: string | null };
+
+/** Task R5c-3 (D22): a Google Meet link as Google writes it (hangoutLink, a video entry point): Google's own address, nothing else. */
+export const MEET_LINK = /^https:\/\/meet\.google\.com\/[a-z0-9-]{3,100}$/;
+
+/** The Meet link of one of Google's answers (events.insert, patch or get), or null while Google is still making it (or there is none). */
+export function meetingOf(event: unknown): string | null {
+  if (typeof event !== "object" || event === null) return null;
+  const e = event as { hangoutLink?: unknown; conferenceData?: { entryPoints?: { entryPointType?: unknown; uri?: unknown }[] } };
+  const video = Array.isArray(e.conferenceData?.entryPoints) ? e.conferenceData.entryPoints.find((p) => p?.entryPointType === "video")?.uri : undefined;
+  const link = typeof e.hangoutLink === "string" ? e.hangoutLink : typeof video === "string" ? video : null;
+  return link !== null && MEET_LINK.test(link) ? link : null;
+}
+
+/** Task R5c-3: the conferenceData of a video booking's event: a new Meet (its request id our event id, so a repeat is the same request,
+ *  which Google ignores), or, for one moved to another calendar, the link it has, copied over (guides/create-events: "you can copy the entire
+ *  conferenceData from one event to another"). */
+export function conferenceOf(eventId: string, meetingUrl: string | null) {
+  if (meetingUrl === null) return { createRequest: { requestId: eventId, conferenceSolutionKey: { type: "hangoutsMeet" } } };
+  return {
+    conferenceId: meetingUrl.slice(meetingUrl.lastIndexOf("/") + 1),
+    conferenceSolution: { key: { type: "hangoutsMeet" } },
+    entryPoints: [{ entryPointType: "video", uri: meetingUrl }],
+  };
+}
 
 /**
  * The event for the app's own appointment (EN412), on the connected account's primary calendar: its title the service, the person booked
@@ -309,40 +345,80 @@ export async function writeBackOn(db: ScopedDb): Promise<boolean> {
  * event deleted; any other's event patched, or inserted with our id (writtenId), so a retry is a 409 and is patched instead: never a
  * second event. A 404 or 410 means the event is gone (guides/errors: 410 "deleted" when it was deleted already): a delete is done, and a
  * patch writes it again. sendUpdates is "all" only when the person booked is a guest (Google emails them, EN412), else "none".
- * `held.eventId` follows what Google holds as each call lands, also when a later one fails. Throws ProviderError.
+ * Task R5c-3: each call goes to its calendar: the person's own (their token, person.ts) or the client's. A booking that goes nowhere now
+ * is removed from the calendar holding it; one whose calendar changed (given to someone else, a person who connected or disconnected) is
+ * removed from the old one, when the app still reaches it, and written in the new one. A video booking is written with
+ * conferenceDataVersion=1 and conferenceData (a new Meet, or its link copied over), and the link Google answers is kept (`held.meetingUrl`);
+ * while Google is still making it, MEET_PENDING (the retry reads it again).
+ * `held` follows what Google holds as each call lands, also when a later one fails; `held.failedOn` names the calendar a refusal came from.
+ * Throws ProviderError.
  */
-export async function writeAppointment(db: ScopedDb, job: WriteJob, held: { eventId: string | null }): Promise<void> {
-  const headers = { authorization: `Bearer ${await accessToken(db)}`, accept: "application/json", "content-type": "application/json" };
+export async function writeAppointment(db: ScopedDb, job: WriteJob, held: Held): Promise<void> {
   const updates = `sendUpdates=${job.person_email ? "all" : "none"}`;
-  const send = (method: string, path: string, body?: object) =>
-    providerFetch("calendar", googleUrl(CALENDAR, `${path}?${updates}`), { method, headers, ...(body && { body: JSON.stringify(body) }) }, { mapError: writeError }).catch(asSlowDown);
-  if (job.status === "cancelled") {
-    // fix round 1 (I1): by the id stored, else ours, since an insert whose answer was lost may have stored it all the same (the claim gives
-    // a cancel only for one that was in Google or on its way there)
-    await send("DELETE", `${EVENTS}/${held.eventId ?? writtenId(job.client_id, job.appointment_id)}`).catch((error: unknown) => {
+  const send = async (user: string | null, method: string, path: string, body?: object, meet = false): Promise<unknown> => {
+    try {
+      const token = user ? await personToken(db, user) : await accessToken(db);
+      const headers = { authorization: `Bearer ${token}`, accept: "application/json", "content-type": "application/json" };
+      const response = await providerFetch(
+        "calendar",
+        googleUrl(CALENDAR, `${path}?${updates}${meet ? "&conferenceDataVersion=1" : ""}`),
+        { method, headers, ...(body && { body: JSON.stringify(body) }) },
+        { mapError: writeError },
+      ).catch(asSlowDown);
+      return method === "DELETE" ? null : await response.json().catch(() => null);
+    } catch (error) {
+      held.failedOn = user;
+      throw error;
+    }
+  };
+  const remove = (user: string | null, eventId: string) =>
+    send(user, "DELETE", `${EVENTS}/${eventId}`).catch((error: unknown) => {
       if (!gone(error)) throw error;
+      return null;
     });
+  const id = writtenId(job.client_id, job.appointment_id);
+  if (job.status === "cancelled" || !job.target_on) {
+    // fix round 1 (I1): by the id stored, else ours, since an insert whose answer was lost may have stored it all the same (the claim gives
+    // a cancel only for one that was in Google or on its way there). Task R5c-3: in the calendar holding it, else the one it was going to
+    if (held.eventId ? job.holder_on : job.target_on) await remove(held.eventId ? held.eventUser : job.writer, held.eventId ?? id);
     held.eventId = null;
+    held.eventUser = null;
     return;
   }
+  if (held.eventId && held.eventUser !== job.writer) {
+    if (job.holder_on) await remove(held.eventUser, held.eventId); // Task R5c-3: its calendar changed: out of the old one first
+    held.eventId = null;
+    held.eventUser = null;
+  }
   const body = eventBody(job);
+  // Task R5c-3 (D22): a video booking asks for its Meet on every write until it has one (the same request id: Google makes one only), and
+  // one moved to another calendar takes its link with it
+  const conference = job.video ? { conferenceData: conferenceOf(id, job.meeting_url) } : {};
+  const asked = job.video && !job.meeting_url ? conference : {};
+  const meetOn = (answer: unknown) => {
+    held.meetingUrl = meetingOf(answer) ?? held.meetingUrl;
+    if (job.video && !(held.meetingUrl ?? job.meeting_url)) throw new ProviderError("MEET_PENDING", null, false, null);
+  };
   if (held.eventId) {
     try {
-      await send("PATCH", `${EVENTS}/${held.eventId}`, body);
-      return;
+      return meetOn(await send(job.writer, "PATCH", `${EVENTS}/${held.eventId}`, { ...body, ...asked }, job.video));
     } catch (error) {
       if (!gone(error)) throw error;
       held.eventId = null; // gone (another Google account connected since, or removed for good): written again below
+      held.eventUser = null;
     }
   }
-  const id = writtenId(job.client_id, job.appointment_id);
+  let answer: unknown;
   try {
-    await send("POST", EVENTS, { id, ...body });
+    answer = await send(job.writer, "POST", EVENTS, { id, ...body, ...conference }, job.video);
   } catch (error) {
     if (!(error instanceof ProviderError && error.code === "CALENDAR_EXISTS")) throw error;
-    await send("PATCH", `${EVENTS}/${id}`, body); // ours already: a lost answer, or an appointment booked again after a cancel
+    // ours already: a lost answer, or an appointment booked again after a cancel
+    answer = await send(job.writer, "PATCH", `${EVENTS}/${id}`, { ...body, ...asked }, job.video);
   }
   held.eventId = id;
+  held.eventUser = job.writer;
+  meetOn(answer);
 }
 
 /** The calendar poll of a Google connection (polls.ts). A connection without the Calendar permission has nothing to poll. */

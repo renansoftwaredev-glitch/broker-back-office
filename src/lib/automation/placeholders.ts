@@ -9,7 +9,8 @@ export type PlaceholderContext = {
   contact: { first_name: string | null; last_name?: string | null; email?: string | null } | null;
   // the run's deal (Task 85b), read when a text names one of its values
   opportunity?: { name: string | null; value_cents: number | null } | null;
-  appointment: { starts_at: string } | null;
+  // Task R5c-3: `video`, where a video booking happens (booking/words.ts videoWords), read when a text names {{appointment.video}}
+  appointment: { starts_at: string; video?: string | null } | null;
   invoice: { hosted_url: string | null; number?: string | null } | null;
   estimate?: { number: string | null } | null; // Task 36: the run's estimate, read when a text names one of its values
   owner: { name: string | null } | null;
@@ -68,6 +69,9 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   // Task R5b-3: the appointment's own reschedule and cancel pages (the calendar's policy applies there)
   "appointment.reschedule_link": { label: "Reschedule link", resolve: (ctx) => ctx.links?.reschedule ?? null },
   "appointment.cancel_link": { label: "Cancel link", resolve: (ctx) => ctx.links?.cancel ?? null },
+  // Task R5c-3 (D22, C245): a video booking's Google Meet link, else its calendar's meeting link (a prospecting calendar's adds "or call us
+  // at" the business's number); its sentence or line is left out for a booking with neither
+  "appointment.video": { label: "Video call link", resolve: (ctx) => ctx.appointment?.video ?? null },
   "invoice.pay_link": { label: "Invoice payment link", resolve: (ctx) => ctx.vars.pay_link ?? ctx.invoice?.hosted_url ?? null },
   "invoice.number": { label: "Invoice number", resolve: (ctx) => ctx.invoice?.number ?? null }, // Task 26: the chaser names the invoice
   // Task 34a carry (34b): the invoice's own page (/i/), with its lines and the Pay button when the provider hosts one; it works under Manual
@@ -129,7 +133,7 @@ function dropSentence(text: string, key: RegExp): string {
   });
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
 }
-const DROPPED_WHEN_EMPTY = ["invoice.pay_link", "appointment.reschedule_link", "appointment.cancel_link"].map((key) => ({
+const DROPPED_WHEN_EMPTY = ["invoice.pay_link", "appointment.reschedule_link", "appointment.cancel_link", "appointment.video"].map((key) => ({
   key,
   pattern: new RegExp(`\\{\\{\\s*${key.replace(".", "\\.")}\\s*\\}\\}`),
 }));

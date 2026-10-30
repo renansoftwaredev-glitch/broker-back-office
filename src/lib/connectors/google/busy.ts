@@ -8,6 +8,10 @@
 //    cannot tell them apart: that person is read event by event instead (events.list with calendar.events, which adding them needs), times
 //    and status only, never a title, guest or description, and the app's own events are left out (their appointments hold that time).
 // Busy or free is all that is kept (engine_busy_save). Nothing of a token, an event or an address goes into an error or a log.
+// Task R5c-3: a person who connected their own Google (Settings → My calendar, person.ts) is read through it alone, event by event like the
+// connected account's own calendar (their own events are ours to leave out), by the engine's own poll and the fresh read before a booking;
+// the client's connection never asks about them. engine_busy_save keeps an answer only from the person's source now and leaves out their own
+// appointments (C209).
 import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { providerFetch } from "@/lib/connectors/http";
@@ -16,6 +20,7 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { wallClockToIso } from "@/lib/time";
 import { calendarError, ownEvent, SLOW_DOWN } from "./calendar";
 import { googleAccessToken, googleUrl } from "./oauth";
+import { personToken } from "./person";
 import { GOOGLE_SCOPES } from "./spec";
 
 const CALENDAR = "https://www.googleapis.com";
@@ -32,7 +37,7 @@ const DAY_MS = 86_400_000;
 export const BOOKING_WAIT_MS = 4_000;
 
 export type BusyRange = { s: string; e: string };
-export type BusyAnswer = { user_id: string; seen: boolean; busy: BusyRange[] };
+export type BusyAnswer = { user_id: string; seen: boolean; busy: BusyRange[]; own?: boolean }; // own: through their own Google (Task R5c-3)
 type Person = { user_id: string; email: string };
 type Connection = { client_id: number; status: string; scopes: string[] | null; account_ref: string | null };
 
@@ -201,7 +206,7 @@ export async function fetchBusy(db: ScopedDb, connection: Connection, people: re
   return answers;
 }
 
-type BusyPeople = { user_id: string; email: string; days: number }[];
+type BusyPeople = { user_id: string; email: string; days: number; own: boolean }[];
 async function people(db: ScopedDb, calendarId?: number): Promise<BusyPeople> {
   const { data, error } = await db.rpc("engine_busy_people", calendarId === undefined ? {} : { p_calendar: calendarId });
   if (error) throw new DbError("read who takes bookings", error.code);
@@ -219,13 +224,27 @@ async function save(db: ScopedDb, from: number, to: number, answers: BusyAnswer[
  */
 export async function refreshBusy(db: ScopedDb, connection: Connection, deadline: number): Promise<void> {
   if (!busyAllowed(connection)) return;
-  const who = await people(db);
+  const who = (await people(db)).filter((p) => !p.own); // Task R5c-3: those with their own Google are read through it
   if (who.length === 0) return;
   const now = Date.now();
   const end = now + who[0]!.days * DAY_MS;
   for (let from = now; from < end; from += MAX_RANGE_MS) {
     const to = Math.min(from + MAX_RANGE_MS, end);
     await save(db, from, to, await fetchBusy(db, connection, who, from, to, deadline));
+  }
+}
+
+/**
+ * Task R5c-3: one person's busy times through their own Google (the engine's own poll, engine_person_google_claim): their own calendar from
+ * now to `days` ahead, event by event, in requests of at most 62 days, each saved as it comes ("own"). Throws ProviderError.
+ */
+export async function refreshPersonBusy(db: ScopedDb, clientId: number, userId: string, days: number, deadline: number): Promise<void> {
+  const headers = { authorization: `Bearer ${await personToken(db, userId)}`, accept: "application/json" };
+  const now = Date.now();
+  const end = now + days * DAY_MS;
+  for (let from = now; from < end; from += MAX_RANGE_MS) {
+    const to = Math.min(from + MAX_RANGE_MS, end);
+    await save(db, from, to, [{ user_id: userId, seen: true, busy: await ownBusy(headers, clientId, from, to, deadline), own: true }]);
   }
 }
 
@@ -244,10 +263,15 @@ export async function busyBeforeBooking(db: ScopedDb, clientId: number, calendar
     const { data, error } = await db.select("connections", "client_id, status, scopes, account_ref").eq("provider", "google").maybeSingle();
     if (error) throw new DbError("read the Google connection", error.code);
     const connection = data as Connection | null;
-    if (!connection || !busyAllowed(connection)) return;
     const who = await people(db, calendarId);
-    if (who.length === 0) return;
-    await save(db, at - DAY_MS, at + DAY_MS, await fetchBusy(db, connection, who, at - DAY_MS, at + DAY_MS, deadline));
+    // Task R5c-3: each person with their own Google through it, the rest through the client's
+    for (const person of who.filter((p) => p.own)) {
+      const headers = { authorization: `Bearer ${await personToken(db, person.user_id)}`, accept: "application/json" };
+      await save(db, at - DAY_MS, at + DAY_MS, [{ user_id: person.user_id, seen: true, busy: await ownBusy(headers, clientId, at - DAY_MS, at + DAY_MS, deadline), own: true }]);
+    }
+    const rest = who.filter((p) => !p.own);
+    if (!connection || !busyAllowed(connection) || rest.length === 0) return;
+    await save(db, at - DAY_MS, at + DAY_MS, await fetchBusy(db, connection, rest, at - DAY_MS, at + DAY_MS, deadline));
   })().then(
     () => null,
     (error: unknown) => codeOf(error),

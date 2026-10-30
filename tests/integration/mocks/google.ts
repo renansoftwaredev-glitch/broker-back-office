@@ -42,6 +42,8 @@ export type GoogleMock = {
   revoked(refreshToken: string): boolean;
   /** The next sign-in is by a Google account that never allowed this app anything (include_granted_scopes adds nothing). */
   newAccount(): void;
+  /** Task R5c-3: the Google account a refresh or access token was given for (accountEmail at its code's exchange). */
+  accountOf(token: string): string | undefined;
   close(): Promise<void>;
 };
 
@@ -62,6 +64,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
   const codes = new Map<string, { redirectUri: string; scopes: string[] }>();
   const refreshes = new Map<string, { scopes: string[]; revoked: boolean }>();
   const granted = new Set<string>(); // what the signed-in Google account allowed this app so far (include_granted_scopes)
+  const accounts = new Map<string, string>(); // Task R5c-3: each token's account
 
   const mock: GoogleMock = {
     url: "",
@@ -83,6 +86,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
     newAccount() {
       granted.clear();
     },
+    accountOf: (token) => accounts.get(token),
     close: () => new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   };
 
@@ -150,6 +154,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
           if (!issued || issued.redirectUri !== form.redirect_uri) return json(400, { error: "invalid_grant", error_description: "Bad Request" });
           codes.delete(form.code!);
           mock.accessTokens.push(access);
+          accounts.set(access, mock.accountEmail);
           const answer: Record<string, unknown> = { access_token: access, expires_in: 3599, scope: issued.scopes.join(" "), token_type: "Bearer" };
           // OpenID Connect: with openid and email asked for, Google adds an ID token whose claims name the account (unsigned here)
           if (issued.scopes.includes("openid") && issued.scopes.includes("email")) {
@@ -160,6 +165,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
             const refresh = token("1//");
             refreshes.set(refresh, { scopes: issued.scopes, revoked: false });
             mock.refreshTokens.push(refresh);
+            accounts.set(refresh, mock.accountEmail);
             answer.refresh_token = refresh;
           }
           return json(200, answer);
@@ -168,6 +174,8 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
           const known = form.refresh_token === undefined ? undefined : refreshes.get(form.refresh_token);
           if (!known || known.revoked) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
           mock.accessTokens.push(access);
+          const account = accounts.get(form.refresh_token!);
+          if (account) accounts.set(access, account);
           return json(200, { access_token: access, expires_in: 3599, scope: known.scopes.join(" "), token_type: "Bearer" });
         }
         return json(400, { error: "unsupported_grant_type" });

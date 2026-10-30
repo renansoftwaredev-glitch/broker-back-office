@@ -39,6 +39,7 @@ export type AlertFacts = {
   contactName: string | null;
   link: string; // the appointment on the Calendar
   settingsLink: string; // Settings, My appointment alerts
+  meeting?: string | null; // Task R5c-3 (D22): the booking's Google Meet link
 };
 
 const when = (f: AlertFacts) => `${f.kind === "moved" ? "now " : ""}${whenWords(f.startsAt, f.zone)}`;
@@ -56,6 +57,7 @@ export function alertEmail(f: AlertFacts): { subject: string; body: string; stor
       `What: ${f.service}`,
       `When: ${when(f)} (${zoneTitle(f.zone)})`,
       ...(f.calendar ? [`Calendar: ${f.calendar}`] : []),
+      ...(f.meeting ? [`Google Meet: ${f.meeting}`] : []), // Task R5c-3 (D22): the video booking's link, not the customer's details
       ...(customer && f.contactName ? [`Customer: ${f.contactName}`] : []),
       "",
       `Open it in the app: ${f.link}`,
