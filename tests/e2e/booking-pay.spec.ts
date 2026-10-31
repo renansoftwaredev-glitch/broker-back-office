@@ -112,7 +112,7 @@ test.describe.serial("a paid booking", () => {
     await page.keyboard.type("kay@example.test");
     // before anything is paid: due now, the rest after the visit, the cancel rule, and that the pay page is next
     await expect(page.getByText("$25 due now to hold your time. The other $75 after your visit.", { exact: true })).toBeVisible();
-    await expect(page.getByText("Cancel at least 24 hours before for a full refund of the deposit. A later cancellation or a missed visit keeps it.")).toBeVisible();
+    await expect(page.getByText("Cancel at least 24 hours before for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.")).toBeVisible();
     await expect(page.getByText("Next, you pay the deposit on a secure payment page. Your time is held for 30 minutes.")).toBeVisible();
     await checks(page, "the details");
     await shot(page, "details-375");
@@ -178,9 +178,20 @@ test.describe.serial("a paid booking", () => {
     // the hold's 30 minutes run out, and the engine's tick releases it
     sql(`update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = ${id} returning appointment_id`);
     sql("select count(*)::int as n from public.booking_holds_release(10)");
-    await page.reload();
+    // I3: back from the payment page after the hold ended, the payment may still be on its way: the page waits for it, says not to pay
+    // again, and offers no new booking
+    const token = new URL(page.url()).pathname.split("/").pop()!;
+    await page.goto(`/b/pay/${token}?back=1`);
+    await expect(page.getByRole("heading", { level: 1, name: "Checking your payment" })).toBeVisible();
+    await expect(page.getByText("If you paid, your payment may still be on its way. We will confirm your booking if the time is still free, or refund you in full, and tell you by email. Please do not pay again.")).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Thanks. We're confirming your payment. This page updates by itself.");
+    await expect(page.getByRole("link", { name: "Book a time" })).toHaveCount(0);
+    await expect(page.getByText(/Nothing was charged/)).toHaveCount(0);
+    await checks(page, "back after the release");
+    await shot(page, "released-back-375");
+    await page.goto(`/b/pay/${token}`);
     await expect(page.getByRole("heading", { level: 1, name: "This time was released" })).toBeVisible();
-    await expect(page.getByText("The deposit did not arrive within 30 minutes, so the time was released. Nothing was charged.")).toBeVisible();
+    await expect(page.getByText("The deposit did not arrive within 30 minutes, so the time was released. If you paid in the last few minutes, wait for our email: we book the time again if it is still free, or refund you in full.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Book a time" })).toHaveAttribute("href", link);
     await expect(page.getByRole("button", { name: /^Pay / })).toHaveCount(0);
     expect(sql(`select a.status, b.state from appointments a join booking_payments b on b.appointment_id = a.id where a.id = ${id}`)).toEqual([{ status: "cancelled", state: "expired" }]);
@@ -207,8 +218,11 @@ test.describe.serial("a paid booking", () => {
     await expect(main.getByRole("complementary", { name: "Kay Board" })).toContainText("Deposit paid: $25.00. Balance $75.00 after the visit");
     await checks(page, "the Calendar", main);
     await shot(page, "calendar-paid-1440");
-    const pending = main.getByRole("button", { name: /^Lou Pend, .*, booked, pending payment$/ }).first();
-    if (!(await pending.isVisible())) await page.goto(`/clients/${clientId}/calendar?view=month&date=${day}`); // another week: the month shows both
+    // its own week (it may fall in the next one, by the time of day the run starts)
+    const louDay = sql<{ d: string }>(
+      `select ((a.starts_at at time zone 'America/Chicago')::date)::text as d from appointments a join contacts k on k.id = a.contact_id where a.client_id = ${clientId} and k.first_name = 'Lou'`,
+    )[0]!.d;
+    await page.goto(`/clients/${clientId}/calendar?view=week&date=${louDay}`);
     await hydrated(page);
     await main.getByRole("button", { name: /^Lou Pend, .*, booked, pending payment$/ }).first().click();
     await expect(main.getByRole("complementary", { name: "Lou Pend" })).toContainText(/Pending payment: \$25\.00 deposit, held until \d{1,2}:\d{2} (AM|PM)/);
@@ -219,12 +233,14 @@ test.describe.serial("a paid booking", () => {
     await page.goto(`/clients/${clientId}/settings/calendars?tab=services`);
     await hydrated(page);
     const row = page.getByRole("tabpanel").getByRole("row").filter({ hasText: "Diagnostic visit" });
-    await expect(row).toContainText("$100, 25% deposit");
+    await expect(row).toContainText("$100, 25% deposit, $25 due at booking"); // EN505 (2): what is actually due, after the state's cap
     await row.getByRole("button", { name: "Edit Diagnostic visit" }).click();
     const dialog = page.getByRole("dialog", { name: "Edit Diagnostic visit" });
     await expect(dialog.getByLabel("Take when people book")).toHaveValue("percent");
     await expect(dialog.getByLabel("Deposit percent of the price")).toHaveValue("25");
-    await expect(dialog.getByText(/^Held under the state limit in Settings, Payments/)).toBeVisible();
+    await expect(dialog.getByText(/^Held under the limit of the state in Settings, Payments/)).toBeVisible();
+    await expect(dialog.getByText(/If you cancel a paid booking, the deposit is refunded in full/)).toBeVisible(); // EN505 (1)
+    await expect(dialog.getByRole("status")).toHaveText("$25 due at booking");
     await checks(page, "the deposit rule", dialog);
     await shot(page, "service-deposit-1440");
     await dialog.getByLabel("Take when people book").selectOption("fixed");
@@ -232,6 +248,7 @@ test.describe.serial("a paid booking", () => {
     await dialog.getByRole("button", { name: "Save service" }).click();
     await expect(dialog.getByText("The deposit is more than the price")).toBeVisible();
     await dialog.getByLabel("Deposit in dollars").fill("40");
+    await expect(dialog.getByRole("status")).toHaveText("$40 due at booking");
     await dialog.getByRole("button", { name: "Save service" }).click();
     await expect(dialog).toBeHidden();
     await expect(row).toContainText("$100, $40 deposit");
