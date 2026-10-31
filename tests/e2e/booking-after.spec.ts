@@ -1,5 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
+import { MONTH_TITLE, stepMonth } from "@/lib/booking/words";
 import { claimProblems } from "@/lib/funding/claims";
+import { addDays, localDate } from "@/lib/time";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
@@ -43,6 +45,17 @@ async function tabTo(page: Page, matches: (el: { tag: string; text: string; day:
     if (matches(el)) return;
   }
   throw new Error("Tab never reached the element");
+}
+// Enter on "Next month" (focused), then waits for that month: it comes from the server, and a Tab before it lands in the month still shown
+// (2026-10-30: Tab reached October 31, the booking's own day, then November came). Focus is then on an arrow that is on, never the body.
+async function nextMonthCame(page: Page, from: string) {
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("grid")).toHaveAccessibleName(MONTH_TITLE(stepMonth(from, 1)));
+  const arrow = () => page.evaluate(() => {
+    const a = document.activeElement as HTMLButtonElement | null;
+    return a && !a.disabled ? a.getAttribute("aria-label") : null;
+  });
+  await expect.poll(arrow).toMatch(/^(Next|Previous) month$/);
 }
 // Books the first free time of the page (`root`: the page, or the frame it is shown in) as a new visitor; returns the time's label.
 async function bookFirst(root: Page | ReturnType<Page["frameLocator"]>, who: { name: string; phone: string; email: string }, loaded: number) {
@@ -157,7 +170,7 @@ test.describe.serial("after a booking", () => {
       day = await page.evaluate(() => document.activeElement?.getAttribute("data-day") ?? null);
       if (day === own.day) {
         await tabTo(page, (el) => el.label === "Next month", 80, "Shift+Tab");
-        await page.keyboard.press("Enter");
+        await nextMonthCame(page, own.day.slice(0, 7));
         await tabTo(page, (el) => (day = el.day) !== null);
       }
     }
@@ -184,6 +197,31 @@ test.describe.serial("after a booking", () => {
     expect(after[0]!.starts_at).not.toBe(before);
     expect(after[0]).toMatchObject({ timezone: "America/New_York", status: "booked", eastern: label }); // the time picked, read in Eastern
     await away.close();
+  });
+
+  // The month's edge with the keyboard only, whatever today is (the reschedule above takes this path only on a month's last day): from the
+  // month before the window's last one, the arrow stops on the month's last day; out of the grid and back in (the day takes focus again),
+  // then Next month: the last month shows, focus goes to Previous month (Next is now off; never the body, WCAG 2.4.3) and Tab reaches that
+  // month's first day (every day is open). 2026-10-30: after a day took focus again, the new month had no tab stop and Tab skipped the grid.
+  test("the month's edge with the keyboard only: the arrow stops on the last day, Next month to the window's last month", async ({ page }) => {
+    const last = localDate(new Date(Date.now() + (30 + 1) * 86_400_000), "America/New_York").slice(0, 7); // max_days_ahead 30, read as pageMonth does
+    const month = stepMonth(last, -1);
+    await page.goto(`${link}?month=${month}&tz=America%2FNew_York`);
+    await hydrated(page);
+    await expect(page.getByRole("grid")).toHaveAccessibleName(MONTH_TITLE(month));
+    const focusedDay = () => page.evaluate(() => document.activeElement?.getAttribute("data-day") ?? null);
+    await tabTo(page, (el) => el.day !== null);
+    for (let i = 0; i < 31; i++) await page.keyboard.press("ArrowRight");
+    expect(await focusedDay()).toBe(addDays(`${last}-01`, -1));
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    expect(await focusedDay()).toBe(addDays(`${last}-01`, -1));
+    await tabTo(page, (el) => el.label === "Next month", 5, "Shift+Tab");
+    await nextMonthCame(page, month);
+    await expect(page.getByRole("button", { name: "Next month" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Previous month" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    expect(await focusedDay()).toBe(`${last}-01`);
   });
 
   test("cancel inside the calendar's window; past it, the calendar's message and the Call button", async ({ page }) => {

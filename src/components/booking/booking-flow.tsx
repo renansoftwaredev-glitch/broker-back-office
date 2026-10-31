@@ -53,8 +53,8 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
   const router = useRouter();
   const openDays = useMemo(() => Object.keys(times.days).sort(), [times.days]);
   const [step, setStep] = useState<Step>("pick");
-  const [day, setDay] = useState<string | null>(openDays[0] ?? null);
-  const [focusDay, setFocusDay] = useState<string>(openDays[0] ?? `${month}-01`);
+  const [pickedDay, setDay] = useState<string | null>(openDays[0] ?? null); // read through `day` below
+  const [focusedDay, setFocusDay] = useState<string>(openDays[0] ?? `${month}-01`); // read through `focusDay` below
   const [slot, setSlot] = useState<string | null>(null);
   const [taken, setTaken] = useState<string[] | null>(null);
   const [gone, setGone] = useState<string[]>([]); // times found taken since the page loaded: no longer offered
@@ -143,6 +143,11 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
 
   // ------------------------------------------------------------ the month's keys (WAI-ARIA date grid)
   const inMonth = (d: string) => d.slice(0, 7) === month;
+  // The shown month's day and its one tab stop are never another month's (booking-after e2e, 2026-10-30): the reset above is a render-phase
+  // update, and React drops one when it replays an update the month's transition skipped (a day taking focus again bails out early and
+  // waits in the queue), so November kept October 31 as its tab stop and Tab skipped the whole grid (WCAG 2.1.1).
+  const day = pickedDay !== null && inMonth(pickedDay) ? pickedDay : (openDays[0] ?? null);
+  const focusDay = inMonth(focusedDay) ? focusedDay : (openDays[0] ?? `${month}-01`);
   function onGridKey(e: KeyboardEvent<HTMLButtonElement>, d: string) {
     const weekday = new Date(`${d}T12:00:00Z`).getUTCDay();
     const to = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekday, End: 6 - weekday }[e.key];
