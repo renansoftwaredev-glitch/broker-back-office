@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(170);
+select plan(172);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -343,6 +343,7 @@ update payments set refunded_cents = amount_cents, status = 'refunded' where pro
 set local role service_role;
 create temp table q2 as select * from booking_refunds_claim(10);
 grant select on q2 to service_role;
+select ok(pg_temp.pid('pi_late_taken') not in (select payment_id from q2), 'a refund done is never claimed again');
 select is((select cents from q2 where appointment_id = (select id from r9)), 1500::bigint, 'a refund takes what is left of the payment (the team refunded part of it already)');
 select is((select cents from q2 where payment_id = pg_temp.pid('pi_di')), 0::bigint, 'a payment refunded already has nothing left: the tick records it done (M5)');
 select is((select count(*) from q2 where appointment_id = (select id from r3)), 2::bigint, 'a booking with two payments on its link owes two refunds, each its own');
@@ -529,8 +530,14 @@ reset role;
 select is((select (state, held, hold_until)::text from booking_payments where appointment_id = (select id from st)), '(pending,f,)',
           'Pending payment, but never released by itself and never held back (the team made it)');
 select is(pg_temp.events('appointment.booked', (select id from st)), 1::bigint, 'a booking the team made goes on as usual');
+grant select on st to service_role;
+set local role service_role;
+select pg_temp.keep((select id from st), 'plink_st0');
 set local role authenticated;
 select lives_ok($$select booking_deposit_ask((select id from st))$$, 'asked again: the same deposit');
+reset role;
+select is((select invoice_id is not null from booking_payments where appointment_id = (select id from st)), true, 'asked again while it waits: its link is kept (the same round)');
+set local role authenticated;
 select throws_ok($$select booking_deposit_ask(-1)$$, 'BK006', null, 'an appointment that is not there reads as not found');
 reset role;
 update appointments set status = 'completed' where id = (select id from st);
