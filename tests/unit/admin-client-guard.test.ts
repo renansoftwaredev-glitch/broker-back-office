@@ -645,7 +645,8 @@ test("the booking page calls the service-role client only for its definers, and 
 const BOOKING_PAY_DIRECT_CALLS = [
   "src/lib/booking/pay.ts: from clients",
   "src/lib/booking/pay.ts: handed to readRecipient",
-  "src/lib/booking/pay.ts: handed to tellRefunded",
+  "src/lib/booking/pay.ts: handed to tellRefunded", // a refund made at the provider: the booker told
+  "src/lib/booking/pay.ts: handed to tellRefunded", // fix round 1 M5: nothing left to refund (refunded already): done, the booker told
   "src/lib/booking/pay.ts: rpc booking_holds_release",
   "src/lib/booking/pay.ts: rpc booking_pay_view",
   "src/lib/booking/pay.ts: rpc booking_refunds_claim",
