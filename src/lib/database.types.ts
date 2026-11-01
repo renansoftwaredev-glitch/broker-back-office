@@ -741,14 +741,14 @@ isOneToOne: false
                   ]
                 },"call_transcripts": {
                   Row: {
-                    "body": string | null,"call_id": number,"client_id": number,"created_at": string,"failure": string | null,"source_ref": string,"status": string,"summary": string | null,"summary_skip": string | null,"transcript_sid": string | null,"updated_at": string
+                    "body": string | null,"call_id": number,"client_id": number,"created_at": string,"failure": string | null,"origin": string,"source_ref": string | null,"status": string,"summary": string | null,"summary_skip": string | null,"transcript_sid": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "body"?: string | null,"call_id": number,"client_id": number,"created_at"?: string,"failure"?: string | null,"source_ref": string,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"call_id": number,"client_id": number,"created_at"?: string,"failure"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "body"?: string | null,"call_id"?: number,"client_id"?: number,"created_at"?: string,"failure"?: string | null,"source_ref"?: string,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"call_id"?: number,"client_id"?: number,"created_at"?: string,"failure"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -761,14 +761,14 @@ isOneToOne: false
                   ]
                 },"calls": {
                   Row: {
-                    "answered": boolean | null,"answered_by": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"purpose": string | null,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"to_e164": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
+                    "answered": boolean | null,"answered_by": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"handled_by": string | null,"id": number,"keyword": string | null,"landing_page": string | null,"out_key_sha256": string | null,"outcome": string | null,"outcome_at": string | null,"outcome_by": string | null,"phone_number_id": number | null,"placed_by": string | null,"provider": string,"provider_call_id": string,"purpose": string | null,"recording_hidden_at": string | null,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"status": string | null,"to_e164": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null,"way": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"to_e164"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"handled_by"?: string | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider": string,"provider_call_id": string,"purpose"?: string | null,"recording_hidden_at"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"to_e164"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Update: {
-                    "answered"?: boolean | null,"answered_by"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"purpose"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"to_e164"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
+                    "answered"?: boolean | null,"answered_by"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"handled_by"?: string | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"out_key_sha256"?: string | null,"outcome"?: string | null,"outcome_at"?: string | null,"outcome_by"?: string | null,"phone_number_id"?: number | null,"placed_by"?: string | null,"provider"?: string,"provider_call_id"?: string,"purpose"?: string | null,"recording_hidden_at"?: string | null,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"status"?: string | null,"to_e164"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null,"way"?: string | null
                   }
                   Relationships: [
                     {
@@ -2829,14 +2829,14 @@ isOneToOne: false
                   ]
                 },"phone_numbers": {
                   Row: {
-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null,"ring_to": (string)[] | null
+                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"receptionist_mode": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"text_optin_at": string | null,"text_optin_by": string | null,"text_optin_listed": boolean,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null,"ring_to": (string)[] | null
                   }
                   ComputedFields: "ring_to"
                   Insert: {
-                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider": string,"provider_ref": string,"receptionist_mode"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"text_optin_at"?: string | null,"text_optin_by"?: string | null,"text_optin_listed"?: boolean,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Update: {
-                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider"?: string,"provider_ref"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider"?: string,"provider_ref"?: string,"receptionist_mode"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"text_optin_at"?: string | null,"text_optin_by"?: string | null,"text_optin_listed"?: boolean,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Relationships: [
                     {
@@ -2993,6 +2993,58 @@ isOneToOne: true
       foreignKeyName: "readiness_inputs_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"receptionist_sessions": {
+                  Row: {
+                    "actions": NonNullable<Json>,"ai_cost_microcents": number,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind": string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Update: {
+                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind"?: string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "receptionist_sessions_client_id_call_id_fkey"
+      columns: ["client_id","call_id"]
+isOneToOne: false
+      referencedRelation: "calls"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "receptionist_sessions_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "receptionist_sessions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"receptionist_settings": {
+                  Row: {
+                    "allowed_calendars": (number)[],"allowed_fields": (string)[],"allowed_workflows": (number)[],"client_id": number,"created_at": string,"emergency_approved_at": string | null,"emergency_approved_by": string | null,"key_2": Json | null,"key_3": Json | null,"live_at": string | null,"live_by": string | null,"message_to": string | null,"name_greeting": boolean,"not_health_at": string | null,"not_health_by": string | null,"on_call": (string)[],"paused_reason": string | null,"record": boolean,"retention": string | null,"status": string,"template_key": string | null,"template_version": number | null,"updated_at": string,"voice": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "allowed_calendars"?: (number)[],"allowed_fields"?: (string)[],"allowed_workflows"?: (number)[],"client_id": number,"created_at"?: string,"emergency_approved_at"?: string | null,"emergency_approved_by"?: string | null,"key_2"?: Json | null,"key_3"?: Json | null,"live_at"?: string | null,"live_by"?: string | null,"message_to"?: string | null,"name_greeting"?: boolean,"not_health_at"?: string | null,"not_health_by"?: string | null,"on_call"?: (string)[],"paused_reason"?: string | null,"record"?: boolean,"retention"?: string | null,"status"?: string,"template_key"?: string | null,"template_version"?: number | null,"updated_at"?: string,"voice"?: string | null
+                  }
+                  Update: {
+                    "allowed_calendars"?: (number)[],"allowed_fields"?: (string)[],"allowed_workflows"?: (number)[],"client_id"?: number,"created_at"?: string,"emergency_approved_at"?: string | null,"emergency_approved_by"?: string | null,"key_2"?: Json | null,"key_3"?: Json | null,"live_at"?: string | null,"live_by"?: string | null,"message_to"?: string | null,"name_greeting"?: boolean,"not_health_at"?: string | null,"not_health_by"?: string | null,"on_call"?: (string)[],"paused_reason"?: string | null,"record"?: boolean,"retention"?: string | null,"status"?: string,"template_key"?: string | null,"template_version"?: number | null,"updated_at"?: string,"voice"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "receptionist_settings_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
       referencedRelation: "clients"
       referencedColumns: ["id"]
     }
@@ -5716,6 +5768,21 @@ isOneToOne: false
                            },
 "provider_request_finish":
 { Args: { "p_client_id": number,"p_provider": string,"p_request_key": string,"p_status": string }; Returns: boolean
+                           },
+"receptionist_key_answered":
+{ Args: { "p_client_id": number,"p_session": string }; Returns: boolean
+                           },
+"receptionist_key_rotate":
+{ Args: { "p_client_id": number,"p_session": string }; Returns: string
+                           },
+"receptionist_session_begin":
+{ Args: { "p_call_id": number,"p_client_id": number,"p_from": string }; Returns: Json
+                           },
+"receptionist_socket_claim":
+{ Args: { "p_account_sid": string,"p_call_sid": string,"p_client_id": number,"p_key": string,"p_session": string }; Returns: number
+                           },
+"receptionist_socket_close":
+{ Args: { "p_client_id": number,"p_gen": number,"p_session": string }; Returns: boolean
                            },
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined

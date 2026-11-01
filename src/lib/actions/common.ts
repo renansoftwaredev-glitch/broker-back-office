@@ -299,6 +299,27 @@ export const CODE_MESSAGES: Record<string, string> = {
   OB056: "Only a failed gate 2 that waits for an owner's choice takes one. Reload the page to see the gate as it is now.",
   OB057: "No offer phrase went in this round's first emails, so there is no offer to change. Choose strength 4 or stop email instead.",
   OB058: "This suggestion was already used or ignored. Reload the page to see it.",
+  // Task RXa-1 (spec rx-receptionist-spec.md §15.4): the receptionist's codes. RC003 has no fixed line: go-live (RXc-3) says what is missing.
+  // RC016 is internal and RC019 for agency staff.
+  RC001: "The receptionist isn't available for this kind of business.",
+  RC002: "The receptionist comes with your plan's receptionist add-on.",
+  RC004: "Approve the emergency script first.",
+  RC005: "This month's receptionist minutes are used up.",
+  RC006: "This month's receptionist limit is reached.",
+  RC007: "Turn on calls for a number first.",
+  RC008: "Pick who gets transferred calls first.",
+  RC009: "Answers can't hold prices, links or promises.",
+  RC010: "The knowledge base is full. Remove something first.",
+  RC011: "Only pages on your own website can be added.",
+  RC012: "That field isn't on the receptionist's list.",
+  RC013: "That workflow isn't on the receptionist's list.",
+  RC014: "Owners and admins only.",
+  RC015: "That number is blocked.",
+  RC016: "Texts need the caller's yes first.",
+  RC017: "Confirm this business is not a health provider first.",
+  RC018: "Your plan needs a monthly receptionist minutes limit first.",
+  RC019: "Texts need the texting campaign to list phone-call sign-ups first.",
+  RC020: "Emergency alerts need texting for your team, and a checked cell for each on-call person, first.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
