@@ -1,7 +1,7 @@
 // Task R5d-1 (D19; EN230): paid bookings, server side. The pay page's view and its one button (the booking's pay link at the client's own
 // provider, made once under the booking's idempotency key and kept by booking_pay_keep: a second click, a retry or a second tab gets the same
 // link), and the engine tick's part: holds that ran out (booking_holds_release; their Stripe links turned off), and refunds due (a late payment
-// whose time was taken, a booking cancelled before it was paid, a paid one cancelled inside the rule), each through the provider that took the
+// whose time was taken, a booking cancelled before it was paid, a paid one cancelled), each through the provider that took the
 // money under one key per booking, then the booker told once. Card data never touches this app: the provider's hosted page takes it. Logs are
 // codes and ids only.
 import "server-only";
@@ -24,7 +24,7 @@ import { type RefundReason, refundMessage, whenWords, zoneTitle } from "./words"
 type Admin = SupabaseClient<Database>;
 type Log = Pick<Console, "error">;
 
-export type PayState = "pending" | "paid" | "expired" | "void" | "refund_due" | "refunded" | "kept";
+export type PayState = "pending" | "paid" | "expired" | "void" | "refund_due" | "refunded";
 export type PayView = {
   state: PayState;
   priceCents: number;
@@ -45,7 +45,7 @@ export type PayView = {
   round: number; // the link's round (its idempotency key's part: a deposit asked afresh gets a new link)
 };
 
-const STATES: PayState[] = ["pending", "paid", "expired", "void", "refund_due", "refunded", "kept"];
+const STATES: PayState[] = ["pending", "paid", "expired", "void", "refund_due", "refunded"];
 const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
 const whole = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
 

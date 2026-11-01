@@ -6,7 +6,7 @@
 --     the client's chosen provider is Stripe or Authorize.net and connected (BK028: Settings says why), and only with a price (BK029).
 --  2. public.booking_payments: one row per paid booking (members read it, the Calendar shows it; definers and the service role write it):
 --     the price, the deposit and the balance as they were when it was booked, and its state: pending (Pending payment), paid, expired (the
---     hold ran out unpaid), void (cancelled before it was paid), refund_due, refunded, kept (cancelled late: the deposit stays).
+--     hold ran out unpaid), void (cancelled before it was paid), refund_due, refunded. A no-show keeps the deposit (it stays paid).
 --  3. The booking page (booking_page_view, booking_page_book, re-created from their newest bodies): the amount due now and the balance,
 --     and a booking of a service with a deposit is held as Pending payment for 30 minutes [A]: its time is reserved, nothing fires and
 --     nobody is told until it is paid (the Confirm new bookers hold, engine_appointment_events, and appointment_alerts, re-created). The
@@ -20,8 +20,8 @@
 --     paid is always refunded. Refunds are one row per payment (private.booking_refunds, its own key per payment: no path refunds twice; a
 --     due refund outlives its booking), made through the provider by the tick (booking_refunds_claim / booking_refund_done), the booker told.
 --     A second payment on one link is refunded the same way and the team told (EN505 (5)). Never charged twice, never a payment lost.
---  6. The cancel rule [A] (EN505 (1)): a paid booking the team cancels is always refunded; one the booker cancels at least the calendar's
---     change window (change_hours, 24 by default) before it starts is refunded, later kept. A no-show keeps it. The page says so first.
+--  6. The cancel rule [A] (EN505 (1), fix round 2 RI2): every cancel of a paid booking refunds the deposit (the team's, the booker's own
+--     link, the business's Google Calendar); only a no-show keeps it. The page says so before the booker pays.
 --  7. The balance (D19 Better): when a paid booking is marked completed, its balance (the price less the deposit actually kept) is invoiced
 --     once, as a draft the engine sends through the invoices path (private.invoice_send_queue), while its calendar's balance_invoice switch
 --     is on (EN505 (4), on by default); invoice_send_done (re-created) names it as an invoice.
@@ -144,7 +144,7 @@ create table public.booking_payments (
   price_cents bigint not null check (price_cents between 1 and 100000000000),
   deposit_cents bigint not null check (deposit_cents between 1 and 100000000000),
   balance_cents bigint generated always as (price_cents - deposit_cents) stored,
-  state text not null default 'pending' check (state in ('pending', 'paid', 'expired', 'void', 'refund_due', 'refunded', 'kept')),
+  state text not null default 'pending' check (state in ('pending', 'paid', 'expired', 'void', 'refund_due', 'refunded')),
   held boolean not null default false, -- nothing fires and nobody is told until it is paid (the booking page's)
   hold_until timestamptz, -- released after this while unpaid (the booking page's; null: never by itself)
   invoice_id bigint, -- its pay link
@@ -204,6 +204,13 @@ create index invoices_booking_appointment_idx on public.invoices (client_id, boo
 -- EN505 (4): a calendar sends a paid booking's balance as an invoice once the visit is marked completed, unless the team turns it off.
 alter table public.calendars add column balance_invoice boolean not null default true;
 comment on column public.calendars.balance_invoice is 'R5d-1: send the balance of a paid booking as an invoice once the visit is marked completed.';
+-- fix round 2 (Rm4): a money setting, so its changes are audited: the trigger as 20261025213333_round_robin_groups.sql left it, plus it
+drop trigger audit_settings on public.calendars;
+create trigger audit_settings after insert or delete or update of name, slug, type, owner_user_id, description, service_id, duration_min,
+  slot_interval_min, buffer_before_min, buffer_after_min, min_notice_min, max_days_ahead, daily_cap, location_kind, location_text, color,
+  search_listed, confirm_new_bookers, started_leads, questions, allow_cancel, allow_reschedule, change_hours, change_message, rr_mode, group_id,
+  balance_invoice
+  on public.calendars for each row execute function private.audit_settings();
 
 -- A refund for each counted payment on a booking's deposit link (p_payment_id: that one only), each once.
 create function private.booking_refund_queue(p_client_id bigint, p_appointment_id bigint, p_invoice_id bigint, p_payment_id bigint, p_reason text)
@@ -235,6 +242,22 @@ begin
 end;
 $$;
 revoke execute on function private.booking_tell_team(bigint, bigint, text, text) from public, anon, authenticated, service_role;
+
+-- A booking whose deposit goes back reads refunded once no refund of it is left to make (every one that is not an extra's done: a payment
+-- refunded already by hand leaves none to queue, Rm2), and its deposit link reads void, never open again (M9).
+create function private.booking_refund_settled(p_client_id bigint, p_appointment_id bigint) returns void
+language sql security definer set search_path = ''
+as $$
+  with settled as (
+    update public.booking_payments x set state = 'refunded', refunded_at = now()
+    where x.client_id = p_client_id and x.appointment_id = p_appointment_id and x.state = 'refund_due'
+      and not exists (select 1 from private.booking_refunds y where y.client_id = p_client_id and y.appointment_id = p_appointment_id
+                        and y.reason <> 'extra' and y.done_at is null)
+    returning x.invoice_id
+  )
+  update public.invoices i set status = 'void' from settled where i.client_id = p_client_id and i.id = settled.invoice_id and i.status <> 'void';
+$$;
+revoke execute on function private.booking_refund_settled(bigint, bigint) from public, anon, authenticated, service_role;
 
 -- Re-created from its newest body (20261025213333_round_robin_groups.sql): the same, plus balance_invoice (EN505 (4), on by default).
 create or replace function public.calendar_save(p_client_id bigint, p_id bigint, p_calendar jsonb) returns bigint
@@ -750,7 +773,7 @@ begin
     return;
   end if;
   -- EN505 (5): a second payment on the link of a booking that keeps the first: refunded by itself (its own key), and the team told
-  if b.state in ('paid', 'kept') then
+  if b.state = 'paid' then
     if p_payment_id is not null then
       perform private.booking_refund_queue(p_client_id, v_appt, p_invoice_id, p_payment_id, 'extra');
       perform private.booking_tell_team(p_client_id, v_appt, 'booking-extra:' || p_payment_id,
@@ -792,8 +815,9 @@ begin
     perform private.booking_locks(c, array[a.assigned_user_id], a.starts_at);
     if not private.appointment_taken(a.client_id, a.assigned_user_id, a.starts_at, a.ends_at - a.starts_at,
                                      make_interval(mins => coalesce(c.buffer_before_min, 0)), make_interval(mins => coalesce(c.buffer_after_min, 0)), a.id) then
-      -- held again, so its confirmation fires appointment.booked once, as a new booking (I2)
-      update public.booking_payments x set state = 'paid', paid_at = now(), held = true where x.appointment_id = v_appt;
+      -- held again while the payment itself revives it, so its confirmation fires appointment.booked once, as a new booking (I2); not when
+      -- the team booked it again meanwhile (that fired it already, Rm1)
+      update public.booking_payments x set state = 'paid', paid_at = now(), held = (a.status = 'cancelled') where x.appointment_id = v_appt;
       update public.invoices i set status = 'paid', amount_paid_cents = v_paid, paid_at = now() where i.id = p_invoice_id and i.status = 'void'
       returning * into v_inv;
       if v_inv.id is not null then
@@ -948,8 +972,8 @@ revoke execute on function private.payment_effects(bigint, text, bigint, uuid) f
 -- ---------------------------------------------------------------- 5. what a booking's status does to its payment
 
 -- After a paid booking's status changes: cancelled while Pending payment, its link is void (expired when the hold ran out, booking_holds_release;
--- void otherwise; a payment that came in meanwhile is refunded); cancelled once paid, refunded when the team cancels it or the booker cancels
--- at least the calendar's change window before it starts, kept after [A]; completed once paid, its balance invoiced once (booking_balance).
+-- void otherwise; a payment that came in meanwhile is refunded); cancelled once paid, refunded, whoever cancels (only a no-show keeps the
+-- deposit) [A]; completed once paid, its balance invoiced once (booking_balance).
 --
 -- The balance of a paid booking whose visit is marked completed, once (balance_invoiced_at): the price less the deposit actually kept (its
 -- payments now, paid less refunded, leaving out any being refunded; I4), as a draft the engine sends through the invoices path, while its
@@ -1002,7 +1026,6 @@ language plpgsql security definer set search_path = ''
 as $$
 declare
   b public.booking_payments;
-  v_hours int;
 begin
   select * into b from public.booking_payments x where x.appointment_id = new.id for update;
   if not found then
@@ -1016,17 +1039,14 @@ begin
        and exists (select 1 from public.invoices i where i.id = b.invoice_id and i.status in ('paid', 'partially_paid')) then
       update public.booking_payments x set state = 'refund_due', refund_reason = 'cancelled' where x.appointment_id = new.id;
       perform private.booking_refund_queue(new.client_id, new.id, b.invoice_id, null, 'cancelled');
+      perform private.booking_refund_settled(new.client_id, new.id);
     end if;
   elsif new.status = 'cancelled' and b.state = 'paid' then
-    select k.change_hours into v_hours from public.calendars k where k.client_id = new.client_id and k.id = new.calendar_id;
-    -- EN505 (1): the team's cancel always refunds (the booker did nothing wrong); the booker's own cancel refunds at least the change window
-    -- ahead, later it is kept [A]; a missed visit keeps it (No-show)
-    if new.cancelled_by_staff or now() <= new.starts_at - make_interval(hours => coalesce(v_hours, 24)) then
-      update public.booking_payments x set state = 'refund_due', refund_reason = 'cancelled' where x.appointment_id = new.id;
-      perform private.booking_refund_queue(new.client_id, new.id, b.invoice_id, null, 'cancelled');
-    else
-      update public.booking_payments x set state = 'kept' where x.appointment_id = new.id;
-    end if;
+    -- EN505 (1), fix round 2 (RI2): every cancel of a paid booking refunds (the team's, the booker's own link, the business's Google
+    -- Calendar); only a missed visit keeps the deposit (No-show). A payment refunded by hand already leaves nothing to queue: settled now (Rm2)
+    update public.booking_payments x set state = 'refund_due', refund_reason = 'cancelled' where x.appointment_id = new.id;
+    perform private.booking_refund_queue(new.client_id, new.id, b.invoice_id, null, 'cancelled');
+    perform private.booking_refund_settled(new.client_id, new.id);
   elsif new.status = 'completed' and b.state = 'paid' then
     perform private.booking_balance(new.id);
   end if;
@@ -1150,7 +1170,6 @@ language plpgsql security definer set search_path = ''
 as $$
 declare
   r private.booking_refunds;
-  v_inv bigint;
 begin
   if p_code is null then
     update private.booking_refunds x set done_at = now(), lease_until = null
@@ -1159,14 +1178,9 @@ begin
     if not found then
       return false;
     end if;
-    -- the booking's deposit is back once each refund of it is done (an extra payment's refund leaves a paid booking as it is)
-    update public.booking_payments x set state = 'refunded', refunded_at = now()
-    where x.client_id = p_client_id and x.appointment_id = r.appointment_id and x.state = 'refund_due'
-      and not exists (select 1 from private.booking_refunds y where y.client_id = p_client_id and y.appointment_id = r.appointment_id
-                        and y.reason <> 'extra' and y.done_at is null)
-    returning x.invoice_id into v_inv;
-    -- M9: its deposit link reads void once the money is back, never open again
-    update public.invoices i set status = 'void' where i.client_id = p_client_id and i.id = v_inv and i.status <> 'void';
+    -- the booking's deposit is back once each refund of it is done (an extra payment's refund leaves a paid booking as it is), its link
+    -- void (M9)
+    perform private.booking_refund_settled(p_client_id, r.appointment_id);
     return true;
   end if;
   update private.booking_refunds x set code = left(p_code, 64), lease_until = null

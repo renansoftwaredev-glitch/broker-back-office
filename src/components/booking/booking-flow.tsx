@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { bookTime, moveTime, startedBooking } from "@/lib/booking/actions";
 import {
   type BookAnswer, bookingEvent, type BookingQuestion, BOOKING_WORDS, CALENDAR_APPS, changePaths, type ConsentWords, dayName, googleCalendarUrl, groupTimes, icsText,
-  isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, PAY_WORDS, payNowWords, placeWords, priceAmount, priceWords, refundRule, spanTimes, videoWords, whenWords, ZONES, zoneLabel, zoneTitle,
+  isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, PAY_WORDS, payNowWords, placeWords, priceAmount, priceWords, REFUND_RULE, spanTimes, videoWords, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
 import { clock, dayLong, dayShort } from "@/lib/calendars/board";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
@@ -506,7 +506,7 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               {!change && service.depositCents && service.priceCents && (
                 <div className="flex flex-col gap-1.5 rounded-lg border bg-secondary px-3.5 py-3 text-sm leading-5">
                   <p className="font-medium">{payNowWords(service.priceCents, service.depositCents)}</p>
-                  <p className="text-muted-foreground">{refundRule(service.changeHours)}</p>
+                  <p className="text-muted-foreground">{REFUND_RULE}</p>
                   <p className={service.payReady === false ? "font-medium" : "text-muted-foreground"}>{service.payReady === false ? PAY_WORDS.noPay : PAY_WORDS.payNext}</p>
                 </div>
               )}

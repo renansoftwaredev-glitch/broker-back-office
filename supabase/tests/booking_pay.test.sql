@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(172);
+select plan(183);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -301,7 +301,7 @@ select pg_temp.pay((select id from r9), 'pi_lia_late');
 select is((select (state, refund_reason)::text from booking_payments where appointment_id = (select id from r9)), '(refund_due,late)',
           'paid late after its time had passed: refunded, never booked into the past');
 
--- ---------------------------------------------------------------- 8. a paid booking cancelled: refunded inside the window, kept outside
+-- ---------------------------------------------------------------- 8. a paid booking cancelled: always refunded (only a no-show keeps it)
 
 select pg_temp.keep((select id from r3), 'plink_di');
 select pg_temp.pay((select id from r3), 'pi_di_part', 1000);
@@ -317,7 +317,28 @@ grant select on r5 to service_role;
 select pg_temp.keep((select id from r5), 'plink_gus');
 select pg_temp.pay((select id from r5), 'pi_gus');
 select appointment_cancel((select id from r5), null);
-select is(pg_temp.state((select id from r5)), 'kept', 'cancelled inside 24 hours: the deposit is kept');
+select is((select (state, refund_reason)::text from booking_payments where appointment_id = (select id from r5)), '(refund_due,cancelled)',
+          'cancelled inside 24 hours, not by the team: refunded too; only a no-show keeps the deposit (EN505 (1), RI2)');
+create temp table r20 as select (pg_temp.book((select paid from fx), now() + interval '7 hours' - (extract(minute from now()) * interval '1 minute')
+                                             - (extract(second from now()) * interval '1 second'),
+                                             'Vic Sync', '+13125550122', 'vic@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r20 to service_role;
+select pg_temp.keep((select id from r20), 'plink_vic');
+select pg_temp.pay((select id from r20), 'pi_vic');
+select engine_appointments_sync((select a from fx), jsonb_build_array(jsonb_build_object('appointment_id', (select id from r20), 'cancelled', true)), false);
+select is((select (a.status, b.state, b.refund_reason)::text from appointments a join booking_payments b on b.appointment_id = a.id where a.id = (select id from r20)),
+          '(cancelled,refund_due,cancelled)', 'cancelled from the business''s Google Calendar 5 to 7 hours ahead: refunded (RI2)');
+select is((select reason from private.booking_refunds where payment_id = pg_temp.pid('pi_vic')), 'cancelled', 'its refund is queued');
+create temp table r21 as select (pg_temp.book((select paid from fx), pg_temp.at(14, 3), 'Wes Hand', '+13125550123', 'wes@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r21 to service_role;
+select pg_temp.keep((select id from r21), 'plink_wes');
+select pg_temp.pay((select id from r21), 'pi_wes');
+reset role;
+update payments set refunded_cents = amount_cents, status = 'refunded' where provider_payment_id = 'pi_wes';
+set local role service_role;
+select appointment_cancel((select id from r21), null);
+select is((select (b.state, i.status)::text from booking_payments b join invoices i on i.id = b.invoice_id where b.appointment_id = (select id from r21)), '(refunded,void)',
+          'refunded by hand before it was cancelled: refunded at once, never "on its way" for good (Rm2)');
 create temp table r6 as select (pg_temp.book((select paid from fx), pg_temp.at(17), 'Hal Ra', '+13125550108', 'hal@example.test') ->> 'appointment_id')::bigint as id;
 grant select on r6 to service_role;
 select pg_temp.keep((select id from r6), 'plink_hal');
@@ -374,6 +395,13 @@ select is((select (state, refund_reason)::text from booking_payments where appoi
 select is(booking_refund_done((select a from fx), pg_temp.pid('pi_pia'), null), true, 'its refund done');
 select is((select (b.state, i.status)::text from booking_payments b join invoices i on i.id = b.invoice_id where b.appointment_id = (select id from r12)),
           '(refunded,void)', 'refunded, and its link reads void, never open again (M9)');
+reset role;
+update payments set refunded_cents = amount_cents, status = 'refunded' where provider_payment_id = 'pi_pia';
+select private.payment_effects(pg_temp.pid('pi_pia'), 'succeeded', 0, null);
+select is(pg_temp.state((select id from r12)), 'refunded',
+          'its refund recorded by the provider''s webhook (a status change, not a new payment): it stays refunded (RI1)');
+select is((select count(*) from notifications where engine_key like 'booking-extra:' || pg_temp.pid('pi_pia') || ':%'), 0::bigint, 'and nobody is told of a second payment');
+set local role service_role;
 create temp table r10 as select (pg_temp.book((select paid from fx), pg_temp.at(21), 'Mo Pak', '+13125550113', 'mo@example.test') ->> 'appointment_id')::bigint as id;
 grant select on r10 to service_role;
 reset role;
@@ -469,6 +497,24 @@ select is((select array_agg(a.status order by a.id) from appointments a where a.
           'a hold that fails waits for the next tick and never stops the others (M7)');
 set local role service_role;
 
+create temp table r19 as select (pg_temp.book((select paid from fx), pg_temp.at(10, 3), 'Xia Late', '+13125550124', 'xia@example.test') ->> 'appointment_id')::bigint as id;
+grant select on r19 to service_role;
+select pg_temp.keep((select id from r19), 'plink_xia');
+reset role;
+update booking_payments set hold_until = now() - interval '1 minute' where appointment_id = (select id from r19);
+set local role service_role;
+select count(*) from booking_holds_release(10);
+select booking_link_off((select a from fx), (select id from r19), 'plink_xia');
+reset role;
+set local request.jwt.claims = '{}';
+select appointment_status_set((select id from r19), 'booked');
+set local role service_role;
+select pg_temp.pay((select id from r19), 'pi_xia_late');
+select is((select (a.status, b.state)::text from appointments a join booking_payments b on b.appointment_id = a.id where a.id = (select id from r19)),
+          '(confirmed,paid)', 'booked again by the team, then its late payment came: paid and confirmed');
+select is(pg_temp.events('appointment.booked', (select id from r19)), 1::bigint, 'appointment.booked once, never twice (Rm1)');
+reset role;
+
 -- ---------------------------------------------------------------- 9. the balance invoice, once, after the visit
 
 reset role;
@@ -511,6 +557,12 @@ grant select on r17 to service_role;
 select pg_temp.keep((select id from r17), 'plink_uma');
 select pg_temp.pay((select id from r17), 'pi_uma');
 reset role;
+update payments set refunded_cents = 1000, status = 'partially_refunded' where provider_payment_id = 'pi_uma';
+select private.payment_effects(pg_temp.pid('pi_uma'), 'succeeded', 0, null);
+select is((select count(*) from private.booking_refunds where payment_id = pg_temp.pid('pi_uma')), 0::bigint,
+          'part of the first payment refunded by hand (a status change, not a new payment): no refund of the rest (RI1, v_newly)');
+select is((select count(*) from notifications where engine_key like 'booking-extra:' || pg_temp.pid('pi_uma') || ':%'), 0::bigint, 'nobody told of a second payment');
+select is(pg_temp.state((select id from r17)), 'paid', 'and it stays paid');
 update calendars set balance_invoice = false where id = (select paid from fx);
 update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = (select id from r17);
 select appointment_status_set((select id from r17), 'completed');
@@ -607,6 +659,9 @@ set local role service_role;
 select is((select v ->> 'state' from booking_pay_view((select a from fx), (select id from r4)) v), 'refunded', 'the pay page reads the booking''s state');
 select is((select booking_pay_view((select c from fx), (select id from r4))), null, 'another client''s booking reads as nothing (no oracle)');
 reset role;
+
+select ok((select pg_get_triggerdef(t.oid) ~ 'balance_invoice' from pg_trigger t where t.tgrelid = 'public.calendars'::regclass and t.tgname = 'audit_settings'),
+          'turning the balance invoice on or off is audited (Rm4)');
 
 -- ---------------------------------------------------------------- 12. the pay page's link part is kept
 

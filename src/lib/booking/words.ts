@@ -323,10 +323,9 @@ export function payNowWords(priceCents: number, depositCents: number): string {
     : `${priceAmount(depositCents)} due now to hold your time (the full price).`;
 }
 
-/** The cancel rule, shown before paying; the database keeps it (booking_payment_status: the booker's cancel refunded at least the change
- *  window before; the business's cancel always refunded, EN505 (1); a missed visit keeps it) [A]. */
-export const refundRule = (hours: number): string =>
-  `${hours === 0 ? "Cancel any time before it starts" : `Cancel at least ${hoursWords(hours)} before`} for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.`;
+/** The cancel rule, shown before paying; the database keeps it (booking_payment_status: every cancel refunds, whoever makes it; only a
+ *  missed visit keeps the deposit: EN505 (1), fix round 2 RI2) [A]. */
+export const REFUND_RULE = "Cancel before your visit and the deposit is refunded in full. A missed visit keeps it.";
 
 export type RefundReason = "late" | "cancelled" | "extra";
 
@@ -374,7 +373,6 @@ export const PAY_WORDS = {
   cancelledTitle: "Your booking is cancelled",
   refunding: "Your deposit is being refunded in full.",
   refunded: "Your deposit was refunded in full.",
-  kept: "It was cancelled close to the visit, so the deposit is kept.",
   noPay: "Online payment is not available right now. Please call the business.",
   payFailed: "The payment page did not open. Please try again.",
   dueNow: "Due now",
@@ -406,9 +404,7 @@ export function bookingPayWords(row: PayRow, balance: string | null, zone: strin
       return row.refund_code
         ? { chip: "Refund failed", text: `The deposit was not refunded. Refund ${deposit} in your payment provider` }
         : { chip: "Refund on its way", text: `Deposit refund on its way: ${deposit}` };
-    case "refunded":
+    default: // refunded
       return { chip: "Deposit refunded", text: `Deposit refunded: ${deposit}` };
-    default:
-      return { chip: "Deposit kept", text: `Deposit kept: ${deposit} (cancelled late)` };
   }
 }

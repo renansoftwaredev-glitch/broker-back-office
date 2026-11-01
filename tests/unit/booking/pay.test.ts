@@ -3,7 +3,7 @@
 // the team's words on the Calendar, and the pay page's signed link.
 import { afterEach, expect, test, vi } from "vitest";
 import { payToken, readPayToken } from "@/lib/booking/links";
-import { bookingPayWords, PAY_WORDS, payNowWords, refundMessage, refundRule } from "@/lib/booking/words";
+import { bookingPayWords, PAY_WORDS, payNowWords, REFUND_RULE, refundMessage } from "@/lib/booking/words";
 import { CALENDAR_WORDS, depositDueWords } from "@/lib/calendars/words";
 import { claimProblems } from "@/lib/funding/claims";
 import { bookingDepositCents, capWords } from "@/lib/payments/deposit-caps";
@@ -49,9 +49,8 @@ test("what the booker reads before paying: due now, the rest after the visit, an
   expect(payNowWords(10_050, 2525)).toBe("$25.25 due now to hold your time. The other $75.25 after your visit.");
   expect(payNowWords(10_000, 10_000)).toBe("$100 due now to hold your time (the full price).");
   // EN505 (1): the business's cancel always refunds; only a missed visit keeps it
-  expect(refundRule(24)).toBe("Cancel at least 24 hours before for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.");
-  expect(refundRule(72)).toBe("Cancel at least 3 days before for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.");
-  expect(refundRule(0)).toBe("Cancel any time before it starts for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.");
+  // EN505 (1), fix round 2 (RI2): every cancel refunds the deposit; only a missed visit keeps it
+  expect(REFUND_RULE).toBe("Cancel before your visit and the deposit is refunded in full. A missed visit keeps it.");
 });
 
 test("the team's words for a paid booking", () => {
@@ -71,12 +70,12 @@ test("the team's words for a paid booking", () => {
     text: "The deposit was not refunded. Refund $25.00 in your payment provider",
   });
   expect(bookingPayWords({ ...row, state: "refunded" }, null, zone)).toEqual({ chip: "Deposit refunded", text: "Deposit refunded: $25.00" });
-  expect(bookingPayWords({ ...row, state: "kept" }, null, zone)).toEqual({ chip: "Deposit kept", text: "Deposit kept: $25.00 (cancelled late)" });
 });
 
 test("back from the payment page after the time was released: honest words, never \"nothing charged\" while a payment can be on its way (I3)", () => {
   const all = Object.values(PAY_WORDS).filter((w): w is string => typeof w === "string");
   expect(all.filter((w) => /Nothing was charged/.test(w))).toEqual([]);
+  expect(all.filter((w) => /kept/.test(w))).toEqual([]); // RI2: no cancel keeps the deposit
   expect(PAY_WORDS.expiredText).toBe(
     "The deposit did not arrive within 30 minutes, so the time was released. If you paid in the last few minutes, wait for our email: we book the time again if it is still free, or refund you in full.",
   );
@@ -114,8 +113,7 @@ test("every pay word passes claimProblems and names no tool or AI", () => {
     ...Object.values(PAY_WORDS).map((w) => (typeof w === "function" ? (w as (...a: string[]) => string)("Northside Heating & Air", "$25", "9:42 AM") : w)),
     payNowWords(10_000, 2500),
     payNowWords(10_000, 10_000),
-    refundRule(24),
-    refundRule(0),
+    REFUND_RULE,
   ];
   for (const w of words) {
     expect(claimProblems(w), w).toEqual([]);

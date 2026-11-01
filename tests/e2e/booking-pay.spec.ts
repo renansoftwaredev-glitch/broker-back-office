@@ -112,7 +112,7 @@ test.describe.serial("a paid booking", () => {
     await page.keyboard.type("kay@example.test");
     // before anything is paid: due now, the rest after the visit, the cancel rule, and that the pay page is next
     await expect(page.getByText("$25 due now to hold your time. The other $75 after your visit.", { exact: true })).toBeVisible();
-    await expect(page.getByText("Cancel at least 24 hours before for a full refund of the deposit. If the business cancels, it is refunded in full. A missed visit keeps it.")).toBeVisible();
+    await expect(page.getByText("Cancel before your visit and the deposit is refunded in full. A missed visit keeps it.")).toBeVisible(); // EN505 (1), RI2
     await expect(page.getByText("Next, you pay the deposit on a secure payment page. Your time is held for 30 minutes.")).toBeVisible();
     await checks(page, "the details");
     await shot(page, "details-375");
