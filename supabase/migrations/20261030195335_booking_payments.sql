@@ -773,19 +773,23 @@ begin
     return;
   end if;
   -- EN505 (5): a second payment on the link of a booking that keeps the first: refunded by itself (its own key), and the team told
+  -- (RC1: told only when a refund was queued: a payment refunded already when it reaches us, by hand before our webhook, owes none)
   if b.state = 'paid' then
     if p_payment_id is not null then
       perform private.booking_refund_queue(p_client_id, v_appt, p_invoice_id, p_payment_id, 'extra');
-      perform private.booking_tell_team(p_client_id, v_appt, 'booking-extra:' || p_payment_id,
-                                        format('A second deposit payment for "%s" came in. It is being refunded in full', a.title));
+      if exists (select 1 from private.booking_refunds r where r.payment_id = p_payment_id) then
+        perform private.booking_tell_team(p_client_id, v_appt, 'booking-extra:' || p_payment_id,
+                                          format('A second deposit payment for "%s" came in. It is being refunded in full', a.title));
+      end if;
     end if;
     return;
   end if;
-  -- a second payment on a booking whose deposit goes back: refunded too, and the team told
+  -- a second payment on a booking whose deposit goes back: refunded too, and the team told; one with nothing to refund leaves it settled
   if b.state in ('refund_due', 'refunded') then
     perform private.booking_refund_queue(p_client_id, v_appt, p_invoice_id, p_payment_id, coalesce(b.refund_reason, 'cancelled'));
     update public.booking_payments x set state = 'refund_due' where x.appointment_id = v_appt and x.state = 'refunded';
-    if p_payment_id is not null then
+    perform private.booking_refund_settled(p_client_id, v_appt);
+    if p_payment_id is not null and exists (select 1 from private.booking_refunds r where r.payment_id = p_payment_id) then
       perform private.booking_tell_team(p_client_id, v_appt, 'booking-extra:' || p_payment_id,
                                         format('A second deposit payment for "%s" came in. It is being refunded in full', a.title));
     end if;

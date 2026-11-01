@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(183);
+select plan(186);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -224,6 +224,15 @@ select is(pg_temp.state((select id from h)), 'paid', 'a second payment on a paid
 select is((select reason from private.booking_refunds where payment_id = pg_temp.pid('pi_paid_twice')), 'extra',
           'and that payment is refunded by itself, under its own key (EN505 (5))');
 select is((select count(*) from private.booking_refunds where payment_id = pg_temp.pid('pi_paid_once')), 0::bigint, 'never the first');
+-- RC1: a second payment whose first event is its own refund (the owner refunded it by hand before our webhook): nothing to refund, nobody told
+reset role;
+insert into payments (client_id, invoice_id, contact_id, provider, provider_payment_id, amount_cents, refunded_cents, status)
+  select b.client_id, b.invoice_id, a.contact_id, 'stripe', 'pi_paid_hand', 2500, 2500, 'refunded'
+  from booking_payments b join appointments a on a.id = b.appointment_id where b.appointment_id = (select id from h);
+select private.payment_effects(pg_temp.pid('pi_paid_hand'), null, 0, null);
+select is((select count(*) from private.notification_keys where engine_key like 'booking-extra:' || pg_temp.pid('pi_paid_hand') || ':%'), 0::bigint,
+          'a second payment refunded already when it reaches us: nobody is told one is being refunded (RC1)');
+set local role service_role;
 select is((select count(*) from notifications where text like 'A second deposit payment for "Repair" came in. It is being refunded in full'), 1::bigint,
           'and the team is told');
 
@@ -400,7 +409,13 @@ update payments set refunded_cents = amount_cents, status = 'refunded' where pro
 select private.payment_effects(pg_temp.pid('pi_pia'), 'succeeded', 0, null);
 select is(pg_temp.state((select id from r12)), 'refunded',
           'its refund recorded by the provider''s webhook (a status change, not a new payment): it stays refunded (RI1)');
-select is((select count(*) from notifications where engine_key like 'booking-extra:' || pg_temp.pid('pi_pia') || ':%'), 0::bigint, 'and nobody is told of a second payment');
+select is((select count(*) from private.notification_keys where engine_key like 'booking-extra:' || pg_temp.pid('pi_pia') || ':%'), 0::bigint, 'and nobody is told of a second payment');
+insert into payments (client_id, invoice_id, contact_id, provider, provider_payment_id, amount_cents, refunded_cents, status)
+  select b.client_id, b.invoice_id, a.contact_id, 'stripe', 'pi_pia_hand', 2500, 2500, 'refunded'
+  from booking_payments b join appointments a on a.id = b.appointment_id where b.appointment_id = (select id from r12);
+select private.payment_effects(pg_temp.pid('pi_pia_hand'), null, 0, null);
+select is(pg_temp.state((select id from r12)), 'refunded', 'a second payment refunded already when it reaches us: the booking stays refunded (RC1)');
+select is((select count(*) from private.notification_keys where engine_key like 'booking-extra:' || pg_temp.pid('pi_pia_hand') || ':%'), 0::bigint, 'and nobody is told one is being refunded');
 set local role service_role;
 create temp table r10 as select (pg_temp.book((select paid from fx), pg_temp.at(21), 'Mo Pak', '+13125550113', 'mo@example.test') ->> 'appointment_id')::bigint as id;
 grant select on r10 to service_role;
@@ -561,7 +576,7 @@ update payments set refunded_cents = 1000, status = 'partially_refunded' where p
 select private.payment_effects(pg_temp.pid('pi_uma'), 'succeeded', 0, null);
 select is((select count(*) from private.booking_refunds where payment_id = pg_temp.pid('pi_uma')), 0::bigint,
           'part of the first payment refunded by hand (a status change, not a new payment): no refund of the rest (RI1, v_newly)');
-select is((select count(*) from notifications where engine_key like 'booking-extra:' || pg_temp.pid('pi_uma') || ':%'), 0::bigint, 'nobody told of a second payment');
+select is((select count(*) from private.notification_keys where engine_key like 'booking-extra:' || pg_temp.pid('pi_uma') || ':%'), 0::bigint, 'nobody told of a second payment');
 select is(pg_temp.state((select id from r17)), 'paid', 'and it stays paid');
 update calendars set balance_invoice = false where id = (select paid from fx);
 update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = (select id from r17);
