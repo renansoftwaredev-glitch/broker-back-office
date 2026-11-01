@@ -30,9 +30,9 @@
 --    and a one-time key, of which only the hash is kept. Returns {session, key} or {handoff: code}, writing nothing on a hand-off. It never
 --    marks the call answered and takes no minute (Nm1).
 --  * private.receptionist_answer(session): the session's first minute (usage_take, never past the cap) and the call marked answered and
---    handled by the receptionist, once. public.receptionist_socket_claim (the §7.7 lock: the key's hash, unused, no socket open, not ended,
---    the notice sent, the call's CallSid and the client's AccountSid; answers the generation) and public.receptionist_key_answered (the
---    `key` step before any claim) call it.
+--    handled by the receptionist, once. public.receptionist_socket_claim (the §7.7 lock: the key's hash, unused, not ended, the notice
+--    sent, the call's CallSid and the client's AccountSid; answers the generation) and public.receptionist_key_answered (the `key` step
+--    before any claim) call it.
 --  * public.receptionist_key_rotate (relay only, NI1): a new key, the lock cleared, the generation bumped. public.receptionist_socket_close:
 --    clears the lock only for the current generation, so a cut-off socket cannot release a newer one's.
 
@@ -393,8 +393,10 @@ end;
 $$;
 revoke execute on function private.receptionist_answer(uuid) from public, anon, authenticated, service_role;
 
--- The socket's lock (§7.7): the key's hash, unused, no socket open, not ended, the notice sent, the session's call and the client's
--- account; then the key is spent and the socket held. Answers the generation every later write carries (NI1), or null.
+-- The socket's lock (§7.7): the key's hash, unused, not ended, the notice sent, the session's call and the client's account; then the key
+-- is spent and the socket held. Answers the generation every later write carries (NI1), or null. An unused key already means no socket is
+-- open (the claim spends it, and only the rotation, which clears the lock, mints another), so socket_open_at is not read here; the
+-- socket's upgrade reads it first (RXa-3b).
 create function public.receptionist_socket_claim(p_client_id bigint, p_session uuid, p_key text, p_call_sid text, p_account_sid text) returns int
 language plpgsql security definer set search_path = ''
 as $$
@@ -403,7 +405,7 @@ declare
 begin
   select * into v from public.receptionist_sessions s where s.id = p_session and s.client_id = p_client_id for update;
   if not found or v.key_sha256 is distinct from sha256(convert_to(p_key, 'UTF8'))
-     or v.key_used_at is not null or v.socket_open_at is not null or v.ended_at is not null or v.notice_sent_at is null
+     or v.key_used_at is not null or v.ended_at is not null or v.notice_sent_at is null
      or not exists (select 1 from public.calls c where c.id = v.call_id and c.client_id = p_client_id and c.provider = 'twilio' and c.provider_call_id = p_call_sid)
      or not exists (select 1 from public.messaging_settings m where m.client_id = p_client_id and m.twilio_account_sid = p_account_sid) then
     return null;

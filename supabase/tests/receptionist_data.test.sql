@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(123);
+select plan(125);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -21,7 +21,8 @@ end $$;
 -- Fixtures (superuser; rolled back at the end):
 -- M = owner of agency 1   S = staff of agency 1, assigned to A   M2 = owner of agency 2   X = agency 3, a demo agency
 -- Agency 1: A (Starter, so AI Plus: the receptionist and 300 minutes; America/Chicago; contact Ann +13125550111), F (funding pack),
--- H (a pack flagged hipaa after the client was made), N (no plan), Z (Starter, put in Deleted later).
+-- H (a pack flagged hipaa after the client was made), N (no plan), Z (Starter, put in Deleted later), B1 (no plan, Stripe's AI add-on: AI
+-- but no receptionist), B2 (the receptionist add-on bought alone, no AI tier).
 -- Agency 2 (its offer has no AI Plus minutes limit): C (Starter: no limit), I (Starter, internal: Trifecta's own line).
 -- Agency 3 (demo): D (Starter).
 -- Every client has one number with calls on and the receptionist always answering, a live receptionist that does not record, and its
@@ -41,10 +42,12 @@ insert into packs (key, version, archetype, name, definition) values ('rx-test-h
 insert into clients (agency_id, name, pack_key, pack_version, timezone)
   select a.id, v.c, v.p, v.pv, 'America/Chicago' from agencies a
   join (values ('agency-1', 'A', null, null), ('agency-1', 'F', 'funding', null), ('agency-1', 'H', 'rx-test-health', 1), ('agency-1', 'N', null, null),
-               ('agency-1', 'Z', null, null), ('agency-2', 'C', null, null), ('agency-2', 'I', null, null), ('agency-3', 'D', null, null)) v (n, c, p, pv)
+               ('agency-1', 'Z', null, null), ('agency-1', 'B1', null, null), ('agency-1', 'B2', null, null), ('agency-2', 'C', null, null), ('agency-2', 'I', null, null), ('agency-3', 'D', null, null)) v (n, c, p, pv)
   on v.n = a.name;
 update packs set definition = '{"compliance_flags": ["hipaa"]}' where key = 'rx-test-health';
-insert into client_plans (client_id, plan_key, internal) select id, 'starter', name = 'I' from clients where name <> 'N';
+insert into client_plans (client_id, plan_key, internal) select id, 'starter', name = 'I' from clients where name not in ('N', 'B1', 'B2');
+insert into client_billing (client_id, ai_addon) select id, 'growth' from clients where name = 'B1';
+insert into client_plans (client_id, plan_key, addons) select id, null, '{ai_agents}' from clients where name = 'B2';
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 insert into contacts (client_id, first_name, phone) select id, 'Ann', '+13125550111' from clients where name = 'A';
 insert into phone_numbers (client_id, provider, e164, provider_ref, voice_on, receptionist_mode)
@@ -56,6 +59,7 @@ create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'F') as f, (select id from clients where name = 'H') as h,
        (select id from clients where name = 'N') as n, (select id from clients where name = 'Z') as z, (select id from clients where name = 'C') as c,
        (select id from clients where name = 'I') as i, (select id from clients where name = 'D') as d,
+       (select id from clients where name = 'B1') as b1, (select id from clients where name = 'B2') as b2,
        (select k.id from contacts k join clients c on c.id = k.client_id where c.name = 'A') as k,
        (select 'AC' || md5(id::text) from clients where name = 'A') as acct,
        '11111111-1111-1111-1111-111111111111'::uuid as m, '44444444-4444-4444-4444-444444444444'::uuid as s,
@@ -232,6 +236,8 @@ select is(pg_temp.begin((select h from fx), 'CAX2') ->> 'handoff', 'RC001', 'nor
 select is(pg_temp.begin((select n from fx), 'CAX3') ->> 'handoff', 'RC002', 'a client with no plan: RC002');
 select is(pg_temp.begin((select c from fx), 'CAX4') ->> 'handoff', 'RC018', 'a plan with no receptionist minutes limit: RC018 (EN514 Q5)');
 select is(pg_temp.begin((select d from fx), 'CAX5') ->> 'handoff', 'demo', 'a demo agency never answers a real call');
+select is(pg_temp.begin((select b1 from fx), 'CAX10') ->> 'handoff', 'RC002', 'AI through Stripe''s add-on but no receptionist in the plan: RC002');
+select is(pg_temp.begin((select b2 from fx), 'CAX11') ->> 'handoff', 'RC002', 'the receptionist add-on with no AI tier: RC002');
 select is((select count(*) from receptionist_sessions where call_id in (select id from calls where provider_call_id like 'CAX%')), 0::bigint, 'a hand-off writes no session');
 
 insert into ai_usage (client_id, month, cost_microcents, calls) select a, private.usage_month(a), 2000 * 1000000 - 1, 1 from fx;
@@ -296,7 +302,9 @@ select pg_temp.past((select a from fx), 'CAL14', '+13125550175', 1);
 select is(pg_temp.begin((select a from fx), 'CAL15', '+13125550175') ->> 'handoff', 'caller_limit', '30 minutes today: today''s path');
 select public.receptionist_key_answered((select a from fx), (pg_temp.begin((select a from fx), sid, null) ->> 'session')::uuid) from unnest(array['CAL16', 'CAL17', 'CAL18']) sid;
 select is(pg_temp.begin((select a from fx), 'CAL19', null) ->> 'handoff', 'caller_limit', 'withheld numbers share one bucket');
-select is(pg_temp.begin((select a from fx), 'CAL20', '+13125550174') ? 'session', true, '... which no numbered caller shares');
+insert into receptionist_sessions (client_id, call_id, kind, caller_sha256, key_sha256, notice_sent_at, minutes_taken)
+  select a, pg_temp.call(a, 'CAL21'), 'test_call', private.phone_hash('+13125550174'), sha256('k'::bytea), now(), 30 from fx;
+select is(pg_temp.begin((select a from fx), 'CAL20', '+13125550174') ? 'session', true, '... which no numbered caller shares, and a test call counts for nothing');
 
 -- ---------------------------------------------------------------- the socket claim (§7.7) and the answered mark (Nm1)
 
