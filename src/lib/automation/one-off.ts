@@ -107,8 +107,10 @@ export type OneOff = {
   replyTo?: number;
   // Task R6f-3 fix round (EN503): the engine's own invoice send (payments/send.ts) is a system email, which the send gate lets reach a
   // prospect (C249). Server code sets it, never from a request or a workflow step; message_begin never honours it for Auto-pilot, and a
-  // person's own email to a prospect is refused before the gate
-  system?: "invoice";
+  // person's own email to a prospect is refused before the gate. Task R5d-1 (EN505 (6)): "booking", a booking's own lifecycle email (its
+  // refund, its deposit link), with appointmentId: the contact's own appointment, which message_begin checks holds a deposit
+  system?: "invoice" | "booking";
+  appointmentId?: number;
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -206,6 +208,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     // Auto-pilot message is never unmarked; a failed send keeps it
     ...(message.aiAssist === "auto" && { ai_assist: "auto", ai_sources: message.aiSources, reply_to: message.replyTo }),
     ...(message.system && { system: message.system }),
+    ...(message.system === "booking" && { appointment_id: message.appointmentId }),
   };
   // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
   // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.

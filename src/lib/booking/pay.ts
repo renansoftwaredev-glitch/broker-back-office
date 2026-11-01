@@ -207,7 +207,8 @@ const requestIdOf = (paymentId: number) => {
 };
 
 type Refunded = { appointment_id: number; payment_id: number; reason: string };
-async function tellRefunded(admin: Admin, db: ScopedDb, row: Refunded, providers: Providers, log: Log): Promise<void> {
+/** The booker told of one refunded payment: a booking system email (EN505 (6)), so a booker who is also a prospect is told too. */
+export async function tellRefunded(admin: Admin, db: ScopedDb, row: Refunded, providers: Providers, log: Log): Promise<void> {
   try {
     const { data, error } = await db.select("appointments", "contact_id, title, starts_at, timezone").eq("id", row.appointment_id).maybeSingle();
     if (error) throw new DbError("read the booking", error.code);
@@ -217,7 +218,10 @@ async function tellRefunded(admin: Admin, db: ScopedDb, row: Refunded, providers
     const zone = a.timezone ?? to.client.timezone;
     const channel = to.contact.email ? "email" : "sms";
     const words = refundMessage(reasonOf(row.reason), a.title, `${whenWords(a.starts_at, zone)} (${zoneTitle(zone)})`, channel);
-    const sent = await sendOneOff(db, to, { channel, ...words, requestId: requestIdOf(row.payment_id), userId: null, contentClass: "appointment", sendAnyway: false }, {
+    const sent = await sendOneOff(db, to, {
+      channel, ...words, requestId: requestIdOf(row.payment_id), userId: null, contentClass: "appointment", sendAnyway: false,
+      system: "booking", appointmentId: row.appointment_id, // the contact's own booking (message_begin checks it holds a deposit)
+    }, {
       email: providers.email,
       sms: providers.sms,
     });

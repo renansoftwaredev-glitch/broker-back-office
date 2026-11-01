@@ -656,7 +656,8 @@ const DEPOSIT_WORDS = {
 } as const;
 
 /** "Ask for the deposit" (the Book dialog, once a booking is made): the booking becomes Pending payment (booking_deposit_ask: the member
- *  may change it, its service takes a deposit, a provider takes it) and its pay page goes by text or email through the send gate. */
+ *  may change it, its service takes a deposit, a provider takes it) and its pay page goes by text or email through the send gate. The EN503
+ *  step (EN505 (6)): a booking system email, so it reaches a prospect too, once the server read that this booking waits for its deposit. */
 export async function sendDepositLink(input: z.input<typeof depositSchema>): Promise<ActionResult<{ message_id: number; status: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(depositSchema, input);
@@ -666,8 +667,14 @@ export async function sendDepositLink(input: z.input<typeof depositSchema>): Pro
     if (readError) throw dbFailure(readError, "read the booking");
     const to = await recipientOf(supabase, row.contact_id);
     if (to.clientId !== row.client_id) throw fail("Contact not found.");
+    // its own deposit waits (not paid, released or cancelled meanwhile): only then is its link the booking's own lifecycle email
+    const { data: waiting, error: waitError } = await supabase.from("booking_payments").select("state").eq("appointment_id", data.appointmentId).maybeSingle();
+    if (waitError) throw dbFailure(waitError, "read the deposit");
+    if (waiting?.state !== "pending") throw fail("This booking does not wait for a deposit now.");
     const zone = row.timezone ?? to.client.timezone;
     return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
+      system: "booking",
+      appointmentId: data.appointmentId,
       channel: data.channel,
       subject: DEPOSIT_WORDS.subject,
       body: data.channel === "sms" ? DEPOSIT_WORDS.sms : DEPOSIT_WORDS.email,

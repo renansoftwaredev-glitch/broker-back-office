@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(176);
+select plan(183);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -765,6 +765,33 @@ select is(array[pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist":
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999", "system": "invoice"}'),
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"system": "signing"}')],
           array['OB053', 'OB053', 'OB053'], 'EN503: an Auto-pilot reply is refused (the prospecting engine answers prospects), and only the invoice is a system email here');
+
+-- Task R5d-1 (Ruling EN505 (6)): a booking's own lifecycle email (its refund; its deposit link, a member's Ask included) reaches a prospect
+-- too, for the contact's own appointment that holds a deposit only; never another contact's booking, never a workflow step, never Auto-pilot
+-- (cancelled bookings, so she stays a prospect who has booked no call: a refund for a cancelled booking is this email's case)
+insert into appointments (client_id, contact_id, title, starts_at, ends_at, booked_via, status)
+  select a, pg_temp.id('maria.contact'), x.t, now() + interval '2 days', now() + interval '2 days 1 hour', 'staff', 'cancelled'
+  from fx, (values ('Consult'), ('Free call')) x (t);
+insert into booking_payments (appointment_id, client_id, price_cents, deposit_cents, state)
+  select id, client_id, 10000, 2500, 'pending' from appointments where title = 'Consult' and contact_id = pg_temp.id('maria.contact');
+create temp table mb as select (select id from appointments where title = 'Consult') as paid, (select id from appointments where title = 'Free call') as free;
+select is(pg_temp.system_email(pg_temp.id('maria.contact'), jsonb_build_object('system', 'booking', 'appointment_id', (select paid from mb))), 'go',
+          'EN505 (6): a booking''s refund email reaches a prospect (her own appointment holds a deposit)');
+select is(pg_temp.system_email(pg_temp.id('maria.contact'),
+                               jsonb_build_object('system', 'booking', 'appointment_id', (select paid from mb), 'user_id', '11111111-1111-1111-1111-111111111111')), 'go',
+          'EN505 (6): and so does its deposit link a member asks for (a booking''s lifecycle, not a person''s own email)');
+select throws_ok(format($$select pg_temp.system_email(%s, jsonb_build_object('system', 'booking', 'appointment_id', %s))$$,
+                        (select id from contacts where first_name = 'Vic'), (select paid from mb)), '22023', null, 'never for another contact''s booking');
+select throws_ok(format($$select pg_temp.system_email(%s, jsonb_build_object('system', 'booking', 'appointment_id', %s))$$,
+                        pg_temp.id('maria.contact'), (select free from mb)), '22023', null, 'nor for her booking that holds no deposit');
+select throws_ok(format($$select pg_temp.system_email(%s, '{"system": "booking"}')$$, pg_temp.id('maria.contact')), '22023', null, 'nor without its booking');
+select is(pg_temp.went(pg_temp.run_email(pg_temp.id('maria.contact'), 'manual', jsonb_build_object('system', 'booking', 'appointment_id', (select paid from mb)))), 'OB053',
+          'a workflow step that claims the booking mark is still refused');
+select is(pg_temp.system_email(pg_temp.id('maria.contact'), jsonb_build_object('system', 'booking', 'appointment_id', (select paid from mb), 'ai_assist', 'auto',
+                                                                               'ai_sources', '{}'::jsonb, 'reply_to', '999999999999')), 'OB053',
+          'and so is Auto-pilot''s, whatever its send says');
+delete from booking_payments where appointment_id = (select paid from mb);
+delete from appointments where id in ((select paid from mb), (select free from mb)); -- the booked call below is her only one
 
 -- Fix round 2 (Ruling EN504, re-review R1): only a run's first customer email is the system email (the auto-confirmation, the cancellation
 -- confirmation); every later email of the run is a workflow step again. A staff notice of the run does not count, nor a send that did not
