@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(100);
+select plan(104);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -83,14 +83,15 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, 
                 unnest(array['anon', 'authenticated', 'service_role']) r),
           array[false, false, true, false, false, true], 'the refresh is the service role''s only');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-           from unnest(array['private.receptionist_knowledge_site(text)', 'private.receptionist_knowledge_fits(bigint, bigint, integer)']) f,
+           from unnest(array['private.receptionist_knowledge_site(text)', 'private.receptionist_knowledge_fits(bigint, bigint, integer)',
+                             'private.receptionist_knowledge_opted_out(bigint, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
-          array[false, false, false, false, false, false], 'its helpers are no API role''s');
+          array[false, false, false, false, false, false, false, false, false], 'its helpers are no API role''s');
 select is((select count(*) from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.proname like 'receptionist_knowledge%'
              and not coalesce(p.proconfig @> array['search_path=""'], false)), 0::bigint, 'each with search_path ''''');
 select is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'receptionist_knowledge%' and p.prosecdef), 5::bigint,
           'the five public ones are security definers');
-select is((select count(*) from pg_proc p where p.proname like 'receptionist_knowledge%'), 7::bigint, 'one signature each (no overload)');
+select is((select count(*) from pg_proc p where p.proname like 'receptionist_knowledge%'), 8::bigint, 'one signature each (no overload)');
 
 -- ---------------------------------------------------------------- questions and answers, notes: who may write what
 
@@ -214,6 +215,15 @@ select throws_ok($$select receptionist_knowledge_save((select c from fx), null, 
 update fx set wix = receptionist_knowledge_save((select c from fx), null, 'page', null, null, 'Text.', 'https://joes.wixsite.com/home', 'weekly', true);
 reset role;
 select isnt((select wix from fx), null, '... but a business''s own site on a builder''s subdomain');
+-- fix round 1 (m2): a site on the agency's opt-out list (the audit's, the same bot), or a host under it, is never saved
+insert into business_audit_optouts (agency_id, domain) select agency_id, 'joes.wixsite.com' from clients where name = 'C';
+select pg_temp.as_o();
+select throws_ok($$select receptionist_knowledge_save((select c from fx), (select wix from fx), 'page', null, null, 'New.', 'https://joes.wixsite.com/home', 'weekly', true)$$, 'BA002', null,
+                 'a site that asked not to be read is never saved again (fix round 1, m2)');
+select throws_ok($$select receptionist_knowledge_save((select c from fx), null, 'page', null, null, 'New.', 'https://shop.joes.wixsite.com/x', 'weekly', true)$$, 'BA002', null,
+                 '... nor a host under it');
+reset role;
+delete from business_audit_optouts;
 insert into receptionist_knowledge (client_id, kind, body, source_url, refresh, fetched_at)
   select (select a from fx), 'page', 'P.', 'https://joes.example/p' || n, 'never', now() from generate_series(1, 18) n;
 select pg_temp.as_m();
@@ -259,7 +269,10 @@ select pg_temp.page((select a from fx), 'https://joes.example/week-8', 'weekly',
        pg_temp.page((select z from fx), 'https://zed.example/', 'weekly', interval '9 days') as deleted,
        pg_temp.page((select d from fx), 'https://demo.example/', 'weekly', interval '9 days') as demo,
        pg_temp.page((select f from fx), 'https://fund.example/', 'weekly', interval '9 days') as funding,
-       pg_temp.page((select h from fx), 'https://health.example/', 'weekly', interval '9 days') as health;
+       pg_temp.page((select h from fx), 'https://health.example/', 'weekly', interval '9 days') as health,
+       pg_temp.page((select a from fx), 'https://joes.example/deferred', 'weekly', interval '10 days') as deferred,
+       pg_temp.page((select c from fx), 'https://shop.optout.example/', 'weekly', interval '9 days') as optedout;
+insert into business_audit_optouts (agency_id, domain) select agency_id, 'optout.example' from clients where name = 'C'; -- fix round 1 (m2)
 grant select on due to service_role;
 update receptionist_knowledge set locked_until = now() + interval '1 minute' where id = (select leased from due);
 update clients set deleted_at = now() where id = (select z from fx);
@@ -271,14 +284,19 @@ select is((select array_agg(id) from claimed1), array[(select month32 from due)]
 create temp table claimed2 as select * from receptionist_knowledge_refresh_claim(1000);
 reset role;
 select is((select array_agg(id order by id) from claimed2),
-          (select array_agg(x order by x) from due, unnest(array[week8, failed25, gone]) x),
-          'due: weekly after 7 days, monthly after a month, a failed try a day later, a page out after its failures; never "never", off, leased, a client in Deleted, a demo agency''s, funding or hipaa');
+          (select array_agg(x order by x) from due, unnest(array[week8, failed25, gone, deferred]) x),
+          'due: weekly after 7 days, monthly after a month, a failed try a day later, a page out after its failures; never "never", off, leased, a client in Deleted, a demo agency''s, funding, hipaa or a site that asked not to be read');
 select is((select array_agg(distinct format('%s %s', client_id = (select a from fx), business)) from claimed2), array['t A'], 'each with its client and the business''s name');
 select is((select count(*) from receptionist_knowledge where id in (select id from claimed2) and locked_until between now() + interval '2 minutes 59 seconds' and now() + interval '3 minutes'),
-          3::bigint, 'each leased for 3 minutes [A]');
+          4::bigint, 'each leased for 3 minutes [A]');
 set local role service_role;
 select is((select count(*) from receptionist_knowledge_refresh_claim(50)), 0::bigint, 'a second claim takes none of them');
+-- fix round 1 (I2): a read not made (its turn came after the run's end, a long Crawl-delay) backs off an hour [A], counting nothing
+select is(receptionist_knowledge_refresh_save((select a from fx), (select deferred from due), null, null, 'READER_DEFERRED'), 'active',
+          'a read not made is not a failure');
 reset role;
+select is((select format('%s|%s|%s|%s', failures, coalesce(failure, '-'), checked_at = now() - interval '10 days', locked_until = now() + interval '1 hour')
+           from receptionist_knowledge where id = (select deferred from due)), '0|-|t|t', '... it backs off an hour [A], its last try and count unchanged');
 do $$ begin perform pg_temp.page((select a from fx), 'https://joes.example/bulk-' || n, 'weekly', interval '8 days') from generate_series(1, 55) n; end $$;
 set local role service_role;
 select is((select count(*) from receptionist_knowledge_refresh_claim(1000)), 50::bigint, 'at most 50 a claim');

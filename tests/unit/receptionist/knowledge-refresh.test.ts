@@ -8,13 +8,15 @@ import { REFRESH_PAGES_PER_RUN, refreshKnowledge } from "@/lib/receptionist/know
 // failed read's code; a read not made (its turn after the deadline) saves nothing.
 
 type Rpc = { name: string; args: Record<string, unknown> };
-function fakeAdmin(claimed: unknown[] | { error: string }, saveError?: string) {
+// saveError: the code a save fails with (a function of its arguments, or every save)
+function fakeAdmin(claimed: unknown[] | { error: string }, saveError?: string | ((args: Record<string, unknown>) => string | undefined)) {
   const calls: Rpc[] = [];
   const admin = {
     rpc: async (name: string, args: Record<string, unknown>) => {
       calls.push({ name, args });
       if (name === "receptionist_knowledge_refresh_claim") return "error" in claimed ? { data: null, error: { code: claimed.error } } : { data: claimed, error: null };
-      return saveError ? { data: null, error: { code: saveError } } : { data: "active", error: null };
+      const code = typeof saveError === "function" ? saveError(args) : saveError;
+      return code ? { data: null, error: { code } } : { data: "active", error: null };
     },
   };
   return { admin: admin as never, calls };
@@ -38,8 +40,9 @@ test("claims at most a run's pages, reads each within the deadline, and saves ea
   expect(calls.slice(1)).toEqual([
     { name: "receptionist_knowledge_refresh_save", args: { p_id: 1, p_title: "A", p_body: "Plumbing in Tampa.", p_code: null, p_client_id: 10 } },
     { name: "receptionist_knowledge_refresh_save", args: { p_id: 2, p_title: null, p_body: null, p_code: "ROBOTS_DISALLOWED", p_client_id: 20 } },
+    { name: "receptionist_knowledge_refresh_save", args: { p_id: 3, p_title: null, p_body: null, p_code: "READER_DEFERRED", p_client_id: 30 } },
     { name: "receptionist_knowledge_refresh_save", args: { p_id: 4, p_title: null, p_body: "Roofs.", p_code: null, p_client_id: 40 } },
-  ]); // the deferred page saves nothing: its lease ends and a later run reads it
+  ]); // fix round 1 (I2): the deferred page is saved as deferred (the database backs it off an hour, not counted), never left to its lease
 });
 
 test("a page's sentences pass the checks, its business's own name left alone", async () => {
@@ -55,8 +58,23 @@ test("a failed claim throws with its code; a failed save is logged with its code
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const { admin, calls } = fakeAdmin([page(1, 10, "https://a.example/"), page(2, 10, "https://a.example/b")], "40001");
   expect(await refreshKnowledge({ admin, reader, notAfter: 1 })).toEqual({ read: 0, failed: 0 });
-  expect(calls.filter((c) => c.name === "receptionist_knowledge_refresh_save")).toHaveLength(2);
-  expect(log.mock.calls).toEqual([["knowledge refresh save failed", { code: "40001" }], ["knowledge refresh save failed", { code: "40001" }]]);
+  expect(calls.filter((c) => c.name === "receptionist_knowledge_refresh_save")).toHaveLength(4); // each page's text, then its failure
+  expect(log.mock.calls).toEqual(Array(4).fill(["knowledge refresh save failed", { code: "40001" }]));
+  log.mockRestore();
+});
+
+// Fix round 1 (EN537, review I2): a text the database refuses (a check, 23514) is a failed read, so the 1-day retry and the two-failure rule
+// apply; it is never left to its 3-minute lease, to be read again forever.
+test("a refused save counts as a failure: the page is saved again with KNOWLEDGE_SAVE_FAILED", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const reader = { robots: vi.fn(), page: async () => answer({ html: "<main><p>Text.</p></main>" }) } as unknown as Reader;
+  const { admin, calls } = fakeAdmin([page(1, 10, "https://a.example/")], (args) => (args.p_code === null ? "23514" : undefined));
+  expect(await refreshKnowledge({ admin, reader, notAfter: 1 })).toEqual({ read: 0, failed: 1 });
+  expect(calls.slice(1).map((c) => c.args)).toEqual([
+    { p_id: 1, p_title: null, p_body: "Text.", p_code: null, p_client_id: 10 },
+    { p_id: 1, p_title: null, p_body: null, p_code: "KNOWLEDGE_SAVE_FAILED", p_client_id: 10 },
+  ]);
+  expect(log.mock.calls).toEqual([["knowledge refresh save failed", { code: "23514" }]]);
   log.mockRestore();
 });
 

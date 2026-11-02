@@ -4,9 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 // within 10 s; in any other hour it does not. A failed removal is logged with its code and never fails the run: the answer is the run's own.
 // Task RXc-1: then the receptionist's pages due a new read, until 105 s after the run started, when at least 15 s are left; a failed refresh
 // is logged with its code and never fails the run either.
-const run = vi.hoisted(() => ({ worker: vi.fn(), remove: vi.fn(), refresh: vi.fn(), reader: {} }));
+const run = vi.hoisted(() => ({ worker: vi.fn(), remove: vi.fn(), refresh: vi.fn(), reader: {}, readerOptions: [] as unknown[] }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({}) }));
-vi.mock("@/lib/business-audit/services", () => ({ auditServices: () => ({}), siteReader: () => run.reader }));
+vi.mock("@/lib/business-audit/services", () => ({ auditServices: () => ({}), siteReader: (options: unknown) => (run.readerOptions.push(options), run.reader) }));
 vi.mock("@/lib/receptionist/knowledge-refresh", () => ({ refreshKnowledge: run.refresh }));
 vi.mock("@/lib/business-audit/server", async (actual) => ({
   ...(await actual<typeof import("@/lib/business-audit/server")>()), // the real retentionHour
@@ -23,6 +23,7 @@ beforeEach(() => {
   run.worker.mockReset().mockResolvedValue({ claimed: 2, saved: 2 });
   run.remove.mockReset().mockResolvedValue(3);
   run.refresh.mockReset().mockResolvedValue({ read: 1, failed: 0 });
+  run.readerOptions.length = 0;
   vi.useFakeTimers({ toFake: ["Date"] });
 });
 afterEach(() => {
@@ -65,6 +66,7 @@ test("the receptionist's pages due a new read come after the checks and the remo
   expect(await response.json()).toEqual({ claimed: 2, saved: 2 }); // the answer stays the audit run's own
   expect(run.refresh).toHaveBeenCalledTimes(1);
   expect(run.refresh.mock.calls[0]![0]).toEqual({ admin: {}, reader: run.reader, notAfter: Date.parse("2026-10-25T03:43:45Z") });
+  expect(run.readerOptions).toEqual([{ maxCrawlDelayMs: 30_000 }]); // fix round 1 (I2): a site's Crawl-delay waited for at most 30 s [A]
   expect(run.remove.mock.invocationCallOrder[0]).toBeLessThan(run.refresh.mock.invocationCallOrder[0]!);
 });
 

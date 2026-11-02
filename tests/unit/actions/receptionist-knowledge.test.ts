@@ -3,13 +3,13 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import type { PageResult } from "@/lib/business-audit/reader";
 
-const site = vi.hoisted(() => ({ page: vi.fn() }));
+const site = vi.hoisted(() => ({ page: vi.fn(), options: [] as unknown[] }));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
-vi.mock("@/lib/business-audit/services", () => ({ siteReader: () => ({ robots: vi.fn(), page: site.page }) }));
+vi.mock("@/lib/business-audit/services", () => ({ siteReader: (options: unknown) => (site.options.push(options), { robots: vi.fn(), page: site.page }) }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { addKnowledgePage, readKnowledgePageAgain, removeKnowledgeEntry, saveKnowledgeEntry, setKnowledgeEntry } from "@/lib/actions/receptionist-knowledge";
@@ -27,6 +27,8 @@ beforeEach(() => {
   fake.ok("agency_members.select", { role: "owner" });
   fake.ok("receptionist_knowledge.select", []);
   site.page.mockReset().mockResolvedValue(answer({ html: SERVICES }));
+  site.options.length = 0;
+  fake.ok("business_audit_optouts.select", []);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -182,4 +184,33 @@ test("turns an entry on or off, sets a page's schedule, removes one", async () =
   expect(fake.one("rpc.receptionist_knowledge_remove").payload).toEqual({ p_client_id: 7, p_id: 3 });
   fake.fail("rpc.receptionist_knowledge_remove", failure("RC014"));
   expect(await removeKnowledgeEntry({ clientId: 7, id: 3 })).toEqual({ ok: false, error: CODE_MESSAGES.RC014 });
+});
+
+// Fix round 1 (EN537, review m2): a site on the agency's opt-out list (the audit's, the same bot) is never read, on add or on Read now; the
+// database refuses its save too (BA002).
+test("a site that asked not to be read is refused before any read: the site or a host under it, on add and on Read now", async () => {
+  fake.ok("business_audit_optouts.select", [{ domain: "joes.example" }]);
+  fake.ok("rpc.receptionist_knowledge_save", 40);
+  const url = async (address: string) => ((await addKnowledgePage({ clientId: 7, url: address, refresh: "weekly" })) as { ok: boolean; fieldErrors?: Record<string, string> });
+  expect((await url("www.joes.example/services")).fieldErrors).toEqual({ url: CODE_MESSAGES.BA002 });
+  expect((await url("https://shop.joes.example/")).fieldErrors).toEqual({ url: CODE_MESSAGES.BA002 });
+  expect((await url("https://notjoes.example/")).ok).toBe(true);
+  expect(fake.all("business_audit_optouts.select")[0]!.filters).toContainEqual(["eq", "agency_id", 1]);
+  fake.ok("receptionist_knowledge.select", { source_url: "https://joes.example/services", refresh: "weekly", status: "active" });
+  expect(await readKnowledgePageAgain({ clientId: 7, id: 3 })).toEqual({ ok: false, error: CODE_MESSAGES.BA002 });
+  expect(site.page.mock.calls.map((c) => c[0])).toEqual(["https://notjoes.example/"]);
+  fake.fail("rpc.receptionist_knowledge_save", failure("BA002"));
+  fake.ok("business_audit_optouts.select", []);
+  fake.ok("receptionist_knowledge.select", []);
+  expect(await addKnowledgePage({ clientId: 7, url: "joes.example/a", refresh: "weekly" })).toEqual({ ok: false, error: CODE_MESSAGES.BA002 });
+});
+
+// Fix round 1 (EN537, review I2): the knowledge reader waits at most 30 s [A] for a site's Crawl-delay, so a slow site is read, not deferred forever.
+test("the reader the actions make waits at most 30 s for a site's Crawl-delay", async () => {
+  fake.ok("rpc.receptionist_knowledge_save", 40);
+  fake.ok("receptionist_knowledge.select", { source_url: "https://joes.example/services", refresh: "weekly", status: "active" });
+  await readKnowledgePageAgain({ clientId: 7, id: 3 });
+  fake.ok("receptionist_knowledge.select", []);
+  await addKnowledgePage({ clientId: 7, url: "joes.example/a", refresh: "weekly" });
+  expect(site.options).toEqual([{ maxCrawlDelayMs: 30_000 }, { maxCrawlDelayMs: 30_000 }]);
 });

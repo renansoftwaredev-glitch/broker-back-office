@@ -58,7 +58,7 @@ function fakeSite(site: Record<string, Page>, clock: () => number) {
 }
 
 // A reader on a fake clock: sleep moves the clock, so the gaps between requests can be read from the calls.
-function setup(site: Record<string, Page>, addresses = PUBLIC) {
+function setup(site: Record<string, Page>, addresses = PUBLIC, options: { maxCrawlDelayMs?: number } = {}) {
   let now = Date.parse("2026-10-22T15:00:00Z");
   const slept: number[] = [];
   const fake = fakeSite(site, () => now);
@@ -68,6 +68,7 @@ function setup(site: Record<string, Page>, addresses = PUBLIC) {
     httpRequest: fake.httpRequest,
     sleep: async (ms) => void (slept.push(ms), (now += ms)),
     now: () => new Date(now),
+    ...options,
   });
   return { reader, calls: fake.calls, slept, spies: fake.spies };
 }
@@ -247,6 +248,18 @@ test("a robots.txt whose connection fails, or breaks off after its headers, clos
   });
   expect(await broken.reader.page("https://lumen.example/")).toMatchObject({ code: "ROBOTS_UNREADABLE", html: null });
   expect(broken.calls.map((c) => c.url)).toEqual(["https://lumen.example/robots.txt"]);
+});
+
+// Task RXc-1 fix round 1 (EN537, review I2): a reader made with a cap waits at most that long for a site's Crawl-delay; without one, as long
+// as the site asks (the audit's reader).
+test("a cap on the Crawl-delay: the knowledge reader waits at most its cap, the audit's as long as the site asks", async () => {
+  const robots = { "https://lumen.example/robots.txt": { status: 200, body: "User-agent: *\nCrawl-delay: 120\n", headers: { "content-type": "text/plain" } } };
+  const capped = setup(robots, PUBLIC, { maxCrawlDelayMs: 30_000 });
+  await capped.reader.page("https://lumen.example/");
+  expect(capped.slept).toEqual([30_000]);
+  const audit = setup(robots);
+  await audit.reader.page("https://lumen.example/");
+  expect(audit.slept).toEqual([120_000]);
 });
 
 // Review M1: a caller's deadline. A request whose turn (the gap or a long Crawl-delay) comes after it is not made: READER_DEFERRED, and

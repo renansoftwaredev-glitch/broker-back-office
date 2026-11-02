@@ -1,10 +1,10 @@
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { DbError } from "@/lib/automation/errors";
 import type { PageResult, Reader } from "@/lib/business-audit/reader";
 import { createReader } from "@/lib/business-audit/reader";
-import { type BusinessFacts, entryProblem, type KnowledgeEntry, keptPage, knowledgeText, loadKnowledge, readPage } from "@/lib/receptionist/knowledge";
+import { type BusinessFacts, entryProblem, type KnowledgeEntry, keptFacts, keptPage, knowledgeText, loadKnowledge, readPage } from "@/lib/receptionist/knowledge";
 import {
   ANSWER_MAX,
   KNOWLEDGE_BUDGET,
@@ -14,6 +14,7 @@ import {
   PAGES_MAX,
   QUESTION_MAX,
   readFailureWords,
+  REMOVE_WORDS,
   TITLE_MAX,
   visitWords,
 } from "@/lib/receptionist/knowledge-words";
@@ -142,6 +143,80 @@ describe("readPage: one page through the audit's reader", () => {
     request.mockClear();
     expect(await readPage(guarded, "https://www.facebook.com/joes", "", Date.now() + 10_000)).toEqual({ ok: false, code: "READER_PLATFORM_REFUSED" });
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+// Fix round 1 (EN537, review I1): the loader checks a page's text as one text, so keptPage checks each sentence against what it keeps so far:
+// a match across two sentences (a phone-like run of digits, a number then a money word) never takes a kept page out of the prompt.
+describe("keptPage's text passes the loader's check as one text (fix round 1, I1)", () => {
+  const html = (body: string, title = "") => `<html><head><title>${title}</title></head><body><main>${body}</main></body></html>`;
+  it("the review's three cases: a year after a year, a ZIP code then a year on the next line, a number then a money word", () => {
+    const cases: [string, string][] = [
+      ["<p>Serving Tampa since 1998. 2024 was our best year yet.</p>", "Serving Tampa since 1998."],
+      ["<p>Our office is in Tampa, FL 33602</p><p>2020 winner of Best Plumber in the county.</p>", "Our office is in Tampa, FL 33602"],
+      ["<p>We began with 5. Dollars were short then, and we grew.</p>", "We began with 5."],
+    ];
+    for (const [body, kept] of cases) {
+      const page = keptPage(html(body), "Joe's");
+      expect(page.body, body).toBe(kept);
+      expect(entryProblem([page.title, null, page.body], "Joe's"), body).toBeNull();
+    }
+  });
+  it("whatever the page, what is kept passes the loader's check whole (600 pages made from awkward pieces)", () => {
+    let seed = 20261102;
+    const random = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31);
+    const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
+    const pieces = ["Serving Tampa since 1998.", "2024 was our best year.", "Call us.", "813 555.", "0142 is our line.", "We began with 5.", "Dollars were short.",
+      "Bucks County too.", "Open 8 to 5.", "Unit 12.", "345 6789 more.", "Suite 400.", "Est. 1990.", "Cents matter.", "Fifty.", "Grand opening soon.",
+      "We guarantee nothing.", "Visit www.", "joes.", "Our team is friendly.", "Tampa, FL 33602", "2020 winner.", "A.", "I.", "Ask about AI.", "Five dollars.",
+      "Two.", "Hundred.", "Dollars.", "1.", "2.", "3.", "4.", "5.", "6.", "7."];
+    for (let n = 0; n < 600; n++) {
+      const paragraphs = Array.from({ length: 1 + Math.floor(random() * 8) }, () =>
+        `<p>${Array.from({ length: 1 + Math.floor(random() * 4) }, () => pick(pieces)).join(" ")}</p>`);
+      const page = keptPage(html(paragraphs.join(""), pick(["Home", "2024 | Joe's", "Prices $5", ""])), "Joe's");
+      expect(entryProblem([page.title, null, page.body], "Joe's"), paragraphs.join("")).toBeNull();
+      expect(page.body.length).toBeLessThanOrEqual(PAGE_CHARS);
+    }
+  });
+});
+
+// Fix round 1 (EN537, review I2): a control character on a page never reaches the database's checks (the refresh would fail on every try).
+describe("keptPage strips control characters (fix round 1, I2)", () => {
+  it("from the title and the text: C0 and C1 controls and DEL become spaces", () => {
+    const page = keptPage("<html><head><title>Ser&#1;vices&#127;</title></head><body><main><p>We fix&#8;pipes.</p><p>Fast\u0085service\u009F.</p></main></body></html>", ""); // C1 as raw characters: a reference to 0x80-0x9F reads as Windows-1252
+    const control = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+    expect(page).toEqual({ title: "Ser vices", body: "We fix pipes.\nFast service ." });
+    expect(control.test(page.title!) || control.test(page.body)).toBe(false);
+  });
+});
+
+// Fix round 1 (EN537, review m5): the loader is the only way to the model, so only it, the Knowledge page and the actions read the table.
+describe("the table's readers (fix round 1, m5)", () => {
+  it("only knowledge.ts, the Knowledge page and the knowledge actions name receptionist_knowledge in src", () => {
+    const readers = globSync("src/**/*.{ts,tsx}")
+      .map((f) => f.replaceAll("\\", "/"))
+      .filter((f) => f !== "src/lib/database.types.ts" && /["'`]receptionist_knowledge["'`]/.test(readFileSync(f, "utf8")))
+      .sort();
+    expect(readers).toEqual([
+      "src/app/(app)/clients/[clientId]/settings/receptionist-knowledge/page.tsx",
+      "src/lib/actions/receptionist-knowledge.ts",
+      "src/lib/receptionist/knowledge.ts",
+    ]);
+  });
+});
+
+// Fix round 1 (EN537, review m7): the business details the screen shows are the ones the loader keeps.
+describe("keptFacts (fix round 1, m7)", () => {
+  it("drops a service or a calendar whose name the loader would drop, keeps the rest as they are", () => {
+    const facts: BusinessFacts = {
+      business: "Joe's", timeZone: "UTC", hours: [],
+      services: [{ name: "Tune-up $89", duration_min: 30 }, { name: "Repair", duration_min: 45 }],
+      calendars: [{ name: "Our bot line", location_kind: "phone" }, { name: "Visits", location_kind: "in_person" }],
+    };
+    expect(keptFacts(facts)).toEqual({ ...facts, services: [{ name: "Repair", duration_min: 45 }], calendars: [{ name: "Visits", location_kind: "in_person" }] });
+  });
+  it("the remove dialog says when it stops being used", () => {
+    expect(REMOVE_WORDS).toBe("The receptionist stops using it from its next call; a call already going on keeps it until it ends. This can't be undone.");
   });
 });
 

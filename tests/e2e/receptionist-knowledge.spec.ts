@@ -138,7 +138,7 @@ test.describe.serial("receptionist knowledge", () => {
     // read again, turned off (⋮), removed (⋮, then the dialog)
     site.html(`https://${HOST}/services`, "<html><head><title>Services</title></head><body><main><p>We repair furnaces in Tampa and Brandon.</p></main></body></html>");
     const row = pages.getByRole("row").filter({ hasText: "Services" });
-    await tabTo(page, row.getByRole("button", { name: "Read Services | Joe's Heating now" }));
+    await tabTo(page, row.getByRole("button", { name: "Read now: Services | Joe's Heating" }));
     await page.keyboard.press("Enter");
     await expect(knowledge.getByRole("status").filter({ hasText: "Read Services | Joe's Heating again." })).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => rows()[2]!.body).toBe("We repair furnaces in Tampa and Brandon.");
