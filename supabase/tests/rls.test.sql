@@ -261,6 +261,12 @@ insert into booking_payments (client_id, appointment_id, price_cents, deposit_ce
 -- Task R5d-2: a repeating booking per contact (written by its definers only; members read, the Calendar says its rule)
 insert into appointment_series (client_id, contact_id, title, minutes, timezone, anchor_local, freq, every, weekdays)
   select client_id, id, 'Visit', 60, 'America/Chicago', (current_date + 1) + time '09:00', 'weekly', 1, array[extract(dow from current_date + 1)::smallint] from contacts;
+-- Task R5d-4: a custom status per client, shown by its appointment (written by its definers only; members read), and a saved list of the
+-- client's owner (each person reads and removes their own only)
+insert into appointment_statuses (client_id, status, custom, key, name, color) select id, 'booked', true, 'tentative', 'Tentative', 'slate' from clients;
+update appointments a set custom_status_id = s.id from appointment_statuses s where s.client_id = a.client_id;
+insert into appointment_lists (client_id, user_id, name)
+  select c.id, m.user_id, 'No-shows' from clients c join agency_members m on m.agency_id = c.agency_id and m.role = 'owner';
 -- payments (Task 24; money data, read through payment_reader_ids): the default provider per client (owners and admins write it), an
 -- invoice per contact (server code writes it) and a payment of it (the payment functions write them)
 insert into payment_settings (client_id) select id from clients;
@@ -614,6 +620,7 @@ select is(
                                  'calendar_groups', -- Task R5c-1: written by calendar_group_save and calendar_group_delete only
                                  'booking_payments', -- Task R5d-1: written by its definers and the service role only
                                  'appointment_series', -- Task R5d-2: written by its definers only
+                                 'appointment_statuses', -- Task R5d-4: written by its definers only
                                  'person_google', -- Task R5c-3: written by the service role and my_google_disconnect only
                                  'business_audits', 'business_audit_checks', 'business_audit_evidence', 'business_audit_findings', 'business_audit_tests',
                                  'business_audit_observations', 'business_audit_optouts', 'business_audit_usage',
@@ -629,7 +636,9 @@ select is(
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')
                 then 'INSERT,SELECT,UPDATE'
-              when c.relname in ('tradeline_reports', 'conversation_stars') then 'DELETE,INSERT,SELECT'
+              when c.relname in ('tradeline_reports', 'conversation_stars',
+                                 'appointment_lists') -- Task R5d-4: a person's own saved lists, never changed (removed and saved again)
+                then 'DELETE,INSERT,SELECT'
               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'
               when c.relname = 'notifications' then 'SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'

@@ -242,6 +242,12 @@ insert into booking_payments (client_id, appointment_id, price_cents, deposit_ce
 -- Task R5d-2: a repeating booking per contact (written by its definers only; members read, the Calendar says its rule)
 insert into appointment_series (client_id, contact_id, title, minutes, timezone, anchor_local, freq, every, weekdays)
   select client_id, id, 'Visit', 60, 'America/Chicago', (current_date + 1) + time '09:00', 'weekly', 1, array[extract(dow from current_date + 1)::smallint] from contacts;
+-- Task R5d-4: a custom status per client, shown by its appointment (written by its definers only; members read); a saved list per client,
+-- its owner's (each person reads their own only, so the per-client counts below leave the table out, as person_google)
+insert into appointment_statuses (client_id, status, custom, key, name, color) select id, 'booked', true, 'tentative', 'Tentative', 'slate' from clients;
+update appointments a set custom_status_id = s.id from appointment_statuses s where s.client_id = a.client_id;
+insert into appointment_lists (client_id, user_id, name)
+  select c.id, m.user_id, 'No-shows' from clients c join agency_members m on m.agency_id = c.agency_id and m.role = 'owner';
 -- payments (Task 24; money data, read through payment_reader_ids): the default provider per client (owners and admins write it), an
 -- invoice per contact (server code writes it) and a payment of it (the payment functions write them)
 insert into payment_settings (client_id) select id from clients;
@@ -332,6 +338,8 @@ begin
       and case when c.table_schema = 'public' then has_any_column_privilege(format('public.%I', c.table_name), 'SELECT') else false end
       -- Task R5c-3: a person's own Google, read by that person alone, whoever else reaches the client (person_google.test.sql)
       and c.table_name <> 'person_google'
+      -- Task R5d-4: a person's own saved appointment lists, likewise (appointment_statuses.test.sql)
+      and c.table_name <> 'appointment_lists'
     union all
     select 'clients', 'id'
   loop
