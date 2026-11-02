@@ -366,6 +366,7 @@ function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment;
                 {SERIES_WORDS.scopes[s]}
               </label>
             ))}
+            {a.series.held && <p className="meta mt-1">{SERIES_WORDS.heldCancel}</p>}
             {!a.series.held && (
               <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
                 <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />

@@ -73,12 +73,14 @@ export function savedSeriesWords(row: SeriesRow): string {
   const before = (row.first_index ?? 1) - 1;
   // fix 1 (M6): a cut series ("cancel this and following") ends where it was cut, whatever its rule said
   const count = row.last_index != null ? row.last_index - before : row.max_count ? row.max_count - before : null;
+  const none = count !== null && count <= 0; // fix 2 (Rm6): cancelled from its first place: no visit left in it, so no end to name
   const extraDays = Math.floor((moved.getTime() - Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())) / 86_400_000);
   const dayShift = days + extraDays;
   // a series moved by whole days has its last day moved with it
   const until = row.last_index == null && row.until_on ? new Date(Date.parse(`${row.until_on}T12:00:00Z`) + dayShift * 86_400_000).toISOString().slice(0, 10) : null;
-  const rule: SeriesRule = { freq: row.freq, every: row.every, weekdays: row.weekdays, month_by: row.month_by, until, count };
-  const words = seriesWords(rule, { day: local.toISOString().slice(0, 10), time: moved.toISOString().slice(11, 16) }, dayShift);
+  const rule: SeriesRule = { freq: row.freq, every: row.every, weekdays: row.weekdays, month_by: row.month_by, until, count: none ? null : count };
+  const said = seriesWords(rule, { day: local.toISOString().slice(0, 10), time: moved.toISOString().slice(11, 16) }, dayShift);
+  const words = none ? said.replace(/, with no end date$/, "") : said;
   return row.status === "cancelled" ? `${words} (cancelled)` : words;
 }
 
@@ -129,6 +131,7 @@ export const SERIES_WORDS = {
   beyond: (n: number) =>
     `${plural(n, "visit is", "visits are")} further ahead than Google Calendar is read, so ${n === 1 ? "it was" : "they were"} checked against the calendar only.`,
   notTold: "Not told: they have not confirmed their booking yet.",
+  heldCancel: "They have not confirmed this booking: cancelling its first visit cancels the visits after it too.", // fix 2 (Rm6)
   lastDay: "Choose the last day.",
   pageRepeat: "Repeat this visit",
   pageNoRepeat: "Does not repeat",
@@ -147,8 +150,10 @@ export function planLine(v: PlanVisit, when: (iso: string) => string, action: "m
  * Tuesday, November 10 at 10:00 AM", or "...: stays at that time"; at most `max` lines, then how many more.
  */
 export function moveLines(visits: PlanVisit[], at: (iso: string) => string, max = 5): string[] {
+  // fix 2 (Rm2): what did not move with the rest (kept, or at the nearest free time) first, so the cap never hides it
+  const odd = (v: PlanVisit) => (v.problem || v.moved ? 0 : 1);
   const lines = [...visits]
-    .sort((a, b) => (a.from ?? a.starts_at).localeCompare(b.from ?? b.starts_at))
+    .sort((a, b) => odd(a) - odd(b) || (a.from ?? a.starts_at).localeCompare(b.from ?? b.starts_at))
     .map((v) => `${at(v.from ?? v.starts_at)}: ${v.problem ? "stays at that time" : `now ${at(v.starts_at)}`}`);
   return lines.length > max ? [...lines.slice(0, max), `and ${lines.length - max} more: call us for those`] : lines;
 }

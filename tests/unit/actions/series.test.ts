@@ -162,9 +162,9 @@ test("I4: a move that kept a visit at its old time lists each visit's time; one 
   await changeSeries({ id: 102, scope: "following", action: "move", startsAt: "2026-11-10T10:00:00-06:00", taken: "skip", dryRun: false, tell: true, requestId: ID });
   expect(sent.action[0]).toMatchObject({ subject: "Your visits with {{business.name}} have changed" });
   expect((sent.action[0]!.values as Record<string, string>).list).toBe([
+    "Tuesday, November 24 at 9:00 AM: stays at that time", // fix 2 (Rm2): the one that did not move, first
     "Tuesday, November 10 at 9:00 AM: now Tuesday, November 10 at 10:00 AM",
     "Tuesday, November 17 at 9:00 AM: now Tuesday, November 17 at 10:00 AM",
-    "Tuesday, November 24 at 9:00 AM: stays at that time",
   ].join("\n"));
   sent.action = [];
   fake.ok("rpc.appointment_series_change", { contact_id: 5, count: 2, held: false, visits: [visit(3, "2026-11-17T16:00:00Z", "2026-11-17T15:00:00Z"), visit(2, "2026-11-10T16:00:00Z", "2026-11-10T15:00:00Z")] });

@@ -130,9 +130,16 @@ test("I2: a stopped series says only what a person can do", () => {
 test("I4: a move that did not move every visit the same way lists what happened to each, at most 5 and then how many more", () => {
   const at = (iso: string) => iso.slice(5, 16).replace("T", " ");
   const v = (i: number, from: string, to: string, problem: string | null = null, moved = false) => ({ index: i, from, starts_at: to, wanted: to, problem, moved });
-  expect(moveLines([v(3, "2026-11-17T09:00", "2026-11-17T10:00"), v(2, "2026-11-10T09:00", "2026-11-10T10:00", null, true), v(4, "2026-11-24T09:00", "2026-11-24T09:00", "TAKEN")], at)).toEqual([
-    "11-10 09:00: now 11-10 10:00", "11-17 09:00: now 11-17 10:00", "11-24 09:00: stays at that time",
+  // fix 2 (Rm2): what did not move with the rest (kept, or at the nearest free time) comes first, then the rest, each by date
+  expect(moveLines([v(3, "2026-11-17T09:00", "2026-11-17T10:00"), v(2, "2026-11-10T09:00", "2026-11-10T10:30", null, true), v(4, "2026-11-24T09:00", "2026-11-24T09:00", "TAKEN")], at)).toEqual([
+    "11-10 09:00: now 11-10 10:30", "11-24 09:00: stays at that time", "11-17 09:00: now 11-17 10:00",
   ]);
+  const long = Array.from({ length: 24 }, (_, k) => {
+    const day = new Date(Date.UTC(2026, 10, 10 + 7 * k)).toISOString().slice(0, 10);
+    return k === 8 ? v(k + 1, `${day}T09:00`, `${day}T09:00`, "TAKEN") : v(k + 1, `${day}T09:00`, `${day}T10:00`);
+  });
+  expect(moveLines(long, at)[0]).toBe("01-05 09:00: stays at that time"); // the ninth visit, never cut off by the cap
+  expect(moveLines(long, at).at(-1)).toBe("and 19 more: call us for those");
   const many = Array.from({ length: 8 }, (_, k) => v(k + 1, `2026-11-${String(10 + k).padStart(2, "0")}T09:00`, `2026-11-${String(10 + k).padStart(2, "0")}T10:00`));
   expect(moveLines(many, at)).toHaveLength(6);
   expect(moveLines(many, at).at(-1)).toBe("and 3 more: call us for those");
@@ -153,6 +160,9 @@ test("M6: a cut, a cancelled or a shifted series reads as it is", () => {
   expect(savedSeriesWords({ ...row, last_index: 5 })).toBe("Every week on Monday at 9:00 AM, 5 visits"); // cancelled from place 6: no longer open
   expect(savedSeriesWords({ ...row, first_index: 3, last_index: 5 })).toBe("Every week on Monday at 9:00 AM, 3 visits");
   expect(savedSeriesWords({ ...row, status: "cancelled" })).toBe("Every week on Monday at 9:00 AM, with no end date (cancelled)");
+  // fix 2 (Rm6): cancelled from its first place: no visit left in it, so no end to name
+  expect(savedSeriesWords({ ...row, first_index: 1, last_index: 0, status: "cancelled" })).toBe("Every week on Monday at 9:00 AM (cancelled)");
+  expect(SERIES_WORDS.heldCancel).toBe("They have not confirmed this booking: cancelling its first visit cancels the visits after it too.");
   expect(savedSeriesWords({ ...row, shift: "2 days", until_on: "2027-03-01" })).toBe("Every week on Wednesday at 9:00 AM, until Mar 3, 2027"); // its last visit moved too
 });
 
