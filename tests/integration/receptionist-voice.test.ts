@@ -177,12 +177,16 @@ test("the caller is verified only on exactly TN-Validation-Passed-A (NI2): -Dive
 
 test("a withheld caller in Twilio's keypad digits makes no contact and shares the withheld bucket (C292)", async () => {
   const rx = await receptionist("Withheld");
+  const buckets = new Set<string>();
   for (const from of ["+266696687", "+7378742833", "anonymous"]) {
     const sid = callSid();
     expect(streamOf((await voice("in", fields(rx, sid, { From: from }), rx.account.token)).body), from).not.toBeNull();
     expect((await callOf(sid))?.contact_id, from).toBeNull();
+    buckets.add(String((await sessionOf(sid))?.caller_sha256));
   }
   expect(ok(await admin.from("contacts").select("id").eq("client_id", rx.clientId), "contacts")).toEqual([]);
+  // the keypad digits are the withheld caller's bucket for the per-caller limit, the same as "anonymous" (mutant R2)
+  expect(buckets.size).toBe(1);
 });
 
 test("mode off, or a receptionist that may not answer, takes today's path unchanged", async () => {
@@ -323,6 +327,9 @@ test("a key in the window: the call is the receptionist's, the recording starts,
   expect(await callOf(sid)).toMatchObject({ answered: true, handled_by: "receptionist" });
   expect(await minutes(rx.clientId)).toBe(1);
   expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1, reconnects: 0, minutes_taken: 1 });
+  // a second key request before the new stream claims (generation 1, its key still unused): the plain fallback, no new key (mutant R17)
+  expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1 });
   // the notice's key is dead; the key step's opens the socket at generation 1, taking no second minute
   expect(await claim(rx, sid, first)).toBeNull();
   expect(await claim(rx, sid, second)).toBe(1);
@@ -359,7 +366,9 @@ test("the key step refuses without a session of its own: the plain fallback, nev
   const quiet = callSid();
   streamOf((await voice("in", fields(rx, quiet), rx.account.token)).body);
   superuserExec(`update public.receptionist_sessions set notice_sent_at = null where call_id = (select id from public.calls where provider_call_id = '${quiet}')`);
-  expect(fallbackOf((await voice("key", fields(rx, quiet, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  const unsent = await voice("key", fields(rx, quiet, { Digits: "1" }), rx.account.token);
+  expect(fallbackOf(unsent.body)).toBe(true);
+  expect(unsent.body).not.toContain(LINES.gas.slice(0, 20)); // refused before any mark is tried, never C287's path (mutant R19)
   expect(await callOf(quiet)).toMatchObject({ answered: null });
 });
 
@@ -383,7 +392,8 @@ test("no minute left at the key step (C287): never silence; key 1 on a gas templ
 
 test("relay follows the session's next: hang up, the voicemail, and (until RXa-4) a transfer goes to the voicemail", async () => {
   const rx = await receptionist("Relay next");
-  for (const [next, expected] of [["hang_up", "<Hangup/>"], ["voicemail", "<Record "], ["transfer", "<Record "]] as const) {
+  // (a hang-up is the bare <Hangup/>: the voicemail's TwiML ends with one too, mutant R32)
+  for (const [next, expected] of [["hang_up", "<Response><Hangup/></Response>"], ["voicemail", "<Record "], ["transfer", "<Record "]] as const) {
     const sid = callSid();
     const s = streamOf((await voice("in", fields(rx, sid), rx.account.token)).body)!;
     expect(await claim(rx, sid, s)).toBe(0);
@@ -416,10 +426,10 @@ test("a dropped socket reconnects once: a new key at the next generation; a seco
   expect(second).toMatchObject({ gen: 1, session: first.session });
   expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1, reconnects: 1 });
   expect(await claim(rx, sid, first)).toBeNull(); // the old key is dead
-  // a replay of the old generation's end cannot rotate the live socket's key
-  expect(fallbackOf((await voice("relay", fields(rx, sid), rx.account.token, "?gen=0")).body)).toBe(true);
-  expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1 });
   expect(await claim(rx, sid, second)).toBe(1);
+  // a replay of the old generation's end, while the new socket holds its claim: the plain fallback, nothing rotated (mutant R26)
+  expect(fallbackOf((await voice("relay", fields(rx, sid), rx.account.token, "?gen=0")).body)).toBe(true);
+  expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1, reconnects: 1 });
   // the second drop: the voicemail
   const again = await voice("relay", fields(rx, sid), rx.account.token, "?gen=1");
   expect(voicemailOnly(again.body)).toBe(true);
