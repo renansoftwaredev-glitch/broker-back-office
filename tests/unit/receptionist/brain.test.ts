@@ -37,6 +37,12 @@ describe("the opener and the model's answer", () => {
     expect(call.commands.at(-1)).toEqual({ type: "cancel" });
     const long = run([turn("hello"), sentence("a".repeat(200) + "."), sentence("b".repeat(120) + ".")]);
     expect(long.said).toEqual(["a".repeat(200) + "."]);
+    const fits = run([turn("hello"), sentence("a".repeat(200) + "."), sentence("b".repeat(98) + ".")]);
+    expect(fits.said).toHaveLength(2); // 300 characters exactly
+    // a first sentence already past 300 characters is never spoken: someone to help, and a message
+    const tooLong = run([turn("hello"), sentence("c".repeat(301))]);
+    expect(tooLong.said).toEqual([LINES.getSomeone]);
+    expect(tools(tooLong.commands)).toEqual([{ name: "take_message", input: {} }]);
   });
 
   it("a sentence that fails a check is never spoken: someone to help, and a message (§8.3)", () => {

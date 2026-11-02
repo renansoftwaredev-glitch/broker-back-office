@@ -293,7 +293,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       const text = event.text.trim();
       if (!text) break;
       if (s.sentences >= MAX_SENTENCES || s.chars + text.length > MAX_CHARS) {
-        quiet();
+        // past the limit: the rest is dropped; a first sentence that is already too long fails like any other check
+        if (s.sentences === 0) handover("checks");
+        else quiet();
         break;
       }
       const thread = [...s.turns, ...s.unplayed].map((turn) => turn.text).join("\n");
