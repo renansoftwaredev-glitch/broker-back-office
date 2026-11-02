@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import { vendorProblem } from "@/lib/funding/claims";
+import {
+  asksForPersonVoice,
+  DANGER_PHRASES,
+  END_CALL_PHRASES,
+  identityQuestion,
+  lifeSafety,
+  moneyQuestion,
+  RECEPTIONIST_VENDORS,
+  saidYes,
+  sentenceProblem,
+  voiceTopic,
+  wordProblem,
+} from "@/lib/receptionist/checks";
+
+// Task RXa-2 (spec rx-receptionist-spec.md §8.3, §8.5, §9.4, §10.1, §10.8; NI7, NI8, M1, M12; EN514 Q2, Q4): the receptionist's checks.
+
+describe("wordProblem: what the receptionist may never say", () => {
+  it("a promise or a tool word (claimProblems, TOOL_WORDS)", () => {
+    for (const text of ["I'm an AI assistant.", "Our chatbot can help.", "We guarantee it.", "I use Claude.", "Ask ChatGPT."]) expect(wordProblem(text), text).toBe("claims");
+  });
+  it("a software vendor, and the receptionist's speech vendors", () => {
+    expect(vendorProblem("We book through ServiceTitan.")).toBe(true);
+    expect(vendorProblem("We book through our own team.")).toBe(false);
+    expect(wordProblem("We book through Housecall Pro.")).toBe("vendor");
+    expect(RECEPTIONIST_VENDORS).toEqual(["Deepgram", "Twilio", "Retell", "Polly"]);
+    for (const text of ["Deepgram hears you.", "This line runs on twilio.", "Retell is our partner.", "I'm Polly."]) expect(wordProblem(text), text).toBe("vendor");
+  });
+  it('"bot" and "robot", never words that hold them', () => {
+    for (const text of ["I'm a bot.", "Robots answer here.", "I'm not a robot."]) expect(wordProblem(text), text).toBe("bot");
+    for (const text of ["We fix both units.", "The bottom panel is loose."]) expect(wordProblem(text), text).toBeNull();
+  });
+  it("an amount in digits or in words (M1)", () => {
+    for (const text of ["It's $40.", "About 40 bucks.", "Fifty dollars.", "About two grand.", "Ninety-nine cents.", "Five cents a minute.", "A hundred and twenty dollars."])
+      expect(wordProblem(text), text).toBe("amount");
+    for (const text of ["We take dollars and cards.", "Two technicians can come.", "It takes a few minutes."]) expect(wordProblem(text), text).toBeNull();
+  });
+  it("a link, an email address or a phone number", () => {
+    for (const text of ["See acmehvac.com.", "Email help@acme.com.", "Call 415-555-1234."]) expect(wordProblem(text), text).toBe("link");
+  });
+  it("the business's own name is not checked", () => {
+    expect(wordProblem("Thanks for calling Gemini Hair Studio.")).toBe("claims");
+    expect(wordProblem("Thanks for calling Gemini Hair Studio.", "Gemini Hair Studio")).toBeNull();
+    expect(wordProblem("Thanks for calling gemini hair studio.", "Gemini Hair Studio")).toBeNull();
+  });
+});
+
+describe("sentenceProblem: every model sentence before it is spoken (§8.3)", () => {
+  const p = { business: "Harbor Air", thread: "How can I help?\nI have Tuesday at 9 AM, Tuesday at 2 PM, or Wednesday at 10 AM.", hours: "Open now, until 5:00 PM today.", services: ["Furnace tune-up", "Free estimate"] };
+  it("a day or time the call, the hours or a tool result do not hold is unsure", () => {
+    expect(sentenceProblem("See you Friday.", p)).toBe("unsure");
+    expect(sentenceProblem("We can come at 3 PM.", p)).toBe("unsure");
+    expect(sentenceProblem("Tuesday at 9 AM works.", p)).toBeNull();
+    expect(sentenceProblem("We're open until 5:00 PM today.", p)).toBeNull();
+  });
+  it('VISIT never fails a sentence by itself (NI8): "Would you like to book a visit?" passes', () => {
+    expect(sentenceProblem("Would you like to book a visit?", p)).toBeNull();
+    expect(sentenceProblem("A technician can come and take a look.", p)).toBeNull();
+  });
+  it("money is a topic, except the words of the client's own service names (I1)", () => {
+    expect(sentenceProblem("The free estimate takes an hour.", p)).toBeNull();
+    expect(sentenceProblem("The free estimate takes an hour.", { ...p, services: [] })).toBe("topic");
+    expect(sentenceProblem("You can pay at the visit.", p)).toBe("topic");
+  });
+  it("the word checks come first", () => {
+    expect(sentenceProblem("I'm a bot.", p)).toBe("bot");
+    expect(sentenceProblem("It's $40 on Friday.", p)).toBe("amount");
+  });
+});
+
+describe("what the caller says, read by code first", () => {
+  it("the voice topic test passes the words of active service names (I1)", () => {
+    const topic = voiceTopic(["Roof estimate", "Free consultation"]);
+    expect(topic("I need a roof estimate")).toBe(false);
+    expect(topic("can I book the free consultation?")).toBe(false);
+    expect(topic("how much is the estimate?")).toBe(true);
+    expect(voiceTopic([])("I need a roof estimate")).toBe(true);
+  });
+  it('a request for a person, by voice: not "agent" or "call me" (M12)', () => {
+    for (const text of ["I want a person", "can I speak to someone?", "get me a human", "put me through to a manager"]) expect(asksForPersonVoice(text), text).toBe(true);
+    for (const text of ["my insurance agent said to call", "call me back tomorrow", "my furnace is loud"]) expect(asksForPersonVoice(text), text).toBe(false);
+  });
+  it('"Is this AI?" and "Are you a real person?" (EN514 Q4)', () => {
+    for (const text of ["Is this AI?", "is this an A.I.?", "Are you a robot?", "Is this a recording?", "is it automated?", "Is this a real person or a robot?"])
+      expect(identityQuestion(text), text).toBe("ai");
+    for (const text of ["Are you a real person?", "Am I talking to a human?", "are you a person", "Is this someone real?"]) expect(identityQuestion(text), text).toBe("person");
+    for (const text of ["I want a person", "Is this the right number?", "My AI thermostat broke"]) expect(identityQuestion(text), text).toBeNull();
+  });
+  it("money: a price question gets the price line; funding, credit, loans and payments hand over (EN514 Q2)", () => {
+    const services = ["Install estimate"];
+    for (const text of ["How much is a tune-up?", "what do you charge", "is it expensive?", "what are your rates"]) expect(moneyQuestion(text, services), text).toBe("price");
+    for (const text of ["do you offer financing?", "can I get a loan for it", "can I pay by card?", "I want a refund", "how much credit do I need?"])
+      expect(moneyQuestion(text, services), text).toBe("topic");
+    expect(moneyQuestion("I'd like to book an install estimate", services)).toBeNull();
+    expect(moneyQuestion("my furnace is loud", services)).toBeNull();
+  });
+  it("saidYes: a yes word and no negation", () => {
+    for (const text of ["yes", "Yeah, go ahead.", "sure", "okay, book it", "that works"]) expect(saidYes(text), text).toBe(true);
+    for (const text of ["no", "not yet", "yes, but wait", "don't", "can you repeat that?", "please hold on", "I’m not sure"]) expect(saidYes(text), text).toBe(false);
+  });
+});
+
+describe("life safety (§9.4, NI7): phrases, never single words", () => {
+  const hvac = { gas: true, endCall: END_CALL_PHRASES, danger: DANGER_PHRASES };
+  const lawFirm = { gas: false, endCall: END_CALL_PHRASES, danger: DANGER_PHRASES };
+  it("end-call phrases end the call only on a gas template (HVAC, plumbing)", () => {
+    for (const text of ["I smell gas", "it smells like gas in here", "there's a gas leak", "the carbon monoxide alarm is going off", "my CO alarm is beeping",
+      "the furnace is on fire", "there's smoke coming from the vent", "Gas smell in the basement!"])
+      expect(lifeSafety(text, hvac), text).toBe("end_call");
+    expect(lifeSafety("I smell gas", lawFirm)).toBeNull();
+  });
+  it("danger phrases play the 911 line on every template, the law firm's included", () => {
+    for (const text of ["my kitchen is on fire", "I can't breathe", "he can’t breathe", "she's not breathing", "someone is hurt", "someone's hurt", "he's bleeding"]) {
+      expect(lifeSafety(text, lawFirm), text).toBe("danger");
+      expect(lifeSafety(text, hvac), text).toBe("danger");
+    }
+  });
+  it("each template's negatives are ordinary calls", () => {
+    for (const text of ["my gas water heater is leaking water", "I need a gas furnace tune-up", "the smoke detector keeps chirping", "the fireplace won't light", "I was fired",
+      "the gas bill was high", "smoke detector install"]) {
+      expect(lifeSafety(text, hvac), text).toBeNull();
+      expect(lifeSafety(text, lawFirm), text).toBeNull();
+    }
+  });
+});

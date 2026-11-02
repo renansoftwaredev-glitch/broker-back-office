@@ -108,6 +108,9 @@ export const VENDOR_WORDS = ["Zenoti", "Invoca", "KeepMe", "CallRail", "Scheduli
   "Housecall Pro", "Jobber", "Calendly", "Mailchimp", "RingCentral", "Dialpad", "Mindbody", "Vagaro"] as const;
 const VENDOR = new RegExp(whole(VENDOR_WORDS.map((w) => w.toLowerCase().replace(/ /g, "[-\\s]*")).join("|")).source, "u");
 
+/** Task RXa-2 (spec rx §8.3): whether text names one of VENDOR_WORDS, in any case (the receptionist adds its own speech vendors). */
+export const vendorProblem = (text: string) => VENDOR.test(normalise(text));
+
 /**
  * Rulings EN374 and EN405, one check for the proposal and the audit report: true when an OUTSIDE source a prospect can read (a pack's
  * benchmark, or the evidence behind an estimate) names AI, a tool or a software vendor, in its name or its address. The address is also
@@ -117,5 +120,5 @@ const VENDOR = new RegExp(whole(VENDOR_WORDS.map((w) => w.toLowerCase().replace(
 export function outsideSourceNamesTool(ref: { name: string; url: string | null }): boolean {
   const url = ref.url ?? "";
   const words = url.split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ").toUpperCase();
-  return claimProblems(`${ref.name} ${url}`).length > 0 || claimProblems(words).length > 0 || VENDOR.test(normalise(`${ref.name} ${url}`));
+  return claimProblems(`${ref.name} ${url}`).length > 0 || claimProblems(words).length > 0 || vendorProblem(`${ref.name} ${url}`);
 }

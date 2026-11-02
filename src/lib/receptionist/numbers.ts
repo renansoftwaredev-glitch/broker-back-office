@@ -1,0 +1,52 @@
+// Task RXa-2 (spec rx-receptionist-spec.md §8.7, NI4): numbers in what a caller says. Pure.
+// - maskVoice: before the model reads a caller's turn and before it is stored, every run of 3 or more digits (spaces, dashes or dots between
+//   them) and every run of 3 or more number words becomes "[number]". Times such as "2:30" and "10:30" stay readable (a colon is not a
+//   separator). It sits beside the transcripts' own `mask` (src/lib/calls/transcript-text.ts), which keeps runs of up to 7.
+// - cardScan: a card candidate is one run of digits, spoken in one turn or in back-to-back caller turns with nothing but digits between the
+//   groups; any other word ends the run. The run is judged when it ends (at that word, or at the end of the turn); it counts as a card only
+//   when its length and first digits fit a card (15 digits starting 34 or 37; 16 starting 4, 51-55, 2221-2720, 6011 or 65; 13 or 19
+//   starting 4), and then Luhn, checked last, passes. The run lives in memory only (the brain's state), never in a stored turn. Keypad digits
+//   and the turn `collect(address)` takes never enter a run (the brain does not scan them).
+// ponytail: a card read straight on into more digits with no word between ("4242 4242 4242 4242 12 27") is one run of 20 and is not caught;
+// the spec judges whole runs to keep ordinary calls (two phone numbers, a phone and a zip) from tripping it. maskVoice still hides the digits.
+import { luhn } from "@/lib/funding/sensitive";
+
+const WORD_DIGITS: Readonly<Record<string, string>> = {
+  zero: "0", oh: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9",
+};
+const WORD = `(?:${Object.keys(WORD_DIGITS).join("|")})`;
+const SPOKEN_RUN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){2,}\\b`, "gi");
+const DIGIT_RUN = /\d(?:[\s.-]*\d){2,}/g;
+
+/** A caller's turn as the model reads it and as it is stored: runs of 3 or more digits or number words are "[number]". */
+export const maskVoice = (text: string) => text.replace(SPOKEN_RUN, "[number]").replace(DIGIT_RUN, "[number]");
+
+const CARD_SHAPE: Readonly<Record<number, RegExp>> = {
+  13: /^4/,
+  15: /^3[47]/,
+  16: /^(?:4|5[1-5]|222[1-9]|22[3-9]\d|2[3-6]\d\d|27[01]\d|2720|6011|65)/,
+  19: /^4/,
+};
+
+/** Whether one whole run of digits is a card number: its length and first digits fit a card, then Luhn. */
+export const isCardRun = (digits: string) => CARD_SHAPE[digits.length]?.test(digits) === true && luhn(digits);
+
+/**
+ * One caller turn read for a card: `run` is the digits carried from the caller's last turn (it ended on digits), "" otherwise. Answers whether
+ * a run that ended in this turn was a card, and the run to carry into the next turn (empty unless this turn ends on digits).
+ */
+export function cardScan(run: string, turn: string): { card: boolean; run: string } {
+  let current = run;
+  let card = false;
+  for (const token of turn.toLowerCase().match(/\d+|\p{L}+(?:['’]\p{L}+)*/gu) ?? []) {
+    const digits = /^\d+$/.test(token) ? token : WORD_DIGITS[token];
+    if (digits !== undefined) {
+      current += digits;
+      continue;
+    }
+    if (isCardRun(current)) card = true;
+    current = "";
+  }
+  if (isCardRun(current)) return { card: true, run: "" };
+  return { card, run: card ? "" : current };
+}

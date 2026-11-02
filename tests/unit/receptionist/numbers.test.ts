@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { cardScan, isCardRun, maskVoice } from "@/lib/receptionist/numbers";
+
+// Task RXa-2 (spec rx-receptionist-spec.md §8.7, NI4): masking a caller's numbers, and card runs (length, first digits, Luhn last).
+
+describe("maskVoice", () => {
+  it("masks every run of 3 or more digits, with spaces, dashes or dots between them", () => {
+    expect(maskVoice("my number is 415 555 1234")).toBe("my number is [number]");
+    expect(maskVoice("call 415-555-1234 or 415.555.1234")).toBe("call [number] or [number]");
+    expect(maskVoice("the code is 123")).toBe("the code is [number]");
+    expect(maskVoice("zip 94110, unit 7")).toBe("zip [number], unit 7");
+  });
+  it("masks every run of 3 or more number words", () => {
+    expect(maskVoice("it's four one five, five five five, one two three four")).toBe("it's [number]");
+    expect(maskVoice("Oh one two")).toBe("[number]");
+  });
+  it("keeps times and short numbers readable", () => {
+    expect(maskVoice("can you come at 2:30 or 10:30?")).toBe("can you come at 2:30 or 10:30?");
+    expect(maskVoice("two or three units, 12 years old")).toBe("two or three units, 12 years old");
+    expect(maskVoice("one two")).toBe("one two");
+  });
+});
+
+describe("card runs (NI4)", () => {
+  const scan = (...turns: string[]) => {
+    let run = "";
+    const cards: boolean[] = [];
+    for (const turn of turns) {
+      const r = cardScan(run, turn);
+      run = r.run;
+      cards.push(r.card);
+    }
+    return cards;
+  };
+
+  it("a card read in four parts, over four turns, is a card at the fourth", () => {
+    expect(scan("4242", "4242", "4242", "4242")).toEqual([false, false, false, true]);
+    expect(scan("my card is 4242 4242", "4242 4242")).toEqual([false, true]);
+  });
+  it("an Amex read 4-6-5, and number words", () => {
+    expect(scan("3782", "822463", "10005")).toEqual([false, false, true]);
+    expect(scan("five five five five five five five five five five five five four four four four")).toEqual([true]);
+    expect(scan("4242 4242 4242 4242 is the card")).toEqual([true]); // the run ends at a word
+  });
+  it("each network's lengths and first digits, Luhn checked last", () => {
+    for (const digits of ["4242424242424242", "4222222222222", "378282246310005", "371449635398431", "5555555555554444", "2223003122003222", "6011111111111117",
+      "6500000000000002", "4000000000000000006"])
+      expect(isCardRun(digits), digits).toBe(true);
+    // Luhn fails
+    expect(isCardRun("4242424242424241")).toBe(false);
+    // Luhn passes, but no card has this length and these first digits
+    for (const digits of ["5655555555554443", "2220003122003225", "2721003122003229", "3530111333300000", "415555123494116", "5555555555554", "5555555555555555556",
+      "42424242424242", "424242424242424242", "", "4242"])
+      expect(isCardRun(digits), digits).toBe(false);
+  });
+  it("a phone number plus a zip, an address, a 10-digit serial and two phone numbers are not cards", () => {
+    expect(scan("415 555 1234, 94116")).toEqual([false]); // 15 digits that pass Luhn, but not 34 or 37
+    expect(scan("415 555 1234", "94110")).toEqual([false, false]);
+    expect(scan("1234 Main Street, apartment 4242 4242")).toEqual([false]);
+    expect(scan("the serial is 4242424242")).toEqual([false]);
+    expect(scan("415 555 1234 and 415 555 9876")).toEqual([false]);
+    expect(scan("4155551234 4155559876")).toEqual([false]); // one run of 20
+  });
+  it("any other word ends the run: digits a turn ends on carry over, a turn that starts with a word drops them", () => {
+    expect(cardScan("", "my card is 4242 4242")).toEqual({ card: false, run: "42424242" });
+    expect(cardScan("42424242", "thanks, 4242 4242")).toEqual({ card: false, run: "42424242" });
+    expect(cardScan("42424242", "4242 4242 thanks")).toEqual({ card: true, run: "" });
+    expect(cardScan("4242", "okay")).toEqual({ card: false, run: "" });
+  });
+});

@@ -13,6 +13,7 @@ import {
   touchesTopic,
   UNLOCK_AT,
   unlockWords,
+  VISIT,
 } from "@/lib/conversations/autopilot-rules";
 import { autoRequestId } from "@/lib/conversations/autopilot";
 
@@ -99,6 +100,22 @@ describe("replyProblem", () => {
     expect(replyProblem("We close at 5:00 PM today. Thanks for asking!", thread, hours)).toBeNull();
     // a time the thread itself holds is still fine for a visit
     expect(replyProblem("See you Thursday between 8 and 10 am.", thread, hours)).toBeNull();
+  });
+  // Task RXa-2 (spec rx §8.3, NI8): the receptionist passes its own topic test; Auto-pilot's default stays touchesTopic
+  it("takes the topic test as a parameter, touchesTopic by default", () => {
+    expect(replyProblem("The estimate is free.", thread)).toBe("topic");
+    expect(replyProblem("The estimate is free.", thread, "", () => false)).toBeNull();
+    expect(replyProblem("Thanks for calling.", thread, "", () => true)).toBe("topic");
+    expect(replyProblem("See you Friday.", thread, "", () => false)).toBe("unsure");
+  });
+  // C178 (RXa-2, NI8): a visit promised as sending someone out, heading over or swinging by is never an hours statement; VISIT feeds only
+  // this rule, so a sentence about a visit with no day or time passes
+  it("a visit promised in other words at an opening time is unsure; a visit with no time passes", () => {
+    const hours = "Open now, until 5:00 PM today. Hours (America/Chicago): Monday 8:00 AM to 5:00 PM; Friday 8:00 AM to 5:00 PM; Sunday closed.";
+    for (const reply of ["We open at 8:00 AM and can send someone out.", "We open at 8:00 AM and can head over.", "We open at 8:00 AM, so we can swing by."])
+      expect(replyProblem(reply, thread, hours), reply).toBe("unsure");
+    expect(VISIT.test("Would you like to book a visit?")).toBe(true);
+    expect(replyProblem("Would you like to book a visit?", thread, hours)).toBeNull();
   });
 });
 

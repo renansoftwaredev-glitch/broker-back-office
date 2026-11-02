@@ -216,6 +216,28 @@ describe("cost", () => {
     expect(aiCostMicrocents("claude-opus-5-5", { input: 1, output: 1 })).toBe(2_400);
     expect(aiCostMicrocents("claude-unknown-9", { input: 1, output: 1 })).toBe(6_000); // the dearest row
   });
+  // Task RXa-2 (spec rx §7.4): prompt caching's prices: a 5-minute write 1.25 times the input price, a 1-hour write 2 times, a read 0.1 times,
+  // at the prompt's own length step (fresh input, writes and reads together), rounded up so the cap is never under-counted
+  it("cache writes and reads are priced from the input price of the prompt's step", () => {
+    // one call's first turn on Haiku 5.5: 16,000 written ($0.125/M) + 1,000 fresh ($0.10/M) + 60 out ($0.50/M)
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 1_000, output: 60, cacheWrite: 16_000 })).toBe(200_000 + 10_000 + 3_000);
+    // a later turn: the 16,000 read ($0.01/M)
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 1_000, output: 60, cacheRead: 16_000 })).toBe(16_000 + 10_000 + 3_000);
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 0, output: 0, cacheWrite1h: 1_000 })).toBe(20_000);
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 0, output: 0, cacheWrite: 1 })).toBe(13); // 12.5, rounded up
+    expect(aiCostMicrocents("claude-sonnet-5-5", { input: 0, output: 0, cacheWrite: 1, cacheWrite1h: 1, cacheRead: 1 })).toBe(250 + 400 + 20);
+    // cached tokens count toward Haiku's 100,000-token step
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 10_000, output: 0, cacheRead: 90_000 })).toBe(10_000 * 10 + 90_000);
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 10_000, output: 0, cacheRead: 90_001 })).toBe(10_000 * 50 + 90_001 * 5);
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 1, output: 0, cacheWrite: 100_000 })).toBe(50 + 100_000 * 62.5);
+  });
+
+  it("every kind counts the cache tokens Claude reports", async () => {
+    const { client } = fake({ text: JSON.stringify({ label: "praise" }), usage: { input_tokens: 1_000, output_tokens: 200, cache_creation_input_tokens: 300, cache_read_input_tokens: 2_000 } });
+    const out = await runAiStep({ kind: "classify", input: {}, guardrails: [], labels: ["praise"], client });
+    expect(out.costMicrocents).toBe(aiCostMicrocents("claude-haiku-5-5", { input: 1_000, output: 200, cacheWrite: 300, cacheRead: 2_000 }));
+    expect(out.costMicrocents).toBe(10_000 + 10_000 + 3_750 + 2_000);
+  });
 
   it("a fallback-served answer is priced per model that ran", async () => {
     const usage = {

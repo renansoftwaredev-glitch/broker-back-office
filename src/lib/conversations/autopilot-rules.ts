@@ -34,7 +34,9 @@ export const HANDOVER_WORDS: Record<HandoverReason, string> = {
   outreach: "the contact is a prospect from outreach, and a person answers every prospect",
 };
 
-const PERSON = /\b(?:person|human|agent|manager|representative|operator|call me|(?:talk|speak) (?:to|with) (?:someone|somebody|anyone|a real))\b/i;
+// Task RXa-2 (spec rx §8.5, M12): the receptionist's voice test is this list without "agent" and "call me"
+export const PERSON_PHRASES: readonly string[] = ["person", "human", "agent", "manager", "representative", "operator", "call me", "(?:talk|speak) (?:to|with) (?:someone|somebody|anyone|a real)"];
+const PERSON = new RegExp(`\\b(?:${PERSON_PHRASES.join("|")})\\b`, "i");
 // review m4: also expensive, cheap, afford, rates, dollars, budget, cash, and "free" as a price ("is free", "for free"; not "free to")
 const TOPIC =
   /\$|\bhow much\b|\b(?:price|prices|pricing|cost|costs|fee|fees|charge|charges|pay|paying|payment|payments|refund|refunds|invoice|invoices|bill|billing|quote|quotes|estimate|estimates|discount|deposit|money|financing|finance|loan|loans|credit|funding|fund|lender|expensive|inexpensive|cheap|cheaper|cheapest|afford|affordable|rate|rates|dollar|dollars|budget|cash)\b|\bfree\b(?!\s+to\b)/i;
@@ -59,16 +61,20 @@ const norm = (text: string) => text.toLowerCase().replace(/[\s.]/g, "");
 
 const CALENDAR = new RegExp(`^(?:${DAYS}|${MONTHS})$`, "i");
 
-// re-review r1-1: a sentence that states the business's hours, and one that promises a visit
+// re-review r1-1: a sentence that states the business's hours, and one that promises a visit. Task RXa-2 (NI8, C178): VISIT also holds
+// "send someone out", "head over" and "swing by", and feeds only replyProblem's hours rule (the receptionist's sentence check too): it holds
+// "book" and "visit", so it never fails a sentence by itself
 const HOURS_TALK = /\b(?:open|opens|opening|close|closes|closing|closed|hours)\b/i;
-const VISIT = /\b(?:come|coming|be there|arrive|arriving|visit|technician|tech|crew|appointment|book|booked|schedule|scheduled|see you|stop by|drop by|on the way)\b/i;
+export const VISIT =
+  /\b(?:come|coming|be there|arrive|arriving|visit|technician|tech|crew|appointment|book|booked|schedule|scheduled|see you|stop by|drop by|on the way|send someone out|head over|swing by)\b/i;
 
 /** A reply that names a day or time the thread does not hold is unsure; one about money or funding is a topic; else null. Review m3 and
  *  re-review r1-1: the business's own hours (`hours`, the AI's business.hours) hold a time or "today" only in a sentence that states the hours
  *  as hours ("We close at 5:00 PM today") and promises no visit ("A technician can be there at 8:00 AM" hands over); never a day or month
- *  name ("See you Friday" hands over). A time the thread itself holds is fine anywhere. */
-export function replyProblem(reply: string, thread: string, hours = ""): "unsure" | "topic" | null {
-  if (touchesTopic(reply)) return "topic";
+ *  name ("See you Friday" hands over). A time the thread itself holds is fine anywhere. Task RXa-2 (NI8): `topic` is the money test: the
+ *  receptionist's voice variant (src/lib/receptionist/checks.ts), or Auto-pilot's touchesTopic by default. */
+export function replyProblem(reply: string, thread: string, hours = "", topic: (text: string) => boolean = touchesTopic): "unsure" | "topic" | null {
+  if (topic(reply)) return "topic";
   const held = norm(thread);
   const fromHours = norm(hours);
   for (const sentence of reply.split(/(?<=[.!?])\s+(?=[A-Z])/)) {

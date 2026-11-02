@@ -1,0 +1,100 @@
+// Task RXa-2 (spec rx-receptionist-spec.md §8.3, §8.5, §9.4, §10.1, §10.8; NI7, NI8, M1, M12; EN514 Q2, Q4): the receptionist's word checks.
+// Every model sentence passes sentenceProblem before it becomes audio (a failed one is never spoken); every fixed line passes wordProblem
+// (lines.ts). What a caller says is read here before the model: life-safety phrases, "are you a person?", a request for a person, money.
+// Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
+import { AMOUNT } from "@/lib/ai/step";
+import { linkLike } from "@/lib/ai/link-like";
+import { PERSON_PHRASES, replyProblem, touchesTopic } from "@/lib/conversations/autopilot-rules";
+import { claimProblems, vendorProblem } from "@/lib/funding/claims";
+
+// ---------------------------------------------------------------- what the receptionist may say
+
+// §7.3: the speech vendors, named only in the adapter files, the env checklist and agency-only Settings; never to a caller
+export const RECEPTIONIST_VENDORS = ["Deepgram", "Twilio", "Retell", "Polly"] as const;
+const SPEECH_VENDOR = new RegExp(`(?<![\\p{L}\\p{N}])(?:${RECEPTIONIST_VENDORS.join("|")})(?![\\p{L}\\p{N}])`, "iu");
+// the receptionist's own words, not TOOL_WORDS ("chatbot" only), which client copy shares
+const BOT = /(?<![\p{L}\p{N}])(?:ro)?bots?(?![\p{L}\p{N}])/iu;
+// M1: an amount said in words: number words next to a money word ("fifty dollars", "two grand", "ninety-nine cents"); digits before "cents"
+// or "grand" too (AMOUNT has the rest: "$40", "40 bucks")
+const NUMBER_WORD =
+  "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|few|couple|several|half)";
+const SPOKEN_AMOUNT = new RegExp(`\\b${NUMBER_WORD}(?:[\\s-]+(?:and[\\s-]+)?${NUMBER_WORD})*[\\s-]+(?:dollars?|bucks|cents?|grand)\\b|\\d[\\d,.]*\\s*(?:cents?|grand)\\b`, "i");
+
+export type WordProblem = "claims" | "vendor" | "bot" | "amount" | "link";
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The first word check a line fails, or null: a promise or a tool word (claimProblems, TOOL_WORDS), a vendor, "bot" or "robot", an amount
+ *  in digits or words, a link, email or phone number. The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). */
+export function wordProblem(text: string, business = ""): WordProblem | null {
+  const own = business.trim() ? text.replace(new RegExp(escape(business.trim()), "gi"), " ") : text;
+  if (claimProblems(own).length > 0) return "claims";
+  if (vendorProblem(own) || SPEECH_VENDOR.test(own)) return "vendor";
+  if (BOT.test(own)) return "bot";
+  if (AMOUNT.test(own) || SPOKEN_AMOUNT.test(own)) return "amount";
+  if (linkLike(own) !== null) return "link";
+  return null;
+}
+
+/** §8.5 (I1): the voice topic test: Auto-pilot's touchesTopic once the words of the client's own active service names are taken out, so "I
+ *  need a roof estimate" and "the free consultation" book normally where those are services. */
+export function voiceTopic(serviceNames: readonly string[]): (text: string) => boolean {
+  const own = new Set(serviceNames.flatMap((name) => name.toLowerCase().match(/\p{L}+/gu) ?? []));
+  return (text) => touchesTopic(text.replace(/\p{L}+/gu, (word) => (own.has(word.toLowerCase()) ? " " : word)));
+}
+
+/** §8.3: the first problem of one model sentence, or null: the word checks, then replyProblem with the voice topic test (no day or time the
+ *  call, the hours or a tool result do not hold; VISIT and C178's phrases feed only its hours rule, NI8). */
+export function sentenceProblem(sentence: string, p: { business: string; thread: string; hours: string; services: readonly string[] }): WordProblem | "unsure" | "topic" | null {
+  return wordProblem(sentence, p.business) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services));
+}
+
+// ---------------------------------------------------------------- what the caller says (code reads it first, never the model)
+
+const VOICE_PERSON = new RegExp(`\\b(?:${PERSON_PHRASES.filter((phrase) => phrase !== "agent" && phrase !== "call me").join("|")})\\b`, "i");
+/** §8.5 (M12): a request for a person, by voice: "my insurance agent said" and "call me back tomorrow" are not. */
+export const asksForPersonVoice = (text: string) => VOICE_PERSON.test(text);
+
+const ASKS_WHO = /\b(?:are you|is this|is that|is it|was that|am i (?:talking|speaking) (?:to|with))\b/i;
+const AI_WORDS = /(?<![\p{L}])(?:a\.i\.?|ai|artificial intelligence|robot|bot|machine|computer|automated|recording)(?![\p{L}])/iu;
+const PERSON_WORDS = /\b(?:person|human|real|live|someone|somebody)\b/i;
+/** §10.1 (EN514 Q4): "Is this AI?" (or a robot, a recording) is "ai"; "Are you a real person?" is "person"; else null. */
+export function identityQuestion(text: string): "ai" | "person" | null {
+  if (!ASKS_WHO.test(text)) return null;
+  if (AI_WORDS.test(text)) return "ai";
+  return PERSON_WORDS.test(text) ? "person" : null;
+}
+
+const FUNDING = /\b(?:financing|finance|finances|loan|loans|credit|funding|fund|funds|lender|lenders)\b/i;
+const PRICE = /\$|\bhow much\b|\b(?:price|prices|pricing|cost|costs|fee|fees|charge|charges|rate|rates|expensive|inexpensive|cheap|cheaper|cheapest|afford|affordable)\b/i;
+/** §8.5: a caller's money question: "price" gets the price line (EN514 Q2: no price is ever spoken; not a handover); "topic" (funding, credit,
+ *  loans, payments, refunds and the rest) hands over; null when the voice topic test passes. */
+export function moneyQuestion(text: string, serviceNames: readonly string[]): "price" | "topic" | null {
+  if (!voiceTopic(serviceNames)(text)) return null;
+  if (FUNDING.test(text)) return "topic";
+  return PRICE.test(text) ? "price" : "topic";
+}
+
+// §9.4 (NI7) [A]: life-safety phrases, never single words. End-call phrases only on templates with the gas script (HVAC, plumbing); danger
+// phrases on every template. "gas water heater", "gas furnace tune-up", "smoke detector keeps chirping", "fireplace" and "I was fired" are
+// ordinary calls. RXd-1's templates may add phrases; these are the spec's, plus three ways of saying a gas smell [A].
+export const END_CALL_PHRASES = ["smell gas", "smells like gas", "smell of gas", "smelling gas", "gas smell", "gas leak", "carbon monoxide alarm", "co alarm", "furnace is on fire",
+  "smoke coming from"] as const;
+export const DANGER_PHRASES = ["on fire", "can't breathe", "cannot breathe", "not breathing", "someone is hurt", "someone's hurt", "bleeding"] as const;
+
+// lower case, apostrophes dropped ("can't", "cant" and "can’t" are one), anything else that is not a letter or digit a space
+const plain = (text: string) => ` ${text.toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+const holds = (text: string, phrases: readonly string[]) => phrases.some((phrase) => text.includes(plain(phrase)));
+
+/** "end_call" (a gas or carbon-monoxide caller on a gas template: the safety line twice, then the call ends, no transfer by any route),
+ *  "danger" (the 911 line once, the call goes on) or null. */
+export function lifeSafety(text: string, p: { gas: boolean; endCall: readonly string[]; danger: readonly string[] }): "end_call" | "danger" | null {
+  const said = plain(text);
+  if (p.gas && holds(said, p.endCall)) return "end_call";
+  return holds(said, p.danger) ? "danger" : null;
+}
+
+// §10.8 [A]: a yes judged by code: a yes word and no negation ("yes", "sure, go ahead"; never "no", "not yet", "yes, but wait")
+const YES = /\b(?:yes|yeah|yep|yup|sure|okay|ok|correct|please do|go ahead|do it|book it|send it|that works|sounds good|absolutely|of course)\b/i;
+const NO = /\b(?:no|not|nope|don't|dont|do not|never|wait|cancel|stop|hold on)\b/i;
+export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace(/[’]/g, "'"));

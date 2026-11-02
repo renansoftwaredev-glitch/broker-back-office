@@ -1,0 +1,67 @@
+// Task RXa-2 (spec rx-receptionist-spec.md §16.2, §7.5, §7.6, §8.3, §8.4, §10.1; EN514 Q2, Q4): every line the receptionist says that code,
+// not the model, chooses. Each passes the receptionist's word checks (checks.ts wordProblem; tests/unit/receptionist/lines.test.ts) and none
+// can be edited by an owner. No line says a price or an amount (EN514 Q2). Pure.
+
+export const LINES = {
+  // the notice (RXa-3a's TwiML plays it in the phone line's own voice, before any recording or stream; NC1)
+  notice: (business: string, p: { record: boolean; emergencies: boolean; lawFirm: boolean }) =>
+    [
+      `Thanks for calling ${business}.`,
+      p.record ? "This call is recorded and written down." : "This call is written down.",
+      `I'm ${business}'s automated assistant, not a person.`,
+      ...(p.lawFirm ? ["I'm not a lawyer and can't give legal advice."] : []),
+      "You can ask for a person at any time.",
+      ...(p.emergencies ? ["If this is an emergency, press 1."] : []),
+    ].join(" "),
+  opener: (firstName: string | null) => (firstName ? `Hi ${firstName}, how can I help?` : "How can I help?"),
+  // EN514 Q4: "Are you a real person?" gets No; "Is this AI?" gets Yes, both naming the business, never a vendor
+  person: (business: string) => `No, I'm ${business}'s automated assistant, not a person. I can get you a person if you'd like.`,
+  ai: (business: string) => `Yes, I'm ${business}'s automated assistant, not a person.`,
+  gas: "If you smell gas or a carbon monoxide alarm is going off, hang up now, leave the building, and call 911 from outside.",
+  gasPressAgain: "If this is not about gas or carbon monoxide, press 1 again for our on-call team.",
+  danger: "If someone is hurt or in danger, please hang up and call 911 now.",
+  transfer: "Connecting you now.",
+  transferOnCall: "Connecting you to our on-call team now.",
+  transferFailed: "I couldn't reach anyone just now. I'll pass your message to the team.",
+  message: "I'll pass your message to the team.",
+  price: "I can't give prices on the phone. I can text you our booking page, which shows them.",
+  fee: "There is a fee for this visit.",
+  deposit: "That visit is booked on our booking page. I can text you the link.",
+  card: (payLinks: boolean) =>
+    payLinks ? "Please don't read card numbers on this call. I can text you a secure payment link instead." : "Please don't read card numbers on this call. The team will help you with payment.",
+  textConsent: "Can I text that to the number you're calling from? Message and data rates may apply.",
+  textSent: "Done. I've sent it.",
+  textHeld: "I can't text that right now. I'll pass your message to the team.",
+  keypad: "Please type your phone number on the keypad, then press pound.",
+  address: "What's the address for the visit?",
+  thanks: "Thanks.",
+  spanish: "Para español, deje su nombre y número después del tono.",
+  stillThere: "Are you still there?",
+  silenceGoodbye: "I'll let you go now. Please call back any time.",
+  wrapUp: "I need to wrap up soon. Would you like me to take a message or connect you to the team?",
+  reconnect: "Sorry, I lost you for a second. Where were we?",
+  trouble: "Sorry, I'm having trouble right now. Please leave a message after the tone.",
+  goodbye: (business: string) => `Thanks for calling ${business}. Goodbye.`,
+  // §7.6: no model token within 3 seconds
+  oneMoment: "One moment.",
+  // §8.3: a model sentence that fails a check is never spoken; a message is taken instead
+  getSomeone: "Let me get someone to help with that.",
+  gap: "I don't have that answer. I'll pass your question to the team.",
+  // §8.4: times, the read-back and the booking are read by code, never the model
+  times: (spoken: string[]) =>
+    spoken.length === 1 ? `I have ${spoken[0]}.` : `I have ${spoken.slice(0, -1).join(", ")}${spoken.length > 2 ? "," : ""} or ${spoken.at(-1)}.`,
+  readBack: (when: string, service: string) => `That's ${when} for ${service}. Should I book it?`,
+  booked: (when: string) => `You're booked for ${when}.`,
+} as const;
+
+/** "Tuesday at 9 AM", "Tuesday, November 10 at 2:30 PM" (a week or more ahead), in the business's zone: how code reads a time aloud. */
+export function spokenTime(iso: string, zone: string, now: Date): string {
+  const at = new Date(iso);
+  // ICU puts a narrow no-break space before AM and PM; a plain one reads the same
+  const parts = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: zone, ...o }).format(at).replace(/ /g, " ");
+  const weekday = parts({ weekday: "long" });
+  const day = Date.parse(iso) - now.getTime() >= 6 * 86_400_000 ? `${weekday}, ${parts({ month: "long", day: "numeric" })}` : weekday;
+  const minute = parts({ minute: "2-digit" }).padStart(2, "0");
+  const time = parts({ hour: "numeric", ...(minute === "00" ? {} : { minute: "2-digit" }) });
+  return `${day} at ${time}`;
+}
