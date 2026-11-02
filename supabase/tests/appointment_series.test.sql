@@ -473,7 +473,9 @@ select throws_ok($$select appointment_series_start((select id from appointments 
                  'BK020', null, 'a visit that has started never starts a series');
 select throws_ok($$select appointment_series_change(current_setting('test.one')::bigint, 'one', 'move', now() - interval '1 day')$$, 'BK020', null,
                  'one repeating visit never moves into the past');
-update fx set r1 = appointment_series_change(current_setting('test.one')::bigint, 'all', 'move', now() - interval '1 day');
+-- R5d-3: 12 hours back (was a day), so the next visit lands ahead of now whatever the clock changes did (a day back put it on now itself,
+-- in the past, except in the 24 hours after an autumn change, when the test was written)
+update fx set r1 = appointment_series_change(current_setting('test.one')::bigint, 'all', 'move', now() - interval '12 hours');
 reset role;
 select is((select count(*)::int from fx, jsonb_array_elements(r1 -> 'visits') v where v ->> 'problem' = 'PAST'), 1,
           'nor does a series: the visit whose new time has passed stays where it was');
