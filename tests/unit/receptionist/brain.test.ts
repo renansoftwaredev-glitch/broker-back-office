@@ -141,6 +141,51 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
     expect(run([turn("hi", 0), modelTool("collect", { kind: "phone" }), tick(30_000)]).state.collecting).toMatchObject({ kind: "phone" });
   });
 
+  it("a pause mid-number: the caller answers 'Are you still there?' and types on; the whole number is theirs, no menu key (R1-r)", () => {
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), ...typed("415", 3_000), tick(11_700), played(13_000), tick(13_700),
+      turn("yes, sorry, one second", 15_000), sentence("Take your time.", 15_500), done(15_600), ...typed("5551234#", 16_000), tick(25_000), tick(25_001)]);
+    expect(call.said).toEqual([LINES.keypad, LINES.stillThere, "Take your time."]);
+    expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
+    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "4155551234" }]);
+  });
+
+  it("speech during the keypad number restarts its 10 seconds; a keypad prompt cut off by the caller starts them (R1-r)", () => {
+    const talk = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), turn("hang on", 9_000), tick(12_500), key("0", 12_600)]);
+    expect(talk.state.collecting).toMatchObject({ kind: "phone", digits: "0" });
+    const cut = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), { type: "caller_started", now: at(1_800) }, { type: "interrupted", heard: "Please type", now: at(1_900) },
+      tick(11_901), key("0", 12_000)]);
+    expect(cut.state.collecting).toBeNull();
+    expect(ends(cut.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }]);
+  });
+
+  it("after a let-go, a 0 to 3 within 2 seconds of another digit is part of a typed number, never a menu key (R1-r)", () => {
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), ...typed("415", 3_000), tick(13_700), ...typed("5551234", 15_000)]);
+    expect(call.state.collecting).toBeNull();
+    expect(call.said).not.toContain(LINES.gas);
+    expect(call.commands.some((c) => c.type === "end" || (c.type === "tool" && c.request.name === "take_message"))).toBe(false);
+    // a lone key, or one more than 2 seconds after a digit, is still a menu key
+    const lone = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_001), key("5", 14_000), key("0", 16_001)]);
+    expect(ends(lone.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }]);
+  });
+
+  it("a new turn clears a dropped answer, even one code answers itself (m-r3)", () => {
+    const call = run([turn("hello", 0), { type: "caller_started", now: at(500) }, sentence("Sure, I can help.", 900), turn("how much is a tune-up?", 1_500), played(4_000),
+      { type: "caller_started", now: at(6_000) }, turn(" ", 6_300)]);
+    expect(asks(call.commands)).toHaveLength(1);
+  });
+
+  it("asking for the keypad again while it is open keeps the digits and says nothing over the typing (m-r4)", () => {
+    const again = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), turn("okay", 3_000), key("4", 3_500), key("1", 3_800),
+      modelTool("collect", { kind: "phone" }, 4_000), key("5", 4_200), key("#", 4_500)]);
+    expect(again.said).toEqual([LINES.keypad]);
+    expect(tools(again.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "415" }]);
+    const slot = { type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots: [{ start: "2026-11-03T15:00:00.000Z", serviceId: 1 }] }, now: at(1_000) };
+    const book = run([turn("a tune-up", 0), modelTool("find_times", {}, 500), slot, turn("the first", 2_000), modelTool("book", { choice: 1 }, 2_500), key("4", 6_000), key("1", 6_300),
+      turn("sorry", 7_000), modelTool("book", { choice: 1 }, 7_500), key("5", 8_000), key("#", 8_300)], context({ contact: null }));
+    expect(book.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad]);
+    expect(tools(book.commands)).toEqual([{ name: "find_times", input: {}, serviceId: null }, { name: "collect", input: { kind: "phone" }, value: "415" }]);
+  });
+
   it("an empty turn after noise: the caller is no longer speaking, a dropped answer is asked again, and silence still counts (R2)", () => {
     const call = run([turn("hello", 0), { type: "caller_started", now: at(1_000) }, sentence("Sure, I can help.", 1_200), done(1_300), turn("", 1_500), sentence("Sure, I can help.", 2_000)]);
     expect(asks(call.commands).map((c) => (c as { ask: number }).ask)).toEqual([1, 2]);

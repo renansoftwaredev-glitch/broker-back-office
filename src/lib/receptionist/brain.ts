@@ -38,7 +38,8 @@ export const GIVE_UP_MS = 7_000; // and up to 4 s more
 export const WRAP_MS = 11 * 60_000; // §7.5 rule 6, from the session's started_at, across reconnects
 export const LIMIT_MS = 12 * 60_000;
 export const KEY1_AGAIN_MS = 6_000; // §9.2 [A]: the second key 1 on HVAC and plumbing, from when the press-again prompt has played (C2)
-export const KEYPAD_IDLE_MS = 10_000; // [A] (R1): a keypad number with no key this long, from its prompt or the last key, is let go
+export const KEYPAD_IDLE_MS = 10_000; // [A] (R1): a keypad number with nothing from the caller this long, after our last line, is let go
+export const TYPED_GAP_MS = 2_000; // [A] (R1-r): after a let-go, a 0 to 3 this soon after another digit is still a typed number
 export const MAX_SENTENCES = 2; // §7.5 rule 4
 export const MAX_CHARS = 300;
 
@@ -97,8 +98,8 @@ export type Event =
   | { type: "hung_up"; now: number };
 
 type Pending = { name: "book"; choice: number; slot: Slot } | { name: "text_link"; input: { kind: "booking" | "reschedule" | "pay" }; serviceId: number | null };
-// `mark`: a line whose end starts a clock: the press-again prompt of the two-press key 1 (its window, C2), the keypad prompt (R1)
-type Line = { text: string; interruptible: boolean; mark?: "press_again" | "keypad" };
+// `mark`: the press-again prompt of the two-press key 1, whose end opens the second press's window (C2)
+type Line = { text: string; interruptible: boolean; mark?: "press_again" };
 export type State = {
   phase: "listening" | "thinking" | "ended";
   turns: Turn[];
@@ -118,9 +119,11 @@ export type State = {
   lifeSafety: boolean;
   key1Playing: boolean; // key 1 on a gas template: the gas line and the prompt are playing; a press now counts as nothing (C2)
   key1At: number | null; // when the prompt finished playing: the second press's window
-  // R1: the keypad number ends only on # or KEYPAD_IDLE_MS with no key, counted from `since` (the prompt played, or the last key); speech never
-  // ends it, and its digits never reach a key flow
+  // R1, R1-r: the keypad number ends only on # or KEYPAD_IDLE_MS idle, counted from `since`: our last line played (the keypad prompt, "Are you
+  // still there?"), the caller's last turn, a cut-off line, or the last key. Speech never ends it, and its digits never reach a key flow
   collecting: { kind: "phone"; digits: string; since: number | null } | { kind: "address" } | null;
+  letGo: boolean; // R1-r: a keypad number was let go on this call
+  lastDigitAt: number | null; // R1-r: the last digit key, to read a 0 to 3 right after it as typing, not a menu press
   dropped: boolean; // R2: this ask's sentence came while the caller was speaking and was not said
   pending: Pending | null; // a read-back or a text offer waiting for the caller's yes
   waiting: ToolName[]; // tool requests out (a result is taken whenever it comes: a booking made is never lost)
@@ -139,7 +142,7 @@ export type State = {
 export const initialState = (): State => ({
   phase: "listening", turns: [], unplayed: [], callerSpeaking: false, callerTurns: 0, ask: 0, askedAt: 0, answered: false, sentences: 0, chars: 0,
   momentSaid: false, quietSince: null, stillThere: false, cardRun: "", dangerSaid: false, lifeSafety: false, key1Playing: false, key1At: null, collecting: null,
-  pending: null, dropped: false, waiting: [], slots: [], booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], wrapped: false, outcome: "answered",
+  letGo: false, lastDigitAt: null, pending: null, dropped: false, waiting: [], slots: [], booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], wrapped: false, outcome: "answered",
 });
 
 // a later outcome replaces an earlier one only when it says more (an emergency stays an emergency)
@@ -249,6 +252,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       if (event.heard.trim()) s.turns.push({ who: "receptionist", text: event.heard.trim() });
       s.unplayed = [];
       quiet();
+      // R1-r: a keypad prompt the caller cut off never plays to its end: its 10 seconds start now
+      if (s.collecting?.kind === "phone") s.collecting.since = now;
       break;
 
     case "played": {
@@ -259,13 +264,15 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         s.key1Playing = false;
         s.key1At = now;
       }
-      // R1: the keypad prompt has played: the keypad's 10 seconds start now
-      if (line?.mark === "keypad" && s.collecting?.kind === "phone" && s.collecting.since === null) s.collecting.since = now;
+      // R1, R1-r: a line has played while the keypad number is open (its prompt, "Are you still there?"): its 10 seconds start again
+      if (line && s.collecting?.kind === "phone") s.collecting.since = now;
       if (s.unplayed.length === 0 && !s.callerSpeaking) s.quietSince = now;
       break;
     }
 
     case "caller_turn": {
+      // R1-r: the caller is there: an open keypad number's 10 seconds start again (empty turn or not)
+      if (s.collecting?.kind === "phone") s.collecting.since = now;
       // R2: an empty turn (noise) ends the caller's speaking; an answer dropped meanwhile is asked again
       if (!event.text.trim()) {
         s.callerSpeaking = false;
@@ -276,6 +283,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       s.callerSpeaking = false;
+      s.dropped = false; // m-r3: a new turn replaces a dropped answer, whoever answers it
       s.callerTurns += 1;
       s.stillThere = false;
       s.quietSince = null;
@@ -410,7 +418,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         say(LINES.wrapUp);
       }
       // R1: no key for 10 seconds since the keypad prompt played or the last key: the keypad number is let go, so the keys work again
-      if (s.collecting?.kind === "phone" && s.collecting.since !== null && now - s.collecting.since > KEYPAD_IDLE_MS) s.collecting = null;
+      if (s.collecting?.kind === "phone" && s.collecting.since !== null && now - s.collecting.since > KEYPAD_IDLE_MS) {
+        s.collecting = null;
+        s.letGo = true;
+      }
       // C4: key 1 on HVAC or plumbing and no second press within 6 seconds of the prompt: the on-call alert (life safety, an emergency outcome;
       // m10: the same signal as a spoken gas phrase), the goodbye, no transfer
       if (s.key1At !== null && now - s.key1At > KEY1_AGAIN_MS) {
@@ -470,6 +481,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     // R3: a key is the caller acting: the silence clock starts again (I1's rule at the end of step)
     s.quietSince = null;
     s.stillThere = false;
+    // R1-r: after a let-go, a 0 to 3 right after another digit is the rest of a typed number, never a menu press
+    const typing = /^\d$/.test(digit) && s.lastDigitAt !== null && now - s.lastDigitAt <= TYPED_GAP_MS;
+    if (/^\d$/.test(digit)) s.lastDigitAt = now;
     if (s.collecting?.kind === "phone") {
       s.collecting.since = now;
       // the keypad number never enters a card run (NI4)
@@ -480,6 +494,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       } else if (/^\d$/.test(digit) && s.collecting.digits.length < 15) s.collecting.digits += digit;
       return;
     }
+    if (s.letGo && typing && "0123".includes(digit)) return;
     if (digit === "1") {
       if (!ctx.template.emergencies) return;
       if (s.key1Playing) return; // C2: a press while the gas line and the prompt play counts as nothing
@@ -538,8 +553,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         const refused = bookRefusal(call.input.choice, { slots: s.slots, services: ctx.services, booked, contact: ctx.contact !== null });
         if (refused === "deposit") return followUp(LINES.deposit);
         if (refused === "contact") {
+          if (s.collecting?.kind === "phone") return; // m-r4: the keypad number already open keeps its digits, with no prompt over the typing
           s.collecting = { kind: "phone", digits: "", since: null };
-          return say(LINES.keypad, true, "keypad");
+          return say(LINES.keypad);
         }
         if (refused !== null) return handover("unsure");
         const slot = s.slots[call.input.choice - 1]!;
@@ -558,8 +574,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           s.collecting = { kind: "address" };
           return say(LINES.address);
         }
+        if (s.collecting?.kind === "phone") return; // m-r4: the keypad number already open keeps its digits, with no prompt over the typing
         s.collecting = { kind: "phone", digits: "", since: null };
-        return say(LINES.keypad, true, "keypad");
+        return say(LINES.keypad);
       case "set_field":
         if (fieldRefusal(call.input.key, { fields: ctx.fields, existed: ctx.contact?.existed ?? false, verified: ctx.caller.verified }) !== null) return;
         return request(call);
