@@ -111,10 +111,52 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
     expect(call.state.turns).toEqual([{ who: "receptionist", text: LINES.reconnect }]);
   });
 
-  it("a spoken turn ends a keypad number never closed with pound; keys work again (m11)", () => {
-    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), key("4", 2_000), turn("I'd rather not", 3_000), key("0", 4_000)]);
-    expect(call.state.collecting).toBeNull();
-    expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }]);
+  const typed = (digits: string, from: number, gap = 300) => digits.split("").map((d, i) => key(d, from + i * gap));
+
+  it("a keypad number is the caller's to type: speech during it does not end it, so its digits never reach key 1 (R1)", () => {
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), turn("okay", 3_000), ...typed("4155551234#", 4_000)]);
+    expect(call.said).toEqual([LINES.keypad]);
+    expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
+    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "4155551234" }]);
+    // speech during the capture still goes through life safety first (C1)
+    const gas = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), turn("wait, I smell gas", 3_000)]);
+    expect(ends(gas.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
+  });
+
+  it("a slow typist is never hung up on: each key restarts the silence clock and the keypad's 10 seconds (R1, R3)", () => {
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), key("4", 6_000), tick(13_000), key("1", 13_500), tick(21_000), key("5", 21_400),
+      tick(29_000), key("#", 29_500), tick(37_000)]);
+    expect(call.said).toEqual([LINES.keypad]);
+    expect(call.commands.some((c) => c.type === "end" || c.type === "life_safety")).toBe(false);
+    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "415" }]);
+  });
+
+  it("a keypad number with no key for 10 seconds is let go, counted from the prompt; key 0 then works (R1)", () => {
+    const open = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_000), key("0", 12_050)]);
+    expect(open.state.collecting).toMatchObject({ kind: "phone", digits: "0" });
+    const gone = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_001), key("0", 12_100)]);
+    expect(gone.state.collecting).toBeNull();
+    expect(ends(gone.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }]);
+    // not before the prompt has played
+    expect(run([turn("hi", 0), modelTool("collect", { kind: "phone" }), tick(30_000)]).state.collecting).toMatchObject({ kind: "phone" });
+  });
+
+  it("an empty turn after noise: the caller is no longer speaking, a dropped answer is asked again, and silence still counts (R2)", () => {
+    const call = run([turn("hello", 0), { type: "caller_started", now: at(1_000) }, sentence("Sure, I can help.", 1_200), done(1_300), turn("", 1_500), sentence("Sure, I can help.", 2_000)]);
+    expect(asks(call.commands).map((c) => (c as { ask: number }).ask)).toEqual([1, 2]);
+    expect(call.said).toEqual(["Sure, I can help."]);
+    // dropped while the answer still streams: that answer is cancelled and asked again, never said from its middle
+    const midway = run([turn("hello", 0), { type: "caller_started", now: at(1_000) }, sentence("Sure, I can help.", 1_200), turn("", 1_500),
+      { type: "model_sentence", ask: 1, text: "Is it loud?", now: at(1_600) }, sentence("Sure, I can help.", 2_000)]);
+    expect(midway.commands.filter((c) => c.type === "cancel")).toHaveLength(1);
+    expect(midway.said).toEqual(["Sure, I can help."]);
+    const quiet = run([START, played(500), { type: "caller_started", now: at(1_000) }, turn("  ", 1_500), tick(1_500 + SILENCE_MS)]);
+    expect(quiet.said).toEqual(["How can I help?", LINES.stillThere]);
+  });
+
+  it("an address turn ends the card run (n1)", () => {
+    const call = run([turn("my card is 4242 4242", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000), turn("4242 4242", 3_000)]);
+    expect(call.commands.some((c) => c.type === "card")).toBe(false);
   });
 
   it("the safety lines and the card line are never cut by speech (rule 3)", () => {
@@ -247,6 +289,18 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
   it("a reconnect while the gas lines play says them again; the window opens once the prompt has played (m9)", () => {
     const call = run([key("1", 1_000), { type: "reconnected", now: at(3_000) }, played(4_000), key("1", 6_000), played(10_000), played(14_000), key("1", 16_000)]);
     expect(call.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.reconnect, LINES.gas, LINES.gasPressAgain, LINES.transferOnCall]);
+  });
+
+  it("a reconnect after the prompt played says the prompt again; the 6 seconds start again when it has played (n1)", () => {
+    const call = run([key("1", 1_000), played(8_000), played(15_000), { type: "reconnected", now: at(18_000) }, played(19_000), tick(22_000), played(24_000), key("1", 27_000)]);
+    expect(call.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.reconnect, LINES.gasPressAgain, LINES.transferOnCall]);
+    expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" }]);
+  });
+
+  it("a danger phrase and a card in one turn: the 911 line, then the card line", () => {
+    const call = run([turn("someone is hurt, and my card is 4242 4242 4242 4242")]);
+    expect(call.said).toEqual([LINES.danger, LINES.card(false)]);
+    expect(call.commands).toContainEqual({ type: "card" });
   });
 
   it("key 1 on a template without the gas script reaches the on-call team at once; with emergencies off it does nothing", () => {
@@ -436,7 +490,7 @@ describe("the model's tools: code decides (§8.4)", () => {
   it("book with no contact yet takes the number by keypad first", () => {
     const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500)], context({ contact: null }));
     expect(call.said.at(-1)).toBe(LINES.keypad);
-    expect(call.state.collecting).toEqual({ kind: "phone", digits: "" });
+    expect(call.state.collecting).toEqual({ kind: "phone", digits: "", since: null });
   });
 
   it("text_link: only when texting is allowed for this caller, after code's question and a yes (§10.8)", () => {
@@ -456,6 +510,14 @@ describe("the model's tools: code decides (§8.4)", () => {
       { type: "end", next: { kind: "transfer", to: "on_call", category: "urgent" }, outcome: "transferred" },
     ]);
     expect(run([turn("hi", 0), modelTool("transfer", { to: "on_call", category: "emergency" })], context({ open: false })).said).toEqual([LINES.getSomeone]);
+  });
+
+  it("text_link carries the client's service by id, never the model's words (C3)", () => {
+    const allowed = context({ texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
+    const named = run([turn("text me the tune-up page", 0), modelTool("text_link", { kind: "booking", service: "furnace tune up" }), turn("yes", 3_000)], allowed);
+    expect(tools(named.commands)).toEqual([{ name: "text_link", input: { kind: "booking" }, serviceId: 1, value: "yes" }]);
+    const unknown = run([turn("text me the page", 0), modelTool("text_link", { kind: "booking", service: "Tune-up for $89" }), turn("yes", 3_000)], allowed);
+    expect(tools(unknown.commands)).toEqual([{ name: "text_link", input: { kind: "booking" }, serviceId: null, value: "yes" }]);
   });
 
   it("transfer: the team in open hours, else a message; end_call says goodbye with the model's outcome (answered or spam)", () => {

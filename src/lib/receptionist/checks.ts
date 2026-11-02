@@ -62,9 +62,11 @@ export const asksForPersonVoice = (text: string) => VOICE_PERSON.test(text);
 // I5: the asking words, then what the caller may be talking to, and nothing more of the clause ("Are you able to send someone?", "Is it a
 // real emergency?" and "Is that a computer controlled thermostat?" are ordinary questions)
 const AI_IS = "a\\.i\\.?|ai|artificial intelligence|robot|bot|machine|computer|recording|automated";
+// m-r1: a short tail may follow the word ("…a real person right now?", "a human being", "an automated system"); "are you real?" asks too
+const TAIL = "(?:\\s+(?:right now|being|system|voice|thing|or not|or something))?";
 const WHO = new RegExp(
-  `(?<![\\p{L}])(?:are you|is this|is that|is it|was that|am i (?:talking|speaking) (?:to|with))\\s+(?:an?\\s+)?(?:real\\s+|live\\s+|actual\\s+)?` +
-    `(person|human|someone real|somebody real|${AI_IS})(?=\\s*(?:[?.!,]|$)|\\s+or\\b)`,
+  `(?<![\\p{L}])(?:(?:are you|is this|is that|is it|was that|am i (?:talking|speaking) (?:to|with))\\s+(?:an?\\s+)?(?:real\\s+|live\\s+|actual\\s+)?` +
+    `(?:person|human|someone real|somebody real|${AI_IS})|are you real)${TAIL}(?=\\s*(?:[?.!,]|$)|\\s+or\\b)`,
   "iu",
 );
 const AI_WORDS = new RegExp(`(?<![\\p{L}])(?:${AI_IS})(?![\\p{L}])`, "iu");
