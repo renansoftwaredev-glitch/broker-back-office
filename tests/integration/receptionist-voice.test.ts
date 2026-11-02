@@ -129,8 +129,10 @@ const failRpc = (name: string) => {
   });
 };
 // the failures Health counts (webhook_failure_record: app_errors, one row per provider, code and hour)
-const failuresOf = (code: string) =>
-  Number((superuserQuery(`select coalesce(sum(count), 0) as n from public.app_errors where kind = 'webhook' and route = '/api/hooks/twilio' and code = '${code}'`)[0] as { n: number }).n);
+const failuresOf = (code?: string) =>
+  Number(
+    (superuserQuery(`select coalesce(sum(count), 0) as n from public.app_errors where kind = 'webhook' and route = '/api/hooks/twilio'${code ? ` and code = '${code}'` : ""}`)[0] as { n: number }).n,
+  );
 const noticeOf = (rx: Rx, o: { record?: boolean; emergencies?: boolean } = {}) =>
   `>${xmlText(LINES.notice(rx.business, { record: o.record ?? false, emergencies: o.emergencies ?? false, lawFirm: false }))}</Say>`;
 
@@ -556,10 +558,11 @@ test("on a receptionist call the voicemail stays the voicemail, any other record
 
 // ---------------------------------------------------------------- a failure inside the app never drops the caller (EN536, I1)
 
-test("a database failure at key, relay, screen or after answers 200: the trouble line and the voicemail, a hang-up on the screen", async () => {
+test("a database failure at key, relay, screen, after or recorded answers 200: the trouble line and the voicemail, a hang-up on the screen", async () => {
   const rx = await receptionist("Failures", { template: "hvac", forward: [FORWARD], mode: "backup" });
   clearWebhookFailures();
   const before = failuresOf("DB_08006");
+  const all = failuresOf();
   // the key step: an emergency key while the database drops the answered mark
   superuserExec(`update public.phone_numbers set receptionist_mode = 'always' where id = ${rx.numberId}`);
   const sid = callSid();
@@ -592,9 +595,15 @@ test("a database failure at key, relay, screen or after answers 200: the trouble
   afterFails.mockRestore();
   expect(after.status).toBe(200);
   expect(fallbackOf(after.body)).toBe(true);
+  // the voicemail's end (the <Record action>): the Auth Token cannot be read; the message is saved, the call hangs up, never a 500 (EN539, n3)
+  const recordedFails = failRpc("connection_secret_read");
+  const recorded = await voice("recorded", fields(rx, rung, { RecordingUrl: "https://api.twilio.com/x", RecordingDuration: "12" }), rx.account.token);
+  recordedFails.mockRestore();
+  expect(recorded).toEqual({ status: 200, body: '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>' });
   // each failure is logged by its code and counted for Health
-  expect(logged.filter((line) => line[0] === "twilio voice failed").map((line) => (line[1] as { code: string; step: string }).step)).toEqual(["key", "relay", "screen", "after"]);
-  await vi.waitFor(() => expect(failuresOf("DB_08006")).toBe(before + 4), { timeout: 5_000 }); // written after the answer
+  expect(logged.filter((line) => line[0] === "twilio voice failed").map((line) => (line[1] as { code: string; step: string }).step)).toEqual(["key", "relay", "screen", "after", "recorded"]);
+  // written after the answer; the token read's failure reaches the route as the Twilio client's own code, not DB_08006
+  await vi.waitFor(() => expect([failuresOf("DB_08006"), failuresOf()]).toEqual([before + 4, all + 5]), { timeout: 5_000 });
   expect(s.gen).toBe(0);
   clearWebhookFailures();
 });
