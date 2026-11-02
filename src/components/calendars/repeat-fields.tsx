@@ -185,7 +185,7 @@ export function PlanList({ visits, when, action, taken, onTaken, busy }: {
           <legend className="mb-1 font-medium">{SERIES_WORDS.taken}</legend>
           {(["skip", "nearest"] as const).map((t) => (
             <label key={t} className={line}>
-              <input type="radio" className={radio} name={`${id}-taken`} checked={taken === t} disabled={busy} onChange={() => onTaken(t)} />
+              <input type="radio" className={radio} name={`${id}-taken`} checked={taken === t} onChange={() => onTaken(t)} />
               {choices[t]}
             </label>
           ))}

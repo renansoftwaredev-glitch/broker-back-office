@@ -405,7 +405,7 @@ function RepeatDialog({ a, name, timeZone, onClosed, onMade }: { a: BoardAppoint
       const dry = await submit(() => startSeries({ id: a.id, rule, taken: takenNow, dryRun: true }));
       if (dry === null) return;
       setPlan({ key, rule: JSON.stringify(rule), visits: dry.visits });
-      if (dry.visits.some((v) => v.problem || v.moved)) return requestAnimationFrame(() => planBox.current?.focus());
+      if (dry.visits.some((v) => v.problem || v.moved)) return void (plan?.rule !== JSON.stringify(rule) && requestAnimationFrame(() => planBox.current?.focus()));
     }
     const made = await submit(() => startSeries({ id: a.id, rule, taken: takenNow, dryRun: false }));
     if (made === null) return;

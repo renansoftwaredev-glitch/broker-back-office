@@ -206,7 +206,8 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
       const dry = await ask(true);
       if (!dry.ok) return failed(dry);
       setPlan({ key, inputs: planFor, visits: dry.data.visits });
-      if (dry.data.visits.some((v) => v.problem || v.moved)) return requestAnimationFrame(() => planHeading.current?.focus());
+      // the plan takes focus when it first shows; a new choice for taken times keeps focus on that choice
+      if (dry.data.visits.some((v) => v.problem || v.moved)) return void (plan?.inputs !== planFor && requestAnimationFrame(() => planHeading.current?.focus()));
     }
     const made = await ask(false);
     if (!made.ok) return failed(made);
