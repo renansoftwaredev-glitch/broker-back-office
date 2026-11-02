@@ -35,6 +35,12 @@ async function tabTo(page: Page, target: Locator) {
   for (let i = 0; i < 60 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(target).toBeFocused();
 }
+// a radio group is one tab stop: from the radio with focus, the arrow keys move to (and check) the target
+async function arrowTo(page: Page, target: Locator, key = "ArrowRight") {
+  for (let i = 0; i < 20 && !(await target.isChecked()); i++) await page.keyboard.press(key);
+  await expect(target).toBeChecked();
+  await expect(target).toBeFocused();
+}
 const visits = () =>
   sql<{ i: number; local: string; status: string; series: number }>(
     `select a.series_index as i, to_char(a.starts_at at time zone '${ZONE}', 'YYYY-MM-DD HH24:MI') as local, a.status, a.series_id as series
@@ -83,13 +89,13 @@ test.describe.serial("repeating bookings", () => {
     await tabTo(page, dialog.getByLabel("Day", { exact: true }));
     await page.keyboard.type(first.slice(5, 7) + first.slice(8, 10) + first.slice(0, 4)); // month, day, year
     await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue(first);
-    await tabTo(page, dialog.getByRole("radio", { name: "10:00 AM", exact: true }));
-    await page.keyboard.press("Space");
+    await tabTo(page, dialog.getByRole("radio", { name: "8:00 AM", exact: true })); // the free times' one tab stop (none chosen yet: the first)
+    await arrowTo(page, dialog.getByRole("radio", { name: "10:00 AM", exact: true }));
     await tabTo(page, dialog.getByRole("checkbox", { name: "Repeats" }));
     await page.keyboard.press("Space");
     await expect(dialog.getByText(/^Every week on \w+day at 10:00 AM, with no end date$/)).toBeVisible();
-    await tabTo(page, dialog.getByRole("radio", { name: "After a number of visits" }));
-    await page.keyboard.press("Space");
+    await tabTo(page, dialog.getByRole("radio", { name: "Never" }));
+    await arrowTo(page, dialog.getByRole("radio", { name: "After a number of visits" }), "ArrowDown");
     await tabTo(page, dialog.getByLabel("Number of visits"));
     await page.keyboard.press("Control+a");
     await page.keyboard.type("4");
@@ -105,8 +111,8 @@ test.describe.serial("repeating bookings", () => {
     expect(visits()).toEqual([]);
     await checks(page, "the plan", dialog);
     await shot(page, "book-plan-taken-375");
-    await tabTo(page, dialog.getByRole("radio", { name: "Book the nearest free time that day" }));
-    await page.keyboard.press("Space");
+    await tabTo(page, dialog.getByRole("radio", { name: "Leave that visit out" }));
+    await arrowTo(page, dialog.getByRole("radio", { name: "Book the nearest free time that day" }), "ArrowDown");
     await expect(dialog.getByRole("listitem")).toHaveText([/: taken, so .*11:00 AM$/]);
     await shot(page, "book-plan-nearest-375");
     await tabTo(page, dialog.getByRole("button", { name: "Book 10:00 AM and repeat" }));
@@ -138,10 +144,10 @@ test.describe.serial("repeating bookings", () => {
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Move Kim Booker's appointment" });
     await expect(dialog).toBeVisible();
-    await tabTo(page, dialog.getByRole("radio", { name: "11:00 AM", exact: true }));
-    await page.keyboard.press("Space");
-    await tabTo(page, dialog.getByRole("radio", { name: "This and the following visits" }));
-    await page.keyboard.press("Space");
+    await tabTo(page, dialog.getByRole("radio", { name: "8:00 AM", exact: true }));
+    await arrowTo(page, dialog.getByRole("radio", { name: "11:00 AM", exact: true }));
+    await tabTo(page, dialog.getByRole("radio", { name: "This visit only" }));
+    await arrowTo(page, dialog.getByRole("radio", { name: "This and the following visits" }), "ArrowDown");
     await tabTo(page, dialog.getByRole("checkbox", { name: /^Tell Kim Booker/ }));
     await page.keyboard.press("Space"); // no message in this run (the client has no email connected)
     await expect(dialog.getByRole("checkbox", { name: /^Tell Kim Booker/ })).not.toBeChecked();
