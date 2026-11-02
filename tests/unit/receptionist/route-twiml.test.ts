@@ -3,6 +3,7 @@ import {
   callerOf,
   callerVerified,
   FALLBACK_WORDS,
+  keyUrl,
   RECORD_NOTICE,
   receptionistAnswer,
   receptionistFallback,
@@ -11,6 +12,7 @@ import {
   relayUrl,
   screenedAfterUrl,
   screenTwiml,
+  screenUrl,
   VOICE,
   voiceAnswer,
   VOICE_STEPS,
@@ -28,7 +30,8 @@ const say = (text: string) => `<Say voice="${VOICE}" language="en-US">${esc(text
 const SESSION = "6f1c2a0e-0b6e-4c58-9a3e-2d1f0c9b7a11";
 const KEY = "a".repeat(64);
 const recording = `<Start><Recording name="rx" recordingStatusCallback="${APP}/api/hooks/twilio/voice/recording" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"/></Start>`;
-const keyWindow = `<Gather input="dtmf" numDigits="1" timeout="1" action="${APP}/api/hooks/twilio/voice/key" method="POST"/>`;
+// EN536 (I2): the notice's recording choice rides in the key window's signed address
+const keyWindow = (rec: 0 | 1) => `<Gather input="dtmf" numDigits="1" timeout="1" action="${APP}/api/hooks/twilio/voice/key?rec=${rec}" method="POST"/>`;
 const stream = (gen: number, extra = "") =>
   `<Connect action="${APP}/api/hooks/twilio/voice/relay?gen=${gen}"><Stream url="wss://app.test/api/hooks/twilio/receptionist/${SESSION}"><Parameter name="k" value="${KEY}"/>${extra}</Stream></Connect>`;
 
@@ -88,6 +91,11 @@ test("the socket's address is the app's own, on wss, named by the session; relay
   vi.stubEnv("APP_URL", APP);
   expect(relayUrl(3)).toBe(`${APP}/api/hooks/twilio/voice/relay?gen=3`);
   expect(screenedAfterUrl()).toBe(`${APP}/api/hooks/twilio/voice/after?ring=screen`);
+  // EN536 (I2, M5): what the caller and the screened phone were told about recording, signed into the key window's and the screen's address
+  expect(keyUrl(true)).toBe(`${APP}/api/hooks/twilio/voice/key?rec=1`);
+  expect(keyUrl(false)).toBe(`${APP}/api/hooks/twilio/voice/key?rec=0`);
+  expect(screenUrl(true)).toBe(`${APP}/api/hooks/twilio/voice/screen?rec=1`);
+  expect(screenUrl(false)).toBe(`${APP}/api/hooks/twilio/voice/screen?rec=0`);
 });
 
 // §6 step 3 (C3, NC1): the notice is one plain <Say>, first, outside any key prompt; then (emergencies on) a 1-second window for key 1; then
@@ -98,7 +106,7 @@ test("the receptionist's answer: the notice, the key window, the recording, then
     "Thanks for calling Northside Heating. This call is recorded and written down. I'm Northside Heating's automated assistant, not a person. You can ask for a person at any time. If this is an emergency, press 1.",
   );
   const twiml = receptionistAnswer({ notice, session: SESSION, key: KEY, record: true, keyWindow: true });
-  expect(twiml).toBe(`${XML}<Response>${say(notice)}${keyWindow}${recording}${stream(0)}</Response>`);
+  expect(twiml).toBe(`${XML}<Response>${say(notice)}${keyWindow(1)}${recording}${stream(0)}</Response>`);
   const at = (part: string) => twiml.indexOf(part);
   expect(at("<Say")).toBeLessThan(at("<Gather"));
   expect(at("<Gather")).toBeLessThan(at("<Start>"));
@@ -116,6 +124,9 @@ test("emergencies off: no key window; recording off: no recording, and the notic
   expect(twiml).toContain("Ann &amp; Co");
   expect(twiml).not.toContain("<Gather");
   expect(twiml).not.toContain("<Recording");
+  // with emergencies on and recording off, the key window's address says so (EN536, I2)
+  const quiet = LINES.notice("Northside Heating", { record: false, emergencies: true, lawFirm: false });
+  expect(receptionistAnswer({ notice: quiet, session: SESSION, key: KEY, record: false, keyWindow: true })).toBe(`${XML}<Response>${say(quiet)}${keyWindow(0)}${stream(0)}</Response>`);
 });
 
 // §9.2: a key in the window: the recording starts (when on) and the stream opens with the key for the brain; a reconnect (§7.5 rule 9)
@@ -128,33 +139,37 @@ test("the key step's and relay's stream: the generation in relay's address, the 
   expect(receptionistStream({ session: SESSION, key: KEY, gen: 2, record: false })).toBe(`${XML}<Response>${stream(2)}</Response>`);
 });
 
-// §6 steps 3-4: a step with no live session for it plays the plain apology and the voicemail; C287 puts the gas line first
-test("the plain fallback: the apology, then the greeting and the voicemail; anything asked for goes first", () => {
+// §6 steps 3-4 (EN536, M1): a step with no live session for it plays the trouble line and the voicemail, one sentence asking for a
+// message (never "try again later"); C287 puts the gas line first
+test("the plain fallback: the trouble line, then the voicemail; anything asked for goes first", () => {
   const urls = { recorded: `${APP}/api/hooks/twilio/voice/recorded`, recording: `${APP}/api/hooks/twilio/voice/recording` };
   const record = `<Record maxLength="120" playBeep="true" action="${urls.recorded}" recordingStatusCallback="${urls.recording}"/>`;
-  const greeting = "You've reached Northside Heating. We can't answer right now. Please leave a message after the tone.";
-  expect(receptionistFallback(greeting, urls)).toBe(`${XML}<Response>${say(FALLBACK_WORDS)}${say(greeting)}${record}<Hangup/></Response>`);
-  expect(receptionistFallback(greeting, urls, [LINES.gas])).toBe(`${XML}<Response>${say(LINES.gas)}${say(FALLBACK_WORDS)}${say(greeting)}${record}<Hangup/></Response>`);
+  expect(LINES.trouble).toBe("Sorry, I'm having trouble right now. Please leave a message after the tone.");
+  expect(receptionistFallback(urls)).toBe(`${XML}<Response>${say(LINES.trouble)}${record}<Hangup/></Response>`);
+  expect(receptionistFallback(urls, [LINES.gas])).toBe(`${XML}<Response>${say(LINES.gas)}${say(LINES.trouble)}${record}<Hangup/></Response>`);
+  expect(receptionistFallback(urls)).not.toContain(FALLBACK_WORDS);
 });
 
 // §9.1 (I8, EN310's pattern): in backup mode each forward phone hears a screen and takes the call only by pressing 1; it carries no
 // "answered" callback, so a voicemail pickup never marks the call answered. Browsers ring as today (a browser answer is a person)
 test("the screen: who the call is for, the recording line only when the number records, press 1 within 8 seconds, else the leg hangs up", () => {
-  const gather = `<Gather numDigits="1" timeout="8" action="${APP}/api/hooks/twilio/voice/screen" method="POST">`;
-  expect(screenTwiml("Northside Heating", true)).toBe(`${XML}<Response>${gather}${say("Call for Northside Heating. This call is recorded. Press 1 to take it.")}</Gather><Hangup/></Response>`);
-  expect(screenTwiml("Northside Heating", false)).toBe(`${XML}<Response>${gather}${say("Call for Northside Heating. Press 1 to take it.")}</Gather><Hangup/></Response>`);
+  const gather = (rec: 0 | 1) => `<Gather numDigits="1" timeout="8" action="${APP}/api/hooks/twilio/voice/screen?rec=${rec}" method="POST">`;
+  expect(screenTwiml("Northside Heating", true)).toBe(`${XML}<Response>${gather(1)}${say("Call for Northside Heating. This call is recorded. Press 1 to take it.")}</Gather><Hangup/></Response>`);
+  expect(screenTwiml("Northside Heating", false)).toBe(`${XML}<Response>${gather(0)}${say("Call for Northside Heating. Press 1 to take it.")}</Gather><Hangup/></Response>`);
   for (const recorded of [true, false]) expect(wordProblem(`Call for Northside Heating.${recorded ? " This call is recorded." : ""} Press 1 to take it.`)).toBeNull();
 });
 
 test("the screened ring: each forward number runs the screen, browsers report their answer, and the Dial's end comes to the screened after", () => {
   const urls = { after: `${APP}/api/hooks/twilio/voice/after`, recorded: `${APP}/api/hooks/twilio/voice/recorded`, recording: `${APP}/api/hooks/twilio/voice/recording`, leg: `${APP}/api/hooks/twilio/voice/leg` };
   const n = { forward_to: ["+13125550100", "+13125550101"], ring_seconds: 20, voicemail_greeting: null, record_calls: true, record_notice: RECORD_NOTICE };
-  const screen = (e164: string) => `<Number url="${APP}/api/hooks/twilio/voice/screen">${e164}</Number>`;
+  // EN536 (M5): the Dial's recording choice (record_calls at `in`) rides in the screen's signed address
+  const screen = (e164: string, rec: 0 | 1 = 1) => `<Number url="${APP}/api/hooks/twilio/voice/screen?rec=${rec}">${e164}</Number>`;
   const browser = `<Client statusCallbackEvent="answered" statusCallback="${urls.leg}"><Identity>uA-c7</Identity><Parameter name="contact" value="42"/></Client>`;
   const record = ` record="record-from-answer-dual" recordingStatusCallback="${urls.recording}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`;
   expect(voiceAnswer(n, "Northside Heating", urls, { browsers: ["uA-c7"], contactId: 42 }, true)).toBe(
     `${XML}<Response>${say(RECORD_NOTICE)}<Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after?ring=screen"${record}>${screen("+13125550100")}${screen("+13125550101")}${browser}</Dial></Response>`,
   );
+  expect(voiceAnswer({ ...n, record_calls: false }, "Northside Heating", urls, { browsers: [], contactId: null }, true)).toContain(screen("+13125550100", 0));
   // not screened: today's ring, unchanged
   expect(voiceAnswer(n, "Northside Heating", urls, { browsers: [], contactId: null })).toContain(`<Number statusCallbackEvent="answered" statusCallback="${urls.leg}">+13125550100</Number>`);
 });

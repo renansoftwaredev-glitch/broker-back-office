@@ -14,6 +14,7 @@ import {
   defaultGreeting,
   FALLBACK_WORDS,
   HANG_UP,
+  keyUrl,
   NOT_TAKING_CALLS,
   outStatusUrl,
   receptionistAnswer,
@@ -23,6 +24,7 @@ import {
   sayOnly,
   screenedAfterUrl,
   screenTwiml,
+  screenUrl,
   twiml,
   VOICE_STEPS,
   type VoiceStep,
@@ -87,18 +89,23 @@ import { failureCode } from "@/lib/sync/worker";
 //   after     ?ring=screen (the screened ring): the call's answered mark decides, not DialCallStatus (a forward phone's voicemail completes a
 //             Dial too); nothing is written before the receptionist is tried (C286), so a caller who hangs up during its notice is still a
 //             missed call (status); a hand-off, or a caller already gone, takes today's voicemail
-//   screen    a forward phone answered the screened ring (found by ParentCallSid, as leg): the screen; a press of 1 marks the call answered
-//             and bridges; any other key, or anything not live, hangs that leg up (an empty answer would bridge it)
-//   key       a key in the 1-second window after the notice: only the notice's own session (generation 0, its key never used) gets
-//             through; the call becomes the receptionist's (Nm1), the recording starts when on, and a new stream carries the key to the
-//             brain. No minute left (C287): the gas line first on a gas template's key 1, then the plain fallback
+//   screen    ?rec=0|1, a forward phone answered the screened ring (found by ParentCallSid, as leg): the screen, saying the call is recorded
+//             only on its mark (the Dial's own choice at `in`, EN536 M5); a press of 1 marks the call answered and bridges; any other key,
+//             or anything not live, hangs that leg up (an empty answer would bridge it)
+//   key       ?rec=0|1, a key in the 1-second window after the notice: only the notice's own session (generation 0, its key never used) gets
+//             through; the call becomes the receptionist's (Nm1), the recording starts only when the notice announced it (its mark, never
+//             a fresh read of the settings, EN536 I2), and a new stream carries the key to the brain. No minute left (C287): the gas line
+//             first on a gas template's key 1, then the plain fallback
 //   relay     ?gen=N, the end of the stream at generation N: the session's next (hang up, the voicemail; a transfer is RXa-4's and takes the
 //             voicemail until then); no next and a socket that claimed: one reconnect with a new key (NI1), a second drop or one after 11
 //             minutes the voicemail; a socket that never claimed (a refused upgrade), no live session, or another generation: the plain
-//             fallback (FALLBACK_WORDS, then the voicemail), never the receptionist (NC1)
+//             fallback (the trouble line and the voicemail, EN536 M1), never the receptionist (NC1)
 //   recording RecordVerb is the voicemail, DialVerb the call's recording; any other source is the receptionist's <Start><Recording> on a
 //             call with a session: the call's recording [A until RXa-0b reads the value]. No transcript is asked of Twilio on a call the
 //             receptionist handled (its own transcript is the call's one row, RXa-5)
+// EN536 (I1): a failure inside the app at key, relay, screen or after answers 200 whatever its kind (recorded for Health all the same):
+// Twilio neither retries an action or <Number url> request nor uses the number's fallback for it (task-83-verify.md rows 65-67), so a 500
+// would cut the caller off. key and relay answer the plain fallback, the screen a hang-up, after its apology.
 export const maxDuration = 60;
 
 const MAX_BODY = 65_536; // [A] a voice request is a few kilobytes
@@ -129,7 +136,6 @@ type ByCall = Owner & {
   provider_call_id: string;
   out_key_sha256: string | null;
   handled_by: string | null;
-  phone_number_id: number | null;
 };
 type OutCall = Owner & { id: number; provider_call_id: string; out_key_sha256: string | null };
 type NumberRow = {
@@ -173,12 +179,15 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     // RXa-3a: the end of a screened team ring, and the end of the receptionist's stream at its generation (both in the signed address)
     const screened = step === "after" && address.get("ring") === "screen";
     const gen = step === "relay" ? (address.get("gen") ?? "") : null;
+    // EN536 (I2, M5): what the notice (key) or the ring (screen) said about recording, 0 or 1, in the signed address
+    const rec = step === "key" || step === "screen" ? (address.get("rec") ?? "") : null;
     const byCall = BY_CALL[step] ?? (browserEnd ? "CallSid" : undefined);
     const callSid = byCall ? (params[byCall] ?? "") : (params.CallSid ?? "");
     if (out) {
       if (!OUT_ID.test(out.id) || !OUT_KEY.test(out.key)) return plain(step);
     } else if (byCall ? !CALL.test(callSid) : !E164.test(params.To ?? "")) return refused();
     if (gen !== null && !GEN.test(gen)) return refused();
+    if (rec !== null && rec !== "0" && rec !== "1") return refused();
 
     const admin = createAdminSupabase();
     // the one cross-client lookup (ruling 53): the client that owns the called number, or (recording, leg) the call `in` recorded, or (a call
@@ -200,7 +209,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     } else if (byCall) {
       const { data: found, error } = await admin
         .from("calls")
-        .select("id, client_id, direction, way, provider_call_id, out_key_sha256, handled_by, phone_number_id, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
+        .select("id, client_id, direction, way, provider_call_id, out_key_sha256, handled_by, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
         .eq("provider", "twilio")
         .eq("provider_call_id", callSid)
         .limit(2);
@@ -251,7 +260,9 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           ? screenedAfterUrl()
           : gen !== null
             ? relayUrl(Number(gen))
-            : voiceStepUrl(step);
+            : rec !== null
+              ? (step === "key" ? keyUrl : screenUrl)(rec === "1")
+              : voiceStepUrl(step);
     if (!twilioSignatureMatches(token, signed, params, signature)) {
       // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
       if (signature) noteWebhook("twilio", String(owner.client_id), true);
@@ -287,8 +298,8 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
 
     // ---- RXa-3a: the receptionist's reads and answers (every one through this client's scopedDb)
     const voicemail = () => xml(voicemailTwiml(number?.voicemail_greeting ?? defaultGreeting(business), voiceUrls()));
-    // §6 steps 3-4: no live session behind the step: the plain apology, then the voicemail; never the receptionist (NC1)
-    const fallback = (first: string[] = []) => xml(receptionistFallback(number?.voicemail_greeting ?? defaultGreeting(business), voiceUrls(), first));
+    // §6 steps 3-4: no live session behind the step: the trouble line, then the voicemail (EN536 M1); never the receptionist (NC1)
+    const fallback = (first: string[] = []) => xml(receptionistFallback(voiceUrls(), first));
     const settingsOf = async () => {
       const read = await db.select("receptionist_settings", "record, template_key").maybeSingle();
       if (read.error) throw new DbError("read the receptionist's settings", read.error.code);
@@ -429,11 +440,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           // §9.1 (I8): a forward phone answered the screened ring. Its first request is the screen; only a press of 1 marks the call answered
           // and bridges it (an empty answer); any other key hangs that leg up, and silence or a voicemail falls through the Gather to its
           // hang-up, so the other phones ring on and the call can still reach the receptionist
-          if (params.Digits === undefined) {
-            const read = byCallRow?.phone_number_id ? await db.select("phone_numbers", "record_calls").eq("id", byCallRow.phone_number_id).maybeSingle() : null;
-            if (read?.error) throw new DbError("read the number", read.error.code);
-            return xml(screenTwiml(business, (read?.data as { record_calls: boolean } | null)?.record_calls === true));
-          }
+          if (params.Digits === undefined) return xml(screenTwiml(business, rec === "1")); // the Dial's own choice (EN536 M5)
           if (params.Digits !== "1") return xml(HANG_UP);
           await record({ answered: true });
           return xml(twiml(""));
@@ -455,7 +462,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           // the window ended the notice's TwiML before its stream, so the stream opens here with a new key (an unused one: no reconnect)
           const key = await rotate(s.id);
           if (!key) return fallback();
-          return xml(receptionistStream({ session: s.id, key, gen: s.socket_gen + 1, record: settings.record, digit }));
+          return xml(receptionistStream({ session: s.id, key, gen: s.socket_gen + 1, record: rec === "1", digit })); // what the notice said (I2)
         }
         case "relay": {
           // §6 step 8, §7.5 rule 9 (NI1): the stream at generation `gen` ended. A caller already gone needs nothing
@@ -484,11 +491,21 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     return failedInside(
       code,
       (status) =>
-        // RXa-3a: the caller is on the line at key and relay too (never silence); a screen's leg hangs up, never bridges
+        // RXa-3a, EN536 (I1): the caller is on the line at key and relay: the trouble line and the voicemail; a screen's leg hangs up,
+        // never bridges
         status === 200
-          ? xml(["in", "after", "key", "relay"].includes(step) ? sayOnly(FALLBACK_WORDS) : step === "screen" ? HANG_UP : twiml(""))
+          ? xml(
+              step === "key" || step === "relay"
+                ? receptionistFallback(voiceUrls())
+                : step === "in" || step === "after"
+                  ? sayOnly(FALLBACK_WORDS)
+                  : step === "screen"
+                    ? HANG_UP
+                    : twiml(""),
+            )
           : new Response(null, { status, headers: { "Cache-Control": "no-store" } }),
       { provider: "twilio", clientId },
+      ["key", "relay", "screen", "after"].includes(step), // EN536 (I1): never a 500 where Twilio has no fallback
     );
   }
 }

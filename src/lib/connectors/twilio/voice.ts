@@ -6,6 +6,7 @@ import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import { appUrl } from "@/lib/app-url";
 import { providerFetch } from "@/lib/connectors/http";
+import { LINES } from "@/lib/receptionist/lines";
 import { type TwilioAuth, twilioCall, twilioError, twilioUrl } from "./client";
 import { readNumber } from "./numbers";
 
@@ -19,6 +20,11 @@ export const voiceStepUrl = (step: VoiceStep) => appUrl(`/api/hooks/twilio/voice
 
 /** §9.1: the end of a screened team ring (backup mode): `after` then reads the call's answered mark, not DialCallStatus (C286). */
 export const screenedAfterUrl = () => appUrl("/api/hooks/twilio/voice/after?ring=screen");
+/** EN536 (I2, M5): the key window's and the screen's addresses carry what the caller (the notice) and the screened phone (the screen) were
+ *  told about recording, signed like `gen`; the key step records only on its mark, and the screen says it only on its own, never on a
+ *  fresh read of the settings. */
+export const keyUrl = (record: boolean) => appUrl(`/api/hooks/twilio/voice/key?rec=${record ? 1 : 0}`);
+export const screenUrl = (record: boolean) => appUrl(`/api/hooks/twilio/voice/screen?rec=${record ? 1 : 0}`);
 /** §7.5 rule 9 (NI1): the end of the receptionist's stream at this generation; relay refuses an older one. */
 export const relayUrl = (gen: number) => appUrl(`/api/hooks/twilio/voice/relay?gen=${gen}`);
 /** §7.7: the receptionist's socket for one session, on the app's own address over wss (no query: Twilio's <Stream> takes none). The one place
@@ -92,7 +98,7 @@ export function voiceAnswer(
   const numbers =
     n.forward_to
       .map((e164) =>
-        screened ? `<Number url="${esc(voiceStepUrl("screen"))}">${esc(e164)}</Number>` : `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`,
+        screened ? `<Number url="${esc(screenUrl(n.record_calls))}">${esc(e164)}</Number>` : `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`,
       )
       .join("") +
     browsers.map((identity) => `<Client statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"><Identity>${esc(identity)}</Identity>${contact}</Client>`).join("");
@@ -107,7 +113,7 @@ export function voiceAnswer(
  *  nothing, so the leg hangs up and the others ring on. */
 export function screenTwiml(business: string, recorded: boolean): string {
   const words = `Call for ${business}.${recorded ? " This call is recorded." : ""} Press 1 to take it.`;
-  return twiml(`<Gather numDigits="1" timeout="${PRESS_ONE_SECONDS}" action="${esc(voiceStepUrl("screen"))}" method="POST">${say(words)}</Gather><Hangup/>`);
+  return twiml(`<Gather numDigits="1" timeout="${PRESS_ONE_SECONDS}" action="${esc(screenUrl(recorded))}" method="POST">${say(words)}</Gather><Hangup/>`);
 }
 
 // ---------------------------------------------------------------- the receptionist (Task RXa-3a; spec §6 steps 3-4, §7.5 rule 9, §9.2)
@@ -129,7 +135,7 @@ const connectStream = (session: string, key: string, gen: number, digit?: string
  * recording or stream.
  */
 export function receptionistAnswer(p: { notice: string; session: string; key: string; record: boolean; keyWindow: boolean }): string {
-  const window = p.keyWindow ? `<Gather input="dtmf" numDigits="1" timeout="1" action="${esc(voiceStepUrl("key"))}" method="POST"/>` : "";
+  const window = p.keyWindow ? `<Gather input="dtmf" numDigits="1" timeout="1" action="${esc(keyUrl(p.record))}" method="POST"/>` : "";
   return twiml(`${say(p.notice)}${window}${p.record ? startRecording() : ""}${connectStream(p.session, p.key, 0)}`);
 }
 
@@ -139,10 +145,11 @@ export function receptionistStream(p: { session: string; key: string; gen: numbe
   return twiml(`${p.record ? startRecording() : ""}${connectStream(p.session, p.key, p.gen, p.digit)}`);
 }
 
-/** §6 steps 3-4: a receptionist step with no live session behind it (no notice sent, ended, an old generation, a socket that never opened)
- *  plays the plain apology, then the greeting and the voicemail; never the receptionist. `first` (C287) is said before both. */
-export const receptionistFallback = (greeting: string, urls: Pick<VoiceUrls, "recorded" | "recording">, first: string[] = []) =>
-  voicemailTwiml(greeting, urls, [...first, FALLBACK_WORDS].map(say).join(""));
+/** §6 steps 3-4: a receptionist step with no live session behind it (no notice sent, ended, an old generation, a socket that never opened),
+ *  or one that failed inside the app (EN536 I1), plays the trouble line and the voicemail (EN536 M1: one sentence that asks for a message;
+ *  FALLBACK_WORDS stays the number's own fallback and any answer with no <Record>); never the receptionist. `first` (C287) goes before it. */
+export const receptionistFallback = (urls: Pick<VoiceUrls, "recorded" | "recording">, first: string[] = []) =>
+  voicemailTwiml(LINES.trouble, urls, first.map(say).join(""));
 
 // ---------------------------------------------------------------- calls out (Task R4b-1, ring-my-phone)
 

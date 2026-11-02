@@ -51,11 +51,12 @@ export function stripeNoticeKind(type: string | undefined): NoticeKind {
 }
 
 /** The answer to a delivery that failed inside the app: `reply(500)`, or `reply(200)` when a retry repeats it (then recorded for Health,
- *  noteFailure); watched() counts both. */
-export function failedInside(code: string, reply: (status: number) => Response, at: FailedAt): Response {
-  const repeats = retryRepeats(code);
-  if (repeats) noteFailure(at, code);
-  const response = reply(repeats ? 200 : 500);
+ *  noteFailure); watched() counts both. `always200` (RXa-3a, EN536 I1): a request the provider neither retries nor sends to a fallback
+ *  (Twilio's <Gather>/<Connect> actions and <Number url>), where a 500 would cut a caller off: the 200 answer, recorded as a repeat is. */
+export function failedInside(code: string, reply: (status: number) => Response, at: FailedAt, always200 = false): Response {
+  const answered = always200 || retryRepeats(code);
+  if (answered) noteFailure(at, code);
+  const response = reply(answered ? 200 : 500);
   failed.add(response);
   return response;
 }

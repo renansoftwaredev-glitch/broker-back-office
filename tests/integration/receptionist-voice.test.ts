@@ -10,13 +10,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
+import { SupabaseClient } from "@supabase/supabase-js";
 import { POST as voiceRoute } from "@/app/api/hooks/twilio/voice/[step]/route";
 import { attachTwilioNumbers, connectTwilio, saveNumberCalls } from "@/lib/actions/connections";
 import { FALLBACK_WORDS, NOT_TAKING_CALLS } from "@/lib/connectors/twilio/voice";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { LINES } from "@/lib/receptionist/lines";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type MockAccount, type MockNumber, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
 const admin = localAdmin();
@@ -115,8 +116,21 @@ const sessionOf = async (sid: string) => {
 const minutes = async (clientId: number) => (await admin.from("usage_counters").select("used").eq("client_id", clientId).eq("metric", "ai_voice_minutes").maybeSingle()).data?.used ?? 0;
 const claim = async (rx: Rx, sid: string, s: { session: string; key: string }) =>
   (await scopedDb(admin, rx.clientId).rpc("receptionist_socket_claim", { p_session: s.session, p_key: s.key, p_call_sid: sid, p_account_sid: rx.account.sid })).data;
-const fallbackOf = (body: string) => body.includes(`>${FALLBACK_WORDS}</Say>`) && body.includes("<Record ") && !body.includes("<Connect") && !body.includes("<Start>");
-const voicemailOnly = (body: string) => body.includes("<Record ") && !body.includes(FALLBACK_WORDS) && !body.includes("<Connect");
+// EN536 (M1): the plain fallback is the trouble line and the voicemail, never FALLBACK_WORDS; "the voicemail" alone is the greeting's
+const fallbackOf = (body: string) =>
+  body.includes(`>${xmlText(LINES.trouble)}</Say>`) && body.includes("<Record ") && !body.includes(FALLBACK_WORDS) && !body.includes("<Connect") && !body.includes("<Start>");
+const voicemailOnly = (body: string) => body.includes("<Record ") && !body.includes(xmlText(LINES.trouble)) && !body.includes(FALLBACK_WORDS) && !body.includes("<Connect");
+// EN536 (I1): one database call fails with a connection error (not a class 22/23 one, which a retry would repeat)
+const failRpc = (name: string) => {
+  const rpc = SupabaseClient.prototype.rpc;
+  return vi.spyOn(SupabaseClient.prototype, "rpc").mockImplementation(function (this: SupabaseClient, fn: string, ...rest: unknown[]) {
+    if (fn === name) return Promise.resolve({ data: null, error: { code: "08006", message: "connection failure", details: "", hint: "" } }) as never;
+    return (rpc as (...a: unknown[]) => unknown).call(this, fn, ...rest) as never;
+  });
+};
+// the failures Health counts (webhook_failure_record: app_errors, one row per provider, code and hour)
+const failuresOf = (code: string) =>
+  Number((superuserQuery(`select coalesce(sum(count), 0) as n from public.app_errors where kind = 'webhook' and route = '/api/hooks/twilio' and code = '${code}'`)[0] as { n: number }).n);
 const noticeOf = (rx: Rx, o: { record?: boolean; emergencies?: boolean } = {}) =>
   `>${xmlText(LINES.notice(rx.business, { record: o.record ?? false, emergencies: o.emergencies ?? false, lawFirm: false }))}</Say>`;
 
@@ -222,6 +236,17 @@ test("a blocked number hears 'not taking calls' and nothing is written (§9.6)",
   expect(ok(await admin.from("contacts").select("id").eq("client_id", rx.clientId), "contacts")).toEqual([]);
   // another caller is screened as usual
   expect((await voice("in", fields(rx, callSid(), { From: "+12125550178" }), rx.account.token)).body).toContain("voice/screen");
+  // EN536 (M2): the block holds whenever the number's receptionist is not off: paused, or with no minute left
+  const blocked = `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna" language="en-US">${NOT_TAKING_CALLS}</Say></Response>`;
+  superuserExec(`update public.receptionist_settings set status = 'paused', paused_reason = 'owner' where client_id = ${rx.clientId}`);
+  const paused = callSid();
+  expect((await voice("in", fields(rx, paused), rx.account.token)).body, "paused").toBe(blocked);
+  superuserExec(`update public.receptionist_settings set status = 'live', paused_reason = null where client_id = ${rx.clientId}`);
+  superuserExec(`insert into public.usage_counters (client_id, metric, month, used) values (${rx.clientId}, 'ai_voice_minutes', private.usage_month(${rx.clientId}), 300)`);
+  const spent = callSid();
+  expect((await voice("in", fields(rx, spent), rx.account.token)).body, "no minute left").toBe(blocked);
+  expect(await callOf(paused)).toBeNull();
+  expect(await callOf(spent)).toBeNull();
 });
 
 // ---------------------------------------------------------------- backup mode: the screen (§9.1, I8) and `after` (C286)
@@ -232,13 +257,13 @@ test("backup: the team rings with the screen; nobody presses 1; `after` writes n
   const sid = callSid();
   const ring = await voice("in", fields(rx, sid), rx.account.token);
   expect(ring.body).toContain(`<Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after?ring=screen" record="record-from-answer-dual"`);
-  expect(ring.body).toContain(`<Number url="${APP}/api/hooks/twilio/voice/screen">${FORWARD}</Number>`);
+  expect(ring.body).toContain(`<Number url="${APP}/api/hooks/twilio/voice/screen?rec=1">${FORWARD}</Number>`);
   expect(ring.body).not.toContain("<Connect");
   // the forward phone answers: the screen (the number records calls, so it says so)
-  const screen = await voice("screen", screenFields(rx, sid), rx.account.token);
+  const screen = await voice("screen", screenFields(rx, sid), rx.account.token, "?rec=1");
   expect(screen.body).toContain(`>Call for ${xmlText(rx.business)}. This call is recorded. Press 1 to take it.</Say></Gather><Hangup/>`);
   // a key other than 1 ends that leg and marks nothing
-  expect((await voice("screen", screenFields(rx, sid, { Digits: "2" }), rx.account.token)).body).toContain("<Hangup/>");
+  expect((await voice("screen", screenFields(rx, sid, { Digits: "2" }), rx.account.token, "?rec=1")).body).toContain("<Hangup/>");
   expect((await callOf(sid))?.answered).toBeNull();
   // the Dial ends (a forward phone's voicemail picked up and hung up: "completed"); nobody pressed 1, so the receptionist takes it
   const after = await voice("after", fields(rx, sid, { DialCallStatus: "completed" }), rx.account.token, "?ring=screen");
@@ -252,12 +277,27 @@ test("backup: the team rings with the screen; nobody presses 1; `after` writes n
   expect(await fx.missedCalls(rx.clientId)).toBe(1);
 });
 
+// EN536 (M5): the screen tells the team member about recording as the Dial's `record` was set at `in`, never on a fresh read
+test("the screen's recording line follows the ring's own choice, even if recording changes while the team rings", async () => {
+  const rx = await receptionist("Screen record", { forward: [FORWARD], mode: "backup", recordCalls: true });
+  const sid = callSid();
+  expect((await voice("in", fields(rx, sid), rx.account.token)).body).toContain("voice/screen?rec=1");
+  superuserExec(`update public.phone_numbers set record_calls = false where id = ${rx.numberId}`);
+  expect((await voice("screen", screenFields(rx, sid), rx.account.token, "?rec=1")).body).toContain(" This call is recorded. Press 1 to take it.");
+  const quiet = callSid();
+  expect((await voice("in", fields(rx, quiet), rx.account.token)).body).toContain("voice/screen?rec=0");
+  superuserExec(`update public.phone_numbers set record_calls = true where id = ${rx.numberId}`);
+  const screen = await voice("screen", screenFields(rx, quiet), rx.account.token, "?rec=0");
+  expect(screen.body).toContain(`>Call for ${xmlText(rx.business)}. Press 1 to take it.</Say>`);
+  expect(screen.body).not.toContain("recorded");
+});
+
 test("backup: a forward phone that presses 1 takes the call: answered, bridged, and the Dial's end hangs up with no receptionist", async () => {
   const rx = await receptionist("Pressed", { forward: [FORWARD], mode: "backup" });
   const sid = callSid();
   await voice("in", fields(rx, sid), rx.account.token);
-  expect((await voice("screen", screenFields(rx, sid), rx.account.token)).body).toContain(`>Call for ${xmlText(rx.business)}. Press 1 to take it.</Say>`);
-  expect(await voice("screen", screenFields(rx, sid, { Digits: "1" }), rx.account.token)).toEqual({ status: 200, body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>' });
+  expect((await voice("screen", screenFields(rx, sid), rx.account.token, "?rec=0")).body).toContain(`>Call for ${xmlText(rx.business)}. Press 1 to take it.</Say>`);
+  expect(await voice("screen", screenFields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=0")).toEqual({ status: 200, body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>' });
   expect(await callOf(sid)).toMatchObject({ answered: true, handled_by: null });
   expect((await voice("after", fields(rx, sid, { DialCallStatus: "completed" }), rx.account.token, "?ring=screen")).body).toContain("<Hangup/>");
   expect(await sessionOf(sid)).toBeNull();
@@ -313,12 +353,12 @@ test("a key in the window: the call is the receptionist's, the recording starts,
   const answer = await voice("in", fields(rx, sid), rx.account.token);
   expect(answer.body).toContain(noticeOf(rx, { record: true, emergencies: true }));
   const at = (part: string) => answer.body.indexOf(part);
-  expect(at("<Say")).toBeLessThan(at(`<Gather input="dtmf" numDigits="1" timeout="1" action="${APP}/api/hooks/twilio/voice/key" method="POST"/>`));
+  expect(at("<Say")).toBeLessThan(at(`<Gather input="dtmf" numDigits="1" timeout="1" action="${APP}/api/hooks/twilio/voice/key?rec=1" method="POST"/>`));
   expect(at("<Gather")).toBeLessThan(at('<Start><Recording name="rx"'));
   expect(at("<Start>")).toBeLessThan(at("<Connect"));
   const first = streamOf(answer.body)!;
 
-  const key = await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token);
+  const key = await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=1");
   expect(key.body).toMatch(/^<\?xml[^>]*><Response><Start><Recording name="rx"[^>]*\/><\/Start><Connect action="[^"]*relay\?gen=1">/);
   expect(key.body).toContain('<Parameter name="key" value="1"/>');
   const second = streamOf(key.body)!;
@@ -328,45 +368,67 @@ test("a key in the window: the call is the receptionist's, the recording starts,
   expect(await minutes(rx.clientId)).toBe(1);
   expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1, reconnects: 0, minutes_taken: 1 });
   // a second key request before the new stream claims (generation 1, its key still unused): the plain fallback, no new key (mutant R17)
-  expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=1")).body)).toBe(true);
   expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1 });
   // the notice's key is dead; the key step's opens the socket at generation 1, taking no second minute
   expect(await claim(rx, sid, first)).toBeNull();
   expect(await claim(rx, sid, second)).toBe(1);
   expect(await minutes(rx.clientId)).toBe(1);
   // a second key request (generation 1, a socket open): the plain fallback, never a second stream
-  expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=1")).body)).toBe(true);
+});
+
+// EN536 (I2): the key step records only when the notice said the call is recorded (the mark in its signed address), never on a fresh read
+test("the key step starts a recording only when the notice announced one, even if recording was turned on during the notice", async () => {
+  const rx = await receptionist("Key record", { template: "hvac" });
+  const sid = callSid();
+  const answer = await voice("in", fields(rx, sid), rx.account.token);
+  expect(answer.body).toContain(noticeOf(rx, { record: false, emergencies: true }));
+  expect(answer.body).toContain(`action="${APP}/api/hooks/twilio/voice/key?rec=0"`);
+  // the owner turns recording on while the caller hears "This call is written down"
+  superuserExec(`update public.receptionist_settings set record = true, retention = '90_days' where client_id = ${rx.clientId}`);
+  const key = await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=0");
+  expect(streamOf(key.body)).toMatchObject({ gen: 1 });
+  expect(key.body).not.toContain("<Start>");
+  expect(key.body).not.toContain("<Recording");
+  // recording off throughout: the key step's stream records nothing either
+  superuserExec(`update public.receptionist_settings set record = false where client_id = ${rx.clientId}`);
+  const plainSid = callSid();
+  expect((await voice("in", fields(rx, plainSid), rx.account.token)).body).toContain("voice/key?rec=0");
+  const plainKey = await voice("key", fields(rx, plainSid, { Digits: "2" }), rx.account.token, "?rec=0");
+  expect(streamOf(plainKey.body)).toMatchObject({ gen: 1 });
+  expect(plainKey.body).not.toContain("<Start>");
 });
 
 test("the key step refuses without a session of its own: the plain fallback, never the receptionist (NC1)", async () => {
   const rx = await receptionist("Key refused", { template: "hvac", forward: [FORWARD], mode: "off" });
   const sid = callSid();
   await voice("in", fields(rx, sid), rx.account.token); // today's path: no session
-  expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=0")).body)).toBe(true);
   expect(await callOf(sid)).toMatchObject({ answered: null });
   // a session whose socket already claimed its key
   superuserExec(`update public.phone_numbers set receptionist_mode = 'always' where id = ${rx.numberId}`);
   const claimed = callSid();
   const s = streamOf((await voice("in", fields(rx, claimed), rx.account.token)).body)!;
   expect(await claim(rx, claimed, s)).toBe(0);
-  expect(fallbackOf((await voice("key", fields(rx, claimed, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  expect(fallbackOf((await voice("key", fields(rx, claimed, { Digits: "1" }), rx.account.token, "?rec=0")).body)).toBe(true);
   expect(await sessionOf(claimed)).toMatchObject({ socket_gen: 0 });
   // ... and still once that socket has closed (its key stays spent)
   expect((await scopedDb(admin, rx.clientId).rpc("receptionist_socket_close", { p_session: s.session, p_gen: 0 })).data).toBe(true);
-  expect(fallbackOf((await voice("key", fields(rx, claimed, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  expect(fallbackOf((await voice("key", fields(rx, claimed, { Digits: "1" }), rx.account.token, "?rec=0")).body)).toBe(true);
   expect(await sessionOf(claimed)).toMatchObject({ socket_gen: 0 });
   // a session that has ended: the plain fallback, with no gas line (the caller's call is over)
   const ended = callSid();
   const e = streamOf((await voice("in", fields(rx, ended), rx.account.token)).body)!;
   superuserExec(`update public.receptionist_sessions set ended_at = now() where id = '${e.session}'`);
-  const late = await voice("key", fields(rx, ended, { Digits: "1" }), rx.account.token);
+  const late = await voice("key", fields(rx, ended, { Digits: "1" }), rx.account.token, "?rec=0");
   expect(fallbackOf(late.body)).toBe(true);
   expect(late.body).not.toContain(LINES.gas.slice(0, 20));
   // a session whose notice was never sent
   const quiet = callSid();
   streamOf((await voice("in", fields(rx, quiet), rx.account.token)).body);
   superuserExec(`update public.receptionist_sessions set notice_sent_at = null where call_id = (select id from public.calls where provider_call_id = '${quiet}')`);
-  const unsent = await voice("key", fields(rx, quiet, { Digits: "1" }), rx.account.token);
+  const unsent = await voice("key", fields(rx, quiet, { Digits: "1" }), rx.account.token, "?rec=0");
   expect(fallbackOf(unsent.body)).toBe(true);
   expect(unsent.body).not.toContain(LINES.gas.slice(0, 20)); // refused before any mark is tried, never C287's path (mutant R19)
   expect(await callOf(quiet)).toMatchObject({ answered: null });
@@ -378,13 +440,13 @@ test("no minute left at the key step (C287): never silence; key 1 on a gas templ
     const sid = callSid();
     await voice("in", fields(rx, sid), rx.account.token);
     superuserExec(`insert into public.usage_counters (client_id, metric, month, used) values (${rx.clientId}, 'ai_voice_minutes', private.usage_month(${rx.clientId}), 300)`);
-    const key = await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token);
+    const key = await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=0");
     expect(fallbackOf(key.body), template).toBe(true);
     expect(key.body.includes(`>${xmlText(LINES.gas)}</Say>`), template).toBe(gas);
-    if (gas) expect(key.body.indexOf(LINES.gas.slice(0, 20))).toBeLessThan(key.body.indexOf(FALLBACK_WORDS));
+    if (gas) expect(key.body.indexOf(LINES.gas.slice(0, 20))).toBeLessThan(key.body.indexOf(xmlText(LINES.trouble))); // the gas line, then the fallback (M1)
     expect(await callOf(sid), template).toMatchObject({ answered: null, handled_by: null });
     // any other key on the gas template: the fallback alone
-    if (gas) expect((await voice("key", fields(rx, sid, { Digits: "0" }), rx.account.token)).body).not.toContain(LINES.gas.slice(0, 20));
+    if (gas) expect((await voice("key", fields(rx, sid, { Digits: "0" }), rx.account.token, "?rec=0")).body).not.toContain(LINES.gas.slice(0, 20));
   }
 });
 
@@ -492,6 +554,51 @@ test("on a receptionist call the voicemail stays the voicemail, any other record
   expect(await callOf(today)).toMatchObject({ voicemail_ref: other, recording_ref: null });
 });
 
+// ---------------------------------------------------------------- a failure inside the app never drops the caller (EN536, I1)
+
+test("a database failure at key, relay, screen or after answers 200: the trouble line and the voicemail, a hang-up on the screen", async () => {
+  const rx = await receptionist("Failures", { template: "hvac", forward: [FORWARD], mode: "backup" });
+  clearWebhookFailures();
+  const before = failuresOf("DB_08006");
+  // the key step: an emergency key while the database drops the answered mark
+  superuserExec(`update public.phone_numbers set receptionist_mode = 'always' where id = ${rx.numberId}`);
+  const sid = callSid();
+  const s = streamOf((await voice("in", fields(rx, sid), rx.account.token)).body)!;
+  const keyFails = failRpc("receptionist_key_answered");
+  const key = await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token, "?rec=0");
+  keyFails.mockRestore();
+  expect(key.status).toBe(200);
+  expect(fallbackOf(key.body)).toBe(true);
+  // relay: a dropped socket whose new key cannot be minted
+  const dropped = callSid();
+  const d = streamOf((await voice("in", fields(rx, dropped), rx.account.token)).body)!;
+  expect(await claim(rx, dropped, d)).toBe(0);
+  const relayFails = failRpc("receptionist_key_rotate");
+  const relay = await voice("relay", fields(rx, dropped), rx.account.token, "?gen=0");
+  relayFails.mockRestore();
+  expect(relay.status).toBe(200);
+  expect(fallbackOf(relay.body)).toBe(true);
+  // the screen: a press of 1 whose answered mark cannot be written hangs that leg up, never bridges it
+  superuserExec(`update public.phone_numbers set receptionist_mode = 'backup' where id = ${rx.numberId}`);
+  const rung = callSid();
+  await voice("in", fields(rx, rung), rx.account.token);
+  const screenFails = failRpc("call_record");
+  const screen = await voice("screen", screenFields(rx, rung, { Digits: "1" }), rx.account.token, "?rec=0");
+  screenFails.mockRestore();
+  expect(screen).toEqual({ status: 200, body: '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>' });
+  // the screened after: session begin fails, the caller still hears words
+  const afterFails = failRpc("receptionist_session_begin");
+  const after = await voice("after", fields(rx, rung, { DialCallStatus: "no-answer" }), rx.account.token, "?ring=screen");
+  afterFails.mockRestore();
+  expect(after.status).toBe(200);
+  expect(after.body).toContain(`>${FALLBACK_WORDS}</Say>`);
+  // each failure is logged by its code and counted for Health
+  expect(logged.filter((line) => line[0] === "twilio voice failed").map((line) => (line[1] as { code: string; step: string }).step)).toEqual(["key", "relay", "screen", "after"]);
+  await vi.waitFor(() => expect(failuresOf("DB_08006")).toBe(before + 4), { timeout: 5_000 }); // written after the answer
+  expect(s.gen).toBe(0);
+  clearWebhookFailures();
+});
+
 // ---------------------------------------------------------------- the checks stay as strict as today's on every new step (EN236)
 
 test("the new steps refuse another token, answer another account plainly, and sign the address with its query", async () => {
@@ -499,7 +606,7 @@ test("the new steps refuse another token, answer another account plainly, and si
   const sid = callSid();
   await voice("in", fields(rx, sid), rx.account.token);
   const other = twilio.addAccount();
-  for (const [step, f, query] of [["key", fields(rx, sid, { Digits: "1" }), ""], ["relay", fields(rx, sid), "?gen=0"], ["screen", screenFields(rx, sid), ""], ["after", fields(rx, sid), "?ring=screen"]] as const) {
+  for (const [step, f, query] of [["key", fields(rx, sid, { Digits: "1" }), "?rec=0"], ["relay", fields(rx, sid), "?gen=0"], ["screen", screenFields(rx, sid), "?rec=0"], ["after", fields(rx, sid), "?ring=screen"]] as const) {
     expect((await voice(step, f, other.token, query)).status, step).toBe(403);
     expect((await voice(step, f, null, query)).status, step).toBe(403);
     // EN236: another account's AccountSid gets the one plain answer, before the signature is read; the screen's is a hang-up, never a bridge
@@ -512,5 +619,12 @@ test("the new steps refuse another token, answer another account plainly, and si
   expect((await voice("after", fields(rx, sid), rx.account.token, "?ring=screen", "")).status).toBe(403);
   expect((await voice("relay", fields(rx, sid), rx.account.token, "")).status).toBe(403);
   expect((await voice("relay", fields(rx, sid), rx.account.token, "?gen=x")).status).toBe(403);
+  // EN536 (I2, M5): the recording mark is 0 or 1, present, and the one signed
+  for (const step of ["key", "screen"]) {
+    const f = step === "key" ? fields(rx, sid, { Digits: "1" }) : screenFields(rx, sid);
+    expect((await voice(step, f, rx.account.token, "?rec=1", "?rec=0")).status, step).toBe(403);
+    expect((await voice(step, f, rx.account.token, "")).status, step).toBe(403);
+    expect((await voice(step, f, rx.account.token, "?rec=2")).status, step).toBe(403);
+  }
   expect(await callOf(sid)).toMatchObject({ answered: null });
 });
