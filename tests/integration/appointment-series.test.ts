@@ -115,7 +115,9 @@ afterAll(async () => {
 
 test("a weekly series: every visit in Google, reminders per visit as each is announced, and this and the following cancelled with one message", { timeout: 180_000 }, async () => {
   const s = await shop("Series weekly");
-  const start = hourAhead(3);
+  // four days ahead: a first visit 72 hours away and booked in an hour's first five minutes would get the pack's 3-day reminder at once
+  // (EN116's on-time margin), a second "Your appointment with" email
+  const start = hourAhead(4);
   const plan = must(await asOwner(() => bookSeries({
     book: { calendarId: s.calendarId, startsAt: iso(start), contactId: s.ana, memberId: owner.id, timeZone: ZONE },
     rule: { freq: "weekly", every: 1, weekdays: [weekdayIn(start)], count: 4 }, taken: "skip", dryRun: false,
