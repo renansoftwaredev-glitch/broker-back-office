@@ -191,10 +191,14 @@ const NOT_REASONS: Record<string, string> = {
   TOO_SOON: "a code asked for within a minute of the last",
   TOO_MANY: "a sixth code in a day",
   SUPERSEDED: "a staff text held through the night that a newer change replaced, or whose visit started (EN494 M6)",
+  // Task RXc-1 fix round 1 (I2): a knowledge page's read not made (its turn came after the run's end); the Knowledge screen says it
+  // (readFailureWords), never a run
+  READER_DEFERRED: "a knowledge page's read not made, backed off an hour",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them.
 // RC (Task RXa-1, the receptionist: a session's hand-off and an owner's refusal) codes are CODE_MESSAGES too; no run meets them
-const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK|RC)\d{3}$/.test(code);
+// Task RXc-1 fix round 1: the knowledge save's BA002 (a site that asked not to be read) is the audit's CODE_MESSAGES code; no run meets it
+const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^(WF|BK|RC|BA)\d{3}$/.test(code);
 
 function engineSources(): { file: string; text: string; sql: boolean }[] {
   const ts = (dir: string): string[] =>

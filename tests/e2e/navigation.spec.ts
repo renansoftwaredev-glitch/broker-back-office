@@ -243,13 +243,14 @@ test.describe.serial("find your way", () => {
       "Business",
       "Sales setup",
       "Messages and connections",
+      "Receptionist", // Task RXc-1
       "Payments",
       "Team and access",
       "Plan and billing",
       "Import and sync",
     ]);
     await axe(page);
-    const hvac = ["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"];
+    const hvac = ["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"];
     const funding = ["registrations", "fees", "authorizations", "vault-log"];
     for (const [id, slugs] of [[clientId, hvac], [fundingId, funding]] as const) {
       for (const slug of slugs) {
