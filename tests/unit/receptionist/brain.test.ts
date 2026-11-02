@@ -186,11 +186,11 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
     expect(late.state.collecting).toBeNull();
   });
 
-  it("during the press-again window, a digit other than 1 is typing: the gas flow ends, with no alert and no hang-up (EN531)", () => {
-    const call = run([key("1", 1_000), played(8_000), played(15_000), key("4", 16_000), tick(15_001 + KEY1_AGAIN_MS), tick(30_000)]);
-    expect(call.said.slice(0, 2)).toEqual([LINES.gas, LINES.gasPressAgain]);
-    expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
-    expect(call.state.outcome).toBe("answered");
+  it("during the press-again window, a digit other than 1 never cancels the gas alert: the window's end still sends it (EN532)", () => {
+    const call = run([key("1", 1_000), played(8_000), played(15_000), key("4", 16_000), tick(15_001 + KEY1_AGAIN_MS)]);
+    expect(call.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.goodbye("Harbor Air")]);
+    expect(call.commands).toContainEqual({ type: "life_safety" });
+    expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
     // the second 1 in the window still reaches the on-call team
     expect(ends(run([key("1", 1_000), played(8_000), played(15_000), key("1", 16_000)]).commands)).toEqual([
       { type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" },

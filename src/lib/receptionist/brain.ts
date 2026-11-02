@@ -508,11 +508,6 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       return;
     }
     if (s.letGo && typing && "0123".includes(digit)) return;
-    // EN531: during the press-again window, a digit other than 1 is typing: the gas flow ends, with no alert and no hang-up
-    if (s.key1At !== null && /^[02-9]$/.test(digit)) {
-      s.key1At = null;
-      return;
-    }
     if (digit === "1") {
       if (!ctx.template.emergencies) return;
       if (s.key1Playing) return; // C2: a press while the gas line and the prompt play counts as nothing
