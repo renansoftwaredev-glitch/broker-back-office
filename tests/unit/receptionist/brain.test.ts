@@ -296,6 +296,7 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
     const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main St, and I smell gas now", 3_000)]);
     expect(call.said).toEqual([LINES.address, LINES.gas, LINES.gas]);
     expect(tools(call.commands)).toEqual([]);
+    expect(call.state.collecting).toBeNull(); // no address capture is left waiting
     expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
   });
 
@@ -337,6 +338,10 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
     expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" }]);
     const edge = run([key("1", 1_000), played(8_000), played(15_000), key("1", 15_000 + KEY1_AGAIN_MS)]);
     expect(ends(edge.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" }]);
+    // a press after the 6 seconds, before the tick closes the window, is a first press again: the lines, no transfer
+    const late = run([key("1", 1_000), played(8_000), played(15_000), key("1", 15_001 + KEY1_AGAIN_MS)]);
+    expect(late.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.gas, LINES.gasPressAgain]);
+    expect(ends(late.commands)).toEqual([]);
   });
 
   it("a press while the gas lines play counts as nothing: a double tap never transfers, and no tick ends the call before the prompt played (C2)", () => {
