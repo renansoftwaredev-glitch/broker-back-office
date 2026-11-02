@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(188);
+select plan(189);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs,
 -- manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The
@@ -742,6 +742,23 @@ reset role;
 select private.series_tick();
 select is(pg_temp.line(current_setting('test.hal')::bigint), array['booked', 'confirmed', 'booked'], 'fix 2 (RI1): a visit the team confirmed keeps the line');
 select is(pg_temp.events('appointment.booked', current_setting('test.hal')::bigint), 1::bigint, 'and its first visit, ahead, is announced now');
+-- Rm7: a lapse cancels only the line's held visits: one the team cancelled and booked again (no longer held) stays
+set local role service_role;
+select set_config('test.ivy', pg_temp.page('Ivy New', '+13125550165', 28, '13:00')::text, true);
+reset role;
+select set_config('test.ivy2', (select a.id from appointments a where a.series_id = (select series_id from appointments where id = current_setting('test.ivy')::bigint)
+                                and a.series_index = 2)::text, true);
+select pg_temp.as_m();
+select appointment_cancel(current_setting('test.ivy2')::bigint);
+reset role;
+select private.series_tick(); -- its hold goes (M12)
+select pg_temp.as_m();
+select appointment_status_set(current_setting('test.ivy2')::bigint, 'booked');
+reset role;
+update appointments set starts_at = now() - interval '14 hours', ends_at = now() - interval '13 hours' where id = current_setting('test.ivy')::bigint;
+select private.series_tick();
+select is(pg_temp.line(current_setting('test.ivy')::bigint), array['booked', 'booked', 'cancelled'],
+          'fix 2 (Rm7): a lapse cancels only the held visits; one the team booked again stays');
 -- Rm1: a line split from a later visit while the old series still holds one: one announcement at a time
 select pg_temp.as_m();
 update fx set s4 = (appointment_series_book((select id from calendars where slug = 'u'), pg_temp.at((select mon from fx) + 2, '11:00'), (select ka from fx), null, null,
