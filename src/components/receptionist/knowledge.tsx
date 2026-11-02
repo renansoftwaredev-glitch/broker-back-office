@@ -148,16 +148,28 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, fa
       phone: "below",
       cell: (e) => (
         <span className="flex flex-col">
-          <span>{e.fetched_at ? new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" }).format(new Date(e.fetched_at)) : "Not yet"}</span>
+          <span>
+            <span className="md:hidden">Last read </span>
+            {e.fetched_at ? new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" }).format(new Date(e.fetched_at)) : "Not yet"}
+          </span>
           {e.failure && (
             <span className="meta text-warning">
-              {`Last try: ${readFailureWords(e.failure)} ${e.status === "failed" ? "It is left out until it can be read again." : "The last good copy is used."}`}
+              {`Last try: ${readFailureWords(e.failure)} ${e.status === "failed" ? "It is left out until it can be read again." : "The last good copy is kept."}`}
             </span>
           )}
         </span>
       ),
     },
-    { header: "Read again", phone: "meta", cell: (e) => REFRESH_CHOICES.find((c) => c.key === e.refresh)?.label ?? "" },
+    {
+      header: "Read again",
+      phone: "meta",
+      cell: (e) => (
+        <>
+          <span className="md:hidden">Read again: </span>
+          {REFRESH_CHOICES.find((c) => c.key === e.refresh)?.label}
+        </>
+      ),
+    },
     { header: "State", phone: "aside", cell: state },
     {
       header: <span className="sr-only">Actions</span>,
