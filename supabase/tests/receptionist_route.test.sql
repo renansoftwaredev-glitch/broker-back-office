@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(42);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -131,6 +131,16 @@ select is(pg_temp.check((select a from fx)), null, 'backup mode: the receptionis
 -- §9.6: the blocked list and the per-caller limit, withheld numbers in one bucket
 insert into private.blocked_callers (client_id, number_sha256, last4) select a, private.phone_hash('+13125550188'), '0188' from fx;
 select is(pg_temp.agree((select a from fx), 'CAQ14', '+13125550188'), 'RC015=RC015', 'a blocked number: RC015 from both');
+-- EN536 (M2): a block holds whenever the number's receptionist is not off: paused, or with no minute left, the blocked caller is still RC015
+update receptionist_settings set status = 'paused', paused_reason = 'owner' where client_id = (select a from fx);
+select is(pg_temp.agree((select a from fx), 'CAQ14a', '+13125550188'), 'RC015=RC015', 'a blocked number while paused: RC015 from both (M2)');
+update receptionist_settings set status = 'live', paused_reason = null where client_id = (select a from fx);
+select pg_temp.used((select a from fx), 300);
+select is(pg_temp.agree((select a from fx), 'CAQ14b', '+13125550188'), 'RC015=RC015', '... and with no minute left (M2)');
+select pg_temp.used((select a from fx), 0);
+update phone_numbers set receptionist_mode = 'off' where client_id = (select a from fx);
+select is(pg_temp.agree((select a from fx), 'CAQ14c', '+13125550188'), 'not_live=not_live', '... but not on a number whose receptionist is off');
+update phone_numbers set receptionist_mode = 'backup' where client_id = (select a from fx);
 select pg_temp.past((select a from fx), 'CAQ15', '+13125550177', 1), pg_temp.past((select a from fx), 'CAQ16', '+13125550177', 1), pg_temp.past((select a from fx), 'CAQ17', '+13125550177', 1);
 select is(pg_temp.agree((select a from fx), 'CAQ18', '+13125550177'), 'caller_limit=caller_limit', 'a fourth answered call today: caller_limit from both');
 select pg_temp.past((select a from fx), 'CAQ19', null, 30);

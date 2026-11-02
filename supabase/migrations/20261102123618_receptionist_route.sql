@@ -1,9 +1,9 @@
 -- Task RXa-3a (spec rx-receptionist-spec.md revision 2.2, §6 step 1, §7.5 rule 9, §9.1, §9.6; C291, NI1): what the voice route's new steps
 -- need from the database. Only functions change; no table or column (§15.8: a socket on an older deployment keeps working).
 --  * private.receptionist_refusal(client, number, caller hash): session begin's checks, moved here whole so the `in` step's check and begin
---    never drift (C291): a client in Deleted or a demo agency; the number (calls on, the receptionist not off); the settings (live, else
---    not_live or paused); the entitlements (private.receptionist_blocked); the blocked list (RC015); the per-caller limit (§9.6). Null when
---    the receptionist may answer. Read only.
+--    never drift (C291): a client in Deleted or a demo agency; the number (calls on, the receptionist not off); the blocked list (RC015,
+--    right after the number: a block holds whenever the receptionist is not off, EN536 M2); the settings (live, else not_live or paused);
+--    the entitlements (private.receptionist_blocked); the per-caller limit (§9.6). Null when the receptionist may answer. Read only.
 --  * public.receptionist_in_check (service role): the `in` step's read-only check through it, before the call row exists (§6 step 1). A
 --    blocked number is then answered "not taking calls" with nothing written (§9.6); any other code takes today's path.
 --  * public.receptionist_session_begin re-created from its newest body (20261101201147_receptionist_data.sql) to call it; its call checks
@@ -33,6 +33,10 @@ begin
                  where n.id = p_number_id and n.client_id = p_client_id and n.voice_on and n.receptionist_mode <> 'off') then
     return 'not_live';
   end if;
+  -- EN536 (M2): the owner's block holds whenever the number's receptionist is not off, paused or out of minutes included
+  if exists (select 1 from private.blocked_callers b where b.client_id = p_client_id and b.number_sha256 = p_caller) then
+    return 'RC015';
+  end if;
   select s.status into v_status from public.receptionist_settings s where s.client_id = p_client_id;
   if v_status is distinct from 'live' then
     return case when v_status = 'paused' then 'paused' else 'not_live' end;
@@ -40,9 +44,6 @@ begin
   v_code := private.receptionist_blocked(p_client_id);
   if v_code is not null then
     return v_code;
-  end if;
-  if exists (select 1 from private.blocked_callers b where b.client_id = p_client_id and b.number_sha256 = p_caller) then
-    return 'RC015';
   end if;
   -- §9.6 [A]: 3 answered calls or 30 minutes a day per caller, from the client's midnight; a call never answered (a hang-up during the
   -- notice) counts for neither.
