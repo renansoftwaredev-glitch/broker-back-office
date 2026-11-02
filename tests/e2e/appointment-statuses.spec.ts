@@ -124,12 +124,20 @@ test.describe.serial("appointment statuses", () => {
     await page.keyboard.press("Enter");
     await expect(main.getByRole("status").filter({ hasText: "Kim Booker: on the way." })).toBeVisible();
     await expect.poll(kimStatus).toEqual({ status: "confirmed", key: "on_the_way" }); // its system status with it: Confirmed
+    await expect(select).toBeFocused(); // fix round 1 (m3): focus stays on the row's status, so the next row goes on from here
+    // fix round 1 (I1): a tap reaches the status and its Save (the row's link to the panel is under them, not over them)
+    const lee = main.getByLabel("Status of Lee Other", { exact: true });
+    await lee.click();
+    await lee.selectOption({ label: "Confirmed" });
+    await main.getByRole("button", { name: "Save status of Lee Other" }).click();
+    await expect(main.getByRole("status").filter({ hasText: "Lee Other: confirmed." })).toBeVisible();
+    await expect(main.getByRole("complementary")).toHaveCount(0); // the panel did not open
     // the trigger's event, once (a workflow on "Appointment status changes to On the way" starts from it)
     expect(sql<{ n: number }>(`select count(*)::int as n from private.automation_events e join appointments a on a.id = e.subject_id
                                  where e.kind = 'appointment.status_changed' and e.subject_type = 'appointment' and a.contact_id = ${kim}
                                    and e.payload -> 'match' ->> 'status_key' = 'on_the_way'`)[0]!.n).toBe(1);
 
-    // the List filtered to it: Kim only (Lee stays Booked)
+    // the List filtered to it: Kim only (Lee is plain Confirmed)
     const filter = main.getByLabel("Status", { exact: true });
     await tabTo(page, filter);
     await pick(page, filter, "Confirmed: On the way");
@@ -165,5 +173,36 @@ test.describe.serial("appointment statuses", () => {
     await expect(main.getByLabel("Status", { exact: true })).toHaveValue("on_the_way"); // the filter says what the saved list holds
     await checks(page, "the saved list opened", main);
     await shot(page, "list-saved-375");
+  });
+
+  // fix round 1 (I1, m9): with a mouse at 1440, where the List is a table under each row's link to the panel
+  test("at 1440 with a mouse: the Statuses tab, a status changed in place in the List, the saved list", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/calendars?tab=statuses`);
+    await hydrated(page);
+    await expect(page.getByRole("tabpanel").getByRole("row").filter({ hasText: "On the way" })).toContainText("Confirmed");
+    await checks(page, "the Statuses tab at 1440", page.getByRole("tabpanel"));
+    await shot(page, "statuses-1440");
+    await page.goto(`/clients/${clientId}/calendar?view=list&from=${today}&to=${day}`);
+    await hydrated(page);
+    const main = page.getByRole("main");
+    const lee = main.getByLabel("Status of Lee Other", { exact: true });
+    await lee.click(); // a click reaches the select: Playwright refuses one another element would take
+    await lee.selectOption({ label: "On the way" });
+    await expect(main.getByRole("button", { name: "Save status of Lee Other" })).toBeVisible();
+    await checks(page, "the List with a status chosen at 1440", main);
+    await shot(page, "list-inline-1440");
+    await main.getByRole("button", { name: "Save status of Lee Other" }).click();
+    await expect(main.getByRole("status").filter({ hasText: "Lee Other: on the way." })).toBeVisible();
+    await expect(main.getByRole("complementary")).toHaveCount(0); // the click saved; it did not open the panel
+    expect(sql<{ key: string | null }>(`select s.key from appointments a left join appointment_statuses s on s.id = a.custom_status_id
+                                         join contacts k on k.id = a.contact_id where k.first_name = 'Lee' and k.client_id = ${clientId}`)).toEqual([{ key: "on_the_way" }]);
+    await main.getByRole("region", { name: "Saved lists" }).getByRole("link", { name: "On the way today" }).click();
+    await expect(page).toHaveURL(/status=on_the_way/);
+    await expect(main.getByRole("button", { name: /^Lee Other, .*, on the way$/ })).toBeVisible();
+    await expect(main.getByLabel("Status", { exact: true })).toHaveValue("on_the_way");
+    await checks(page, "the saved list at 1440", main);
+    await shot(page, "list-saved-1440");
   });
 });

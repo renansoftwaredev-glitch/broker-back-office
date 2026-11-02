@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   filterChoices,
   LIST_WORDS,
+  markWords,
   MAX_STATUSES,
   parseStatusValue,
   readStatuses,
@@ -76,6 +77,22 @@ describe("appointment statuses", () => {
     expect(readStatuses([row({ id: 5, status: "booked", key: "x", name: "X", color: "pink" })]).custom[0]!.color).toBe("slate");
     expect(SUGGESTED.map((s) => `${s.name}>${s.under}`)).toEqual(["On the way>confirmed", "Arrived>confirmed", "Pending quote>completed"]);
     expect(MAX_STATUSES).toBe(20);
+  });
+
+  // fix round 1 (m4): the contact and deal pages' Mark buttons and their notice
+  it("Mark buttons say the main status as the client names it", () => {
+    const s = readStatuses(rows); // Completed reads as Job done
+    expect(markWords(s.names, "completed")).toBe("Mark job done");
+    expect(markWords(s.names, "no_show")).toBe("Mark no-show");
+  });
+
+  // fix round 1 (m7): a saved list's status the client no longer has (deleted since) reads as that, never as "All statuses"
+  it("a status key the client no longer has is shown as such", () => {
+    const s = readStatuses(rows);
+    expect(filterChoices(s, "gone_key").at(-1)).toEqual({ value: "gone_key", label: "A status you no longer have" });
+    expect(filterChoices(s, "on_the_way")).toEqual(filterChoices(s));
+    expect(filterChoices(s, "cancelled")).toEqual(filterChoices(s));
+    expect(filterChoices(s, "")).toEqual(filterChoices(s));
   });
 
   it("every word passes claimProblems and names no tool", () => {

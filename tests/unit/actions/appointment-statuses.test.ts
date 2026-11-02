@@ -38,7 +38,8 @@ test("the database's codes come back in words: a name taken, the 20 limit, a sta
     fake.fail("rpc.appointment_status_save", failure(code));
     expect(await saveStatus({ clientId: 7, name: "On the way", color: "amber", under: "confirmed", sort: 0 })).toEqual({ ok: false, error: CODE_MESSAGES[code] });
   }
-  expect(CODE_MESSAGES.BK038).toBe("You have 20 statuses. Archive one you no longer use to add another.");
+  // fix round 1 (m4): the control is Remove, and the same words come back on Restore
+  expect(CODE_MESSAGES.BK038).toBe("You have 20 statuses offered. Remove one you no longer use first.");
 });
 
 test("renames a main status; empty puts its usual name back", async () => {
@@ -72,6 +73,8 @@ test("reorders: each status whose place changed is saved with its own name, colo
     { p_client_id: 7, p_id: 1, p_name: "S1", p_color: "amber", p_under: "confirmed", p_sort: 1 },
   ]);
   expect(await reorderStatuses({ clientId: 7, ids: [2] })).toEqual({ ok: false, error: CODE_MESSAGES.BK037 });
+  // fix round 1 (m2): only the statuses still offered move (an archived one keeps its place and is never saved again)
+  expect(fake.all("appointment_statuses.select")[0]!.filters).toContainEqual(["is", "archived_at", null]);
 });
 
 test("saves a list of the List view's filters for the signed-in person (no user id is sent: the database takes the session's)", async () => {

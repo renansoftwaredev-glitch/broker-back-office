@@ -161,6 +161,34 @@ test("GHL D17: a booking, a move, the customer's confirmation, a no-show and a c
   expect(email.sent.length).toBe(sent);
 });
 
+// Task R5d-4 fix round 1 (m4): a no-show in the client's words, by email and by text: its name for No-show, or the custom status it was
+// marked with (read when the alert goes)
+test("R5d-4: a no-show alert says it as the client does", { timeout: 90_000 }, async () => {
+  const c = await teamClient("Alerts names", dayZone());
+  await checkedCell(s, S_CELL);
+  expect(await as(s, () => saveMyAlerts({ email: ["no_show"], sms: ["no_show"], others: false }))).toEqual({ ok: true, data: true });
+  const names = ok(
+    await admin.from("appointment_statuses").insert([
+      { client_id: c.clientId, status: "no_show", custom: false, key: "no_show", name: "Missed" },
+      { client_id: c.clientId, status: "no_show", custom: true, key: "no_answer", name: "No answer", color: "rose" },
+    ]).select("id, key"),
+    "the client's names",
+  );
+  const noAnswer = names.find((n) => n.key === "no_answer")!.id;
+  const email = fakeEmail();
+  const sms = fakeSms();
+  const run = () => tick({ providers: { email: email.sender, sms: sms.sender } });
+  const { id } = must(await as(owner, () => bookAppointment({ calendarId: c.visit, startsAt: iso(hourAhead(2)), contactId: c.kim })));
+  await run();
+  must(await as(owner, () => markAppointment({ id, status: "no_show" })));
+  await run();
+  must(await as(owner, () => markAppointment({ id, status: "booked" })));
+  must(await as(owner, () => markAppointment({ id, status: "no_show", customId: noAnswer })));
+  await run();
+  expect(email.sent.map((m) => m.subject.split(":")[0])).toEqual(["Marked Missed", "Marked No answer"]);
+  expect(sms.sent.map((m) => m.body.split(": ")[1])).toEqual(["Marked Missed", "Marked No answer"]);
+});
+
 test("quiet hours: the text waits until 8 AM in the person's zone, then goes; the email goes at once", { timeout: 90_000 }, async () => {
   const zone = nightZone();
   const c = await teamClient("Alerts night", zone);

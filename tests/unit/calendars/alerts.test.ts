@@ -34,6 +34,15 @@ test("each kind's words", () => {
   expect(heads).toEqual(["New booking", "Booked again", "Rescheduled", "Cancelled", "Confirmed by the customer", "Marked no-show"]);
 });
 
+// Task R5d-4 fix round 1 (m4): a no-show in the client's words (its custom status, else its name for No-show); every other kind as before
+test("a no-show alert says it as the client does", () => {
+  expect(alertText({ ...facts, kind: "no_show", noShow: "Missed" })).toContain("Northside Heating & Air: Marked Missed: Diagnostic visit, ");
+  expect(alertEmail({ ...facts, kind: "no_show", noShow: "Missed" }).subject.split(":")[0]).toBe("Marked Missed");
+  expect(alertEmail({ ...facts, kind: "no_show", noShow: "Missed" }).body.split("\n")[0]).toBe("Marked Missed at Northside Heating & Air.");
+  expect(alertEmail({ ...facts, kind: "no_show" }).subject.split(":")[0]).toBe("Marked no-show");
+  expect(alertEmail({ ...facts, kind: "booked", noShow: "Missed" }).subject.split(":")[0]).toBe("New booking");
+});
+
 test("an email: the same facts, the calendar and the customer's name (never their phone, email or notes), and the way to change the alerts", () => {
   expect(alertEmail(facts)).toMatchObject({
     subject: "New booking: Diagnostic visit, Wednesday, November 4 at 2:00 PM",

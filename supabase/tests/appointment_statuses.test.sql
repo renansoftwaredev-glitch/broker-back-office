@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(114);
+select plan(119);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs,
 -- manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The
@@ -16,7 +16,7 @@ end $$;
 -- M = owner of agency 1   S = staff of agency 1, assigned to A, the calendar's person   O = owner of agency 2
 -- Client A (agency 1, America/Chicago) and C (agency 2). On A: contact ka; S's schedule (Monday to Friday 9 to 5); calendar visit (personal,
 -- S, 60 minutes every 60, notice 0). Appointments on mon (the Monday 7 to 13 days ahead), all S's on visit: a1 10:00, a2 11:00, a3 13:00 (a
--- paid deposit), a4 14:00 (a series' visit not announced yet), a5 15:00 (a deposit waiting to be paid, held).
+-- paid deposit), a4 14:00 (a series' visit not announced yet), a5 15:00 (a deposit waiting to be paid, held), a6 16:00 (the team's alert).
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('44444444-4444-4444-4444-444444444444'),
@@ -59,10 +59,10 @@ $$;
 insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, assigned_user_id)
   select (select a from fx), (select ka from fx), 'Visit ' || h, pg_temp.at(h), pg_temp.at(h + 1), (select visit from fx),
          '44444444-4444-4444-4444-444444444444'
-  from unnest(array[10, 11, 13, 14, 15]) h;
+  from unnest(array[10, 11, 13, 14, 15, 16]) h;
 create temp table ap as select (select id from appointments where title = 'Visit 10') as a1, (select id from appointments where title = 'Visit 11') as a2,
        (select id from appointments where title = 'Visit 13') as a3, (select id from appointments where title = 'Visit 14') as a4,
-       (select id from appointments where title = 'Visit 15') as a5;
+       (select id from appointments where title = 'Visit 15') as a5, (select id from appointments where title = 'Visit 16') as a6;
 grant select on ap to authenticated, service_role;
 insert into booking_payments (client_id, appointment_id, price_cents, deposit_cents, state) select (select a from fx), a3, 10000, 2500, 'paid' from ap;
 insert into booking_payments (client_id, appointment_id, price_cents, deposit_cents, state, held) select (select a from fx), a5, 10000, 2500, 'pending', true from ap;
@@ -184,6 +184,12 @@ select is((select e.payload -> 'match' from private.automation_events e where e.
           '{"status_key": "on_the_way"}'::jsonb, 'the event names the status by its key (the trigger matches it)');
 select is(pg_temp.lines((select a1 from ap)), array['Appointment "Visit 10" marked On the way'], 'one timeline line, in the status''s name');
 select pg_temp.as_s();
+-- fix round 1 (m1): on On the way, a call that names it with another system status is refused, not taken as a plain Completed
+select throws_ok($$select appointment_status_set((select a1 from ap), 'completed', (select way from fx))$$, '22023', null,
+                 'its custom status named with another system status is refused while it has that custom status');
+reset role;
+select is(pg_temp.shown((select a1 from ap)), 'confirmed/on_the_way', 'and nothing changed');
+select pg_temp.as_s();
 select lives_ok($$select appointment_status_set((select a1 from ap), 'confirmed', (select way from fx))$$, 'set again');
 select lives_ok($$select appointment_status_set((select a1 from ap), 'confirmed', (select arrived from fx))$$, 'then On site (under confirmed too)');
 reset role;
@@ -195,6 +201,8 @@ reset role;
 select is(pg_temp.shown((select a1 from ap)), 'confirmed', 'clears the custom status');
 select is(array[pg_temp.events('appointment.confirmed', (select a1 from ap)), pg_temp.events('appointment.status_changed', (select a1 from ap))],
           array[1, 2]::bigint[], 'and starts nothing (its system status did not change)');
+-- fix round 1 (m5): the timeline says so, so its last line never still reads the custom status
+select is((pg_temp.lines((select a1 from ap)))[3], 'Appointment "Visit 10" marked confirmed', 'back to plain Confirmed: one line in the system status''s words');
 select pg_temp.as_s();
 select throws_ok($$select appointment_status_set((select a1 from ap), 'completed', (select way from fx))$$, '22023', null,
                  'a custom status comes with its own system status only');
@@ -204,7 +212,18 @@ select throws_ok($$select appointment_status_set((select a1 from ap), 'confirmed
 select throws_ok($$select appointment_status_set((select a1 from ap), 'cancelled')$$, '22023', null, 'cancelling stays appointment_cancel''s (its reason and refunds)');
 select lives_ok($$select appointment_status_set((select a1 from ap), 'no_show')$$, 'a no-show');
 reset role;
-select is((pg_temp.lines((select a1 from ap)))[3], 'Appointment "Visit 10" marked Missed', 'the timeline uses the client''s name for a system status');
+select is((pg_temp.lines((select a1 from ap)))[4], 'Appointment "Visit 10" marked Missed', 'the timeline uses the client''s name for a system status');
+-- fix round 1 (m4): the team's alert of a no-show says it as the client does (S is a6's person; M marks it)
+select pg_temp.as_m();
+select appointment_status_set((select a6 from ap), 'no_show');
+select appointment_status_set((select a6 from ap), 'booked');
+select appointment_status_set((select a6 from ap), 'no_show', (select missed from fx));
+reset role;
+select is((select array_agg(split_part(n.text, ': ', 1) || ': ' || split_part(n.text, ': ', 2) order by n.id) from notifications n
+           where n.user_id = '44444444-4444-4444-4444-444444444444' and n.text like 'Marked %'),
+          array['Marked Missed: Visit 16, Kim Avery, ' || to_char(pg_temp.at(16) at time zone 'America/Chicago', 'Dy Mon FMDD, FMHH12:MI AM'),
+                'Marked No show: Visit 16, Kim Avery, ' || to_char(pg_temp.at(16) at time zone 'America/Chicago', 'Dy Mon FMDD, FMHH12:MI AM')],
+          'the alert names a no-show as the client does: its name for No-show, or the custom status it was marked with');
 update fx set other = (select id from appointment_statuses where custom and status = 'booked' and key = 'tentative');
 select pg_temp.as_o();
 select throws_ok($$select appointment_status_set((select a1 from ap), 'booked', (select other from fx))$$, 'BK006', null, 'another agency reaches no appointment');
@@ -227,6 +246,8 @@ select lives_ok($$select appointment_status_set((select a1 from ap), 'confirmed'
 select lives_ok($$select appointment_cancel((select a1 from ap), 'Rain')$$, 'then cancelled');
 reset role;
 select is(pg_temp.shown((select a1 from ap)), 'cancelled', 'a cancel clears the custom status');
+select is((select count(*) from unnest(pg_temp.lines((select a1 from ap))) l where l = 'Appointment "Visit 10" marked cancelled'), 1::bigint,
+          'with one line, the cancel''s (fix round 1, m5: the cleared custom status adds none of its own)');
 update appointments set status = 'confirmed', custom_status_id = (select way from fx) where id = (select a1 from ap);
 update appointments set status = 'completed' where id = (select a1 from ap);
 select is(pg_temp.shown((select a1 from ap)), 'completed', 'so does any status set by another path (a reply, a payment, a sync, the tick)');
@@ -370,11 +391,14 @@ select ok(not has_function_privilege('anon', 'public.appointment_status_save(big
           'anon and the service role none');
 select ok(not has_function_privilege('authenticated', 'private.appointment_status_fit()', 'execute')
           and not has_function_privilege('authenticated', 'private.appointment_status_taken(bigint, text, bigint, text)', 'execute')
-          and not has_function_privilege('authenticated', 'private.engine_appointment_events()', 'execute'),
+          and not has_function_privilege('authenticated', 'private.engine_appointment_events()', 'execute')
+          and not has_function_privilege('authenticated', 'private.appointment_alerts()', 'execute')
+          and not has_function_privilege('service_role', 'private.appointment_alerts()', 'execute'),
           'the private ones run only inside the definers and the triggers');
 select is((select count(*) from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace)
            and p.proname in ('appointment_status_save', 'appointment_status_rename', 'appointment_status_remove', 'appointment_status_restore',
-                             'appointment_status_set', 'appointment_status_fit', 'appointment_status_taken', 'engine_appointment_events')
+                             'appointment_status_set', 'appointment_status_fit', 'appointment_status_taken', 'engine_appointment_events',
+                             'appointment_alerts')
            and not coalesce(p.proconfig @> array['search_path=""'], false)), 0::bigint, 'each with search_path ''''');
 select is((select count(*) from pg_proc p where p.proname = 'appointment_status_set'), 1::bigint, 'appointment_status_set has one signature (no overload)');
 select ok(not exists (select 1 from pg_policies p where p.tablename = 'appointment_statuses' and p.cmd <> 'SELECT'), 'statuses: its only policy reads');
