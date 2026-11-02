@@ -81,6 +81,8 @@ describe("the opener and the model's answer", () => {
     expect(call.said).toEqual([LINES.oneMoment, LINES.trouble]);
     expect(call.commands.filter((c) => c.type === "cancel")).toHaveLength(1);
     expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "voicemail" }, outcome: "answered" }]);
+    // at exactly 3 seconds, not after
+    expect(run([tick(MOMENT_MS)], context(), run([turn("hello", 0)]).state).said).toEqual([LINES.oneMoment]);
     // an answer that starts in time is not cut
     expect(run([turn("hello", 0), sentence("Sure.", 2_000), tick(GIVE_UP_MS)]).commands.some((c) => c.type === "end")).toBe(false);
   });
@@ -304,6 +306,11 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(call.state.outcome).toBe("booked");
     expect(tools(call.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(run([{ type: "tool_result", name: "book", result: { ok: true }, now: at(1_000) }]).state.booked).toBe(0); // a result nothing asked for
+    // and when another tool was asked for in between
+    const between = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { slot: "2026-11-03T15:00:00.000Z" }, 3_500), turn("yes", 4_000),
+      turn("do you fix boilers?", 4_500), modelTool("note_gap", { question: "Do you fix boilers?" }, 4_600), { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
+    expect(between.state.booked).toBe(1);
+    expect(between.said.at(-1)).toBe("You're booked for Tuesday at 9 AM.");
   });
 
   it("book with no contact yet takes the number by keypad first", () => {
@@ -359,6 +366,12 @@ describe("the model's tools: code decides (§8.4)", () => {
       call = run([turn(`field ${i}`, 1_000 + i * 10), modelTool("set_field", { key: "contact.first_name", value: `A${i}` }, 1_005 + i * 10), { type: "tool_result", name: "set_field", result: { ok: true }, now: at(1_008 + i * 10) }], closed, call.state);
     expect(call.state.actions).toBe(15);
     expect(call.said).toEqual([LINES.getSomeone]);
+    expect(tools(call.commands)).toEqual([{ name: "take_message", input: {} }]);
+  });
+
+  it("one message task a call: a second handover says the message line and asks for no task", () => {
+    const call = run([turn("I want a person", 0), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(1_000) }, turn("a person, please", 2_000)], context({ open: false }));
+    expect(call.said).toEqual([LINES.message, LINES.message]);
     expect(tools(call.commands)).toEqual([{ name: "take_message", input: {} }]);
   });
 

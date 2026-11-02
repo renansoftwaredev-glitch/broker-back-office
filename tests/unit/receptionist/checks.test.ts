@@ -97,7 +97,8 @@ describe("what the caller says, read by code first", () => {
   });
   it("saidYes: a yes word and no negation", () => {
     for (const text of ["yes", "Yeah, go ahead.", "sure", "okay, book it", "that works"]) expect(saidYes(text), text).toBe(true);
-    for (const text of ["no", "not yet", "yes, but wait", "don't", "can you repeat that?", "please hold on", "I’m not sure"]) expect(saidYes(text), text).toBe(false);
+    for (const text of ["no", "not yet", "yes, but wait", "don't", "can you repeat that?", "could you please repeat that?", "please hold on", "I’m not sure"])
+      expect(saidYes(text), text).toBe(false);
   });
 });
 
@@ -118,7 +119,7 @@ describe("life safety (§9.4, NI7): phrases, never single words", () => {
   });
   it("each template's negatives are ordinary calls", () => {
     for (const text of ["my gas water heater is leaking water", "I need a gas furnace tune-up", "the smoke detector keeps chirping", "the fireplace won't light", "I was fired",
-      "the gas bill was high", "smoke detector install"]) {
+      "the gas bill was high", "smoke detector install", "the taco alarm on my phone went off"]) {
       expect(lifeSafety(text, hvac), text).toBeNull();
       expect(lifeSafety(text, lawFirm), text).toBeNull();
     }
