@@ -70,13 +70,19 @@ export function statusChoices(s: Statuses): { label: string; options: { value: s
   }));
 }
 
-/** The List view's status filter: a system status (with every custom one under it) or one custom status, by key. */
-export function filterChoices(s: Statuses): { value: string; label: string }[] {
-  return SYSTEM_STATUSES.flatMap((status) => [
+/** The List view's status filter: a system status (with every custom one under it) or one custom status, by key. Fix round 1 (m7): the
+ *  address's `current` key that the client no longer has (a saved list's status deleted since) is offered as such, so the filter never reads
+ *  "All statuses" over an empty list. */
+export function filterChoices(s: Statuses, current = ""): { value: string; label: string }[] {
+  const choices = SYSTEM_STATUSES.flatMap((status) => [
     { value: status, label: s.names[status] },
     ...s.custom.filter((c) => c.under === status).map((c) => ({ value: c.key, label: `${s.names[status]}: ${c.name}${c.archived ? " (archived)" : ""}` })),
   ]);
+  return current && !choices.some((c) => c.value === current) ? [...choices, { value: current, label: "A status you no longer have" }] : choices;
 }
+
+/** Fix round 1 (m4): the contact and deal pages' Mark buttons, in the client's words ("Mark no-show", "Mark job done"). */
+export const markWords = (names: Statuses["names"], status: "no_show" | "completed") => `Mark ${names[status].toLowerCase()}`;
 
 // ---------------------------------------------------------------- words (Settings, Calendars, Statuses)
 

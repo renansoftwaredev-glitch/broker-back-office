@@ -82,12 +82,18 @@ export async function restoreStatus(input: { id: number }): Promise<ActionResult
 const reorderSchema = z.object({ clientId: recordId(), ids: z.array(recordId()).min(1).max(1000) });
 
 /** Puts the client's own statuses in this order (Move up and Move down): each one whose place changed is saved with its new place. `ids`
- *  lists every custom status of the client once; anything else (a stale or foreign list) reads as not offered. */
+ *  lists every custom status of the client still offered once (fix round 1, m2: an archived one keeps its place and is never saved again,
+ *  so a name reused since cannot stop a move); anything else (a stale or foreign list) reads as not offered. */
 // ponytail: one save per moved status, not one transaction (as reorderServices); a failure halfway leaves the order part-way.
 export async function reorderStatuses(input: z.input<typeof reorderSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(reorderSchema, input);
-    const read = await supabase.from("appointment_statuses").select("id, status, name, color, sort").eq("client_id", data.clientId).eq("custom", true);
+    const read = await supabase
+      .from("appointment_statuses")
+      .select("id, status, name, color, sort")
+      .eq("client_id", data.clientId)
+      .eq("custom", true)
+      .is("archived_at", null);
     if (read.error) throw dbFailure(read.error, "load the statuses");
     const statuses = new Map((read.data ?? []).map((s) => [s.id, s]));
     if (data.ids.length !== statuses.size || new Set(data.ids).size !== data.ids.length || data.ids.some((id) => !statuses.has(id))) throw fail(CODE_MESSAGES.BK037!);

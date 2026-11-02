@@ -14,7 +14,7 @@ import { getClientTeam } from "./team";
 // Task R5c-1: its groups (listCalendars) and who gets each round robin calendar's next booking.
 export async function getCalendarSettings(clientId: number) {
   const supabase = await createServerSupabase();
-  const [listed, team, hours, prefs, google, seen, fields, own] = await Promise.all([
+  const [listed, team, hours, prefs, google, seen, fields, own, statuses] = await Promise.all([
     listCalendars({ clientId }),
     getClientTeam(clientId),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId).order("weekday").order("opens"),
@@ -25,8 +25,8 @@ export async function getCalendarSettings(clientId: number) {
     supabase.from("field_definitions").select("key, label").eq("client_id", clientId).eq("object", "contact").order("position").order("id"),
     // Task R5c-3: who has their own Google, on or broken (nothing else of it)
     supabase.rpc("calendar_people_google", { p_client_id: clientId }),
+    getStatuses(clientId), // Task R5d-4 (fix round 1, m6: with the rest, not after it)
   ]);
-  const statuses = await getStatuses(clientId); // Task R5d-4
   if (!listed.ok) throw new Error(`could not load the calendars (${listed.error})`);
   const client = row(prefs, "load the calendar preferences")!; // .single(): a client it reaches (getClient ran first)
   // Task R5c-1: who gets each round robin calendar's next booking, in order (calendar_next_up counts its bookings)

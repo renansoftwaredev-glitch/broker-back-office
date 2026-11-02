@@ -435,6 +435,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, admin: clientPowers.admin }}
               contact={{ id: contactId, name }}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone, viewer)}
+              names={viewer.statuses.names}
             />
           </Section>
 

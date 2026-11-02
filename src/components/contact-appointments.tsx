@@ -7,7 +7,7 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markAppointment } from "@/lib/actions/appointments";
-import { STATUS_WORDS } from "@/lib/calendars/board";
+import { markWords, type Statuses, SYSTEM_NAMES } from "@/lib/calendars/statuses";
 
 // The contact page's and the deal page's "Appointments" (engine Task 22): upcoming ones first, then past ones, each with its time in the
 // client's zone and how it went in words. A booked or confirmed one gets "Mark no-show" and "Mark completed": one click, and the page
@@ -22,8 +22,10 @@ export function ContactAppointments(props: {
   booking: Omit<BookContext, "contact"> & { admin: boolean };
   contact: { id: number; name: string } | null; // a deal with no contact: nobody to book for
   appointments: AppointmentRow[];
+  names?: Statuses["names"]; // Task R5d-4 fix round 1 (m4): the Mark buttons and their notice in the client's words
 }) {
   const { appointments } = props;
+  const names = props.names ?? SYSTEM_NAMES;
   const { busy, error, submit } = useSubmit();
   const [notice, setNotice] = useState("");
   const upcoming = appointments.filter((a) => a.upcoming);
@@ -32,7 +34,7 @@ export function ContactAppointments(props: {
   async function mark(row: AppointmentRow, status: "no_show" | "completed") {
     setNotice("");
     if (await submit(() => markAppointment({ id: row.id, status }))) {
-      setNotice(`${row.title}: marked ${STATUS_WORDS[status]!.toLowerCase()}.`); // the action reads the page again (the timeline shows it)
+      setNotice(`${row.title}: marked ${names[status].toLowerCase()}.`); // the action reads the page again (the timeline shows it)
     }
   }
 
@@ -47,11 +49,11 @@ export function ContactAppointments(props: {
           {/* fix round 1 (EN386 (3)): only where the viewer may change it (another person's calendar: no button that answers BK022) */}
           {row.canChange && (row.status === "booked" || row.status === "confirmed") && (
             <span className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Mark no-show: ${row.title}, ${row.when}`} onClick={() => mark(row, "no_show")}>
-                Mark no-show
+              <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`${markWords(names, "no_show")}: ${row.title}, ${row.when}`} onClick={() => mark(row, "no_show")}>
+                {markWords(names, "no_show")}
               </Button>
-              <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Mark completed: ${row.title}, ${row.when}`} onClick={() => mark(row, "completed")}>
-                Mark completed
+              <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`${markWords(names, "completed")}: ${row.title}, ${row.when}`} onClick={() => mark(row, "completed")}>
+                {markWords(names, "completed")}
               </Button>
             </span>
           )}

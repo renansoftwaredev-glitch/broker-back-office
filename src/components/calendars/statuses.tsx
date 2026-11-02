@@ -42,7 +42,8 @@ export function Statuses({ clientId, statuses }: { clientId: number; statuses: S
   const rows = statuses.custom;
   const live = rows.filter((s) => !s.archived);
   const full = live.length >= MAX_STATUSES;
-  const { move, error: moveError, announcement } = useReorder("status", rows.map((s) => ({ id: s.id, name: s.name })), (ids) => reorderStatuses({ clientId, ids }));
+  // fix round 1 (m2): only the statuses still offered move; an archived one keeps its place (after them) and has no Move
+  const { move, error: moveError, announcement } = useReorder("status", live.map((s) => ({ id: s.id, name: s.name })), (ids) => reorderStatuses({ clientId, ids }));
   const nextSort = Math.min(1000, Math.max(-1, ...rows.map((s) => s.sort)) + 1);
   const missing = SUGGESTED.filter((s) => !rows.some((r) => r.name.toLowerCase() === s.name.toLowerCase()));
 
@@ -89,7 +90,7 @@ export function Statuses({ clientId, statuses }: { clientId: number; statuses: S
       header: <span className="sr-only">Actions</span>,
       phone: "below",
       cell: (s) => {
-        const at = rows.indexOf(s);
+        const at = live.indexOf(s);
         const more = `status-${s.id}-more`;
         return (
           <div className="relative z-10 flex items-center justify-end gap-0.5 max-md:justify-start">
@@ -100,10 +101,14 @@ export function Statuses({ clientId, statuses }: { clientId: number; statuses: S
               id={more}
               label={`More for ${s.name}`}
               items={[
-                { label: "Move up", disabled: at === 0, run: () => void move(at, -1, more) },
-                { label: "Move down", disabled: at === rows.length - 1, run: () => void move(at, 1, more) },
-                ...(s.archived ? [{ label: "Restore", disabled: full, run: () => void restore(s) }] : []),
-                ...(s.archived ? [] : [{ label: "Remove", destructive: true, opens: true, run: () => setRemoving(s) }]),
+                ...(s.archived
+                  ? [{ label: "Restore", disabled: full, run: () => void restore(s) }]
+                  : [
+                      { label: "Move up", disabled: at === 0, run: () => void move(at, -1, more) },
+                      { label: "Move down", disabled: at === live.length - 1, run: () => void move(at, 1, more) },
+                    ]),
+                // an archived one no appointment has any more is deleted by Remove (one still in use stays archived)
+                { label: "Remove", destructive: true, opens: true, run: () => setRemoving(s) },
               ]}
             />
           </div>

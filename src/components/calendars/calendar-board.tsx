@@ -350,7 +350,7 @@ function ListFilters({ base, params, data }: { base: string; params: BoardParams
       <input type="hidden" name="view" value="list" />
       <SelectField label="Status" id="list-status" name="status" defaultValue={params.status ?? ""}>
         <option value="">All statuses</option>
-        {filterChoices(data.statuses).map((o) => (
+        {filterChoices(data.statuses, params.status ?? "").map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
@@ -403,17 +403,26 @@ function List({ appointments, statuses, onOpen, say }: { appointments: BoardAppo
     },
     { header: "Person", phone: "below", cell: (a) => <span className="[overflow-wrap:anywhere]">{a.person?.email ?? "Nobody"}</span> },
     // Task R5d-4: inline, for a member who may change it (a cancel stays the panel's, with its reason)
-    { header: "Status", phone: "aside", cell: (a) => (a.canChange && a.status !== "cancelled" ? <InlineStatus key={statusValue(a.status, a.customStatus?.id ?? null)} a={a} statuses={statuses} say={say} /> : statusChip(a)) },
+    { header: "Status", phone: "aside", cell: (a) => (a.canChange && a.status !== "cancelled" ? <InlineStatus key={a.id} a={a} statuses={statuses} say={say} /> : statusChip(a)) },
   ];
   if (appointments.length === 0) return <p className="meta p-4">{BOARD_WORDS.noneRange}</p>;
   return <DataList caption="Appointments" rows={appointments} rowKey={(a) => a.id} columns={columns} bare className="max-md:border-t" />;
 }
 
 // Task R5d-4: a row's status in the List, changed in place: the status, then Save (a select never saves by itself, so moving through its
-// choices with the keyboard changes nothing until Save). The same choices as the panel's.
+// choices with the keyboard changes nothing until Save). The same choices as the panel's. Fix round 1: it sits above the row's stretched link
+// to the panel (relative z-10, as every other control in a row-link row), so a click or a tap reaches it (I1); it is kept by the appointment,
+// not its status, and focus goes back to the status after a save, so the next row is one Tab away (m3).
 function InlineStatus({ a, statuses, say }: { a: BoardAppointment; statuses: Statuses; say: (words: string) => void }) {
   const current = statusValue(a.status, a.customStatus?.id ?? null);
   const [chosen, setChosen] = useState(current);
+  const [was, setWas] = useState(current);
+  if (was !== current) {
+    // the page read again (this save, or another change): the select shows the appointment's status as it is now
+    setWas(current);
+    setChosen(current);
+  }
+  const field = useRef<HTMLSelectElement>(null);
   const { busy, error, submit } = useSubmit();
   const choices = statusChoices(statuses);
   const offered = choices.some((g) => g.options.some((o) => o.value === current));
@@ -424,12 +433,13 @@ function InlineStatus({ a, statuses, say }: { a: BoardAppointment; statuses: Sta
     const picked = parseStatusValue(chosen);
     if (chosen === current || !picked) return;
     if ((await submit(() => markAppointment({ id: a.id, status: picked.status, customId: picked.customId }))) === null) return;
+    field.current?.focus(); // Save goes once the page is read again
     say(`${name}: ${(choices.flatMap((g) => g.options).find((o) => o.value === chosen)?.label ?? picked.status).toLowerCase()}.`);
   }
   return (
-    <form method="post" onSubmit={onSubmit} className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <form method="post" onSubmit={onSubmit} className="relative z-10 flex min-w-0 flex-wrap items-center gap-1.5">
       <label htmlFor={id} className="sr-only">{`Status of ${name}`}</label>
-      <select id={id} value={chosen} onChange={(e) => setChosen(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined}
+      <select ref={field} id={id} value={chosen} onChange={(e) => setChosen(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined}
         className={`h-9 max-w-44 min-w-0 ${control}`}>
         {!offered && <option value={current}>{a.statusName}</option>}
         {choices.map((g) => (

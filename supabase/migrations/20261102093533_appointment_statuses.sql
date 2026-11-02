@@ -15,7 +15,10 @@
 --     send path: a workflow's messages go through the send gate and quiet hours as any run's), never while the booking is held (Confirm new
 --     bookers, a deposit, a series' unannounced visit), as the other appointment events. private.engine_appointment_events is re-created from
 --     its newest body (20261102011643_appointment_series.sql); its timeline line names the custom status, or the client's name for a system
---     status. The trigger engine_appointment_changed (20261012224119_appointments.sql) also watches custom_status_id.
+--     status, and (fix round 1, m5) a custom status cleared back to its plain system status says that status. The trigger
+--     engine_appointment_changed (20261012224119_appointments.sql) also watches custom_status_id. Fix round 1 (m4):
+--     private.appointment_alerts is re-created from its newest body (20261102011643_appointment_series.sql) so the team's no-show alert
+--     names a no-show as the client does.
 --  5. Archive, not delete, while appointments use a status (appointment_status_remove): an archived status stays on its appointments and
 --     is offered nowhere; Restore offers it again.
 --  6. public.appointment_lists: each person's saved lists of the Calendar's List view (a status, calendars, people and a span of days from
@@ -344,6 +347,9 @@ begin
   if new.custom_status_id is not null and new.custom_status_id is distinct from old.custom_status_id then
     select * into v_custom from public.appointment_statuses s where s.client_id = new.client_id and s.id = new.custom_status_id;
   end if;
+  -- R5d-4: the status in the client's words (a renamed system status reads as renamed)
+  v_words := coalesce((select s.name from public.appointment_statuses s where s.client_id = new.client_id and not s.custom and s.status = new.status),
+                      case new.status when 'no_show' then 'no-show' else new.status end);
   if new.status is distinct from old.status and new.status <> 'booked' then
     if not v_held then -- fix round 1 (m1)
       perform private.engine_emit(new.client_id, 'appointment.' || new.status, 'appointment', new.id, new.contact_id,
@@ -351,9 +357,6 @@ begin
                                        then jsonb_build_object('match', jsonb_build_object('late', new.starts_at > now() and new.starts_at <= now() + interval '48 hours'))
                                        else '{"match": {}}'::jsonb end);
     end if;
-    -- R5d-4: in the client's words (a renamed system status reads as renamed)
-    v_words := coalesce((select s.name from public.appointment_statuses s where s.client_id = new.client_id and not s.custom and s.status = new.status),
-                        case new.status when 'no_show' then 'no-show' else new.status end);
     -- that change's one line is "booked again and confirmed" (m4); R5d-4: or the custom status's, below
     if not (old.status = 'cancelled' and new.status = 'confirmed') and v_custom.id is null then
       insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
@@ -369,6 +372,13 @@ begin
     insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
     values (new.client_id, new.contact_id, new.opportunity_id, 'system',
             jsonb_build_object('text', format('Appointment "%s" marked %s', new.title, v_custom.name)), (select auth.uid()));
+  end if;
+  -- R5d-4 fix round 1 (m5): a custom status cleared with the status kept (On the way back to plain Confirmed) says so, so the timeline's last
+  -- line never still reads the custom status
+  if new.status = old.status and new.custom_status_id is null and old.custom_status_id is not null then
+    insert into public.activities (client_id, contact_id, opportunity_id, type, body, actor_user_id)
+    values (new.client_id, new.contact_id, new.opportunity_id, 'system',
+            jsonb_build_object('text', format('Appointment "%s" marked %s', new.title, v_words)), (select auth.uid()));
   end if;
   -- R5d-1 fix round 1 (I2): a hold that ended unpaid (released, or cancelled before its payment) holds nothing back any more, so the team
   -- booking it again is heard (appointment.booked and its alerts); its release itself fired nothing (above, and appointment_alerts first)
@@ -386,6 +396,100 @@ create trigger engine_appointment_changed after update of starts_at, status, cus
   for each row when (old.starts_at is distinct from new.starts_at or old.status is distinct from new.status
                      or old.custom_status_id is distinct from new.custom_status_id)
   execute function private.engine_appointment_events();
+
+-- ---------------------------------------------------------------- 5b. the team's alert of a no-show (fix round 1, m4)
+
+-- Re-created from its newest body (20261102011643_appointment_series.sql); R5d-4 only names a no-show as the client does (the custom status
+-- it was marked with, else the client's name for No-show).
+create or replace function private.appointment_alerts() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_kind text;
+  v_pref text;
+  v_tz text;
+  v_who text;
+  v_when text;
+  v_actor uuid := (select auth.uid());
+  v_others boolean := true; -- the calendar's other people who opted in hear of it (never of a reassignment)
+  v_noshow text; -- R5d-4: what a no-show is called here
+  r record;
+begin
+  if coalesce(current_setting('trifecta.series_quiet', true), '') = 'on' then
+    return null; -- R5d-2
+  end if;
+  if tg_op = 'INSERT' then
+    if coalesce(current_setting('trifecta.booking_pay', true), '') = 'on' then
+      return null;
+    end if;
+    v_kind := 'booked';
+  elsif exists (select 1 from public.booking_payments b where b.appointment_id = new.id and b.held) then
+    if not (new.status = 'confirmed' and old.status <> 'confirmed') then
+      return null;
+    end if;
+    v_kind := 'booked';
+  elsif new.assigned_user_id is distinct from old.assigned_user_id then
+    v_kind := 'booked';
+    v_others := false;
+  elsif old.status = 'cancelled' and new.status in ('booked', 'confirmed') then
+    v_kind := 'again';
+  elsif new.status = 'cancelled' and old.status <> 'cancelled' then
+    v_kind := 'cancelled';
+  elsif new.starts_at is distinct from old.starts_at then
+    v_kind := 'moved';
+  elsif new.status = 'confirmed' and old.status = 'booked' and v_actor is null then
+    v_kind := 'confirmed'; -- the customer's own: their link or a reply (nobody signed in); the team's "confirmed" tells nobody, as before
+  elsif new.status = 'no_show' and old.status <> 'no_show' then
+    v_kind := 'no_show';
+  else
+    return null;
+  end if;
+  v_pref := case v_kind when 'again' then 'booked' else v_kind end;
+  -- R5d-4: a no-show in the client's words: the custom status it was marked with, else its name for No-show
+  if v_kind = 'no_show' then
+    v_noshow := coalesce((select s.name from public.appointment_statuses s where s.client_id = new.client_id and s.id = new.custom_status_id),
+                         (select s.name from public.appointment_statuses s where s.client_id = new.client_id and not s.custom and s.status = 'no_show'),
+                         'no-show');
+  end if;
+  select coalesce(nullif(btrim(concat_ws(' ', k.first_name, k.last_name)), ''), k.phone, k.email, 'a contact') into v_who
+  from public.contacts k where k.client_id = new.client_id and k.id = new.contact_id;
+  for r in
+    select u.user_id, bool_or(u.assignee) as assignee
+    from (select new.assigned_user_id as user_id, true as assignee where new.assigned_user_id is not null
+          union all
+          select m.user_id, false from public.calendar_members m
+          join public.user_alert_settings s on s.user_id = m.user_id and s.others
+          where v_others and m.client_id = new.client_id and m.calendar_id = new.calendar_id) u
+    where u.user_id is distinct from v_actor and new.client_id in (select private.client_ids_of(u.user_id))
+    group by u.user_id
+  loop
+    select coalesce((select s.timezone from public.calendar_members cm
+                     join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+                     where cm.client_id = new.client_id and cm.calendar_id = new.calendar_id and cm.user_id = r.user_id),
+                    k.timezone)
+    into v_tz from public.clients k where k.id = new.client_id;
+    v_when := to_char(new.starts_at at time zone v_tz, 'Dy Mon FMDD, FMHH12:MI AM');
+    perform public.notification_add(new.client_id, r.user_id,
+      case v_kind when 'booked' then format('New booking: %s, %s, %s', new.title, v_who, v_when)
+                  when 'again' then format('Appointment booked again: %s, %s, %s', new.title, v_who, v_when)
+                  when 'moved' then format('Appointment moved: %s, %s, now %s', new.title, v_who, v_when)
+                  when 'confirmed' then format('Confirmed by the customer: %s, %s, %s', new.title, v_who, v_when)
+                  when 'no_show' then format('Marked %s: %s, %s, %s', v_noshow, new.title, v_who, v_when)
+                  else format('Appointment cancelled: %s, %s, %s', new.title, v_who, v_when) end,
+      '/clients/' || new.client_id || '/contacts/' || new.contact_id,
+      'appointment:' || new.id || ':' || v_kind || ':' || r.user_id || ':' || (extract(epoch from clock_timestamp()) * 1000000)::bigint);
+    if tg_op = 'UPDATE' or new.status in ('booked', 'confirmed') then
+      insert into private.staff_alert_jobs (client_id, appointment_id, user_id, channel, kind, assignee, starts_at, zone)
+      select new.client_id, new.id, r.user_id, ch.channel, v_kind, r.assignee, new.starts_at, v_tz
+      from (values ('email'), ('sms')) ch (channel)
+      where v_pref = any (private.alert_kinds(r.user_id, ch.channel))
+        and (ch.channel = 'email' or private.staff_cell(r.user_id) is not null);
+    end if;
+  end loop;
+  return null;
+end;
+$$;
+revoke execute on function private.appointment_alerts() from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- 6. saved lists (each person's own)
 

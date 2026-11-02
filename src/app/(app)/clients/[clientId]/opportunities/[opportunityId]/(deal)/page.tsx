@@ -569,6 +569,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, dealId: id, admin: payPowers.admin }}
               contact={deal.contact_id && contact ? { id: deal.contact_id, name: contactName(contact) } : null}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone, viewer)}
+              names={viewer.statuses.names}
             />
           </Section>
 

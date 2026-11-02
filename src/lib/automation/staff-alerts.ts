@@ -47,12 +47,30 @@ export async function drainStaffAlerts(admin: SupabaseClient<Database>, { provid
   return sent;
 }
 
+// Task R5d-4 fix round 1 (m4): what the client calls a no-show, as private.appointment_alerts says it in the app: the custom status the
+// appointment shows (one under No-show), else the client's name for No-show; null for the usual words. Read when the alert goes.
+async function noShowName(db: ScopedDb, appointmentId: number): Promise<string | null> {
+  const shown = await db.select("appointments", "custom_status_id").eq("id", appointmentId).maybeSingle();
+  if (shown.error) throw new DbError("read the appointment's status", shown.error.code);
+  const custom = (shown.data as { custom_status_id: number | null } | null)?.custom_status_id ?? null;
+  if (custom !== null) {
+    // only one under No-show: one set since (the visit marked again) is no name for this alert
+    const own = await db.select("appointment_statuses", "name").eq("id", custom).eq("status", "no_show").maybeSingle();
+    if (own.error) throw new DbError("read the appointment's status", own.error.code);
+    if (own.data) return (own.data as { name: string }).name;
+  }
+  const renamed = await db.select("appointment_statuses", "name").eq("custom", false).eq("status", "no_show").maybeSingle();
+  if (renamed.error) throw new DbError("read the client's status names", renamed.error.code);
+  return (renamed.data as { name: string } | null)?.name ?? null;
+}
+
 // One alert: its words, its message under the lease, the send, the outcome. True when it went.
 async function sendAlert(db: ScopedDb, job: Claimed, providers: Providers): Promise<boolean> {
   const day = localDate(new Date(job.starts_at), job.client_zone); // the Calendar's day is the client's
   // Task R5c-3 (D22): a video booking's Meet link, for the email (the tick writes bookings to Google before these alerts)
   const meet = job.channel === "email" ? await db.select("appointments", "meeting_url").eq("id", job.appointment_id).maybeSingle() : null;
   if (meet?.error) throw new DbError("read the booking's video call", meet.error.code);
+  const noShow = job.kind === "no_show" ? await noShowName(db, job.appointment_id) : null; // Task R5d-4 fix round 1 (m4)
   const facts = {
     kind: job.kind as JobKind,
     business: job.business,
@@ -64,6 +82,7 @@ async function sendAlert(db: ScopedDb, job: Claimed, providers: Providers): Prom
     link: appUrl(`/clients/${job.client_id}/calendar?view=day&date=${day}&open=${job.appointment_id}`),
     settingsLink: appUrl(`/clients/${job.client_id}/settings/my-alerts`),
     meeting: (meet?.data as { meeting_url: string | null } | null)?.meeting_url ?? null,
+    noShow,
   };
   // the stored copy of an email leaves out the customer (fix round EN494 M5); a text never names them
   const words = job.channel === "email" ? alertEmail(facts) : { subject: null, body: alertText(facts), stored: null };

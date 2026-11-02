@@ -40,19 +40,21 @@ export type AlertFacts = {
   link: string; // the appointment on the Calendar
   settingsLink: string; // Settings, My appointment alerts
   meeting?: string | null; // Task R5c-3 (D22): the booking's Google Meet link
+  noShow?: string | null; // Task R5d-4 fix round 1 (m4): what the client calls this no-show (its custom status, else its name for No-show)
 };
 
 const when = (f: AlertFacts) => `${f.kind === "moved" ? "now " : ""}${whenWords(f.startsAt, f.zone)}`;
+const head = (f: AlertFacts) => (f.kind === "no_show" && f.noShow ? `Marked ${f.noShow}` : HEADS[f.kind]);
 
 /** The text: "<business>: New booking: <service>, <when> (<zone>). Open it: <link>". */
-export const alertText = (f: AlertFacts): string => `${f.business}: ${HEADS[f.kind]}: ${f.service}, ${when(f)} (${zoneTitle(f.zone)}). Open it: ${f.link}`;
+export const alertText = (f: AlertFacts): string => `${f.business}: ${head(f)}: ${f.service}, ${when(f)} (${zoneTitle(f.zone)}). Open it: ${f.link}`;
 
 /** The email: what happened at the business, what, when, the calendar and the customer when known, the link, and the way to change it.
  *  `stored`: the copy kept in the app (fix round EN494 M5), without the customer line, as every member of the client can read it. */
 export function alertEmail(f: AlertFacts): { subject: string; body: string; stored: string } {
   const lines = (customer: boolean) =>
     [
-      `${HEADS[f.kind]} at ${f.business}.`,
+      `${head(f)} at ${f.business}.`,
       "",
       `What: ${f.service}`,
       `When: ${when(f)} (${zoneTitle(f.zone)})`,
@@ -65,7 +67,7 @@ export function alertEmail(f: AlertFacts): { subject: string; body: string; stor
       `You get this email because of your appointment alert settings. Change them: ${f.settingsLink}`,
       "",
     ].join("\n");
-  return { subject: `${HEADS[f.kind]}: ${f.service}, ${whenWords(f.startsAt, f.zone)}`, body: lines(true), stored: lines(false) };
+  return { subject: `${head(f)}: ${f.service}, ${whenWords(f.startsAt, f.zone)}`, body: lines(true), stored: lines(false) };
 }
 
 /** The code's text, from the business's own number. */
