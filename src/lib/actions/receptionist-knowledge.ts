@@ -13,7 +13,7 @@ import { isPlatformHost } from "@/lib/business-audit/reader";
 import { normaliseAuditUrl, siteHost } from "@/lib/business-audit/parse";
 import { claimProblems } from "@/lib/funding/claims";
 import { entryProblem, readPage } from "@/lib/receptionist/knowledge";
-import { ANSWER_MAX, NOTE_MAX, PAGES_MAX, QUESTION_MAX, readFailureWords, type Refresh, TITLE_MAX } from "@/lib/receptionist/knowledge-words";
+import { ANSWER_MAX, KNOWLEDGE_MAX_CRAWL_DELAY_MS, NOTE_MAX, PAGES_MAX, QUESTION_MAX, readFailureWords, type Refresh, TITLE_MAX } from "@/lib/receptionist/knowledge-words";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requireClientAdmin, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
@@ -61,12 +61,24 @@ function problemWords(value: string, business: string): string | null {
   return problem === "claims" ? (claimProblems(value)[0] ?? CODE_MESSAGES.RC009!) : WORDS[problem];
 }
 
-const clientName = async (supabase: Supabase, clientId: number) => {
-  const { data, error } = await supabase.from("clients").select("name").eq("id", clientId).maybeSingle();
+const clientOf = async (supabase: Supabase, clientId: number) => {
+  const { data, error } = await supabase.from("clients").select("name, agency_id").eq("id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the business");
   if (!data) throw fail("Client not found.");
-  return data.name;
+  return data;
 };
+
+// Fix round 1 (EN537, m2): a site on the agency's opt-out list (the audit's: the same bot), or a host under it, is never read (BA002). Owners
+// and admins read the list (its row-level security); the database refuses the save as well.
+async function optedOut(supabase: Supabase, agencyId: number, url: string): Promise<boolean> {
+  const { data, error } = await supabase.from("business_audit_optouts").select("domain").eq("agency_id", agencyId);
+  if (error) throw dbFailure(error, "read the sites that asked not to be read");
+  const host = siteHost(url);
+  return (data ?? []).some((o) => host === o.domain || host.endsWith(`.${o.domain}`));
+}
+
+// Fix round 1 (EN537, I2): a site's Crawl-delay is waited for at most 30 s [A]
+const reader = () => siteReader({ maxCrawlDelayMs: KNOWLEDGE_MAX_CRAWL_DELAY_MS });
 
 // The definers' refusals in words; the rest as dbFailure says them.
 const knowledgeFailure = (error: { code?: string; message?: string }, what: string) =>
@@ -80,7 +92,7 @@ const knowledgeFailure = (error: { code?: string; message?: string }, what: stri
 export async function saveKnowledgeEntry(input: z.input<typeof entrySchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(entrySchema, input);
-    const business = await clientName(supabase, data.clientId);
+    const business = (await clientOf(supabase, data.clientId)).name;
     const fields = data.kind === "faq" ? { question: data.question ?? "", body: data.body } : { title: data.title ?? "", body: data.body };
     const errors = Object.fromEntries(Object.entries(fields).flatMap(([field, value]) => {
       const words = problemWords(value, business);
@@ -107,8 +119,8 @@ const pageSchema = z.object({ clientId: recordId(), url: z.string().trim().max(2
 
 /**
  * Reads a page of the client's own website and adds what passes the checks. Refused before any read: an address that is not a web page's,
- * another site than the pages already added (RC011), a shared host (a platform, a directory, a site builder's own domain; RC011), or a 21st
- * page (RC010). A page that cannot be read, or gives nothing usable, is not added: the words say why.
+ * another site than the pages already added (RC011), a shared host (a platform, a directory, a site builder's own domain; RC011), a 21st
+ * page (RC010), or a site that asked not to be read (BA002, fix round 1). A page that cannot be read, or gives nothing usable, is not added: the words say why.
  */
 export async function addKnowledgePage(input: z.input<typeof pageSchema>): Promise<ActionResult<{ id: number; title: string | null; kept: number }>> {
   return attempt(async () => {
@@ -117,15 +129,16 @@ export async function addKnowledgePage(input: z.input<typeof pageSchema>): Promi
     const url = normaliseAuditUrl(data.url);
     if (!url) throw invalid({ url: "Enter the page's web address, like yourbusiness.com/services" });
     if (isPlatformHost(new URL(url).hostname)) throw invalid({ url: CODE_MESSAGES.RC011! });
-    const [business, pages] = await Promise.all([
-      clientName(supabase, data.clientId),
+    const [client, pages] = await Promise.all([
+      clientOf(supabase, data.clientId),
       supabase.from("receptionist_knowledge").select("source_url").eq("client_id", data.clientId).eq("kind", "page"),
     ]);
     if (pages.error) throw dbFailure(pages.error, "read the pages");
     const added = pages.data ?? [];
     if (added.some((p) => p.source_url && siteHost(p.source_url) !== siteHost(url))) throw invalid({ url: CODE_MESSAGES.RC011! });
     if (added.length >= PAGES_MAX) throw fail(CODE_MESSAGES.RC010!);
-    const read = await readPage(siteReader(), url, business, Date.now() + READ_BUDGET_MS);
+    if (await optedOut(supabase, client.agency_id, url)) throw invalid({ url: CODE_MESSAGES.BA002! });
+    const read = await readPage(reader(), url, client.name, Date.now() + READ_BUDGET_MS);
     if (!read.ok) throw invalid({ url: readFailureWords(read.code) });
     const { data: id, error } = await supabase.rpc("receptionist_knowledge_save", {
       p_client_id: data.clientId,
@@ -150,13 +163,14 @@ export async function readKnowledgePageAgain(input: z.input<typeof entryRef>): P
   return attempt(async () => {
     const { data, supabase, userId } = await begin(entryRef, input);
     await requireClientAdmin(supabase, userId, data.clientId);
-    const [business, page] = await Promise.all([
-      clientName(supabase, data.clientId),
+    const [client, page] = await Promise.all([
+      clientOf(supabase, data.clientId),
       supabase.from("receptionist_knowledge").select("source_url, refresh, status").eq("client_id", data.clientId).eq("id", data.id).eq("kind", "page").maybeSingle(),
     ]);
     if (page.error) throw dbFailure(page.error, "read the page");
     if (!page.data?.source_url) throw fail("That entry is no longer there. Reload the page.");
-    const read = await readPage(siteReader(), page.data.source_url, business, Date.now() + READ_BUDGET_MS);
+    if (await optedOut(supabase, client.agency_id, page.data.source_url)) throw fail(CODE_MESSAGES.BA002!);
+    const read = await readPage(reader(), page.data.source_url, client.name, Date.now() + READ_BUDGET_MS);
     if (!read.ok) throw fail(readFailureWords(read.code));
     const { error } = await supabase.rpc("receptionist_knowledge_save", {
       p_client_id: data.clientId,

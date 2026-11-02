@@ -11,13 +11,15 @@
 --  * receptionist_knowledge_save, _set, _remove (members; access guard first): owners and admins add, change, turn on or off and remove
 --    anything; staff only add questions and notes, saved off until an owner or admin turns them on (§15.2 [A]); RC014 otherwise. Pages:
 --    owners and admins only, every page on one website (the first page's, www. or not; RC011), never a shared host (a platform, a directory, a
---    site builder's own domain; RC011), at most 20 (RC010). Never for a funding, credit-repair or hipaa client (RC001), as the receptionist.
+--    site builder's own domain; RC011), at most 20 (RC010), never a site on the agency's opt-out list or a host under it (the audit's list:
+--    the same bot; BA002; fix round 1, m2). Never for a funding, credit-repair or hipaa client (RC001), as the receptionist.
 --  * receptionist_knowledge_refresh_claim and _refresh_save (the service role; the audit worker's run, which reads sites already): the pages
 --    due (weekly: 7 days, monthly: a month after the last try; a try that failed is tried again a day later [A]), never a page that is off
---    or set to never, never a client in Deleted, a demo agency's, or one the receptionist is not for; a 3-minute lease [A]. A good read
---    replaces the text (and a failed page is read again); a failed one keeps the last good text and counts; the second failure in a row takes
---    the page out (failed). A read that would pass the budget fails with RC010 and keeps the old text. RXa-5's Health reads `failures`
---    (receptionist_refresh_failed, §15.5).
+--    or set to never, never a client in Deleted, a demo agency's, one the receptionist is not for, or a site on its agency's opt-out list; a
+--    3-minute lease [A]. A good read replaces the text (and a failed page is read again); a failed one keeps the last good text and counts;
+--    the second failure in a row takes the page out (failed). A read that would pass the budget fails with RC010 and keeps the old text. A
+--    read not made (READER_DEFERRED: its turn came after the run's end) backs the page off an hour [A] and counts nothing (fix round 1, I2).
+--    RXa-5's Health reads `failures` (receptionist_refresh_failed, §15.5).
 -- Grants restated; search_path '' everywhere; no overloads.
 
 -- ---------------------------------------------------------------- the table
@@ -83,7 +85,17 @@ as $$
   where k.client_id = p_client_id and k.id is distinct from p_except
 $$;
 
+-- Fix round 1 (EN537, m2): whether the client's agency's opt-out list (the audit's; the knowledge reader is the same bot) holds this site or a
+-- site above it, as business_audit_start reads it.
+create function private.receptionist_knowledge_opted_out(p_client_id bigint, p_site text) returns boolean
+language sql stable set search_path = ''
+as $$
+  select exists (select 1 from public.business_audit_optouts o join public.clients c on c.agency_id = o.agency_id
+                 where c.id = p_client_id and (p_site = o.domain or p_site like ('%.' || o.domain)))
+$$;
+
 revoke execute on function private.receptionist_knowledge_site(text) from public, anon, authenticated, service_role;
+revoke execute on function private.receptionist_knowledge_opted_out(bigint, text) from public, anon, authenticated, service_role;
 revoke execute on function private.receptionist_knowledge_fits(bigint, bigint, int) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the people's functions
@@ -125,6 +137,9 @@ begin
   end if;
   if p_kind = 'page' then
     v_site := private.receptionist_knowledge_site(p_source_url);
+    if private.receptionist_knowledge_opted_out(p_client_id, v_site) then
+      raise exception 'This site asked not to be read.' using errcode = 'BA002';
+    end if;
     if v_site is null or private.outbound_shared_domain(v_site)
        or exists (select 1 from public.receptionist_knowledge k
                   where k.client_id = p_client_id and k.kind = 'page' and k.id is distinct from p_id
@@ -221,6 +236,7 @@ as $$
       and (k.locked_until is null or k.locked_until < now())
       and c.deleted_at is null and not a.is_demo
       and not private.status_only_sms(k.client_id) and not private.pack_hipaa(k.client_id)
+      and not private.receptionist_knowledge_opted_out(k.client_id, private.receptionist_knowledge_site(k.source_url))
       and coalesce(k.checked_at, k.fetched_at, k.created_at)
           + case when k.failure is not null then interval '1 day' when k.refresh = 'weekly' then interval '7 days' else interval '1 month' end <= now()
     order by coalesce(k.checked_at, k.fetched_at, k.created_at), k.id
@@ -233,8 +249,9 @@ as $$
   returning k.id, k.client_id, k.source_url, c.name
 $$;
 
--- One claimed page's read: its new title and text (p_code null), or why it failed (p_code). Returns the page's status afterwards, or null
--- when it is no longer there or no longer claimed (removed while it was read).
+-- One claimed page's read: its new title and text (p_code null), or why it failed (p_code). READER_DEFERRED (the read was not made) backs
+-- the page off an hour [A] and changes nothing else. Returns the page's status afterwards, or null when it is no longer there or no longer
+-- claimed (removed while it was read).
 create function public.receptionist_knowledge_refresh_save(p_client_id bigint, p_id bigint, p_title text, p_body text, p_code text) returns text
 language plpgsql security definer set search_path = ''
 as $$
@@ -251,6 +268,12 @@ begin
   for update;
   if not found then
     return null;
+  end if;
+  if v_code = 'READER_DEFERRED' then -- fix round 1 (EN537, I2): no failure, no 3-minute loop; the site is asked again in an hour
+    update public.receptionist_knowledge k set locked_until = now() + interval '1 hour'
+    where k.client_id = p_client_id and k.id = p_id
+    returning k.status into v_status;
+    return v_status;
   end if;
   if v_code is null and not private.receptionist_knowledge_fits(p_client_id, p_id, coalesce(char_length(p_title), 0) + char_length(p_body)) then
     v_code := 'RC010'; -- the new text would pass the budget: the old one stays

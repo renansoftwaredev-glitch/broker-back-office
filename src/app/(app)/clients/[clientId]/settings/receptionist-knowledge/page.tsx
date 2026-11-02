@@ -3,6 +3,7 @@ import { type KnowledgeRow, KnowledgeSettings } from "@/components/receptionist/
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { isStatusOnly } from "@/lib/automation/content";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { keptFacts } from "@/lib/receptionist/knowledge";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Receptionist knowledge" };
@@ -30,17 +31,21 @@ export default async function ReceptionistKnowledgePage({ params }: PageProps<"/
   ]);
   const flags = (pack ? (row(pack, "load the pack") as { definition: { compliance_flags?: unknown } } | null)?.definition?.compliance_flags : null) ?? [];
   const unavailable = isStatusOnly(client.pack_key) || (Array.isArray(flags) && flags.includes("hipaa")) ? CODE_MESSAGES.RC001! : null;
+  // fix round 1 (EN537, m7): the details shown are the ones the loader keeps (a name that fails a word check is left out of both)
+  const facts = keptFacts({
+    business: client.name,
+    timeZone: client.timezone,
+    hours: rows(hours, "load the business hours"),
+    services: rows(services, "load the services"),
+    calendars: rows(calendars, "load the calendars"),
+  });
   return (
     <KnowledgeSettings
       clientId={clientId}
       timeZone={client.timezone}
       unavailable={unavailable}
       entries={rows(entries, "load the knowledge base").map((e) => ({ ...e, chars: e.chars ?? 0 })) as KnowledgeRow[]}
-      facts={{
-        hours: rows(hours, "load the business hours"),
-        services: rows(services, "load the services"),
-        calendars: rows(calendars, "load the calendars"),
-      }}
+      facts={{ hours: facts.hours, services: facts.services, calendars: facts.calendars }}
     />
   );
 }

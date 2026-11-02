@@ -2,6 +2,7 @@ import { auditServices, siteReader } from "@/lib/business-audit/services";
 import { removeListedEvidence, retentionHour, runAuditWorker } from "@/lib/business-audit/server";
 import { ProviderError } from "@/lib/automation/errors";
 import { refreshKnowledge } from "@/lib/receptionist/knowledge-refresh";
+import { KNOWLEDGE_MAX_CRAWL_DELAY_MS } from "@/lib/receptionist/knowledge-words";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { bearerMatches, failureCode } from "@/lib/sync/worker";
 
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
     const notAfter = started + KNOWLEDGE_END_MS;
     if (notAfter - Date.now() >= KNOWLEDGE_MIN_MS) {
       try {
-        await refreshKnowledge({ admin: createAdminSupabase(), reader: siteReader(), notAfter });
+        await refreshKnowledge({ admin: createAdminSupabase(), reader: siteReader({ maxCrawlDelayMs: KNOWLEDGE_MAX_CRAWL_DELAY_MS }), notAfter });
       } catch (error) {
         // a failed refresh is logged and left for the next run: it never fails the audit checks this run did
         console.error("knowledge refresh failed", { code: failureCode(error) });

@@ -59,6 +59,8 @@ type ReaderOptions = {
   httpRequest?: typeof http.request;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
+  // Task RXc-1 fix round 1 (EN537, I2): the longest wait for a site's Crawl-delay; none for the audit (it waits as long as a site asks)
+  maxCrawlDelayMs?: number;
 };
 
 const CODES: Record<string, ReaderCode> = {
@@ -145,7 +147,7 @@ export function createReader(opts: ReaderOptions = {}): Reader {
       }
       const rules = robotsFrom(answer.partial ? null : answer.status, isRedirect(answer.status, answer.location) || answer.partial ? null : answer.text);
       const site = siteHost(origin);
-      delay.set(site, Math.max(delay.get(site) ?? 0, crawlDelayMs(rules)));
+      delay.set(site, Math.max(delay.get(site) ?? 0, Math.min(crawlDelayMs(rules), opts.maxCrawlDelayMs ?? Infinity)));
       return { rules, status: answer.status, code: null };
     }
     return { rules: robotsFrom(null, null), status: null, code: null }; // more redirects than that: no answer, so closed

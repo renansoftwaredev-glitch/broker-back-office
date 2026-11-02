@@ -24,6 +24,7 @@ import {
   readFailureWords,
   REFRESH_CHOICES,
   type Refresh,
+  REMOVE_WORDS,
   STATUS_WORDS,
   TITLE_MAX,
   visitWords,
@@ -178,7 +179,7 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, fa
         actions(
           e,
           pageName(e),
-          <Button variant="outline" size="sm" className="mr-1" aria-label={`Read ${pageName(e)} now`} disabled={busy}
+          <Button variant="outline" size="sm" className="mr-1" aria-label={`Read now: ${pageName(e)}`} disabled={busy}
             onClick={() => void act(() => readKnowledgePageAgain({ clientId, id: e.id }), `Read ${pageName(e)} again.`)}>
             Read now
           </Button>,
@@ -231,7 +232,7 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, fa
       {removing && (
         <ConfirmDelete
           title={`Remove ${removing.kind === "faq" ? removing.question : removing.kind === "note" ? noteName(removing) : pageName(removing)}?`}
-          body="The receptionist stops using it at once. This can't be undone."
+          body={REMOVE_WORDS}
           action="Remove"
           run={async () => {
             const result = await removeKnowledgeEntry({ clientId, id: removing.id });

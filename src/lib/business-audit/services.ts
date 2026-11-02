@@ -18,21 +18,21 @@ export type AuditServices = {
   answers: ((input: AnswerInput, notAfter: number) => Promise<AnswerFacts>) | null;
 };
 
-function testReader(base: string): Reader {
+function testReader(base: string, options: { maxCrawlDelayMs?: number }): Reader {
   const viaMock = ((options: https.RequestOptions, callback: (response: http.IncomingMessage) => void) => {
     const address = `${options.port === 80 ? "http" : "https"}://${options.hostname}${options.path}`;
     const target = new URL(`${base}/__site`);
     target.searchParams.set("url", address);
     return http.request(target, { method: options.method, headers: options.headers }, callback);
   }) as unknown as typeof https.request;
-  return createReader({ request: viaMock, httpRequest: viaMock as unknown as typeof http.request });
+  return createReader({ request: viaMock, httpRequest: viaMock as unknown as typeof http.request, ...options });
 }
 
 /** A fresh reader (its robots.txt answers and turns last one run): the site mock's when AUDIT_SITE_BASE_URL is set (refused in production,
- *  Task 89). Task RXc-1: the receptionist's knowledge pages are read with it too. */
-export function siteReader(): Reader {
+ *  Task 89). Task RXc-1: the receptionist's knowledge pages are read with it too, with a cap on a site's Crawl-delay (fix round 1, I2). */
+export function siteReader(options: { maxCrawlDelayMs?: number } = {}): Reader {
   const base = testBase("AUDIT_SITE_BASE_URL");
-  return base ? testReader(base) : createReader();
+  return base ? testReader(base, options) : createReader(options);
 }
 
 /** A fresh reader and the speed test, for one run of the worker. */

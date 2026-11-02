@@ -9,6 +9,9 @@ export const QUESTION_MAX = 300; // [A]
 export const ANSWER_MAX = 600; // [A] §8.6
 export const NOTE_MAX = 2_000; // [A]
 export const TITLE_MAX = 120; // [A]
+// Fix round 1 (EN537, I2): the knowledge reader waits at most this long for a site's Crawl-delay [A], so a slow site's page fits a run's window
+// (robots.txt, the wait, the page) and is read, not deferred forever; the audit's reader waits as long as a site asks
+export const KNOWLEDGE_MAX_CRAWL_DELAY_MS = 30_000;
 
 export type KnowledgeKind = "page" | "faq" | "note";
 export type KnowledgeStatus = "active" | "off" | "failed";
@@ -33,6 +36,8 @@ const VISIT_WORDS: Record<string, string> = { in_person: "in person", phone: "by
 export const visitWords = (kind: string) => VISIT_WORDS[kind] ?? "in person";
 
 export const STATUS_WORDS: Record<KnowledgeStatus, string> = { active: "On", off: "Off", failed: "Can't be read" };
+// Fix round 1 (EN537, m7): what Remove does (each call reads the knowledge once, at its start)
+export const REMOVE_WORDS = "The receptionist stops using it from its next call; a call already going on keeps it until it ends. This can't be undone.";
 
 // Why a page could not be read (the reader's codes, an HTTP answer, or ours), in the client's words.
 const READ_WORDS: Record<string, string> = {
@@ -47,6 +52,7 @@ const READ_WORDS: Record<string, string> = {
   READER_DEFERRED: "The site asks readers to wait between pages. Try again in a minute.",
   ROBOTS_DISALLOWED: "The site's robots.txt file asks readers to stay off this page.",
   ROBOTS_UNREADABLE: "The site's robots.txt file couldn't be read, so the page isn't read.",
+  KNOWLEDGE_SAVE_FAILED: "The page's text couldn't be saved.", // fix round 1 (I2): a text the database refused
   KNOWLEDGE_EMPTY: "Nothing on the page could be used: it has no text, or every line holds a price, link or promise.",
   RC010: "The knowledge base is full. Remove something first.",
 };

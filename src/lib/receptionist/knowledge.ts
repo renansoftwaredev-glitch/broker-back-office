@@ -39,7 +39,8 @@ const SKIP = new Set(["head", "script", "style", "noscript", "template", "nav", 
 const BLOCK = new Set(["address", "article", "blockquote", "br", "dd", "div", "dl", "dt", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li",
   "main", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul", "body"]);
 
-const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+// Fix round 1 (EN537, I2): a control character (C0, DEL, C1) is a space, so a kept page never fails the database's checks on every try
+const squash = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
 const isElement = (node: T.Node): node is T.Element => "tagName" in node;
 const children = (node: T.Node): T.ChildNode[] => ("childNodes" in node ? node.childNodes : []);
 const attr = (el: T.Element, name: string) => el.attrs.find((a) => a.name === name)?.value;
@@ -94,28 +95,27 @@ function cut(text: string, max: number): string {
 /**
  * What is kept of a page: its title (null when it has none or it fails a check), and its text, one line a block, each sentence that passes
  * the word checks, up to PAGE_CHARS. A sentence that does not fit is skipped and the next ones are tried. A line seen already (a menu
- * repeated in the content) is kept once.
+ * repeated in the content) is kept once. Fix round 1 (EN537, I1): each sentence is checked with the text kept so far, as the loader checks
+ * the whole text, so a match across two sentences (a phone-like run of digits, a number then a money word) never takes the page out.
  */
 export function keptPage(html: string, business: string): { title: string | null; body: string } {
   const { title, lines } = pageLines(html);
-  const kept: string[] = [];
   const seen = new Set<string>();
-  let used = 0;
+  let body = "";
   for (const line of lines) {
-    if (used >= PAGE_CHARS - 1) break;
+    if (body.length >= PAGE_CHARS - 1) break;
     if (seen.has(line)) continue;
     seen.add(line);
-    const parts: string[] = [];
+    let started = false; // a sentence of this line is kept: the next joins it with a space, else it starts a new line
     for (const sentence of sentences(line)) {
-      const add = sentence.length + (parts.length > 0 || kept.length > 0 ? 1 : 0); // a space in the line, or the line break before it
-      if (used + add > PAGE_CHARS || wordProblem(sentence, business)) continue;
-      parts.push(sentence);
-      used += add;
+      const next = body ? `${body}${started ? " " : "\n"}${sentence}` : sentence;
+      if (next.length > PAGE_CHARS || wordProblem(next, business)) continue;
+      body = next;
+      started = true;
     }
-    if (parts.length > 0) kept.push(parts.join(" "));
   }
   const named = title ? cut(title, TITLE_MAX) : null;
-  return { title: named && !wordProblem(named, business) ? named : null, body: kept.join("\n") };
+  return { title: named && !wordProblem(named, business) ? named : null, body };
 }
 
 export type PageRead = { ok: true; url: string; title: string | null; body: string } | { ok: false; code: string };
@@ -143,14 +143,21 @@ export type BusinessFacts = {
   calendars: { name: string; location_kind: string }[];
 };
 
+/** The facts the brain gets: a service or a calendar whose name fails a word check is left out. Fix round 1 (EN537, m7): the Knowledge
+ *  screen shows these same ones. */
+export function keptFacts(facts: BusinessFacts): BusinessFacts {
+  const ok = (name: string) => wordProblem(name, facts.business) === null;
+  return { ...facts, services: facts.services.filter((s) => ok(s.name)), calendars: facts.calendars.filter((c) => ok(c.name)) };
+}
+
 /**
- * The knowledge text: the facts, then the entries that pass the word checks, in the order given (questions and answers, notes, pages), up to
- * KNOWLEDGE_BUDGET characters of entries. A service or calendar whose name fails a check is left out. Never a price: no price is read.
+ * The knowledge text: the facts (keptFacts), then the entries that pass the word checks, in the order given (questions and answers, notes,
+ * pages), up to KNOWLEDGE_BUDGET characters of entries. Never a price: no price is read.
  */
-export function knowledgeText(facts: BusinessFacts, entries: readonly KnowledgeEntry[]): string {
-  const ok = (text: string) => wordProblem(text, facts.business) === null;
-  const services = facts.services.filter((s) => ok(s.name)).map((s) => `${s.name} (${lengthWords(s.duration_min)})`);
-  const calendars = facts.calendars.filter((c) => ok(c.name)).map((c) => `${c.name} (${visitWords(c.location_kind)})`);
+export function knowledgeText(given: BusinessFacts, entries: readonly KnowledgeEntry[]): string {
+  const facts = keptFacts(given);
+  const services = facts.services.map((s) => `${s.name} (${lengthWords(s.duration_min)})`);
+  const calendars = facts.calendars.map((c) => `${c.name} (${visitWords(c.location_kind)})`);
   const out = [
     "Business facts:",
     `- Hours (${facts.timeZone}): ${facts.hours.length > 0 ? weekWords(facts.hours) : "none are set"}.`,
