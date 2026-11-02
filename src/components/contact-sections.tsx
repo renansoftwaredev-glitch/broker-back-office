@@ -8,7 +8,8 @@ import type { TeamOption } from "@/components/owner-form";
 import type { TimelineCall, TimelineMessage } from "@/lib/data/load";
 import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue } from "@/lib/contacts/phone";
-import { mayChange, type Viewer } from "@/lib/calendars/board";
+import { mayChange, STATUS_WORDS, type Viewer } from "@/lib/calendars/board";
+import { type Statuses, statusName } from "@/lib/calendars/statuses";
 import { formatDateTime, stageChangeText } from "@/lib/format";
 import { isRecord } from "@/lib/record";
 
@@ -91,14 +92,16 @@ type TaskRow = { id: number; title: string; due_at: string | null; done_at: stri
 /** The rows "Appointments" shows (engine Task 22), from rows read in start order: upcoming ones (not ended yet) soonest first, then past
  *  ones latest first, each with its time in the client's zone. */
 // `viewer`: who is looking, so a row the viewer may not change shows no Mark buttons (Task R5a-3 fix round 1, EN386 (3); mayChange).
+// Task R5d-4: each status as the client says it (its own status, or its name for the main one), from the viewer's read of them.
 export function appointmentRows(
-  rows: { id: number; title: string; starts_at: string; ends_at: string; status: string; calendar_id: number | null; assigned_user_id: string | null }[],
+  rows: { id: number; title: string; starts_at: string; ends_at: string; status: string; custom_status_id?: number | null; calendar_id: number | null; assigned_user_id: string | null }[],
   timeZone: string,
-  viewer: Viewer,
+  viewer: Viewer & { statuses?: Statuses },
   now = Date.now(),
 ) {
   const shown = rows.map((a) => ({
     id: a.id, title: a.title, status: a.status, when: formatDateTime(a.starts_at, timeZone), upcoming: Date.parse(a.ends_at) > now,
+    statusName: viewer.statuses ? statusName(viewer.statuses, a.status, a.custom_status_id ?? null) : (STATUS_WORDS[a.status] ?? a.status),
     canChange: mayChange({ calendarId: a.calendar_id, assignedUserId: a.assigned_user_id }, viewer),
   }));
   return [...shown.filter((a) => a.upcoming), ...shown.filter((a) => !a.upcoming).reverse()];

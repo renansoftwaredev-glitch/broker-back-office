@@ -15,7 +15,7 @@ import { STATUS_WORDS } from "@/lib/calendars/board";
 // of its free times, for this contact (on a deal page, linked to that deal); it replaces the free-time form. "Record a past visit" (fix round
 // 1, EN386 (1)) saves one that already happened, completed and with no reminders.
 
-export type AppointmentRow = { id: number; title: string; when: string; status: string; upcoming: boolean; canChange: boolean };
+export type AppointmentRow = { id: number; title: string; when: string; status: string; statusName: string; upcoming: boolean; canChange: boolean };
 
 
 export function ContactAppointments(props: {
@@ -42,7 +42,7 @@ export function ContactAppointments(props: {
         <li key={row.id} className="flex flex-col gap-1 py-2 [overflow-wrap:anywhere]">
           <span className="font-medium">{row.title}</span>
           <span className="meta">
-            {row.when} · {STATUS_WORDS[row.status] ?? row.status}
+            {row.when} · {row.statusName}
           </span>
           {/* fix round 1 (EN386 (3)): only where the viewer may change it (another person's calendar: no button that answers BK022) */}
           {row.canChange && (row.status === "booked" || row.status === "confirmed") && (

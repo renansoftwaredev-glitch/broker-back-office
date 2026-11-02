@@ -119,6 +119,7 @@ export const TABS = [
   { key: "services", words: "Services" },
   { key: "availability", words: "Availability" },
   { key: "groups", words: "Groups" }, // Task R5c-1 (D7)
+  { key: "statuses", words: "Statuses" }, // Task R5d-4 (D23)
   { key: "preferences", words: "Preferences" },
 ] as const;
 export type Tab = (typeof TABS)[number]["key"];

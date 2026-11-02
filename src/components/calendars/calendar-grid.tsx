@@ -24,6 +24,7 @@ import {
   tint,
   type Who,
 } from "@/lib/calendars/board";
+import { swatchOf } from "@/lib/calendars/words";
 import { cn } from "cn";
 
 // The Calendar's views (Task R5a-3; the approved mockup design/mocks/r5/calendar-week.html): the Day and Week grid (7 AM to 7 PM or wider,
@@ -171,7 +172,7 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
                         {tone === "noshow" ? (
                           <span aria-hidden="true" className="inline-flex items-center gap-1 font-semibold whitespace-nowrap text-destructive">
                             <UserX className="size-3.5" />
-                            {STATUS_WORDS.no_show}
+                            {a.statusName}
                           </span>
                         ) : (
                           <span aria-hidden="true" className="max-w-full truncate tabular-nums">{`${clock(a.startsAt, timeZone).replace(/ [AP]M$/, "")}${a.person ? ` · ${a.person.email}` : ""}`}</span>
@@ -182,7 +183,7 @@ export function TimeGrid({ days, today, appointments, cells, hours, timeZone, tz
                         {a.status === "confirmed" && h >= 54 && (
                           <span aria-hidden="true" className="mt-auto inline-flex items-center gap-1 font-medium">
                             <Check className="size-3.5" />
-                            {STATUS_WORDS.confirmed}
+                            {a.statusName}
                           </span>
                         )}
                       </button>
@@ -307,7 +308,16 @@ export function MonthGrid({ days, month, today, appointments, emptyDays, dayHref
 }
 
 const TONES: Record<string, ChipTone> = { booked: "info", confirmed: "success", completed: "neutral", no_show: "danger", cancelled: "neutral" };
-export const statusChip = (status: string) => <Chip tone={TONES[status] ?? "neutral"}>{status === "completed" ? "Done" : (STATUS_WORDS[status] ?? status)}</Chip>;
+// Task R5d-4: the client's own status with its swatch (decorative: the words say which), else the system status in the client's words
+export const statusChip = (a: Pick<BoardAppointment, "status" | "statusName" | "customStatus">) =>
+  a.customStatus ? (
+    <Chip tone="neutral" className="max-w-full">
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ background: swatchOf(a.customStatus.color) }} />
+      <span className="truncate">{a.statusName}</span>
+    </Chip>
+  ) : (
+    <Chip tone={TONES[a.status] ?? "neutral"}>{a.status === "completed" && a.statusName === STATUS_WORDS.completed ? "Done" : a.statusName}</Chip>
+  );
 
 /** The phone's agenda: the days shown, each with its appointments; the days before today fold under "Earlier". */
 export function Agenda({ days, today, appointments, hours, nowIso, timeZone, foldLabel, onOpen, selected, everyDay }: {
@@ -363,7 +373,7 @@ export function Agenda({ days, today, appointments, hours, nowIso, timeZone, fol
                     </span>
                   </span>
                   <span aria-hidden="true" className="flex flex-col items-end gap-1">
-                    {statusChip(a.status)}
+                    {statusChip(a)}
                     {a.payment?.chip && <Chip tone={a.payment.chip === "Pending payment" || a.payment.chip === "Refund failed" ? "warning" : "neutral"}>{a.payment.chip}</Chip>}
                   </span>
                 </button>

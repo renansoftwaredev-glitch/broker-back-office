@@ -314,6 +314,8 @@ export type BuilderOptions = {
   workflows: { id: number; key: string | null; name: string; enabled: boolean; manual: boolean }[];
   // the client's signing templates not archived (Task 85b): "Send a document to sign" chooses one
   templates: { id: number; name: string }[];
+  // the client's own appointment statuses (Task R5d-4): "Appointment status changes" chooses one by key (an archived one is marked)
+  statuses: { key: string; name: string }[];
 };
 
 /** Whether this client is its agency's own (agencies.alert_client_id, Task 21): only there are the agency's billing step and trigger offered
@@ -345,7 +347,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   // the team (three reads in a row: the client, its members, their emails) starts now and is awaited with the second round
   const teamRead = getClientTeam(clientId);
   teamRead.catch(() => {}); // awaited below; a workflow that is not found returns first
-  const [workflowRow, client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, workflowRows, listRows, templateRows, agencyOwn, aiRow] = await Promise.all([
+  const [workflowRow, client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, workflowRows, listRows, templateRows, agencyOwn, aiRow, statusRows] = await Promise.all([
     supabase
       .from("workflows")
       .select("id, name, draft, updated_at, enabled, current_version_id, trigger_kinds")
@@ -366,6 +368,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"),
     isAgencyOwnClient(supabase, clientId),
     supabase.rpc("ai_status", { p_client_id: clientId }),
+    supabase.from("appointment_statuses").select("key, name, archived_at").eq("client_id", clientId).eq("custom", true).order("sort").order("id"), // Task R5d-4
   ]);
   const workflow = row(workflowRow, "load the workflow") ?? notFound();
   const versions = rows(versionRows, "load the versions");
@@ -401,6 +404,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     fromAddress: facts.fromAddress,
     workflows: rows(workflowRows, "load the workflows").map((w) => ({ id: w.id, key: w.key, name: w.name, enabled: w.enabled, manual: w.trigger_kinds.includes("manual") })),
     templates: rows(templateRows, "load the signing templates"),
+    statuses: rows(statusRows, "load the statuses").map((s) => ({ key: s.key, name: s.archived_at ? `${s.name} (archived)` : s.name })),
   };
   return {
     workflow: { id: workflow.id, name: workflow.name, draft: workflow.draft as unknown, updatedAt: workflow.updated_at, enabled: workflow.enabled, currentVersion: current?.version ?? null, live: live as unknown },

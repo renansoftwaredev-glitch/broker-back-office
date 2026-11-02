@@ -375,6 +375,13 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       return choose((field.options ?? []).map((o) => [o, OPTION_WORDS[o] ?? o]));
     case "pay_amount":
       return <PayAmountInput id={id} label={field.label} value={value} onChange={set} />;
+    case "appointment_status":
+      // Task R5d-4: one of the client's own statuses, by key; a template's the client has not added yet reads as one it does not have
+      return choose(
+        options.statuses.map((s) => [s.key, s.name]),
+        options.statuses.length === 0 ? "No statuses yet: add one in Settings, Calendars, Statuses" : "Choose a status",
+        "A status this client does not have",
+      );
     case "stage":
       if (field.key === "pipeline_key")
         return (

@@ -5,6 +5,7 @@ import { Groups } from "@/components/calendars/groups";
 import { CalendarPreferences } from "@/components/calendars/preferences";
 import { Schedules } from "@/components/calendars/schedules";
 import { Services } from "@/components/calendars/services";
+import { Statuses } from "@/components/calendars/statuses";
 import { CalendarsHead, CalendarTabs, Panel } from "@/components/calendars/shared";
 import { CALENDAR_WORDS, hasBookingPage, type Tab, TABS } from "@/lib/calendars/words";
 import { getCalendarSettings, getDepositSettings } from "@/lib/data/calendars";
@@ -16,6 +17,7 @@ export const metadata = { title: "Calendars" };
 // the Calendars, Services, Availability and Preferences tabs, each its own address (?tab=). Owners and admins manage them; the database
 // refuses anyone else (the calendar functions and clients' update policy). Staff are pointed to My availability, their own hours.
 // Task R5c-1: the Groups tab (one link for several calendars), and round robin's "Who gets the next booking" (nextUp) in the wizard.
+// Task R5d-4 (D23): the Statuses tab (the client's own appointment statuses and its names for the main ones).
 export default async function CalendarsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/calendars">) {
   const clientId = parseId((await params).clientId);
   const asked = param((await searchParams).tab);
@@ -60,15 +62,17 @@ export default async function CalendarsPage({ params, searchParams }: PageProps<
           base={base}
           servicesCount={settings.services.length}
           groupsCount={settings.groups.length}
+          statusesCount={settings.statuses.custom.filter((s) => !s.archived).length}
         />
       ) : (
         <>
           <CalendarsHead intro={intro} />
           {busy}
-          <CalendarTabs base={base} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length, groups: settings.groups.length }} />
+          <CalendarTabs base={base} current={tab} counts={{ calendars: settings.calendars.length, services: settings.services.length, groups: settings.groups.length, statuses: settings.statuses.custom.filter((s) => !s.archived).length }} />
           <Panel tab={tab}>
             {tab === "services" && <Services clientId={clientId} services={settings.services} calendars={settings.calendars} deposits={deposits!} />}
             {tab === "groups" && <Groups clientId={clientId} groups={settings.groups} calendars={settings.calendars} groupBase={settings.groupBase} />}
+            {tab === "statuses" && <Statuses clientId={clientId} statuses={settings.statuses} />}
             {tab === "availability" && (
               <Schedules
                 clientId={clientId}

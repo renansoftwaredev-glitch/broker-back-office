@@ -20,10 +20,12 @@ import {
 import { bookingPayWords, type PayRow } from "@/lib/booking/words";
 import { googleSyncWords } from "@/lib/calendars/busy";
 import { type Freq, type MonthBy, savedSeriesWords, type SeriesRow } from "@/lib/calendars/series";
+import { customOf, LIST_DAYS_DEFAULT, type Statuses, statusName, SYSTEM_STATUSES } from "@/lib/calendars/statuses";
 import { priceWords } from "@/lib/calendars/words";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
+import { getStatuses } from "./calendars";
 import { getClientPowers, getUserId, row, rows } from "./load";
 import { getClientTeam } from "./team";
 
@@ -85,12 +87,13 @@ const viewerOf = (read: Awaited<ReturnType<typeof readCalendars>>): Viewer => ({
   calendars: read.all.filter((c) => c.members.includes(read.me)).map((c) => c.id),
 });
 
-/** The signed-in member as the contact and deal pages show Mark buttons by (mayChange; fix round 1, EN386 (3)). */
-export async function getAppointmentViewer(clientId: number): Promise<Viewer> {
+/** The signed-in member as the contact and deal pages show Mark buttons by (mayChange; fix round 1, EN386 (3)); Task R5d-4: with the
+ *  client's statuses, so a status reads as the client says it. */
+export async function getAppointmentViewer(clientId: number): Promise<Viewer & { statuses: Statuses }> {
   const supabase = await createServerSupabase();
-  const [powers, me] = await Promise.all([getClientPowers(clientId), getUserId()]);
+  const [powers, me, statuses] = await Promise.all([getClientPowers(clientId), getUserId(), getStatuses(clientId)]);
   const mine = rows(await supabase.from("calendar_members").select("calendar_id").eq("client_id", clientId).eq("user_id", me), "load your calendars");
-  return { admin: powers.admin, me, calendars: mine.map((m) => m.calendar_id) };
+  return { admin: powers.admin, me, calendars: mine.map((m) => m.calendar_id), statuses };
 }
 
 /** The calendars the Book dialog offers this member on the client (contact, deal and Conversations pages). */
@@ -103,10 +106,13 @@ export type BoardQuery = { view: View; date: string; cal: string[]; who: string[
 /** Everything the Calendar page draws for `query`, in the client's zone `timeZone`. */
 export async function getCalendarBoard(clientId: number, timeZone: string, query: BoardQuery, now: Date) {
   const supabase = await createServerSupabase();
-  const [read, prefs, hours] = await Promise.all([
+  const [read, prefs, hours, statuses, saved] = await Promise.all([
     readCalendars(supabase, clientId),
     supabase.from("clients").select("calendar_week_start").eq("id", clientId).single(),
     supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId).order("weekday").order("opens"),
+    getStatuses(clientId), // Task R5d-4: the client's own statuses and names
+    // Task R5d-4: the member's own saved lists (row-level security: each person reads their own)
+    query.view === "list" ? supabase.from("appointment_lists").select("id, name, status, calendars, people, days").eq("client_id", clientId).order("name") : null,
   ]);
   const weekStart = row(prefs, "load the calendar preferences")?.calendar_week_start === 1 ? 1 : 0;
   const list = query.view === "list";
@@ -122,7 +128,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
 
   let ask = supabase
     .from("appointments")
-    .select("id, title, status, starts_at, ends_at, calendar_id, assigned_user_id, service_id, location_text, notes, cancel_reason, booked_via, created_at, contact_id, opportunity_id, google_sync, google_sync_code, google_event_id, series_id, series_index")
+    .select("id, title, status, custom_status_id, starts_at, ends_at, calendar_id, assigned_user_id, service_id, location_text, notes, cancel_reason, booked_via, created_at, contact_id, opportunity_id, google_sync, google_sync_code, google_event_id, series_id, series_index")
     .eq("client_id", clientId)
     .gte("starts_at", from)
     .lt("starts_at", to)
@@ -142,7 +148,11 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
   const whoIds = query.who.filter((w) => w !== "-");
   if (query.who.length > 0) ask = whoIds.length > 0 ? ask.in("assigned_user_id", whoIds) : ask.eq("id", 0);
   if (!list) ask = ask.neq("status", "cancelled"); // the grid shows the time people hold; the list shows every status
-  else if (query.status) ask = ask.eq("status", query.status);
+  else if (query.status) {
+    // Task R5d-4: a system status (with every custom status under it), or one custom status by its key; one the client lacks shows none
+    const custom = statuses.custom.find((c) => c.key === query.status);
+    ask = (SYSTEM_STATUSES as readonly string[]).includes(query.status) ? ask.eq("status", query.status) : custom ? ask.eq("custom_status_id", custom.id) : ask.eq("id", 0);
+  }
   const found = rows(await ask, "load the appointments");
   // fix round 1 (M5): every view says when it stopped at its cap
   const cap = list ? LIST_ROWS : ROWS;
@@ -194,10 +204,13 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
     const reassign = read.admin && ahead && (left || cal?.type === "round_robin")
       ? choices.filter((m) => m !== a.assigned_user_id).map((userId) => ({ userId, email: email(userId) }))
       : null;
+    const custom = customOf(statuses, a.custom_status_id);
     return {
       id: a.id,
       title: a.title,
       status: a.status,
+      statusName: statusName(statuses, a.status, a.custom_status_id),
+      customStatus: custom ? { id: custom.id, name: custom.name, color: custom.color } : null,
       startsAt: a.starts_at,
       endsAt: a.ends_at,
       day: start.day,
@@ -272,6 +285,8 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
     emails: Object.fromEntries(peopleIds.map((id) => [id, email(id)])),
     admin: read.admin,
     dayWords: Object.fromEntries(days.map((d) => [d, dayLong(d)])),
+    statuses, // Task R5d-4
+    lists: saved ? rows(saved, "load your saved lists").map((l) => ({ id: l.id, name: l.name, status: l.status, cal: l.calendars, who: l.people, days: l.days || LIST_DAYS_DEFAULT })) : [],
   };
 }
 export type CalendarBoardData = Awaited<ReturnType<typeof getCalendarBoard>>;

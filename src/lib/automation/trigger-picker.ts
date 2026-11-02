@@ -28,6 +28,8 @@ const PICKS: Record<string, Pick> = {
   "appointment.changed": { group: "Appointments", title: "An appointment moves", does: "Its date or time changes", also: "calendar reschedule" },
   "appointment.no_show": { group: "Appointments", title: "Someone does not show up", does: "An appointment is marked as a no-show", also: "calendar missed", top: true },
   "appointment.completed": { group: "Appointments", title: "An appointment is done", does: "An appointment is marked as completed", also: "calendar visit finished" },
+  // Task R5d-4 (D23): one of the client's own statuses
+  "appointment.status_changed": { group: "Appointments", title: "An appointment's status changes", does: "It is set to one of your own statuses, like On the way", also: "calendar status on the way arrived quote custom" },
   "appointment.cancelled": { group: "Appointments", title: "An appointment is cancelled", does: "Any cancellation, or only the late ones (less than 2 days ahead)", also: "calendar cancel late refill waitlist" },
   "document.sent": { group: "Documents", title: "A document is sent to sign", does: "A document goes out for signature", also: "contract signature e-sign" },
   "document.viewed": { group: "Documents", title: "A document is opened", does: "The signer opens a document sent for signature", also: "contract viewed" },

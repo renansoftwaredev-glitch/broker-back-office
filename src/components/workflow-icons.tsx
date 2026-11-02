@@ -26,6 +26,7 @@ const TRIGGERS: Record<string, LucideIcon> = {
   "appointment.changed": CalendarClock,
   "appointment.no_show": CalendarX,
   "appointment.completed": CalendarCheck,
+  "appointment.status_changed": CalendarClock, // Task R5d-4
   "appointment.cancelled": CalendarX,
   "document.sent": FileText,
   "document.viewed": FileClock,

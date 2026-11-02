@@ -1,13 +1,16 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Globe, Plus, Settings } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, Globe, Plus, Settings, X } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FilterForm } from "@/components/filter-form";
 import { PageHeader } from "@/components/page-header";
-import { SelectField, TextField } from "@/components/text-field";
+import { control, FormError, SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
+import { useSubmit } from "@/components/use-submit";
+import { markAppointment } from "@/lib/actions/appointments";
+import { deleteList, saveList } from "@/lib/actions/appointment-statuses";
 import {
   appointmentName,
   BOARD_WORDS,
@@ -20,21 +23,25 @@ import {
   dayShort,
   type FreeCell,
   moveCalendars,
-  STATUS_WORDS,
   stepDate,
   tint,
   VIEWS,
 } from "@/lib/calendars/board";
+import { filterChoices, LIST_WORDS, parseStatusValue, statusChoices, type Statuses, statusValue } from "@/lib/calendars/statuses";
 import type { CalendarBoardData } from "@/lib/data/calendar-board";
+import { addDays, daysBetween } from "@/lib/time";
 import { cn } from "cn";
 import { AppointmentPanel } from "./appointment-panel";
 import { BookDialog, type BookContext, type MoveTarget } from "./book-dialog";
 import { Agenda, MonthGrid, statusChip, TimeGrid } from "./calendar-grid";
+import { Modal, openModal } from "./shared";
 
 // The Calendar page (Task R5a-3): the header (Calendar settings for owners and admins, Book appointment), the toolbar (Today, back, the
 // range, forward, its count, Day / Week / Month / List), the filters (calendars and people as chips; on a phone two choices; the List view's
 // status, calendar, person and dates), the view, and the opened appointment. Filters are a GET form (the address keeps them, so they ride
 // along between weeks and views). A view or range change is announced. Book opens from the header (pinned on a phone) or a free time.
+// Task R5d-4 (D23): the List's status filter takes the client's own statuses; a row's status changes inline (members who may change it);
+// each person saves the List's filters as a named list and opens it again in one click.
 
 export type BoardProps = {
   clientId: number;
@@ -166,13 +173,16 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
           {data.more && <p className="meta px-4 pb-2 md:hidden">{count}</p>}
 
           {view === "list" ? (
-            <ListFilters base={base} params={params} data={data} />
+            <>
+              <ListFilters base={base} params={params} data={data} />
+              <SavedLists clientId={clientId} base={base} params={params} data={data} say={say} />
+            </>
           ) : (
             <ChipFilters base={base} params={params} data={data} zoneWords={zoneWords} />
           )}
 
           {view === "list" ? (
-            <List appointments={data.appointments} onOpen={openAppointment} />
+            <List appointments={data.appointments} statuses={data.statuses} onOpen={openAppointment} say={say} />
           ) : view === "month" ? (
             <>
               <MonthGrid days={data.days} month={params.date.slice(0, 7)} today={data.today} appointments={shown} emptyDays={data.emptyDays} dayHref={(d) => href({ view: "day", date: d })} timeZone={timeZone} />
@@ -205,6 +215,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
             key={open.id}
             a={open}
             clientId={clientId}
+            statuses={data.statuses}
             business={business}
             zoneWords={zoneWords}
             timeZone={timeZone}
@@ -218,7 +229,9 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
                 calendars: moveCalendars(data.booking, { calendar: open.calendar, person: open.person, minutes: open.minutes }),
               })
             }
-            onCancelled={(reason) => setKept({ ...open, status: "cancelled", cancelReason: reason || null, canMove: false })}
+            onCancelled={(reason) =>
+              setKept({ ...open, status: "cancelled", statusName: data.statuses.names.cancelled, customStatus: null, cancelReason: reason || null, canMove: false })
+            }
             say={say}
           />
         )}
@@ -319,14 +332,27 @@ function PhoneSelect({ name, label, value, all, options }: { name: string; label
 }
 
 function ListFilters({ base, params, data }: { base: string; params: BoardParams; data: CalendarBoardData }) {
+  // Task R5d-4: the fields keep what was chosen while the page is read again (focus stays in them); a saved list's link changes the address
+  // without them, so they are set to what the address now holds (setting a value starts no change event, so nothing is sent again)
+  const status = params.status ?? "";
+  const cal = params.cal.find((c) => c !== "-") ?? "";
+  const who = params.who.find((w) => w !== "-") ?? "";
+  const from = params.from ?? "";
+  const to = params.to ?? "";
+  useEffect(() => {
+    for (const [id, value] of [["list-status", status], ["list-cal", cal], ["list-who", who], ["list-from", from], ["list-to", to]] as const) {
+      const field = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+      if (field && field !== document.activeElement && field.value !== value) field.value = value; // never under the person's hands
+    }
+  }, [status, cal, who, from, to]);
   return (
     <FilterForm action={base} label="Filter the appointments" quiet filtered={!!params.status || params.cal.some((c) => c !== "-") || params.who.some((w) => w !== "-")} className="border-y bg-[var(--surface-2,var(--muted))] px-4 py-3">
       <input type="hidden" name="view" value="list" />
       <SelectField label="Status" id="list-status" name="status" defaultValue={params.status ?? ""}>
         <option value="">All statuses</option>
-        {Object.entries(STATUS_WORDS).map(([key, words]) => (
-          <option key={key} value={key}>
-            {words}
+        {filterChoices(data.statuses).map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
           </option>
         ))}
       </SelectField>
@@ -353,7 +379,7 @@ function ListFilters({ base, params, data }: { base: string; params: BoardParams
   );
 }
 
-function List({ appointments, onOpen }: { appointments: BoardAppointment[]; onOpen: (id: number) => void }) {
+function List({ appointments, statuses, onOpen, say }: { appointments: BoardAppointment[]; statuses: Statuses; onOpen: (id: number) => void; say: (words: string) => void }) {
   const columns: DataColumn<BoardAppointment>[] = [
     {
       header: "Contact",
@@ -376,8 +402,124 @@ function List({ appointments, onOpen }: { appointments: BoardAppointment[]; onOp
       ),
     },
     { header: "Person", phone: "below", cell: (a) => <span className="[overflow-wrap:anywhere]">{a.person?.email ?? "Nobody"}</span> },
-    { header: "Status", phone: "aside", cell: (a) => statusChip(a.status) },
+    // Task R5d-4: inline, for a member who may change it (a cancel stays the panel's, with its reason)
+    { header: "Status", phone: "aside", cell: (a) => (a.canChange && a.status !== "cancelled" ? <InlineStatus key={statusValue(a.status, a.customStatus?.id ?? null)} a={a} statuses={statuses} say={say} /> : statusChip(a)) },
   ];
   if (appointments.length === 0) return <p className="meta p-4">{BOARD_WORDS.noneRange}</p>;
   return <DataList caption="Appointments" rows={appointments} rowKey={(a) => a.id} columns={columns} bare className="max-md:border-t" />;
+}
+
+// Task R5d-4: a row's status in the List, changed in place: the status, then Save (a select never saves by itself, so moving through its
+// choices with the keyboard changes nothing until Save). The same choices as the panel's.
+function InlineStatus({ a, statuses, say }: { a: BoardAppointment; statuses: Statuses; say: (words: string) => void }) {
+  const current = statusValue(a.status, a.customStatus?.id ?? null);
+  const [chosen, setChosen] = useState(current);
+  const { busy, error, submit } = useSubmit();
+  const choices = statusChoices(statuses);
+  const offered = choices.some((g) => g.options.some((o) => o.value === current));
+  const name = a.contact?.name ?? a.title;
+  const id = `row-status-${a.id}`;
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const picked = parseStatusValue(chosen);
+    if (chosen === current || !picked) return;
+    if ((await submit(() => markAppointment({ id: a.id, status: picked.status, customId: picked.customId }))) === null) return;
+    say(`${name}: ${(choices.flatMap((g) => g.options).find((o) => o.value === chosen)?.label ?? picked.status).toLowerCase()}.`);
+  }
+  return (
+    <form method="post" onSubmit={onSubmit} className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <label htmlFor={id} className="sr-only">{`Status of ${name}`}</label>
+      <select id={id} value={chosen} onChange={(e) => setChosen(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined}
+        className={`h-9 max-w-44 min-w-0 ${control}`}>
+        {!offered && <option value={current}>{a.statusName}</option>}
+        {choices.map((g) => (
+          <optgroup key={g.label} label={g.label}>
+            {g.options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      {chosen !== current && (
+        <Button type="submit" size="sm" variant="outline" disabled={busy} aria-label={`Save status of ${name}`}>
+          Save
+        </Button>
+      )}
+      <FormError id={`${id}-error`} message={error} />
+    </form>
+  );
+}
+
+// Task R5d-4: the person's saved lists (theirs only), each a link to the List with its filters from today, with Remove; and Save this list,
+// which names the filters shown now (its dates: as many days as shown, from the day it is opened [A]).
+function SavedLists({ clientId, base, params, data, say }: { clientId: number; base: string; params: BoardParams; data: CalendarBoardData; say: (words: string) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [naming, setNaming] = useState(0);
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const removing = useSubmit();
+  useEffect(() => {
+    if (naming) openModal(dialog);
+  }, [naming]);
+  const days = params.from && params.to ? Math.min(366, Math.max(1, daysBetween(params.from, params.to) + 1)) : 30;
+  const hrefOf = (l: CalendarBoardData["lists"][number]) =>
+    boardHref(base, { view: "list", date: params.date, cal: l.cal, who: l.who, status: l.status ?? undefined, from: data.today, to: addDays(data.today, l.days - 1) });
+  async function onSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = String(new FormData(event.currentTarget).get("list-name") ?? "").trim();
+    const saved = await submit(() =>
+      saveList({ clientId, name, status: params.status || null, cal: params.cal.filter((c) => c !== "-"), who: params.who.filter((w) => w !== "-"), days }),
+    );
+    if (!saved) return;
+    dialog.current?.close();
+    say(`Saved the list ${name}.`);
+  }
+  async function remove(l: CalendarBoardData["lists"][number]) {
+    if (await removing.submit(() => deleteList({ id: l.id }))) say(`Removed the list ${l.name}.`);
+  }
+  return (
+    <section aria-labelledby="saved-lists" className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
+      <h3 id="saved-lists" className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <Bookmark aria-hidden="true" className="size-3.5" />
+        {LIST_WORDS.saved}
+      </h3>
+      {data.lists.length === 0 ? (
+        <p className="meta">{LIST_WORDS.none}</p>
+      ) : (
+        <ul className="flex flex-wrap items-center gap-1.5">
+          {data.lists.map((l) => (
+            <li key={l.id} className="inline-flex items-center rounded-full border bg-card">
+              <Link href={hrefOf(l)} scroll={false} className="inline-flex min-h-9 items-center px-3 text-[0.8125rem] font-medium hover:underline">
+                {l.name}
+              </Link>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove the list ${l.name}`} title="Remove" disabled={removing.busy} onClick={() => void remove(l)}>
+                <X aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button type="button" variant="outline" size="sm" className="ml-auto max-md:ml-0" onClick={() => setNaming((n) => n + 1)}>
+        {LIST_WORDS.save}
+      </Button>
+      <FormError id="saved-lists-error" message={removing.error} />
+      {naming > 0 && (
+        <Modal key={naming} dialog={dialog} title={LIST_WORDS.save} onClose={() => setNaming(0)}>
+          <form ref={formRef} noValidate onSubmit={onSave} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
+            <TextField label={LIST_WORDS.name} id="list-name" autoComplete="off" maxLength={60} hint={LIST_WORDS.nameHint} error={fieldErrors.name ?? null} />
+            <FormError id="list-error" message={error && !fieldErrors.name ? error : null} />
+            <div className="flex justify-end gap-2 border-t pt-4">
+              <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy}>
+                Save list
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </section>
+  );
 }

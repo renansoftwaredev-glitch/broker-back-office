@@ -27,7 +27,8 @@ export type ParamField = {
   // checkbox: ticks among `options` (a list), or one tick for a yes-or-no value when there are no options (Task 23)
   // template: one of the client's saved signing templates (Task 85b)
   // pay_amount: the deal's value, the invoice total, or an amount in dollars stored as { cents } (Task 24)
-  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow" | "template" | "pay_amount";
+  // appointment_status: one of the client's own appointment statuses, by its key (Task R5d-4)
+  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow" | "template" | "pay_amount" | "appointment_status";
   // a "field" input's options are the field types it offers
   options?: string[];
   // a one-tick "checkbox" (no options): ticked while the step has no value yet, as its schema's default is true
@@ -132,6 +133,7 @@ export type DescribeNames = {
   pipeline?(key: string): { name: string; stages: { key: string; name: string }[] } | undefined;
   template?(id: number): string | undefined; // a signing template's name (Task 85b)
   endpoint?(id: number): string | undefined; // a webhook's name (95-1 review M9)
+  status?(key: string): string | undefined; // one of the client's own appointment statuses' name, by its key (Task R5d-4)
 };
 
 /** The names a sentence uses, from the client's custom fields, workflows and, when given, pipelines. */
@@ -141,6 +143,7 @@ export function describeNames(
   pipelines?: { key: string; name: string; stages: { key: string; name: string }[] }[],
   templates?: { id: number; name: string }[],
   endpoints?: { id: number; name: string }[],
+  statuses?: { key: string; name: string }[],
 ): DescribeNames {
   return {
     field: (object, key) => fields.find((f) => f.object === object && f.key === key),
@@ -148,6 +151,7 @@ export function describeNames(
     ...(pipelines && { pipeline: (key: string) => pipelines.find((p) => p.key === key) }),
     ...(templates && { template: (id: number) => templates.find((t) => t.id === id)?.name }),
     ...(endpoints && { endpoint: (id: number) => endpoints.find((e) => e.id === id)?.name }),
+    ...(statuses && { status: (key: string) => statuses.find((s) => s.key === key)?.name }),
   };
 }
 

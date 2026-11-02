@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 18,
+  "version": 19,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [
@@ -537,6 +537,32 @@
             "kind": "create_task",
             "params": {"title": "Call {{contact.first_name}} about their lost estimate"},
             "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "on_the_way": {
+      "name": "On the way text",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_onway01", "kind": "appointment.status_changed", "params": {"status_key": "on_the_way"}}],
+        "settings": {"subject": "appointment", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_onway01",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "transactional",
+            "content_class": "appointment",
+            "params": {
+              "body": "Hi {{contact.first_name}}, {{business.name}} here: we are on our way to your appointment. Questions? Call us at {{business.phone}}. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "We are on our way",
+                "body": "Hi {{contact.first_name}}, {{business.name}} here: we are on our way to your appointment.\n\nQuestions? Call us at {{business.phone}}."
+              }
+            },
+            "on_fail": {"mode": "continue"}
           }
         ]
       }

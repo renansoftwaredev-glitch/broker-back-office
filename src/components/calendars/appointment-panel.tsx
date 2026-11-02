@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markAppointment } from "@/lib/actions/appointments";
 import { cancelAppointment, changeSeries, reassignAppointment, saveAppointmentNotes, startSeries } from "@/lib/actions/calendars";
-import { BOARD_WORDS, type BoardAppointment, clock, dayShort, localSpot, reassignQuestion, STATUS_WORDS, tint } from "@/lib/calendars/board";
+import { BOARD_WORDS, type BoardAppointment, clock, dayShort, localSpot, reassignQuestion, tint } from "@/lib/calendars/board";
 import { type PlanVisit, SERIES_WORDS, seriesWords, stopWords, type Taken } from "@/lib/calendars/series";
+import { parseStatusValue, statusChoices, type Statuses, statusValue } from "@/lib/calendars/statuses";
 import { isoToWallClock } from "@/lib/time";
 import { PlanList, REPEAT_START, RepeatFields, repeatProblem, type RepeatState, ruleOf } from "./repeat-fields";
 import { Modal, openModal } from "./shared";
@@ -23,9 +24,11 @@ import { Modal, openModal } from "./shared";
 // From 1280 px it is the board's right-hand column, below the board under that, and on a phone it takes the screen with a way back.
 // Task R5d-2 (D11): a repeating visit says its rule, and its Cancel asks which visits (this one, this and the following ones, all ahead) and
 // whether to tell the contact (one message); a booked visit ahead that does not repeat has "Repeats every...".
-export function AppointmentPanel({ a, clientId, business, zoneWords, timeZone, onClose, onMove, onCancelled, say }: {
+// Task R5d-4 (D23): Status offers the client's own statuses under the main one each counts as (one archived since stays shown on its own).
+export function AppointmentPanel({ a, clientId, statuses, business, zoneWords, timeZone, onClose, onMove, onCancelled, say }: {
   a: BoardAppointment;
   clientId: number;
+  statuses: Statuses;
   business: string; // the client's name, for "Assign anyway?" on a closed day
   zoneWords: string;
   timeZone: string; // the business's, whose local time a repeat keeps
@@ -35,9 +38,13 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, timeZone, o
   say: (words: string) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  // the status chosen in the select, until it is saved; otherwise the appointment's own (so a cancel or a save shows at once)
+  // the status chosen in the select, until it is saved; otherwise the appointment's own (so a cancel or a save shows at once). Task R5d-4: a
+  // value is the system status, or "status:id" for one of the client's own
   const [chosen, setChosen] = useState<string | null>(null);
-  const status = chosen ?? a.status;
+  const current = statusValue(a.status, a.customStatus?.id ?? null);
+  const status = chosen ?? current;
+  const choices = statusChoices(statuses);
+  const offered = choices.some((g) => g.options.some((o) => o.value === current));
   const [cancelling, setCancelling] = useState(false);
   const [repeating, setRepeating] = useState(false);
   const statusSave = useSubmit();
@@ -48,10 +55,12 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, timeZone, o
 
   async function saveStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (status === a.status) return;
-    if ((await statusSave.submit(() => markAppointment({ id: a.id, status: status as "booked" }))) === null) return;
+    const picked = parseStatusValue(status);
+    if (status === current || !picked) return;
+    if ((await statusSave.submit(() => markAppointment({ id: a.id, status: picked.status, customId: picked.customId }))) === null) return;
     setChosen(null);
-    say(`${name}: ${STATUS_WORDS[status]!.toLowerCase()}.`);
+    const words = choices.flatMap((g) => g.options).find((o) => o.value === status)?.label ?? picked.status;
+    say(`${name}: ${words.toLowerCase()}.`);
   }
   async function saveNotes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -112,14 +121,18 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, timeZone, o
       {a.canChange ? (
         <form method="post" onSubmit={saveStatus} className="flex flex-col gap-2">
           <SelectField label="Status" id="appointment-status" value={status} onChange={(e) => setChosen(e.target.value)} error={statusSave.error}>
-            {a.status === "cancelled" && <option value="cancelled">Cancelled</option>}
-            {["booked", "confirmed", "completed", "no_show"].map((s) => (
-              <option key={s} value={s}>
-                {STATUS_WORDS[s]}
-              </option>
+            {!offered && <option value={current}>{a.statusName}</option>}
+            {choices.map((g) => (
+              <optgroup key={g.label} label={g.label}>
+                {g.options.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </SelectField>
-          {status !== a.status && (
+          {status !== current && (
             <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={statusSave.busy}>
               Save status
             </Button>
@@ -128,7 +141,7 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, timeZone, o
       ) : (
         <p className="text-sm">
           <span className="text-muted-foreground">Status: </span>
-          {STATUS_WORDS[a.status] ?? a.status}
+          {a.statusName}
         </p>
       )}
       {a.cancelReason && <p className="meta">{`Cancelled: ${a.cancelReason}`}</p>}

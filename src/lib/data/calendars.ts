@@ -2,6 +2,7 @@ import "server-only";
 import { listCalendars } from "@/lib/actions/calendars";
 import { appUrl } from "@/lib/app-url";
 import { busyOf, writeOf } from "@/lib/calendars/busy";
+import { readStatuses, type Statuses } from "@/lib/calendars/statuses";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { row, rows } from "./load";
 import { getClientTeam } from "./team";
@@ -25,6 +26,7 @@ export async function getCalendarSettings(clientId: number) {
     // Task R5c-3: who has their own Google, on or broken (nothing else of it)
     supabase.rpc("calendar_people_google", { p_client_id: clientId }),
   ]);
+  const statuses = await getStatuses(clientId); // Task R5d-4
   if (!listed.ok) throw new Error(`could not load the calendars (${listed.error})`);
   const client = row(prefs, "load the calendar preferences")!; // .single(): a client it reaches (getClient ran first)
   // Task R5c-1: who gets each round robin calendar's next booking, in order (calendar_next_up counts its bookings)
@@ -51,7 +53,15 @@ export async function getCalendarSettings(clientId: number) {
     bookingBase: appUrl(`/b/${client.booking_slug}/`), // Task R5b-2: the start of each personal calendar's booking link
     nextUp, // Task R5c-1
     groupBase: appUrl(`/b/${client.booking_slug}/g/`), // Task R5c-1: the start of each group's link
+    statuses, // Task R5d-4: its own statuses and its names for the main ones
   };
+}
+
+/** Task R5d-4 (D23): the client's own appointment statuses and its names for the system ones, through row-level security. */
+export async function getStatuses(clientId: number): Promise<Statuses> {
+  const supabase = await createServerSupabase();
+  const read = await supabase.from("appointment_statuses").select("id, status, custom, key, name, color, sort, archived_at").eq("client_id", clientId).order("sort").order("id");
+  return readStatuses(rows(read, "load the statuses"));
 }
 
 /** Task R5d-1: whether the client takes deposits at booking now (its chosen provider is Stripe or Authorize.net, connected), and the state

@@ -104,7 +104,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
     loadContactRuns(clientId, contactId),
     vaultRead,
-    supabase.from("appointments").select("id, title, starts_at, ends_at, status, calendar_id, assigned_user_id").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
+    supabase.from("appointments").select("id, title, starts_at, ends_at, status, custom_status_id, calendar_id, assigned_user_id").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
     supabase.from("contact_dnd").select("channel, source, set_at, set_by").match({ ...mine, contact_id: contactId }),
     supabase.rpc("contact_texts_stopped", { p_contact_id: contactId }), // the STOP in force for their number, for the card's notes
     signingRows(supabase, clientId, { contact_id: contactId }, null, 20), // documents sent to them for signature (Task 84b)

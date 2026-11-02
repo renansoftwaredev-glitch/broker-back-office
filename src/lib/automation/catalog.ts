@@ -699,6 +699,29 @@ const coreTriggers: TriggerSpec[] = [
   appointmentTrigger("appointment.changed", "Appointment changed", "An appointment's time changes"),
   appointmentTrigger("appointment.no_show", "Appointment no-show", "An appointment is marked no-show"),
   appointmentTrigger("appointment.completed", "Appointment completed", "An appointment is marked completed"),
+  // Task R5d-4 (D23): a change to one of the client's own statuses (appointment_status_set; once per change, never while the booking is held:
+  // engine_appointment_events' match.status_key). Named by its key, kept through renames, so a definition is portable (a template names a
+  // status the client may not have yet: the sentence says so). The main statuses keep their own triggers.
+  defineTrigger({
+    kind: "appointment.status_changed",
+    connector: "core",
+    label: "Appointment status changes",
+    subjects: ["appointment", "contact"],
+    params: z.strictObject({ status_key: key("a status") }),
+    fields: [
+      {
+        key: "status_key",
+        label: "Status",
+        input: "appointment_status",
+        help: "One of your own statuses (Settings, Calendars, Statuses). Booked, Confirmed, Completed, No-show and Cancelled have their own triggers.",
+      },
+    ],
+    describe: ({ status_key }, names) => {
+      if (!names?.status) return "An appointment's status changes to one chosen status";
+      const name = names.status(status_key);
+      return name ? `An appointment's status changes to "${name}"` : "An appointment's status changes to a status this client does not have";
+    },
+  }),
   // Task 101: a cancellation (it was only a goal before); late = cancelled less than 48 hours [A] before a visit still ahead (the event's
   // match.late, engine_appointment_events), the late-cancel refill
   defineTrigger({

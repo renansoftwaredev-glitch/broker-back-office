@@ -9,8 +9,11 @@ import type { ActionResult } from "./result";
 // Calendar's Status. Members change a status only through appointment_status_set, which checks the member (staff: their own calendars'
 // appointments) and, for a cancelled appointment set on again, that its time was not booked again since (BK019). Cancelling goes through
 // appointment_cancel (its locks). The database emits the workflow events and writes the change on the contact's timeline.
+// Task R5d-4: `customId`, one of the client's own statuses, set with the system status it sits under (the database checks both).
 
-const markSchema = z.object({ id: recordId(), status: z.enum(["booked", "confirmed", "no_show", "completed", "cancelled"], "Choose how it went") });
+const markSchema = z
+  .object({ id: recordId(), status: z.enum(["booked", "confirmed", "no_show", "completed", "cancelled"], "Choose how it went"), customId: recordId().nullish() })
+  .refine((v) => !(v.customId && v.status === "cancelled"), { error: "Choose how it went", path: ["status"] });
 
 export async function markAppointment(input: z.input<typeof markSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
@@ -18,7 +21,7 @@ export async function markAppointment(input: z.input<typeof markSchema>): Promis
     const { error } =
       data.status === "cancelled"
         ? await supabase.rpc("appointment_cancel", { p_id: data.id })
-        : await supabase.rpc("appointment_status_set", { p_id: data.id, p_status: data.status });
+        : await supabase.rpc("appointment_status_set", { p_id: data.id, p_status: data.status, ...(data.customId && { p_custom: data.customId }) });
     if (error) throw dbFailure(error, "update the appointment");
     refresh();
     return { ok: true, data: { id: data.id } };

@@ -39,6 +39,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     when: "When someone does not show up",
     rest: ", text them a link to choose a new time, follow up by email and text, and give your team call tasks on days 1 and 7.",
   },
+  // Task R5d-4 (D23): the job-estimate packs' text when the team sets their own "On the way" status
+  on_the_way: {
+    goal: "Keep appointments",
+    title: "Tell customers you are on the way",
+    when: "When your team sets an appointment to On the way",
+    rest: ", text the customer that you are on your way, or email them when a text cannot go. Add the On the way status in Settings, Calendars, Statuses first.",
+  },
   invoice_chaser: {
     goal: "Get paid",
     title: "Get paid faster",

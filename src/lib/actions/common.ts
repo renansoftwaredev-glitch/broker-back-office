@@ -221,6 +221,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK034: "This appointment repeats already. Change it from its repeating booking.",
   BK035: "This appointment does not repeat.",
   BK036: "This calendar does not take repeating bookings.",
+  // Task R5d-4: the client's own statuses
+  BK037: "That status is no longer offered. Choose another.",
+  BK038: "You have 20 statuses. Archive one you no longer use to add another.",
+  BK039: "Another status already has this name.",
   // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
   BA001: "Audits run in the agency's own account.",
   BA002: "This site asked not to be read.",

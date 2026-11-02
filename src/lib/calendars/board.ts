@@ -52,6 +52,7 @@ export const BOARD_WORDS = {
   record: "Record a past visit", // fix round 1 (EN386 (1))
 } as const;
 
+// The system statuses' usual names; a client's own names and statuses are its Statuses (Task R5d-4, src/lib/calendars/statuses.ts)
 export const STATUS_WORDS: Record<string, string> = { booked: "Booked", confirmed: "Confirmed", completed: "Completed", no_show: "No-show", cancelled: "Cancelled" };
 
 const utc = (date: string) => new Date(`${date}T00:00:00Z`);
@@ -253,6 +254,8 @@ export type BoardAppointment = {
   id: number;
   title: string;
   status: string;
+  statusName: string; // Task R5d-4: how its status reads (its custom status, else the client's name for the system one)
+  customStatus: { id: number; name: string; color: string } | null; // Task R5d-4: the client's own status it shows
   startsAt: string;
   endsAt: string;
   day: string; // the client's local day of its start
@@ -282,12 +285,12 @@ export type BoardAppointment = {
 
 // ---------------------------------------------------------------- names, counts and reads (fix round 1: M2, M5)
 
-type Named = Pick<BoardAppointment, "title" | "status" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person" | "payment"> & { left?: boolean };
+type Named = Pick<BoardAppointment, "title" | "statusName" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person" | "payment"> & { left?: boolean };
 /** An appointment's full name for assistive tech, starting with the name the block shows (WCAG 2.5.3); Task R5c-1: flagged when its person left. */
 export const appointmentName = (a: Named) =>
   [
     a.contact?.name ?? a.title, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`,
-    a.person && (a.left ? BOARD_WORDS.left.toLowerCase() : `with ${a.person.email}`), (STATUS_WORDS[a.status] ?? a.status).toLowerCase(),
+    a.person && (a.left ? BOARD_WORDS.left.toLowerCase() : `with ${a.person.email}`), a.statusName.toLowerCase(),
     a.payment?.chip?.toLowerCase(), // Task R5d-1: "pending payment", "deposit paid"
   ]
     .filter(Boolean)
