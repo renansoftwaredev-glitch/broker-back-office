@@ -1130,13 +1130,13 @@ begin
     if v_deposit > 0 then
       raise exception 'a series takes no deposit' using errcode = 'BK033';
     end if;
+    -- a count is required, so never open-ended, and never with a last day (private.series_rule refuses both)
     if jsonb_typeof(p_repeat) is distinct from 'object' or coalesce(p_repeat ->> 'freq', '') not in ('weekly', 'monthly')
-       or (case when coalesce(p_repeat ->> 'count', '') ~ '^[0-9]{1,2}$' then (p_repeat ->> 'count')::int else 0 end) not between 2 and 12
-       or nullif(p_repeat ->> 'until', '') is not null then
+       or (case when coalesce(p_repeat ->> 'count', '') ~ '^[0-9]{1,2}$' then (p_repeat ->> 'count')::int else 0 end) not between 2 and 12 then
       raise exception 'how often it repeats' using errcode = 'BK032';
     end if;
-    -- a weekly repeat is on the first visit's own weekday (in the client's zone, as the rule's times are)
-    p_repeat := (p_repeat - 'weekdays')
+    -- a weekly repeat is on the first visit's own weekday (in the client's zone, as the rule's times are), whatever the page sent
+    p_repeat := p_repeat
                 || jsonb_build_object('weekdays', case when p_repeat ->> 'freq' = 'weekly' then jsonb_build_array(
                      extract(dow from p_starts_at at time zone (select k.timezone from public.clients k where k.id = c.client_id))::int) end);
   end if;
