@@ -106,4 +106,7 @@ test("the screen's rule: a weekly rule always holds the first visit's day; the e
   });
   expect(ruleOf({ ...REPEAT_START, ends: "until", until: "2027-03-03", count: 9 }, "2026-11-10")).toMatchObject({ until: "2027-03-03", count: null });
   expect(ruleOf({ ...REPEAT_START, ends: "until", until: "" }, "2026-11-10").until).toBeNull();
+  // what is typed stays in the field (so "10" can be typed through "1"); the rule takes it within its limits
+  expect(ruleOf({ ...REPEAT_START, every: 0, ends: "count", count: 1 }, "2026-11-10")).toMatchObject({ every: 1, count: 2 });
+  expect(ruleOf({ ...REPEAT_START, freq: "monthly", every: 30, ends: "count", count: 900 }, "2026-11-10")).toMatchObject({ every: 12, count: 500 });
 });

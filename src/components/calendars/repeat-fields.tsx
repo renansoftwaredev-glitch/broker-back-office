@@ -16,10 +16,12 @@ const dayOf = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
 export function ruleOf(r: RepeatState, day: string): SeriesRule & { monthBy: MonthBy | null } {
   const weekdays = r.freq === "weekly" ? [...new Set([dayOf(day), ...r.weekdays])].sort((a, b) => a - b) : null;
   return {
-    freq: r.freq, every: r.every, weekdays, month_by: r.freq === "monthly" ? r.monthBy : null, monthBy: r.freq === "monthly" ? r.monthBy : null,
-    until: r.ends === "until" && r.until ? r.until : null, count: r.ends === "count" ? r.count : null,
+    freq: r.freq, every: clamp(r.every, 1, EVERY_MAX[r.freq]), weekdays, month_by: r.freq === "monthly" ? r.monthBy : null, monthBy: r.freq === "monthly" ? r.monthBy : null,
+    until: r.ends === "until" && r.until ? r.until : null, count: r.ends === "count" ? clamp(r.count, 2, 500) : null,
   };
 }
+// the number fields keep what is typed (so "10" can be typed); the rule takes it within its limits
+const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, Math.trunc(n) || min));
 
 const radio = "size-4 shrink-0 accent-primary";
 const line = "flex min-h-8 items-center gap-2 text-sm";
@@ -61,8 +63,8 @@ export function RepeatFields({ value, onChange, day, time, toggle = true, disabl
                 inputMode="numeric"
                 min={1}
                 max={EVERY_MAX[value.freq]}
-                value={value.every}
-                onChange={(e) => set({ every: Math.max(1, Math.min(EVERY_MAX[value.freq], Math.trunc(Number(e.target.value)) || 1)) })}
+                value={value.every || ""}
+                onChange={(e) => set({ every: Math.trunc(Number(e.target.value)) || 0 })}
                 className={`w-20 ${control}`}
               />
             </div>
@@ -71,15 +73,12 @@ export function RepeatFields({ value, onChange, day, time, toggle = true, disabl
               <select
                 id={`${id}-unit`}
                 value={value.freq}
-                onChange={(e) => {
-                  const freq = e.target.value as Freq;
-                  set({ freq, every: Math.min(value.every, EVERY_MAX[freq]) });
-                }}
+                onChange={(e) => set({ freq: e.target.value as Freq })}
                 className={`w-32 ${control}`}
               >
-                <option value="daily">{value.every === 1 ? "day" : "days"}</option>
-                <option value="weekly">{value.every === 1 ? "week" : "weeks"}</option>
-                <option value="monthly">{value.every === 1 ? "month" : "months"}</option>
+                <option value="daily">{rule.every === 1 ? "day" : "days"}</option>
+                <option value="weekly">{rule.every === 1 ? "week" : "weeks"}</option>
+                <option value="monthly">{rule.every === 1 ? "month" : "months"}</option>
               </select>
             </div>
           </div>
@@ -143,8 +142,8 @@ export function RepeatFields({ value, onChange, day, time, toggle = true, disabl
                   aria-label={SERIES_WORDS.count}
                   min={2}
                   max={500}
-                  value={value.count}
-                  onChange={(e) => set({ count: Math.max(2, Math.min(500, Math.trunc(Number(e.target.value)) || 2)) })}
+                  value={value.count || ""}
+                  onChange={(e) => set({ count: Math.trunc(Number(e.target.value)) || 0 })}
                   className={`w-24 ${control}`}
                 />
               )}
