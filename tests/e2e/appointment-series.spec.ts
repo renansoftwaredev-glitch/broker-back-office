@@ -158,5 +158,43 @@ test.describe.serial("repeating bookings", () => {
     ]);
     expect(new Set(after.slice(1).map((v) => v.series)).size).toBe(1);
     expect(after[1]!.series).not.toBe(after[0]!.series); // a new series from the second place (Google Calendar's way)
+    // the panel at 1440 says the new series' rule, moved an hour later
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/clients/${clientId}/calendar?view=week&date=${second}`);
+    await hydrated(page);
+    await main.getByRole("button", { name: /^Kim Booker, Tune-up, .*, 11:00 AM to 12:00 PM/ }).first().click();
+    await expect(main.getByRole("complementary", { name: "Kim Booker" }).getByText(/^Every week on \w+day at 11:00 AM, 4 visits$/)).toBeVisible();
+    await shot(page, "calendar-series-1440");
+  });
+
+  test("the booking page repeats only when the calendar lets it: the words before Book, the visits after", async ({ page }) => {
+    const slug = sql<{ s: string }>(`update clients set booking_slug = 'e2e-repeat' where id = ${clientId} returning booking_slug as s`)[0]!.s;
+    sql(`update calendars set repeat_booking = true where client_id = ${clientId} and slug = 'tune-up' returning id`);
+    sql("delete from private.booking_hits returning id"); // every page of the run comes from this machine's one address
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(`/b/${slug}/tune-up`);
+    await hydrated(page);
+    const loaded = Date.now();
+    await page.getByRole("grid").getByRole("button", { name: /^(?!Today)\w+day, .*, (open|selected)$/ }).first().click();
+    const time = page.getByRole("group", { name: /Morning|Afternoon|Evening/ }).first().getByRole("button").first();
+    const label = (await time.innerText()).trim();
+    await time.click();
+    await page.getByRole("button", { name: `Continue with ${label}` }).click();
+    await page.getByLabel("Full name").fill("Rae Repeat");
+    await page.getByLabel("Mobile phone").fill("(773) 555-0177");
+    await page.getByLabel("Email", { exact: true }).fill("rae@example.test");
+    await page.getByLabel(/^Repeat this visit/).selectOption({ label: "Every 2 weeks" });
+    await page.getByLabel("Number of visits").selectOption("3");
+    await expect(page.getByText(/^Every 2 weeks on \w+day at .*, 3 visits$/)).toBeVisible();
+    await checks(page, "the repeat on the booking page", page.locator("body"));
+    await shot(page, "page-repeat-375");
+    await page.waitForTimeout(Math.max(0, 3_000 - (Date.now() - loaded))); // the page refuses a booking sent sooner after its load
+    await page.getByRole("button", { name: "Book this time" }).click();
+    await expect(page.getByRole("heading", { name: "You're booked" })).toBeVisible();
+    await expect(page.getByRole("definition").filter({ hasText: /^Every 2 weeks/ }).getByRole("listitem")).toHaveCount(2);
+    await checks(page, "the booked step", page.locator("body"));
+    await shot(page, "page-booked-375");
+    expect(sql<{ n: number; via: string }>(`select count(*)::int as n, min(a.booked_via) as via from appointments a join contacts k on k.id = a.contact_id
+                                             where k.email = 'rae@example.test' and a.series_id is not null`)).toEqual([{ n: 3, via: "booking_page" }]);
   });
 });
