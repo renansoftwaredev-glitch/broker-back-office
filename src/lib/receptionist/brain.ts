@@ -51,6 +51,13 @@ export type Template = {
   danger: readonly string[];
   keys: Partial<Record<"2" | "3", KeyTarget>>;
 };
+/** §12 [A]: what a template key says about emergencies (key 1, the notice's "press 1"), the gas script (HVAC, plumbing) and the law-firm
+ *  line, for the voice route's notice and key window (RXa-3a).
+ *  ponytail: a fixed list by key until RXd-1 ships each pack's extensions.receptionist (and the generic template's owner switch). */
+export function templateFlags(key: string | null): { emergencies: boolean; gas: boolean; lawFirm: boolean } {
+  const gas = key === "hvac" || key === "plumbing";
+  return { emergencies: gas || key === "roofing", gas, lawFirm: key === "law-firm" };
+}
 export type Context = {
   kind: SessionKind;
   business: string;

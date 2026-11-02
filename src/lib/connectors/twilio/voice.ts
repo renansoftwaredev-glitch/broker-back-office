@@ -10,11 +10,20 @@ import { type TwilioAuth, twilioCall, twilioError, twilioUrl } from "./client";
 import { readNumber } from "./numbers";
 
 /** The voice route's steps: the call comes in, the Dial ended, the Record ended, the recording is ready, the call ended, a forward phone
- *  answered (review I1); and the number's fallback when the first one fails (EN145). */
-export const VOICE_STEPS = ["in", "after", "recorded", "recording", "status", "leg", "fallback"] as const;
+ *  answered (review I1); and the number's fallback when the first one fails (EN145). Task RXa-3a: a key in the 1-second window after the
+ *  receptionist's notice, a forward phone's screen in backup mode, and the end of the receptionist's stream (<Connect action>). */
+export const VOICE_STEPS = ["in", "after", "recorded", "recording", "status", "leg", "fallback", "key", "screen", "relay"] as const;
 export type VoiceStep = (typeof VOICE_STEPS)[number];
 /** The address Twilio calls for a step; the signature is made over exactly this. */
 export const voiceStepUrl = (step: VoiceStep) => appUrl(`/api/hooks/twilio/voice/${step}`);
+
+/** §9.1: the end of a screened team ring (backup mode): `after` then reads the call's answered mark, not DialCallStatus (C286). */
+export const screenedAfterUrl = () => appUrl("/api/hooks/twilio/voice/after?ring=screen");
+/** §7.5 rule 9 (NI1): the end of the receptionist's stream at this generation; relay refuses an older one. */
+export const relayUrl = (gen: number) => appUrl(`/api/hooks/twilio/voice/relay?gen=${gen}`);
+/** §7.7: the receptionist's socket for one session, on the app's own address over wss (no query: Twilio's <Stream> takes none). The one place
+ *  its address is made: the socket (RXa-3b) checks Twilio's signature over exactly this, never over request.url. */
+export const receptionistStreamUrl = (session: string) => appUrl(`/api/hooks/twilio/receptionist/${session}`).replace(/^http/, "ws");
 
 export type VoiceUrls = { after: string; recorded: string; recording: string; leg: string };
 export const voiceUrls = (): VoiceUrls => ({ after: voiceStepUrl("after"), recorded: voiceStepUrl("recorded"), recording: voiceStepUrl("recording"), leg: voiceStepUrl("leg") });
@@ -27,6 +36,17 @@ export const NOT_TAKING_CALLS = "This number is not taking calls right now.";
 /** Task 93: what a caller hears first while the number records calls, unless the owner wrote their own. */
 export const RECORD_NOTICE = "This call may be recorded.";
 export const FALLBACK_WORDS = "Sorry, we cannot take your call right now. Please try again later.";
+
+/** NI2: a verified caller only on exactly TN-Validation-Passed-A (not -Diverted, not -Passthrough until RXa-0b measures it, EN516). */
+export const callerVerified = (stirVerstat: string | undefined) => stirVerstat === "TN-Validation-Passed-A";
+
+// C292: the digits Twilio puts in From for a withheld caller (help center article 223179988, "Why am I getting calls from these strange
+// numbers?", as indexed 2026-11-02: RESTRICTED, BLOCKED, UNKNOWN, ANONYMOUS spelled on a keypad).
+// ponytail: UNAVAILABLE (86282452253) is the same keypad spelling, not on that list; RXa-0b's logs confirm the set on real calls.
+const WITHHELD = new Set(["+7378742833", "+2562533", "+8656696", "+266696687", "+86282452253"]);
+/** The caller's number, or null for a withheld one (a word such as "anonymous", Twilio's keypad digits for it, or anything not E.164). */
+export const callerOf = (from: string | undefined): string | null =>
+  from !== undefined && /^\+[1-9][0-9]{1,14}$/.test(from) && !WITHHELD.has(from) ? from : null;
 
 const XML = '<?xml version="1.0" encoding="UTF-8"?>';
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
@@ -53,11 +73,15 @@ export function voicemailTwiml(greeting: string, urls: Pick<VoiceUrls, "recorded
  *  as answered. No callerId: Twilio shows the caller's number by default, with no promise (EN145).
  *  Task 93: a number that records calls says its notice first (verbs run in order, verify row 10), and the Dial records from the answer,
  *  each side on its own channel, its recording's id to `recording` (rows 1-4). */
+/** Task RXa-3a (§9.1, I8): `screened` (backup mode, or after hours while open) rings each forward phone with the screen (<Number url>, which
+ *  runs on the phone once it answers and bridges only when it ends; screenTwiml) and with no "answered" callback, so a voicemail pickup never
+ *  marks the call answered; browsers ring as before (a browser answer is a person); the Dial's end goes to the screened `after`. */
 export function voiceAnswer(
   n: { forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; record_calls: boolean; record_notice: string },
   business: string,
   urls: VoiceUrls,
   ring: { browsers: string[]; contactId: number | null } = { browsers: [], contactId: null },
+  screened = false,
 ): string {
   const first = n.record_calls ? say(n.record_notice) : "";
   // Task R4b-2 (Twilio's <Client> page): each person who takes calls in the browser rings too, by identity, with the caller's contact for
@@ -66,13 +90,59 @@ export function voiceAnswer(
   if (n.forward_to.length === 0 && browsers.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls, first);
   const contact = ring.contactId === null ? "" : `<Parameter name="contact" value="${ring.contactId}"/>`;
   const numbers =
-    n.forward_to.map((e164) => `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`).join("") +
+    n.forward_to
+      .map((e164) =>
+        screened ? `<Number url="${esc(voiceStepUrl("screen"))}">${esc(e164)}</Number>` : `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`,
+      )
+      .join("") +
     browsers.map((identity) => `<Client statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"><Identity>${esc(identity)}</Identity>${contact}</Client>`).join("");
   const record = n.record_calls
     ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
     : "";
-  return twiml(`${first}<Dial timeout="${n.ring_seconds}" action="${esc(urls.after)}"${record}>${numbers}</Dial>`);
+  return twiml(`${first}<Dial timeout="${n.ring_seconds}" action="${esc(screened ? screenedAfterUrl() : urls.after)}"${record}>${numbers}</Dial>`);
 }
+
+/** §9.1 (I8, EN310's pattern): what a forward phone hears when it answers a screened ring: who the call is for ("This call is recorded."
+ *  only while the number records calls), then 8 seconds to press 1, sent to the screen step; a voicemail, a decline or silence presses
+ *  nothing, so the leg hangs up and the others ring on. */
+export function screenTwiml(business: string, recorded: boolean): string {
+  const words = `Call for ${business}.${recorded ? " This call is recorded." : ""} Press 1 to take it.`;
+  return twiml(`<Gather numDigits="1" timeout="${PRESS_ONE_SECONDS}" action="${esc(voiceStepUrl("screen"))}" method="POST">${say(words)}</Gather><Hangup/>`);
+}
+
+// ---------------------------------------------------------------- the receptionist (Task RXa-3a; spec §6 steps 3-4, §7.5 rule 9, §9.2)
+
+// <Start><Recording> (Twilio's <Recording> page, 2026-06-22: name, recordingStatusCallback, its method and events; track both and two
+// channels by default): the whole call from here, its id to the recording step
+const startRecording = () =>
+  `<Start><Recording name="rx" recordingStatusCallback="${esc(voiceStepUrl("recording"))}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"/></Start>`;
+// the stream to the receptionist's socket, with its one-time key (and a key pressed in the window, for the brain); its end goes to relay
+const connectStream = (session: string, key: string, gen: number, digit?: string) =>
+  `<Connect action="${esc(relayUrl(gen))}"><Stream url="${esc(receptionistStreamUrl(session))}"><Parameter name="k" value="${esc(key)}"/>${
+    digit === undefined ? "" : `<Parameter name="key" value="${esc(digit)}"/>`
+  }</Stream></Connect>`;
+
+/**
+ * The receptionist takes the call (§6 step 3, C3, NC1), in this order: the notice, one plain <Say> in the phone line's voice outside any key
+ * prompt, so no digit can cut it; then, with emergencies on, a 1-second window for a key (the key step); then the recording, when on; then
+ * the stream at generation 0. Nothing is recorded or streamed before the full notice, and only this builder starts a session's first
+ * recording or stream.
+ */
+export function receptionistAnswer(p: { notice: string; session: string; key: string; record: boolean; keyWindow: boolean }): string {
+  const window = p.keyWindow ? `<Gather input="dtmf" numDigits="1" timeout="1" action="${esc(voiceStepUrl("key"))}" method="POST"/>` : "";
+  return twiml(`${say(p.notice)}${window}${p.record ? startRecording() : ""}${connectStream(p.session, p.key, 0)}`);
+}
+
+/** After the notice: the key step's stream (the recording starts first when on, as on the notice's own path; the key goes to the brain) or
+ *  relay's reconnect (no recording: the first runs on). */
+export function receptionistStream(p: { session: string; key: string; gen: number; record: boolean; digit?: string }): string {
+  return twiml(`${p.record ? startRecording() : ""}${connectStream(p.session, p.key, p.gen, p.digit)}`);
+}
+
+/** §6 steps 3-4: a receptionist step with no live session behind it (no notice sent, ended, an old generation, a socket that never opened)
+ *  plays the plain apology, then the greeting and the voicemail; never the receptionist. `first` (C287) is said before both. */
+export const receptionistFallback = (greeting: string, urls: Pick<VoiceUrls, "recorded" | "recording">, first: string[] = []) =>
+  voicemailTwiml(greeting, urls, [...first, FALLBACK_WORDS].map(say).join(""));
 
 // ---------------------------------------------------------------- calls out (Task R4b-1, ring-my-phone)
 
