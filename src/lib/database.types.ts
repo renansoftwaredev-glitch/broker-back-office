@@ -5889,6 +5889,9 @@ isOneToOne: false
 "provider_request_finish":
 { Args: { "p_client_id": number,"p_provider": string,"p_request_key": string,"p_status": string }; Returns: boolean
                            },
+"receptionist_in_check":
+{ Args: { "p_client_id": number,"p_from": string,"p_number_id": number }; Returns: string
+                           },
 "receptionist_key_answered":
 { Args: { "p_client_id": number,"p_session": string }; Returns: boolean
                            },
