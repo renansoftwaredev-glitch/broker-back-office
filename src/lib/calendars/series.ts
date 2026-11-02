@@ -7,7 +7,8 @@ export type MonthBy = "day" | "weekday";
 export type SeriesRule = { freq: Freq; every: number; weekdays?: number[] | null; month_by?: MonthBy | null; until?: string | null; count?: number | null };
 export type Taken = "skip" | "nearest";
 /** One place of a plan (private.series_make, appointment_series_change): where it lands, where the rule wanted it, and why not when it does not. */
-export type PlanVisit = { id?: number; index: number | null; from?: string; starts_at: string; wanted: string; problem: string | null; moved: boolean };
+// fix 1 (I7): `beyond`, past the days the person's Google Calendar is read (checked against the calendar only)
+export type PlanVisit = { id?: number; index: number | null; from?: string; starts_at: string; wanted: string; problem: string | null; moved: boolean; beyond?: boolean };
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 const NTH = ["first", "second", "third", "fourth", "last"] as const;
@@ -29,8 +30,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /**
  * The rule in words, its first visit on `first.day` at `first.time` (local): "Every 2 weeks on Tuesday at 9:00 AM, until Mar 3, 2027".
  * `shiftDays`: a move of the whole series by whole days after it was made (the weekdays move with it; a monthly one says how far).
+ * `zone`: the zone's name after the time (fix 1, M10: the booking page says whose time it is).
  */
-export function seriesWords(rule: SeriesRule, first: { day: string; time: string }, shiftDays = 0): string {
+export function seriesWords(rule: SeriesRule, first: { day: string; time: string }, shiftDays = 0, zone?: string): string {
   const [one, many] = UNIT[rule.freq];
   let words = rule.every === 1 ? `Every ${one}` : `Every ${rule.every} ${many}`;
   const date = Number(first.day.slice(8, 10));
@@ -43,7 +45,7 @@ export function seriesWords(rule: SeriesRule, first: { day: string; time: string
       : `day ${date}${date > 28 ? " (the last day in shorter months)" : ""}`;
     words += shiftDays === 0 ? ` on ${base}` : `, ${plural(Math.abs(shiftDays), "day", "days")} ${shiftDays > 0 ? "after" : "before"} ${base},`;
   }
-  words += ` at ${clockWords(first.time)}`;
+  words += ` at ${clockWords(first.time)}${zone ? ` ${zone}` : ""}`;
   if (rule.until) words += `, until ${dateWords(rule.until)}`;
   else if (rule.count) words += `, ${rule.count} visits`;
   else words += ", with no end date";
@@ -54,6 +56,7 @@ export function seriesWords(rule: SeriesRule, first: { day: string; time: string
 export type SeriesRow = {
   freq: Freq; every: number; weekdays: number[] | null; month_by: MonthBy | null; until_on: string | null; max_count: number | null;
   anchor_local: string; shift: string; first_index?: number; // a series made from a later place of another ("this and following") counts from it
+  last_index?: number | null; status?: string; // fix 1 (M6): where it was cut, and whether it was cancelled
 };
 /** Postgres' interval text ("1 day 02:00:00", "-2 days +01:30:00", "-01:00:00") as whole days and minutes. */
 export function shiftParts(shift: string): { days: number; minutes: number } {
@@ -67,10 +70,23 @@ export function savedSeriesWords(row: SeriesRow): string {
   const { days, minutes } = shiftParts(row.shift);
   const local = new Date(`${row.anchor_local.slice(0, 16).replace(" ", "T")}:00Z`);
   const moved = new Date(local.getTime() + minutes * 60_000);
-  const count = row.max_count ? row.max_count - ((row.first_index ?? 1) - 1) : null;
-  const rule: SeriesRule = { freq: row.freq, every: row.every, weekdays: row.weekdays, month_by: row.month_by, until: row.until_on, count };
+  const before = (row.first_index ?? 1) - 1;
+  // fix 1 (M6): a cut series ("cancel this and following") ends where it was cut, whatever its rule said
+  const count = row.last_index != null ? row.last_index - before : row.max_count ? row.max_count - before : null;
   const extraDays = Math.floor((moved.getTime() - Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())) / 86_400_000);
-  return seriesWords(rule, { day: local.toISOString().slice(0, 10), time: moved.toISOString().slice(11, 16) }, days + extraDays);
+  const dayShift = days + extraDays;
+  // a series moved by whole days has its last day moved with it
+  const until = row.last_index == null && row.until_on ? new Date(Date.parse(`${row.until_on}T12:00:00Z`) + dayShift * 86_400_000).toISOString().slice(0, 10) : null;
+  const rule: SeriesRule = { freq: row.freq, every: row.every, weekdays: row.weekdays, month_by: row.month_by, until, count };
+  const words = seriesWords(rule, { day: local.toISOString().slice(0, 10), time: moved.toISOString().slice(11, 16) }, dayShift);
+  return row.status === "cancelled" ? `${words} (cancelled)` : words;
+}
+
+/** Fix 1 (I2): why a series stopped adding visits, and only what a person can do about it. */
+export function stopWords(code: string): string {
+  if (code === "BK007") return "This repeating booking stopped adding visits: its person is no longer on its calendar. Add them back to the calendar, or cancel its visits ahead.";
+  if (code === "BK002") return "This repeating booking stopped adding visits: its calendar was removed. Cancel its visits ahead and book again on another calendar.";
+  return `This repeating booking stopped adding visits (code ${code}). Cancel its visits ahead and book them again, or ask for help.`;
 }
 
 /** Why a visit could not take its time, for the team (the booking page says only that it was taken). */
@@ -110,7 +126,10 @@ export const SERIES_WORDS = {
   tell: (name: string) => `Tell ${name} (one message, by email, or by text when there is no email)`,
   anotherTime: "A repeating visit moves to any time its person is free: their hours, their other bookings and their Google busy times are checked.",
   noDeposit: "A repeating booking takes no deposit yet. Book each visit on its own, or choose a service without a deposit.",
-  problem: "This repeating booking stopped adding visits. Its person or its calendar changed: give it someone on its calendar, or end it.",
+  beyond: (n: number) =>
+    `${plural(n, "visit is", "visits are")} further ahead than Google Calendar is read, so ${n === 1 ? "it was" : "they were"} checked against the calendar only.`,
+  notTold: "Not told: they have not confirmed their booking yet.",
+  lastDay: "Choose the last day.",
   pageRepeat: "Repeat this visit",
   pageNoRepeat: "Does not repeat",
   pageTaken: "If one of these times is already taken, that visit is left out. We list your visits once you book.",
@@ -123,8 +142,26 @@ export function planLine(v: PlanVisit, when: (iso: string) => string, action: "m
   return `${when(v.wanted)}: ${problemWords(v.problem)}, ${action === "make" ? "left out" : `stays at ${when(v.from ?? v.starts_at)}`}`;
 }
 
-/** The contact's one message for a change (subject, email and text), its values filled by the sender ({{event.*}}). */
-export function changeMessage(action: "cancel" | "move", many: boolean): { subject: string; email: string; sms: string } {
+/**
+ * Fix 1 (I4): a move that did not move every visit the same way, visit by visit, earliest first: "Tuesday, November 10 at 9:00 AM: now
+ * Tuesday, November 10 at 10:00 AM", or "...: stays at that time"; at most `max` lines, then how many more.
+ */
+export function moveLines(visits: PlanVisit[], at: (iso: string) => string, max = 5): string[] {
+  const lines = [...visits]
+    .sort((a, b) => (a.from ?? a.starts_at).localeCompare(b.from ?? b.starts_at))
+    .map((v) => `${at(v.from ?? v.starts_at)}: ${v.problem ? "stays at that time" : `now ${at(v.starts_at)}`}`);
+  return lines.length > max ? [...lines.slice(0, max), `and ${lines.length - max} more: call us for those`] : lines;
+}
+
+/** The contact's one message for a change (subject, email and text), its values filled by the sender ({{event.*}}); `listed`: a move told
+ *  visit by visit ({{event.list}}, fix 1, I4). */
+export function changeMessage(action: "cancel" | "move", many: boolean, listed = false): { subject: string; email: string; sms: string } {
+  if (action === "move" && listed)
+    return {
+      subject: "Your visits with {{business.name}} have changed",
+      email: "Hello,\n\nYour repeating visits with {{business.name}} have changed (times in {{event.zone}}):\n{{event.list}}\n\n{{business.name}}",
+      sms: "{{business.name}}: your repeating visits have changed ({{event.zone}}): {{event.list}}",
+    };
   if (action === "cancel")
     return many
       ? {

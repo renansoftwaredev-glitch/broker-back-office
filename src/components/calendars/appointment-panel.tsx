@@ -9,9 +9,9 @@ import { useSubmit } from "@/components/use-submit";
 import { markAppointment } from "@/lib/actions/appointments";
 import { cancelAppointment, changeSeries, reassignAppointment, saveAppointmentNotes, startSeries } from "@/lib/actions/calendars";
 import { BOARD_WORDS, type BoardAppointment, clock, dayShort, localSpot, reassignQuestion, STATUS_WORDS, tint } from "@/lib/calendars/board";
-import { type PlanVisit, SERIES_WORDS, seriesWords, type Taken } from "@/lib/calendars/series";
+import { type PlanVisit, SERIES_WORDS, seriesWords, stopWords, type Taken } from "@/lib/calendars/series";
 import { isoToWallClock } from "@/lib/time";
-import { PlanList, REPEAT_START, RepeatFields, type RepeatState, ruleOf } from "./repeat-fields";
+import { PlanList, REPEAT_START, RepeatFields, repeatProblem, type RepeatState, ruleOf } from "./repeat-fields";
 import { Modal, openModal } from "./shared";
 
 // The opened appointment (Task R5a-3, the mockup's right-hand panel): its calendar, the contact's name, when, with whom, where; its status
@@ -141,7 +141,7 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, timeZone, o
       {a.series?.problem && (
         <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2.5 text-[0.8125rem] leading-5 text-warning">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          {SERIES_WORDS.problem}
+          {stopWords(a.series.problem)}
         </p>
       )}
       {a.reassign && <Reassign key={`${a.id}:${a.person?.userId ?? ""}`} a={a} name={name} business={business} say={say} />}
@@ -347,7 +347,8 @@ function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment;
       return onCancelled(reason.trim());
     }
     // Task R5d-2: a repeating visit, its scope, and the contact told once
-    const done = await submit(() => changeSeries({ id: a.id, scope, action: "cancel", reason, taken: "skip", dryRun: false, tell, requestId: requestId.current }));
+    // fix 1 (I3): a series waiting on Confirm new bookers tells nobody
+    const done = await submit(() => changeSeries({ id: a.id, scope, action: "cancel", reason, taken: "skip", dryRun: false, tell: tell && !a.series?.held, requestId: requestId.current }));
     if (done === null) return;
     dialog.current?.close();
     const told = done.told ? ` ${name} was told by ${done.told === "sms" ? "text" : "email"}.` : done.toldError ? ` ${name} was not told: ${done.toldError}` : "";
@@ -365,10 +366,12 @@ function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment;
                 {SERIES_WORDS.scopes[s]}
               </label>
             ))}
-            <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />
-              {SERIES_WORDS.tell(name)}
-            </label>
+            {!a.series.held && (
+              <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />
+                {SERIES_WORDS.tell(name)}
+              </label>
+            )}
           </fieldset>
         )}
         <TextAreaField label="Reason (optional)" id="cancel-reason" rows={2} maxLength={300} error={fieldErrors.reason} hint="Kept with the appointment. Customers do not see it." />
@@ -399,6 +402,8 @@ function RepeatDialog({ a, name, timeZone, onClosed, onMade }: { a: BoardAppoint
   const day = localSpot(a.startsAt, timeZone).day;
   const time = isoToWallClock(a.startsAt, timeZone).slice(11, 16);
   async function save(takenNow: Taken) {
+    const problem = repeatProblem(repeat); // fix 1 (M7)
+    if (problem) return void (await submit(async () => ({ ok: false as const, error: problem })));
     const rule = ruleOf(repeat, day);
     const key = JSON.stringify([rule, takenNow]);
     if (plan?.key !== key) {

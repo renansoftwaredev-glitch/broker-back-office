@@ -157,7 +157,8 @@ test("a weekly series: every visit in Google, reminders per visit as each is ann
   expect(confirmations(email.sent)).toHaveLength(2);
 });
 
-test("a change tells the contact once, whatever the number of visits: a cancel of four, then a move of the rest", { timeout: 180_000 }, async () => {
+// fix 1 (I4): the move keeps the third visit at its old time (another booking holds its new one), so the message lists each visit's time
+test("a change tells the contact once, whatever the number of visits: a cancel of four, then a move of the rest told visit by visit", { timeout: 180_000 }, async () => {
   const s = await shop("Series told");
   const start = hourAhead(3);
   // a demo agency: each message is recorded (through the send gate) and nothing is sent
@@ -170,20 +171,27 @@ test("a change tells the contact once, whatever the number of visits: a cancel o
     const booked = await visits(s.clientId);
     const cancel = must(await asOwner(() => changeSeries({ id: booked[4]!.id, scope: "following", action: "cancel", taken: "skip", dryRun: false, tell: true, requestId: randomUUID() })));
     expect(cancel).toMatchObject({ count: 4, told: "email", toldError: null });
+    const third = Date.parse(booked[2]!.starts_at);
+    ok(await admin.from("appointments").insert({
+      client_id: s.clientId, contact_id: s.ana, title: "Other", starts_at: iso(third + HOUR), ends_at: iso(third + 2 * HOUR), calendar_id: s.calendarId, assigned_user_id: owner.id,
+    }).select("id"), "another booking at the third visit's new time");
     const move = must(await asOwner(() => changeSeries({
       id: booked[1]!.id, scope: "following", action: "move", startsAt: iso(Date.parse(booked[1]!.starts_at) + HOUR), taken: "skip", dryRun: false, tell: true, requestId: randomUUID(),
     })));
-    expect(move).toMatchObject({ count: 3, told: "email" });
+    expect(move).toMatchObject({ count: 2, told: "email" });
   } finally {
     ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency as it was");
   }
   const told = ok(await admin.from("messages").select("channel, subject, body, status").eq("contact_id", s.ana).order("id"), "read the messages");
   expect(told.map((m) => [m.channel, m.status, m.subject?.replace(/with .* (are|have)/, "with the business $1")])).toEqual([
     ["email", "demo", "Your visits with the business are cancelled"],
-    ["email", "demo", "Your visits with the business have moved"],
+    ["email", "demo", "Your visits with the business have changed"],
   ]);
   expect(told[0]!.body).toContain("are cancelled (4 visits)");
-  expect(told[1]!.body).toContain("each one after it moves the same way (3 visits)");
+  expect(told[1]!.body).toContain("have changed (times in Central Time):");
+  expect(told[1]!.body!.split("\n").filter((line) => line.includes(": now ") || line.endsWith(": stays at that time"))).toHaveLength(3);
+  expect(told[1]!.body).toContain(": stays at that time");
+  expect(told[1]!.body).not.toContain("moves the same way");
 });
 
 test("an open series stays 24 visits ahead: the tick books more as visits go, and Google gets them", { timeout: 180_000 }, async () => {

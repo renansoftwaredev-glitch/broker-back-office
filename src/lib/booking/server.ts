@@ -257,7 +257,7 @@ export const bookSchema = z.object({
   stamp: z.string().max(100),
   trap: z.string().max(200).default(""), // the honeypot: people never see it, and nothing fills it for them (fix round 1, m8)
   once: z.string().regex(LINK_TOKEN).optional(), // Task R5b-3: a one-time link's token; the calendar is then the link's
-  // Task R5d-2: the booker's repeat: every week, 2 or 4 weeks, or every month, 2 to 12 visits [A] (booking_page_book checks it again)
+  // Task R5d-2: the booker's repeat: every week, 2 or 4 weeks, or every month, 2 to 12 visits [A] (booking_page_book checks it again, fix 1 M3)
   repeat: z
     .object({ freq: z.enum(["weekly", "monthly"]), every: z.union([z.literal(1), z.literal(2), z.literal(4)]), count: z.int().min(2).max(12) })
     .refine((r) => r.freq === "weekly" || r.every === 1)
@@ -308,6 +308,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   // Task R5d-1: for a paid booking, the pay page of a token nobody holds (it reads as expired), the same shape a real one gets
   if (input.trap !== "") return view.depositCents ? { ok: true, booked: { ...(booked(null) as Extract<BookAnswer, { ok: true }>).booked, pay: `/b/pay/${newLinkToken().token.slice(0, 11)}.${newLinkToken().token}` } } : booked(newLinkToken().token);
   if (view.depositCents && !view.payReady) return refused(PAY_WORDS.noPay); // Task R5d-1: no provider takes it now
+  if (input.repeat && !view.repeat) return refused(BOOKING_WORDS.repeatOff); // fix 1 (M4): turned off before Book: never one visit unasked
   if (holdsSensitive([input.name, input.email, input.address, input.notes, ...Object.values(input.answers).flat()])) return refused(BOOKING_WORDS.sensitive);
   if (!stampOk(input.stamp, view.calendarId)) return refused(BOOKING_WORDS.stale);
   const fieldErrors: Record<string, string> = {};
@@ -339,7 +340,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
     p_evidence: { ip: request.ip, user_agent: request.userAgent },
     p_confirm_hash: confirm.hash,
     p_once_hash: input.once ? tokenHash(input.once) : undefined,
-    p_repeat: input.repeat && view.repeat ? { freq: input.repeat.freq, every: input.repeat.every, count: input.repeat.count, month_by: "day" } : undefined,
+    p_repeat: input.repeat ? { freq: input.repeat.freq, every: input.repeat.every, count: input.repeat.count, month_by: "day" } : undefined,
   });
   if (error?.code === "BK001") return refused(BOOKING_WORDS.takenTitle, { taken: await nextTimes(view, input.startsAt, input.timeZone) });
   if (error?.code === "BK024") return refused(BOOKING_WORDS.full);

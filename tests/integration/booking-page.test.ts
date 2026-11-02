@@ -403,3 +403,19 @@ test("two clients of one name made at once: both made, the second's link part wi
   const plain = name.toLowerCase().replaceAll(" ", "-");
   expect(slugs.map((c) => c.booking_slug)).toEqual([plain, `${plain}-${slugs[1]!.id}`]);
 });
+
+// Task R5d-2 fix 1 (M4): a booker who chose to repeat is refused in words when the calendar turned repeating off before Book (never one
+// visit unasked); with it on, the page books the series and answers its visits.
+test("a repeat the calendar no longer takes is refused in words; one it takes is booked as a series", { timeout: 60_000 }, async () => {
+  const page = await bookingPage("Page repeat");
+  const start = hourAhead(5);
+  const who = { name: "Rae Repeat", phone: "(773) 555-0177", email: "rae@example.test" };
+  const repeat = { freq: "weekly", every: 2, count: 3 };
+  expect(await bookOnPage(booker(page, start, who, { repeat }))).toEqual({ ok: false, error: BOOKING_WORDS.repeatOff });
+  expect(await appointments(page.clientId)).toHaveLength(0);
+  ok(await admin.from("calendars").update({ repeat_booking: true }).eq("id", page.calendarId).select("id"), "turn repeating on");
+  const booked = await bookOnPage(booker(page, start, who, { repeat }));
+  expect(booked).toMatchObject({ ok: true, booked: { series: { left: [] } } });
+  expect((booked as { booked: { series: { visits: string[] } } }).booked.series.visits).toHaveLength(2);
+  expect(await appointments(page.clientId)).toHaveLength(3);
+});

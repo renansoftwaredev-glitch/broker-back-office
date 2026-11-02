@@ -20,6 +20,8 @@ export function ruleOf(r: RepeatState, day: string): SeriesRule & { monthBy: Mon
     until: r.ends === "until" && r.until ? r.until : null, count: r.ends === "count" ? clamp(r.count, 2, 500) : null,
   };
 }
+/** Fix 1 (M7): "Ends on a day" with no day is no rule (it would make an open-ended series). */
+export const repeatProblem = (r: RepeatState): string | null => (r.on && r.ends === "until" && !r.until ? SERIES_WORDS.lastDay : null);
 // the number fields keep what is typed (so "10" can be typed); the rule takes it within its limits
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, Math.trunc(n) || min));
 
@@ -168,6 +170,7 @@ export function PlanList({ visits, when, action, taken, onTaken, busy, again }: 
 }) {
   const id = useId();
   const hit = visits.filter((v) => v.problem || v.moved);
+  const beyond = visits.filter((v) => v.beyond && !v.problem).length; // fix 1 (I7)
   const choices = action === "make" ? SERIES_WORDS.takenChoices : SERIES_WORDS.keepChoices;
   return (
     <section aria-labelledby={`${id}-sum`} className="flex flex-col gap-2 rounded-lg border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm">
@@ -192,6 +195,7 @@ export function PlanList({ visits, when, action, taken, onTaken, busy, again }: 
           ))}
         </fieldset>
       )}
+      {beyond > 0 && <p className="meta">{SERIES_WORDS.beyond(beyond)}</p>}
       {action === "make" && <p className="meta">{SERIES_WORDS.moreLater}</p>}
     </section>
   );

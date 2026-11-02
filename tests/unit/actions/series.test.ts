@@ -142,3 +142,32 @@ test("changeSeries tells nobody on a plan, when not asked to, or when nothing ch
   fake.fail("rpc.appointment_series_change", failure("BK035"));
   expect(await changeSeries({ id: 103, scope: "all", action: "cancel", taken: "skip", dryRun: false, tell: true, requestId: ID })).toEqual({ ok: false, error: CODE_MESSAGES.BK035 });
 });
+
+// ---------------------------------------------------------------- fix round 1 (EN521)
+
+test("I3: a series that waits on Confirm new bookers tells nobody, and says why", async () => {
+  fake.ok("rpc.appointment_series_change", { contact_id: 5, count: 3, held: true, visits: [visit(1, "2026-11-10T15:00:00Z", "2026-11-10T15:00:00Z")] });
+  expect(await changeSeries({ id: 101, scope: "all", action: "cancel", taken: "skip", dryRun: false, tell: true, requestId: ID })).toMatchObject({
+    ok: true, data: { count: 3, told: null, toldError: "Not told: they have not confirmed their booking yet." },
+  });
+  expect(sent.action).toHaveLength(0);
+});
+
+test("I4: a move that kept a visit at its old time lists each visit's time; one that moved every visit the same way says so", async () => {
+  fake.ok("rpc.appointment_series_change", {
+    contact_id: 5, count: 2, held: false,
+    visits: [visit(3, "2026-11-17T16:00:00Z", "2026-11-17T15:00:00Z"), visit(4, "2026-11-24T15:00:00Z", "2026-11-24T15:00:00Z", "TAKEN"),
+             visit(2, "2026-11-10T16:00:00Z", "2026-11-10T15:00:00Z")],
+  });
+  await changeSeries({ id: 102, scope: "following", action: "move", startsAt: "2026-11-10T10:00:00-06:00", taken: "skip", dryRun: false, tell: true, requestId: ID });
+  expect(sent.action[0]).toMatchObject({ subject: "Your visits with {{business.name}} have changed" });
+  expect((sent.action[0]!.values as Record<string, string>).list).toBe([
+    "Tuesday, November 10 at 9:00 AM: now Tuesday, November 10 at 10:00 AM",
+    "Tuesday, November 17 at 9:00 AM: now Tuesday, November 17 at 10:00 AM",
+    "Tuesday, November 24 at 9:00 AM: stays at that time",
+  ].join("\n"));
+  sent.action = [];
+  fake.ok("rpc.appointment_series_change", { contact_id: 5, count: 2, held: false, visits: [visit(3, "2026-11-17T16:00:00Z", "2026-11-17T15:00:00Z"), visit(2, "2026-11-10T16:00:00Z", "2026-11-10T15:00:00Z")] });
+  await changeSeries({ id: 102, scope: "following", action: "move", startsAt: "2026-11-10T10:00:00-06:00", taken: "skip", dryRun: false, tell: true, requestId: ID });
+  expect(sent.action[0]).toMatchObject({ subject: "Your visits with {{business.name}} have moved" });
+});

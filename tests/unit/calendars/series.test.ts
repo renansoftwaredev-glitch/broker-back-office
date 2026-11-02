@@ -1,8 +1,8 @@
 // Task R5d-2 (D11): a repeating booking's words, read plainly ("Every 2 weeks on Tuesday at 9:00 AM, until Mar 3, 2027"), for the Book
 // dialog, the panel, the booking page and the contact's one message per change. The places themselves are the database's (pgTAP).
 import { expect, test } from "vitest";
-import { ruleOf, REPEAT_START } from "@/components/calendars/repeat-fields";
-import { changeMessage, clockWords, planLine, problemWords, savedSeriesWords, seriesWords, shiftParts } from "@/lib/calendars/series";
+import { repeatProblem, ruleOf, REPEAT_START } from "@/components/calendars/repeat-fields";
+import { changeMessage, clockWords, moveLines, planLine, problemWords, savedSeriesWords, SERIES_WORDS, seriesWords, shiftParts, stopWords } from "@/lib/calendars/series";
 
 test("the brief's own example reads as written", () => {
   expect(seriesWords({ freq: "weekly", every: 2, weekdays: [2], until: "2027-03-03" }, { day: "2026-11-10", time: "09:00" })).toBe(
@@ -116,4 +116,52 @@ test("the screen's rule: a weekly rule always holds the first visit's day; the e
   // what is typed stays in the field (so "10" can be typed through "1"); the rule takes it within its limits
   expect(ruleOf({ ...REPEAT_START, every: 0, ends: "count", count: 1 }, "2026-11-10")).toMatchObject({ every: 1, count: 2 });
   expect(ruleOf({ ...REPEAT_START, freq: "monthly", every: 30, ends: "count", count: 900 }, "2026-11-10")).toMatchObject({ every: 12, count: 500 });
+});
+
+// ---------------------------------------------------------------- fix round 1 (EN521)
+
+test("I2: a stopped series says only what a person can do", () => {
+  expect(stopWords("BK007")).toBe("This repeating booking stopped adding visits: its person is no longer on its calendar. Add them back to the calendar, or cancel its visits ahead.");
+  expect(stopWords("BK002")).toBe("This repeating booking stopped adding visits: its calendar was removed. Cancel its visits ahead and book again on another calendar.");
+  expect(stopWords("23505")).toBe("This repeating booking stopped adding visits (code 23505). Cancel its visits ahead and book them again, or ask for help.");
+  for (const code of ["BK007", "BK002", "X"]) expect(stopWords(code)).not.toMatch(/give it someone|end it/i);
+});
+
+test("I4: a move that did not move every visit the same way lists what happened to each, at most 5 and then how many more", () => {
+  const at = (iso: string) => iso.slice(5, 16).replace("T", " ");
+  const v = (i: number, from: string, to: string, problem: string | null = null, moved = false) => ({ index: i, from, starts_at: to, wanted: to, problem, moved });
+  expect(moveLines([v(3, "2026-11-17T09:00", "2026-11-17T10:00"), v(2, "2026-11-10T09:00", "2026-11-10T10:00", null, true), v(4, "2026-11-24T09:00", "2026-11-24T09:00", "TAKEN")], at)).toEqual([
+    "11-10 09:00: now 11-10 10:00", "11-17 09:00: now 11-17 10:00", "11-24 09:00: stays at that time",
+  ]);
+  const many = Array.from({ length: 8 }, (_, k) => v(k + 1, `2026-11-${String(10 + k).padStart(2, "0")}T09:00`, `2026-11-${String(10 + k).padStart(2, "0")}T10:00`));
+  expect(moveLines(many, at)).toHaveLength(6);
+  expect(moveLines(many, at).at(-1)).toBe("and 3 more: call us for those");
+  const words = changeMessage("move", true, true);
+  expect(words.subject).toBe("Your visits with {{business.name}} have changed");
+  expect(words.email).toBe("Hello,\n\nYour repeating visits with {{business.name}} have changed (times in {{event.zone}}):\n{{event.list}}\n\n{{business.name}}");
+  expect(words.sms).toBe("{{business.name}}: your repeating visits have changed ({{event.zone}}): {{event.list}}");
+  expect(changeMessage("move", true).email).toContain("each one after it moves the same way"); // every visit moved the same way
+});
+
+test("I7: the plan says how many visits were checked against the calendar only", () => {
+  expect(SERIES_WORDS.beyond(1)).toBe("1 visit is further ahead than Google Calendar is read, so it was checked against the calendar only.");
+  expect(SERIES_WORDS.beyond(3)).toBe("3 visits are further ahead than Google Calendar is read, so they were checked against the calendar only.");
+});
+
+test("M6: a cut, a cancelled or a shifted series reads as it is", () => {
+  const row = { freq: "weekly" as const, every: 1, weekdays: [1], month_by: null, until_on: null, max_count: null, anchor_local: "2026-11-09T09:00:00", shift: "00:00:00" };
+  expect(savedSeriesWords({ ...row, last_index: 5 })).toBe("Every week on Monday at 9:00 AM, 5 visits"); // cancelled from place 6: no longer open
+  expect(savedSeriesWords({ ...row, first_index: 3, last_index: 5 })).toBe("Every week on Monday at 9:00 AM, 3 visits");
+  expect(savedSeriesWords({ ...row, status: "cancelled" })).toBe("Every week on Monday at 9:00 AM, with no end date (cancelled)");
+  expect(savedSeriesWords({ ...row, shift: "2 days", until_on: "2027-03-01" })).toBe("Every week on Wednesday at 9:00 AM, until Mar 3, 2027"); // its last visit moved too
+});
+
+test("M7: Ends on a day needs its day", () => {
+  expect(repeatProblem({ ...REPEAT_START, on: true, ends: "until", until: "" })).toBe("Choose the last day.");
+  expect(repeatProblem({ ...REPEAT_START, on: true, ends: "until", until: "2027-03-03" })).toBeNull();
+  expect(repeatProblem({ ...REPEAT_START, on: true })).toBeNull();
+});
+
+test("M10: the page's repeat words name their zone", () => {
+  expect(seriesWords({ freq: "weekly", every: 2, count: 6 }, { day: "2026-11-10", time: "09:00" }, 0, "Eastern Time")).toBe("Every 2 weeks on Tuesday at 9:00 AM Eastern Time, 6 visits");
 });

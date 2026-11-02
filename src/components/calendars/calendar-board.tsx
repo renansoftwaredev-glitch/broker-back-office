@@ -214,7 +214,7 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
               open.person &&
               setBook({
                 opened: Date.now(),
-                move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt, series: !!open.series },
+                move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt, series: !!open.series, held: !!open.series?.held },
                 calendars: moveCalendars(data.booking, { calendar: open.calendar, person: open.person, minutes: open.minutes }),
               })
             }

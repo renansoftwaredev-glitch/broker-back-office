@@ -9,7 +9,7 @@ import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { payLink } from "@/lib/booking/links";
 import { whenWords, zoneTitle } from "@/lib/booking/words";
-import { changeMessage, EVERY_MAX, type PlanVisit } from "@/lib/calendars/series";
+import { changeMessage, EVERY_MAX, moveLines, type PlanVisit, SERIES_WORDS } from "@/lib/calendars/series";
 import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import type { Json } from "@/lib/database.types";
@@ -780,7 +780,7 @@ const seriesChangeSchema = z
   .refine((c) => c.action !== "move" || !!c.startsAt, { error: "Choose a time", path: ["startsAt"] });
 
 export type SeriesChange = { count: number; visits: PlanVisit[]; told: "email" | "sms" | null; toldError: string | null };
-type ChangeRow = { contact_id: number; count: number; visits: PlanVisit[] };
+type ChangeRow = { contact_id: number; count: number; held?: boolean; visits: PlanVisit[] }; // held: it waits on Confirm new bookers
 
 /**
  * Cancels or moves this visit, it and the following ones, or all of its series ahead (appointment_series_change: each checked again, a
@@ -803,11 +803,16 @@ export async function changeSeries(input: z.input<typeof seriesChangeSchema>): P
     const result: SeriesChange = { count: change.count, visits: change.visits, told: null, toldError: null };
     if (data.dryRun) return { ok: true, data: result };
     const changed = change.visits.filter((v) => !v.problem).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
-    if (data.tell && changed.length > 0) {
+    // fix 1 (I3): a series waiting on Confirm new bookers tells nobody (the booker has not confirmed it is theirs)
+    if (data.tell && changed.length > 0 && change.held) result.toldError = SERIES_WORDS.notTold;
+    else if (data.tell && changed.length > 0) {
       const to = await recipientOf(supabase, change.contact_id);
       const zone = to.client.timezone;
       const at = (iso: string) => `${whenWords(iso, zone)} (${zoneTitle(zone)})`;
-      const words = changeMessage(data.action, changed.length > 1);
+      // fix 1 (I4): told visit by visit unless every visit moved by the same offset (none kept, none at the nearest free time)
+      const listed = data.action === "move" && change.visits.some((v) => v.problem || v.moved);
+      const lines = listed ? moveLines(change.visits, (iso) => whenWords(iso, zone)) : [];
+      const words = changeMessage(data.action, changed.length > 1, listed);
       const channel = to.contact.email ? "email" : "sms";
       const sent = await oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
         channel,
@@ -815,7 +820,10 @@ export async function changeSeries(input: z.input<typeof seriesChangeSchema>): P
         body: channel === "sms" ? words.sms : words.email,
         requestId: data.requestId,
         userId,
-        values: { when: at(changed[0]!.starts_at), from: at(changed[0]!.from ?? changed[0]!.starts_at), count: String(changed.length) },
+        values: {
+          when: at(changed[0]!.starts_at), from: at(changed[0]!.from ?? changed[0]!.starts_at), count: String(changed.length),
+          list: lines.join(channel === "sms" ? "; " : "\n"), zone: zoneTitle(zone),
+        },
         contentClass: "appointment",
       });
       if (sent.ok) result.told = channel;

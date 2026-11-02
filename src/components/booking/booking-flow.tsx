@@ -790,5 +790,6 @@ function repeatWords(r: { key: RepeatKey; count: number }, startsAt: string, zon
   const rule = REPEATS[r.key];
   if (!rule) return "";
   const local = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(startsAt));
-  return seriesWords({ freq: rule.freq, every: rule.every, month_by: "day", count: r.count }, { day: local.slice(0, 10), time: local.slice(11, 16) });
+  // fix 1 (M10): in the zone the page's times are in, named
+  return seriesWords({ freq: rule.freq, every: rule.every, month_by: "day", count: r.count }, { day: local.slice(0, 10), time: local.slice(11, 16) }, 0, zoneTitle(zone));
 }

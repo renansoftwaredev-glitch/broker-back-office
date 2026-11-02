@@ -161,9 +161,11 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       supabase.from("booking_payments").select("appointment_id, state, held, hold_until, deposit_cents, balance_cents, refund_code, balance_invoice_id").eq("client_id", clientId).in("appointment_id", ids))),
     // Task R5d-2: repeating bookings' rules (their words) and whether one stopped adding visits
     Promise.all(chunk(seriesIds, ID_CHUNK).map((ids) =>
-      supabase.from("appointment_series").select("id, freq, every, weekdays, month_by, until_on, max_count, anchor_local, shift, first_index, problem").eq("client_id", clientId).in("id", ids))),
+      supabase.from("appointment_series").select("id, freq, every, weekdays, month_by, until_on, max_count, anchor_local, shift, first_index, last_index, status, problem").eq("client_id", clientId).in("id", ids))),
   ]);
   const seriesById = new Map(series.flatMap((read) => rows(read, "load the repeating bookings")).map((s) => [s.id, s]));
+  // fix 1 (I3): the series that wait on Confirm new bookers (no Tell box: the booker has not confirmed them)
+  const held = new Set(seriesIds.length > 0 ? rows(await supabase.rpc("appointment_series_held", { p_ids: seriesIds }), "read the waiting series") : []);
   const payById = new Map(pays.flatMap((read) => rows(read, "load the bookings' deposits")).map((p) => [p.appointment_id, p]));
   const balanceIds = [...payById.values()].flatMap((p) => (p.balance_invoice_id ? [p.balance_invoice_id] : []));
   const balances = await Promise.all(chunk(balanceIds, ID_CHUNK).map((ids) => supabase.from("invoices").select("id, status").eq("client_id", clientId).in("id", ids)));
@@ -216,7 +218,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       canMove: moveAllowed({ canChange, open, calendarActive: !!cal?.active, assigned: !!a.assigned_user_id, left }), // m7: Reassign first
       google: googleSyncWords(a, read.admin),
       payment: payOf(payById.get(a.id), balanceById, timeZone),
-      series: seriesOf(a.series_id ? seriesById.get(a.series_id) : undefined),
+      series: seriesOf(a.series_id ? seriesById.get(a.series_id) : undefined, held),
       canRepeat: canChange && ahead && !a.series_id && !!cal?.active && !!a.assigned_user_id && !left,
       left,
       reassign,
@@ -281,7 +283,7 @@ function payOf(p: (Omit<PayRow, "balance_cents"> & { balance_cents: number | nul
 }
 
 // Task R5d-2: a repeating booking's words ("Every 2 weeks on Tuesday at 9:00 AM, until Mar 3, 2027"), and whether it stopped adding visits.
-function seriesOf(s: (Omit<SeriesRow, "freq" | "month_by"> & { id: number; freq: string; month_by: string | null; problem: string | null }) | undefined) {
+function seriesOf(s: (Omit<SeriesRow, "freq" | "month_by"> & { id: number; freq: string; month_by: string | null; problem: string | null }) | undefined, held: Set<number>) {
   if (!s) return null;
-  return { id: s.id, words: savedSeriesWords({ ...s, freq: s.freq as Freq, month_by: s.month_by as MonthBy | null }), problem: !!s.problem };
+  return { id: s.id, words: savedSeriesWords({ ...s, freq: s.freq as Freq, month_by: s.month_by as MonthBy | null }), problem: s.problem, held: held.has(s.id) };
 }

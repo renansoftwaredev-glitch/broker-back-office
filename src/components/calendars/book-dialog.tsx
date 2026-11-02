@@ -12,7 +12,7 @@ import { type PlanVisit, SERIES_WORDS, seriesWords, type Taken } from "@/lib/cal
 import { hasBookingPage } from "@/lib/calendars/words";
 import { addDays, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
 import { cn } from "cn";
-import { PlanList, REPEAT_START, RepeatFields, type RepeatState, ruleOf } from "./repeat-fields";
+import { PlanList, REPEAT_START, RepeatFields, repeatProblem, type RepeatState, ruleOf } from "./repeat-fields";
 import { Modal, openModal } from "./shared";
 
 // Book (Task R5a-3, spec R5a "Booking from the record", D13; Ruling EN373): one dialog for the Calendar page, the contact page, the deal page
@@ -35,7 +35,8 @@ export type BookContext = {
   contact?: { id: number; name: string } | null; // a record's contact; none: the dialog picks one or takes a new one
   dealId?: number | null;
 };
-export type MoveTarget = { id: number; who: string; calendarId: number; member: string; serviceId: number | null; startsAt: string; series?: boolean };
+// series: it repeats; held: its series waits on Confirm new bookers (no Tell box, fix 1, I3)
+export type MoveTarget = { id: number; who: string; calendarId: number; member: string; serviceId: number | null; startsAt: string; series?: boolean; held?: boolean };
 type Slot = { startsAt: string; member: string; label: string };
 
 export function BookDialog({ ctx, preset, move, onClose, onDone }: {
@@ -156,7 +157,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
       if (series) return await sendSeries(name, booker, anyway, takenNow, text("book-notes"));
       const result = move
         ? move.series
-          ? await changeSeries({ id: move.id, scope: "one", action: "move", startsAt: when, taken: "skip", dryRun: false, tell, requestId: changeId.current })
+          ? await changeSeries({ id: move.id, scope: "one", action: "move", startsAt: when, taken: "skip", dryRun: false, tell: tell && !move.held, requestId: changeId.current })
           : await moveAppointment({ id: move.id, startsAt: when })
         : await bookAppointment({
             calendarId: cal.id, startsAt: when, ...booker, serviceId: cal.services.length > 0 ? serviceId : null,
@@ -188,6 +189,8 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
   // once nothing in it is taken, or once the person chose what happens to the taken ones (the plan shown is the plan made)
   async function sendSeries(name: string, booker: { contactId?: number; newContact?: { name: string; phone: string; email: string } }, anyway: boolean, takenNow: Taken, notes: string) {
     if (!cal || !when) return;
+    const problem = move ? null : repeatProblem(repeat); // fix 1 (M7)
+    if (problem) return setError(problem);
     const book = {
       calendarId: cal.id, startsAt: when, ...booker, serviceId: cal.services.length > 0 ? serviceId : null, notes, dealId: ctx.dealId ?? null, timeZone, anyway,
       memberId: memberFor(cal, chosen, slot?.member ?? null, preset) ?? slot?.member ?? cal.members[0]?.userId ?? null,
@@ -195,7 +198,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
     const rule = ruleOf(repeat, day);
     const ask = (dryRun: boolean) =>
       move
-        ? changeSeries({ id: move.id, scope, action: "move", startsAt: when, taken: takenNow, dryRun, tell, requestId: changeId.current })
+        ? changeSeries({ id: move.id, scope, action: "move", startsAt: when, taken: takenNow, dryRun, tell: tell && !move.held, requestId: changeId.current })
         : bookSeries({ book, rule, taken: takenNow, dryRun });
     const failed = (result: { error: string; anyway?: string; fieldErrors?: Record<string, string> }) => {
       if (result.anyway) return setAsk(anywayQuestion(result.anyway, cal, business));
@@ -341,10 +344,12 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
                 {SERIES_WORDS.scopes[s]}
               </label>
             ))}
-            <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />
-              {SERIES_WORDS.tell(move.who)}
-            </label>
+            {!move.held && (
+              <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />
+                {SERIES_WORDS.tell(move.who)}
+              </label>
+            )}
           </fieldset>
         )}
         {series && plan && plan.inputs === planFor && (

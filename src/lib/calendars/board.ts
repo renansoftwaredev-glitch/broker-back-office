@@ -273,7 +273,8 @@ export type BoardAppointment = {
   canMove: boolean; // booked or confirmed, on a calendar with its person: moves to that person's free times
   google: string | null; // Task R5b-4: googleSyncWords ("Added to Google Calendar"), null while write-back is off for it
   payment?: { chip: string | null; text: string } | null; // Task R5d-1: a paid booking's deposit (bookingPayWords), null for any other
-  series?: { id: number; words: string; problem: boolean } | null; // Task R5d-2: its repeating booking's words, and whether it stopped adding visits
+  // Task R5d-2: its repeating booking's words, why it stopped adding visits (a code), and whether it waits on Confirm new bookers (fix 1, I3)
+  series?: { id: number; words: string; problem: string | null; held: boolean } | null;
   canRepeat?: boolean; // Task R5d-2: a single visit ahead the member may change, on a calendar with its person: "Repeats every..."
   left: boolean; // Task R5c-1 (C193): its person no longer reaches the client (the team does not have them)
   reassign: { userId: string; email: string }[] | null; // owners and admins: who it may go to (a round robin one, or a flagged one ahead); else null
