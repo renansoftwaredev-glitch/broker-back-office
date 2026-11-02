@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(189);
+select plan(190);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs,
 -- manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The
@@ -529,11 +529,17 @@ select is((select count(*) from appointments a where a.series_id = (select s1 fr
           'nothing is announced while its first visit waits for the booker''s confirmation');
 -- fix 1 (I3): a change says the booker has not confirmed, so no message goes; the board reads which series wait
 select pg_temp.as_m();
-select is((appointment_series_change(((select r1 from fx) ->> 'appointment_id')::bigint, 'all', 'cancel', null, null, 'skip', true) ->> 'held')::boolean, true,
-          'fix 1 (I3): a change of a series held by Confirm new bookers says so (the server tells nobody)');
+select is((appointment_series_change((select a.id from appointments a where a.series_id = (select s1 from fx) and a.series_index = 2), 'all', 'cancel',
+                                     null, null, 'skip', true) ->> 'held')::boolean, true,
+          'fix 1 (I3): a change of a series held by Confirm new bookers says so, from a later visit too (the server tells nobody)');
 select is((select array_agg(x) from appointment_series_held(array[(select s1 from fx), (select s2 from fx)]) x), array[(select s1 from fx)],
           'fix 1 (I3): the board reads which series wait for the booker (no Tell box)');
 reset role;
+-- merge gate (K3): the first visit has begun, still unconfirmed and not yet lapsed: the visits ahead still wait
+update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = ((select r1 from fx) ->> 'appointment_id')::bigint;
+select private.series_tick();
+select is((select count(*) from appointments a where a.series_id = (select s1 from fx) and a.status = 'booked' and pg_temp.held(a.id)), 2::bigint,
+          'merge gate (K3): a first visit under way, unconfirmed, still holds the visits ahead (none announced, none cancelled)');
 -- fix 1 (I8 b): the first visit passes unconfirmed: the visits ahead are cancelled, the booker is told nothing, the team once
 update appointments set starts_at = now() - interval '14 hours', ends_at = now() - interval '13 hours' where id = ((select r1 from fx) ->> 'appointment_id')::bigint;
 select private.series_tick();
