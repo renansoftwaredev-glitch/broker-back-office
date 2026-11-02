@@ -124,6 +124,7 @@ export type State = {
   collecting: { kind: "phone"; digits: string; since: number | null } | { kind: "address" } | null;
   letGo: boolean; // R1-r: a keypad number was let go on this call
   lastDigitAt: number | null; // R1-r: the last digit key, to read a 0 to 3 right after it as typing, not a menu press
+  heldKey1At: number | null; // EN531: after a let-go, a lone key 1 waits TYPED_GAP_MS for more digits before it is the menu's
   dropped: boolean; // R2: this ask's sentence came while the caller was speaking and was not said
   pending: Pending | null; // a read-back or a text offer waiting for the caller's yes
   waiting: ToolName[]; // tool requests out (a result is taken whenever it comes: a booking made is never lost)
@@ -142,7 +143,7 @@ export type State = {
 export const initialState = (): State => ({
   phase: "listening", turns: [], unplayed: [], callerSpeaking: false, callerTurns: 0, ask: 0, askedAt: 0, answered: false, sentences: 0, chars: 0,
   momentSaid: false, quietSince: null, stillThere: false, cardRun: "", dangerSaid: false, lifeSafety: false, key1Playing: false, key1At: null, collecting: null,
-  letGo: false, lastDigitAt: null, pending: null, dropped: false, waiting: [], slots: [], booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], wrapped: false, outcome: "answered",
+  letGo: false, lastDigitAt: null, heldKey1At: null, pending: null, dropped: false, waiting: [], slots: [], booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], wrapped: false, outcome: "answered",
 });
 
 // a later outcome replaces an earlier one only when it says more (an emergency stays an emergency)
@@ -422,6 +423,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         s.collecting = null;
         s.letGo = true;
       }
+      // EN531: a key 1 held after a let-go with no digit after it within 2 seconds: the menu's key 1 after all
+      if (s.heldKey1At !== null && now - s.heldKey1At > TYPED_GAP_MS) {
+        s.heldKey1At = null;
+        menuKey1();
+        if ((s.phase as State["phase"]) === "ended") break; // menuKey1 may have ended the call
+      }
       // C4: key 1 on HVAC or plumbing and no second press within 6 seconds of the prompt: the on-call alert (life safety, an emergency outcome;
       // m10: the same signal as a spoken gas phrase), the goodbye, no transfer
       if (s.key1At !== null && now - s.key1At > KEY1_AGAIN_MS) {
@@ -494,24 +501,27 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       } else if (/^\d$/.test(digit) && s.collecting.digits.length < 15) s.collecting.digits += digit;
       return;
     }
+    // EN531: a key 1 held after a let-go and another digit within 2 seconds: the run is a typed number, taken as one keypad number
+    if (s.heldKey1At !== null && /^\d$/.test(digit) && now - s.heldKey1At <= TYPED_GAP_MS) {
+      s.heldKey1At = null;
+      s.collecting = { kind: "phone", digits: `1${digit}`, since: now };
+      return;
+    }
     if (s.letGo && typing && "0123".includes(digit)) return;
+    // EN531: during the press-again window, a digit other than 1 is typing: the gas flow ends, with no alert and no hang-up
+    if (s.key1At !== null && /^[02-9]$/.test(digit)) {
+      s.key1At = null;
+      return;
+    }
     if (digit === "1") {
       if (!ctx.template.emergencies) return;
       if (s.key1Playing) return; // C2: a press while the gas line and the prompt play counts as nothing
-      quiet();
-      const onCall = () => (transferRefusal("on_call", facts) === null ? transfer("on_call", "emergency") : message());
-      if (!ctx.template.gas) return onCall();
-      // the second press, within 6 seconds of the prompt having played (I2: the on-call refusal only here: a message)
-      if (s.key1At !== null && now - s.key1At <= KEY1_AGAIN_MS) {
-        s.key1At = null;
-        return onCall();
+      // EN531: after a let-go, a lone 1 (not a second press) waits 2 seconds: more digits make it a typed number; a deliberate press is 2 s late
+      if (s.letGo && s.key1At === null) {
+        s.heldKey1At = now;
+        return;
       }
-      // the first press: the gas line first, always (I2); the window opens when the prompt has played (C2)
-      s.key1At = null;
-      s.key1Playing = true;
-      say(LINES.gas, false);
-      say(LINES.gasPressAgain, false, "press_again");
-      return;
+      return menuKey1();
     }
     if (digit === "0") return handover("person");
     if (digit === "2" || digit === "3") {
@@ -522,6 +532,23 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       if (target.to === "person" && transferRefusal("person", facts) === null) return transfer("person", "person", target.userId);
       return message();
     }
+  }
+
+  // key 1 as the menu's: the on-call team, or on gas templates the two-press flow (§9.2, C2, C4, I2)
+  function menuKey1() {
+    quiet();
+    const onCall = () => (transferRefusal("on_call", facts) === null ? transfer("on_call", "emergency") : message());
+    if (!ctx.template.gas) return onCall();
+    // the second press, within 6 seconds of the prompt having played (I2: the on-call refusal only here: a message)
+    if (s.key1At !== null && now - s.key1At <= KEY1_AGAIN_MS) {
+      s.key1At = null;
+      return onCall();
+    }
+    // the first press: the gas line first, always (I2); the window opens when the prompt has played (C2)
+    s.key1At = null;
+    s.key1Playing = true;
+    say(LINES.gas, false);
+    say(LINES.gasPressAgain, false, "press_again");
   }
 
   // ---------------------------------------------------------------- the model's tool request (§8.4): code decides

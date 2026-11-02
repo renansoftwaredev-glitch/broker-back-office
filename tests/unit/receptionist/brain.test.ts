@@ -168,6 +168,35 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
     expect(ends(lone.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }]);
   });
 
+  it("after a let-go, a leading 1 followed by more digits is a typed number, collected as one: no gas line (EN531)", () => {
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_001), ...typed("14155551234#", 14_000), tick(16_100), tick(30_000)]);
+    expect(call.said).toEqual([LINES.keypad, LINES.stillThere]);
+    expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
+    expect(call.state.outcome).toBe("answered");
+    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "14155551234" }]);
+  });
+
+  it("after a let-go, a lone key 1 is held 2 seconds, then starts the gas flow (EN531)", () => {
+    const held = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_001), key("1", 14_000), tick(16_000)]);
+    expect(held.said).toEqual([LINES.keypad, LINES.stillThere]);
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_001), key("1", 14_000), tick(16_001)]);
+    expect(call.said).toEqual([LINES.keypad, LINES.stillThere, LINES.gas, LINES.gasPressAgain]);
+    // a digit more than 2 seconds after it no longer makes it a number
+    const late = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_001), key("1", 14_000), key("4", 16_001)]);
+    expect(late.state.collecting).toBeNull();
+  });
+
+  it("during the press-again window, a digit other than 1 is typing: the gas flow ends, with no alert and no hang-up (EN531)", () => {
+    const call = run([key("1", 1_000), played(8_000), played(15_000), key("4", 16_000), tick(15_001 + KEY1_AGAIN_MS), tick(30_000)]);
+    expect(call.said.slice(0, 2)).toEqual([LINES.gas, LINES.gasPressAgain]);
+    expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
+    expect(call.state.outcome).toBe("answered");
+    // the second 1 in the window still reaches the on-call team
+    expect(ends(run([key("1", 1_000), played(8_000), played(15_000), key("1", 16_000)]).commands)).toEqual([
+      { type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" },
+    ]);
+  });
+
   it("a new turn clears a dropped answer, even one code answers itself (m-r3)", () => {
     const call = run([turn("hello", 0), { type: "caller_started", now: at(500) }, sentence("Sure, I can help.", 900), turn("how much is a tune-up?", 1_500), played(4_000),
       { type: "caller_started", now: at(6_000) }, turn(" ", 6_300)]);
