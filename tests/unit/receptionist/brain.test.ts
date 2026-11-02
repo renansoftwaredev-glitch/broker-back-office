@@ -96,6 +96,27 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
     expect(call.state.unplayed).toEqual([]);
   });
 
+  it("a model sentence that comes while the caller is speaking is not said over them (m3)", () => {
+    const call = run([turn("hello", 0), { type: "caller_started", now: at(1_000) }, sentence("Sure, I can help.", 1_200)]);
+    expect(call.said).toEqual([]);
+  });
+
+  it("a model sentence with markup or a masked number is never said (m4)", () => {
+    for (const text of ["Is your number [number]?", "Sure <input>.", "Let me find_times now.", "Sure *thing*."]) expect(run([turn("hello", 0), sentence(text)]).said, text).toEqual([LINES.getSomeone]);
+  });
+
+  it("a reconnect drops the lines the old socket never played, so silence still counts (m9)", () => {
+    const call = run([START, { type: "caller_started", now: at(100) }, { type: "reconnected", now: at(1_000) }, played(2_000), tick(2_000 + SILENCE_MS)]);
+    expect(call.said).toEqual(["How can I help?", LINES.reconnect, LINES.stillThere]);
+    expect(call.state.turns).toEqual([{ who: "receptionist", text: LINES.reconnect }]);
+  });
+
+  it("a spoken turn ends a keypad number never closed with pound; keys work again (m11)", () => {
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), key("4", 2_000), turn("I'd rather not", 3_000), key("0", 4_000)]);
+    expect(call.state.collecting).toBeNull();
+    expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "person" }, outcome: "transferred" }]);
+  });
+
   it("the safety lines and the card line are never cut by speech (rule 3)", () => {
     const gas = run([turn("I smell gas"), { type: "caller_started", now: at(2_000) }]);
     expect(gas.commands.some((c) => c.type === "stop")).toBe(false);
@@ -148,11 +169,31 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
     for (const event of [key("0"), key("1"), key("2"), key("3")]) expect(run([event], context({ template: { ...context().template, keys: { "2": { to: "team" }, "3": { to: "person", userId: "u1" } } } }), ended).commands).toEqual([]);
     // the guard itself (tools.ts transferRefusal), whatever the turn
     const live = { ...initialState(), lifeSafety: true };
-    const viaTool = run([turn("hello", 1_000), modelTool("transfer", { to: "on_call", category: "emergency" })], context(), live);
+    const viaTool = run([turn("hello", 1_000), modelTool("transfer", { to: "on_call", category: "urgent" })], context(), live);
     expect(viaTool.commands.some((c) => c.type === "end")).toBe(false);
     expect(tools(viaTool.commands)).toEqual([{ name: "take_message", input: {} }]);
     const viaKey = run([key("0"), key("1", 1_500), key("1", 2_000)], context(), live);
     expect(viaKey.commands.some((c) => c.type === "end")).toBe(false);
+  });
+
+  it("life safety comes first on every turn: an address turn with a gas phrase ends the call and saves no address (C1)", () => {
+    const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main St, and I smell gas now", 3_000)]);
+    expect(call.said).toEqual([LINES.address, LINES.gas, LINES.gas]);
+    expect(tools(call.commands)).toEqual([]);
+    expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
+  });
+
+  it("a danger phrase in the address turn plays the 911 line and keeps the address capture open (C1)", () => {
+    const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("hold on, someone is hurt", 3_000), turn("12 Main Street", 5_000)]);
+    expect(call.said).toEqual([LINES.address, LINES.danger]);
+    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "address" }, value: "12 Main Street" }]);
+  });
+
+  it("a card turn with a gas phrase: the card is reported, and the gas ends the call (C1)", () => {
+    const call = run([turn("my card is 4242 4242 4242 4242 and I smell gas")]);
+    expect(call.commands).toContainEqual({ type: "card" });
+    expect(call.said).toEqual([LINES.gas, LINES.gas]);
+    expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
   });
 
   it("a danger phrase plays the 911 line once and the call goes on, on every template (NI7)", () => {
@@ -172,27 +213,47 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
     }
   });
 
-  it("key 1 on HVAC: the gas line and press 1 again; a second 1 within 6 seconds reaches the on-call team (C4)", () => {
-    const call = run([turn("hello", 0), key("1", 1_000), key("1", 1_000 + KEY1_AGAIN_MS)]);
+  // the gas line and the press-again line play for some seconds (the two played events at 8 and 15 seconds)
+  it("key 1 on HVAC: the gas line, then press 1 again; the 6-second window opens when that prompt has played (C2, C4)", () => {
+    const call = run([turn("hello", 0), key("1", 1_000), played(8_000), played(15_000), key("1", 18_000)]);
     expect(call.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.transferOnCall]);
     expect(call.commands).toContainEqual({ type: "cancel" }); // the model's answer to "hello" is dropped
     expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" }]);
+    const edge = run([key("1", 1_000), played(8_000), played(15_000), key("1", 15_000 + KEY1_AGAIN_MS)]);
+    expect(ends(edge.commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" }]);
   });
 
-  it("key 1 on HVAC then silence: no transfer, the goodbye, an emergency outcome (the on-call alert)", () => {
-    const call = run([key("1", 1_000), tick(1_000 + KEY1_AGAIN_MS), tick(1_001 + KEY1_AGAIN_MS), key("1", 2_000 + KEY1_AGAIN_MS)]);
+  it("a press while the gas lines play counts as nothing: a double tap never transfers, and no tick ends the call before the prompt played (C2)", () => {
+    const tap = run([key("1", 1_000), key("1", 1_300), played(8_000), key("1", 8_500), played(15_000), tick(15_001 + KEY1_AGAIN_MS)]);
+    expect(tap.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.goodbye("Harbor Air")]);
+    expect(ends(tap.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
+    expect(run([key("1", 1_000), played(8_000), tick(30_000)]).commands.some((c) => c.type === "end")).toBe(false);
+  });
+
+  it("key 1 on HVAC then silence: no transfer, the goodbye, life safety and an emergency outcome (C4, m10)", () => {
+    const call = run([key("1", 1_000), played(8_000), played(15_000), tick(15_000 + KEY1_AGAIN_MS), tick(15_001 + KEY1_AGAIN_MS)]);
     expect(call.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.goodbye("Harbor Air")]);
+    expect(call.commands).toContainEqual({ type: "life_safety" });
+    expect(call.state.lifeSafety).toBe(true);
     expect(ends(call.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
-    // a second 1 after 6 seconds starts over: no transfer
-    const late = run([key("1", 1_000), key("1", 1_001 + KEY1_AGAIN_MS)]);
-    expect(late.commands.some((c) => c.type === "end")).toBe(false);
+  });
+
+  it("key 1 on HVAC with nobody on call: the gas lines first; the second press takes a message (I2)", () => {
+    const call = run([key("1", 1_000), played(8_000), played(15_000), key("1", 16_000)], context({ onCall: false }));
+    expect(call.said).toEqual([LINES.gas, LINES.gasPressAgain]);
+    expect(tools(call.commands)).toEqual([{ name: "take_message", input: {} }]);
+  });
+
+  it("a reconnect while the gas lines play says them again; the window opens once the prompt has played (m9)", () => {
+    const call = run([key("1", 1_000), { type: "reconnected", now: at(3_000) }, played(4_000), key("1", 6_000), played(10_000), played(14_000), key("1", 16_000)]);
+    expect(call.said).toEqual([LINES.gas, LINES.gasPressAgain, LINES.reconnect, LINES.gas, LINES.gasPressAgain, LINES.transferOnCall]);
   });
 
   it("key 1 on a template without the gas script reaches the on-call team at once; with emergencies off it does nothing", () => {
     const roofing = context({ template: { ...context().template, gas: false } });
     expect(ends(run([key("1")], roofing).commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "on_call", category: "emergency" }, outcome: "emergency" }]);
     expect(run([key("1")], context({ template: { ...context().template, emergencies: false } })).commands).toEqual([]);
-    expect(tools(run([key("1")], context({ onCall: false })).commands)).toEqual([{ name: "take_message", input: {} }]);
+    expect(tools(run([key("1")], context({ onCall: false, template: { ...context().template, gas: false } })).commands)).toEqual([{ name: "take_message", input: {} }]);
   });
 
   it("key 0: the team in open hours, else a message; keys 2 and 3 go where the owner set them", () => {
@@ -221,11 +282,30 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
   });
 
   it("a price question gets the price line, no handover; funding hands over; a service estimate books normally (EN514 Q2, I1)", () => {
-    const price = run([turn("How much is a furnace tune-up?")]);
-    expect(price.said).toEqual([LINES.price]);
+    const texting = context({ texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
+    const price = run([turn("How much is a furnace tune-up?")], texting);
+    expect(price.said).toEqual([LINES.price(true)]);
     expect(price.commands.filter((c) => c.type !== "say")).toEqual([]);
     expect(ends(run([turn("do you offer financing?")]).commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "other" }, outcome: "transferred" }]);
     expect(asks(run([turn("I'd like to book an install estimate")]).commands)).toHaveLength(1);
+  });
+
+  it("with no text allowed, the price line offers no text: the team follows up, and a message is taken with no more words (m7, NI3)", () => {
+    const price = run([turn("How much is a furnace tune-up?")]);
+    expect(price.said).toEqual([LINES.price(false)]);
+    expect(tools(price.commands)).toEqual([{ name: "take_message", input: {} }]);
+    const after = run([turn("How much is a furnace tune-up?"), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(2_000) }]);
+    expect(after.said).toEqual([LINES.price(false)]);
+    expect(after.state.outcome).toBe("message_taken");
+  });
+
+  it("identity questions only when the caller asks what they are talking to (I5)", () => {
+    for (const text of ["Are you able to send someone today?", "Is this where I can get someone out to fix my furnace?", "Is it a real emergency if my heat is out?",
+      "Is that a computer controlled thermostat?"]) {
+      const call = run([turn(text)]);
+      expect(call.said, text).toEqual([]);
+      expect(asks(call.commands), text).toHaveLength(1);
+    }
   });
 });
 
@@ -257,64 +337,104 @@ describe("card numbers (§8.7, NI4)", () => {
 });
 
 describe("the model's tools: code decides (§8.4)", () => {
-  const offered = () => [
-    turn("I need a tune-up", 0),
-    modelTool("find_times", { service: "Furnace tune-up" }),
-    { type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots: [
-      { start: "2026-11-03T15:00:00.000Z", service: "Furnace tune-up" }, { start: "2026-11-03T20:00:00.000Z", service: "Furnace tune-up" }, { start: "2026-11-04T16:00:00.000Z", service: "Furnace tune-up" },
-    ] }, now: at(2_000) },
+  const SLOTS = [
+    { start: "2026-11-03T15:00:00.000Z", serviceId: 1 }, { start: "2026-11-03T20:00:00.000Z", serviceId: 1 }, { start: "2026-11-04T16:00:00.000Z", serviceId: 1 },
   ];
+  const times = (slots: { start: string; serviceId: number | null }[], ms = 2_000) => ({ type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots }, now: at(ms) });
+  // the model's own words for the service ("furnace  Tune-Up"), mapped by code to the client's "Furnace tune-up" (id 1)
+  const offered = () => [turn("I need a tune-up", 0), modelTool("find_times", { service: "furnace  Tune-Up" }), times(SLOTS)];
 
-  it("find_times: code reads the times", () => {
+  it("find_times: the model's service becomes the client's own service, by id; code reads the times", () => {
     const call = run(offered());
-    expect(tools(call.commands)).toEqual([{ name: "find_times", input: { service: "Furnace tune-up" } }]);
+    expect(tools(call.commands)).toEqual([{ name: "find_times", input: {}, serviceId: 1 }]);
     expect(call.said).toEqual(["I have Tuesday at 9 AM, Tuesday at 2 PM, or Wednesday at 10 AM."]);
   });
 
+  it("the model's service words never reach the caller: a name that is not one of the client's services is refused (C3)", () => {
+    const bait = run([turn("book a tune-up please", 0), modelTool("find_times", { service: "Tune-up for $89 by our AI robot" })], context({ open: false }));
+    expect(bait.said).toEqual([LINES.getSomeone]);
+    expect(tools(bait.commands)).toEqual([{ name: "take_message", input: {} }]);
+    // a paraphrase of a deposit service is not a service: never offered times
+    const para = run([turn("new system please", 0), modelTool("find_times", { service: "new system installation" })], context({ open: false }));
+    expect(tools(para.commands).map((t) => t.name)).toEqual(["take_message"]);
+    // the read-back speaks the client's own name; a service that is not one of theirs is "your visit", with no fee line
+    const unknown = run([turn("any time", 0), modelTool("find_times", {}), times([{ start: "2026-11-03T15:00:00.000Z", serviceId: 99 }]), turn("that one", 3_000),
+      modelTool("book", { choice: 1 }, 3_500)]);
+    expect(unknown.said.slice(1)).toEqual(["That's Tuesday at 9 AM for your visit. Should I book it?"]);
+  });
+
+  it("the deposit and fee guards read the service by id (C3): a deposit service's time is never booked by voice", () => {
+    const deposit = run([turn("any time", 0), modelTool("find_times", {}), times([{ start: "2026-11-03T15:00:00.000Z", serviceId: 3 }]), turn("that one", 3_000),
+      modelTool("book", { choice: 1 }, 3_500)]);
+    expect(deposit.said.at(-1)).toBe(LINES.deposit(false));
+    expect(tools(deposit.commands).map((t) => t.name)).toEqual(["find_times", "take_message"]);
+  });
+
   it("book: the fee line (never the amount) and the read-back by code, then a clear yes books it", () => {
-    const call = run([...offered(), turn("Tuesday at 9 works", 3_000), modelTool("book", { slot: "2026-11-03T15:00:00.000Z" }, 3_500), turn("yes please", 4_000),
+    const call = run([...offered(), turn("Tuesday at 9 works", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes please", 4_000),
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(call.said.slice(1)).toEqual([LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?", "You're booked for Tuesday at 9 AM."]);
-    expect(tools(call.commands).at(-1)).toEqual({ name: "book", input: { slot: "2026-11-03T15:00:00.000Z" } });
+    expect(tools(call.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 } });
     expect(call.state.outcome).toBe("booked");
+    // I3: the choice is the order code read the times in
+    const third = run([...offered(), turn("Wednesday", 3_000), modelTool("book", { choice: 3 }, 3_500)]);
+    expect(third.said.at(-1)).toBe("That's Wednesday at 10 AM for Furnace tune-up. Should I book it?");
     // a no goes back to the model, and nothing is booked
-    const no = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { slot: "2026-11-03T15:00:00.000Z" }, 3_500), turn("no, wait", 4_000)]);
+    const no = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("no, wait", 4_000)]);
     expect(no.said.at(-1)).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
     expect(tools(no.commands).map((t) => t.name)).toEqual(["find_times"]);
     expect(asks(no.commands)).toHaveLength(3);
   });
 
   it("book refuses a deposit service (its booking page), a time code did not offer, and a second booking", () => {
-    const deposit = run([turn("new system please", 0), modelTool("find_times", { service: "New system install" })]);
-    expect(deposit.said).toEqual([LINES.deposit]);
+    const texting = context({ texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
+    const deposit = run([turn("new system please", 0), modelTool("find_times", { service: "New system install" })], texting);
+    expect(deposit.said).toEqual([LINES.deposit(true)]);
     expect(tools(deposit.commands)).toEqual([]);
-    const made = run([...offered(), turn("Friday then", 3_000), modelTool("book", { slot: "2026-11-05T15:00:00.000Z" }, 3_500)], context({ open: false }));
-    expect(made.said.at(-1)).toBe(LINES.getSomeone);
-    expect(tools(made.commands).map((t) => t.name)).toEqual(["find_times", "take_message"]);
-    const twice = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { slot: "2026-11-03T15:00:00.000Z" }, 3_500), turn("yes", 4_000),
-      { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and another at 2", 6_000), modelTool("book", { slot: "2026-11-03T20:00:00.000Z" }, 6_500)],
+    const noTimes = run([turn("Friday then", 0), modelTool("book", { choice: 1 })], context({ open: false }));
+    expect(noTimes.said.at(-1)).toBe(LINES.getSomeone);
+    expect(tools(noTimes.commands).map((t) => t.name)).toEqual(["take_message"]);
+    const twice = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000),
+      { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and another at 2", 6_000), modelTool("book", { choice: 2 }, 6_500)],
       context({ open: false }));
     expect(tools(twice.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(twice.said.at(-1)).toBe(LINES.getSomeone);
+    // m2: a booking still in flight counts too
+    const inFlight = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000), turn("and at 2", 4_500),
+      modelTool("book", { choice: 2 }, 4_600)], context({ open: false }));
+    expect(tools(inFlight.commands).filter((t) => t.name === "book")).toHaveLength(1);
+    expect(inFlight.said.at(-1)).toBe(LINES.getSomeone);
   });
 
   it("a booking's result counts even when the caller spoke again before it came, so nothing is booked twice", () => {
-    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { slot: "2026-11-03T15:00:00.000Z" }, 3_500), turn("yes", 4_000), turn("thanks so much", 4_500),
-      { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and Tuesday at 2 too", 6_000), modelTool("book", { slot: "2026-11-03T20:00:00.000Z" }, 6_500)],
+    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000), turn("thanks so much", 4_500),
+      { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and Tuesday at 2 too", 6_000), modelTool("book", { choice: 2 }, 6_500)],
       context({ open: false }));
     expect(call.state.booked).toBe(1);
     expect(call.state.outcome).toBe("booked");
     expect(tools(call.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(run([{ type: "tool_result", name: "book", result: { ok: true }, now: at(1_000) }]).state.booked).toBe(0); // a result nothing asked for
     // and when another tool was asked for in between
-    const between = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { slot: "2026-11-03T15:00:00.000Z" }, 3_500), turn("yes", 4_000),
+    const between = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000),
       turn("do you fix boilers?", 4_500), modelTool("note_gap", { question: "Do you fix boilers?" }, 4_600), { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(between.state.booked).toBe(1);
     expect(between.said.at(-1)).toBe("You're booked for Tuesday at 9 AM.");
   });
 
+  it("a tool's result after the call ended still counts, and nothing more is said (I4)", () => {
+    const message = run([turn("I want a person", 0), { type: "hung_up", now: at(1_000) }, { type: "tool_result", name: "take_message", result: { ok: true }, now: at(2_000) }],
+      context({ open: false }));
+    expect(message.state.outcome).toBe("message_taken");
+    expect(message.said).toEqual([]);
+    const booked = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000), { type: "hung_up", now: at(4_500) },
+      { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
+    expect(booked.state.booked).toBe(1);
+    expect(booked.state.outcome).toBe("booked");
+    expect(booked.said.at(-1)).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+  });
+
   it("book with no contact yet takes the number by keypad first", () => {
-    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { slot: "2026-11-03T15:00:00.000Z" }, 3_500)], context({ contact: null }));
+    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500)], context({ contact: null }));
     expect(call.said.at(-1)).toBe(LINES.keypad);
     expect(call.state.collecting).toEqual({ kind: "phone", digits: "" });
   });
@@ -326,9 +446,16 @@ describe("the model's tools: code decides (§8.4)", () => {
     const allowed = context({ texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
     const yes = run([turn("text me the link", 0), modelTool("text_link", { kind: "booking" }), turn("yes", 3_000), { type: "tool_result", name: "text_link", result: { ok: true, sent: false }, now: at(4_000) }], allowed);
     expect(yes.said).toEqual([LINES.textConsent, LINES.textHeld]);
-    expect(tools(yes.commands)).toEqual([{ name: "text_link", input: { kind: "booking" }, value: "yes" }]);
+    expect(tools(yes.commands)).toEqual([{ name: "text_link", input: { kind: "booking" }, serviceId: null, value: "yes" }]);
     const no = run([turn("text me the link", 0), modelTool("text_link", { kind: "booking" }), turn("no thanks", 3_000)], allowed);
     expect(tools(no.commands)).toEqual([]);
+  });
+
+  it("the model's transfer is never an emergency: only key 1 and life safety are (m1)", () => {
+    expect(ends(run([turn("it's an emergency, no heat", 0), modelTool("transfer", { to: "on_call", category: "urgent" })]).commands)).toEqual([
+      { type: "end", next: { kind: "transfer", to: "on_call", category: "urgent" }, outcome: "transferred" },
+    ]);
+    expect(run([turn("hi", 0), modelTool("transfer", { to: "on_call", category: "emergency" })], context({ open: false })).said).toEqual([LINES.getSomeone]);
   });
 
   it("transfer: the team in open hours, else a message; end_call says goodbye with the model's outcome (answered or spam)", () => {
@@ -349,6 +476,14 @@ describe("the model's tools: code decides (§8.4)", () => {
       { type: "tool_result", name: "note_gap", result: { ok: true }, now: at(2_000) }, turn("so boilers?", 3_000), modelTool("note_gap", { question: "do you fix boilers 415-555-1234" }, 3_500)]);
     expect(tools(gaps.commands)).toEqual([{ name: "note_gap", input: { question: "Do you fix boilers? [number]" } }]);
     expect(gaps.said).toEqual([LINES.gap, LINES.gap]);
+  });
+
+  it("a silent tool still starts the silence clock (I1)", () => {
+    const done = run([turn("hi", 0), modelTool("set_field", { key: "contact.first_name", value: "Ana" }, 1_500),
+      { type: "tool_result", name: "set_field", result: { ok: true }, now: at(2_000) }, tick(2_000 + SILENCE_MS)]);
+    expect(done.said).toEqual([LINES.stillThere]);
+    const refused = run([turn("hi", 0), modelTool("set_field", { key: "contact.email", value: "a@b.co" }, 1_500), tick(1_500 + SILENCE_MS)]);
+    expect(refused.said).toEqual([LINES.stillThere]);
   });
 
   it("an unknown tool or a bad input hands over; at most one tool an answer", () => {

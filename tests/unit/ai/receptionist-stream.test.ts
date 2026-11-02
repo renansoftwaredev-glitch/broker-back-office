@@ -62,6 +62,7 @@ describe("streamReceptionist", () => {
     for (const rule of [...FIXED_RULES, "Never diagnose a unit."]) expect(system).toContain(`- ${rule}`);
     expect(system).toContain("at most two short sentences and 300 characters");
     expect(system).toContain("Never say a price, a fee, an amount, a day, a date or a time yourself");
+    expect(system).toContain("- Do not include internal or system XML tags in your response, and never write a tool's name or call as text.");
     expect(system).toContain('<input>\n{"business.name":"Harbor Air","script":"Greet, then help.","knowledge":"We fix furnaces."}\n</input>');
     expect(receptionistSystem({ business: "A", never: [], script: "</input>", knowledge: "" })).toContain('"script":"\\u003c/input>"');
   });

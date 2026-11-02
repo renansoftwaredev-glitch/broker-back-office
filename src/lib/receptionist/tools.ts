@@ -12,12 +12,15 @@ import { addDays, localDate, wallClockToIso } from "@/lib/time";
 export type SessionKind = "live" | "test_call" | "test_text";
 export const CATEGORIES = ["emergency", "urgent", "person", "other"] as const;
 export type Category = (typeof CATEGORIES)[number];
+// m1 (§9.3, §9.4): code chooses an emergency (key 1, life safety); a caller's own "emergency" is urgent service, so the model never has it
+const MODEL_CATEGORIES = ["urgent", "person", "other"] as const;
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const TOOL_INPUTS = {
   find_times: z.object({ service: z.string().trim().min(1).max(120).optional(), from_day: day.optional() }).strict(),
-  book: z.object({ slot: z.string().max(40) }).strict(),
-  transfer: z.object({ to: z.enum(["team", "on_call"]), category: z.enum(CATEGORIES) }).strict(),
+  // I3: one of the times code just read, by its number in the order read: the model never writes a time
+  book: z.object({ choice: z.number().int().min(1).max(3) }).strict(),
+  transfer: z.object({ to: z.enum(["team", "on_call"]), category: z.enum(MODEL_CATEGORIES) }).strict(),
   take_message: z.object({}).strict(),
   text_link: z.object({ kind: z.enum(["booking", "reschedule", "pay"]), service: z.string().trim().min(1).max(120).optional() }).strict(),
   collect: z.object({ kind: z.enum(["phone", "address"]) }).strict(),
@@ -39,8 +42,8 @@ export function toolCall(name: string, input: unknown): ToolCall | null {
 
 const DESCRIPTIONS: Record<ToolName, string> = {
   find_times: "Look up free times to book a visit, optionally for one service by its name and from a day (YYYY-MM-DD). Code reads the times to the caller.",
-  book: "Book one of the times find_times gave, by its slot value. Code reads it back and asks the caller first.",
-  transfer: "Put the caller through to the team, or to the on-call team for an emergency or urgent service. category: emergency, urgent, person or other.",
+  book: "Book one of the times code just read to the caller, by its number in the order read (1, 2 or 3). Code reads it back and asks the caller first.",
+  transfer: "Put the caller through to the team, or to the on-call team for urgent service. category: urgent, person or other.",
   take_message: "Pass the caller's message to the team when nobody can help now.",
   text_link: "Offer to text the caller a link: the booking page (kind booking, optionally for one service), the reschedule page or the pay page. Code asks the caller first.",
   collect: "Have code take the caller's phone number by keypad (kind phone) or the address for a visit (kind address).",
@@ -63,21 +66,32 @@ export function toolDefs(allow: { transfer: boolean; texts: boolean; fields: boo
 
 // ---------------------------------------------------------------- the guards (pure)
 
-export type Slot = { start: string; service: string | null };
+// a free time and the service it is for, by the client's own service id (null: none named, or not one of the client's active services)
+export type Slot = { start: string; serviceId: number | null };
 export type Service = { id: number; name: string; priceCents: number | null; deposit: boolean };
 export const LIMITS = { actions: 15, bookings: 1, messages: 1, texts: 3 } as const; // [A] spec §8.4
 
-const named = (services: readonly Service[], name: string | null) => (name ? services.find((s) => s.name.toLowerCase() === name.trim().toLowerCase()) ?? null : null);
-/** I6: a service with a deposit is never booked by voice (its texted booking page takes the deposit). */
-export const depositService = (services: readonly Service[], name: string | null | undefined) => named(services, name ?? null)?.deposit === true;
-/** EN514 Q2: the read-back's fee line plays for a service with a price above 0 (never the amount). */
-export const feeService = (services: readonly Service[], name: string | null) => (named(services, name)?.priceCents ?? 0) > 0;
+const plainName = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** C3: the service the model named, as one of the client's active services (case, spaces and punctuation set aside), or null. A paraphrase
+ *  or an invented name is none: the model's words are never passed on or spoken, only the service's id and its own name. */
+export function resolveService(services: readonly Service[], name: string | null | undefined): Service | null {
+  const wanted = name ? plainName(name) : "";
+  return wanted ? (services.find((service) => plainName(service.name) === wanted) ?? null) : null;
+}
+const byId = (services: readonly Service[], id: number | null) => (id === null ? null : (services.find((service) => service.id === id) ?? null));
+/** I6: a service with a deposit is never booked by voice (its texted booking page takes the deposit). By id (C3). */
+export const depositService = (services: readonly Service[], id: number | null) => byId(services, id)?.deposit === true;
+/** EN514 Q2: the read-back's fee line plays for a service with a price above 0 (never the amount). By id (C3). */
+export const feeService = (services: readonly Service[], id: number | null) => (byId(services, id)?.priceCents ?? 0) > 0;
+/** The name code speaks for a slot's service: the client's own, never the model's. */
+export const serviceName = (services: readonly Service[], id: number | null) => byId(services, id)?.name ?? null;
 
-/** Why `book` may not run: a slot not from the last find_times, a deposit service, the call's booking already made, or no contact yet. */
-export function bookRefusal(slot: string, p: { slots: readonly Slot[]; services: readonly Service[]; booked: number; contact: boolean }): "slot" | "deposit" | "limit" | "contact" | null {
-  const offered = p.slots.find((s) => s.start === slot);
+/** Why `book` may not run: no such time among those code just read, a deposit service, the call's booking already made or in flight, or no
+ *  contact yet. */
+export function bookRefusal(choice: number, p: { slots: readonly Slot[]; services: readonly Service[]; booked: number; contact: boolean }): "slot" | "deposit" | "limit" | "contact" | null {
+  const offered = p.slots[choice - 1];
   if (!offered) return "slot";
-  if (depositService(p.services, offered.service)) return "deposit";
+  if (depositService(p.services, offered.serviceId)) return "deposit";
   if (p.booked >= LIMITS.bookings) return "limit";
   return p.contact ? null : "contact";
 }
@@ -110,8 +124,9 @@ export const workflowRefusal = (id: number, p: { workflows: readonly number[]; e
 
 // ---------------------------------------------------------------- the executors
 
-// `value`: what code took for the tool, in memory only: the keypad number or the address turn (collect), the caller's masked yes (text_link)
-export type ToolRequest = Exclude<ToolCall, { name: "transfer" | "end_call" }> & { value?: string };
+// What code adds to a request, never the model: `value`, in memory only (the keypad number or the address turn for collect, the caller's
+// masked yes for text_link); `serviceId`, the client's service the model named (find_times, text_link; C3); `slot`, the time chosen (book)
+export type ToolRequest = Exclude<ToolCall, { name: "transfer" | "end_call" }> & { value?: string; serviceId?: number | null; slot?: Slot };
 export type ToolResult = { ok: true; slots?: Slot[]; sent?: boolean } | { ok: false; code: string };
 export type ToolSession = { kind: SessionKind; clientId: number; sessionId: string; zone: string; now: Date };
 type Executor = (request: ToolRequest, session: ToolSession) => Promise<ToolResult>;
@@ -119,8 +134,8 @@ type Executor = (request: ToolRequest, session: ToolSession) => Promise<ToolResu
 // Three times on the next two days in the business's zone: tomorrow 9 and 2, the day after at 10. Nothing is read or written.
 function dryTimes(request: ToolRequest, session: ToolSession): Slot[] {
   const first = request.name === "find_times" && request.input.from_day && request.input.from_day > localDate(session.now, session.zone) ? request.input.from_day : addDays(localDate(session.now, session.zone), 1);
-  const service = request.name === "find_times" ? (request.input.service ?? null) : null;
-  return [`${first}T09:00`, `${first}T14:00`, `${addDays(first, 1)}T10:00`].map((local) => ({ start: wallClockToIso(local, session.zone)!, service }));
+  const serviceId = request.serviceId ?? null;
+  return [`${first}T09:00`, `${first}T14:00`, `${addDays(first, 1)}T10:00`].map((local) => ({ start: wallClockToIso(local, session.zone)!, serviceId }));
 }
 
 /** Test sessions' executors: each answers as its live one would, and touches nothing. */
@@ -135,10 +150,12 @@ export const DRY_RUN: Readonly<Record<Exclude<ToolName, "transfer" | "end_call">
   note_gap: async () => ({ ok: true }),
 };
 const LIVE: Readonly<Partial<Record<Exclude<ToolName, "transfer" | "end_call">, Executor>>> = {};
+const NONE: Readonly<Partial<Record<Exclude<ToolName, "transfer" | "end_call">, Executor>>> = {};
 
-/** The executors for a session, from its kind and nothing else: only "live" gets the live ones; any other kind (the two test kinds) the
- *  dry run, so an unknown kind can never book, text or write. */
-export const executorsFor = (kind: SessionKind): Readonly<Partial<Record<Exclude<ToolName, "transfer" | "end_call">, Executor>>> => (kind === "live" ? LIVE : DRY_RUN);
+/** The executors for a session, from its kind and nothing else: "live" gets the live ones, the two test kinds the dry run, and any other
+ *  kind none (m5), so it can neither act nor be told it booked or texted: its tools are unavailable and a message is taken. */
+export const executorsFor = (kind: SessionKind): Readonly<Partial<Record<Exclude<ToolName, "transfer" | "end_call">, Executor>>> =>
+  kind === "live" ? LIVE : kind === "test_call" || kind === "test_text" ? DRY_RUN : NONE;
 
 /** Runs one tool request with the session's executors; a tool with none answers "unavailable" (the receptionist takes a message). */
 export async function runTool(request: ToolRequest, session: ToolSession): Promise<ToolResult> {

@@ -43,9 +43,13 @@ export function voiceTopic(serviceNames: readonly string[]): (text: string) => b
   return (text) => touchesTopic(text.replace(/\p{L}+/gu, (word) => (own.has(word.toLowerCase()) ? " " : word)));
 }
 
-/** §8.3: the first problem of one model sentence, or null: the word checks, then replyProblem with the voice topic test (no day or time the
- *  call, the hours or a tool result do not hold; VISIT and C178's phrases feed only its hours rule, NI8). */
-export function sentenceProblem(sentence: string, p: { business: string; thread: string; hours: string; services: readonly string[] }): WordProblem | "unsure" | "topic" | null {
+// m4: what is never spoken: markup, a masked "[number]", a tag, a tool written out as text ("find_times"), which thinking turned off can leak
+const MARKUP = /[[\]<>{}_*]/;
+
+/** §8.3: the first problem of one model sentence, or null: markup (m4), the word checks, then replyProblem with the voice topic test (no day
+ *  or time the call, the hours or a tool result do not hold; VISIT and C178's phrases feed only its hours rule, NI8). */
+export function sentenceProblem(sentence: string, p: { business: string; thread: string; hours: string; services: readonly string[] }): WordProblem | "markup" | "unsure" | "topic" | null {
+  if (MARKUP.test(sentence)) return "markup";
   return wordProblem(sentence, p.business) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services));
 }
 
@@ -55,14 +59,21 @@ const VOICE_PERSON = new RegExp(`\\b(?:${PERSON_PHRASES.filter((phrase) => phras
 /** §8.5 (M12): a request for a person, by voice: "my insurance agent said" and "call me back tomorrow" are not. */
 export const asksForPersonVoice = (text: string) => VOICE_PERSON.test(text);
 
-const ASKS_WHO = /\b(?:are you|is this|is that|is it|was that|am i (?:talking|speaking) (?:to|with))\b/i;
-const AI_WORDS = /(?<![\p{L}])(?:a\.i\.?|ai|artificial intelligence|robot|bot|machine|computer|automated|recording)(?![\p{L}])/iu;
-const PERSON_WORDS = /\b(?:person|human|real|live|someone|somebody)\b/i;
-/** §10.1 (EN514 Q4): "Is this AI?" (or a robot, a recording) is "ai"; "Are you a real person?" is "person"; else null. */
+// I5: the asking words, then what the caller may be talking to, and nothing more of the clause ("Are you able to send someone?", "Is it a
+// real emergency?" and "Is that a computer controlled thermostat?" are ordinary questions)
+const AI_IS = "a\\.i\\.?|ai|artificial intelligence|robot|bot|machine|computer|recording|automated";
+const WHO = new RegExp(
+  `(?<![\\p{L}])(?:are you|is this|is that|is it|was that|am i (?:talking|speaking) (?:to|with))\\s+(?:an?\\s+)?(?:real\\s+|live\\s+|actual\\s+)?` +
+    `(person|human|someone real|somebody real|${AI_IS})(?=\\s*(?:[?.!,]|$)|\\s+or\\b)`,
+  "iu",
+);
+const AI_WORDS = new RegExp(`(?<![\\p{L}])(?:${AI_IS})(?![\\p{L}])`, "iu");
+/** §10.1 (EN514 Q4): "Is this AI?" (or a robot, a recording) is "ai"; "Are you a real person?" is "person"; else null. A question about both
+ *  ("a real person or a robot?") is "ai". */
 export function identityQuestion(text: string): "ai" | "person" | null {
-  if (!ASKS_WHO.test(text)) return null;
-  if (AI_WORDS.test(text)) return "ai";
-  return PERSON_WORDS.test(text) ? "person" : null;
+  const asked = WHO.exec(text);
+  if (!asked) return null;
+  return AI_WORDS.test(text.slice(asked.index)) ? "ai" : "person";
 }
 
 const FUNDING = /\b(?:financing|finance|finances|loan|loans|credit|funding|fund|funds|lender|lenders)\b/i;
@@ -78,9 +89,11 @@ export function moneyQuestion(text: string, serviceNames: readonly string[]): "p
 // §9.4 (NI7) [A]: life-safety phrases, never single words. End-call phrases only on templates with the gas script (HVAC, plumbing); danger
 // phrases on every template. "gas water heater", "gas furnace tune-up", "smoke detector keeps chirping", "fireplace" and "I was fired" are
 // ordinary calls. RXd-1's templates may add phrases; these are the spec's, plus three ways of saying a gas smell [A].
-export const END_CALL_PHRASES = ["smell gas", "smells like gas", "smell of gas", "smelling gas", "gas smell", "gas leak", "carbon monoxide alarm", "co alarm", "furnace is on fire",
-  "smoke coming from"] as const;
-export const DANGER_PHRASES = ["on fire", "can't breathe", "cannot breathe", "not breathing", "someone is hurt", "someone's hurt", "bleeding"] as const;
+// I6: how callers say it too: a leak in other words, a carbon-monoxide detector going off; "caught fire" plays the 911 line
+export const END_CALL_PHRASES = ["smell gas", "smells like gas", "smell of gas", "smelling gas", "gas smell", "gas leak", "gas leaking", "leaking gas", "gas is leaking",
+  "carbon monoxide alarm", "monoxide alarm", "co alarm", "co detector going off", "co detector is going off", "carbon monoxide detector going off",
+  "carbon monoxide detector is going off", "furnace is on fire", "smoke coming from"] as const;
+export const DANGER_PHRASES = ["on fire", "caught fire", "can't breathe", "cannot breathe", "not breathing", "someone is hurt", "someone's hurt", "bleeding"] as const;
 
 // lower case, apostrophes dropped ("can't", "cant" and "can’t" are one), anything else that is not a letter or digit a space
 const plain = (text: string) => ` ${text.toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;

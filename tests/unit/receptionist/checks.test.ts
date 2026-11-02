@@ -65,6 +65,8 @@ describe("sentenceProblem: every model sentence before it is spoken (§8.3)", ()
   });
   it("the word checks come first", () => {
     expect(sentenceProblem("I'm a bot.", p)).toBe("bot");
+    // m4: markup, a masked number or a tool written out is never spoken
+    for (const text of ["Is your number [number]?", "Sure <input> done.", "Let me find_times for you.", "That's *great*.", "Here {name}."]) expect(sentenceProblem(text, p), text).toBe("markup");
     expect(sentenceProblem("It's $40 on Friday.", p)).toBe("amount");
   });
 });
@@ -84,8 +86,13 @@ describe("what the caller says, read by code first", () => {
   it('"Is this AI?" and "Are you a real person?" (EN514 Q4)', () => {
     for (const text of ["Is this AI?", "is this an A.I.?", "Are you a robot?", "Is this a recording?", "is it automated?", "Is this a real person or a robot?"])
       expect(identityQuestion(text), text).toBe("ai");
-    for (const text of ["Are you a real person?", "Am I talking to a human?", "are you a person", "Is this someone real?"]) expect(identityQuestion(text), text).toBe("person");
+    for (const text of ["Are you a real person?", "Am I talking to a human?", "are you a person", "Is this someone real?", "is this an actual human, or what"])
+      expect(identityQuestion(text), text).toBe("person");
     for (const text of ["I want a person", "Is this the right number?", "My AI thermostat broke"]) expect(identityQuestion(text), text).toBeNull();
+    // I5: the asking words must be about what the caller is talking to, and end there
+    for (const text of ["Are you able to send someone today?", "Is this where I can get someone out to fix my furnace?", "Is it a real emergency if my heat is out?",
+      "Is that a computer controlled thermostat?", "is this a person who can come out today", "Are you open on Saturday?"])
+      expect(identityQuestion(text), text).toBeNull();
   });
   it("money: a price question gets the price line; funding, credit, loans and payments hand over (EN514 Q2)", () => {
     const services = ["Install estimate"];
@@ -107,19 +114,22 @@ describe("life safety (§9.4, NI7): phrases, never single words", () => {
   const lawFirm = { gas: false, endCall: END_CALL_PHRASES, danger: DANGER_PHRASES };
   it("end-call phrases end the call only on a gas template (HVAC, plumbing)", () => {
     for (const text of ["I smell gas", "it smells like gas in here", "there's a gas leak", "the carbon monoxide alarm is going off", "my CO alarm is beeping",
-      "the furnace is on fire", "there's smoke coming from the vent", "Gas smell in the basement!"])
+      "the furnace is on fire", "there's smoke coming from the vent", "Gas smell in the basement!",
+      // I6: how callers say it
+      "the carbon monoxide detector is going off", "my CO detector is going off", "the co detector going off again", "carbon monoxide detector going off", "gas is leaking",
+      "I think there's gas leaking", "it's leaking gas", "the monoxide alarm keeps sounding"])
       expect(lifeSafety(text, hvac), text).toBe("end_call");
     expect(lifeSafety("I smell gas", lawFirm)).toBeNull();
   });
   it("danger phrases play the 911 line on every template, the law firm's included", () => {
-    for (const text of ["my kitchen is on fire", "I can't breathe", "he can’t breathe", "she's not breathing", "someone is hurt", "someone's hurt", "he's bleeding"]) {
+    for (const text of ["my kitchen is on fire", "I can't breathe", "he can’t breathe", "she's not breathing", "someone is hurt", "someone's hurt", "he's bleeding", "my furnace caught fire"]) {
       expect(lifeSafety(text, lawFirm), text).toBe("danger");
       expect(lifeSafety(text, hvac), text).toBe("danger");
     }
   });
   it("each template's negatives are ordinary calls", () => {
     for (const text of ["my gas water heater is leaking water", "I need a gas furnace tune-up", "the smoke detector keeps chirping", "the fireplace won't light", "I was fired",
-      "the gas bill was high", "smoke detector install", "the taco alarm on my phone went off"]) {
+      "the gas bill was high", "smoke detector install", "the taco alarm on my phone went off", "I need a carbon monoxide detector installed", "do you sell co detectors"]) {
       expect(lifeSafety(text, hvac), text).toBeNull();
       expect(lifeSafety(text, lawFirm), text).toBeNull();
     }

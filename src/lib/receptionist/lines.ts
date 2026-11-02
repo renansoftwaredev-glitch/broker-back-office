@@ -24,9 +24,12 @@ export const LINES = {
   transferOnCall: "Connecting you to our on-call team now.",
   transferFailed: "I couldn't reach anyone just now. I'll pass your message to the team.",
   message: "I'll pass your message to the team.",
-  price: "I can't give prices on the phone. I can text you our booking page, which shows them.",
+  // m7 (EN528, NI3): a text is offered only when one may go to this caller; otherwise the team follows up (code takes a message)
+  price: (canText: boolean) =>
+    canText ? "I can't give prices on the phone. I can text you our booking page, which shows them." : "I can't give prices on the phone. I'll pass your question to the team, and they'll follow up.",
   fee: "There is a fee for this visit.",
-  deposit: "That visit is booked on our booking page. I can text you the link.",
+  deposit: (canText: boolean) =>
+    canText ? "That visit is booked on our booking page. I can text you the link." : "That visit is booked on our booking page. I'll pass your request to the team, and they'll follow up.",
   card: (payLinks: boolean) =>
     payLinks ? "Please don't read card numbers on this call. I can text you a secure payment link instead." : "Please don't read card numbers on this call. The team will help you with payment.",
   textConsent: "Can I text that to the number you're calling from? Message and data rates may apply.",

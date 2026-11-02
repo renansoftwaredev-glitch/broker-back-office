@@ -16,12 +16,16 @@ const every = (): string[] => [
   LINES.ai(business),
   LINES.card(true),
   LINES.card(false),
+  LINES.price(true),
+  LINES.price(false),
+  LINES.deposit(true),
+  LINES.deposit(false),
   LINES.goodbye(business),
   LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM", "Wednesday at 10 AM"]),
   LINES.readBack("Tuesday at 9 AM", "Furnace tune-up"),
   LINES.booked("Tuesday at 9 AM"),
 ];
-const MADE = ["notice", "opener", "person", "ai", "card", "goodbye", "times", "readBack", "booked"];
+const MADE = ["notice", "opener", "person", "ai", "price", "deposit", "card", "goodbye", "times", "readBack", "booked"];
 
 it("every line made by a function is in the list checked", () => {
   expect(Object.entries(LINES).flatMap(([name, line]) => (typeof line === "function" ? [name] : []))).toEqual(MADE);
@@ -49,7 +53,11 @@ describe("the fixed lines", () => {
   });
 
   it("no line says a price (EN514 Q2); the fee line has no amount", () => {
-    expect(LINES.price).toBe("I can't give prices on the phone. I can text you our booking page, which shows them.");
+    expect(LINES.price(true)).toBe("I can't give prices on the phone. I can text you our booking page, which shows them.");
+    // m7 (EN528): with no text allowed for this caller, no text is offered; the team follows up
+    expect(LINES.price(false)).toBe("I can't give prices on the phone. I'll pass your question to the team, and they'll follow up.");
+    expect(LINES.deposit(true)).toBe("That visit is booked on our booking page. I can text you the link.");
+    expect(LINES.deposit(false)).toBe("That visit is booked on our booking page. I'll pass your request to the team, and they'll follow up.");
     expect(LINES.fee).toBe("There is a fee for this visit.");
     expect(every().some((line) => /\d+\s*(?:dollars?|cents?)|\$\d/.test(line))).toBe(false);
   });

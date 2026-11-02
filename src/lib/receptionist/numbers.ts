@@ -39,7 +39,8 @@ export function cardScan(run: string, turn: string): { card: boolean; run: strin
   let current = run;
   let card = false;
   for (const token of turn.toLowerCase().match(/\d+|\p{L}+(?:['’]\p{L}+)*/gu) ?? []) {
-    const digits = /^\d+$/.test(token) ? token : WORD_DIGITS[token];
+    // m6: "oh" is a zero only after another digit ("four oh two"); "Oh, 4242..." starts no run
+    const digits = /^\d+$/.test(token) ? token : token === "oh" && current === "" ? undefined : WORD_DIGITS[token];
     if (digits !== undefined) {
       current += digits;
       continue;

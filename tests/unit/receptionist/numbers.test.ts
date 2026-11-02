@@ -61,6 +61,15 @@ describe("card runs (NI4)", () => {
     expect(scan("415 555 1234 and 415 555 9876")).toEqual([false]);
     expect(scan("4155551234 4155559876")).toEqual([false]); // one run of 20
   });
+  it('"oh" is a zero only after another digit (m6)', () => {
+    expect(scan("Oh 4242 4242 4242 4242")).toEqual([true]);
+    expect(cardScan("", "four oh two")).toEqual({ card: false, run: "402" });
+    expect(cardScan("", "oh, okay")).toEqual({ card: false, run: "" });
+  });
+  it("D1, a known miss: a card read straight into more digits is one run of 20 and is not caught; with a word between it is", () => {
+    expect(scan("4242 4242 4242 4242 12 27")).toEqual([false]);
+    expect(scan("4242 4242 4242 4242 expires 12 27")).toEqual([true]);
+  });
   it("any other word ends the run: digits a turn ends on carry over, a turn that starts with a word drops them", () => {
     expect(cardScan("", "my card is 4242 4242")).toEqual({ card: false, run: "42424242" });
     expect(cardScan("42424242", "thanks, 4242 4242")).toEqual({ card: false, run: "42424242" });
