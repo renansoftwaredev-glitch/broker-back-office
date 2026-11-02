@@ -18,6 +18,12 @@ test("each kind of rule, and each way it ends", () => {
   expect(seriesWords({ freq: "weekly", every: 1 }, first)).toBe("Every week on Monday at 2:30 PM, with no end date"); // the first visit's day
   expect(seriesWords({ freq: "monthly", every: 6, month_by: "day" }, first)).toBe("Every 6 months on day 9 at 2:30 PM, with no end date");
   expect(seriesWords({ freq: "monthly", every: 1, month_by: "weekday", count: 4 }, first)).toBe("Every month on the second Monday at 2:30 PM, 4 visits");
+  expect(seriesWords({ freq: "monthly", every: 1, month_by: "weekday" }, { day: "2026-11-14", time: "09:00" })).toBe(
+    "Every month on the second Saturday at 9:00 AM, with no end date", // the 14th is still the second
+  );
+  expect(seriesWords({ freq: "monthly", every: 1, month_by: "weekday" }, { day: "2026-11-07", time: "09:00" })).toBe(
+    "Every month on the first Saturday at 9:00 AM, with no end date", // the 7th is still the first
+  );
 });
 
 test("a month's last days and fifth weekdays say what happens in shorter months", () => {
@@ -106,6 +112,7 @@ test("the screen's rule: a weekly rule always holds the first visit's day; the e
   });
   expect(ruleOf({ ...REPEAT_START, ends: "until", until: "2027-03-03", count: 9 }, "2026-11-10")).toMatchObject({ until: "2027-03-03", count: null });
   expect(ruleOf({ ...REPEAT_START, ends: "until", until: "" }, "2026-11-10").until).toBeNull();
+  expect(ruleOf({ ...REPEAT_START, ends: "never", until: "2027-03-03" }, "2026-11-10").until).toBeNull(); // a last day typed, then Never chosen
   // what is typed stays in the field (so "10" can be typed through "1"); the rule takes it within its limits
   expect(ruleOf({ ...REPEAT_START, every: 0, ends: "count", count: 1 }, "2026-11-10")).toMatchObject({ every: 1, count: 2 });
   expect(ruleOf({ ...REPEAT_START, freq: "monthly", every: 30, ends: "count", count: 900 }, "2026-11-10")).toMatchObject({ every: 12, count: 500 });

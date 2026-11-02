@@ -157,8 +157,9 @@ export function RepeatFields({ value, onChange, day, time, toggle = true, disabl
 }
 
 /** The plan before it is made: every visit whose time is taken (and where it goes), and the choice of what happens to them. */
-export function PlanList({ visits, when, action, taken, onTaken, busy }: {
+export function PlanList({ visits, when, action, taken, onTaken, busy, again }: {
   visits: PlanVisit[];
+  again: string; // the button that makes it ("Book", "Move", "Repeat it")
   when: (iso: string) => string;
   action: "make" | "move";
   taken: Taken;
@@ -171,7 +172,7 @@ export function PlanList({ visits, when, action, taken, onTaken, busy }: {
   return (
     <section aria-labelledby={`${id}-sum`} className="flex flex-col gap-2 rounded-lg border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm">
       <p id={`${id}-sum`} role="status" tabIndex={-1} className="font-medium focus-visible:outline-none">
-        {busy ? SERIES_WORDS.checking : hit.length === 0 ? SERIES_WORDS.allFree(visits.length) : SERIES_WORDS.someTaken(hit.length, visits.length)}
+        {busy ? SERIES_WORDS.checking : hit.length === 0 ? SERIES_WORDS.allFree(visits.length) : SERIES_WORDS.someTaken(hit.length, visits.length, again)}
       </p>
       {hit.length > 0 && (
         <ul className="flex list-disc flex-col gap-1 pl-5 tabular-nums">

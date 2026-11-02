@@ -102,7 +102,8 @@ export const SERIES_WORDS = {
   keepChoices: { skip: "Keep that visit at its old time", nearest: "Move it to the nearest free time that day" },
   checking: "Checking each visit…",
   allFree: (n: number) => `All ${plural(n, "visit", "visits")} shown are free.`,
-  someTaken: (taken: number, n: number) => `${plural(taken, "visit falls", "visits fall")} on a taken time out of ${n}. Choose what happens to ${taken === 1 ? "it" : "them"}, then press Book again.`,
+  someTaken: (taken: number, n: number, again: string) =>
+    `${plural(taken, "visit falls", "visits fall")} on a taken time out of ${n}. Choose what happens to ${taken === 1 ? "it" : "them"}, then press ${again} again.`,
   moreLater: "Later visits are added as the time comes, and checked the same way.",
   scope: "Which visits",
   scopes: { one: "This visit only", following: "This and the following visits", all: "All visits ahead" },

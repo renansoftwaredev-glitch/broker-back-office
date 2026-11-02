@@ -353,6 +353,7 @@ export function BookDialog({ ctx, preset, move, onClose, onDone }: {
               visits={plan.visits}
               when={(iso) => `${dayShort(localSpot(iso, timeZone).day)}, ${clock(iso, timeZone)}`}
               action={move ? "move" : "make"}
+              again={move ? "Move" : "Book"}
               taken={taken}
               busy={busy}
               onTaken={(t) => {

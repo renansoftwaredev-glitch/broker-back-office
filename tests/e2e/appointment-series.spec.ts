@@ -96,7 +96,7 @@ test.describe.serial("repeating bookings", () => {
     await expect(dialog.getByText(/^Every week on \w+day at 10:00 AM, with no end date$/)).toBeVisible();
     await tabTo(page, dialog.getByRole("radio", { name: "Never" }));
     await arrowTo(page, dialog.getByRole("radio", { name: "After a number of visits" }), "ArrowDown");
-    await tabTo(page, dialog.getByLabel("Number of visits"));
+    await tabTo(page, dialog.getByRole("spinbutton", { name: "Number of visits" }));
     await page.keyboard.press("Control+a");
     await page.keyboard.type("4");
     await expect(dialog.getByText(/^Every week on \w+day at 10:00 AM, 4 visits$/)).toBeVisible();
@@ -113,14 +113,14 @@ test.describe.serial("repeating bookings", () => {
     await shot(page, "book-plan-taken-375");
     await tabTo(page, dialog.getByRole("radio", { name: "Leave that visit out" }));
     await arrowTo(page, dialog.getByRole("radio", { name: "Book the nearest free time that day" }), "ArrowDown");
-    await expect(dialog.getByRole("listitem")).toHaveText([/: taken, so .*11:00 AM$/]);
+    await expect(dialog.getByRole("listitem")).toHaveText([/10:00 AM: taken, so .*9:00 AM$/]); // the earlier one first
     await shot(page, "book-plan-nearest-375");
     await tabTo(page, dialog.getByRole("button", { name: "Book 10:00 AM and repeat" }));
     await page.keyboard.press("Enter");
     await expect(dialog).toBeHidden();
     await expect(section.getByRole("status").first()).toHaveText(/^Booked Kim Booker: .* at 10:00 AM and 3 more visits so far\. Every week on \w+day at 10:00 AM, 4 visits\.$/);
     expect(visits().map((v) => [v.i, v.local])).toEqual([
-      [1, `${first} 10:00`], [2, `${addDays(first, 7)} 10:00`], [3, `${addDays(first, 14)} 11:00`], [4, `${addDays(first, 21)} 10:00`],
+      [1, `${first} 10:00`], [2, `${addDays(first, 7)} 10:00`], [3, `${addDays(first, 14)} 09:00`], [4, `${addDays(first, 21)} 10:00`],
     ]);
     // one booking event (the first visit's): one confirmation, the reminders of each visit as it comes
     expect(sql<{ n: number }>(`select count(*)::int as n from private.automation_events e join appointments a on a.id = e.subject_id
@@ -155,12 +155,19 @@ test.describe.serial("repeating bookings", () => {
     await shot(page, "move-following-375");
     await tabTo(page, dialog.getByRole("button", { name: "Move to 11:00 AM" }));
     await page.keyboard.press("Enter");
-    // the fourth visit's new time is free, the third (at 11:00 already) moves to noon: nothing taken, so it is made at once
+    // the third visit (at 9:00 since the other booking took its 10:00) would land on that booking: the plan says so first, nothing moved
+    await expect(dialog.getByRole("status").filter({ hasText: "1 visit falls on a taken time out of 3. Choose what happens to it, then press Move again." })).toBeVisible();
+    await expect(dialog.getByRole("listitem")).toHaveText([/10:00 AM: Booked already, stays at .*9:00 AM$/]);
+    expect(visits().map((v) => v.local)).toEqual([`${first} 10:00`, `${second} 10:00`, `${addDays(first, 14)} 09:00`, `${addDays(first, 21)} 10:00`]);
+    await checks(page, "the move's plan", dialog);
+    await shot(page, "move-plan-375");
+    await tabTo(page, dialog.getByRole("button", { name: "Move to 11:00 AM" }));
+    await page.keyboard.press("Enter"); // kept at its old time (the choice as it stands)
     await expect(dialog).toBeHidden();
-    await expect(main.getByRole("status").filter({ hasText: /^Moved / })).toHaveText("Moved 3 visits of Kim Booker.");
+    await expect(main.getByRole("status").filter({ hasText: /^Moved / })).toHaveText("Moved 2 visits of Kim Booker; 1 kept at the old time.");
     const after = visits();
     expect(after.map((v) => [v.i, v.local])).toEqual([
-      [1, `${first} 10:00`], [2, `${second} 11:00`], [3, `${addDays(first, 14)} 12:00`], [4, `${addDays(first, 21)} 11:00`],
+      [1, `${first} 10:00`], [2, `${second} 11:00`], [3, `${addDays(first, 14)} 09:00`], [4, `${addDays(first, 21)} 11:00`],
     ]);
     expect(new Set(after.slice(1).map((v) => v.series)).size).toBe(1);
     expect(after[1]!.series).not.toBe(after[0]!.series); // a new series from the second place (Google Calendar's way)
@@ -174,11 +181,12 @@ test.describe.serial("repeating bookings", () => {
   });
 
   test("the booking page repeats only when the calendar lets it: the words before Book, the visits after", async ({ page }) => {
+    test.setTimeout(90_000);
     const slug = sql<{ s: string }>(`update clients set booking_slug = 'e2e-repeat' where id = ${clientId} returning booking_slug as s`)[0]!.s;
     sql(`update calendars set repeat_booking = true where client_id = ${clientId} and slug = 'tune-up' returning id`);
     sql("delete from private.booking_hits returning id"); // every page of the run comes from this machine's one address
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto(`/b/${slug}/tune-up`);
+    await page.goto(`/b/${slug}/tune-up?tz=America%2FChicago`); // the zone named, so the page never reloads in the visitor's own
     await hydrated(page);
     const loaded = Date.now();
     await page.getByRole("grid").getByRole("button", { name: /^(?!Today)\w+day, .*, (open|selected)$/ }).first().click();

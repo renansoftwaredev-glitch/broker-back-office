@@ -424,6 +424,7 @@ function RepeatDialog({ a, name, timeZone, onClosed, onMade }: { a: BoardAppoint
               visits={plan.visits}
               when={(iso) => `${dayShort(localSpot(iso, timeZone).day)}, ${clock(iso, timeZone)}`}
               action="make"
+              again="Repeat it"
               taken={taken}
               busy={busy}
               onTaken={(t) => (setTaken(t), void save(t))}
