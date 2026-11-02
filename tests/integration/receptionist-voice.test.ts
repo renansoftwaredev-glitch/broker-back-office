@@ -332,7 +332,7 @@ test("a key in the window: the call is the receptionist's, the recording starts,
 });
 
 test("the key step refuses without a session of its own: the plain fallback, never the receptionist (NC1)", async () => {
-  const rx = await receptionist("Key refused", { template: "roofing", forward: [FORWARD], mode: "off" });
+  const rx = await receptionist("Key refused", { template: "hvac", forward: [FORWARD], mode: "off" });
   const sid = callSid();
   await voice("in", fields(rx, sid), rx.account.token); // today's path: no session
   expect(fallbackOf((await voice("key", fields(rx, sid, { Digits: "1" }), rx.account.token)).body)).toBe(true);
@@ -344,6 +344,17 @@ test("the key step refuses without a session of its own: the plain fallback, nev
   expect(await claim(rx, claimed, s)).toBe(0);
   expect(fallbackOf((await voice("key", fields(rx, claimed, { Digits: "1" }), rx.account.token)).body)).toBe(true);
   expect(await sessionOf(claimed)).toMatchObject({ socket_gen: 0 });
+  // ... and still once that socket has closed (its key stays spent)
+  expect((await scopedDb(admin, rx.clientId).rpc("receptionist_socket_close", { p_session: s.session, p_gen: 0 })).data).toBe(true);
+  expect(fallbackOf((await voice("key", fields(rx, claimed, { Digits: "1" }), rx.account.token)).body)).toBe(true);
+  expect(await sessionOf(claimed)).toMatchObject({ socket_gen: 0 });
+  // a session that has ended: the plain fallback, with no gas line (the caller's call is over)
+  const ended = callSid();
+  const e = streamOf((await voice("in", fields(rx, ended), rx.account.token)).body)!;
+  superuserExec(`update public.receptionist_sessions set ended_at = now() where id = '${e.session}'`);
+  const late = await voice("key", fields(rx, ended, { Digits: "1" }), rx.account.token);
+  expect(fallbackOf(late.body)).toBe(true);
+  expect(late.body).not.toContain(LINES.gas.slice(0, 20));
   // a session whose notice was never sent
   const quiet = callSid();
   streamOf((await voice("in", fields(rx, quiet), rx.account.token)).body);
@@ -413,6 +424,16 @@ test("a dropped socket reconnects once: a new key at the next generation; a seco
   const again = await voice("relay", fields(rx, sid), rx.account.token, "?gen=1");
   expect(voicemailOnly(again.body)).toBe(true);
   expect(await sessionOf(sid)).toMatchObject({ socket_gen: 1, reconnects: 1 });
+});
+
+test("relay refuses a session that has ended or never sent its notice, whatever its next says (NC1)", async () => {
+  const rx = await receptionist("Relay not live");
+  for (const change of ["ended_at = now()", "notice_sent_at = null"]) {
+    const sid = callSid();
+    const s = streamOf((await voice("in", fields(rx, sid), rx.account.token)).body)!;
+    superuserExec(`update public.receptionist_sessions set next = '{"kind": "hang_up"}', ${change} where id = '${s.session}'`);
+    expect(fallbackOf((await voice("relay", fields(rx, sid), rx.account.token, "?gen=0")).body), change).toBe(true);
+  }
 });
 
 test("a drop after 11 minutes goes to the voicemail; relay after the caller hung up does nothing; a call with no session gets the fallback", async () => {

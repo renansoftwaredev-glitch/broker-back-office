@@ -148,7 +148,6 @@ type Session = {
   id: string;
   socket_gen: number;
   key_used_at: string | null;
-  socket_open_at: string | null;
   notice_sent_at: string | null;
   ended_at: string | null;
   next: { kind: string } | null;
@@ -302,7 +301,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     };
     const sessionOf = async (callId: number) => {
       const read = await db
-        .select("receptionist_sessions", "id, socket_gen, key_used_at, socket_open_at, notice_sent_at, ended_at, next, reconnects, started_at")
+        .select("receptionist_sessions", "id, socket_gen, key_used_at, notice_sent_at, ended_at, next, reconnects, started_at")
         .eq("call_id", callId)
         .maybeSingle();
       if (read.error) throw new DbError("read the receptionist's session", read.error.code);
@@ -441,10 +440,11 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
         }
         case "key": {
           // §9.2 (NC1, Nm1): a key in the 1-second window after the notice. Only the notice's own session gets past here: live, its notice
-          // sent, generation 0 and its key never used (the window comes before any stream); anything else is the plain fallback
+          // sent, generation 0 and its key never used (the window comes before any stream; a socket is only ever held on a used key, RXa-1
+          // m6); anything else is the plain fallback
           const row = await callOf();
           const s = row ? await sessionOf(row.id) : null;
-          if (!s || s.notice_sent_at === null || s.ended_at !== null || s.socket_gen !== 0 || s.key_used_at !== null || s.socket_open_at !== null) return fallback();
+          if (!s || s.notice_sent_at === null || s.ended_at !== null || s.socket_gen !== 0 || s.key_used_at !== null) return fallback();
           const settings = await settingsOf();
           if (!settings) return fallback();
           const digit = DIGIT.test(params.Digits ?? "") ? params.Digits! : undefined;
