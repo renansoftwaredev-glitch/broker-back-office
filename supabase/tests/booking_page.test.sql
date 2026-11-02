@@ -89,9 +89,10 @@ select ok((select prosecdef from pg_proc where oid = 'private.client_booking_slu
 -- ---------------------------------------------------------------- 2. what the page shows, and the same nothing for the rest
 
 set local role service_role;
--- Task R5b-3: the change policy is read by its own file (booking_after.test.sql); R5d-1: so are the deposit's (booking_pay.test.sql)
+-- Task R5b-3: the change policy is read by its own file (booking_after.test.sql); R5d-1: so are the deposit's (booking_pay.test.sql); R5d-2:
+-- and the repeat's (appointment_series.test.sql)
 select is((select booking_page_view('a', 'cal') - 'calendar_id' - 'client_id' - 'allow_cancel' - 'allow_reschedule' - 'change_hours'
-                  - 'deposit_cents' - 'balance_cents' - 'pay_ready'),
+                  - 'deposit_cents' - 'balance_cents' - 'pay_ready' - 'repeat'),
           jsonb_build_object('business', 'A', 'timezone', 'America/Chicago', 'status_only', false, 'logo_url', 'https://logo.example.test/a.png',
                              'phone', '+13125550100', 'name', 'cal', 'description', null, 'duration_min', 60, 'price_cents', null,
                              'location_kind', 'customer_address', 'location_text', null, 'max_days_ahead', 365, 'search_listed', false,
@@ -112,11 +113,11 @@ select ok(not has_function_privilege('anon', 'public.booking_page_view(text, tex
           and not has_function_privilege('authenticated', 'public.booking_page_view(text, text)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_page_take(bigint, text)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_page_lead(bigint, jsonb, text)', 'execute')
-          and not has_function_privilege('authenticated', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea)', 'execute')
-          and not has_function_privilege('anon', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea)', 'execute')
+          and not has_function_privilege('authenticated', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea, jsonb)', 'execute')
+          and not has_function_privilege('anon', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea, jsonb)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_confirm_view(bytea)', 'execute')
           and not has_function_privilege('authenticated', 'public.booking_confirm_use(bytea)', 'execute')
-          and has_function_privilege('service_role', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea)', 'execute'),
+          and has_function_privilege('service_role', 'public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea, jsonb)', 'execute'),
           'the page''s functions are the service role''s only');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in ('booking_page_view', 'booking_page_take', 'booking_page_lead', 'booking_page_book',
@@ -271,7 +272,7 @@ select is((select count(*) from consents c join contacts k on k.id = c.contact_i
 set local role service_role;
 select is((select array_agg(k order by k) from jsonb_object_keys(booking_page_book((select cal from fx), pg_temp.at(12), pg_temp.booker('P Lee', '+13125550111', 'new@example.test', true),
                                                                                    'America/Chicago', '{}', null)) k),
-          '{appointment_id,confirm,contact_id,pay,with}'::text[], 'a matched booker gets the same answer as a new one (R5c-1: with, who took it; R5d-1: pay)');
+          '{appointment_id,confirm,contact_id,pay,series,with}'::text[], 'a matched booker gets the same answer as a new one (R5c-1: with, who took it; R5d-1: pay; R5d-2: series)');
 reset role;
 select is((select row(first_name, last_name, phone, email)::text from contacts where id = (select pat from fx)), row('Pat', 'Lee', '+13125550111', 'pat@example.test')::text,
           'a match never changes the name, phone or email');

@@ -444,6 +444,7 @@ Each job is listed once, `active` = `true`:
 | Job | Schedule (UTC) | What it does |
 | --- | --- | --- |
 | `alerts-trim` | `47 3 * * *` | Team alerts older than 13 months go |
+| `appointment-series` | `*/15 * * * *` | Repeating bookings: announces each series' next visit (its confirmation and reminders) and books its next visits ahead (Task R5d-2) |
 | `app-errors-trim` | `13 4 * * *` | Errors not seen for 30 days go (newest 500 kept); resolved health problems after 90 days |
 | `audit-evidence-retention` | `5 3 * * *` | Audit screenshots and quotes older than 13 months go, their rows kept; lists those files and orphaned ones for the audit worker to remove (section 3) |
 | `audit-worker` | `* * * * *` | Runs the audits' automated checks (section 3): the site read, the speed test |

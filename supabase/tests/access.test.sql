@@ -239,6 +239,9 @@ insert into signing_bulk_items (client_id, bulk_id, contact_id) select b.client_
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- Task R5d-1: a paid booking's deposit per appointment (written by its definers and the service role only; members read, the Calendar shows it)
 insert into booking_payments (client_id, appointment_id, price_cents, deposit_cents) select client_id, id, 100, 50 from appointments;
+-- Task R5d-2: a repeating booking per contact (written by its definers only; members read, the Calendar says its rule)
+insert into appointment_series (client_id, contact_id, title, minutes, timezone, anchor_local, freq, every, weekdays)
+  select client_id, id, 'Visit', 60, 'America/Chicago', (current_date + 1) + time '09:00', 'weekly', 1, array[extract(dow from current_date + 1)::smallint] from contacts;
 -- payments (Task 24; money data, read through payment_reader_ids): the default provider per client (owners and admins write it), an
 -- invoice per contact (server code writes it) and a payment of it (the payment functions write them)
 insert into payment_settings (client_id) select id from clients;
