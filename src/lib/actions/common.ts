@@ -215,6 +215,12 @@ export const CODE_MESSAGES: Record<string, string> = {
   BK029: "Give the service a price before you ask for a deposit.",
   BK030: "This booking's service takes no deposit. Set one in Settings, Calendars, Services.",
   BK031: "First enter the state your business works in on Settings, Payments: its limit decides the deposit.",
+  // Task R5d-2: repeating bookings
+  BK032: "Check how it repeats: its days, its last day or its number of visits.",
+  BK033: "A repeating booking takes no deposit yet. Book each visit on its own, or choose a service without a deposit.",
+  BK034: "This appointment repeats already. Change it from its repeating booking.",
+  BK035: "This appointment does not repeat.",
+  BK036: "This calendar does not take repeating bookings.",
   // Audit Task 3: the audit functions (business_audit_start, the evidence trigger, business_audit_test_log and _observe)
   BA001: "Audits run in the agency's own account.",
   BA002: "This site asked not to be read.",

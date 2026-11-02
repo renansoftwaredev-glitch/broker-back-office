@@ -1,14 +1,17 @@
 "use client";
 
-import { ArrowLeft, CalendarClock, CalendarSync, CircleCheck, Clock, MapPin, Receipt, TriangleAlert, User, UserRoundCog, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, CalendarSync, CircleCheck, Clock, MapPin, Receipt, Repeat, TriangleAlert, User, UserRoundCog, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { control, FormError, SelectField, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markAppointment } from "@/lib/actions/appointments";
-import { cancelAppointment, reassignAppointment, saveAppointmentNotes } from "@/lib/actions/calendars";
-import { BOARD_WORDS, type BoardAppointment, dayShort, reassignQuestion, STATUS_WORDS, tint } from "@/lib/calendars/board";
+import { cancelAppointment, changeSeries, reassignAppointment, saveAppointmentNotes, startSeries } from "@/lib/actions/calendars";
+import { BOARD_WORDS, type BoardAppointment, clock, dayShort, localSpot, reassignQuestion, STATUS_WORDS, tint } from "@/lib/calendars/board";
+import { type PlanVisit, SERIES_WORDS, seriesWords, type Taken } from "@/lib/calendars/series";
+import { isoToWallClock } from "@/lib/time";
+import { PlanList, REPEAT_START, RepeatFields, type RepeatState, ruleOf } from "./repeat-fields";
 import { Modal, openModal } from "./shared";
 
 // The opened appointment (Task R5a-3, the mockup's right-hand panel): its calendar, the contact's name, when, with whom, where; its status
@@ -18,11 +21,14 @@ import { Modal, openModal } from "./shared";
 // appointments they may change (the database checks again). Task R5c-1: an appointment whose person left the account is flagged; owners and
 // admins Reassign it (or any round robin booking ahead) to someone free then (appointment_reassign checks; the new person is told).
 // From 1280 px it is the board's right-hand column, below the board under that, and on a phone it takes the screen with a way back.
-export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, onMove, onCancelled, say }: {
+// Task R5d-2 (D11): a repeating visit says its rule, and its Cancel asks which visits (this one, this and the following ones, all ahead) and
+// whether to tell the contact (one message); a booked visit ahead that does not repeat has "Repeats every...".
+export function AppointmentPanel({ a, clientId, business, zoneWords, timeZone, onClose, onMove, onCancelled, say }: {
   a: BoardAppointment;
   clientId: number;
   business: string; // the client's name, for "Assign anyway?" on a closed day
   zoneWords: string;
+  timeZone: string; // the business's, whose local time a repeat keeps
   onClose: () => void;
   onMove: () => void;
   onCancelled: (reason: string) => void;
@@ -33,6 +39,7 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, on
   const [chosen, setChosen] = useState<string | null>(null);
   const status = chosen ?? a.status;
   const [cancelling, setCancelling] = useState(false);
+  const [repeating, setRepeating] = useState(false);
   const statusSave = useSubmit();
   const notesSave = useSubmit();
   const open = a.status === "booked" || a.status === "confirmed";
@@ -88,6 +95,12 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, on
             <span className="[overflow-wrap:anywhere]">{`With ${a.person.email}`}</span>
           </p>
         )}
+        {a.series && (
+          <p className="flex gap-2.5">
+            <Repeat aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <span className="[overflow-wrap:anywhere]">{a.series.words}</span>
+          </p>
+        )}
         {a.location && (
           <p className="flex gap-2.5">
             <MapPin aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -125,6 +138,12 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, on
           {BOARD_WORDS.left}
         </p>
       )}
+      {a.series?.problem && (
+        <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2.5 text-[0.8125rem] leading-5 text-warning">
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {SERIES_WORDS.problem}
+        </p>
+      )}
       {a.reassign && <Reassign key={`${a.id}:${a.person?.userId ?? ""}`} a={a} name={name} business={business} say={say} />}
       {a.canChange && open && (
         <div className="grid grid-cols-2 gap-2">
@@ -136,6 +155,12 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, on
             <X aria-hidden="true" />
             Cancel
           </Button>
+          {a.canRepeat && (
+            <Button type="button" variant="outline" className="col-span-2" onClick={() => setRepeating(true)}>
+              <Repeat aria-hidden="true" />
+              Repeats every…
+            </Button>
+          )}
         </div>
       )}
 
@@ -221,14 +246,26 @@ export function AppointmentPanel({ a, clientId, business, zoneWords, onClose, on
         )}
       </section>
 
+      {repeating && (
+        <RepeatDialog
+          a={a}
+          name={name}
+          timeZone={timeZone}
+          onClosed={() => setRepeating(false)}
+          onMade={(words) => {
+            say(words);
+            requestAnimationFrame(() => heading.current?.focus());
+          }}
+        />
+      )}
       {cancelling && (
         <CancelDialog
           a={a}
           name={name}
           onClosed={() => setCancelling(false)}
-          onCancelled={(reason) => {
+          onCancelled={(reason, words) => {
             onCancelled(reason);
-            say(`${name}: cancelled.`);
+            say(words ?? `${name}: cancelled.`);
             // fix round 1 (M3): its Cancel button is gone with its status, so focus goes to its name, not to the page
             requestAnimationFrame(() => heading.current?.focus());
           }}
@@ -294,20 +331,46 @@ function Reassign({ a, name, business, say }: { a: BoardAppointment; name: strin
   );
 }
 
-function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment; name: string; onClosed: () => void; onCancelled: (reason: string) => void }) {
+function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment; name: string; onClosed: () => void; onCancelled: (reason: string, words?: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, fieldErrors, submit } = useSubmit();
+  const [scope, setScope] = useState<"one" | "following" | "all">("one");
+  const [tell, setTell] = useState(true);
+  const requestId = useRef(crypto.randomUUID());
   useEffect(() => openModal(dialog), []);
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const reason = String(new FormData(event.currentTarget).get("cancel-reason") ?? "");
-    if ((await submit(() => cancelAppointment({ id: a.id, reason }))) === null) return;
+    if (!a.series) {
+      if ((await submit(() => cancelAppointment({ id: a.id, reason }))) === null) return;
+      dialog.current?.close();
+      return onCancelled(reason.trim());
+    }
+    // Task R5d-2: a repeating visit, its scope, and the contact told once
+    const done = await submit(() => changeSeries({ id: a.id, scope, action: "cancel", reason, taken: "skip", dryRun: false, tell, requestId: requestId.current }));
+    if (done === null) return;
     dialog.current?.close();
-    onCancelled(reason.trim());
+    const told = done.told ? ` ${name} was told by ${done.told === "sms" ? "text" : "email"}.` : done.toldError ? ` ${name} was not told: ${done.toldError}` : "";
+    onCancelled(reason.trim(), `${name}: ${done.count === 1 ? "1 visit" : `${done.count} visits`} cancelled.${told}`);
   }
   return (
     <Modal dialog={dialog} title={`Cancel ${name}'s appointment?`} sub={`${dayShort(a.day)} · ${a.when}. Its time opens for booking again.`} onClose={onClosed}>
       <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3 px-5 pb-5 max-md:px-4">
+        {a.series && (
+          <fieldset className="flex flex-col gap-1">
+            <legend className="mb-1 text-sm font-medium">{SERIES_WORDS.scope}</legend>
+            {(["one", "following", "all"] as const).map((s) => (
+              <label key={s} className="flex min-h-8 items-center gap-2 text-sm">
+                <input type="radio" name="cancel-scope" className="size-4 shrink-0 accent-primary" checked={scope === s} onChange={() => setScope(s)} />
+                {SERIES_WORDS.scopes[s]}
+              </label>
+            ))}
+            <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
+              <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />
+              {SERIES_WORDS.tell(name)}
+            </label>
+          </fieldset>
+        )}
         <TextAreaField label="Reason (optional)" id="cancel-reason" rows={2} maxLength={300} error={fieldErrors.reason} hint="Kept with the appointment. Customers do not see it." />
         <FormError id="cancel-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
         <div className="flex flex-wrap justify-end gap-2">
@@ -315,7 +378,65 @@ function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment;
             Keep it
           </Button>
           <Button type="submit" variant="destructive" disabled={busy}>
-            Cancel appointment
+            {a.series && scope !== "one" ? "Cancel the visits" : "Cancel appointment"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Task R5d-2: "Repeats every..." on a booked visit ahead: the rule, then its plan (each visit whose time is taken, and what happens to it) before
+// it is made; one Save makes them all.
+function RepeatDialog({ a, name, timeZone, onClosed, onMade }: { a: BoardAppointment; name: string; timeZone: string; onClosed: () => void; onMade: (words: string) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const planBox = useRef<HTMLDivElement>(null);
+  const [repeat, setRepeat] = useState<RepeatState>({ ...REPEAT_START, on: true });
+  const [taken, setTaken] = useState<Taken>("skip");
+  const [plan, setPlan] = useState<{ key: string; rule: string; visits: PlanVisit[] } | null>(null);
+  const { busy, error, fieldErrors, submit } = useSubmit();
+  useEffect(() => openModal(dialog), []);
+  const day = localSpot(a.startsAt, timeZone).day;
+  const time = isoToWallClock(a.startsAt, timeZone).slice(11, 16);
+  async function save(takenNow: Taken) {
+    const rule = ruleOf(repeat, day);
+    const key = JSON.stringify([rule, takenNow]);
+    if (plan?.key !== key) {
+      const dry = await submit(() => startSeries({ id: a.id, rule, taken: takenNow, dryRun: true }));
+      if (dry === null) return;
+      setPlan({ key, rule: JSON.stringify(rule), visits: dry.visits });
+      if (dry.visits.some((v) => v.problem || v.moved)) return requestAnimationFrame(() => planBox.current?.focus());
+    }
+    const made = await submit(() => startSeries({ id: a.id, rule, taken: takenNow, dryRun: false }));
+    if (made === null) return;
+    const done = made.visits.filter((v) => !v.problem).length;
+    const out = made.visits.length - done;
+    dialog.current?.close();
+    onMade(`${name}: repeats. ${seriesWords(rule, { day, time })}. ${done} more ${done === 1 ? "visit" : "visits"} booked so far${out ? `; ${out} left out (taken)` : ""}.`);
+  }
+  return (
+    <Modal dialog={dialog} title={`Repeat ${name}'s appointment`} sub={`From ${dayShort(day)} · ${a.when}.`} onClose={onClosed}>
+      <form method="post" noValidate onSubmit={(e) => (e.preventDefault(), void save(taken))} className="flex flex-col gap-3 px-5 pb-5 max-md:px-4">
+        <RepeatFields value={repeat} onChange={setRepeat} day={day} time={time} toggle={false} disabledWhy={a.payment ? SERIES_WORDS.noDeposit : null} />
+        {plan && plan.rule === JSON.stringify(ruleOf(repeat, day)) && (
+          <div ref={planBox} tabIndex={-1} className="focus-visible:outline-none">
+            <PlanList
+              visits={plan.visits}
+              when={(iso) => `${dayShort(localSpot(iso, timeZone).day)}, ${clock(iso, timeZone)}`}
+              action="make"
+              taken={taken}
+              busy={busy}
+              onTaken={(t) => (setTaken(t), void save(t))}
+            />
+          </div>
+        )}
+        <FormError id="repeat-error" message={Object.values(fieldErrors)[0] ?? error} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
+            Keep it single
+          </Button>
+          <Button type="submit" disabled={busy || !!a.payment}>
+            Repeat it
           </Button>
         </div>
       </form>

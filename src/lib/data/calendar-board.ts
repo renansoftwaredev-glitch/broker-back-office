@@ -19,6 +19,7 @@ import {
 } from "@/lib/calendars/board";
 import { bookingPayWords, type PayRow } from "@/lib/booking/words";
 import { googleSyncWords } from "@/lib/calendars/busy";
+import { type Freq, type MonthBy, savedSeriesWords, type SeriesRow } from "@/lib/calendars/series";
 import { priceWords } from "@/lib/calendars/words";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -121,7 +122,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
 
   let ask = supabase
     .from("appointments")
-    .select("id, title, status, starts_at, ends_at, calendar_id, assigned_user_id, service_id, location_text, notes, cancel_reason, booked_via, created_at, contact_id, opportunity_id, google_sync, google_sync_code, google_event_id")
+    .select("id, title, status, starts_at, ends_at, calendar_id, assigned_user_id, service_id, location_text, notes, cancel_reason, booked_via, created_at, contact_id, opportunity_id, google_sync, google_sync_code, google_event_id, series_id, series_index")
     .eq("client_id", clientId)
     .gte("starts_at", from)
     .lt("starts_at", to)
@@ -151,13 +152,18 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
   const contactIds = [...new Set(appointments.map((a) => a.contact_id))];
   const dealIds = [...new Set(appointments.flatMap((a) => (a.opportunity_id ? [a.opportunity_id] : [])))];
   // fix round 1 (M5): the ids in chunks, so a read of up to 1,000 stays a short address
-  const [contacts, deals, pays] = await Promise.all([
+  const seriesIds = [...new Set(appointments.flatMap((a) => (a.series_id ? [a.series_id] : [])))];
+  const [contacts, deals, pays, series] = await Promise.all([
     Promise.all(chunk(contactIds, ID_CHUNK).map((ids) => supabase.from("contacts").select("id, first_name, last_name, phone, email").eq("client_id", clientId).in("id", ids))),
     Promise.all(chunk(dealIds, ID_CHUNK).map((ids) => supabase.from("opportunities").select("id, name").eq("client_id", clientId).in("id", ids))),
     // Task R5d-1: paid bookings' deposits (Pending payment, Deposit paid, Balance invoiced or paid)
     Promise.all(chunk(appointments.map((a) => a.id), ID_CHUNK).map((ids) =>
       supabase.from("booking_payments").select("appointment_id, state, held, hold_until, deposit_cents, balance_cents, refund_code, balance_invoice_id").eq("client_id", clientId).in("appointment_id", ids))),
+    // Task R5d-2: repeating bookings' rules (their words) and whether one stopped adding visits
+    Promise.all(chunk(seriesIds, ID_CHUNK).map((ids) =>
+      supabase.from("appointment_series").select("id, freq, every, weekdays, month_by, until_on, max_count, anchor_local, shift, problem").eq("client_id", clientId).in("id", ids))),
   ]);
+  const seriesById = new Map(series.flatMap((read) => rows(read, "load the repeating bookings")).map((s) => [s.id, s]));
   const payById = new Map(pays.flatMap((read) => rows(read, "load the bookings' deposits")).map((p) => [p.appointment_id, p]));
   const balanceIds = [...payById.values()].flatMap((p) => (p.balance_invoice_id ? [p.balance_invoice_id] : []));
   const balances = await Promise.all(chunk(balanceIds, ID_CHUNK).map((ids) => supabase.from("invoices").select("id, status").eq("client_id", clientId).in("id", ids)));
@@ -210,6 +216,8 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       canMove: moveAllowed({ canChange, open, calendarActive: !!cal?.active, assigned: !!a.assigned_user_id, left }), // m7: Reassign first
       google: googleSyncWords(a, read.admin),
       payment: payOf(payById.get(a.id), balanceById, timeZone),
+      series: seriesOf(a.series_id ? seriesById.get(a.series_id) : undefined),
+      canRepeat: canChange && ahead && !a.series_id && !!cal?.active && !!a.assigned_user_id && !left,
       left,
       reassign,
     };
@@ -270,4 +278,10 @@ export type CalendarBoardData = Awaited<ReturnType<typeof getCalendarBoard>>;
 function payOf(p: (Omit<PayRow, "balance_cents"> & { balance_cents: number | null; balance_invoice_id: number | null }) | undefined, balances: Map<number, string>, zone: string) {
   if (!p) return null;
   return bookingPayWords({ ...p, balance_cents: p.balance_cents ?? 0 }, p.balance_invoice_id ? (balances.get(p.balance_invoice_id) ?? "open") : null, zone);
+}
+
+// Task R5d-2: a repeating booking's words ("Every 2 weeks on Tuesday at 9:00 AM, until Mar 3, 2027"), and whether it stopped adding visits.
+function seriesOf(s: (Omit<SeriesRow, "freq" | "month_by"> & { id: number; freq: string; month_by: string | null; problem: string | null }) | undefined) {
+  if (!s) return null;
+  return { id: s.id, words: savedSeriesWords({ ...s, freq: s.freq as Freq, month_by: s.month_by as MonthBy | null }), problem: !!s.problem };
 }

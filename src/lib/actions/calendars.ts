@@ -9,6 +9,7 @@ import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { payLink } from "@/lib/booking/links";
 import { whenWords, zoneTitle } from "@/lib/booking/words";
+import { changeMessage, EVERY_MAX, type PlanVisit } from "@/lib/calendars/series";
 import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
 import type { Json } from "@/lib/database.types";
@@ -70,6 +71,7 @@ const calendarSchema = z
     changeMessage: optionalText(500),
     rrMode: z.enum(["availability", "equal"], "Choose who gets each booking").default("availability"), // Task R5c-1: round robin's mode
     balanceInvoice: z.boolean().default(true), // Task R5d-1 (EN505 (4)): a paid booking's balance goes as an invoice after the visit
+    repeatBooking: z.boolean().default(false), // Task R5d-2: the booking page offers "Repeat this visit"
   })
   .refine((c) => c.type !== "personal" || !!c.ownerUserId, { error: "Choose whose calendar it is", path: ["ownerUserId"] });
 
@@ -82,7 +84,7 @@ const calendarRow = (data: z.output<typeof calendarSchema>) => ({
   location_text: data.locationText ?? null, active: data.active, color: data.color, search_listed: data.searchListed,
   confirm_new_bookers: data.confirmNewBookers, started_leads: data.startedLeads, questions: data.questions,
   allow_cancel: data.allowCancel, allow_reschedule: data.allowReschedule, change_hours: data.changeHours, change_message: data.changeMessage ?? null,
-  rr_mode: data.rrMode, balance_invoice: data.balanceInvoice,
+  rr_mode: data.rrMode, balance_invoice: data.balanceInvoice, repeat_booking: data.repeatBooking,
 });
 const calendarSaveFailure = (error: { code?: string; message?: string }) =>
   error.code === "23505" ? fail("That link name is already used by another calendar of this business.") : dbFailure(error, "save the calendar");
@@ -684,5 +686,141 @@ export async function sendDepositLink(input: z.input<typeof depositSchema>): Pro
       masked: { link: "[pay link]" },
       contentClass: "appointment",
     });
+  });
+}
+
+// ---------------------------------------------------------------- Task R5d-2: repeating bookings (D11)
+
+const ruleSchema = z
+  .object({
+    freq: z.enum(["daily", "weekly", "monthly"], "Choose how often it repeats"),
+    every: whole(1, 30),
+    weekdays: z.array(z.int().min(0).max(6)).max(7).nullish(),
+    monthBy: z.enum(["day", "weekday"]).nullish(),
+    until: day.nullish(),
+    count: whole(2, 500).nullish(),
+  })
+  .refine((r) => r.every <= EVERY_MAX[r.freq], { error: "Enter a whole number from 1 to 12", path: ["every"] })
+  .refine((r) => r.freq !== "weekly" || (r.weekdays ?? []).length > 0, { error: "Choose at least one day", path: ["weekdays"] })
+  .refine((r) => r.freq !== "monthly" || !!r.monthBy, { error: "Choose the day of the month", path: ["monthBy"] })
+  .refine((r) => !(r.until && r.count), { error: "Choose a last day or a number of visits, not both", path: ["until"] });
+const takenSchema = z.enum(["skip", "nearest"], "Choose what happens to a taken time");
+const ruleJson = (r: z.output<typeof ruleSchema>): Json => ({
+  freq: r.freq, every: r.every, weekdays: r.freq === "weekly" ? (r.weekdays ?? []) : null, month_by: r.freq === "monthly" ? (r.monthBy ?? null) : null,
+  until: r.until ?? null, count: r.count ?? null,
+});
+
+/** A series' plan as the database answers it: each place after the first visit, and whether the rule has none left. */
+export type SeriesPlan = { visits: PlanVisit[]; ended: boolean; seriesId: number | null };
+type PlanRow = { visits?: PlanVisit[]; ended?: boolean; series_id?: number };
+const planOf = (row: unknown): SeriesPlan => {
+  const r = (row ?? {}) as PlanRow;
+  return { visits: r.visits ?? [], ended: !!r.ended, seriesId: r.series_id ?? null };
+};
+
+const seriesBookSchema = z.object({ book: bookSchema, rule: ruleSchema, taken: takenSchema, dryRun: z.boolean() });
+
+/**
+ * The Book dialog's "Repeats every...": books the first visit as Book does (its Book anyway, `anyway`) with the free time's person, and
+ * makes the series. `dryRun`: the same, rolled back: the plan the dialog shows before Book (each taken visit, and where it would go).
+ */
+export async function bookSeries(input: z.input<typeof seriesBookSchema>): Promise<ActionResult<SeriesPlan>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(seriesBookSchema, input);
+    const b = data.book;
+    if (!b.memberId) throw fail("Choose who the visits are with.");
+    if (!data.dryRun) await freshBusy(supabase, userId, b.calendarId, b.startsAt);
+    const { data: plan, error } = await supabase.rpc("appointment_series_book", {
+      p_calendar: b.calendarId,
+      p_starts_at: b.startsAt,
+      p_contact: (b.contactId ?? null) as number,
+      p_new: (b.newContact ? { name: b.newContact.name, phone: b.newContact.phone ?? null, email: b.newContact.email ?? null } : null) as Json,
+      p_service: (b.serviceId ?? null) as number,
+      p_member: b.memberId,
+      p_notes: (b.notes ?? null) as string,
+      p_deal: (b.dealId ?? null) as number,
+      p_timezone: (b.timeZone ?? null) as string,
+      p_anyway: !!b.anyway,
+      p_rule: ruleJson(data.rule),
+      p_taken: data.taken,
+      p_dry_run: data.dryRun,
+    });
+    if (error?.code && ASK_ANYWAY.has(error.code)) return { ok: false, error: CODE_MESSAGES[error.code]!, anyway: error.code };
+    if (error) throw dbFailure(error, "book the visits");
+    return data.dryRun ? { ok: true, data: planOf(plan) } : done(planOf(plan));
+  });
+}
+
+const seriesStartSchema = z.object({ id: recordId(), rule: ruleSchema, taken: takenSchema, dryRun: z.boolean() });
+
+/** The appointment panel's "Repeats every...": this booked visit ahead becomes the first of a series. `dryRun`: the plan only. */
+export async function startSeries(input: z.input<typeof seriesStartSchema>): Promise<ActionResult<SeriesPlan>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(seriesStartSchema, input);
+    const { data: plan, error } = await supabase.rpc("appointment_series_start", {
+      p_id: data.id, p_rule: ruleJson(data.rule), p_taken: data.taken, p_dry_run: data.dryRun,
+    });
+    if (error) throw dbFailure(error, "make it repeat");
+    return data.dryRun ? { ok: true, data: planOf(plan) } : done(planOf(plan));
+  });
+}
+
+const seriesChangeSchema = z
+  .object({
+    id: recordId(),
+    scope: z.enum(["one", "following", "all"], "Choose which visits"),
+    action: z.enum(["cancel", "move"]),
+    startsAt: instant.nullish(),
+    reason: optionalText(300),
+    taken: takenSchema,
+    dryRun: z.boolean(),
+    tell: z.boolean(), // the contact's one message for the whole change
+    requestId: z.uuid("Open the form again"),
+  })
+  .refine((c) => c.action !== "move" || !!c.startsAt, { error: "Choose a time", path: ["startsAt"] });
+
+export type SeriesChange = { count: number; visits: PlanVisit[]; told: "email" | "sms" | null; toldError: string | null };
+type ChangeRow = { contact_id: number; count: number; visits: PlanVisit[] };
+
+/**
+ * Cancels or moves this visit, it and the following ones, or all of its series ahead (appointment_series_change: each checked again, a
+ * taken one kept at its old time or moved to the nearest free time that day). `tell`: the contact hears of the change once, whatever the
+ * number of visits, by email (by text when they have no email) through the send gate and its quiet hours. `dryRun`: the plan only.
+ */
+export async function changeSeries(input: z.input<typeof seriesChangeSchema>): Promise<ActionResult<SeriesChange>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(seriesChangeSchema, input);
+    if (data.action === "move" && !data.dryRun) {
+      const { data: appointment } = await supabase.from("appointments").select("calendar_id").eq("id", data.id).maybeSingle();
+      if (appointment?.calendar_id) await freshBusy(supabase, userId, appointment.calendar_id, data.startsAt!);
+    }
+    const { data: row, error } = await supabase.rpc("appointment_series_change", {
+      p_id: data.id, p_scope: data.scope, p_action: data.action, p_starts_at: (data.startsAt ?? null) as string,
+      p_reason: (data.reason ?? null) as string, p_taken: data.taken, p_dry_run: data.dryRun,
+    });
+    if (error) throw dbFailure(error, data.action === "cancel" ? "cancel the visits" : "move the visits");
+    const change = row as unknown as ChangeRow;
+    const result: SeriesChange = { count: change.count, visits: change.visits, told: null, toldError: null };
+    if (data.dryRun) return { ok: true, data: result };
+    const changed = change.visits.filter((v) => !v.problem).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+    if (data.tell && changed.length > 0) {
+      const to = await recipientOf(supabase, change.contact_id);
+      const zone = to.client.timezone;
+      const at = (iso: string) => `${whenWords(iso, zone)} (${zoneTitle(zone)})`;
+      const words = changeMessage(data.action, changed.length > 1);
+      const channel = to.contact.email ? "email" : "sms";
+      const sent = await oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
+        channel,
+        subject: words.subject,
+        body: channel === "sms" ? words.sms : words.email,
+        requestId: data.requestId,
+        userId,
+        values: { when: at(changed[0]!.starts_at), from: at(changed[0]!.from ?? changed[0]!.starts_at), count: String(changed.length) },
+        contentClass: "appointment",
+      });
+      if (sent.ok) result.told = channel;
+      else result.toldError = sent.error;
+    }
+    return done(result);
   });
 }

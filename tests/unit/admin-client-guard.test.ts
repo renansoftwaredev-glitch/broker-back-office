@@ -33,7 +33,9 @@ const ALLOWED = [
   "src/lib/actions/connections.ts",
   // Task R5b-1: Book and Move read the person's Google busy times again first. The calendar is read with the member's own session (row-level
   // security, aal2); only then is that calendar's client reached through scopedDb (its Google connection, Vault's token, engine_busy_people
-  // and engine_busy_save)
+  // and engine_busy_save). Task R5d-2: a change to a repeating booking (changeSeries) tells the contact once through the one-off path, after
+  // appointment_series_change made it with the member's own session and the contact was read with it (recipientOf): scopedDb for that
+  // client only, as sendOnceLink and sendDepositLink
   "src/lib/actions/calendars.ts",
   // Task 83: a voicemail's audio. The call row is read with the member's own session (row-level security, aal2) first; only then is the
   // client's Auth Token read, through scopedDb, to fetch the recording from the client's own Twilio account

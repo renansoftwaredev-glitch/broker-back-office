@@ -30,6 +30,7 @@ type Draft = {
   allowReschedule: boolean; allowCancel: boolean; changeHours: string; changeMessage: string; // Task R5b-3: changes by the customer
   rrMode: RoundRobinMode; // Task R5c-1
   balanceInvoice: boolean; // Task R5d-1 (EN505 (4))
+  repeatBooking: boolean; // Task R5d-2: the booking page offers "Repeat this visit"
 };
 const STEP_WORDS = ["", CALENDAR_WORDS.step1, CALENDAR_WORDS.step2, CALENDAR_WORDS.step3, CALENDAR_WORDS.step4];
 const FIELD_STEP: Record<string, number> = { type: 1, ownerUserId: 3, members: 3, rrMode: 3, slotIntervalMin: 4, bufferBeforeMin: 4, bufferAfterMin: 4, minNoticeMin: 4, maxDaysAhead: 4, dailyCap: 4, questions: 4, changeHours: 4, changeMessage: 4 };
@@ -54,7 +55,7 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
       type: "personal", name: "", slug: "", slugTouched: false, description: "", serviceId: "", durationMin: "60", locationKind: "in_person", locationText: "",
       color: "blue", ownerUserId: "", people: [], slotIntervalMin: String(data.defaultInterval), bufferBeforeMin: "0", bufferAfterMin: "0", minNoticeMin: "120",
       maxDaysAhead: "60", dailyCap: "", active: true, searchListed: false, confirmNewBookers: false, startedLeads: true, questions: [],
-      allowReschedule: true, allowCancel: true, changeHours: "24", changeMessage: "", rrMode: "availability", balanceInvoice: true,
+      allowReschedule: true, allowCancel: true, changeHours: "24", changeMessage: "", rrMode: "availability", balanceInvoice: true, repeatBooking: false,
     };
   return {
     type: calendar.type as CalendarType, name: calendar.name, slug: calendar.slug, slugTouched: true, description: calendar.description ?? "",
@@ -65,7 +66,7 @@ function draftOf(calendar: CalendarRow | null, data: WizardData): Draft {
     minNoticeMin: String(calendar.min_notice_min), maxDaysAhead: String(calendar.max_days_ahead), dailyCap: text(calendar.daily_cap), active: calendar.active,
     searchListed: calendar.search_listed, confirmNewBookers: calendar.confirm_new_bookers, startedLeads: calendar.started_leads, questions: calendar.questions,
     allowReschedule: calendar.allow_reschedule, allowCancel: calendar.allow_cancel, changeHours: String(calendar.change_hours), changeMessage: calendar.change_message ?? "",
-    rrMode: calendar.rr_mode === "equal" ? "equal" : "availability", balanceInvoice: calendar.balance_invoice,
+    rrMode: calendar.rr_mode === "equal" ? "equal" : "availability", balanceInvoice: calendar.balance_invoice, repeatBooking: calendar.repeat_booking,
   };
 }
 
@@ -133,6 +134,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
         searchListed: d.searchListed, confirmNewBookers: d.confirmNewBookers, startedLeads: d.startedLeads, questions: d.questions.filter((k) => data.fields.some((f) => f.key === k)),
         allowReschedule: d.allowReschedule, allowCancel: d.allowCancel, changeHours: Number(d.changeHours), changeMessage: d.changeMessage, rrMode: d.rrMode,
         balanceInvoice: d.balanceInvoice,
+        repeatBooking: d.repeatBooking,
       });
       if (!result.ok) refused = Object.keys(result.fieldErrors ?? {});
       return result;
@@ -439,6 +441,7 @@ export function CalendarWizard({ dialog, calendar, startStep, data, onDone, onCl
                 <Switch id="cal-listed" label={CALENDAR_WORDS.searchListed} hint={CALENDAR_WORDS.searchListedHint} checked={d.searchListed} onChange={(v) => set({ searchListed: v })} />
                 <Switch id="cal-confirm" label={CALENDAR_WORDS.confirmNewBookers} hint={CALENDAR_WORDS.confirmNewBookersHint} checked={d.confirmNewBookers} onChange={(v) => set({ confirmNewBookers: v })} />
                 <Switch id="cal-leads" label={CALENDAR_WORDS.startedLeads} hint={CALENDAR_WORDS.startedLeadsHint} checked={d.startedLeads} onChange={(v) => set({ startedLeads: v })} />
+                <Switch id="cal-repeat" label={CALENDAR_WORDS.repeatBooking} hint={CALENDAR_WORDS.repeatBookingHint} checked={d.repeatBooking} onChange={(v) => set({ repeatBooking: v })} />
               </fieldset>
               <fieldset className="flex flex-col gap-2 sm:col-span-2" aria-describedby="cal-questions-hint">
                 <legend className="mb-1 text-sm font-medium">{CALENDAR_WORDS.questions}</legend>

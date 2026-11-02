@@ -207,13 +207,14 @@ export function CalendarBoard({ clientId, business, timeZone, zoneWords, tzShort
             clientId={clientId}
             business={business}
             zoneWords={zoneWords}
+            timeZone={timeZone}
             onClose={closePanel}
             onMove={() =>
               open.calendar &&
               open.person &&
               setBook({
                 opened: Date.now(),
-                move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt },
+                move: { id: open.id, who: open.contact?.name ?? open.title, calendarId: open.calendar.id, member: open.person.userId, serviceId: open.service?.id ?? null, startsAt: open.startsAt, series: !!open.series },
                 calendars: moveCalendars(data.booking, { calendar: open.calendar, person: open.person, minutes: open.minutes }),
               })
             }

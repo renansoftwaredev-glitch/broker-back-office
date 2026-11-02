@@ -111,7 +111,7 @@ export function CalendarList({ calendars, data, timeZone, now, intro, base, serv
           searchListed: c.search_listed, confirmNewBookers: c.confirm_new_bookers, startedLeads: c.started_leads,
           questions: c.questions.filter((k) => data.fields.some((f) => f.key === k)),
           allowCancel: c.allow_cancel, allowReschedule: c.allow_reschedule, changeHours: c.change_hours, changeMessage: c.change_message ?? "",
-          rrMode: c.rr_mode === "equal" ? "equal" : "availability", balanceInvoice: c.balance_invoice,
+          rrMode: c.rr_mode === "equal" ? "equal" : "availability", balanceInvoice: c.balance_invoice, repeatBooking: c.repeat_booking,
         },
         members: c.members.map((m) => ({ userId: m.user_id, scheduleId: m.schedule_id, priority: m.priority, dailyMax: m.daily_max })),
       }),

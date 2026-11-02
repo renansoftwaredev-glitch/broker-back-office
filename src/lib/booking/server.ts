@@ -8,6 +8,7 @@ import { appUrl } from "@/lib/app-url";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import { writeNow } from "@/lib/automation/google-writes";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
+import type { PlanVisit } from "@/lib/calendars/series";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { findSensitive } from "@/lib/funding/sensitive";
 import type { Json } from "@/lib/database.types";
@@ -55,6 +56,7 @@ export type BookingView = {
   depositCents: number | null; // Task R5d-1: due now to hold the time (null: nothing), the rest after the visit, and whether it can be paid
   balanceCents: number | null;
   payReady: boolean;
+  repeat: boolean; // Task R5d-2: the calendar lets bookers repeat a visit (never with a deposit)
 };
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
@@ -87,6 +89,7 @@ export function parseView(v: unknown): BookingView | null {
     depositCents: whole(v.deposit_cents),
     balanceCents: whole(v.balance_cents),
     payReady: v.pay_ready === true,
+    repeat: v.repeat === true,
     questions: (Array.isArray(v.questions) ? v.questions : []).flatMap((q) =>
       isRecord(q) && text(q.key) && text(q.label) && text(q.type)
         ? [{ key: q.key as string, label: q.label as string, type: q.type as string, options: Array.isArray(q.options) ? q.options.filter((o): o is string => typeof o === "string") : [] }]
@@ -254,6 +257,11 @@ export const bookSchema = z.object({
   stamp: z.string().max(100),
   trap: z.string().max(200).default(""), // the honeypot: people never see it, and nothing fills it for them (fix round 1, m8)
   once: z.string().regex(LINK_TOKEN).optional(), // Task R5b-3: a one-time link's token; the calendar is then the link's
+  // Task R5d-2: the booker's repeat: every week, 2 or 4 weeks, or every month, 2 to 12 visits [A] (booking_page_book checks it again)
+  repeat: z
+    .object({ freq: z.enum(["weekly", "monthly"]), every: z.union([z.literal(1), z.literal(2), z.literal(4)]), count: z.int().min(2).max(12) })
+    .refine((r) => r.freq === "weekly" || r.every === 1)
+    .nullish(),
 });
 export type BookInput = z.input<typeof bookSchema>;
 
@@ -331,6 +339,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
     p_evidence: { ip: request.ip, user_agent: request.userAgent },
     p_confirm_hash: confirm.hash,
     p_once_hash: input.once ? tokenHash(input.once) : undefined,
+    p_repeat: input.repeat && view.repeat ? { freq: input.repeat.freq, every: input.repeat.every, count: input.repeat.count, month_by: "day" } : undefined,
   });
   if (error?.code === "BK001") return refused(BOOKING_WORDS.takenTitle, { taken: await nextTimes(view, input.startsAt, input.timeZone) });
   if (error?.code === "BK024") return refused(BOOKING_WORDS.full);
@@ -338,8 +347,13 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   if (error?.code === "CR020") return refused(BOOKING_WORDS.sensitive);
   if (error?.code === "BK025") return refused(BOOKING_WORDS.expired, { gone: true }); // a one-time link spent or out of date meanwhile
   if (error?.code === "BK028") return refused(PAY_WORDS.noPay); // Task R5d-1: its provider stopped meanwhile
+  if (error?.code === "BK036" || error?.code === "BK033") return refused(BOOKING_WORDS.repeatOff); // Task R5d-2: turned off meanwhile
   if (error) return failed(error.code);
-  const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null; with?: string | null; pay?: unknown } | null;
+  const made = data as { appointment_id?: number; contact_id?: number; confirm?: "sms" | "email" | null; with?: string | null; pay?: unknown; series?: { visits?: PlanVisit[] } | null } | null;
+  // Task R5d-2: the visits booked after the first, and those left out (their time taken), for the booked step
+  const series = made?.series?.visits
+    ? { visits: made.series.visits.filter((v) => !v.problem).map((v) => v.starts_at), left: made.series.visits.filter((v) => !!v.problem).map((v) => v.wanted) }
+    : undefined;
   // Task R5d-1: held as Pending payment: the pay page next; its change links, its confirmation and its Google event wait for the payment
   // (the Meet link comes with the confirmation)
   if (made?.pay && made.appointment_id) {
@@ -356,7 +370,8 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   // Task R5c-3 (D22): a video booking is written to Google at once (its person's own calendar, or the client's), so the booked step and its
   // calendar file carry the Meet link Google made; Google slower than 4 s [A]: the answer goes without it, and the messages carry it
   const meeting = view.locationKind === "video" && made?.appointment_id ? await writeNow(admin, view.clientId, made.appointment_id, (rest) => after(() => rest)) : null;
-  return booked(change, text(made?.with), meeting);
+  const answer = booked(change, text(made?.with), meeting) as Extract<BookAnswer, { ok: true }>;
+  return series ? { ok: true, booked: { ...answer.booked, series } } : answer;
 }
 
 // The appointment's change token, or null (logged by its code) when it could not be kept: the booked step then shows no change links.
@@ -607,5 +622,5 @@ export const serviceOf = (view: BookingView) => ({
   name: view.name, description: view.description, durationMin: view.durationMin, priceCents: view.priceCents, locationKind: view.locationKind,
   locationText: view.locationText, business: view.business, phone: view.phone, questions: view.questions, startedLeads: view.startedLeads,
   confirmNewBookers: view.confirmNewBookers, allowCancel: view.allowCancel, allowReschedule: view.allowReschedule, changeHours: view.changeHours,
-  outreach: view.outreach, depositCents: view.depositCents, payReady: view.payReady,
+  outreach: view.outreach, depositCents: view.depositCents, payReady: view.payReady, repeat: view.repeat,
 });

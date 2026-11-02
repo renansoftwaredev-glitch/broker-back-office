@@ -39,6 +39,9 @@ export const CALENDAR_WORDS = {
   pageSettings: "The booking page",
   searchListed: "Let search engines list this page",
   searchListedHint: "Off: search engines are asked to leave this booking page out.",
+  // Task R5d-2: repeating bookings on the page (off by default [A])
+  repeatBooking: "Let bookers repeat a visit",
+  repeatBookingHint: "The page offers to book the same time every week, every 2 or 4 weeks, or every month, 2 to 12 visits. A taken time is left out, and each visit has its own reminders. Never for a service with a deposit.",
   confirmNewBookers: "Confirm new bookers",
   confirmNewBookersHint: "Someone booking for the first time gets a link to confirm, by email, or by text when they agree to texts. Their confirmation and reminders go once they use it.",
   startedLeads: "Save people who start a booking as leads",

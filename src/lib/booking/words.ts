@@ -47,6 +47,7 @@ export const BOOKING_WORDS = {
   stale: "This page was open too long or too briefly. Check your details and press Book again.",
   tooMany: "Too many tries from this connection. Wait a few minutes, then try again.",
   full: "This page cannot take more bookings today. Please call the business.",
+  repeatOff: "This calendar does not take repeating bookings now. Book one visit, or call the business.", // Task R5d-2
   sensitive: "Leave out card, bank and Social Security numbers, then press Book again.",
   checkFields: "Check the highlighted fields.",
   // Task R5b-3: after a booking
@@ -162,7 +163,8 @@ export type BookingQuestion = { key: string; label: string; type: string; option
 export type BookAnswer =
 // Task R5c-3 (D22): `meeting`, the booking's Google Meet link when Google made it before the answer (null: none, or not yet).
 // Task R5d-1: `pay`, the pay page of a booking held as Pending payment (the page goes there next).
-  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number; with: string | null; meeting: string | null; pay?: string } }
+// Task R5d-2: `series`, a repeating booking's later visits booked (their starts) and those left out because their time was taken.
+  | { ok: true; booked: { startsAt: string; endsAt: string; timeZone: string; reminders: "text" | "email" | null; change: string | null; uid: string; sequence: number; with: string | null; meeting: string | null; pay?: string; series?: { visits: string[]; left: string[] } } }
   | { ok: false; error: string; fieldErrors?: Record<string, string>; taken?: string[]; gone?: boolean };
 
 // ---------------------------------------------------------------- consent (D15): two separate boxes, never ticked for the visitor

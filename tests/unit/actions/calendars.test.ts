@@ -65,6 +65,8 @@ test("saveCalendar sends the settings by their column names, a new one with no i
       rr_mode: "availability",
       // Task R5d-1 (EN505 (4)): a paid booking's balance as an invoice after the visit, left out: on
       balance_invoice: true,
+      // Task R5d-2: the booking page's "Repeat this visit", left out: off [A]
+      repeat_booking: false,
     },
   });
   expect(refresh).toHaveBeenCalledOnce();

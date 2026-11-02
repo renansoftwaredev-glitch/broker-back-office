@@ -10,6 +10,7 @@ import {
   isZone, meetingLink, minutesWords, MONTH_TITLE, monthWeeks, PAY_WORDS, payNowWords, placeWords, priceAmount, priceWords, REFUND_RULE, spanTimes, videoWords, whenWords, ZONES, zoneLabel, zoneTitle,
 } from "@/lib/booking/words";
 import { clock, dayLong, dayShort } from "@/lib/calendars/board";
+import { SERIES_WORDS, seriesWords } from "@/lib/calendars/series";
 import { formatPhone, normalizePhone } from "@/lib/contacts/phone";
 import { addDays, localDate } from "@/lib/time";
 import { cn } from "cn";
@@ -28,7 +29,12 @@ type Service = {
   outreach?: boolean; // Task R6d-2: a prospecting run's calendar: a video meeting, or they call us
   depositCents?: number | null; // Task R5d-1: due now to hold the time (the pay page takes it next)
   payReady?: boolean; // Task R5d-1: false while the business's provider cannot take it (the page says to call, and books nothing)
+  repeat?: boolean; // Task R5d-2: the calendar lets bookers repeat a visit
 };
+// Task R5d-2: the page's repeat choices [A]: every week, 2 or 4 weeks, or every month; 2 to 12 visits
+const REPEATS = { none: null, w1: { freq: "weekly", every: 1 }, w2: { freq: "weekly", every: 2 }, w4: { freq: "weekly", every: 4 }, m1: { freq: "monthly", every: 1 } } as const;
+type RepeatKey = keyof typeof REPEATS;
+const REPEAT_LABELS: Record<RepeatKey, string> = { none: SERIES_WORDS.pageNoRepeat, w1: "Every week", w2: "Every 2 weeks", w4: "Every 4 weeks", m1: "Every month" };
 type Change = { token: string; startsAt: string; endsAt: string; cancelHref: string | null };
 type Props = {
   link: { client: string; calendar: string; once?: string };
@@ -82,6 +88,7 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [booked, setBooked] = useState<Booked | null>(null);
+  const [repeat, setRepeat] = useState<{ key: RepeatKey; count: number }>({ key: "none", count: 6 });
   const [pending, start] = useTransition();
   const heading = useRef<HTMLHeadingElement>(null);
   const grid = useRef<HTMLTableElement>(null);
@@ -193,7 +200,7 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
       try {
         answer = change
           ? await moveTime({ token: change.token, startsAt: slot, timeZone: zone })
-          : await bookTime({ ...link, startsAt: slot, timeZone: zone, ...form, answers, stamp });
+          : await bookTime({ ...link, startsAt: slot, timeZone: zone, ...form, answers, stamp, repeat: repeatOf(repeat) });
       } catch {
         answer = { ok: false, error: change ? BOOKING_WORDS.moveFailed : BOOKING_WORDS.failed };
       }
@@ -497,6 +504,33 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
                   {consent.note}
                 </p>
               </fieldset>
+              {/* Task R5d-2: the repeat, in words, before the booker books */}
+              {service.repeat && !service.depositCents && (
+                <div className="flex flex-col gap-2">
+                  <Field id="repeat" label={SERIES_WORDS.pageRepeat} optional error={null}>
+                    <select id="repeat" className={input} value={repeat.key} aria-describedby={repeat.key === "none" ? undefined : "repeat-words"} onChange={(e) => setRepeat((r) => ({ ...r, key: e.target.value as RepeatKey }))}>
+                      {(Object.keys(REPEATS) as RepeatKey[]).map((k) => (
+                        <option key={k} value={k}>{REPEAT_LABELS[k]}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  {repeat.key !== "none" && (
+                    <>
+                      <Field id="repeat-count" label={SERIES_WORDS.count} error={null}>
+                        <select id="repeat-count" className={input} value={repeat.count} aria-describedby="repeat-words" onChange={(e) => setRepeat((r) => ({ ...r, count: Number(e.target.value) }))}>
+                          {Array.from({ length: 11 }, (_, i) => i + 2).map((n) => (
+                            <option key={n} value={n}>{n}</option>
+                          ))}
+                        </select>
+                      </Field>
+                      <div id="repeat-words" className="flex flex-col gap-1 rounded-lg border bg-secondary px-3.5 py-3 text-sm leading-5">
+                        <p className="font-medium">{repeatWords(repeat, slot, zone)}</p>
+                        <p className="text-muted-foreground">{SERIES_WORDS.pageTaken}</p>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               {problem && (
                 <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2.5 text-sm text-destructive">
                   {problem}
@@ -542,6 +576,20 @@ export function BookingFlow({ link, service, month, prevMonth, nextMonth, zone, 
               <Row term={BOOKING_WORDS.whatLabel}>{[service.name, minutesWords(service.durationMin), priceAmount(service.priceCents)].filter(Boolean).join(", ")}</Row>
               {/* Task R5c-1: who took it, said only now (a round robin calendar's person is chosen at booking) */}
               {booked.with && <Row term={BOOKING_WORDS.withLabel}>{booked.with}</Row>}
+              {/* Task R5d-2: a repeating booking's other visits, and those left out (their time was taken) */}
+              {booked.series && (
+                <Row term="Repeats">
+                  {repeatWords(repeat, booked.startsAt, booked.timeZone)}
+                  <ul className="mt-1 flex flex-col font-normal tabular-nums">
+                    {booked.series.visits.map((v) => (
+                      <li key={v}>{whenWords(v, booked.timeZone)}</li>
+                    ))}
+                  </ul>
+                  {booked.series.left.length > 0 && (
+                    <span className="meta mt-1 block font-normal">{`Left out, the time was taken: ${booked.series.left.map((v) => whenWords(v, booked.timeZone)).join("; ")}`}</span>
+                  )}
+                </Row>
+              )}
               <Row term={BOOKING_WORDS.whereLabel}>
                 {service.outreach ? <OutreachWhere service={service} meeting={booked.meeting} /> : booked.meeting ? <MeetWhere link={booked.meeting} />
                   : service.locationKind === "customer_address" && form.address ? form.address : placeWords(service.locationKind, service.locationText)}
@@ -731,4 +779,16 @@ function Row({ term, children }: { term: string; children: React.ReactNode }) {
       <dd className="font-medium tabular-nums [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
+}
+
+// Task R5d-2: the booker's repeat as the page sends it, and in words ("Every 2 weeks on Tuesday at 9:00 AM, 6 visits")
+function repeatOf(r: { key: RepeatKey; count: number }) {
+  const rule = REPEATS[r.key];
+  return rule ? { ...rule, count: r.count } : null;
+}
+function repeatWords(r: { key: RepeatKey; count: number }, startsAt: string, zone: string): string {
+  const rule = REPEATS[r.key];
+  if (!rule) return "";
+  const local = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(startsAt));
+  return seriesWords({ freq: rule.freq, every: rule.every, month_by: "day", count: r.count }, { day: local.slice(0, 10), time: local.slice(11, 16) });
 }
