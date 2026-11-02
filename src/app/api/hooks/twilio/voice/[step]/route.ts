@@ -105,7 +105,7 @@ import { failureCode } from "@/lib/sync/worker";
 //             receptionist handled (its own transcript is the call's one row, RXa-5)
 // EN536 (I1): a failure inside the app at key, relay, screen or after answers 200 whatever its kind (recorded for Health all the same):
 // Twilio neither retries an action or <Number url> request nor uses the number's fallback for it (task-83-verify.md rows 65-67), so a 500
-// would cut the caller off. key and relay answer the plain fallback, the screen a hang-up, after its apology.
+// would cut the caller off. key, relay and after answer the plain fallback (EN538: after too), the screen a hang-up.
 export const maxDuration = 60;
 
 const MAX_BODY = 65_536; // [A] a voice request is a few kilobytes
@@ -491,13 +491,13 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     return failedInside(
       code,
       (status) =>
-        // RXa-3a, EN536 (I1): the caller is on the line at key and relay: the trouble line and the voicemail; a screen's leg hangs up,
-        // never bridges
+        // RXa-3a, EN536 (I1), EN538: the caller is on the line at key, relay and after: the trouble line and the voicemail, so a message
+        // can always be left; a screen's leg hangs up, never bridges
         status === 200
           ? xml(
-              step === "key" || step === "relay"
+              step === "key" || step === "relay" || step === "after"
                 ? receptionistFallback(voiceUrls())
-                : step === "in" || step === "after"
+                : step === "in"
                   ? sayOnly(FALLBACK_WORDS)
                   : step === "screen"
                     ? HANG_UP

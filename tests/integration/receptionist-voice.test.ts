@@ -586,12 +586,12 @@ test("a database failure at key, relay, screen or after answers 200: the trouble
   const screen = await voice("screen", screenFields(rx, rung, { Digits: "1" }), rx.account.token, "?rec=0");
   screenFails.mockRestore();
   expect(screen).toEqual({ status: 200, body: '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>' });
-  // the screened after: session begin fails, the caller still hears words
+  // the screened after: session begin fails, the caller can still leave a message (EN538)
   const afterFails = failRpc("receptionist_session_begin");
   const after = await voice("after", fields(rx, rung, { DialCallStatus: "no-answer" }), rx.account.token, "?ring=screen");
   afterFails.mockRestore();
   expect(after.status).toBe(200);
-  expect(after.body).toContain(`>${FALLBACK_WORDS}</Say>`);
+  expect(fallbackOf(after.body)).toBe(true);
   // each failure is logged by its code and counted for Health
   expect(logged.filter((line) => line[0] === "twilio voice failed").map((line) => (line[1] as { code: string; step: string }).step)).toEqual(["key", "relay", "screen", "after"]);
   await vi.waitFor(() => expect(failuresOf("DB_08006")).toBe(before + 4), { timeout: 5_000 }); // written after the answer
