@@ -68,7 +68,7 @@ describe("keptPage: what is kept of a page", () => {
   const page = (body: string, head = "<title>Services | Joe's Plumbing</title>") => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`;
 
   it("reads <main> when there is one: never the menus, header, footer, side panels, forms, scripts or hidden parts", () => {
-    const html = page(`<header>Call now</header><nav><a href="/">Home</a> About</nav><main><h1>Drain cleaning</h1><p>We clear drains the same day.</p>
+    const html = page(`<header>Call now</header><nav><a href="/">Home</a> About</nav><div>Spring sale banner.</div><main><h1>Drain cleaning</h1><p>We clear drains the same day.</p>
       <aside>Coupons inside</aside><form><label>Name</label><button>Send</button></form><script>var x = 1;</script><div hidden>Secret</div>
       <p aria-hidden="true">Decor</p></main><footer>Copyright Joe</footer>`);
     expect(keptPage(html, "Joe's Plumbing")).toEqual({ title: "Services | Joe's Plumbing", body: "Drain cleaning\nWe clear drains the same day." });
@@ -257,6 +257,13 @@ describe("loadKnowledge: the seam the brain reads, through the client's scopedDb
     expect(queries.find((q) => q.table === "services")!.filters).toContainEqual(["eq", "active", true]);
     expect(queries.find((q) => q.table === "calendars")!.filters).toContainEqual(["eq", "active", true]);
     expect(queries.find((q) => q.table === "services")!.columns).not.toMatch(/price|deposit/); // never a price (EN514 Q2)
+  });
+  it("past the budget, questions are kept first, then notes, then pages, whatever order they were saved in", async () => {
+    const pages = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, kind: "page", title: null, question: null, body: `${String(i).padStart(2, "0")}${"p".repeat(2_998)}` }));
+    const { db } = fakeDb({ receptionist_knowledge: [...pages, { id: 30, kind: "faq", title: null, question: "Brandon?", body: "Yes." }] });
+    const text = await loadKnowledge(db, { business: "B", timeZone: "UTC" });
+    expect(text).toContain("Q: Brandon?\nA: Yes."); // 60,000 of pages would leave no room if they came first
+    expect(text).not.toContain(`19${"p".repeat(2_998)}`);
   });
   it("a failed read throws with its code", async () => {
     const { db } = fakeDb({}, { table: "receptionist_knowledge", code: "57014" });

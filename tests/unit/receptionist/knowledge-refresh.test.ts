@@ -23,20 +23,22 @@ const page = (id: number, client: number, url: string) => ({ id, client_id: clie
 const answer = (over: Partial<PageResult>): PageResult => ({ url: "", final_url: "", status: 200, fetched_at: "", html: null, sha256: null, hsts: false, code: null, ...over });
 
 test("claims at most a run's pages, reads each within the deadline, and saves each through its own client", async () => {
-  const { admin, calls } = fakeAdmin([page(1, 10, "https://a.example/"), page(2, 20, "https://b.example/x"), page(3, 30, "https://c.example/")]);
+  const { admin, calls } = fakeAdmin([page(1, 10, "https://a.example/"), page(2, 20, "https://b.example/x"), page(3, 30, "https://c.example/"), page(4, 40, "https://d.example/")]);
   const pages: Record<string, PageResult> = {
     "https://a.example/": answer({ html: "<title>A</title><main><p>Plumbing in Tampa.</p></main>" }),
     "https://b.example/x": answer({ status: 0, code: "ROBOTS_DISALLOWED" }),
     "https://c.example/": answer({ status: 0, code: "READER_DEFERRED" }),
+    "https://d.example/": answer({ html: "<main><p>Roofs.</p></main>" }),
   };
   const read = vi.fn(async (url: string) => pages[url]!);
-  expect(await refreshKnowledge({ admin, reader: { robots: vi.fn(), page: read } as unknown as Reader, notAfter: 777 })).toEqual({ read: 1, failed: 1 });
+  expect(await refreshKnowledge({ admin, reader: { robots: vi.fn(), page: read } as unknown as Reader, notAfter: 777 })).toEqual({ read: 2, failed: 1 });
   expect(REFRESH_PAGES_PER_RUN).toBe(5);
   expect(calls[0]).toEqual({ name: "receptionist_knowledge_refresh_claim", args: { p_limit: 5 } });
-  expect(read.mock.calls).toEqual([["https://a.example/", 777], ["https://b.example/x", 777], ["https://c.example/", 777]]);
+  expect(read.mock.calls).toEqual([["https://a.example/", 777], ["https://b.example/x", 777], ["https://c.example/", 777], ["https://d.example/", 777]]);
   expect(calls.slice(1)).toEqual([
     { name: "receptionist_knowledge_refresh_save", args: { p_id: 1, p_title: "A", p_body: "Plumbing in Tampa.", p_code: null, p_client_id: 10 } },
     { name: "receptionist_knowledge_refresh_save", args: { p_id: 2, p_title: null, p_body: null, p_code: "ROBOTS_DISALLOWED", p_client_id: 20 } },
+    { name: "receptionist_knowledge_refresh_save", args: { p_id: 4, p_title: null, p_body: "Roofs.", p_code: null, p_client_id: 40 } },
   ]); // the deferred page saves nothing: its lease ends and a later run reads it
 });
 

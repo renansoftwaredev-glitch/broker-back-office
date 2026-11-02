@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(99);
+select plan(100);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -313,6 +313,11 @@ select is(receptionist_knowledge_refresh_save((select a from fx), (select month2
 reset role;
 select is((select format('%s|%s|%s|%s', body, failures, failure, checked_at = now()) from receptionist_knowledge where id = (select week6 from due)),
           'Old text.|1|ROBOTS_DISALLOWED|t', '... with its old text, the code, and the try''s time');
+update receptionist_knowledge set locked_until = now() + interval '3 minutes', status = 'off', failures = 1 where id = (select month20 from due);
+set local role service_role;
+select is(receptionist_knowledge_refresh_save((select a from fx), (select month20 from due), null, null, 'READER_TIMEOUT'), 'off',
+          'a page turned off stays off through a second failure');
+reset role;
 -- a read that would pass the budget fails with RC010 and keeps the old text
 insert into receptionist_knowledge (client_id, kind, body) select (select a from fx), 'note', repeat('n', 2000) from generate_series(1, 29) n;
 update receptionist_knowledge set locked_until = now() + interval '3 minutes' where id = (select week8 from due);

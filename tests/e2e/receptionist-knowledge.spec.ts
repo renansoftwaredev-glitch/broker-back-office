@@ -181,8 +181,10 @@ test.describe.serial("receptionist knowledge", () => {
 
   test("staff get a 404, and the menu does not offer it", async ({ page }) => {
     await loginWithMfa(page, staff);
-    const response = await page.goto(`/clients/${clientId}/settings/receptionist-knowledge`);
-    expect(response?.status()).toBe(404);
+    await page.goto(`/clients/${clientId}/settings/receptionist-knowledge`);
+    // the page's loading state streams first, so the not-found page comes with a 200: its words say it
+    await expect(page.getByText(/404|could not be found/i).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "Knowledge" })).toHaveCount(0);
     await page.goto(`/clients/${clientId}/settings`);
     await hydrated(page);
     await expect(page.getByRole("link", { name: /^Knowledge/ })).toHaveCount(0);
