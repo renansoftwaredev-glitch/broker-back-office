@@ -140,6 +140,8 @@ insert into call_transcripts (call_id, client_id, source_ref) select id, client_
 -- the receptionist (Task RXa-1; written by definers only): its settings, and one session per client on its call
 insert into receptionist_settings (client_id) select id from clients;
 insert into receptionist_sessions (client_id, call_id, kind, key_sha256) select client_id, id, 'live', sha256(provider_call_id::bytea) from calls;
+-- the receptionist's knowledge (Task RXc-1; written by definers only): one note per client
+insert into receptionist_knowledge (client_id, kind, body) select id, 'note', 'Park behind the shop.' from clients;
 -- conversations (Task R4a-1; written by the messages and calls triggers only): the message above made one per contact; each client's owner
 -- (M on A, M2 on C) stars it. A star has no client_id: its isolation is the conversation's (supabase/tests/conversations.test.sql)
 insert into conversation_stars (user_id, conversation_id)
@@ -630,6 +632,7 @@ select is(
                                  'seed_tests', 'postmaster_entries', 'outreach_gates', 'outreach_source_stops', -- R6c-4: written by their definers and the health and gates jobs only
                                  'outreach_suggestions', -- R6e-1: written by the grading job and outreach_suggestion_decide only
                                  'receptionist_settings', 'receptionist_sessions', -- RXa-1: written by definers only
+                                 'receptionist_knowledge', -- RXc-1: written by its definers only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

@@ -129,6 +129,8 @@ insert into call_transcripts (call_id, client_id, source_ref) select id, client_
 -- the receptionist (Task RXa-1; written by definers only): its settings, and one session per client on its call
 insert into receptionist_settings (client_id) select id from clients;
 insert into receptionist_sessions (client_id, call_id, kind, key_sha256) select client_id, id, 'live', sha256(provider_call_id::bytea) from calls;
+-- the receptionist's knowledge (Task RXc-1; written by definers only): one note per client
+insert into receptionist_knowledge (client_id, kind, body) select id, 'note', 'Park behind the shop.' from clients;
 -- saved replies and Send later (Task R4a-2): one of each per client (the message above made a conversation per contact)
 insert into snippets (client_id, name, body) select id, 'Hello', 'Hi there' from clients;
 insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)

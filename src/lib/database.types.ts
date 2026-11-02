@@ -3093,6 +3093,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"receptionist_knowledge": {
+                  Row: {
+                    "body": string,"chars": number | null,"checked_at": string | null,"client_id": number,"created_at": string,"created_by": string | null,"failure": string | null,"failures": number,"fetched_at": string | null,"id": number,"kind": string,"locked_until": string | null,"question": string | null,"refresh": string | null,"source_url": string | null,"status": string,"title": string | null,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body": string,"chars"?: never,"checked_at"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"failure"?: string | null,"failures"?: number,"fetched_at"?: string | null,"id"?: never,"kind": string,"locked_until"?: string | null,"question"?: string | null,"refresh"?: string | null,"source_url"?: string | null,"status"?: string,"title"?: string | null,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "body"?: string,"chars"?: never,"checked_at"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"failure"?: string | null,"failures"?: number,"fetched_at"?: string | null,"id"?: never,"kind"?: string,"locked_until"?: string | null,"question"?: string | null,"refresh"?: string | null,"source_url"?: string | null,"status"?: string,"title"?: string | null,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "receptionist_knowledge_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"receptionist_sessions": {
                   Row: {
                     "actions": NonNullable<Json>,"ai_cost_microcents": number,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
@@ -5897,6 +5917,23 @@ isOneToOne: false
                            },
 "receptionist_key_rotate":
 { Args: { "p_client_id": number,"p_session": string }; Returns: string
+                           },
+"receptionist_knowledge_refresh_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "business": string,"client_id": number,"id": number,"source_url": string
+            }[]
+                           },
+"receptionist_knowledge_refresh_save":
+{ Args: { "p_body": string,"p_client_id": number,"p_code": string,"p_id": number,"p_title": string }; Returns: string
+                           },
+"receptionist_knowledge_remove":
+{ Args: { "p_client_id": number,"p_id": number }; Returns: undefined
+                           },
+"receptionist_knowledge_save":
+{ Args: { "p_body": string,"p_client_id": number,"p_id": number,"p_kind": string,"p_on": boolean,"p_question": string,"p_refresh": string,"p_source_url": string,"p_title": string }; Returns: number
+                           },
+"receptionist_knowledge_set":
+{ Args: { "p_client_id": number,"p_id": number,"p_on": boolean,"p_refresh": string }; Returns: undefined
                            },
 "receptionist_session_begin":
 { Args: { "p_call_id": number,"p_client_id": number,"p_from": string }; Returns: Json
