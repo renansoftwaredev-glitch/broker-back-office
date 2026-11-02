@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(171);
+select plan(188);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs,
 -- manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The
@@ -535,10 +535,12 @@ select is((select array_agg(x) from appointment_series_held(array[(select s1 fro
           'fix 1 (I3): the board reads which series wait for the booker (no Tell box)');
 reset role;
 -- fix 1 (I8 b): the first visit passes unconfirmed: the visits ahead are cancelled, the booker is told nothing, the team once
-update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = ((select r1 from fx) ->> 'appointment_id')::bigint;
+update appointments set starts_at = now() - interval '14 hours', ends_at = now() - interval '13 hours' where id = ((select r1 from fx) ->> 'appointment_id')::bigint;
 select private.series_tick();
 select is((select array_agg(a.status order by a.series_index) from appointments a where a.series_id = (select s1 from fx)),
-          array['booked', 'cancelled', 'cancelled'], 'fix 1 (I8): a first visit that passed unconfirmed cancels the visits ahead');
+          array['booked', 'cancelled', 'cancelled'], 'fix 1 (I8): a first visit over by more than 12 hours, unconfirmed, cancels the visits ahead');
+select is((select array_agg(distinct a.cancel_reason) from appointments a where a.series_id = (select s1 from fx) and a.status = 'cancelled'),
+          array['The booker did not confirm the booking.'], 'fix 2 (RI1): the reason says the booker did not confirm');
 select is((select status from appointment_series where id = (select s1 from fx)), 'cancelled', 'and the series');
 select is((select count(*) from messages m where m.contact_id = (select contact_id from appointment_series where id = (select s1 from fx)))
           + (select count(*) from private.automation_events e join appointments a on a.id = e.subject_id and e.subject_type = 'appointment'
@@ -559,6 +561,8 @@ reset role;
 select private.series_tick();
 select is((select array_agg(a.status order by a.series_index) from appointments a where a.series_id = (select s1 from fx)),
           array['cancelled', 'cancelled', 'cancelled'], 'fix 1 (I8): the team''s cancel of the held first visit takes the visits ahead with it');
+select is((select array_agg(distinct a.cancel_reason) from appointments a where a.series_id = (select s1 from fx) and a.series_index > 1),
+          array['The team cancelled the first visit, which the booker had not confirmed.'], 'fix 2 (RI1): the reason says the team cancelled the first visit');
 select is((select count(*) from notifications n where n.text like 'Bea New did not confirm%'), 0::bigint, 'with no alert (the team did it)');
 
 -- ---------------------------------------------------------------- 9. who reads and writes
@@ -594,9 +598,19 @@ select ok(not has_function_privilege('authenticated', 'private.series_tick()', '
           'the private ones run only inside the definers and the job');
 select is((select count(*) from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace)
            and p.proname in ('appointment_series_book', 'appointment_series_start', 'appointment_series_change', 'series_tick', 'series_make', 'series_start',
-                             'series_rule', 'series_local_at', 'series_slot_problem', 'series_nearest', 'booking_page_book')
+                             'series_rule', 'series_local_at', 'series_slot_problem', 'series_nearest', 'booking_page_book',
+                             'series_busy_read', 'series_confirm_held', 'appointment_series_held', 'booking_page_full')
            and not coalesce(p.proconfig @> array['search_path=""'], false)), 0::bigint, 'each with search_path ''''');
 select is((select count(*) from pg_proc p where p.proname = 'booking_page_book'), 1::bigint, 'booking_page_book has one signature (no overload)');
+select ok(has_function_privilege('authenticated', 'public.appointment_series_held(bigint[])', 'execute')
+          and not has_function_privilege('anon', 'public.appointment_series_held(bigint[])', 'execute')
+          and not has_function_privilege('service_role', 'public.appointment_series_held(bigint[])', 'execute'),
+          'fix 2 (Rm5): members read which series wait; anon and the service role do not');
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
+set local role authenticated;
+select is((select count(*) from appointment_series_held(array(select id from public.appointment_series))), 0::bigint,
+          'fix 2 (Rm5): another agency''s owner learns nothing of A''s series');
+reset role;
 select is((select schedule || ' ' || command from cron.job where jobname = 'appointment-series'), '*/15 * * * * select private.series_tick()',
           'pg_cron runs the tick every 15 minutes [A]');
 select ok(not exists (select 1 from pg_policies p where p.tablename = 'appointment_series' and p.cmd <> 'SELECT'), 'its only policy reads');
@@ -670,6 +684,90 @@ select is((select count(*) from health_problems h where h.key = 'series_extend:'
           'I6: no Health problem and no alert');
 drop trigger r5d2_boom on appointments;
 drop function public.r5d2_boom();
+
+-- ---------------------------------------------------------------- fix round 2 (EN522)
+-- U: another person of A with an empty week (Monday to Friday 9 to 5) and her own calendar, with Confirm new bookers and repeating on
+insert into auth.users (id) values ('55555555-5555-5555-5555-555555555555');
+insert into agency_members (agency_id, user_id, role) select id, '55555555-5555-5555-5555-555555555555', 'staff' from agencies where name = 'agency-1';
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '55555555-5555-5555-5555-555555555555' from clients where name = 'A';
+insert into availability_schedules (client_id, owner_user_id, name, timezone) select a, '55555555-5555-5555-5555-555555555555', 'U', 'America/Chicago' from fx;
+insert into availability_rules (client_id, schedule_id, weekday, opens, closes)
+  select s.client_id, s.id, d, '09:00'::time, '17:00'::time from availability_schedules s, generate_series(1, 5) d where s.name = 'U';
+insert into calendars (client_id, name, slug, type, owner_user_id, service_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead,
+                       confirm_new_bookers, repeat_booking)
+  select a, v.n, v.s, 'personal', '55555555-5555-5555-5555-555555555555', null, 60, 60, 0, 365, true, true from fx, (values ('U', 'u'), ('Gone', 'gone')) v (n, s);
+insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
+  select k.client_id, k.id, '55555555-5555-5555-5555-555555555555', s.id from calendars k, availability_schedules s where k.slug in ('u', 'gone') and s.name = 'U';
+create function pg_temp.page(p_name text, p_phone text, p_day int, p_time time) returns bigint language sql as $$
+  select (booking_page_book((select id from calendars where slug = 'u'), pg_temp.at((select mon from fx) + p_day, p_time),
+                            jsonb_build_object('name', p_name, 'phone', p_phone, 'email', lower(split_part(p_name, ' ', 1)) || '@example.test'),
+                            'America/Chicago', '{}', sha256(convert_to('confirm-' || p_name, 'UTF8')), null,
+                            '{"freq": "weekly", "every": 1, "count": 3}') ->> 'appointment_id')::bigint
+$$;
+create function pg_temp.line(p_first bigint) returns text[] language sql as $$
+  select array_agg(a.status order by a.series_index) from appointments a where a.series_id = (select series_id from appointments where id = p_first)
+$$;
+set local role service_role;
+select set_config('test.eve', pg_temp.page('Eve New', '+13125550161', 3, '09:00')::text, true);
+select set_config('test.fay', pg_temp.page('Fay New', '+13125550162', 4, '09:00')::text, true);
+select set_config('test.gus', pg_temp.page('Gus New', '+13125550163', 9, '10:00')::text, true);
+select set_config('test.hal', pg_temp.page('Hal New', '+13125550164', 8, '09:00')::text, true);
+reset role;
+-- RI1: started but not over, then over by less than 12 hours: nothing is cancelled
+update appointments set starts_at = now() - interval '30 minutes', ends_at = now() + interval '30 minutes' where id = current_setting('test.eve')::bigint;
+select private.series_tick();
+select is(pg_temp.line(current_setting('test.eve')::bigint), array['booked', 'booked', 'booked'], 'fix 2 (RI1): a first visit under way cancels nothing');
+update appointments set starts_at = now() - interval '3 hours', ends_at = now() - interval '2 hours' where id = current_setting('test.eve')::bigint;
+select private.series_tick();
+select is(pg_temp.line(current_setting('test.eve')::bigint), array['booked', 'booked', 'booked'], 'fix 2 (RI1): nor one over by less than 12 hours [A]');
+-- RI1: a first visit marked Completed is the booker's confirmation: the line goes on, and its next visit is announced
+update appointments set starts_at = now() - interval '3 hours', ends_at = now() - interval '2 hours', status = 'completed' where id = current_setting('test.fay')::bigint;
+select private.series_tick();
+select is(pg_temp.line(current_setting('test.fay')::bigint), array['completed', 'booked', 'booked'], 'fix 2 (RI1): Completed keeps the visits ahead');
+select is(pg_temp.events('appointment.booked', (select a.id from appointments a where a.series_id = (select series_id from appointments where id = current_setting('test.fay')::bigint) and a.series_index = 2)),
+          1::bigint, 'and announces the next one');
+select is((select count(*) from private.booking_confirms f where f.appointment_id = current_setting('test.fay')::bigint and f.held), 0::bigint, 'its wait is over');
+select is(pg_temp.events('appointment.booked', current_setting('test.fay')::bigint), 0::bigint, 'with no confirmation for the visit that is over');
+-- RI1: a No-show is a lapse: the visits ahead are cancelled and the team is told once
+update appointments set status = 'no_show' where id = current_setting('test.gus')::bigint;
+select private.series_tick();
+select private.series_tick();
+select is(pg_temp.line(current_setting('test.gus')::bigint), array['no_show', 'cancelled', 'cancelled'], 'fix 2 (RI1): a No-show cancels the visits ahead');
+select is((select count(*) from notifications n where n.text = 'Gus New did not confirm their repeating booking, so its 2 visits ahead were cancelled.'), 1::bigint,
+          'and tells the team once');
+-- RI1: a later visit the team confirmed confirms the line: nothing is cancelled, and the waiting first visit is announced
+select pg_temp.as_m();
+select appointment_status_set((select a.id from appointments a where a.series_id = (select series_id from appointments where id = current_setting('test.hal')::bigint) and a.series_index = 2), 'confirmed');
+reset role;
+select private.series_tick();
+select is(pg_temp.line(current_setting('test.hal')::bigint), array['booked', 'confirmed', 'booked'], 'fix 2 (RI1): a visit the team confirmed keeps the line');
+select is(pg_temp.events('appointment.booked', current_setting('test.hal')::bigint), 1::bigint, 'and its first visit, ahead, is announced now');
+-- Rm1: a line split from a later visit while the old series still holds one: one announcement at a time
+select pg_temp.as_m();
+update fx set s4 = (appointment_series_book((select id from calendars where slug = 'u'), pg_temp.at((select mon from fx) + 2, '11:00'), (select ka from fx), null, null,
+                                            '55555555-5555-5555-5555-555555555555', null, null, null, false, '{"freq":"weekly","every":1,"weekdays":[3],"count":6}', 'skip')
+                    ->> 'series_id')::bigint;
+select set_config('test.rm1', pg_temp.visit((select s4 from fx), 3)::text, true);
+select appointment_series_change(pg_temp.visit((select s4 from fx), 3), 'following', 'move', pg_temp.at((select mon from fx) + 16, '12:00'));
+select appointment_cancel(pg_temp.visit((select s4 from fx), 1));
+reset role;
+select private.series_tick();
+select is(array[pg_temp.events('appointment.booked', pg_temp.visit((select s4 from fx), 2)), pg_temp.events('appointment.booked', current_setting('test.rm1')::bigint)],
+          array[1, 0]::bigint[], 'fix 2 (Rm1): the old series'' next visit is announced, the split line''s waits');
+-- Rm5: a series whose calendar was removed stops with BK002 and says what can be done
+select pg_temp.as_m();
+update fx set s4 = (appointment_series_book((select id from calendars where slug = 'gone'), pg_temp.at((select mon from fx) + 3, '14:00'), (select ka from fx), null, null,
+                                            '55555555-5555-5555-5555-555555555555', null, null, null, false, '{"freq":"weekly","every":1,"weekdays":[4]}', 'skip')
+                    ->> 'series_id')::bigint;
+select appointment_cancel(pg_temp.visit((select s4 from fx), 5));
+reset role;
+delete from calendars where slug = 'gone';
+update appointment_series s set checked_at = null where s.id = (select s4 from fx);
+select private.series_tick();
+select is((select problem from appointment_series where id = (select s4 from fx)), 'BK002', 'fix 2 (Rm5): a removed calendar stops the series (BK002)');
+select is((select count(*) from notifications n where n.user_id = '11111111-1111-1111-1111-111111111111'
+           and n.text = 'A repeating booking for Kim Avery stopped adding visits: its calendar was removed. Cancel its visits ahead and book again on another calendar.'),
+          1::bigint, 'and the team reads what can be done');
 
 -- I7: visits past the time Google Calendar is read are marked (the plan says they were checked against the calendar only)
 update calendars set max_days_ahead = 30 where client_id = (select a from fx);

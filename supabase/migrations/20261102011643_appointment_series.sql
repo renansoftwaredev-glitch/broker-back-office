@@ -38,6 +38,10 @@
 --  a series a member makes is the staff's, and the booking page's day cap counts a series once (I5, private.booking_page_full); the plan
 --  marks visits past the days Google Calendar is read (I7); the page takes only its own cadences (M3); a visit being moved does not count
 --  against its person's day cap (M8, private.calendar_rule_broken's p_ignore).
+--  Fix round 2 (EN522): the tick, not the trigger, decides a line waiting on Confirm new bookers: a visit of the line the team confirmed or
+--  marked Completed is the booker's confirmation (the wait ends; a waiting visit still ahead is announced then, one that is over is not);
+--  a lapse only once the waiting visit is over by 12 hours [A], or a No-show; a lapse, or the team's cancel of the waiting visit, cancels
+--  the line's held visits ahead (never one already announced), and a lapse tells the team once; one announcement candidate per line (Rm1).
 
 -- ---------------------------------------------------------------- 1. the series
 
@@ -388,7 +392,6 @@ declare
   v_read timestamptz;
 begin
   select * into c from public.calendars k where k.client_id = s.client_id and k.id = s.calendar_id;
-  v_read := private.series_busy_read(s.client_id, s.assigned_user_id);
   if not found then
     raise exception 'calendar not found' using errcode = 'BK002';
   end if;
@@ -396,6 +399,7 @@ begin
      or not exists (select 1 from public.calendar_members cm where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = s.assigned_user_id) then
     raise exception 'not a member of this calendar' using errcode = 'BK007';
   end if;
+  v_read := private.series_busy_read(s.client_id, s.assigned_user_id);
   v_ahead := (select count(*) from public.appointments a where a.series_id = s.id and a.status in ('booked', 'confirmed') and a.starts_at > now());
   loop
     v_local := private.series_local_at(s, v_n + 1);
@@ -733,14 +737,16 @@ grant execute on function public.appointment_series_change(bigint, text, text, t
 
 -- ---------------------------------------------------------------- 6. the tick (pg_cron, every 15 minutes [A])
 
--- (0) The holds of visits no longer booked ahead go (fix 1, M12). (1) A line waiting on Confirm new bookers whose waiting visit is no longer
--- booked ahead (the team cancelled it, or it passed unconfirmed) has its visits ahead cancelled, silently: they were never announced, so no
--- event and no message reaches the booker, and series_quiet keeps the team's alerts to none; a lapse tells the team once (fix 1, I8). (2)
+-- (0) The holds of visits no longer booked ahead go (fix 1, M12). (1) A line waiting on Confirm new bookers (fix 1, I8; fix 2, RI1): a visit
+-- of the line the team confirmed or marked Completed is the booker's confirmation, so the wait ends (its waiting visit, if still ahead, is
+-- announced now; one that is over gets no confirmation); a waiting visit the team cancelled, a No-show, or one still booked 12 hours [A]
+-- after it ended cancels the line's held visits ahead, silently (never announced: no event and no message reaches the booker; series_quiet:
+-- no team alert), with a reason that names the case, and a lapse (No-show or no confirmation) tells the team once. (2)
 -- Problems of series no longer on (cancelled, ended, gone, a deleted client's) close (fix 1, I2). (3) Each series' next held visit is
 -- announced (appointment.booked: its confirmation and reminders) once no announced visit of its line is ahead of it (fix 1, I1, M1) and it
 -- starts within 60 days [A], never while a visit of its line waits on Confirm new bookers or a deposit. (4) Series that are on make their
 -- next visits (private.series_make), the least recently checked first, 100 a tick [A], each on its own: a deadlock, a serialization
--- failure or a lock or statement timeout waits for the next tick (fix 1, I6); any other failure keeps the code (problem), tells the
+-- failure or a lock timeout waits for the next tick (fix 1, I6); any other failure keeps the code (problem), tells the
 -- client's owners and admins once per code, and opens a Health problem (series_extend:<id>, kept open against the health check's sweep by
 -- private.health_problems_keep_manual) until the series adds visits again or is no longer on.
 create function private.series_tick() returns void
@@ -762,20 +768,41 @@ begin
   where a.id = h.appointment_id and not (a.status in ('booked', 'confirmed') and a.starts_at > now());
 
   for r in
-    select distinct on (l.line) l.line, b.id as visit, b.client_id, b.contact_id, b.status in ('booked', 'confirmed') as lapsed
+    select f.appointment_id as visit, b.client_id, b.contact_id, b.status in ('booked', 'confirmed') and b.starts_at > now() as ahead
     from private.booking_confirms f
     join public.appointments b on b.id = f.appointment_id
     cross join lateral (select coalesce(y.root_id, y.id) as line from public.appointment_series y where y.id = b.series_id) l
-    where f.held and not (b.status in ('booked', 'confirmed') and b.starts_at > now())
+    where f.held
+      and exists (select 1 from public.appointments c join public.appointment_series z on z.id = c.series_id
+                  where coalesce(z.root_id, z.id) = l.line and c.status in ('confirmed', 'completed'))
+  loop
+    update private.booking_confirms f set held = false where f.appointment_id = r.visit;
+    if r.ahead then
+      perform private.engine_emit(r.client_id, 'appointment.booked', 'appointment', r.visit, r.contact_id, '{"match": {}}');
+    end if;
+  end loop;
+
+  for r in
+    select distinct on (l.line) l.line, b.id as visit, b.client_id, b.contact_id, b.status <> 'cancelled' as lapsed
+    from private.booking_confirms f
+    join public.appointments b on b.id = f.appointment_id
+    cross join lateral (select coalesce(y.root_id, y.id) as line from public.appointment_series y where y.id = b.series_id) l
+    where f.held
+      and (b.status in ('cancelled', 'no_show') or (b.status = 'booked' and b.ends_at + interval '12 hours' <= now()))
       and exists (select 1 from public.appointments a join public.appointment_series z on z.id = a.series_id
+                  join private.series_holds x on x.appointment_id = a.id
                   where coalesce(z.root_id, z.id) = l.line and a.status in ('booked', 'confirmed') and a.starts_at > now())
     order by l.line, b.starts_at
   loop
     perform set_config('trifecta.series_quiet', 'on', true);
     with gone as (
-      update public.appointments a set status = 'cancelled', cancel_reason = 'The booker did not confirm the booking.'
+      update public.appointments a
+      set status = 'cancelled',
+          cancel_reason = case when r.lapsed then 'The booker did not confirm the booking.'
+                               else 'The team cancelled the first visit, which the booker had not confirmed.' end
       from public.appointment_series z
       where z.id = a.series_id and coalesce(z.root_id, z.id) = r.line and a.status in ('booked', 'confirmed') and a.starts_at > now()
+        and exists (select 1 from private.series_holds x where x.appointment_id = a.id) -- held: never announced, so no event reaches a workflow
       returning a.id
     )
     select count(*) into v_n from gone;
@@ -800,12 +827,13 @@ begin
 
   for r in
     select n.id, n.client_id, n.contact_id
-    from (select distinct on (h.series_id) a.id, a.client_id, a.contact_id, a.starts_at, h.series_id
+    from (select distinct on (l.line) a.id, a.client_id, a.contact_id, a.starts_at, l.line -- fix 2 (Rm1): one candidate per line
           from private.series_holds h join public.appointments a on a.id = h.appointment_id
+          cross join lateral (select coalesce(y.root_id, y.id) as line from public.appointment_series y where y.id = h.series_id) l
           where a.status in ('booked', 'confirmed') and a.starts_at > now()
-          order by h.series_id, a.starts_at, a.id) n
+          order by l.line, a.starts_at, a.id) n
     join public.clients k on k.id = n.client_id and k.deleted_at is null
-    cross join lateral (select coalesce(y.root_id, y.id) as line from public.appointment_series y where y.id = n.series_id) l
+    cross join lateral (select n.line) l
     where n.starts_at <= now() + interval '60 days'
       and not exists (select 1 from public.appointments b join public.appointment_series y on y.id = b.series_id
                       where coalesce(y.root_id, y.id) = l.line and b.status in ('booked', 'confirmed') and b.starts_at > now()
@@ -840,9 +868,12 @@ begin
       end if;
     exception when others then
       v_code := left(regexp_replace(upper(sqlstate), '[^A-Z0-9_]', '_', 'g'), 64);
-      if v_code in ('40P01', '40001', '55P03', '57014') then
+      -- a deadlock, a serialization failure or a lock timeout: tried again next tick
+      -- ponytail: a statement timeout or a cancel (57014, query_canceled) is not caught by WHEN OTHERS, and catching it would swallow a
+      -- real cancel: it ends the whole tick, and the next tick starts again from the least recently checked series
+      if v_code in ('40P01', '40001', '55P03') then
         update public.appointment_series x set checked_at = now() where x.id = s.id;
-        continue; -- a deadlock, a serialization failure, a lock or statement timeout: tried again next tick
+        continue;
       end if;
       update public.appointment_series x set problem = v_code, problem_at = coalesce(x.problem_at, now()), checked_at = now() where x.id = s.id;
       insert into public.health_problems as h (key, words, todo)
