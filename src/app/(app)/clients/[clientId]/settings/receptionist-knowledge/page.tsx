@@ -1,0 +1,46 @@
+import { notFound } from "next/navigation";
+import { type KnowledgeRow, KnowledgeSettings } from "@/components/receptionist/knowledge";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { isStatusOnly } from "@/lib/automation/content";
+import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "Receptionist knowledge" };
+// Add a page and Read again read the client's site inside their Server Action (READ_BUDGET_MS, 45 s)
+export const maxDuration = 60;
+
+// Settings → Receptionist → Knowledge (Task RXc-1; spec rx-receptionist-spec.md §8.6, §17): what the receptionist answers callers from.
+// Owners and admins only; anyone else gets a 404 (the database lets staff add questions and notes, off, for the gaps of RXc-2). Read with
+// the member's own session. Never for a funding, credit-repair or healthcare business (RC001: the receptionist is never theirs).
+export default async function ReceptionistKnowledgePage({ params }: PageProps<"/clients/[clientId]/settings/receptionist-knowledge">) {
+  const clientId = parseId((await params).clientId);
+  const [client, powers] = await Promise.all([getClient(clientId), getClientPowers(clientId)]);
+  if (!powers.admin) notFound();
+  const supabase = await createServerSupabase();
+  const [entries, hours, services, calendars, pack] = await Promise.all([
+    supabase
+      .from("receptionist_knowledge")
+      .select("id, kind, title, question, body, source_url, refresh, status, fetched_at, failure, chars")
+      .eq("client_id", clientId)
+      .order("id"),
+    supabase.from("client_business_hours").select("weekday, opens, closes").eq("client_id", clientId),
+    supabase.from("services").select("name, duration_min").eq("client_id", clientId).eq("active", true).order("sort").order("name"),
+    supabase.from("calendars").select("name, location_kind").eq("client_id", clientId).eq("active", true).order("name"),
+    client.pack_key ? supabase.from("packs").select("definition").eq("key", client.pack_key).eq("version", client.pack_version ?? 0).maybeSingle() : null,
+  ]);
+  const flags = (pack ? (row(pack, "load the pack") as { definition: { compliance_flags?: unknown } } | null)?.definition?.compliance_flags : null) ?? [];
+  const unavailable = isStatusOnly(client.pack_key) || (Array.isArray(flags) && flags.includes("hipaa")) ? CODE_MESSAGES.RC001! : null;
+  return (
+    <KnowledgeSettings
+      clientId={clientId}
+      timeZone={client.timezone}
+      unavailable={unavailable}
+      entries={rows(entries, "load the knowledge base").map((e) => ({ ...e, chars: e.chars ?? 0 })) as KnowledgeRow[]}
+      facts={{
+        hours: rows(hours, "load the business hours"),
+        services: rows(services, "load the services"),
+        calendars: rows(calendars, "load the calendars"),
+      }}
+    />
+  );
+}

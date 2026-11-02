@@ -28,9 +28,15 @@ function testReader(base: string): Reader {
   return createReader({ request: viaMock, httpRequest: viaMock as unknown as typeof http.request });
 }
 
-/** A fresh reader (its robots.txt answers and turns last one run) and the speed test, for one run of the worker. */
+/** A fresh reader (its robots.txt answers and turns last one run): the site mock's when AUDIT_SITE_BASE_URL is set (refused in production,
+ *  Task 89). Task RXc-1: the receptionist's knowledge pages are read with it too. */
+export function siteReader(): Reader {
+  const base = testBase("AUDIT_SITE_BASE_URL");
+  return base ? testReader(base) : createReader();
+}
+
+/** A fresh reader and the speed test, for one run of the worker. */
 export function auditServices(): AuditServices {
-  const base = testBase("AUDIT_SITE_BASE_URL"); // refused in production (Task 89)
   const key = process.env.AUDIT_GOOGLE_API_KEY?.trim();
   let claude: ReturnType<typeof answerClient> = null;
   try {
@@ -39,7 +45,7 @@ export function auditServices(): AuditServices {
     claude = null; // a test override left on in production: refused and logged by testBase; the check reads "not set up"
   }
   return {
-    reader: base ? testReader(base) : createReader(),
+    reader: siteReader(),
     speed: key ? (url) => runSpeedTest(url, key) : null,
     answers: claude ? (input, notAfter) => runAnswerCheck(input, claude, notAfter) : null,
   };

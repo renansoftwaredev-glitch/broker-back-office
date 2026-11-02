@@ -202,6 +202,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     ],
   },
   {
+    label: "Receptionist",
+    pages: [
+      // Task RXc-1: what the receptionist answers callers from; owners and admins only (the database lets staff add questions and notes, off);
+      // never for funding and credit repair, which have no receptionist (RC001)
+      { slug: "receptionist-knowledge", label: "Knowledge", does: "What the receptionist tells callers: questions and answers, notes and pages of your website.", admin: true, notPacks: FUNDING_AND_CREDIT },
+    ],
+  },
+  {
     label: "Prospecting",
     pages: [
       // Task R6c-2: Trifecta's own account's outreach domains and mailboxes; never another account's menu (fix round 1, EN456 I1; the database
