@@ -2215,7 +2215,7 @@ test.describe.serial("workflows", () => {
     await axe(page);
     // every preview open
     for (const preview of await page.getByRole("button", { name: /^Preview: / }).all()) await preview.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(36); // Task 101 the estimate-opened call, the low-star alert and the late-cancel refill; a client on no pack: every pack's templates but the agency's billing one (95-3 review m7); Task 33 added the review reply; Task 35 the invoice reminders and the deposit; Task 36 the estimate follow-up; Task 37 the four subscription and failed-payment templates; Task 100 the yearly renewal notice, the reply alert and the nine section-5 templates; Task R6b-2 the shared win-back of 2 emails (the prospecting sequence is the agency's own client's only)
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(37); // Task R5d-4 the job-estimate packs' On the way text; Task 101 the estimate-opened call, the low-star alert and the late-cancel refill; a client on no pack: every pack's templates but the agency's billing one (95-3 review m7); Task 33 added the review reply; Task 35 the invoice reminders and the deposit; Task 36 the estimate follow-up; Task 37 the four subscription and failed-payment templates; Task 100 the yearly renewal notice, the reply alert and the nine section-5 templates; Task R6b-2 the shared win-back of 2 emails (the prospecting sequence is the agency's own client's only)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());

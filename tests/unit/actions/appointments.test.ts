@@ -30,6 +30,17 @@ test("marks how it went, or that it is on again, through appointment_status_set"
   expect(await markAppointment({ id: 9, status: "done" as never })).toMatchObject({ ok: false, fieldErrors: { status: "Choose how it went" } });
 });
 
+// Task R5d-4: one of the client's own statuses goes with the status it sits under; nothing sits under cancelled
+test("a custom status goes with its system status; never with a cancel", async () => {
+  expect(await markAppointment({ id: 9, status: "confirmed", customId: 4 })).toEqual({ ok: true, data: { id: 9 } });
+  expect(fake.one("rpc.appointment_status_set").payload).toEqual({ p_id: 9, p_status: "confirmed", p_custom: 4 });
+  expect(await markAppointment({ id: 9, status: "cancelled", customId: 4 })).toMatchObject({ ok: false, fieldErrors: { status: "Choose how it went" } });
+  expect(fake.calls.map((c) => c.key)).not.toContain("rpc.appointment_cancel");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.appointment_status_set", failure("BK037"));
+  expect(await markAppointment({ id: 9, status: "confirmed", customId: 4 })).toEqual({ ok: false, error: "That status is no longer offered. Choose another." });
+});
+
 test("cancelled goes through appointment_cancel", async () => {
   expect(await markAppointment({ id: 9, status: "cancelled" })).toEqual({ ok: true, data: { id: 9 } });
   expect(fake.one("rpc.appointment_cancel").payload).toEqual({ p_id: 9 });

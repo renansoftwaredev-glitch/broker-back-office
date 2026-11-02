@@ -48,6 +48,7 @@ const CORE_TRIGGERS = {
   "appointment.no_show": "Appointment no-show",
   "appointment.completed": "Appointment completed",
   "appointment.cancelled": "Appointment cancelled", // Task 101
+  "appointment.status_changed": "Appointment status changes", // Task R5d-4
   // Task 29
   "a2p.status_changed": "Texting registration changed",
   // Task 30
@@ -502,6 +503,25 @@ describe("Deal has not moved (Task 79)", () => {
   });
 });
 
+// Task R5d-4 (D23): one of the client's own appointment statuses, named by its key (kept through renames), as a stage is
+describe("Appointment status changes (Task R5d-4)", () => {
+  const spec = triggerSpec("appointment.status_changed");
+  const names = describeNames([], [], undefined, undefined, undefined, [{ key: "on_the_way", name: "On the way" }]);
+  test("it takes one status by key, exactly as stored (matched in SQL as params <@ match)", () => {
+    expect(spec?.subjects).toEqual(["appointment", "contact"]);
+    expect(spec?.fields.map((field) => [field.key, field.input])).toEqual([["status_key", "appointment_status"]]);
+    expect(spec?.params.safeParse({ status_key: "on_the_way" }).success).toBe(true);
+    expect(spec?.params.safeParse({}).success).toBe(false); // a status is chosen: the main ones have their own triggers
+    expect(spec?.params.safeParse({ status_key: " on_the_way" }).success).toBe(false);
+    expect(spec?.params.safeParse({ status_key: "on_the_way", extra: 1 }).success).toBe(false);
+  });
+  test("it says the status's name, or that the client does not have it, never its key", () => {
+    expect(spec?.describe({ status_key: "on_the_way" }, names)).toBe('An appointment\'s status changes to "On the way"');
+    expect(spec?.describe({ status_key: "arrived" }, names)).toBe("An appointment's status changes to a status this client does not have");
+    expect(spec?.describe({ status_key: "on_the_way" })).toBe("An appointment's status changes to one chosen status");
+  });
+});
+
 // What a trigger's params hold is matched exactly in SQL (params <@ match), so a schema may refuse a value but never change it (EN20).
 const TRIGGER_SAMPLES: [string, unknown][] = [
   ["contact.created", {}],
@@ -530,6 +550,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["appointment.completed", {}],
   ["appointment.cancelled", {}], // Task 101
   ["appointment.cancelled", { late: true }],
+  ["appointment.status_changed", { status_key: "on_the_way" }], // Task R5d-4
   ["a2p.status_changed", {}],
   ["message.replied", {}],
   ["call.missed", {}],

@@ -81,6 +81,8 @@ const TYPES: Record<string, Type> = {
   // apart. Fix round 1 (review M9): the bar's win-back allows 2 emails now, as the spec asks; winback_2 is linted as a reactivation because
   // it is started once for a list (winback_start, one at a time per template), not per contact, so the ask-once tag (Q15) is not its guard
   prospecting_3: "outreach",
+  // Task R5d-4 (D23): the job-estimate packs' text when the team sets "On the way" (one transactional text, once per change)
+  on_the_way: "notice",
   winback_2: "reactivation",
 };
 // Task 101: the agency is paid through its own event (agency.payment_received), which its dunning's payment goal is.

@@ -490,7 +490,7 @@ test("the snapshot holds the module statuses, pack version and catalog date, and
   expect(c.modules.map((m) => m.key)).toEqual([...MODULE_KEYS]);
   expect(c.modules[0]).toEqual({ key: "crm", name: "CRM and pipelines", status: "live", delivered_on: "trifecta", roadmap: "the core CRM" });
   expect(c.modules.find((m) => m.key === "inbox")).toEqual({ key: "inbox", name: "Conversations inbox and texting", status: "planned", delivered_on: null, roadmap: "the conversations inbox" });
-  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 19 }, CATALOG_CHECKED]); // Task R5c-3: every pack one version up (the video link in the shared appointment reminders)
+  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 20 }, CATALOG_CHECKED]); // Task R5c-3: every pack one version up (the video link in the shared appointment reminders); Task R5d-4: the job-estimate packs (the On the way text)
   expect(JSON.stringify(c)).not.toMatch(/ai_scripts|evidence/);
   expect(build({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack }).blockers).toEqual([]);
 });

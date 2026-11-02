@@ -235,7 +235,7 @@ test.describe.serial("calendar page", () => {
     await open(page, `${base()}?view=list&from=${ids.d1}&to=${ids.d2}`);
     const table = main(page).getByRole("table", { name: "Appointments" });
     await expect(table.getByRole("row")).toHaveCount(5); // the header, Otto, Kim twice, Ana (cancelled) on the next day
-    await main(page).getByLabel("Status").selectOption("cancelled");
+    await main(page).getByLabel("Status", { exact: true }).selectOption("cancelled"); // Task R5d-4: each row has its own "Status of …"
     await expect(table.getByRole("row")).toHaveCount(2);
     await expect(table).toContainText("Ana Staffcal");
     await axe(page);

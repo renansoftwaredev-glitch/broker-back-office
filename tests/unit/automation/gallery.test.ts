@@ -112,6 +112,7 @@ test("a shared template appears once, under For every business", () => {
     ["HVAC", "Seasonal tune-up reminder"],
     ["Job / estimate business", "Deposit when a job is won"],
     ["Job / estimate business", "Lost estimate win-back"],
+    ["Job / estimate business", "On the way text"], // Task R5d-4
     ["Job / estimate business", "Payment link when a job is done"],
     ["Law firm", "Conflict check notice"],
     ["Membership business", "New member welcome"],
@@ -215,6 +216,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "appointment.changed": { params: {}, reads: "Starts when an appointment's time changes." },
   "appointment.no_show": { params: {}, reads: "Starts when an appointment is marked no-show." },
   "appointment.completed": { params: {}, reads: "Starts when an appointment is marked completed." },
+  "appointment.status_changed": { params: { status_key: "on_the_way" }, reads: "Starts when an appointment's status changes to one chosen status." }, // Task R5d-4
   "appointment.cancelled": { params: { late: true }, reads: "Starts when an appointment is cancelled less than 2 days ahead." }, // Task 101
   "a2p.status_changed": { params: {}, reads: "Starts when the texting registration changes status." },
   "message.replied": { params: {}, reads: "Starts when a contact replies." },
@@ -358,7 +360,7 @@ test("the funding and credit repair templates show only for clients on that pack
       "payment_receipt", "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "low_star_review_alert", "reply_alert",
       "winback_2", "renewal_notice_annual", "agency_a2p_status",
       "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "prospecting_3", "agency_sales_checklists", "second_visit_rebook", "late_cancel_refill", "lead_nurture", "referral_ask",
-      "seasonal_tune_up", "deposit_on_won", "win_back_lost", "payment_link_on_complete", "conflict_check_notice", "member_welcome", "win_back_lapsed", "storm_check_in",
+      "seasonal_tune_up", "deposit_on_won", "win_back_lost", "on_the_way", "payment_link_on_complete", "conflict_check_notice", "member_welcome", "win_back_lapsed", "storm_check_in",
     ]);
   }
   expect(galleryFor(packs, "funding").find((t) => t.key === "funding_status_check")?.category).toBe("Funding brokerage");

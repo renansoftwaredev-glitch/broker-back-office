@@ -133,7 +133,7 @@ describe("calendar board", () => {
     expect(freeLabel(cell, "America/Chicago")).toBe("Book 2:00 PM");
     expect(freeName(cell, "America/Chicago", who)).toBe("Book 2:00 PM, Friday, October 23: Install estimate with dana@example.test");
     const a = {
-      title: "Diagnostic visit", status: "booked", day: "2026-10-22", when: "8:00 to 9:00 AM", startsAt: "2026-10-22T13:00:00.000Z",
+      title: "Diagnostic visit", status: "booked", statusName: "Booked", day: "2026-10-22", when: "8:00 to 9:00 AM", startsAt: "2026-10-22T13:00:00.000Z",
       contact: { id: 1, name: "Terrence Sandoval", phone: null, email: null }, calendar: { id: 2, name: "Diagnostic visit", color: "blue" },
       person: { userId: "m", email: "marcus@example.test" },
     };
@@ -141,6 +141,8 @@ describe("calendar board", () => {
     expect(agendaName(a, "America/Chicago")).toBe("8:00 AM, Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, booked");
     // Task R5c-1 (C193): an appointment whose person left the account is flagged in its name too
     expect(appointmentName({ ...a, left: true })).toBe("Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, assigned to someone who left this account, booked");
+    // Task R5d-4: its status as the client says it (one of its own, or a renamed main status)
+    expect(appointmentName({ ...a, statusName: "On the way" })).toBe("Terrence Sandoval, Diagnostic visit, Thursday, October 22, 8:00 to 9:00 AM, with marcus@example.test, on the way");
   });
 
   it("reads ids in chunks, and says when a view stopped at its cap (fix round 1, M5)", () => {

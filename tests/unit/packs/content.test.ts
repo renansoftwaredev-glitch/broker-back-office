@@ -850,7 +850,7 @@ test("every base pack inherits the shared templates; ai-agency adds its two chec
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
   expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "lead_nurture", "agency_a2p_status", "agency_contract_signed", "agency_dunning", "agency_onboarding_checklists", "agency_sales_checklists", "prospecting_3"].sort()); // Task R6b-2: prospecting_3
   // Task 100c: the templates each pack was missing (template research, section 5), after the shared ones, base's first
-  const JOB = [...SHARED_KEYS, "payment_link_on_complete", "deposit_on_won", "referral_ask", "win_back_lost"];
+  const JOB = [...SHARED_KEYS, "payment_link_on_complete", "deposit_on_won", "referral_ask", "win_back_lost", "on_the_way"]; // Task R5d-4: on_the_way
   const own: Record<string, string[]> = {
     appointment: [...SHARED_KEYS, "second_visit_rebook", "late_cancel_refill"],
     b2b: [...SHARED_KEYS, "lead_nurture"],
@@ -1312,7 +1312,8 @@ test("every pack carries Task 30's templates as version 4 or later, and every pa
     const en405 = ["job-estimate", "hvac", "plumbing", "membership"].includes(p.key) ? 1 : 0;
     const c200 = 1; // Task C200: every pack (the shared appointment reminders: the change links, the email confirmation beside the text)
     const r5c3 = 1; // Task R5c-3: every pack (the shared appointment reminders: the booking's video link, D22 and C245)
-    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405 + c200 + r5c3); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    const r5d4 = JOB_ESTIMATE(p.key) ? 1 : 0; // Task R5d-4: the job-estimate packs (the On the way text, D23)
+    expect(p.version, p.key).toBe(before + (["funding", "credit-repair"].includes(p.key) ? 0 : 1) + 1 + (p.services ? 1 : 0) + en405 + c200 + r5c3 + r5d4); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
   }
 });
 
