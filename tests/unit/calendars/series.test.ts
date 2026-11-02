@@ -59,6 +59,8 @@ test("a saved series' words: its first place moved by its shift", () => {
   expect(savedSeriesWords({ ...row, shift: "15:30:00" })).toBe("Every week on Tuesday at 12:30 AM, with no end date"); // past midnight: the next day
   expect(savedSeriesWords({ ...row, shift: "-10:00:00" })).toBe("Every week on Sunday at 11:00 PM, with no end date"); // before midnight: the day before
   expect(savedSeriesWords({ ...row, anchor_local: "2026-11-09 09:00:00", until_on: "2027-03-01" })).toBe("Every week on Monday at 9:00 AM, until Mar 1, 2027");
+  // "this and following" from place 2 of 6: the new series says its own 5 visits
+  expect(savedSeriesWords({ ...row, shift: "01:00:00", max_count: 6, first_index: 2 })).toBe("Every week on Monday at 10:00 AM, 5 visits");
 });
 
 test("times and reasons in words", () => {

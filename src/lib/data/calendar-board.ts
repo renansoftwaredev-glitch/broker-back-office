@@ -161,7 +161,7 @@ export async function getCalendarBoard(clientId: number, timeZone: string, query
       supabase.from("booking_payments").select("appointment_id, state, held, hold_until, deposit_cents, balance_cents, refund_code, balance_invoice_id").eq("client_id", clientId).in("appointment_id", ids))),
     // Task R5d-2: repeating bookings' rules (their words) and whether one stopped adding visits
     Promise.all(chunk(seriesIds, ID_CHUNK).map((ids) =>
-      supabase.from("appointment_series").select("id, freq, every, weekdays, month_by, until_on, max_count, anchor_local, shift, problem").eq("client_id", clientId).in("id", ids))),
+      supabase.from("appointment_series").select("id, freq, every, weekdays, month_by, until_on, max_count, anchor_local, shift, first_index, problem").eq("client_id", clientId).in("id", ids))),
   ]);
   const seriesById = new Map(series.flatMap((read) => rows(read, "load the repeating bookings")).map((s) => [s.id, s]));
   const payById = new Map(pays.flatMap((read) => rows(read, "load the bookings' deposits")).map((p) => [p.appointment_id, p]));

@@ -53,7 +53,7 @@ export function seriesWords(rule: SeriesRule, first: { day: string; time: string
 /** A saved series' rule and first visit (the board's row): its local first visit is anchor + shift, its rule's days move by shift's days. */
 export type SeriesRow = {
   freq: Freq; every: number; weekdays: number[] | null; month_by: MonthBy | null; until_on: string | null; max_count: number | null;
-  anchor_local: string; shift: string;
+  anchor_local: string; shift: string; first_index?: number; // a series made from a later place of another ("this and following") counts from it
 };
 /** Postgres' interval text ("1 day 02:00:00", "-2 days +01:30:00", "-01:00:00") as whole days and minutes. */
 export function shiftParts(shift: string): { days: number; minutes: number } {
@@ -67,7 +67,8 @@ export function savedSeriesWords(row: SeriesRow): string {
   const { days, minutes } = shiftParts(row.shift);
   const local = new Date(`${row.anchor_local.slice(0, 16).replace(" ", "T")}:00Z`);
   const moved = new Date(local.getTime() + minutes * 60_000);
-  const rule: SeriesRule = { freq: row.freq, every: row.every, weekdays: row.weekdays, month_by: row.month_by, until: row.until_on, count: row.max_count };
+  const count = row.max_count ? row.max_count - ((row.first_index ?? 1) - 1) : null;
+  const rule: SeriesRule = { freq: row.freq, every: row.every, weekdays: row.weekdays, month_by: row.month_by, until: row.until_on, count };
   const extraDays = Math.floor((moved.getTime() - Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())) / 86_400_000);
   return seriesWords(rule, { day: local.toISOString().slice(0, 10), time: moved.toISOString().slice(11, 16) }, days + extraDays);
 }

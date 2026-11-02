@@ -163,7 +163,7 @@ test.describe.serial("repeating bookings", () => {
     await page.goto(`/clients/${clientId}/calendar?view=week&date=${second}`);
     await hydrated(page);
     await main.getByRole("button", { name: /^Kim Booker, Tune-up, .*, 11:00 AM to 12:00 PM/ }).first().click();
-    await expect(main.getByRole("complementary", { name: "Kim Booker" }).getByText(/^Every week on \w+day at 11:00 AM, 4 visits$/)).toBeVisible();
+    await expect(main.getByRole("complementary", { name: "Kim Booker" }).getByText(/^Every week on \w+day at 11:00 AM, 3 visits$/)).toBeVisible(); // the new series: places 2 to 4
     await shot(page, "calendar-series-1440");
   });
 
