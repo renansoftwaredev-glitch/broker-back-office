@@ -167,8 +167,8 @@ select is(private.mask_sensitive(U&'ref \0661\0662\0663 card \0664\0661\0661\066
   'ref 123 card [number removed]', 'a stored text that held a number comes back with its digits as 0-9 (redact''s twin returns the folded text)');
 select is(
   (select array_agg(tgrelid::regclass::text order by tgrelid::regclass::text) from pg_trigger where tgname = 'reject_sensitive' and not tgisinternal),
-  '{activities,appointments,authorizations,client_messages,companies,contacts,document_requests,invoice_items,invoices,opportunities,payments,payouts,referrals,tasks}',
-  'the guard runs on activities, appointments (titles, engine Task 22), authorizations (revocation notes, Funding Task 10), client_messages (values; the title has its own trigger, engine Task 72), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), invoice_items (saved item names, engine Task 34b), invoices (descriptions) and payments (notes, engine Task 24), opportunities, payouts (references, Task 94d), referrals (partners'' notes, Task 94b) and tasks');
+  '{activities,appointment_series,appointments,authorizations,client_messages,companies,contacts,document_requests,invoice_items,invoices,opportunities,payments,payouts,referrals,tasks}',
+  'the guard runs on activities, appointment_series (a repeating booking''s title; its notes have their own trigger, R5d-2), appointments (titles, engine Task 22), authorizations (revocation notes, Funding Task 10), client_messages (values; the title has its own trigger, engine Task 72), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), invoice_items (saved item names, engine Task 34b), invoices (descriptions) and payments (notes, engine Task 24), opportunities, payouts (references, Task 94d), referrals (partners'' notes, Task 94b) and tasks');
 select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
    where p.pronamespace = 'private'::regnamespace and p.proname in ('luhn', 'sensitive_kind', 'json_strings', 'reject_sensitive', 'ascii_digits')
