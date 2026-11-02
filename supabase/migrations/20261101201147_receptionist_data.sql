@@ -3,8 +3,8 @@
 --  * public.receptionist_settings: one row per client. status draft, live or paused (with its reason); record is on by default and
 --    retention has no default: the owner chooses 90 days, 13 months or keep when turning recording on (EN514 Q3), and a live receptionist
 --    that records must hold that choice (a check, so no path can go live without it). The template, voice, name greeting, allowed lists,
---    on-call people (at most 3), keys 2 and 3, who takes messages and who approved what. Members read it after MFA; nothing writes it but
---    the superuser and later definers (no member write grant).
+--    on-call people (at most 3), keys 2 and 3, who takes messages and who approved what. Members and the service role read it; only
+--    definers write it (no write grant to any API role, the service role included: fix round 1, m8).
 --  * phone_numbers: receptionist_mode (off until go-live; backup, after_hours, always) and text_optin_listed with who and when (agency
 --    staff set it in RXb-2). Members read them with the rest of the number; no member write grant, as before.
 --  * calls: handled_by ('receptionist' or null), caller_verified (only exactly TN-Validation-Passed-A, set by `in`, NI2) and
@@ -12,10 +12,13 @@
 --    (booked is both; RECEPTIONIST_OUTCOMES in src/lib/receptionist/outcomes.ts holds the same seven).
 --  * call_transcripts: origin (recording by default, or receptionist); source_ref may be null for the receptionist's only.
 --  * private.blocked_callers: a client's blocked numbers by hash, with the last 4 digits and the contact so Settings can show and remove them
---    (M3). No API role reads it; RXa-4 adds the people's functions.
+--    (M3). No API role reads it, and row-level security is on with no policy (closed even if a grant ever slips; fix m1). RXa-4 adds the
+--    people's functions.
 --  * public.receptionist_sessions: one per receptionist call (call_id unique), id a uuid (the socket's path segment, §7.7). Members read
---    every column but key_sha256, turns and caller_sha256 (§15.2); only definers write it. The session goes with its call (on delete
---    cascade): the 13-month call trim, an erased call and a purged client take it along.
+--    every column but key_sha256, turns and caller_sha256 (§15.2); the service role reads it; only definers write it (no write grant to
+--    any API role, so the claim, rotation and close are the only way to the key and the generation, and NI1's "an older generation is
+--    refused" is the database's; fix m8). A socket is never open on an unspent key (a check; fix m6). The session goes with its call (on
+--    delete cascade): the 13-month call trim, an erased call and a purged client take it along.
 --  * public.call_record re-created from its newest body (20261017212339_calls_outbound.sql) for one new field: caller_verified, which `in`
 --    passes. Everything else is unchanged, so a caller who hangs up during the notice still ends unanswered and emits call.missed (Nm1).
 --    Grants restated.
@@ -27,10 +30,11 @@
 --    answered or ended gets none; the number must have calls on and the receptionist not off; the receptionist live, else not_live or
 --    paused), then the entitlements, the blocked list (RC015) and the per-caller limit (3 answered calls or 30 minutes a day, the client's
 --    day; withheld numbers share one bucket; §9.6), then the session with notice_sent_at (the notice is the first verb of its answer, NC1)
---    and a one-time key, of which only the hash is kept. Returns {session, key} or {handoff: code}, writing nothing on a hand-off. It never
---    marks the call answered and takes no minute (Nm1).
+--    and a one-time key, of which only the hash is kept. Returns {session, key} or {handoff: code}, writing nothing on a hand-off; a call
+--    that already has its session is call_over (fix m5). It never marks the call answered and takes no minute (Nm1).
 --  * private.receptionist_answer(session): the session's first minute (usage_take, never past the cap) and the call marked answered and
---    handled by the receptionist, once. public.receptionist_socket_claim (the §7.7 lock: the key's hash, unused, not ended, the notice
+--    handled by the receptionist, once; refused once status has recorded the call's end (fix m3); a test call takes no minute and marks no
+--    call (§11.3; fix m2). public.receptionist_socket_claim (the §7.7 lock: the key's hash, unused, not ended, the notice
 --    sent, the call's CallSid and the client's AccountSid; answers the generation) and public.receptionist_key_answered (the `key` step
 --    before any claim) call it.
 --  * public.receptionist_key_rotate (relay only, NI1): a new key, the lock cleared, the generation bumped. public.receptionist_socket_close:
@@ -55,8 +59,8 @@ create table public.receptionist_settings (
   allowed_workflows bigint[] not null default '{}' check (array_position(allowed_workflows, null) is null and cardinality(allowed_workflows) <= 100),
   -- in the order they are called (§9.3); member ids carry no foreign key, as calls.placed_by
   on_call uuid[] not null default '{}' check (array_position(on_call, null) is null and cardinality(on_call) <= 3),
-  key_2 jsonb check (key_2 is null or (jsonb_typeof(key_2) = 'object' and key_2 ->> 'kind' in ('person', 'team', 'message'))),
-  key_3 jsonb check (key_3 is null or (jsonb_typeof(key_3) = 'object' and key_3 ->> 'kind' in ('person', 'team', 'message'))),
+  key_2 jsonb check (key_2 is null or (jsonb_typeof(key_2) = 'object' and coalesce(key_2 ->> 'kind' in ('person', 'team', 'message'), false))),
+  key_3 jsonb check (key_3 is null or (jsonb_typeof(key_3) = 'object' and coalesce(key_3 ->> 'kind' in ('person', 'team', 'message'), false))),
   message_to uuid,
   emergency_approved_by uuid,
   emergency_approved_at timestamptz,
@@ -74,7 +78,7 @@ create trigger set_updated_at before update on public.receptionist_settings for 
 alter table public.receptionist_settings enable row level security;
 revoke all on public.receptionist_settings from anon, authenticated, service_role;
 grant select on public.receptionist_settings to authenticated;
-grant select, insert, update, delete on public.receptionist_settings to service_role;
+grant select on public.receptionist_settings to service_role; -- only definers write it (fix m8)
 create policy receptionist_settings_select on public.receptionist_settings for select to authenticated
   using (client_id = any (array(select private.accessible_client_ids())));
 
@@ -114,6 +118,7 @@ create table private.blocked_callers (
   foreign key (client_id, contact_id) references public.contacts (client_id, id) on delete set null (contact_id)
 );
 create index blocked_callers_client_id_contact_id_idx on private.blocked_callers (client_id, contact_id);
+alter table private.blocked_callers enable row level security; -- no policy: closed even if a grant ever slips (fix m1)
 revoke all on private.blocked_callers from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- sessions
@@ -131,7 +136,7 @@ create table public.receptionist_sessions (
   socket_open_at timestamptz,
   socket_gen int not null default 0 check (socket_gen >= 0),
   notice_sent_at timestamptz,
-  next jsonb check (next is null or (jsonb_typeof(next) = 'object' and next ->> 'kind' in ('transfer', 'voicemail', 'hang_up'))),
+  next jsonb check (next is null or (jsonb_typeof(next) = 'object' and coalesce(next ->> 'kind' in ('transfer', 'voicemail', 'hang_up'), false))),
   started_at timestamptz not null default now(),
   ended_at timestamptz,
   seconds int check (seconds >= 0),
@@ -154,7 +159,9 @@ create table public.receptionist_sessions (
   foreign key (client_id, call_id) references public.calls (client_id, id) on delete cascade,
   foreign key (client_id, contact_id) references public.contacts (client_id, id) on delete set null (contact_id),
   check (kind <> 'live' or call_id is not null),
-  check (kind = 'test_text' or key_sha256 is not null)
+  check (kind = 'test_text' or key_sha256 is not null),
+  -- the claim's lock (§7.7): a socket is held only on a spent key, so an unspent key always means no socket (fix m6)
+  constraint receptionist_sessions_socket_on_spent_key check (socket_open_at is null or key_used_at is not null)
 );
 create index receptionist_sessions_client_id_call_id_idx on public.receptionist_sessions (client_id, call_id);
 create index receptionist_sessions_client_id_contact_id_idx on public.receptionist_sessions (client_id, contact_id);
@@ -168,7 +175,7 @@ grant select (id, client_id, call_id, contact_id, kind, caller_verified, key_use
               seconds, minutes_taken, outcome, handover_reason, life_safety, actions, latency_p50_ms, latency_p95_ms, ai_cost_microcents,
               speech_cost_microcents, failure, reconnects, created_at, updated_at)
   on public.receptionist_sessions to authenticated;
-grant select, insert, update, delete on public.receptionist_sessions to service_role;
+grant select on public.receptionist_sessions to service_role; -- only definers write it (fix m8)
 create policy receptionist_sessions_select on public.receptionist_sessions for select to authenticated
   using (client_id = any (array(select private.accessible_client_ids())));
 
@@ -351,7 +358,10 @@ begin
     return jsonb_build_object('handoff', 'RC015');
   end if;
   -- §9.6 [A]: 3 answered calls or 30 minutes a day per caller, from the client's midnight; a call never answered (a hang-up during the
-  -- notice) counts for neither
+  -- notice) counts for neither.
+  -- ponytail: only answered sessions count, and a call is answered at its claim, so calls placed at the same moment from one number all
+  -- pass here (the plan's minutes and the 12-minute call still bound them). Upgrade if it is abused: a pg_advisory_xact_lock on (client,
+  -- caller hash) here that also counts this caller's unclaimed live sessions of the last 15 minutes.
   v_day := date_trunc('day', now() at time zone v_client.timezone) at time zone v_client.timezone;
   if (select count(*) >= 3 or coalesce(sum(s.minutes_taken), 0) >= 30
       from public.receptionist_sessions s
@@ -362,7 +372,11 @@ begin
   v_key := encode(extensions.gen_random_bytes(32), 'hex');
   insert into public.receptionist_sessions (client_id, call_id, contact_id, kind, caller_sha256, caller_verified, key_sha256, notice_sent_at)
   values (p_client_id, p_call_id, v_call.contact_id, 'live', v_caller, v_call.caller_verified, sha256(convert_to(v_key, 'UTF8')), now())
+  on conflict (call_id) do nothing
   returning id into v_id;
+  if v_id is null then
+    return jsonb_build_object('handoff', 'call_over'); -- the call has its session already (a repeated `after`, a retried request; fix m5)
+  end if;
   return jsonb_build_object('session', v_id, 'key', v_key);
 end;
 $$;
@@ -372,7 +386,9 @@ grant execute on function public.receptionist_session_begin(bigint, bigint, text
 -- ---------------------------------------------------------------- the answered mark, the claim, the rotation, the close
 
 -- The session's first minute and the call marked answered and handled by the receptionist, once. False when no minute is left (the
--- caller then hears the voicemail and the call stays unanswered). Its callers hold the session's row lock.
+-- caller then hears the voicemail and the call stays unanswered), and once status has recorded the call's end, so a late claim never turns
+-- a missed call into an answered one (fix m3). A test call takes no plan minute and marks no call (§11.3; fix m2). Its callers hold the
+-- session's row lock.
 create function private.receptionist_answer(p_session uuid) returns boolean
 language plpgsql security definer set search_path = ''
 as $$
@@ -380,7 +396,10 @@ declare
   v public.receptionist_sessions;
 begin
   select * into v from public.receptionist_sessions s where s.id = p_session for update;
-  if v.minutes_taken > 0 then
+  if exists (select 1 from public.calls c where c.id = v.call_id and c.client_id = v.client_id and c.duration_seconds is not null) then
+    return false;
+  end if;
+  if v.minutes_taken > 0 or v.kind <> 'live' then
     return true;
   end if;
   if private.usage_take(v.client_id, 'ai_voice_minutes', 1, false) <> 'ok' then

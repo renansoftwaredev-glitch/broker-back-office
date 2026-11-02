@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(125);
+select plan(140);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -102,6 +102,9 @@ select is((select array_agg(relname::text order by relname) from pg_class where 
   array['receptionist_sessions', 'receptionist_settings'], 'row-level security is on for both new public tables');
 select is((select array_agg(has_table_privilege(r, 'private.blocked_callers', 'select,insert,update,delete') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, false], 'the blocked list is private: no API role reads or writes it');
+select is((select relrowsecurity from pg_class where oid = 'private.blocked_callers'::regclass)
+          and not exists (select 1 from pg_policies where schemaname = 'private' and tablename = 'blocked_callers'),
+  true, 'row-level security is on for the blocked list, with no policy: closed even if a grant ever slips (fix m1)');
 select is(array[has_column_privilege('authenticated', 'public.receptionist_sessions', 'key_sha256', 'select'),
                 has_column_privilege('authenticated', 'public.receptionist_sessions', 'turns', 'select'),
                 has_column_privilege('authenticated', 'public.receptionist_sessions', 'caller_sha256', 'select'),
@@ -113,6 +116,10 @@ select is(array[has_table_privilege('authenticated', 'public.receptionist_sessio
                 has_table_privilege('authenticated', 'public.receptionist_settings', 'insert,update,delete'),
                 has_table_privilege('authenticated', 'public.receptionist_settings', 'select')],
   array[false, false, true], 'members read the settings and write neither table (every write is a definer''s)');
+select is((select array_agg(has_table_privilege('service_role', t, v) order by t, v)
+           from unnest(array['public.receptionist_sessions', 'public.receptionist_settings']) t, unnest(array['delete', 'insert', 'select', 'update']) v),
+  array[false, false, true, false, false, false, true, false],
+  'the service role reads both tables and writes neither: only definers write, so NI1''s generation check is the database''s (fix m8)');
 
 select pg_temp.begin((select a from fx), 'CAR1', '+13125550111', (select k from fx));
 select pg_temp.begin((select c from fx), 'CAR2');
@@ -182,6 +189,12 @@ select throws_ok($$update receptionist_settings set status = 'paused' where clie
 select throws_ok($$update receptionist_settings set paused_reason = 'owner' where client_id = (select a from fx)$$, '23514', null, '... and only a pause has one');
 select throws_ok($$update receptionist_settings set on_call = array[gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()] where client_id = (select a from fx)$$,
   '23514', null, 'at most 3 on-call people');
+select throws_ok($$update receptionist_settings set key_2 = '{}' where client_id = (select a from fx)$$, '23514', null, 'key 2 names its kind (fix m4)');
+select throws_ok($$update receptionist_settings set key_3 = '{"to": "team"}' where client_id = (select a from fx)$$, '23514', null, 'key 3 names its kind (fix m4)');
+select throws_ok($$update receptionist_sessions set next = '{}' where call_id = (select id from calls where provider_call_id = 'CAR1')$$, '23514', null,
+  'a session''s next names its kind (fix m4)');
+select throws_ok($$update receptionist_sessions set socket_open_at = now(), key_used_at = null where call_id = (select id from calls where provider_call_id = 'CAR1')$$, '23514', null,
+  'a socket is never open on an unspent key (fix m6: the claim''s lock is the database''s)');
 select is(array[(select column_default::text from information_schema.columns where table_schema = 'public' and table_name = 'receptionist_settings' and column_name = 'record'),
                 coalesce((select column_default::text from information_schema.columns where table_schema = 'public' and table_name = 'receptionist_settings' and column_name = 'retention'), 'none')],
   array['true', 'none'], 'recording is on by default and retention has no default');
@@ -238,7 +251,6 @@ select is(pg_temp.begin((select c from fx), 'CAX4') ->> 'handoff', 'RC018', 'a p
 select is(pg_temp.begin((select d from fx), 'CAX5') ->> 'handoff', 'demo', 'a demo agency never answers a real call');
 select is(pg_temp.begin((select b1 from fx), 'CAX10') ->> 'handoff', 'RC002', 'AI through Stripe''s add-on but no receptionist in the plan: RC002');
 select is(pg_temp.begin((select b2 from fx), 'CAX11') ->> 'handoff', 'RC002', 'the receptionist add-on with no AI tier: RC002');
-select is((select count(*) from receptionist_sessions where call_id in (select id from calls where provider_call_id like 'CAX%')), 0::bigint, 'a hand-off writes no session');
 
 insert into ai_usage (client_id, month, cost_microcents, calls) select a, private.usage_month(a), 2000 * 1000000 - 1, 1 from fx;
 select is(pg_temp.begin((select a from fx), 'CAX6') ? 'session', true, 'under the $20 AI cap: answered');
@@ -305,6 +317,14 @@ select is(pg_temp.begin((select a from fx), 'CAL19', null) ->> 'handoff', 'calle
 insert into receptionist_sessions (client_id, call_id, kind, caller_sha256, key_sha256, notice_sent_at, minutes_taken)
   select a, pg_temp.call(a, 'CAL21'), 'test_call', private.phone_hash('+13125550174'), sha256('k'::bytea), now(), 30 from fx;
 select is(pg_temp.begin((select a from fx), 'CAL20', '+13125550174') ? 'session', true, '... which no numbered caller shares, and a test call counts for nothing');
+select is((select array_agg(c.provider_call_id order by c.provider_call_id) from calls c join receptionist_sessions s on s.call_id = c.id
+           where c.provider_call_id in ('CAX1', 'CAX2', 'CAX3', 'CAX4', 'CAX5', 'CAX7', 'CAX9', 'CAX10', 'CAX11', 'CAY1', 'CAY2', 'CAY3', 'CAY4', 'CAY5', 'CAY7',
+                                        'CAY8', 'CAZ1', 'CAL1', 'CAL11', 'CAL15', 'CAL19')),
+  null, 'a hand-off writes no session, whatever its code (RC001, RC002, RC018, demo, RC006, RC005, not_live, paused, call_over, RC015, caller_limit; fix m7)');
+create temp table again as select pg_temp.begin((select a from fx), 'CAG1') as r;
+select is(public.receptionist_session_begin((select a from fx), (select id from calls where provider_call_id = 'CAG1'), '+13125550111'), '{"handoff": "call_over"}'::jsonb,
+  'a second start for the same call is a hand-off, never a unique-key error (fix m5)');
+select is((select count(*) from receptionist_sessions where call_id = (select id from calls where provider_call_id = 'CAG1')), 1::bigint, '... and the call keeps its one session');
 
 -- ---------------------------------------------------------------- the socket claim (§7.7) and the answered mark (Nm1)
 
@@ -328,9 +348,6 @@ select is((select answered::text || handled_by from calls where provider_call_id
 select is(pg_temp.minutes((select a from fx)) || '/' || (select (pg_temp.row(r)).minutes_taken from s1), '1/1', '... and takes the first minute');
 select is((select ((p).key_used_at is not null and (p).socket_open_at is not null)::text from (select pg_temp.row(r) as p from s1) x), 'true', 'the key is spent and the socket held');
 select is(pg_temp.claim((select a from fx), r, r ->> 'key', 'CAS1', (select acct from fx)), null, 'a replayed upgrade opens no second socket') from s1;
-select pg_temp.ended((select a from fx), 'CAS1');
-select is((select answered from calls where provider_call_id = 'CAS1'), true, 'Twilio''s end of the call keeps it answered');
-select is((select count(*) from private.automation_events where kind = 'call.missed' and external_id = 'call:CAS1'), 0::bigint, '... and it is no missed call');
 create temp table s2 as select pg_temp.begin((select a from fx), 'CAS2', '+13125550111', (select k from fx)) as r;
 select pg_temp.ended((select a from fx), 'CAS2');
 select is((select count(*) from private.automation_events where kind = 'call.missed' and external_id = 'call:CAS2'), 1::bigint,
@@ -342,6 +359,8 @@ select pg_temp.used((select a from fx), 300);
 select is(pg_temp.claim((select a from fx), r, r ->> 'key', 'CAS3', (select acct from fx)), null, 'the minutes ran out between begin and the claim: no socket') from s3;
 select is((select coalesce(answered::text, 'null') from calls where provider_call_id = 'CAS3') || (select (pg_temp.row(r)).minutes_taken from s3) || pg_temp.minutes((select a from fx)),
   'null0300', '... the call stays unanswered and nothing is taken');
+select is((select ((p).key_used_at is null and (p).socket_open_at is null)::text from (select pg_temp.row(r) as p from s3) x), 'true',
+  '... and the key stays unspent, the lock clear (fix m7)');
 select pg_temp.used((select a from fx), 1);
 
 -- ---------------------------------------------------------------- the key rotation and the generation (NI1)
@@ -388,6 +407,31 @@ select is((select coalesce(answered::text, 'null') from calls where provider_cal
 select pg_temp.used((select a from fx), 2);
 select is(public.receptionist_key_answered((select a from fx), (r ->> 'session')::uuid), false, 'an ended session is not marked') from s2;
 select is(pg_temp.minutes((select a from fx)), 2::bigint, '... and takes nothing');
+
+-- Twilio's end of a call the receptionist answered (after its reconnect above)
+select pg_temp.ended((select a from fx), 'CAS1');
+select is((select answered from calls where provider_call_id = 'CAS1'), true, 'Twilio''s end of the call keeps it answered');
+select is((select count(*) from private.automation_events where kind = 'call.missed' and external_id = 'call:CAS1'), 0::bigint, '... and it is no missed call');
+
+-- fix m3: the hang-up recorded first (status set the call's length) wins over a late claim or key: the call stays a missed one
+create temp table s6 as select pg_temp.begin((select a from fx), 'CAH1', '+13125550111', (select k from fx)) as r;
+create temp table s7 as select pg_temp.begin((select a from fx), 'CAH2', '+13125550111', (select k from fx)) as r;
+select pg_temp.ended((select a from fx), 'CAH1'), pg_temp.ended((select a from fx), 'CAH2');
+select is(pg_temp.claim((select a from fx), r, r ->> 'key', 'CAH1', (select acct from fx)), null, 'a claim after the recorded hang-up opens no socket (fix m3)') from s6;
+select is(public.receptionist_key_answered((select a from fx), (r ->> 'session')::uuid), false, 'a key after the recorded hang-up marks nothing (fix m3)') from s7;
+select is((select string_agg(coalesce(answered::text, 'null') || coalesce(handled_by, '-'), ',' order by provider_call_id) from calls where provider_call_id in ('CAH1', 'CAH2'))
+          || '/' || pg_temp.minutes((select a from fx)) || '/' || (select ((pg_temp.row(r)).key_used_at is null)::text from s6),
+  'false-,false-/2/true', '... both calls stay missed, no minute is taken and the key stays unspent');
+select is((select count(*) from private.automation_events where kind = 'call.missed' and external_id in ('call:CAH1', 'call:CAH2')), 2::bigint, '... and each is a missed call');
+
+-- fix m2: a test call (§11.3) opens its socket but takes no plan minute and marks no call
+insert into receptionist_sessions (client_id, call_id, kind, caller_sha256, key_sha256, notice_sent_at)
+  select a, pg_temp.call(a, 'CAT1'), 'test_call', private.phone_hash('+13125550111'), sha256(convert_to(repeat('t', 64), 'UTF8')), now() from fx;
+select is(public.receptionist_socket_claim((select a from fx), (select id from receptionist_sessions where call_id = (select id from calls where provider_call_id = 'CAT1')),
+                                           repeat('t', 64), 'CAT1', (select acct from fx)), 0, 'a test call''s socket opens (fix m2)');
+select is((select coalesce(answered::text, 'null') || coalesce(handled_by, '-') from calls where provider_call_id = 'CAT1') || '/' || pg_temp.minutes((select a from fx))
+          || '/' || (select minutes_taken from receptionist_sessions where call_id = (select id from calls where provider_call_id = 'CAT1')),
+  'null-/2/0', '... with no plan minute taken and its call not marked (fix m2)');
 
 select * from finish();
 rollback;
