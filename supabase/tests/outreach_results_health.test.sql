@@ -125,7 +125,8 @@ select results_eq($$ select url, pack_key, day_start = (select day_start from fx
 select results_eq($$ select company_id = pg_temp.id('c_running.company'), audit_status, url from due where message_id = pg_temp.id('c_running') $$,
                   $$ values (true, 'running', 'https://c_running.example/') $$,
                   'the audit started on or after its day, running, and its site (the newest audit''s)');
-select is((select (day_start = (select day_start from fx) - interval '3 days') from due where message_id = pg_temp.id('c_running')), true,
+-- C307: three days on the account zone's clock (its midnight three dates back), never 72 hours: across a clock change they differ by an hour
+select is((select (day_start = (select (today - 3)::timestamp at time zone 'America/New_York' from fx)) from due where message_id = pg_temp.id('c_running')), true,
           'a day that came three days ago starts then');
 -- an audit that started before the day is not the day's
 update business_audits set started_at = (select day_start from fx) - interval '1 minute' where client_id = (select a from fx) and company_id = pg_temp.id('c_due.company');

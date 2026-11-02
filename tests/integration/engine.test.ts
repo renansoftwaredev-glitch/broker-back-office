@@ -12,6 +12,7 @@ import { defineAction } from "@/lib/automation/registry";
 import { splitPath, splitSeed } from "@/lib/automation/split";
 import type { SafePost } from "@/lib/automation/net";
 import type { Json, TablesInsert } from "@/lib/database.types";
+import { addDays, localDate } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { fakeEmail, fakeSms, publishVersion, publishWorkflow, tick } from "./engine-fixture";
 
@@ -341,9 +342,12 @@ test("an invalid connection holds steps; reconnecting resumes them", async () =>
 });
 
 test("a closed-day hold, then the send", async () => {
-  const c = await client("Closed", { timezone: "America/Chicago" });
+  const zone = "America/Chicago";
+  const c = await client("Closed", { timezone: zone });
   await emailSettings(c.id);
-  const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(Date.now() + offset * 86_400_000));
+  // C306: calendar days from today's local date, never "now less 24 hours": on a 25-hour day (the autumn clock change) that is still today
+  const today = localDate(new Date(), zone);
+  const day = (offset: number) => addDays(today, offset);
   const closed = ok(await admin.from("client_closed_days").insert({ client_id: c.id, label: "Holiday", starts_on: day(0), ends_on: day(0) }).select("id").single(), "close today");
   const send = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks for your request.")]));
   // a workflow that pauses every step on closed days, not only its messages (settings.pause_on_closed_days)

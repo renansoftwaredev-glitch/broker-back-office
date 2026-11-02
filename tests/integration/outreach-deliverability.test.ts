@@ -34,6 +34,7 @@ import { outreachContext } from "@/lib/automation/outreach-draft";
 import { checkHealth } from "@/lib/outreach/jobs/health";
 import { judgeGates } from "@/lib/outreach/jobs/gates";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { publishWorkflow } from "./engine-fixture";
 import { type DnsMock, startDnsMock, workspaceDomain } from "./mocks/dns";
@@ -41,6 +42,7 @@ import { type DnsMock, startDnsMock, workspaceDomain } from "./mocks/dns";
 const admin = localAdmin();
 const DAY = 86_400_000;
 const NOW = new Date();
+const ZONE = "America/New_York"; // the account's own zone (C297: weeks and days are counted there, never in UTC)
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString();
 const SEEDS = ["gmail_1", "gmail_2", "google_workspace", "outlook_1", "outlook_2", "microsoft_365", "godaddy", "yahoo"] as const;
 const seeds = (spam: string[] = []) => Object.fromEntries(SEEDS.map((s) => [s, spam.includes(s) ? "spam" : "inbox"])) as Record<(typeof SEEDS)[number], string>;
@@ -77,7 +79,7 @@ async function sent(mailboxId: number, n: number, status = "sent", code: string 
 beforeAll(async () => {
   dns = await startDnsMock();
   fx = await Fixture.create(admin);
-  own = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Trifecta ${randomUUID().slice(0, 6)}`, pack_key: "ai-agency", pack_version: 1, timezone: "America/New_York" })
+  own = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Trifecta ${randomUUID().slice(0, 6)}`, pack_key: "ai-agency", pack_version: 1, timezone: ZONE })
     .select("id").single(), "make the account").id;
   await fx.ownAccount(own);
   ownerBefore = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
@@ -170,9 +172,9 @@ test("a seed test with two seeds in Spam pauses its mailbox at once; one Gmail s
 test("Google's spam rate of 0.30% or more stops the domain: every mailbox on it pauses at once", async () => {
   const a = await box("rate-a");
   const b = await box("rate-b");
-  const monday = new Date(NOW);
-  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7) - 7);
-  const week = monday.toISOString().slice(0, 10);
+  // last week's Monday in the account's zone, as postmaster_entry_save judges the week (C297: in UTC this failed on Sunday evenings there)
+  const today = localDate(NOW, ZONE);
+  const week = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7) - 7);
   await expect(saveSpamRate({ client_id: own, domain_id: domainId, week_start: week, rate: "0.12" })).resolves.toMatchObject({ ok: true });
   expect(await read(a)).toMatchObject({ cap_today: 12, slowed_reason: "spam_rate" });
   await expect(saveSpamRate({ client_id: own, domain_id: domainId, week_start: week, rate: "0.31" })).resolves.toMatchObject({ ok: true });

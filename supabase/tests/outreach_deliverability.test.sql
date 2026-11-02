@@ -49,7 +49,10 @@ select (select id from clients where name = 'A') as a,
        (select id from companies) as company,
        (select id from sender_domains where domain = 't1.example') as t1,
        (select id from sender_domains where domain = 't2.example') as t2,
-       '2026-10-27 14:00:00+00'::timestamptz as t;
+       '2026-10-27 14:00:00+00'::timestamptz as t,
+       -- C297: the account's zone and this week's Monday there, as the app counts weeks and days (never UTC's)
+       (select timezone from clients where name = 'A') as tz,
+       (select date_trunc('week', now() at time zone timezone)::date from clients where name = 'A') as monday;
 grant select on fx to authenticated, service_role;
 create temp table ids (k text primary key, id bigint);
 grant all on ids to authenticated, service_role;
@@ -64,6 +67,10 @@ create function pg_temp.seeds(p_spam text[] default '{}', p_promo text[] default
   select jsonb_object_agg(s, case when s = any (p_spam) then 'spam' when s = any (p_promo) then 'promotions' else 'inbox' end)
   from unnest(array['gmail_1', 'gmail_2', 'google_workspace', 'outlook_1', 'outlook_2', 'microsoft_365', 'godaddy', 'yahoo']) s
 $$;
+-- C297: the start of p_at's day in the account's zone
+create function pg_temp.day_start(p_at timestamptz) returns timestamptz language sql as $$
+  select date_trunc('day', p_at at time zone tz) at time zone tz from fx
+$$;
 -- a contact at harborair.example
 create function pg_temp.contact(p_k text) returns bigint language plpgsql as $$
 declare v bigint;
@@ -72,13 +79,14 @@ begin
   insert into ids values (p_k, v);
   return v;
 end $$;
--- p_n outreach sends of mailbox p_box, one a minute back from p_at (newest first), to contact p_contact (else a fresh one each)
+-- p_n outreach sends of mailbox p_box, one a minute back from p_at (newest first), to contact p_contact (else a fresh one each); C297: never
+-- before the start of p_at's day in the account's zone, so sends made just after its midnight still fall on that day
 create function pg_temp.sent(p_box bigint, p_n int, p_at timestamptz, p_status text default 'sent', p_code text default null, p_contact bigint default null,
                              p_source text default 'site') returns void language sql as $$
   insert into public.messages (client_id, contact_id, channel, direction, purpose, status, error_code, subject, body, mailbox_id, content_sha256, address_source, created_at)
   select (select a from fx), coalesce(p_contact, pg_temp.contact('c' || p_box || '_' || extract(epoch from p_at)::bigint || '_' || g || '_' || coalesce(p_code, p_status))),
          'email', 'out', 'outreach', p_status, p_code, 'S', 'B', p_box, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), p_source,
-         p_at - g * interval '1 minute'
+         greatest(p_at - g * interval '1 minute', pg_temp.day_start(p_at))
   from generate_series(1, p_n) g
 $$;
 -- Fix round 1 (EN463 D2): p_n outreach sends of mailbox p_box that bounced (the bounce recorded on the send, which stays sent)
@@ -87,7 +95,7 @@ create function pg_temp.bounced(p_box bigint, p_n int, p_at timestamptz, p_code 
                                bounced_at, bounce_code)
   select (select a from fx), pg_temp.contact('b' || p_box || '_' || extract(epoch from p_at)::bigint || '_' || g || '_' || p_code || '_' || p_source),
          'email', 'out', 'outreach', 'sent', 'S', 'B', p_box, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), p_source,
-         p_at - g * interval '1 minute', p_at, p_code
+         greatest(p_at - g * interval '1 minute', pg_temp.day_start(p_at)), p_at, p_code
   from generate_series(1, p_n) g
 $$;
 -- an inbound reply to mailbox p_box from p_contact, labelled
@@ -177,17 +185,17 @@ delete from seed_tests;
 
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 set local role authenticated;
-select lives_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), date_trunc('week', now())::date - 7, 0.04)$$, 'a member enters last week''s spam rate');
-select lives_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), date_trunc('week', now())::date - 7, 0.12)$$, 'and enters it again (the same week)');
-select lives_ok($$select postmaster_entry_save((select a from fx), (select t2 from fx), date_trunc('week', now())::date - 7, null)$$, 'Google shows no number: none');
+select lives_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), (select monday from fx) - 7, 0.04)$$, 'a member enters last week''s spam rate');
+select lives_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), (select monday from fx) - 7, 0.12)$$, 'and enters it again (the same week)');
+select lives_ok($$select postmaster_entry_save((select a from fx), (select t2 from fx), (select monday from fx) - 7, null)$$, 'Google shows no number: none');
 reset role;
 select is((select array_agg(coalesce(e.rate::text, 'none') order by d.domain) from postmaster_entries e join sender_domains d on d.id = e.domain_id), array['0.120', 'none'], 'one entry per domain and week, the newest number');
 set local role authenticated;
-select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), date_trunc('week', now())::date - 6, 0.04)$$, 'OB042', null, 'a week starts on a Monday');
-select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), date_trunc('week', now())::date, 0.04)$$, 'OB042', null, 'this week has not ended yet');
-select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), date_trunc('week', now())::date - 63, 0.04)$$, 'OB042', null, 'nor more than 8 weeks back');
-select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), date_trunc('week', now())::date - 7, 101)$$, 'OB042', null, 'a rate is 0 to 100');
-select throws_ok($$select postmaster_entry_save((select a from fx), (select id from sender_domains where domain = 'x1.example'), date_trunc('week', now())::date - 7, 0)$$, 'OB042', null,
+select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), (select monday from fx) - 6, 0.04)$$, 'OB042', null, 'a week starts on a Monday');
+select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), (select monday from fx), 0.04)$$, 'OB042', null, 'this week has not ended yet');
+select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), (select monday from fx) - 63, 0.04)$$, 'OB042', null, 'nor more than 8 weeks back');
+select throws_ok($$select postmaster_entry_save((select a from fx), (select t1 from fx), (select monday from fx) - 7, 101)$$, 'OB042', null, 'a rate is 0 to 100');
+select throws_ok($$select postmaster_entry_save((select a from fx), (select id from sender_domains where domain = 'x1.example'), (select monday from fx) - 7, 0)$$, 'OB042', null,
                  'and for this account''s domain');
 reset role;
 select is((select count(*) from audit_log where action = 'outreach.spam_rate_saved'), 3::bigint, 'each entry is audited');
@@ -504,7 +512,7 @@ select throws_ok($$select * from outreach_sending_today((select x from fx))$$, '
 select throws_ok($$select sender_mailbox_resume((select x from fx), pg_temp.box('dana@x1.example'))$$, 'OB001', null, 'Resume too');
 select throws_ok($$select outbound_leads_move((select x from fx), pg_temp.box('dana@x1.example'), pg_temp.box('dana@x1.example'), null)$$, 'OB001', null, 'and Move');
 select throws_ok($$select outreach_rate_set((select x from fx), 3000)$$, 'OB001', null, 'and the person-time rate');
-select throws_ok($$select postmaster_entry_save((select x from fx), (select id from sender_domains where domain = 'x1.example'), date_trunc('week', now())::date - 7, 0)$$, 'OB001', null,
+select throws_ok($$select postmaster_entry_save((select x from fx), (select id from sender_domains where domain = 'x1.example'), (select monday from fx) - 7, 0)$$, 'OB001', null,
                  'and Google''s spam rate');
 reset role;
 
