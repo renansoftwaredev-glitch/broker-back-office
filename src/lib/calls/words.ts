@@ -3,8 +3,9 @@
 import type { CallReady } from "@/lib/calls/ready";
 import { normalizePhone } from "@/lib/contacts/phone";
 
-/** The outcome buttons, in order [A]; the database accepts these six only (calls_outcome_choice). Task R6a-6: Do not call writes a phone
- *  block (the number is never called again from this business), so the button asks first. */
+/** The outcome buttons, in order [A]; a person picks only these six (call_outcome_set). The call's check (calls_outcome_choice) also takes
+ *  the receptionist's own (RECEPTIONIST_OUTCOMES, Task RXa-1). Task R6a-6: Do not call writes a phone block (the number is never called
+ *  again from this business), so the button asks first. */
 export const OUTCOMES = [
   { key: "connected", words: "Connected" },
   { key: "left_voicemail", words: "Left voicemail" },

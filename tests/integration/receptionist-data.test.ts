@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { OUTCOMES } from "@/lib/calls/words";
 import { RECEPTIONIST_OUTCOMES } from "@/lib/receptionist/outcomes";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, ok } from "./db";
+import { Fixture, localAdmin, ok, superuserExec } from "./db";
 
 const admin = localAdmin();
 const hex = () => randomUUID().replaceAll("-", "");
@@ -24,7 +24,8 @@ beforeAll(async () => {
     await admin.from("phone_numbers").insert({ client_id: clientId, provider: "twilio", e164: `+1312555${String(1000 + Math.floor(Math.random() * 9000))}`, provider_ref: `PN${hex()}`, voice_on: true, receptionist_mode: "always" }).select("id").single(),
     "its number",
   ).id;
-  ok(await admin.from("receptionist_settings").insert({ client_id: clientId, status: "live", record: false }).select("client_id").single(), "a live receptionist");
+  // a live receptionist: only definers write the settings (fix m8), and go-live is RXc-3's, so the superuser sets it here
+  superuserExec(`insert into public.receptionist_settings (client_id, status, record) values (${Number(clientId)}, 'live', false)`);
 });
 
 afterAll(async () => {
@@ -64,7 +65,8 @@ test("a session begins, its socket is claimed once, and only then is the call th
   expect(await claim()).toEqual({ data: null, error: null });
   expect(await call()).toEqual({ answered: true, handled_by: "receptionist" });
 
-  for (const outcome of RECEPTIONIST_OUTCOMES) {
-    expect((await db.update("receptionist_sessions", { outcome }).eq("id", session)).error, outcome).toBeNull();
-  }
+  // fix m8: the server reaches the key, the lock and the generation only through the definers; it never writes the row itself
+  expect((await db.update("receptionist_sessions", { socket_gen: 9, key_used_at: null }).eq("id", session)).error?.code).toBe("42501");
+  expect((await db.update("receptionist_settings", { status: "paused", paused_reason: "owner" })).error?.code).toBe("42501");
+  expect(ok(await admin.from("receptionist_sessions").select("socket_gen").eq("id", session).single(), "read the session")).toEqual({ socket_gen: 0 });
 });
