@@ -30,6 +30,14 @@
 --  8. The booking page: only when the calendar's repeat_booking switch is on (off by default [A]); weekly, every N weeks or monthly, 2 to 12
 --     visits, never open-ended [A]; taken visits left out; Confirm new bookers holds the whole series until the first visit is confirmed.
 --  Every p_dry_run runs the change itself inside a block that is then rolled back (BKDRY), so a preview is exactly what the change does.
+--  Fix round 1 (EN521; this migration is unmerged, so it is edited in place): a held visit is announced once no announced visit of its line
+--  (a series and the series split from it, root_id) is ahead of it (I1, M1); the tick closes the problems of series no longer on (I2),
+--  takes deadlocks, serialization failures and lock or statement timeouts as a try for the next tick (I6), cancels, silently, the visits
+--  ahead of a series whose Confirm new bookers visit was cancelled or passed unconfirmed, telling the team once of a lapse (I8), and drops
+--  the holds of visits no longer booked ahead (M12); a change says when the series waits on Confirm new bookers, so nobody is told (I3);
+--  a series a member makes is the staff's, and the booking page's day cap counts a series once (I5, private.booking_page_full); the plan
+--  marks visits past the days Google Calendar is read (I7); the page takes only its own cadences (M3); a visit being moved does not count
+--  against its person's day cap (M8, private.calendar_rule_broken's p_ignore).
 
 -- ---------------------------------------------------------------- 1. the series
 
@@ -56,6 +64,7 @@ create table public.appointment_series (
   max_count int check (max_count between 2 and 500),
   shift interval not null default interval '0',
   first_index int not null default 1 check (first_index >= 1),
+  root_id bigint, -- fix 1 (M1): the series this one was split from by "this and following" (the first of the line); null: the first itself
   last_index int,
   made_index int not null default 1,
   taken text not null default 'skip' check (taken in ('skip', 'nearest')),
@@ -280,7 +289,7 @@ begin
   if private.google_busy_at(c, p_member, p_start, p_len) then
     return 'BUSY';
   end if;
-  return private.calendar_rule_broken(c, p_member, p_start, p_len, true);
+  return private.calendar_rule_broken(c, p_member, p_start, p_len, true, p_ignore);
 end;
 $$;
 revoke execute on function private.series_slot_problem(public.calendars, uuid, timestamptz, interval, bigint[]) from public, anon, authenticated, service_role;
@@ -320,6 +329,40 @@ revoke execute on function private.series_nearest(public.calendars, uuid, timest
 
 -- ---------------------------------------------------------------- 4. making visits
 
+-- Fix 1 (I7): how far ahead the person's Google busy times are read (the poll's window: the client's longest booking window plus a day, as
+-- public.engine_busy_people asks), or null when their busy times do not count. A visit from then on is checked against the calendar only.
+create function private.series_busy_read(p_client_id bigint, p_member uuid) returns timestamptz
+language sql stable security definer set search_path = ''
+as $$
+  select case when private.person_busy_on(p_client_id, p_member)
+              then now() + make_interval(days => coalesce((select max(k.max_days_ahead) from public.calendars k where k.client_id = p_client_id and k.active), 1) + 1)
+         end;
+$$;
+revoke execute on function private.series_busy_read(bigint, uuid) from public, anon, authenticated, service_role;
+
+-- Fix 1 (I3): whether a series' line (it and the series split from the same first) has a visit waiting on Confirm new bookers: then nobody
+-- is told of a change, and the screens show no Tell box.
+create function private.series_confirm_held(p_series bigint) returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select exists (select 1 from public.appointment_series x
+                 join public.appointment_series y on coalesce(y.root_id, y.id) = coalesce(x.root_id, x.id) and y.client_id = x.client_id
+                 join public.appointments b on b.series_id = y.id
+                 join private.booking_confirms f on f.appointment_id = b.id
+                 where x.id = p_series and f.held);
+$$;
+revoke execute on function private.series_confirm_held(bigint) from public, anon, authenticated, service_role;
+
+-- Fix 1 (I3): the board's read of which of these series wait on Confirm new bookers (the member's own clients only).
+create function public.appointment_series_held(p_ids bigint[]) returns setof bigint
+language sql stable security definer set search_path = ''
+as $$
+  select x.id from public.appointment_series x
+  where x.id = any (p_ids) and x.client_id = any (array(select private.accessible_client_ids())) and private.series_confirm_held(x.id);
+$$;
+revoke execute on function public.appointment_series_held(bigint[]) from public, anon, authenticated, service_role;
+grant execute on function public.appointment_series_held(bigint[]) to authenticated;
+
 -- Makes series s's places after made_index up to the horizon (24 visits ahead, 13 months ahead [A]), each under the person's booking lock
 -- and checked; a taken place is left out, or moved to the nearest free time that day when s.taken says so. A made visit is held and tells
 -- nobody. Returns {visits: [{index, starts_at, wanted, problem, moved}], ended}: ended when the rule has no place left. BK002: the calendar
@@ -342,8 +385,10 @@ declare
   v_id bigint;
   v_hold text := coalesce(current_setting('trifecta.booking_hold', true), '');
   v_quiet text := coalesce(current_setting('trifecta.series_quiet', true), '');
+  v_read timestamptz;
 begin
   select * into c from public.calendars k where k.client_id = s.client_id and k.id = s.calendar_id;
+  v_read := private.series_busy_read(s.client_id, s.assigned_user_id);
   if not found then
     raise exception 'calendar not found' using errcode = 'BK002';
   end if;
@@ -375,7 +420,8 @@ begin
         v_moved := true;
       end if;
     end if;
-    v_rows := v_rows || jsonb_build_object('index', v_n, 'starts_at', v_at, 'wanted', v_want, 'problem', v_problem, 'moved', v_moved);
+    v_rows := v_rows || jsonb_build_object('index', v_n, 'starts_at', v_at, 'wanted', v_want, 'problem', v_problem, 'moved', v_moved,
+                                           'beyond', v_read is not null and v_at >= v_read);
     continue when v_problem is not null;
     v_ahead := v_ahead + 1;
     perform set_config('trifecta.booking_hold', 'on', true);
@@ -430,7 +476,7 @@ begin
   values (v.client_id, v.contact_id, v.calendar_id, v.assigned_user_id, v.service_id, v.opportunity_id, v.title,
           greatest(5, least(1440, (extract(epoch from v.ends_at - v.starts_at) / 60)::int)), v.location_text, v.notes, v.timezone, v_zone,
           s.anchor_local, s.freq, s.every, s.weekdays, s.month_by, s.until_on, s.max_count, p_taken,
-          case when v.booked_via = 'booking_page' then 'booking_page' else 'staff' end, (select auth.uid()))
+          case when coalesce(current_setting('role', true), '') <> 'authenticated' and v.booked_via = 'booking_page' then 'booking_page' else 'staff' end, (select auth.uid()))
   returning * into s;
   update public.appointments a set series_id = s.id, series_index = 1 where a.id = v.id;
   v_plan := private.series_make(s);
@@ -536,6 +582,8 @@ declare
   v_new bigint;
   v_quiet text := coalesce(current_setting('trifecta.series_quiet', true), '');
   v_out jsonb;
+  v_held boolean;
+  v_read timestamptz;
 begin
   if coalesce(p_dry_run, false) then
     begin
@@ -557,6 +605,8 @@ begin
   if p_scope <> 'one' and v.series_id is null then
     raise exception 'not a repeating booking' using errcode = 'BK035';
   end if;
+  v_held := exists (select 1 from private.booking_confirms f where f.appointment_id = v.id and f.held)
+            or (v.series_id is not null and private.series_confirm_held(v.series_id));
   -- this visit alone: as the Move and Cancel buttons do, except that a repeating visit moves to any time its person is free (their hours,
   -- no other booking, not Google busy: series_slot_problem), the booking window and notice being the booking page's [A]
   if p_scope = 'one' then
@@ -578,7 +628,7 @@ begin
       perform public.appointment_cancel(v.id, p_reason);
     end if;
     return jsonb_build_object('action', p_action, 'scope', p_scope, 'contact_id', v.contact_id, 'series_id', v.series_id, 'count', 1,
-                              'visits', jsonb_build_array(jsonb_build_object('id', v.id, 'index', v.series_index, 'from', v.starts_at,
+                              'held', v_held, 'visits', jsonb_build_array(jsonb_build_object('id', v.id, 'index', v.series_index, 'from', v.starts_at,
                                                                              'starts_at', coalesce(p_starts_at, v.starts_at),
                                                                              'wanted', coalesce(p_starts_at, v.starts_at), 'problem', null,
                                                                              'moved', false)));
@@ -595,6 +645,7 @@ begin
     raise exception 'that visit has started' using errcode = 'BK020';
   end if;
   v_delta := (p_starts_at at time zone v_zone) - (v.starts_at at time zone v_zone);
+  v_read := private.series_busy_read(v.client_id, v.assigned_user_id);
   v_ids := array(select a.id from public.appointments a
                  where a.series_id = v.series_id and a.status in ('booked', 'confirmed') and a.starts_at > now()
                    and (p_scope = 'all' or a.series_index >= v.series_index));
@@ -640,7 +691,8 @@ begin
     end if;
     v_rows := v_rows || jsonb_build_object('id', t.id, 'index', t.series_index, 'from', t.starts_at,
                                            'starts_at', case when v_problem is null then v_at else t.starts_at end,
-                                           'wanted', v_want, 'problem', v_problem, 'moved', v_moved);
+                                           'wanted', v_want, 'problem', v_problem, 'moved', v_moved,
+                                           'beyond', v_read is not null and v_problem is null and v_at >= v_read);
   end loop;
   perform set_config('trifecta.series_quiet', v_quiet, true);
 
@@ -658,12 +710,12 @@ begin
     else
       insert into public.appointment_series (client_id, contact_id, calendar_id, assigned_user_id, service_id, opportunity_id, title, minutes,
                                              location_text, notes, visitor_zone, timezone, anchor_local, freq, every, weekdays, month_by,
-                                             until_on, max_count, shift, first_index, last_index, made_index, taken, status, checked_at,
-                                             booked_via, created_by)
+                                             until_on, max_count, shift, first_index, root_id, last_index, made_index, taken, status,
+                                             checked_at, booked_via, created_by)
       values (s.client_id, s.contact_id, s.calendar_id, s.assigned_user_id, s.service_id, s.opportunity_id, s.title, s.minutes,
               s.location_text, s.notes, s.visitor_zone, s.timezone, s.anchor_local, s.freq, s.every, s.weekdays, s.month_by, s.until_on,
-              s.max_count, s.shift + v_delta, v_from, s.last_index, greatest(s.made_index, v_from - 1), s.taken, s.status, s.checked_at,
-              s.booked_via, (select auth.uid()))
+              s.max_count, s.shift + v_delta, v_from, coalesce(s.root_id, s.id), s.last_index, greatest(s.made_index, v_from - 1), s.taken,
+              s.status, s.checked_at, s.booked_via, (select auth.uid()))
       returning id into v_new;
       update public.appointments a set series_id = v_new where a.series_id = s.id and a.series_index >= v_from;
       update private.series_holds h set series_id = v_new
@@ -673,7 +725,7 @@ begin
     end if;
   end if;
   return jsonb_build_object('action', p_action, 'scope', p_scope, 'contact_id', v.contact_id, 'series_id', coalesce(v_new, v.series_id),
-                            'count', v_count, 'visits', v_rows);
+                            'count', v_count, 'held', v_held, 'visits', v_rows);
 end;
 $$;
 revoke execute on function public.appointment_series_change(bigint, text, text, timestamptz, text, text, boolean) from public, anon, authenticated, service_role;
@@ -681,11 +733,16 @@ grant execute on function public.appointment_series_change(bigint, text, text, t
 
 -- ---------------------------------------------------------------- 6. the tick (pg_cron, every 15 minutes [A])
 
--- (1) Each series' next held visit is announced (appointment.booked: its confirmation and reminders) once no announced visit of the series
--- is ahead and it starts within 60 days [A], never while a visit of the series waits on Confirm new bookers or a deposit. (2) Series that
--- are on make their next visits (private.series_make), the least recently checked first, 100 a tick [A], each on its own: one that fails
--- keeps the code (problem), tells the client's owners and admins once per code, and opens a Health problem (series_extend:<id>, kept open
--- until it clears here, private.health_problems_keep_manual); one that succeeds clears both.
+-- (0) The holds of visits no longer booked ahead go (fix 1, M12). (1) A line waiting on Confirm new bookers whose waiting visit is no longer
+-- booked ahead (the team cancelled it, or it passed unconfirmed) has its visits ahead cancelled, silently: they were never announced, so no
+-- event and no message reaches the booker, and series_quiet keeps the team's alerts to none; a lapse tells the team once (fix 1, I8). (2)
+-- Problems of series no longer on (cancelled, ended, gone, a deleted client's) close (fix 1, I2). (3) Each series' next held visit is
+-- announced (appointment.booked: its confirmation and reminders) once no announced visit of its line is ahead of it (fix 1, I1, M1) and it
+-- starts within 60 days [A], never while a visit of its line waits on Confirm new bookers or a deposit. (4) Series that are on make their
+-- next visits (private.series_make), the least recently checked first, 100 a tick [A], each on its own: a deadlock, a serialization
+-- failure or a lock or statement timeout waits for the next tick (fix 1, I6); any other failure keeps the code (problem), tells the
+-- client's owners and admins once per code, and opens a Health problem (series_extend:<id>, kept open against the health check's sweep by
+-- private.health_problems_keep_manual) until the series adds visits again or is no longer on.
 create function private.series_tick() returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -693,14 +750,54 @@ declare
   r record;
   s public.appointment_series;
   v_code text;
-  v_key text;
   v_id bigint;
   v_visit bigint;
   v_who text;
+  v_n int;
 begin
   if not pg_try_advisory_xact_lock(hashtextextended('series_tick', 0)) then
     return; -- another tick is at it
   end if;
+  delete from private.series_holds h using public.appointments a
+  where a.id = h.appointment_id and not (a.status in ('booked', 'confirmed') and a.starts_at > now());
+
+  for r in
+    select distinct on (l.line) l.line, b.id as visit, b.client_id, b.contact_id, b.status in ('booked', 'confirmed') as lapsed
+    from private.booking_confirms f
+    join public.appointments b on b.id = f.appointment_id
+    cross join lateral (select coalesce(y.root_id, y.id) as line from public.appointment_series y where y.id = b.series_id) l
+    where f.held and not (b.status in ('booked', 'confirmed') and b.starts_at > now())
+      and exists (select 1 from public.appointments a join public.appointment_series z on z.id = a.series_id
+                  where coalesce(z.root_id, z.id) = l.line and a.status in ('booked', 'confirmed') and a.starts_at > now())
+    order by l.line, b.starts_at
+  loop
+    perform set_config('trifecta.series_quiet', 'on', true);
+    with gone as (
+      update public.appointments a set status = 'cancelled', cancel_reason = 'The booker did not confirm the booking.'
+      from public.appointment_series z
+      where z.id = a.series_id and coalesce(z.root_id, z.id) = r.line and a.status in ('booked', 'confirmed') and a.starts_at > now()
+      returning a.id
+    )
+    select count(*) into v_n from gone;
+    perform set_config('trifecta.series_quiet', '', true);
+    update public.appointment_series z set status = 'cancelled' where coalesce(z.root_id, z.id) = r.line and z.status <> 'cancelled';
+    if r.lapsed then
+      select coalesce(nullif(btrim(concat_ws(' ', k.first_name, k.last_name)), ''), k.phone, k.email, 'A booker') into v_who
+      from public.contacts k where k.client_id = r.client_id and k.id = r.contact_id;
+      perform private.booking_tell_team(r.client_id, r.visit, 'series-lapse:' || r.line,
+        format('%s did not confirm their repeating booking, so its %s ahead %s cancelled.', v_who,
+               case when v_n = 1 then '1 visit' else v_n || ' visits' end, case when v_n = 1 then 'was' else 'were' end));
+    end if;
+  end loop;
+
+  perform set_config('app.health_problem_done', 'on', true);
+  update public.health_problems h set resolved_at = now()
+  where h.resolved_at is null and h.key like 'series\_extend:%'
+    and not exists (select 1 from public.appointment_series x join public.clients k on k.id = x.client_id and k.deleted_at is null
+                    where x.id::text = substr(h.key, 15) and x.status = 'active');
+  perform set_config('app.health_problem_done', '', true);
+  update public.appointment_series x set problem = null, problem_at = null where x.problem is not null and x.status <> 'active';
+
   for r in
     select n.id, n.client_id, n.contact_id
     from (select distinct on (h.series_id) a.id, a.client_id, a.contact_id, a.starts_at, h.series_id
@@ -708,14 +805,18 @@ begin
           where a.status in ('booked', 'confirmed') and a.starts_at > now()
           order by h.series_id, a.starts_at, a.id) n
     join public.clients k on k.id = n.client_id and k.deleted_at is null
+    cross join lateral (select coalesce(y.root_id, y.id) as line from public.appointment_series y where y.id = n.series_id) l
     where n.starts_at <= now() + interval '60 days'
-      and not exists (select 1 from public.appointments b
-                      where b.series_id = n.series_id and b.status in ('booked', 'confirmed') and b.starts_at > now()
+      and not exists (select 1 from public.appointments b join public.appointment_series y on y.id = b.series_id
+                      where coalesce(y.root_id, y.id) = l.line and b.status in ('booked', 'confirmed') and b.starts_at > now()
+                        and b.starts_at < n.starts_at
                         and not exists (select 1 from private.series_holds x where x.appointment_id = b.id))
-      and not exists (select 1 from public.appointments b join private.booking_confirms f on f.appointment_id = b.id
-                      where b.series_id = n.series_id and f.held)
-      and not exists (select 1 from public.appointments b join public.booking_payments p on p.appointment_id = b.id
-                      where b.series_id = n.series_id and p.held)
+      and not exists (select 1 from public.appointments b join public.appointment_series y on y.id = b.series_id
+                        join private.booking_confirms f on f.appointment_id = b.id
+                      where coalesce(y.root_id, y.id) = l.line and f.held)
+      and not exists (select 1 from public.appointments b join public.appointment_series y on y.id = b.series_id
+                        join public.booking_payments p on p.appointment_id = b.id
+                      where coalesce(y.root_id, y.id) = l.line and p.held)
     limit 500
   loop
     delete from private.series_holds h where h.appointment_id = r.id;
@@ -739,14 +840,18 @@ begin
       end if;
     exception when others then
       v_code := left(regexp_replace(upper(sqlstate), '[^A-Z0-9_]', '_', 'g'), 64);
+      if v_code in ('40P01', '40001', '55P03', '57014') then
+        update public.appointment_series x set checked_at = now() where x.id = s.id;
+        continue; -- a deadlock, a serialization failure, a lock or statement timeout: tried again next tick
+      end if;
       update public.appointment_series x set problem = v_code, problem_at = coalesce(x.problem_at, now()), checked_at = now() where x.id = s.id;
-      v_key := 'series_extend:' || s.id;
       insert into public.health_problems as h (key, words, todo)
-      values (v_key,
-              left(format('A repeating booking of %s could not add its next visits (code %s).',
+      values ('series_extend:' || s.id,
+              left(format('A repeating booking of %s stopped adding visits (code %s).',
                           coalesce((select left(k.name, 80) from public.clients k where k.id = s.client_id), 'a client'), v_code), 220),
-              'Its client''s owners and admins were told in the app. On that client''s Calendar, open the repeating booking: its person or its ' ||
-              'calendar has changed. Give it a person on its calendar, or end it. This clears by itself once it adds its next visits.')
+              'Its client''s owners and admins were told in the app. If its person left its calendar (BK007), they add the person back to the ' ||
+              'calendar or cancel its visits ahead; if its calendar was removed (BK002), they cancel its visits ahead and book again on ' ||
+              'another calendar. This clears by itself once it adds visits again or is no longer on.')
       on conflict (key) where resolved_at is null do update set seen_at = now()
       returning h.id into v_id;
       if (select h.alerted_at from public.health_problems h where h.id = v_id) is null then
@@ -757,9 +862,9 @@ begin
       from public.contacts k where k.client_id = s.client_id and k.id = s.contact_id;
       perform private.booking_tell_team(s.client_id, v_visit, 'series:' || s.id || ':' || v_code,
         format('A repeating booking for %s stopped adding visits: %s', v_who,
-               case v_code when 'BK007' then 'its person is no longer on its calendar. Open it on the Calendar to give it someone, or end it.'
-                           when 'BK002' then 'its calendar was removed. Book its next visits on another calendar, or end it.'
-                           else format('something went wrong (code %s). We are looking at it.', v_code) end));
+               case v_code when 'BK007' then 'its person is no longer on its calendar. Add them back to the calendar, or cancel its visits ahead.'
+                           when 'BK002' then 'its calendar was removed. Cancel its visits ahead and book again on another calendar.'
+                           else format('something stopped it (code %s). Cancel its visits ahead and book them again, or ask for help.', v_code) end));
     end;
   end loop;
 end;
@@ -1132,11 +1237,15 @@ begin
     end if;
     -- a count is required, so never open-ended, and never with a last day (private.series_rule refuses both)
     if jsonb_typeof(p_repeat) is distinct from 'object' or coalesce(p_repeat ->> 'freq', '') not in ('weekly', 'monthly')
-       or (case when coalesce(p_repeat ->> 'count', '') ~ '^[0-9]{1,2}$' then (p_repeat ->> 'count')::int else 0 end) not between 2 and 12 then
+       or (case when coalesce(p_repeat ->> 'count', '') ~ '^[0-9]{1,2}$' then (p_repeat ->> 'count')::int else 0 end) not between 2 and 12
+       or coalesce(p_repeat ->> 'every', '') <> all (case when p_repeat ->> 'freq' = 'weekly' then array['1', '2', '4'] else array['1'] end)
+       or nullif(p_repeat ->> 'until', '') is not null then
       raise exception 'how often it repeats' using errcode = 'BK032';
     end if;
-    -- a weekly repeat is on the first visit's own weekday (in the client's zone, as the rule's times are), whatever the page sent
-    p_repeat := p_repeat
+    -- fix 1 (M3): only the page's own cadences (every 1, 2 or 4 weeks, or every month on the same day) and only the keys it sends; a weekly
+    -- repeat is on the first visit's own weekday (in the client's zone, as the rule's times are), whatever the page sent
+    p_repeat := jsonb_build_object('freq', p_repeat ->> 'freq', 'every', (p_repeat ->> 'every')::int, 'count', (p_repeat ->> 'count')::int,
+                                   'month_by', case when p_repeat ->> 'freq' = 'monthly' then 'day' end)
                 || jsonb_build_object('weekdays', case when p_repeat ->> 'freq' = 'weekly' then jsonb_build_array(
                      extract(dow from p_starts_at at time zone (select k.timezone from public.clients k where k.id = c.client_id))::int) end);
   end if;
@@ -1248,3 +1357,80 @@ end;
 $$;
 revoke execute on function public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.booking_page_book(bigint, timestamptz, jsonb, text, jsonb, bytea, bytea, jsonb) to service_role;
+
+-- ---------------------------------------------------------------- 8. fix round 1: re-created from their newest bodies
+
+-- As in 20261024223817_booking_page.sql, except (fix 1, I5) that a repeating booking counts once (its first visit) toward the page's 50
+-- bookings a day: one booker's submit, one count; the 12-visit limit and Confirm new bookers bound the rest.
+create or replace function private.booking_page_full(c public.calendars) returns boolean
+language sql stable set search_path = ''
+as $$
+  select count(*) >= 50 from public.appointments a
+  where a.calendar_id = c.id and a.booked_via = 'booking_page' and a.created_at > now() - interval '1 day' and coalesce(a.series_index, 1) = 1;
+$$;
+revoke execute on function private.booking_page_full(public.calendars) from public, anon, authenticated, service_role;
+
+-- As in 20261025213333_round_robin_groups.sql, plus (fix 1, M8) p_ignore: the visits being moved do not count against the person's or the
+-- calendar's day cap. A new parameter, so the old signature is dropped first (no overload); its callers name four or five arguments.
+drop function private.calendar_rule_broken(public.calendars, uuid, timestamptz, interval, boolean);
+create function private.calendar_rule_broken(c public.calendars, p_member uuid, p_start timestamptz, p_len interval, p_reassign boolean default false,
+                                             p_ignore bigint[] default null)
+returns text
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_client_tz text;
+  v_tz text;
+  v_schedule bigint;
+  v_cap int;
+  v_day date;
+  v_before interval := make_interval(mins => c.buffer_before_min);
+  v_after interval := make_interval(mins => c.buffer_after_min);
+begin
+  select k.timezone into v_client_tz from public.clients k where k.id = c.client_id;
+  select s.timezone, cm.schedule_id, coalesce(cm.daily_max, c.daily_cap) into v_tz, v_schedule, v_cap
+  from public.calendar_members cm join public.availability_schedules s on s.client_id = cm.client_id and s.id = cm.schedule_id
+  where cm.client_id = c.client_id and cm.calendar_id = c.id and cm.user_id = p_member;
+  if private.closed_until(c.client_id, ((p_start at time zone v_client_tz)::date + time '12:00') at time zone v_client_tz) is not null then
+    return 'BK015';
+  end if;
+  if not p_reassign and p_start < now() + make_interval(mins => c.min_notice_min) then
+    return 'BK016';
+  end if;
+  if not p_reassign and p_start > now() + make_interval(days => c.max_days_ahead) then
+    return 'BK017';
+  end if;
+  if (not p_reassign and c.daily_cap is not null and (select count(*) from public.appointments a
+                                   where a.client_id = c.client_id and a.calendar_id = c.id and a.status <> 'cancelled'
+                                     and a.id <> all (coalesce(p_ignore, '{}'))
+                                     and a.starts_at > p_start - interval '2 days' and a.starts_at < p_start + interval '2 days'
+                                     and (a.starts_at at time zone v_client_tz)::date = (p_start at time zone v_client_tz)::date) >= c.daily_cap)
+     or (v_cap is not null and (select count(*) from public.appointments a
+                                where a.client_id = c.client_id and a.calendar_id = c.id and a.assigned_user_id = p_member and a.status <> 'cancelled'
+                                  and a.id <> all (coalesce(p_ignore, '{}'))
+                                  and a.starts_at > p_start - interval '2 days' and a.starts_at < p_start + interval '2 days'
+                                  and (a.starts_at at time zone v_tz)::date = (p_start at time zone v_tz)::date) >= v_cap) then
+    return 'BK018';
+  end if;
+  v_day := (p_start at time zone v_tz)::date;
+  if not exists (
+    with ov as (
+      select o.closed, o.opens, o.closes from public.availability_overrides o
+      where o.client_id = c.client_id and o.schedule_id = v_schedule and v_day between o.starts_on and o.ends_on
+        and (o.weekday is null or o.weekday = extract(dow from v_day)) and (not o.every_2_weeks or (v_day - o.starts_on) % 14 = 0)
+    ),
+    w as (
+      select ov.opens, ov.closes from ov where not ov.closed and not exists (select 1 from ov x where x.closed)
+      union all
+      select r.opens, r.closes from public.availability_rules r
+      where r.client_id = c.client_id and r.schedule_id = v_schedule and r.weekday = extract(dow from v_day) and not exists (select 1 from ov)
+    )
+    select 1 from w
+    where p_start - v_before >= (v_day + w.opens) at time zone v_tz and p_start + p_len + v_after <= (v_day + w.closes) at time zone v_tz
+  ) then
+    return 'BK014';
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function private.calendar_rule_broken(public.calendars, uuid, timestamptz, interval, boolean, bigint[]) from public, anon, authenticated, service_role;

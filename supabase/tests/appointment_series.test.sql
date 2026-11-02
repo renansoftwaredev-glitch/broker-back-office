@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(146);
+select plan(171);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs,
 -- manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The
@@ -127,6 +127,8 @@ select is((pg_temp.place('{"freq":"weekly","every":1,"weekdays":[1]}', '2026-10-
           interval '7 days 01:00:00', 'and across the autumn change (an hour longer)');
 select is(((pg_temp.place('{"freq":"daily","every":1}', '2027-03-13 02:30', 2) at time zone 'America/Chicago') at time zone 'America/Chicago')::text,
           '2027-03-14 03:30:00', 'a 2:30 the spring change skips is read as 3:30 [A]');
+select is(((pg_temp.place('{"freq":"daily","every":1}', '2026-10-31 01:30', 2) at time zone 'America/Chicago') at time zone 'UTC')::text,
+          '2026-11-01 07:30:00', 'fix 1 (M12): a 1:30 the autumn change repeats is its standard-time instant [A]');
 -- the rule's checks (BK032)
 select throws_ok($$select private.series_rule('{"freq":"weekly","every":1,"weekdays":[2]}', '2027-01-04 09:00', 'America/Chicago')$$, 'BK032', null,
                  'a weekly rule takes the first visit''s own day');
@@ -313,7 +315,7 @@ select lives_ok($$select private.series_tick()$$, 'a series that fails does not 
 select is((select problem from appointment_series s where s.id = (select s2 from fx)), 'BK007', 'the series keeps why it stopped');
 select is((select count(*) from health_problems h where h.key = 'series_extend:' || (select s2 from fx) and h.resolved_at is null), 1::bigint,
           'a Health problem opens');
-select is((select count(*) from notifications n where n.user_id = '11111111-1111-1111-1111-111111111111' and n.text like 'A repeating booking for Kim Avery stopped adding visits: its person is no longer on its calendar.%'),
+select is((select count(*) from notifications n where n.user_id = '11111111-1111-1111-1111-111111111111' and n.text = 'A repeating booking for Kim Avery stopped adding visits: its person is no longer on its calendar. Add them back to the calendar, or cancel its visits ahead.'),
           1::bigint, 'the client''s owners and admins are told');
 update appointment_series s set checked_at = null where s.id = (select s2 from fx);
 select private.series_tick();
@@ -521,10 +523,43 @@ update fx set r1 = booking_page_book((select visit from fx), pg_temp.at((select 
                                      '{"name": "Ann New", "phone": "+13125550133", "email": "ann@example.test"}', 'America/Chicago', '{}',
                                      sha256('confirm-ann'::bytea), null, '{"freq": "weekly", "every": 1, "count": 3}');
 reset role;
-update appointments set status = 'no_show' where id = ((select r1 from fx) ->> 'appointment_id')::bigint;
+update fx set s1 = (select series_id from appointments where id = ((select r1 from fx) ->> 'appointment_id')::bigint);
 select private.series_tick();
-select is((select count(*) from appointments a where a.series_id = (select series_id from appointments where id = ((select r1 from fx) ->> 'appointment_id')::bigint)
-             and pg_temp.held(a.id)), 2::bigint, 'nothing is announced while its first visit waits for the booker''s confirmation');
+select is((select count(*) from appointments a where a.series_id = (select s1 from fx) and pg_temp.held(a.id)), 2::bigint,
+          'nothing is announced while its first visit waits for the booker''s confirmation');
+-- fix 1 (I3): a change says the booker has not confirmed, so no message goes; the board reads which series wait
+select pg_temp.as_m();
+select is((appointment_series_change(((select r1 from fx) ->> 'appointment_id')::bigint, 'all', 'cancel', null, null, 'skip', true) ->> 'held')::boolean, true,
+          'fix 1 (I3): a change of a series held by Confirm new bookers says so (the server tells nobody)');
+select is((select array_agg(x) from appointment_series_held(array[(select s1 from fx), (select s2 from fx)]) x), array[(select s1 from fx)],
+          'fix 1 (I3): the board reads which series wait for the booker (no Tell box)');
+reset role;
+-- fix 1 (I8 b): the first visit passes unconfirmed: the visits ahead are cancelled, the booker is told nothing, the team once
+update appointments set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = ((select r1 from fx) ->> 'appointment_id')::bigint;
+select private.series_tick();
+select is((select array_agg(a.status order by a.series_index) from appointments a where a.series_id = (select s1 from fx)),
+          array['booked', 'cancelled', 'cancelled'], 'fix 1 (I8): a first visit that passed unconfirmed cancels the visits ahead');
+select is((select status from appointment_series where id = (select s1 from fx)), 'cancelled', 'and the series');
+select is((select count(*) from messages m where m.contact_id = (select contact_id from appointment_series where id = (select s1 from fx)))
+          + (select count(*) from private.automation_events e join appointments a on a.id = e.subject_id and e.subject_type = 'appointment'
+             where a.series_id = (select s1 from fx) and e.kind = 'appointment.cancelled'), 0::bigint, 'the booker is told nothing');
+select private.series_tick();
+select is((select count(*) from notifications n where n.user_id = '11111111-1111-1111-1111-111111111111'
+           and n.text = 'Ann New did not confirm their repeating booking, so its 2 visits ahead were cancelled.'), 1::bigint, 'the team is told once');
+-- fix 1 (I8 a): the team cancels the held first visit of another new booker's series: the rest goes too, the team is told nothing more
+set local role service_role;
+update fx set r1 = booking_page_book((select visit from fx), pg_temp.at((select mon from fx) + 44, '15:00'),
+                                     '{"name": "Bea New", "phone": "+13125550134", "email": "bea@example.test"}', 'America/Chicago', '{}',
+                                     sha256('confirm-bea'::bytea), null, '{"freq": "weekly", "every": 1, "count": 3}');
+reset role;
+update fx set s1 = (select series_id from appointments where id = ((select r1 from fx) ->> 'appointment_id')::bigint);
+select pg_temp.as_m();
+select appointment_series_change(((select r1 from fx) ->> 'appointment_id')::bigint, 'one', 'cancel');
+reset role;
+select private.series_tick();
+select is((select array_agg(a.status order by a.series_index) from appointments a where a.series_id = (select s1 from fx)),
+          array['cancelled', 'cancelled', 'cancelled'], 'fix 1 (I8): the team''s cancel of the held first visit takes the visits ahead with it');
+select is((select count(*) from notifications n where n.text like 'Bea New did not confirm%'), 0::bigint, 'with no alert (the team did it)');
 
 -- ---------------------------------------------------------------- 9. who reads and writes
 
@@ -565,6 +600,127 @@ select is((select count(*) from pg_proc p where p.proname = 'booking_page_book')
 select is((select schedule || ' ' || command from cron.job where jobname = 'appointment-series'), '*/15 * * * * select private.series_tick()',
           'pg_cron runs the tick every 15 minutes [A]');
 select ok(not exists (select 1 from pg_policies p where p.tablename = 'appointment_series' and p.cmd <> 'SELECT'), 'its only policy reads');
+
+-- ---------------------------------------------------------------- 10. fix round 1 (EN521)
+
+-- I1: the announced visit moved past the next one: the next one is announced
+select pg_temp.as_m();
+update fx set s1 = (pg_temp.book('{"freq":"weekly","every":1,"weekdays":[3],"count":4}', pg_temp.at((select mon from fx) + 30, '16:00')) ->> 'series_id')::bigint;
+select appointment_series_change(pg_temp.visit((select s1 from fx), 1), 'one', 'move', pg_temp.at((select mon from fx) + 38, '16:00'));
+reset role;
+select private.series_tick();
+select is(pg_temp.events('appointment.booked', pg_temp.visit((select s1 from fx), 2)), 1::bigint,
+          'I1: the next visit is announced once no announced visit is ahead of it (the first moved past it)');
+-- M12: the tick clears the hold of a visit cancelled before it was announced
+select pg_temp.as_m();
+select appointment_cancel(pg_temp.visit((select s1 from fx), 4));
+reset role;
+select private.series_tick();
+select is(pg_temp.held(pg_temp.visit((select s1 from fx), 4)), false, 'M12: a cancelled visit''s hold is cleared');
+
+-- M1: a series made from a later visit waits while the old series' announced visit is ahead of it
+select pg_temp.as_m();
+update fx set s3 = (pg_temp.book('{"freq":"weekly","every":1,"weekdays":[5],"count":4}', pg_temp.at((select mon from fx) + 4, '16:00')) ->> 'series_id')::bigint;
+select set_config('test.m1', pg_temp.visit((select s3 from fx), 2)::text, true);
+select appointment_series_change(pg_temp.visit((select s3 from fx), 2), 'following', 'move', pg_temp.at((select mon from fx) + 11, '15:00'));
+reset role;
+select private.series_tick();
+select is(pg_temp.events('appointment.booked', current_setting('test.m1')::bigint), 0::bigint,
+          'M1: the new series'' first visit waits while the old series'' announced visit is ahead of it');
+select pg_temp.as_m();
+select appointment_cancel(pg_temp.visit((select s3 from fx), 1));
+reset role;
+select private.series_tick();
+select is(pg_temp.events('appointment.booked', current_setting('test.m1')::bigint), 1::bigint, 'and is announced once it is gone');
+
+-- I2: a stopped series the owner then cancels closes its Health problem
+select pg_temp.as_m();
+update fx set s4 = (pg_temp.book('{"freq":"weekly","every":1,"weekdays":[1]}', pg_temp.at((select mon from fx) + 7, '16:00')) ->> 'series_id')::bigint;
+select appointment_cancel(pg_temp.visit((select s4 from fx), 3));
+reset role;
+delete from calendar_members m where m.calendar_id = (select visit from fx);
+update appointment_series s set checked_at = null where s.id = (select s4 from fx);
+select private.series_tick();
+select is((select count(*) from health_problems h where h.key = 'series_extend:' || (select s4 from fx) and h.resolved_at is null), 1::bigint,
+          'I2: a stopped series has its Health problem');
+select pg_temp.as_m();
+select appointment_series_change(pg_temp.visit((select s4 from fx), 1), 'all', 'cancel');
+reset role;
+select private.series_tick();
+select is((select count(*) from health_problems h where h.key = 'series_extend:' || (select s4 from fx) and h.resolved_at is null), 0::bigint,
+          'I2: cancelled by the owner, its Health problem closes');
+select is((select problem from appointment_series where id = (select s4 from fx)), null, 'and the series says no problem any more');
+insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
+  select k.client_id, k.id, s.owner_user_id, s.id from calendars k, availability_schedules s where k.slug = 'visit';
+update appointment_series s set checked_at = null where s.status = 'active';
+select private.series_tick();
+
+-- I6: a deadlock (or a serialization failure, a lock or statement timeout) is tried again next tick: no problem, no Health, no alert
+create function public.r5d2_boom() returns trigger language plpgsql as $$ begin raise exception 'a deadlock' using errcode = '40P01'; end $$;
+select pg_temp.as_m();
+select appointment_cancel(a.id) from appointments a where a.series_id = (select s2 from fx) and a.status = 'booked' and a.series_index in (10, 11);
+reset role;
+create trigger r5d2_boom before insert on appointments for each row when (new.series_id is not null) execute function public.r5d2_boom();
+update appointment_series s set checked_at = null where s.id = (select s2 from fx);
+select private.series_tick();
+select is((select row(s.problem, s.checked_at is not null)::text from appointment_series s where s.id = (select s2 from fx)), row(null::text, true)::text,
+          'I6: a deadlock leaves no problem; the series is tried again next tick');
+select is((select count(*) from health_problems h where h.key = 'series_extend:' || (select s2 from fx) and h.resolved_at is null)
+          + (select count(*) from private.notification_keys k where k.engine_key like 'series:' || (select s2 from fx) || ':40P01%'), 0::bigint,
+          'I6: no Health problem and no alert');
+drop trigger r5d2_boom on appointments;
+drop function public.r5d2_boom();
+
+-- I7: visits past the time Google Calendar is read are marked (the plan says they were checked against the calendar only)
+update calendars set max_days_ahead = 30 where client_id = (select a from fx);
+select pg_temp.as_m();
+update fx set r1 = pg_temp.book('{"freq":"weekly","every":1,"weekdays":[4],"count":8}', pg_temp.at((select mon from fx) + 3, '16:00'), 'skip', true);
+reset role;
+select is((select count(*) from fx, jsonb_array_elements(r1 -> 'visits') v where (v ->> 'beyond')::boolean),
+          (select count(*) from fx, generate_series(1, 7) k where pg_temp.at(mon + 3 + 7 * k, '16:00') >= now() + interval '31 days'),
+          'I7: the plan marks each visit past the 31 days Google Calendar is read');
+update calendars set max_days_ahead = 365 where client_id = (select a from fx);
+
+-- I5: a series a member makes is staff's, whatever its first visit
+set local role service_role;
+select set_config('test.cy', booking_page_book((select visit from fx), pg_temp.at((select mon from fx) + 45, '13:00'),
+                                               '{"name": "Cy Page", "phone": "+13125550155", "email": "cy@example.test"}', 'America/Chicago', '{}', null) ->> 'appointment_id', true);
+reset role;
+select pg_temp.as_m();
+select appointment_series_start(current_setting('test.cy')::bigint, '{"freq":"weekly","every":1,"weekdays":[4],"count":3}', 'skip');
+reset role;
+select is((select array_agg(a.booked_via order by a.series_index) from appointments a
+           where a.series_id = (select series_id from appointments where id = current_setting('test.cy')::bigint)),
+          array['booking_page', 'staff', 'staff'], 'I5: the visits a member adds to a page booking are the staff''s');
+-- M8: on a day at the person's cap, a visit moves within its own day (it does not count against itself)
+select pg_temp.as_m();
+update fx set s1 = (pg_temp.book('{"freq":"weekly","every":1,"weekdays":[1],"count":2}', pg_temp.at((select mon from fx) + 21, '11:00')) ->> 'series_id')::bigint;
+reset role;
+update calendar_members set daily_max = 1 where calendar_id = (select visit from fx);
+select pg_temp.as_m();
+select lives_ok($$select appointment_series_change(pg_temp.visit((select s1 from fx), 1), 'one', 'move', pg_temp.at((select mon from fx) + 21, '12:00'))$$,
+                'M8: a visit moves within a day at its person''s cap');
+reset role;
+update calendar_members set daily_max = null where calendar_id = (select visit from fx);
+-- M3: the page's cadences only
+set local role service_role;
+select throws_ok($$select booking_page_book((select visit from fx), pg_temp.at((select mon from fx) + 46, '13:00'),
+                                            '{"name": "Dee Page", "phone": "+13125550156", "email": "dee@example.test"}', 'America/Chicago', '{}', null, null,
+                                            '{"freq": "weekly", "every": 3, "count": 3}')$$, 'BK032', null, 'M3: every 3 weeks is not one of the page''s');
+select throws_ok($$select booking_page_book((select visit from fx), pg_temp.at((select mon from fx) + 46, '13:00'),
+                                            '{"name": "Dee Page", "phone": "+13125550156", "email": "dee@example.test"}', 'America/Chicago', '{}', null, null,
+                                            '{"freq": "monthly", "every": 2, "count": 3}')$$, 'BK032', null, 'nor every 2 months');
+reset role;
+-- I5: a page series counts once toward the page's 50 bookings a day
+insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, booked_via)
+  select a, ka, 'Page', now() + interval '400 days' + g * interval '2 hours', now() + interval '400 days' + g * interval '2 hours' + interval '1 hour', visit, 'booking_page'
+  from fx, generate_series(1, 49 - (select count(*)::int from appointments x where x.calendar_id = (select visit from fx) and x.booked_via = 'booking_page'
+                                     and x.created_at > now() - interval '1 day' and coalesce(x.series_index, 1) = 1)) g;
+select is(private.booking_page_full((select k from calendars k where k.id = (select visit from fx))), false,
+          'I5: 49 bookings today, each page series counted once: the page still books');
+insert into appointments (client_id, contact_id, title, starts_at, ends_at, calendar_id, booked_via)
+  select a, ka, 'Page', now() + interval '420 days', now() + interval '420 days 1 hour', visit, 'booking_page' from fx;
+select is(private.booking_page_full((select k from calendars k where k.id = (select visit from fx))), true, 'the 50th closes it for the day');
 
 select * from finish();
 rollback;
