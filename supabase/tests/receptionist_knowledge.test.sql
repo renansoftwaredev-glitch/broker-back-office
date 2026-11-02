@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(98);
+select plan(99);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -278,6 +278,10 @@ select is((select count(*) from receptionist_knowledge where id in (select id fr
           3::bigint, 'each leased for 3 minutes [A]');
 set local role service_role;
 select is((select count(*) from receptionist_knowledge_refresh_claim(50)), 0::bigint, 'a second claim takes none of them');
+reset role;
+do $$ begin perform pg_temp.page((select a from fx), 'https://joes.example/bulk-' || n, 'weekly', interval '8 days') from generate_series(1, 55) n; end $$;
+set local role service_role;
+select is((select count(*) from receptionist_knowledge_refresh_claim(1000)), 50::bigint, 'at most 50 a claim');
 reset role;
 
 -- ---------------------------------------------------------------- the refresh: what a read does
