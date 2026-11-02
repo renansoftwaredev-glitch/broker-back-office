@@ -129,7 +129,7 @@ describe("menuHome", () => {
 
 describe("settings", () => {
   it("has the seven groups of the direction, and Prospecting (Task R6c-2)", () => {
-    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
+    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "Receptionist", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
   });
   it("lists every settings route once", () => {
     const slugs = SETTINGS_GROUPS.flatMap((g) => g.pages.map((p) => p.slug)).sort();
@@ -143,13 +143,16 @@ describe("settings", () => {
     const staff = settingsFor({ admin: false, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(staff).toEqual(["locations", "business-hours", "closed-days", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "ghl", "sync"]);
     const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(admin).toEqual(["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    expect(admin).toEqual(["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"]);
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(funding).toEqual(expect.arrayContaining(["registrations", "fees", "authorizations", "vault-log"]));
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("fees");
     // Task R4b-4: Phone numbers is for clients that text through Twilio; funding and credit repair text through GoHighLevel only
     expect(funding).not.toContain("phone-numbers");
     expect(funding).not.toContain("ai-replies"); // Task R4c-2: never for funding and credit repair
+    // Task RXc-1: the receptionist's knowledge is owners' and admins', never for funding and credit repair (RC001)
+    expect(funding).not.toContain("receptionist-knowledge");
+    expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("receptionist-knowledge");
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("phone-numbers");
     expect(settingsFor({ admin: true, packKey: null }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("phone-numbers");
     // Task R6c-2 fix round 1 (EN456 I1): Sending is Trifecta's own account's only (the database's private.is_trifecta_account); every member

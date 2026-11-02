@@ -440,13 +440,20 @@ const AUDIT_WORKER_DIRECT_CALLS = [
   "src/lib/business-audit/server.ts: rpc business_audit_removals_due",
   "src/lib/business-audit/server.ts: storage (not a literal name)", // the screenshot, into <client>/<audit>/ of the audit-evidence bucket
   "src/lib/business-audit/server.ts: storage (not a literal name)", // Task 15: the listed files' removal from the audit-evidence bucket
+  // Task RXc-1: the receptionist's knowledge pages due a new read, across clients (a lease each; never a client in Deleted, a demo agency's,
+  // or one the receptionist is not for); each page's read is then saved through its own client's scopedDb (receptionist_knowledge_refresh_save)
+  "src/lib/receptionist/knowledge-refresh.ts: rpc receptionist_knowledge_refresh_claim",
 ];
 
 test("the audit worker calls the service-role client directly only for the claims, its clients' time zones, the screenshot and the removals", () => {
-  const files = ["src/app/api/audit-worker/route.ts", "src/lib/business-audit/server.ts"];
+  const files = ["src/app/api/audit-worker/route.ts", "src/lib/business-audit/server.ts", "src/lib/receptionist/knowledge-refresh.ts"];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(AUDIT_WORKER_DIRECT_CALLS);
   // the rest of the audit's code never holds the service role
   for (const file of globSync("src/lib/business-audit/*.ts").map((f) => f.replaceAll("\\", "/")).filter((f) => !files.includes(f))) {
+    expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+  }
+  // Task RXc-1: nor the receptionist's code (the refresh is handed the route's client) or the knowledge actions (the member's own session)
+  for (const file of [...globSync("src/lib/receptionist/*.ts"), "src/lib/actions/receptionist-knowledge.ts"]) {
     expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
   }
 });

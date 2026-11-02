@@ -2,9 +2,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 // POST /api/audit-worker (Audit Task 15; Audit D review M-3): in the 03:00 UTC hour, after the checks, a run removes the listed evidence files
 // within 10 s; in any other hour it does not. A failed removal is logged with its code and never fails the run: the answer is the run's own.
-const run = vi.hoisted(() => ({ worker: vi.fn(), remove: vi.fn() }));
+// Task RXc-1: then the receptionist's pages due a new read, until 105 s after the run started, when at least 15 s are left; a failed refresh
+// is logged with its code and never fails the run either.
+const run = vi.hoisted(() => ({ worker: vi.fn(), remove: vi.fn(), refresh: vi.fn(), reader: {} }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({}) }));
-vi.mock("@/lib/business-audit/services", () => ({ auditServices: () => ({}) }));
+vi.mock("@/lib/business-audit/services", () => ({ auditServices: () => ({}), siteReader: () => run.reader }));
+vi.mock("@/lib/receptionist/knowledge-refresh", () => ({ refreshKnowledge: run.refresh }));
 vi.mock("@/lib/business-audit/server", async (actual) => ({
   ...(await actual<typeof import("@/lib/business-audit/server")>()), // the real retentionHour
   runAuditWorker: run.worker,
@@ -19,6 +22,7 @@ beforeEach(() => {
   vi.stubEnv("WORKER_SECRET", SECRET);
   run.worker.mockReset().mockResolvedValue({ claimed: 2, saved: 2 });
   run.remove.mockReset().mockResolvedValue(3);
+  run.refresh.mockReset().mockResolvedValue({ read: 1, failed: 0 });
   vi.useFakeTimers({ toFake: ["Date"] });
 });
 afterEach(() => {
@@ -52,5 +56,42 @@ test("a failed removal is logged with its code and the run still answers 200 wit
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ claimed: 2, saved: 2 });
   expect(log.mock.calls).toEqual([["audit evidence removal failed", { code: "DB_57014" }]]);
+  log.mockRestore();
+});
+
+test("the receptionist's pages due a new read come after the checks and the removal, with the site reader, until 105 s after the start", async () => {
+  vi.setSystemTime(new Date("2026-10-25T03:42:00Z"));
+  const response = await post();
+  expect(await response.json()).toEqual({ claimed: 2, saved: 2 }); // the answer stays the audit run's own
+  expect(run.refresh).toHaveBeenCalledTimes(1);
+  expect(run.refresh.mock.calls[0]![0]).toEqual({ admin: {}, reader: run.reader, notAfter: Date.parse("2026-10-25T03:43:45Z") });
+  expect(run.remove.mock.invocationCallOrder[0]).toBeLessThan(run.refresh.mock.invocationCallOrder[0]!);
+});
+
+test("no refresh when fewer than 15 s are left before 105 s; one at exactly 15 s", async () => {
+  vi.setSystemTime(new Date("2026-10-25T15:00:00Z"));
+  run.worker.mockImplementation(async () => {
+    vi.setSystemTime(new Date("2026-10-25T15:01:30.001Z")); // the checks took 90.001 s
+    return { claimed: 1, saved: 1 };
+  });
+  expect((await post()).status).toBe(200);
+  expect(run.refresh).not.toHaveBeenCalled();
+  vi.setSystemTime(new Date("2026-10-25T15:00:00Z"));
+  run.worker.mockImplementation(async () => {
+    vi.setSystemTime(new Date("2026-10-25T15:01:30Z"));
+    return { claimed: 1, saved: 1 };
+  });
+  await post();
+  expect(run.refresh).toHaveBeenCalledTimes(1);
+});
+
+test("a failed refresh is logged with its code and the run still answers 200 with its result", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.setSystemTime(new Date("2026-10-25T15:00:00Z"));
+  run.refresh.mockRejectedValue(new Error("Could not claim the knowledge pages due (database error 57014)"));
+  const response = await post();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ claimed: 2, saved: 2 });
+  expect(log.mock.calls).toEqual([["knowledge refresh failed", { code: "DB_57014" }]]);
   log.mockRestore();
 });
