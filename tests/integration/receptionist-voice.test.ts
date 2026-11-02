@@ -472,6 +472,14 @@ test("on a receptionist call the voicemail stays the voicemail, any other record
   await voice("recording", recordingFields(rx, refused, left, "RecordVerb"), rx.account.token);
   await voice("recording", recordingFields(rx, refused, whole, "StartCallRecordingTwiML"), rx.account.token);
   expect(await callOf(refused)).toMatchObject({ voicemail_ref: left, recording_ref: whole, handled_by: null });
+
+  // a call the receptionist never touched: any source but DialVerb is still its voicemail, as before
+  superuserExec(`update public.phone_numbers set receptionist_mode = 'off' where id = ${rx.numberId}`);
+  const today = callSid();
+  await voice("in", fields(rx, today), rx.account.token);
+  const other = `RE${hex()}`;
+  await voice("recording", recordingFields(rx, today, other, "StartCallRecordingTwiML"), rx.account.token);
+  expect(await callOf(today)).toMatchObject({ voicemail_ref: other, recording_ref: null });
 });
 
 // ---------------------------------------------------------------- the checks stay as strict as today's on every new step (EN236)
