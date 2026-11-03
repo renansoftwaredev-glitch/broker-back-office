@@ -10,21 +10,22 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } fro
 // a question refused for its price and saved without it, a note, a page of the client's own site read from the site mock (its price and
 // phone number left out), another site refused, a page read again, turned off and removed. At 1440: the screen with each kind and a page that
 // can't be read. Staff get a 404. Every word this task added passes claimProblems, nothing scrolls sideways; screenshots go to the design
-// record.
+// record. Task RXc-2: the questions it couldn't answer, last (their own test).
 const CLIENT = "E2E Receptionist Knowledge";
 const ownerEmail = "e2e-knowledge-owner@example.com";
 const staffEmail = "e2e-knowledge-staff@example.com";
 const HOST = "joes-knowledge-e2e.example";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/rxc-1"; // the ledger's design record: never staged
+const GAP_SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/rxc-2"; // Task RXc-2's
 let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
 let site: SiteMock;
 
 const sql = <T>(query: string) => localQuery<T>(query);
-async function shot(page: Page, name: string) {
-  mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+async function shot(page: Page, name: string, dir = SHOTS) {
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 async function checks(page: Page, what: string, words: Locator) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${what} does not scroll sideways`).toBe(true);
@@ -188,5 +189,96 @@ test.describe.serial("receptionist knowledge", () => {
     await page.goto(`/clients/${clientId}/settings`);
     await hydrated(page);
     await expect(page.getByRole("link", { name: /^Knowledge/ })).toHaveCount(0);
+  });
+  // Task RXc-2 (spec §8.6, §17): the questions it could not answer. Seeded as the gap writer leaves them (a call's session and a text, both
+  // the client's): most asked first, how often and where last asked. At 375 with the keyboard only and axe at each step: "Add this answer"
+  // opens the question dialog with the gap's words, refuses a price, saves the answer on and answers the gap (focus to the list's heading);
+  // Dismiss asks first and takes the question off the list. At 1440: the list left.
+  test("the questions it couldn't answer: Add this answer refused for a price then saved, Dismiss; at 375 with the keyboard, and at 1440", async ({ page }) => {
+    test.setTimeout(180_000);
+    sql(`with k as (insert into contacts (client_id, first_name, phone) values (${clientId}, 'Gia', '+18135550199') returning id),
+         m as (insert into messages (client_id, contact_id, channel, direction, status, body) select ${clientId}, id, 'sms', 'in', 'received', 'Do you do roofs?' from k returning id),
+         c as (insert into calls (client_id, provider, provider_call_id, direction) values (${clientId}, 'twilio', 'CAe2eknowledgegaps', 'in') returning id),
+         s as (insert into receptionist_sessions (client_id, call_id, kind, key_sha256, key_used_at) select ${clientId}, id, 'live', sha256('e2e-gaps'::bytea), now() from c returning id)
+         insert into receptionist_gaps (client_id, question, key_sha256, source, session_id, message_id, times_asked, last_at)
+         select ${clientId}, v.q, sha256(convert_to(v.q, 'UTF8')), v.src, case when v.src = 'voice' then s.id end, case when v.src <> 'voice' then m.id end, v.n,
+                now() - make_interval(hours => v.h)
+         from s, m, (values ('Do you clean gutters?', 'voice', 4, 2), ('Can I bring my dog to the shop?', 'voice', 2, 30),
+                            ('Do you serve zip [number]?', 'chat', 2, 50), ('Do you do roofs?', 'autopilot', 1, 5)) v (q, src, n, h)
+         returning id`);
+    const gapRows = () => sql<{ question: string; status: string; answered: boolean }>(
+      `select question, status, knowledge_id is not null as answered from receptionist_gaps where client_id = ${clientId} order by id`,
+    );
+    await page.setViewportSize({ width: 375, height: 812 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/receptionist-knowledge`);
+    await hydrated(page);
+    const knowledge = page.getByRole("region", { name: "Knowledge" });
+    const gaps = knowledge.getByRole("region", { name: "Questions it couldn't answer" });
+    const listed = gaps.getByRole("table", { name: "Questions it couldn't answer" }).getByRole("row");
+    await expect(listed).toHaveCount(5); // the header and four questions, most asked first
+    await expect(listed.nth(1)).toContainText("Do you clean gutters?");
+    await expect(listed.nth(1)).toContainText("Asked 4 times");
+    await expect(listed.nth(1)).toContainText("Last on a call,");
+    await expect(listed.nth(2)).toContainText("Can I bring my dog to the shop?");
+    await expect(listed.nth(3)).toContainText("Last in chat,");
+    await expect(listed.nth(4)).toContainText("Asked once");
+    await expect(listed.nth(4)).toContainText("Last by text,");
+    await checks(page, "the questions it couldn't answer", knowledge);
+    await shot(page, "gaps-375", GAP_SHOTS);
+
+    // Add this answer: the gap's words in the question; a price refused; then saved, on, and the gap answered
+    await tabTo(page, gaps.getByRole("button", { name: "Add this answer: Do you clean gutters?" }));
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Add this answer" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Question")).toHaveValue("Do you clean gutters?");
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+    await tabTo(page, dialog.getByLabel("Answer"));
+    await page.keyboard.type("Yes, from $99 a visit.");
+    await tabTo(page, dialog.getByRole("button", { name: "Save answer" }));
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByText("Answers can't hold prices or amounts of money.")).toBeVisible();
+    await expect(dialog.getByLabel("Answer")).toBeFocused();
+    await checks(page, "a refused answer", dialog);
+    await shot(page, "gaps-answer-refused-375", GAP_SHOTS);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("Yes, every spring and fall.");
+    await tabTo(page, dialog.getByRole("button", { name: "Save answer" }));
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(knowledge.getByRole("status").filter({ hasText: "Answer added. The receptionist uses it from its next call." })).toBeVisible();
+    await expect(gaps.getByRole("heading", { name: "Questions it couldn't answer" })).toBeFocused();
+    await expect(listed).toHaveCount(4);
+    await expect(knowledge.getByRole("region", { name: "Questions and answers" }).getByRole("row").filter({ hasText: "Do you clean gutters?" })).toContainText("On");
+    expect(sql<{ question: string; body: string; status: string }>(`select question, body, status from receptionist_knowledge where client_id = ${clientId} and question = 'Do you clean gutters?'`))
+      .toEqual([{ question: "Do you clean gutters?", body: "Yes, every spring and fall.", status: "active" }]);
+
+    // Dismiss asks first, then the question leaves the list for good
+    await tabTo(page, gaps.getByRole("button", { name: "Dismiss: Do you do roofs?" }));
+    await page.keyboard.press("Enter");
+    const confirm = page.getByRole("dialog", { name: "Dismiss this question?" });
+    await expect(confirm).toContainText('"Do you do roofs?" leaves this list for good, even if it is asked again.');
+    await checks(page, "the dismiss dialog", confirm);
+    await tabTo(page, confirm.getByRole("button", { name: "Dismiss", exact: true }));
+    await page.keyboard.press("Enter");
+    await expect(confirm).toBeHidden();
+    await expect(knowledge.getByRole("status").filter({ hasText: "Dismissed." })).toBeVisible();
+    await expect(gaps.getByRole("heading", { name: "Questions it couldn't answer" })).toBeFocused();
+    await expect(listed).toHaveCount(3);
+    expect(gapRows()).toEqual([
+      { question: "Do you clean gutters?", status: "answered", answered: true },
+      { question: "Can I bring my dog to the shop?", status: "open", answered: false },
+      { question: "Do you serve zip [number]?", status: "open", answered: false },
+      { question: "Do you do roofs?", status: "dismissed", answered: false },
+    ]);
+    await checks(page, "the list after an answer and a dismissal", knowledge);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await hydrated(page);
+    await expect(listed).toHaveCount(3);
+    await checks(page, "the questions it couldn't answer at 1440", knowledge);
+    await shot(page, "gaps-1440", GAP_SHOTS);
   });
 });

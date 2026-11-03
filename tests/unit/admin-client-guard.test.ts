@@ -458,6 +458,16 @@ test("the audit worker calls the service-role client directly only for the claim
   }
 });
 
+// Task RXc-2: the knowledge gaps' one writer, receptionist_gap_add (service role only, revoked from members), is named in one place, gaps.ts's
+// noteGap, through the scopedDb its caller hands in (Auto-pilot's own client's; a call's session's, RXa-3b's driver); the definer checks the
+// session and its generation, or the text, of that client again. No new direct call on the service-role client.
+test("receptionist_gap_add is called only from the gap writer, through the scopedDb it is handed", () => {
+  const mentions = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts")
+    .flatMap((f) => (readFileSync(f, "utf8").match(/\b\w+\.rpc\("receptionist_gap_add"|receptionist_gap_add/g) ?? []).map((m) => `${f}: ${m}`));
+  expect(mentions).toEqual(['src/lib/receptionist/gaps.ts: db.rpc("receptionist_gap_add"']);
+  expect(SERVICE_ROLE.test(readFileSync("src/lib/receptionist/gaps.ts", "utf8"))).toBe(false);
+}, 30_000);
+
 // Task R6a-3 (EN428 C2): the lead engine's audit entry points are the service role's only (revoked from members). Each is called in one place,
 // server.ts, through a scopedDb its caller hands in (`db.rpc`), never on the service-role client itself.
 // Task R6a-5 (review m9): business_audit_light_claim, the light audit's site checks read through the finder's reader.

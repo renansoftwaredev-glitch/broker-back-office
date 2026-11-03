@@ -12,7 +12,15 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 vi.mock("@/lib/business-audit/services", () => ({ siteReader: (options: unknown) => (site.options.push(options), { robots: vi.fn(), page: site.page }) }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { addKnowledgePage, readKnowledgePageAgain, removeKnowledgeEntry, saveKnowledgeEntry, setKnowledgeEntry } from "@/lib/actions/receptionist-knowledge";
+import {
+  addKnowledgePage,
+  answerKnowledgeGap,
+  dismissKnowledgeGap,
+  readKnowledgePageAgain,
+  removeKnowledgeEntry,
+  saveKnowledgeEntry,
+  setKnowledgeEntry,
+} from "@/lib/actions/receptionist-knowledge";
 import { failure, fake } from "./fake-supabase";
 
 const answer = (over: Partial<PageResult>): PageResult => ({
@@ -213,4 +221,44 @@ test("the reader the actions make waits at most 30 s for a site's Crawl-delay", 
   fake.ok("receptionist_knowledge.select", []);
   await addKnowledgePage({ clientId: 7, url: "joes.example/a", refresh: "weekly" });
   expect(site.options).toEqual([{ maxCrawlDelayMs: 30_000 }, { maxCrawlDelayMs: 30_000 }]);
+});
+// Task RXc-2 (spec §8.6): "Add this answer" saves through the knowledge save's checks (the same words, field by field, before the database;
+// the definer saves through receptionist_knowledge_save and marks the gap answered), and Dismiss; a gap already closed says so.
+const gapAnswer = { clientId: 7, gapId: 12, question: "Do you clean gutters?", body: "Yes, every spring and fall." };
+
+test("Add this answer: the question as the owner words it and the answer, trimmed, for that gap", async () => {
+  fake.ok("rpc.receptionist_gap_answer", 40);
+  expect(await answerKnowledgeGap({ ...gapAnswer, question: "  Do you clean gutters? ", body: " Yes,\r\nevery spring and fall. " })).toEqual({ ok: true, data: { id: 40 } });
+  expect(fake.one("rpc.receptionist_gap_answer").payload).toEqual({ p_client_id: 7, p_id: 12, p_question: "Do you clean gutters?", p_answer: "Yes,\nevery spring and fall." });
+  expect(fake.calls.map((c) => c.key)).not.toContain("rpc.receptionist_knowledge_save"); // the definer saves it, in one transaction
+});
+
+test("Add this answer passes the knowledge checks, field by field, before the database (RC009); a hidden number is no problem", async () => {
+  const refused = async (over: object) => (await answerKnowledgeGap({ ...gapAnswer, ...over })) as { ok: boolean; fieldErrors?: Record<string, string> };
+  expect((await refused({ body: "About $150." })).fieldErrors).toEqual({ body: "Answers can't hold prices or amounts of money." });
+  expect((await refused({ question: "Is joes.example yours?" })).fieldErrors).toEqual({ question: "Answers can't hold links, email addresses or phone numbers." });
+  expect((await refused({ body: "We guarantee it." })).fieldErrors).toEqual({ body: '"guarantee" promises a result. Remove it.' });
+  expect((await refused({ body: "A bot replies." })).fieldErrors).toEqual({ body: 'Answers can\'t say "bot" or "robot".' });
+  expect((await refused({ question: " ", body: "" })).fieldErrors).toEqual({ question: "Write the question", body: "Write the answer" });
+  expect((await refused({ body: "a".repeat(601) })).fieldErrors).toEqual({ body: "Use 600 characters or fewer" });
+  expect((await refused({ question: "Two\nlines?" })).fieldErrors).toEqual({ question: "Use one line of text" });
+  expect(fake.calls.map((c) => c.key)).not.toContain("rpc.receptionist_gap_answer");
+  fake.ok("rpc.receptionist_gap_answer", 41);
+  expect(await answerKnowledgeGap({ ...gapAnswer, question: "Do you serve zip [number]?" })).toMatchObject({ ok: true });
+});
+
+test("Add this answer and Dismiss: a gap already closed, and the database's codes, in words", async () => {
+  fake.fail("rpc.receptionist_gap_answer", failure("P0002"));
+  expect(await answerKnowledgeGap(gapAnswer)).toEqual({ ok: false, error: "That question was already answered or dismissed. Reload the page." });
+  for (const code of ["RC001", "RC010", "RC014"]) {
+    fake.fail("rpc.receptionist_gap_answer", failure(code));
+    expect(await answerKnowledgeGap(gapAnswer)).toEqual({ ok: false, error: CODE_MESSAGES[code] });
+  }
+  fake.ok("rpc.receptionist_gap_dismiss", null);
+  expect(await dismissKnowledgeGap({ clientId: 7, id: 12 })).toEqual({ ok: true, data: true });
+  expect(fake.one("rpc.receptionist_gap_dismiss").payload).toEqual({ p_client_id: 7, p_id: 12 });
+  fake.fail("rpc.receptionist_gap_dismiss", failure("RC014"));
+  expect(await dismissKnowledgeGap({ clientId: 7, id: 12 })).toEqual({ ok: false, error: CODE_MESSAGES.RC014 });
+  fake.fail("rpc.receptionist_gap_dismiss", failure("P0002"));
+  expect(await dismissKnowledgeGap({ clientId: 7, id: 12 })).toEqual({ ok: false, error: "That question was already answered or dismissed. Reload the page." });
 });

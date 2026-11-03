@@ -131,6 +131,9 @@ insert into receptionist_settings (client_id) select id from clients;
 insert into receptionist_sessions (client_id, call_id, kind, key_sha256) select client_id, id, 'live', sha256(provider_call_id::bytea) from calls;
 -- the receptionist's knowledge (Task RXc-1; written by definers only): one note per client
 insert into receptionist_knowledge (client_id, kind, body) select id, 'note', 'Park behind the shop.' from clients;
+-- the receptionist's knowledge gaps (Task RXc-2; written by definers only): one per client, from its call's session
+insert into receptionist_gaps (client_id, question, key_sha256, source, session_id)
+  select client_id, 'Do you work Sundays?', sha256('do you work sundays'), 'voice', id from receptionist_sessions;
 -- saved replies and Send later (Task R4a-2): one of each per client (the message above made a conversation per contact)
 insert into snippets (client_id, name, body) select id, 'Hello', 'Hi there' from clients;
 insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)

@@ -394,6 +394,45 @@ test("money comes up, or the model is unsure: handed over; an answer with an amo
   expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", unsure.clientId), "read the AI use")[0]?.calls).toBe(1);
 });
 
+// Task RXc-2 (spec §8.6): a handover for "unsure" notes the texts as a knowledge gap, masked, beside what Auto-pilot already does (it sends
+// nothing either way); another handover notes none; a gap that cannot be written changes nothing Auto-pilot does
+const gaps = async (c: Client) => ok(await admin.from("receptionist_gaps").select("question, source, message_id, session_id, times_asked, status").eq("client_id", c.clientId), "read the gaps");
+test("a handover for unsure notes the texts as a knowledge gap, masked; a topic handover notes none; a failed note changes nothing", async () => {
+  const c = await client("Gap");
+  await textIn(c, "Do you service boilers? My cell is 312 555 0199");
+  claude.answer = { action: "handover", text: "", reason: "unsure" };
+  expect(await sweep()).toBe(0);
+  const newest = ok(await admin.from("messages").select("id").eq("contact_id", c.contactId).eq("direction", "in").order("id", { ascending: false }).limit(1).single(), "read the newest text").id;
+  expect(await gaps(c)).toEqual([
+    { question: "Hi, is Thursday still on? Do you service boilers? My cell is [number]", source: "autopilot", message_id: newest, session_id: null, times_asked: 1, status: "open" },
+  ]);
+  // the handover itself is as before: paused, a task for a person, nothing sent
+  expect((await handedOver(c)).pause).toBe("unsure");
+  expect((await handedOver(c)).tasks).toHaveLength(1);
+  expect(c.account.messages).toHaveLength(0);
+
+  const money = await client("Gap money");
+  await textIn(money, "How much is the visit?");
+  expect(await sweep()).toBe(0);
+  expect((await conversation(money)).ai_pause).toBe("topic");
+  expect(await gaps(money)).toEqual([]);
+
+  // the gap writer refused (its grant taken away for this test): Auto-pilot still hands over, logs a code, and nothing else changes
+  const broken = await client("Gap broken");
+  await textIn(broken, "Do you service boilers?");
+  claude.answer = { action: "handover", text: "", reason: "unsure" };
+  superuserExec("revoke execute on function public.receptionist_gap_add(bigint, text, text, uuid, int, bigint) from service_role");
+  try {
+    expect(await sweep()).toBe(0);
+  } finally {
+    superuserExec("grant execute on function public.receptionist_gap_add(bigint, text, text, uuid, int, bigint) to service_role");
+  }
+  expect((await handedOver(broken)).pause).toBe("unsure");
+  expect((await handedOver(broken)).tasks).toHaveLength(1);
+  expect(await gaps(broken)).toEqual([]);
+  expect(logged).toContainEqual(["engine: a question Auto-pilot could not answer was not noted", expect.objectContaining({ code: "db_error", clientId: broken.clientId })]);
+});
+
 test("a team member's reply pauses it in that conversation for 24 hours", async () => {
   const c = await client("Staff");
   ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "On it.", sent_by: owner.id }).select("id"), "a team member replies");
