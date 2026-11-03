@@ -21,6 +21,8 @@ describe("gapQuestion: masked before it is stored (§8.7)", () => {
     // digits and number words mixed, which maskVoice alone leaves whole
     expect(gapQuestion("call 4 one 5 5 five 5 1 two 3 4 please")).toBe("call [number] please");
     expect(gapQuestion("It's 5 five 5, one 2 three, 4 five 6 seven")).toBe("It's [number]");
+    // three of them mixed are a run, as three digits are (the database's rule)
+    expect(gapQuestion("unit 4 one 5 please")).toBe("unit [number] please");
     // maskVoice first, as the call's turns are masked, then the mixed runs it leaves
     expect(gapQuestion("it's 415 four one five")).toBe("it's [number] [number]");
   });

@@ -215,15 +215,16 @@ test.describe.serial("receptionist knowledge", () => {
     await hydrated(page);
     const knowledge = page.getByRole("region", { name: "Knowledge" });
     const gaps = knowledge.getByRole("region", { name: "Questions it couldn't answer" });
-    const listed = gaps.getByRole("table", { name: "Questions it couldn't answer" }).getByRole("row");
-    await expect(listed).toHaveCount(5); // the header and four questions, most asked first
-    await expect(listed.nth(1)).toContainText("Do you clean gutters?");
-    await expect(listed.nth(1)).toContainText("Asked 4 times");
-    await expect(listed.nth(1)).toContainText("Last on a call,");
-    await expect(listed.nth(2)).toContainText("Can I bring my dog to the shop?");
-    await expect(listed.nth(3)).toContainText("Last in chat,");
-    await expect(listed.nth(4)).toContainText("Asked once");
-    await expect(listed.nth(4)).toContainText("Last by text,");
+    // a question's row (on a phone the table's header row is not shown): most asked first
+    const listed = gaps.getByRole("table", { name: "Questions it couldn't answer" }).getByRole("row").filter({ has: page.getByRole("button", { name: /^Add this answer: / }) });
+    await expect(listed).toHaveCount(4);
+    await expect(listed.nth(0)).toContainText("Do you clean gutters?");
+    await expect(listed.nth(0)).toContainText("Asked 4 times");
+    await expect(listed.nth(0)).toContainText("Last on a call,");
+    await expect(listed.nth(1)).toContainText("Can I bring my dog to the shop?");
+    await expect(listed.nth(2)).toContainText("Last in chat,");
+    await expect(listed.nth(3)).toContainText("Asked once");
+    await expect(listed.nth(3)).toContainText("Last by text,");
     await checks(page, "the questions it couldn't answer", knowledge);
     await shot(page, "gaps-375", GAP_SHOTS);
 
@@ -249,7 +250,7 @@ test.describe.serial("receptionist knowledge", () => {
     await expect(dialog).toBeHidden();
     await expect(knowledge.getByRole("status").filter({ hasText: "Answer added. The receptionist uses it from its next call." })).toBeVisible();
     await expect(gaps.getByRole("heading", { name: "Questions it couldn't answer" })).toBeFocused();
-    await expect(listed).toHaveCount(4);
+    await expect(listed).toHaveCount(3);
     await expect(knowledge.getByRole("region", { name: "Questions and answers" }).getByRole("row").filter({ hasText: "Do you clean gutters?" })).toContainText("On");
     expect(sql<{ question: string; body: string; status: string }>(`select question, body, status from receptionist_knowledge where client_id = ${clientId} and question = 'Do you clean gutters?'`))
       .toEqual([{ question: "Do you clean gutters?", body: "Yes, every spring and fall.", status: "active" }]);
@@ -265,7 +266,7 @@ test.describe.serial("receptionist knowledge", () => {
     await expect(confirm).toBeHidden();
     await expect(knowledge.getByRole("status").filter({ hasText: "Dismissed." })).toBeVisible();
     await expect(gaps.getByRole("heading", { name: "Questions it couldn't answer" })).toBeFocused();
-    await expect(listed).toHaveCount(3);
+    await expect(listed).toHaveCount(2);
     expect(gapRows()).toEqual([
       { question: "Do you clean gutters?", status: "answered", answered: true },
       { question: "Can I bring my dog to the shop?", status: "open", answered: false },
@@ -277,7 +278,7 @@ test.describe.serial("receptionist knowledge", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     await hydrated(page);
-    await expect(listed).toHaveCount(3);
+    await expect(listed).toHaveCount(2);
     await checks(page, "the questions it couldn't answer at 1440", knowledge);
     await shot(page, "gaps-1440", GAP_SHOTS);
   });
