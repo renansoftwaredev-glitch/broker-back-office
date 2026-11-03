@@ -7,17 +7,19 @@
 //   said, else nothing of it is spoken and a message is taken (§8.3). Days, times and the read-back are read by code (§8.4).
 // - Only what was played is kept (barge-in, §7.5 rule 2); a caller's turns are kept masked (§8.7). Turns are written after speaking (the
 //   driver), never on the latency path.
-import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, saidYes, sentenceProblem } from "./checks";
+import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
 import {
+  ADDRESS_FIELD,
   bookRefusal,
   type Category,
   depositService,
   feeService,
   fieldRefusal,
   LIMITS,
+  modelValueProblem,
   resolveService,
   type Service,
   serviceName,
@@ -67,8 +69,11 @@ export type Context = {
   startedAt: number; // the session's started_at (ms), across reconnects
   template: Template;
   services: readonly Service[]; // active services
-  caller: { verified: boolean; firstName: string | null; nameGreeting: boolean }; // exactly TN-Validation-Passed-A (NI2)
-  contact: { existed: boolean } | null; // the session's contact: null until one is made (no caller ID: the keypad number)
+  // exactly TN-Validation-Passed-A and the contact's own number (tools.ts verifiedFor, NI2); the first name only for a verified caller
+  caller: { verified: boolean; firstName: string | null; nameGreeting: boolean };
+  // the session's contact: null with no caller ID (RXb-1's book makes or matches one from the keypad number); existed: before the call
+  // (calls.contact_new false), the contact caller ID could lie about (I3)
+  contact: { existed: boolean } | null;
   team: boolean; // someone to transfer to in open hours
   onCall: boolean; // on-call people set
   texting: boolean; // §10.8: verified caller, the contact's phone is the call's From, the number's text_optin_listed
@@ -132,6 +137,14 @@ export type State = {
   letGo: boolean; // R1-r: a keypad number was let go on this call
   lastDigitAt: number | null; // R1-r: the last digit key, to read a 0 to 3 right after it as typing, not a menu press
   heldKey1At: number | null; // EN531: after a let-go, a lone key 1 waits TYPED_GAP_MS for more digits before it is the menu's
+  // RXb-3 (§8.7, C312): what code took, in memory only (never in the turns, never stored by the driver): the typed number (E.164), whether a
+  // bad one was asked for again, the booking choice waiting for it, and the address for the visit (NI5: saved to its field where the rules
+  // allow, and carried into the message)
+  keypad: string | null;
+  keypadRetried: boolean;
+  bookAfter: number | null;
+  address: string | null;
+  notMe: boolean; // §10.10: the caller said the record caller ID found is not theirs: no name, no writes to it, no texts
   dropped: boolean; // R2: this ask's sentence came while the caller was speaking and was not said
   pending: Pending | null; // a read-back or a text offer waiting for the caller's yes
   waiting: ToolName[]; // tool requests out (a result is taken whenever it comes: a booking made is never lost)
@@ -150,8 +163,15 @@ export type State = {
 export const initialState = (): State => ({
   phase: "listening", turns: [], unplayed: [], callerSpeaking: false, callerTurns: 0, ask: 0, askedAt: 0, answered: false, sentences: 0, chars: 0,
   momentSaid: false, quietSince: null, stillThere: false, cardRun: "", dangerSaid: false, lifeSafety: false, key1Playing: false, key1At: null, collecting: null,
-  letGo: false, lastDigitAt: null, heldKey1At: null, pending: null, dropped: false, waiting: [], slots: [], booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], wrapped: false, outcome: "answered",
+  letGo: false, lastDigitAt: null, heldKey1At: null, keypad: null, keypadRetried: false, bookAfter: null, address: null, notMe: false, pending: null, dropped: false, waiting: [], slots: [],
+  booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], wrapped: false, outcome: "answered",
 });
+
+/** §8.2, §10.10: the first name the model may be given and the opener says: a verified caller's, where the greeting is on, until the caller
+ *  says the record is not theirs. The driver (RXa-3b) builds the model's facts with it. */
+export const callerName = (ctx: Context, s: State): string | null => (ctx.caller.verified && ctx.caller.nameGreeting && !s.notMe ? ctx.caller.firstName : null);
+// a US number typed on the keypad (NANP: no area code or exchange starts with 0 or 1), in E.164; else null
+const keypadPhone = (digits: string) => (/^1?[2-9]\d{2}[2-9]\d{6}$/.test(digits) ? `+1${digits.slice(-10)}` : null);
 
 // a later outcome replaces an earlier one only when it says more (an emergency stays an emergency)
 const RANK: Record<ReceptionistOutcome, number> = { answered: 0, hung_up: 1, spam: 2, message_taken: 3, booked: 4, transferred: 5, emergency: 6 };
@@ -199,11 +219,14 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     if (s.messages >= LIMITS.messages) return quietly ? undefined : say(LINES.message);
     s.messages += 1;
     s.messageQuiet = quietly;
-    request({ name: "take_message", input: {} }, false); // never refused for the action limit: the caller's way out
+    // never refused for the action limit: the caller's way out; NI5: the address code took goes into the task's body (RXa-4)
+    request({ name: "take_message", input: {}, ...(s.address ? { value: s.address } : {}) }, false);
   };
+  // §10.8, §10.10: a text only to a caller texting is allowed for, never after "that's not me"
+  const texting = () => textRefusal({ texting: ctx.texting && !s.notMe, texts: s.texts }) === null;
   // m7 (EN528, NI3): the price and deposit lines offer a text only when one may go to this caller; else the team follows up, as a message
   const followUp = (line: (canText: boolean) => string) => {
-    const canText = textRefusal({ texting: ctx.texting, texts: s.texts }) === null;
+    const canText = texting();
     say(line(canText));
     if (!canText) message(true);
   };
@@ -227,10 +250,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     out.push({ type: "ask", ask: s.ask, turns: [...s.turns] });
   };
   const services = ctx.services.map((service) => service.name);
+  // what set_field's guard reads about the call's contact (§8.4, §10.10)
+  const writes = () => ({ fields: ctx.fields, contact: ctx.contact !== null, existed: ctx.contact?.existed ?? false, verified: ctx.caller.verified, notMe: s.notMe });
 
   switch (event.type) {
     case "start":
-      say(LINES.opener(ctx.caller.verified && ctx.caller.nameGreeting ? ctx.caller.firstName : null));
+      say(LINES.opener(callerName(ctx, s)));
       break;
 
     case "reconnected":
@@ -323,20 +348,27 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       if (address) {
+        // RXb-3 (NI5): the address is kept for the message, and saved to the contact's field where set_field's rules allow (code's own
+        // request: the database fills a blank field, notes a filled one for staff); the caller hears "Thanks." either way
         s.collecting = null;
-        request({ name: "collect", input: { kind: "address" }, value: event.text.trim() });
+        s.address = event.text.trim();
+        say(LINES.thanks);
+        if (fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null) request({ name: "set_field", input: { key: ADDRESS_FIELD, value: s.address } });
         break;
       }
       if (scanned.card) {
         say(LINES.card(ctx.payLinks), false);
         break;
       }
+      // §10.10: "That's not me" drops the name and stops every write to that contact; the turn still goes on to the model
+      if (notMe(event.text, ctx.caller.firstName)) s.notMe = true;
       const pending = s.pending;
       s.pending = null;
       if (pending && saidYes(event.text)) {
         if (pending.name === "book") {
           s.booking = pending.slot;
-          request({ name: "book", input: { choice: pending.choice }, slot: pending.slot });
+          // C312: a call with no contact books with the number the caller typed (RXb-1 makes or matches the contact from it)
+          request({ name: "book", input: { choice: pending.choice }, slot: pending.slot, ...(ctx.contact === null && s.keypad ? { value: s.keypad } : {}) });
         } else request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskVoice(event.text) });
         break;
       }
@@ -501,11 +533,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     if (s.collecting?.kind === "phone") {
       s.collecting.since = now;
       // the keypad number never enters a card run (NI4)
-      if (digit === "#") {
-        const value = s.collecting.digits;
-        s.collecting = null;
-        request({ name: "collect", input: { kind: "phone" }, value });
-      } else if (/^\d$/.test(digit) && s.collecting.digits.length < 15) s.collecting.digits += digit;
+      if (digit === "#") keypadDone(s.collecting.digits);
+      else if (/^\d$/.test(digit) && s.collecting.digits.length < 15) s.collecting.digits += digit;
       return;
     }
     // EN531: a key 1 held after a let-go and another digit within 2 seconds: the run is a typed number, taken as one keypad number
@@ -534,6 +563,46 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       if (target.to === "person" && transferRefusal("person", facts) === null) return transfer("person", "person", target.userId);
       return message();
     }
+  }
+
+  // RXb-3 (§8.4, C312): the keypad number, ended by #: code's, in memory only. "Thanks.", and a booking that waited for it picks up where it
+  // stopped. A number that is no US phone number is asked for once more; a second one goes to a person (the team, else a message).
+  function keypadDone(digits: string) {
+    s.collecting = null;
+    const phone = keypadPhone(digits);
+    if (!phone && !s.keypadRetried) {
+      s.keypadRetried = true;
+      s.collecting = { kind: "phone", digits: "", since: null };
+      return say(LINES.keypad);
+    }
+    if (!phone) {
+      s.bookAfter = null;
+      return handover("unsure");
+    }
+    s.keypad = phone;
+    say(LINES.thanks);
+    const choice = s.bookAfter;
+    s.bookAfter = null;
+    if (choice !== null) bookChoice(choice);
+  }
+
+  // book: the guards, then the fee line and the read-back by code, and the caller's yes is waited for (§8.4)
+  function bookChoice(choice: number) {
+    // m2: a booking in flight counts as made
+    const booked = s.booked + (s.waiting.includes("book") ? 1 : 0);
+    const refused = bookRefusal(choice, { slots: s.slots, services: ctx.services, booked, contact: ctx.contact !== null || s.keypad !== null });
+    if (refused === "deposit") return followUp(LINES.deposit);
+    if (refused === "contact") {
+      s.bookAfter = choice; // C312: picked up once the number is typed
+      if (s.collecting?.kind === "phone") return; // m-r4: the keypad number already open keeps its digits, with no prompt over the typing
+      s.collecting = { kind: "phone", digits: "", since: null };
+      return say(LINES.keypad);
+    }
+    if (refused !== null) return handover("unsure");
+    const slot = s.slots[choice - 1]!;
+    if (feeService(ctx.services, slot.serviceId)) say(LINES.fee);
+    say(LINES.readBack(spokenTime(slot.start, ctx.zone, new Date(now)), serviceName(ctx.services, slot.serviceId) ?? "your visit"));
+    s.pending = { name: "book", choice, slot };
   }
 
   // key 1 as the menu's: the on-call team, or on gas templates the two-press flow (§9.2, C2, C4, I2)
@@ -576,25 +645,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         if (depositService(ctx.services, service?.id ?? null)) return followUp(LINES.deposit);
         return request({ name: "find_times", input: call.input.from_day ? { from_day: call.input.from_day } : {}, serviceId: service?.id ?? null });
       }
-      case "book": {
-        // m2: a booking in flight counts as made
-        const booked = s.booked + (s.waiting.includes("book") ? 1 : 0);
-        const refused = bookRefusal(call.input.choice, { slots: s.slots, services: ctx.services, booked, contact: ctx.contact !== null });
-        if (refused === "deposit") return followUp(LINES.deposit);
-        if (refused === "contact") {
-          if (s.collecting?.kind === "phone") return; // m-r4: the keypad number already open keeps its digits, with no prompt over the typing
-          s.collecting = { kind: "phone", digits: "", since: null };
-          return say(LINES.keypad);
-        }
-        if (refused !== null) return handover("unsure");
-        const slot = s.slots[call.input.choice - 1]!;
-        if (feeService(ctx.services, slot.serviceId)) say(LINES.fee);
-        say(LINES.readBack(spokenTime(slot.start, ctx.zone, new Date(now)), serviceName(ctx.services, slot.serviceId) ?? "your visit"));
-        s.pending = { name: "book", choice: call.input.choice, slot };
-        return;
-      }
+      case "book":
+        return bookChoice(call.input.choice);
       case "text_link":
-        if (textRefusal({ texting: ctx.texting, texts: s.texts }) !== null) return message();
+        if (!texting()) return message();
         say(LINES.textConsent);
         s.pending = { name: "text_link", input: { kind: call.input.kind }, serviceId: resolveService(ctx.services, call.input.service)?.id ?? null };
         return;
@@ -607,10 +661,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         s.collecting = { kind: "phone", digits: "", since: null };
         return say(LINES.keypad);
       case "set_field":
-        if (fieldRefusal(call.input.key, { fields: ctx.fields, existed: ctx.contact?.existed ?? false, verified: ctx.caller.verified }) !== null) return;
+        // §8.7: never the address (code takes it) or a number the model never heard; the database decides the rest again
+        if (fieldRefusal(call.input.key, writes()) !== null || modelValueProblem(call.input.value)) return;
         return request(call);
       case "start_workflow":
-        if (workflowRefusal(call.input.id, { workflows: ctx.workflows, existed: ctx.contact?.existed ?? false, verified: ctx.caller.verified }) !== null) return;
+        // an unverified caller on a contact that existed before still asks: the database notes it for staff instead of starting it
+        if (workflowRefusal(call.input.id, { workflows: ctx.workflows, contact: ctx.contact !== null, notMe: s.notMe }) !== null) return;
         return request(call);
       case "note_gap": {
         const question = maskVoice(call.input.question);
@@ -629,6 +685,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         say(LINES.trouble);
         return end({ kind: "voicemail" });
       }
+      // RXb-3: a field write or workflow start the caller never heard of says nothing when the database refuses it
+      if (name === "set_field" || name === "start_workflow") return;
       return handover("checks");
     }
     switch (name) {
@@ -647,8 +705,6 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       case "text_link":
         s.texts += 1;
         return say(result.sent ? LINES.textSent : LINES.textHeld);
-      case "collect":
-        return say(LINES.thanks);
       case "note_gap":
         return say(LINES.gap);
       default:

@@ -109,6 +109,15 @@ export function lifeSafety(text: string, p: { gas: boolean; endCall: readonly st
   return holds(said, p.danger) ? "danger" : null;
 }
 
+// §10.10 [A] (RXb-3): the caller says the record caller ID found is not theirs: "that's not me", "wrong person", "wrong name", or the name
+// the record holds denied ("I'm not Ana", "this isn't Ana"). A false match only stops the writes and drops the name: the safe side.
+const NOT_ME = /\b(?:that'?s|that is|it'?s|it is|this is)\s+not\s+me\b|\bwrong\s+(?:person|name)\b/i;
+export function notMe(text: string, firstName: string | null): boolean {
+  const said = text.replace(/[’]/g, "'");
+  if (NOT_ME.test(said)) return true;
+  return firstName !== null && firstName.trim() !== "" && new RegExp(`\\b(?:not|isn't|isnt)\\s+${escape(firstName.trim())}(?![\\p{L}\\p{N}])`, "iu").test(said);
+}
+
 // §10.8 [A]: a yes judged by code: a yes word and no negation ("yes", "sure, go ahead"; never "no", "not yet", "yes, but wait")
 const YES = /\b(?:yes|yeah|yep|yup|sure|okay|ok|correct|please do|go ahead|do it|book it|send it|that works|sounds good|absolutely|of course)\b/i;
 const NO = /\b(?:no|not|nope|don't|dont|do not|never|wait|cancel|stop|hold on)\b/i;

@@ -7,7 +7,7 @@ import { fakeClaude, type Script } from "../receptionist/fixtures";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §7.4, §8.2): the receptionist's streaming call, against a scripted stream (no key, no network).
 
-const tools = toolDefs({ transfer: true, texts: false, fields: false, workflows: false });
+const tools = toolDefs({ transfer: true, texts: false, fields: [], workflows: [] });
 const system = receptionistSystem({ business: "Harbor Air", never: ["Never diagnose a unit."], script: "Greet, then help.", knowledge: "We fix furnaces." });
 const turns = [
   { who: "receptionist" as const, text: "How can I help?" },

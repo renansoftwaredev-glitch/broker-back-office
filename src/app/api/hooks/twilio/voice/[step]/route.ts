@@ -365,7 +365,8 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
             }
           }
           const contact = from ? await contactFor(db, from, "Phone call") : null;
-          const callId = await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString(), caller_verified: callerVerified(params.StirVerstat) });
+          // RXb-3: whether this call made its contact (a contact that existed before is the one caller ID could lie about, I3)
+          const callId = await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString(), caller_verified: callerVerified(params.StirVerstat), contact_new: contact?.created ?? false });
           // R4b-2: the people who take calls in the browser on this client ring too (a demo agency has no number, so never)
           const members = await db.rpc("call_browser_members", {});
           if (members.error) throw new DbError("read who takes calls in the browser", members.error.code);
