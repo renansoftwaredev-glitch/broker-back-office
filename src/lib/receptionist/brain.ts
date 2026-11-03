@@ -7,6 +7,8 @@
 //   said, else nothing of it is spoken and a message is taken (§8.3). Days, times and the read-back are read by code (§8.4).
 // - Only what was played is kept (barge-in, §7.5 rule 2); a caller's turns are kept masked (§8.7). Turns are written after speaking (the
 //   driver), never on the latency path.
+// - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
+//   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
 import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
@@ -156,6 +158,7 @@ export type State = {
   messageQuiet: boolean; // the message was taken after a line that already says the team will follow up (m7): its result says nothing
   texts: number;
   gaps: string[];
+  quietGaps: number; // RXc-2: gaps noted after an empty answer, still out: their results say nothing
   wrapped: boolean;
   outcome: ReceptionistOutcome;
 };
@@ -164,7 +167,7 @@ export const initialState = (): State => ({
   phase: "listening", turns: [], unplayed: [], callerSpeaking: false, callerTurns: 0, ask: 0, askedAt: 0, answered: false, sentences: 0, chars: 0,
   momentSaid: false, quietSince: null, stillThere: false, cardRun: "", dangerSaid: false, lifeSafety: false, key1Playing: false, key1At: null, collecting: null,
   letGo: false, lastDigitAt: null, heldKey1At: null, keypad: null, keypadRetried: false, bookAfter: null, address: null, notMe: false, pending: null, dropped: false, waiting: [], slots: [],
-  booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], wrapped: false, outcome: "answered",
+  booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], quietGaps: 0, wrapped: false, outcome: "answered",
 });
 
 /** §8.2, §10.10: the first name the model may be given and the opener says: a verified caller's, where the greeting is on, until the caller
@@ -172,6 +175,8 @@ export const initialState = (): State => ({
 export const callerName = (ctx: Context, s: State): string | null => (ctx.caller.verified && ctx.caller.nameGreeting && !s.notMe ? ctx.caller.firstName : null);
 // a US number typed on the keypad (NANP: no area code or exchange starts with 0 or 1), in E.164; else null
 const keypadPhone = (digits: string) => (/^1?[2-9]\d{2}[2-9]\d{6}$/.test(digits) ? `+1${digits.slice(-10)}` : null);
+// a question as once-a-call counts it (case, spaces and punctuation aside)
+const gapKey = (question: string) => question.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 // a later outcome replaces an earlier one only when it says more (an emergency stays an emergency)
 const RANK: Record<ReceptionistOutcome, number> = { answered: 0, hung_up: 1, spam: 2, message_taken: 3, booked: 4, transferred: 5, emergency: 6 };
@@ -244,6 +249,16 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     if (reason !== "checks" && transferRefusal("team", facts) === null) return transfer("team", reason === "person" ? "person" : "other");
     if (reason === "checks" || reason === "unsure" || reason === "limit") say(LINES.getSomeone);
     message();
+  };
+  // RXc-2 (§8.6): the caller's last turn (masked in the turns), noted as a knowledge gap once per question a call; not one of the model's
+  // actions, and its result says nothing
+  const quietGap = () => {
+    const question = s.turns.findLast((turn) => turn.who === "caller")?.text ?? "";
+    const key = gapKey(question);
+    if (!key || s.gaps.includes(key)) return;
+    s.gaps.push(key);
+    s.quietGaps += 1;
+    request({ name: "note_gap", input: { question } }, false);
   };
   const ask = () => {
     s.ask += 1;
@@ -437,7 +452,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     case "model_done":
       if (event.ask !== s.ask || s.phase !== "thinking") break;
       s.phase = "listening";
-      if (!s.answered) handover("unsure");
+      if (!s.answered) {
+        quietGap(); // RXc-2: before the handover, so a transfer's end comes after it
+        handover("unsure");
+      }
       break;
 
     case "model_failed":
@@ -679,7 +697,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         return request(call);
       case "note_gap": {
         const question = maskVoice(call.input.question);
-        const key = question.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+        const key = gapKey(question);
         if (s.gaps.includes(key)) return say(LINES.gap);
         s.gaps.push(key);
         return request({ name: "note_gap", input: { question } });
@@ -696,6 +714,11 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       }
       // RXb-3: a field write or workflow start the caller never heard of says nothing when the database refuses it
       if (name === "set_field" || name === "start_workflow") return;
+      // RXc-2: a quiet gap that could not be written changes nothing (the handover already spoke)
+      if (name === "note_gap" && s.quietGaps > 0) {
+        s.quietGaps -= 1;
+        return;
+      }
       return handover("checks");
     }
     switch (name) {
@@ -716,6 +739,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         s.texts += 1;
         return say(result.sent ? LINES.textSent : LINES.textHeld);
       case "note_gap":
+        if (s.quietGaps > 0) {
+          s.quietGaps -= 1;
+          return;
+        }
         return say(LINES.gap);
       default:
         return;
