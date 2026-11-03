@@ -634,6 +634,9 @@ test("the new steps refuse another token, answer another account plainly, and si
     expect((await voice(step, f, rx.account.token, "?rec=1", "?rec=0")).status, step).toBe(403);
     expect((await voice(step, f, rx.account.token, "")).status, step).toBe(403);
     expect((await voice(step, f, rx.account.token, "?rec=2")).status, step).toBe(403);
+    // a mark that is not 0 or 1 is refused before anything is read, even under a genuine rec=0 signature (mutant F11)
+    expect((await voice(step, f, rx.account.token, "?rec=2", "?rec=0")).status, step).toBe(403);
+    expect((await voice(step, f, rx.account.token, "", "?rec=0")).status, step).toBe(403);
   }
   expect(await callOf(sid)).toMatchObject({ answered: null });
 });
