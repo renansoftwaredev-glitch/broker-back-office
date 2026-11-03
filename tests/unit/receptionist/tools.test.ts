@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ADDRESS_FIELD,
   bookRefusal,
@@ -213,7 +213,6 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
       { name: "text_link", input: { kind: "booking" } },
       { name: "take_message", input: {} },
       { name: "find_times", input: {} },
-      { name: "note_gap", input: { question: "Do you fix boilers?" } },
     ];
     for (const request of requests)
       await expect(runTool(request, session("live")), request.name).resolves.toEqual({ ok: false, code: "unavailable" });
@@ -235,8 +234,8 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
     const past = await runTool({ name: "find_times", input: { from_day: "2026-10-01" } }, session("test_call"));
     expect(past).toMatchObject({ slots: [{ start: "2026-11-03T15:00:00.000Z" }, {}, {}] });
   });
-  it("RXb-3: live sessions gain set_field and start_workflow only; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
-    expect(Object.keys(executorsFor("live")).sort()).toEqual(["set_field", "start_workflow"]);
+  it("RXb-3: live sessions gain set_field and start_workflow, and RXc-2 note_gap, only; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
+    expect(Object.keys(executorsFor("live")).sort()).toEqual(["note_gap", "set_field", "start_workflow"]);
     expect(Object.keys(DRY_RUN)).not.toContain("collect");
   });
 });
@@ -326,5 +325,29 @@ describe("the live set_field and start_workflow (RXb-3): checked in code first, 
     await expect(runTool(set("contact.first_name", "Ana"), test)).resolves.toEqual({ ok: true });
     await expect(runTool({ name: "start_workflow", input: { id: 7 } }, test)).resolves.toEqual({ ok: true });
     expect([...rpcs, ...reads]).toEqual([]);
+  });
+});
+
+// Task RXc-2 (spec §8.4 note_gap, §8.6): the live note_gap writes through the one gap writer (masked again), with the session's scopedDb and
+// its socket's generation; a refusal comes back as its code (the brain hands over, or says nothing for a quiet gap); a test call writes none.
+describe("the live note_gap (RXc-2)", () => {
+  const fake = (error: { code: string } | null = null) => {
+    const rpc = vi.fn(async () => ({ data: error ? null : 4, error }));
+    return { rpc, db: { rpc } as unknown as ScopedDb };
+  };
+  const session = (db: ScopedDb, kind: ToolSession["kind"] = "live"): ToolSession => ({ kind, clientId: 1, sessionId: "s-1", gen: 2, db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
+  const gap: ToolRequest = { name: "note_gap", input: { question: "Do you fix boilers? Call 415 555 1234" } };
+
+  it("notes the question, masked, with the session and its generation", async () => {
+    const { rpc, db } = fake();
+    await expect(runTool(gap, session(db))).resolves.toEqual({ ok: true });
+    expect(rpc.mock.calls).toEqual([["receptionist_gap_add", { p_source: "voice", p_question: "Do you fix boilers? Call [number]", p_session: "s-1", p_gen: 2, p_message_id: null }]]);
+  });
+  it("a refusal comes back as its code; a test call notes nothing", async () => {
+    await expect(runTool(gap, session(fake({ code: "RC023" }).db))).resolves.toEqual({ ok: false, code: "RC023" });
+    await expect(runTool(gap, session(fake({ code: "57014" }).db))).resolves.toEqual({ ok: false, code: "db_error" });
+    const { rpc, db } = fake();
+    await expect(runTool(gap, session(db, "test_call"))).resolves.toEqual({ ok: true });
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
