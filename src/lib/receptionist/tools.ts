@@ -70,8 +70,9 @@ export function toolDefs(allow: { transfer: boolean; texts: boolean; fields: rea
     set_field: keys.length ? TOOL_INPUTS.set_field.extend({ key: z.enum(keys as [string, ...string[]]) }) : undefined,
     start_workflow: allow.workflows.length ? TOOL_INPUTS.start_workflow.extend({ id: z.literal(allow.workflows.map((w) => w.id) as [number, ...number[]]) }) : undefined,
   };
-  // the names are the owner's words: one line each, no markup, at most 80 characters, given as data
-  const named = JSON.stringify(allow.workflows.map((w) => ({ id: w.id, name: w.name.replace(/[\p{Cc}<>]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80) })));
+  // the names are the owner's words: one line each, no markup, no bidi or zero-width characters (EN541 m5), at most 80 characters, as data
+  const clean = (name: string) => name.replace(/\p{Cf}+/gu, "").replace(/[\p{Cc}<>]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  const named = JSON.stringify(allow.workflows.map((w) => ({ id: w.id, name: clean(w.name) })));
   return (Object.keys(TOOL_INPUTS) as ToolName[]).filter((name) => !off.has(name)).map((name) => {
     const schema = z.toJSONSchema(inputs[name] ?? TOOL_INPUTS[name]) as Record<string, unknown>;
     delete schema.$schema;
@@ -133,10 +134,12 @@ const CONTACT_COLUMNS = {
   source: true, owner_user_id: true, tags: true, custom: true, created_at: true, updated_at: true, imported_at: true, timezone: true,
   address_street: true, address_city: true, address_state: true, address_zip: true, date_of_birth: true, website: true,
 } satisfies Record<keyof Tables<"contacts">, true>;
-const NEVER_KEY = /^(?:owner|owner_id|owner_user_id|assigned_to|tag|tags)$|(?:^|_)(?:consent|consents|consented|dnd|do_not|opt|optin|optout|opted|unsubscribe|unsubscribed|stage|stages|lifecycle|status)(?:_|$)/;
+// EN541 m6: dnc, the do-not words run together, unsub, subscribed, stop, permission, and no_ before a channel too
+const NEVER_KEY =
+  /^(?:owner|owner_id|owner_user_id|assigned_to|tag|tags)$|(?:^|_)(?:consent|consents|consented|dnd|dnc|do_not|donotcall|donottext|donotemail|donotcontact|opt|optin|optout|opted|unsubscribe|unsubscribed|unsub|subscribed|stop|stopped|permission|permissions|stage|stages|lifecycle|status)(?:_|$)|(?:^|_)no_(?:text|texts|sms|call|calls|email|emails|contact|marketing|message|messages)(?:_|$)/;
 /** RXb-3 (§8.4, the brief): a contact field no receptionist write touches, whatever the owner ticked: every core column but the two names
  *  (email, phone, owner and tags among them), an owner key, and any key that reads as consent, DND, opt-in or out, stage, lifecycle or
- *  status. The same list as the database's private.receptionist_field_forbidden, which decides. */
+ *  status. The same list as the database's private.receptionist_field_forbidden, which decides; an integration test checks they agree. */
 export function fieldForbidden(key: string): boolean {
   const name = /^contact\.([a-z][a-z0-9_]{0,62})$/.exec(key)?.[1];
   if (!name) return true;

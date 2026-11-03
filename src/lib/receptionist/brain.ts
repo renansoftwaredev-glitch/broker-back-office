@@ -252,6 +252,11 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
   const services = ctx.services.map((service) => service.name);
   // what set_field's guard reads about the call's contact (§8.4, §10.10)
   const writes = () => ({ fields: ctx.fields, contact: ctx.contact !== null, existed: ctx.contact?.existed ?? false, verified: ctx.caller.verified, notMe: s.notMe });
+  // a new keypad number gets its own second try (EN541 m2); the second try's own capture is opened in keypadDone
+  const openKeypad = (digits = "", since: number | null = null) => {
+    s.keypadRetried = false;
+    s.collecting = { kind: "phone", digits, since };
+  };
 
   switch (event.type) {
     case "start":
@@ -461,6 +466,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       if (s.collecting?.kind === "phone" && s.collecting.since !== null && now - s.collecting.since > KEYPAD_IDLE_MS) {
         s.collecting = null;
         s.letGo = true;
+        s.bookAfter = null; // EN541 m2: a booking that waited for this number never resumes unasked
       }
       // EN531: a key 1 held after a let-go with no digit after it within 2 seconds: the menu's key 1 after all
       if (s.heldKey1At !== null && now - s.heldKey1At > TYPED_GAP_MS) {
@@ -540,7 +546,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     // EN531: a key 1 held after a let-go and another digit within 2 seconds: the run is a typed number, taken as one keypad number
     if (s.heldKey1At !== null && /^\d$/.test(digit) && now - s.heldKey1At <= TYPED_GAP_MS) {
       s.heldKey1At = null;
-      s.collecting = { kind: "phone", digits: `1${digit}`, since: now };
+      openKeypad(`1${digit}`, now);
       return;
     }
     if (s.letGo && typing && "0123".includes(digit)) return;
@@ -595,7 +601,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     if (refused === "contact") {
       s.bookAfter = choice; // C312: picked up once the number is typed
       if (s.collecting?.kind === "phone") return; // m-r4: the keypad number already open keeps its digits, with no prompt over the typing
-      s.collecting = { kind: "phone", digits: "", since: null };
+      openKeypad();
       return say(LINES.keypad);
     }
     if (refused !== null) return handover("unsure");
@@ -658,7 +664,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           return say(LINES.address);
         }
         if (s.collecting?.kind === "phone") return; // m-r4: the keypad number already open keeps its digits, with no prompt over the typing
-        s.collecting = { kind: "phone", digits: "", since: null };
+        openKeypad();
         return say(LINES.keypad);
       case "set_field":
         // §8.7: never the address (code takes it) or a number the model never heard; the database decides the rest again
@@ -692,6 +698,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     switch (name) {
       case "find_times": {
         s.slots = (result.slots ?? []).slice(0, 3);
+        s.bookAfter = null; // EN541 m2: new times: a choice from the old ones never resumes
         if (s.slots.length === 0) return handover("unsure");
         return say(LINES.times(s.slots.map((slot) => spokenTime(slot.start, ctx.zone, new Date(now)))));
       }

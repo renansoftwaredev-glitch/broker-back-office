@@ -7,7 +7,8 @@
 --    that does not name it, as caller_verified is. Nothing else changed. Grants restated.
 --  * private.receptionist_field_forbidden(key): the contact fields no receptionist write touches, whatever the owner ticked: every core
 --    column but first_name and last_name (email, phone, owner and tags among them), an owner key, and any key that reads as consent, DND,
---    opt-in or opt-out, stage, lifecycle or status. The same list is src/lib/receptionist/tools.ts fieldForbidden.
+--    opt-in or opt-out, stage, lifecycle or status (EN541 m6: also dnc, the do-not words run together, unsub, subscribed, stop, permission,
+--    and no_ before a channel). The same list is src/lib/receptionist/tools.ts fieldForbidden (an integration test checks both agree).
 --  * private.receptionist_writer(client, session, generation): the session a write comes from: this client's (not in Deleted, EN100), live,
 --    not ended, and the generation its socket claimed (C288, NI1: an older socket's write is refused), else RC023; its call's own contact,
 --    the session's too, else RC021. Answers that contact, whether it existed before the call, and whether caller ID verifies it: the call
@@ -135,7 +136,8 @@ as $$
           and (exists (select 1 from pg_catalog.pg_attribute a
                        where a.attrelid = 'public.contacts'::regclass and a.attname = p_key and a.attnum > 0 and not a.attisdropped)
                or p_key ~ '^(owner|owner_id|owner_user_id|assigned_to|tag|tags)$'
-               or p_key ~ '(^|_)(consent|consents|consented|dnd|do_not|opt|optin|optout|opted|unsubscribe|unsubscribed|stage|stages|lifecycle|status)(_|$)'));
+               or p_key ~ '(^|_)(consent|consents|consented|dnd|dnc|do_not|donotcall|donottext|donotemail|donotcontact|opt|optin|optout|opted|unsubscribe|unsubscribed|unsub|subscribed|stop|stopped|permission|permissions|stage|stages|lifecycle|status)(_|$)'
+               or p_key ~ '(^|_)no_(text|texts|sms|call|calls|email|emails|contact|marketing|message|messages)(_|$)'));
 $$;
 revoke execute on function private.receptionist_field_forbidden(text) from public, anon, authenticated, service_role;
 
@@ -165,7 +167,8 @@ begin
   o_contact_id := c.contact_id;
   o_existed := not c.contact_new;
   -- NI2: exactly TN-Validation-Passed-A (set by `in`, copied by begin), for the number this contact holds
-  o_verified := s.caller_verified and v_phone is not null and private.phone_hash(v_phone) = s.caller_sha256;
+  -- EN541 m1: never null, so a session with no caller hash is never verified
+  o_verified := coalesce(s.caller_verified and v_phone is not null and private.phone_hash(v_phone) = s.caller_sha256, false);
 end;
 $$;
 revoke execute on function private.receptionist_writer(bigint, uuid, int) from public, anon, authenticated, service_role;
@@ -225,7 +228,7 @@ begin
     raise exception 'That value can''t be saved in this field.' using errcode = 'RC022';
   end if;
   -- I3: a contact that existed before the call, only for a verified caller
-  if w.o_existed and not w.o_verified then
+  if w.o_existed and not coalesce(w.o_verified, false) then
     raise exception 'The receptionist can''t change this caller''s record.' using errcode = 'RC021';
   end if;
 
@@ -281,7 +284,7 @@ begin
     raise exception 'This workflow cannot be started by hand.' using errcode = 'WF004';
   end if;
   -- I3: an unverified caller on a contact that existed before the call: a note for staff instead
-  if w.o_existed and not w.o_verified then
+  if w.o_existed and not coalesce(w.o_verified, false) then
     perform private.receptionist_note(p_client_id, w.o_contact_id, w.o_call_id,
       format('On a call, the caller asked for "%s". It was not started, because their number could not be confirmed.', f.name));
     return 'note';

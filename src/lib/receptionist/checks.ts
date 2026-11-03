@@ -109,9 +109,21 @@ export function lifeSafety(text: string, p: { gas: boolean; endCall: readonly st
   return holds(said, p.danger) ? "danger" : null;
 }
 
-// §10.10 [A] (RXb-3): the caller says the record caller ID found is not theirs: "that's not me", "wrong person", "wrong name", or the name
-// the record holds denied ("I'm not Ana", "this isn't Ana"). A false match only stops the writes and drops the name: the safe side.
-const NOT_ME = /\b(?:that'?s|that is|it'?s|it is|this is)\s+not\s+me\b|\bwrong\s+(?:person|name)\b/i;
+// §10.10 [A] (RXb-3; EN541 I1): the caller says the record caller ID found is not theirs, or the name it holds denied ("I'm not Ana", "this
+// isn't Ana"). A false match only stops the writes, the text offer and the name: the safe side. "Not me" counts only at the start of the
+// turn (a reply to "Hi Ana": "Not me, my wife will call"); later in a sentence it is about something else ("my son broke it, not me").
+// "I'm not her" counts only as the end of a clause ("I'm not her husband" is not a denial).
+const NOT_ME = new RegExp(
+  [
+    "\\b(?:that|this|it)(?:'s|s|\\s+is)\\s+not\\s+me\\b", // that's not me, that is not me, thats not me
+    "\\b(?:that|this|it)\\s+(?:isn't|isnt|ain't|aint)\\s+me\\b", // that isn't me, this isn't me
+    "^[\\s\\W]*(?:(?:no|nope|oh|sorry|um|uh|well)\\b[\\s\\W]*)*not\\s+me\\b", // an opening "Not me", "No, not me"
+    "\\bwrong\\s+(?:person|name|number)\\b",
+    "\\b(?:not|isn't|isnt)\\s+my\\s+(?:name|number|phone|account)\\b", // that's not my name, this isn't my phone
+    "\\b(?:i'm|im|i\\s+am)\\s+not\\s+(?:her|him|them|that\\s+person)(?=\\s*(?:[.,!?;:]|$))", // I'm not her. I'm not him, I'm his son
+  ].join("|"),
+  "i",
+);
 export function notMe(text: string, firstName: string | null): boolean {
   const said = text.replace(/[’]/g, "'");
   if (NOT_ME.test(said)) return true;
