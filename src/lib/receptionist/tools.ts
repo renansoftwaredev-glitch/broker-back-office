@@ -4,7 +4,7 @@
 // - The guards: pure answers to "may this run now?", read by the turn function (brain.ts) before it asks for a tool.
 // - The executors: what a tool does. Chosen from the session's kind ONLY (I15): a test session (test_text, test_call) gets the dry-run
 //   executors, which touch nothing; a live one gets the live executors. Live executors arrive with their tasks (find_times and book RXb-1,
-//   text_link RXb-2, take_message RXa-4, note_gap RXc-2; set_field and start_workflow are RXb-3's): until then a live session's tool is
+//   text_link RXb-2, take_message RXa-4; set_field and start_workflow are RXb-3's, note_gap RXc-2's): until then a live session's tool is
 //   "unavailable" and the receptionist takes a message. transfer and end_call need no executor: they end the call with `next`. collect has
 //   none either (RXb-3): code takes the keypad number and the address itself (brain.ts); the address is saved as code's own set_field and
 //   the number waits in memory for the booking.
@@ -14,6 +14,7 @@ import type { Json, Tables } from "@/lib/database.types";
 import { validateCustom } from "@/lib/fields/validate";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
+import { noteGap } from "./gaps";
 
 export type SessionKind = "live" | "test_call" | "test_text";
 export const CATEGORIES = ["emergency", "urgent", "person", "other"] as const;
@@ -245,6 +246,12 @@ const LIVE: Executors = {
     if (request.name !== "start_workflow") return { ok: false, code: "unavailable" };
     const started = await session.db.rpc("receptionist_workflow_start", { p_session: session.sessionId, p_gen: session.gen, p_workflow_id: request.input.id });
     return started.error ? { ok: false, code: codeOf(started.error) } : { ok: true };
+  },
+  // RXc-2 (§8.6): the question the call could not answer, through the one gap writer (masked again; never throws), with the session and its
+  // socket's generation; the definer checks both, and the client, again
+  note_gap: async (request, session) => {
+    if (request.name !== "note_gap") return { ok: false, code: "unavailable" };
+    return noteGap(session.db, request.input.question, { source: "voice", sessionId: session.sessionId, gen: session.gen });
   },
 };
 const NONE: Executors = {};
