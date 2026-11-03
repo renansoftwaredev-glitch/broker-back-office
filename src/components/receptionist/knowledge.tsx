@@ -86,13 +86,17 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, ga
   const [removing, setRemoving] = useState<KnowledgeRow | null>(null);
   const [dismissing, setDismissing] = useState<GapRow | null>(null);
   const { busy, error, submit } = useSubmit();
-  // the gap just answered or dismissed: once it has left the list, focus goes to the list's heading (its row and buttons are gone)
+  // the gap last opened to answer or dismiss (set as its dialog opens; a dialog cancelled leaves the gap listed): once its row has left the
+  // list and no dialog is open, focus goes to the list's heading, as its buttons are gone. Checked when the list is read again and when the
+  // dialog closes, whichever comes last.
   const closed = useRef<number | null>(null);
-  useEffect(() => {
-    if (closed.current === null || gaps.some((g) => g.id === closed.current)) return;
+  const settle = () => {
+    const heading = document.getElementById("knowledge-gaps");
+    if (closed.current === null || !heading || document.querySelector(`[data-gap="${closed.current}"]`) || document.querySelector("dialog[open]")) return;
     closed.current = null;
-    document.getElementById("knowledge-gaps")?.focus();
-  }, [gaps]);
+    heading.focus();
+  };
+  useEffect(settle, [gaps]);
   const used = entries.reduce((sum, e) => sum + e.chars, 0);
   const edit = (kind: Editing["kind"], entry: KnowledgeRow | null, gap?: GapRow) => {
     setSaid("");
@@ -171,11 +175,16 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, ga
       phone: "below",
       cell: (g) => (
         <div className="relative z-10 flex flex-wrap items-center justify-end gap-1 max-md:justify-start">
-          <Button variant="outline" size="sm" aria-label={`Add this answer: ${g.question}`} disabled={busy} onClick={() => edit("faq", null, g)}>
+          <Button variant="outline" size="sm" aria-label={`Add this answer: ${g.question}`} data-gap={g.id} disabled={busy}
+            onClick={() => {
+              closed.current = g.id;
+              edit("faq", null, g);
+            }}>
             Add this answer
           </Button>
           <Button variant="ghost" size="sm" aria-label={`Dismiss: ${g.question}`} disabled={busy}
             onClick={() => {
+              closed.current = g.id;
               setSaid("");
               setDismissing(g);
             }}>
@@ -309,8 +318,8 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, ga
       {editing && (
         <EntryDialog key={editing.n} clientId={clientId} editing={editing} onClose={() => setEditing(null)}
           onDone={(words) => {
-            if (editing.gap) closed.current = editing.gap.id;
             setSaid(words);
+            settle();
           }} />
       )}
       {dismissing && (
@@ -320,14 +329,11 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, ga
           action="Dismiss"
           run={async () => {
             const result = await dismissKnowledgeGap({ clientId, id: dismissing.id });
-            if (result.ok) {
-              closed.current = dismissing.id;
-              setSaid("Dismissed.");
-            }
+            if (result.ok) setSaid("Dismissed.");
             return result;
           }}
           onClosed={() => setDismissing(null)}
-          onDeleted={() => {}}
+          onDeleted={settle}
         />
       )}
       {removing && (
