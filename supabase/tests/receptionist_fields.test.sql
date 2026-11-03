@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(61);
+select plan(64);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -120,10 +120,11 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, 
                              'private.receptionist_note(bigint, bigint, bigint, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, false, false, false, false, false, false, false], 'the shared checks are no API role''s');
-select is((select count(*) from pg_proc where proname in ('receptionist_field_set', 'receptionist_workflow_start', 'receptionist_writer', 'call_record')
-             and prosecdef and proconfig @> array['search_path=""']), 4::bigint, 'each definer runs with an empty search_path');
-select is((select count(*) from pg_proc where proname in ('receptionist_field_set', 'receptionist_workflow_start', 'receptionist_writer', 'receptionist_field_forbidden', 'call_record')),
-  5::bigint, 'no overloads');
+select is((select count(*) from pg_proc where proname in ('receptionist_field_set', 'receptionist_workflow_start', 'receptionist_writer', 'receptionist_note', 'call_record')
+             and prosecdef and proconfig @> array['search_path=""']), 5::bigint, 'each definer runs with an empty search_path');
+select is((select count(*) from pg_proc where proname in ('receptionist_field_set', 'receptionist_workflow_start', 'receptionist_writer', 'receptionist_note',
+                                                        'receptionist_field_forbidden', 'call_record')),
+  6::bigint, 'no overloads');
 
 set local role service_role;
 select is(public.receptionist_field_set((select a from fx), (select new from s), 1, 'contact.first_name', '"Maria"'), 'set',
@@ -195,6 +196,12 @@ select is((select array_agg(private.receptionist_field_forbidden(k) order by k)
                              'sms_dnd', 'website']) k),
   array[true, true, false, true, true, false, true, false, true, true],
   'forbidden: every core column but the names, and keys that read as consent, DND, owner or stage; owner_or_renter and optional_notes are not');
+-- m6 (EN541): more ways of naming a consent or DND field (the integration suite runs one key list through both lists: parity)
+select is((select array_agg(private.receptionist_field_forbidden(k) order by k)
+           from unnest(array['dnc_list', 'do_not_text', 'donotcall', 'newsletter_subscribed', 'no_calls', 'no_email', 'no_of_units', 'no_texts', 'nonprofit_name',
+                             'permit_number', 'sms_permission', 'stop', 'stopwatch', 'texts_stopped', 'unsub']) k),
+  array[true, true, true, true, true, true, false, true, false, false, true, true, false, true, true],
+  'forbidden too: dnc, do not text, donotcall, subscribed, no_ calls, email or texts, permission, stop, unsub; not no_of_units, nonprofit, permit or stopwatch');
 select is((select first_name || '|' || coalesce(last_name, '') || '|' || custom::text from contacts where id = (select new from fx)), 'Maria||{}', '... and nothing was written');
 
 -- ---------------------------------------------------------------- values, checked by type
@@ -274,6 +281,14 @@ select is(pg_temp.notes((select old from fx)), 3::bigint, '... still one note fo
 select is(pg_temp.start((select old_v from s), (select w_ok from fx)), 'started', 'a verified caller''s start on their existing contact');
 select is((select count(*) from private.automation_events where source = 'receptionist' and contact_id = (select old from fx)), 1::bigint, '... queued once, for that contact');
 select is((select count(*) from audit_log where action = 'runs.started' and object_id = (select w_ok::text from fx)), 2::bigint, 'each start is audited');
+
+-- ---------------------------------------------------------------- m1 (EN541): a session with no caller hash is never verified
+
+create temp table s2 as select pg_temp.session(pg_temp.call('CANOHASH', (select old from fx), false), '+13125550111', true) as nohash;
+update receptionist_sessions set caller_sha256 = null where id = (select nohash from s2);
+select throws_ok(format('select pg_temp.set(%L, ''contact.service_address'', ''"1 Elm St"'')', (select nohash from s2)), 'RC021',
+  'The receptionist can''t change this caller''s record.', 'marked attested but with no caller hash: never verified, so no write to a contact that existed before');
+select is(pg_temp.start((select nohash from s2), (select w_ok from fx)), 'note', '... and a workflow start is a note for staff');
 
 -- ---------------------------------------------------------------- a client in Deleted (EN100)
 

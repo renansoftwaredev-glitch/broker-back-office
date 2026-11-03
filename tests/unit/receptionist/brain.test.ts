@@ -468,6 +468,9 @@ describe("card numbers (§8.7, NI4)", () => {
     expect(keypad.state.keypad).toBeNull();
     expect(keypad.state.cardRun).toBe("");
     expect(keypad.commands.some((c) => c.type === "card")).toBe(false);
+    // m7 (EN541): at most 15 digits are kept while typing (RXa-2's cap)
+    const sixteen = run([turn("hello", 0), modelTool("collect", { kind: "phone" }), ..."4242424242424242".split("").map((d, i) => key(d, 2_000 + i))]);
+    expect(sixteen.state.collecting).toMatchObject({ kind: "phone", digits: "424242424242424" });
     const address = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("4242 4242 4242 4242 Main Street", 3_000)]);
     expect(address.said).toEqual([LINES.address, LINES.thanks]);
     expect(tools(address.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "4242 4242 4242 4242 Main Street" } }]);
@@ -686,6 +689,28 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     expect(tools(own.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 } });
   });
 
+  it("m2 (EN541): a booking waiting for the number is dropped when the keypad is let go or new times are read; it never resumes unasked", () => {
+    // the keypad prompt plays, 10 seconds pass with no key: the capture and the booking waiting for it are let go
+    const letGo = run([...toKeypad, played(3_000), tick(13_001)], withheld);
+    expect(letGo.state.collecting).toBeNull();
+    expect(letGo.state.bookAfter).toBeNull();
+    // the model later takes a callback number: "Thanks." only, no fee line, no read-back
+    const later = run([turn("just take a message", 14_000), modelTool("collect", { kind: "phone" }, 14_500), ...typed("4155551234#", 15_000)], withheld, letGo.state);
+    expect(later.said).toEqual([LINES.keypad, LINES.thanks]);
+    // new times read while the number is typed: the old choice is dropped
+    const times = run([...toKeypad, turn("actually, what about Wednesday?", 3_000), modelTool("find_times", {}, 3_500), { ...SLOT, now: at(4_000) }, ...typed("4155551234#", 4_500)], withheld);
+    expect(times.state.bookAfter).toBeNull();
+    expect(times.said.slice(-1)).toEqual([LINES.thanks]);
+  });
+
+  it("m2 (EN541): each keypad number gets its own second try", () => {
+    const first = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), ...typed("415#", 1_000), ...typed("4155551234#", 3_000)]);
+    expect(first.said).toEqual([LINES.keypad, LINES.keypad, LINES.thanks]);
+    const second = run([turn("another number", 8_000), modelTool("collect", { kind: "phone" }, 8_500), ...typed("312#", 9_000)], context(), first.state);
+    expect(second.said).toEqual([LINES.keypad, LINES.keypad]); // asked once more, not handed over
+    expect(second.commands.some((c) => c.type === "end" || (c.type === "tool" && c.request.name === "take_message"))).toBe(false);
+  });
+
   it("a typed number that is no US phone number is asked for once more; a second one goes to a person", () => {
     const retry = run([...toKeypad, ...typed("415#", 3_000), ...typed("4155551234#", 5_000)], withheld);
     expect(retry.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.keypad, LINES.thanks, LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?"]);
@@ -763,6 +788,9 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     // the name the record holds is no sign by itself unless the caller denies it
     expect(run([turn("yes this is Ana", 500)], ana).state.notMe).toBe(false);
     expect(run([turn("I'm not Ana, I'm her son", 500)], ana).state.notMe).toBe(true);
+    // I1 (EN541): the common forms
+    for (const text of ["No, that isn't me, Ana's my wife", "Not me.", "That's not my name", "Sorry, wrong number", "I'm not her."])
+      expect(run([turn(text, 500)], ana).state.notMe, text).toBe(true);
   });
 
   it("the opener's name is callerName's: a verified caller, the greeting on", () => {

@@ -152,4 +152,16 @@ describe("§10.10: \"That's not me\" (RXb-3)", () => {
     for (const text of ["Yes, this is Ana", "Ana here, not me who called yesterday though?", "is Ana there", "it's not working", "that's not my problem", "I'm not sure", "Hi, it's Anabel"])
       expect(notMe(text, "Ana"), text).toBe(false);
   });
+  it("I1 (EN541): the common forms: isn't, an opening 'not me', a wrong number, not my name, I'm not her or him", () => {
+    for (const text of ["That isn't me.", "this isn't me", "no, it isn't me", "thats not me", "that ain't me", "Not me.", "No, not me, Ana's my wife", "not me, my wife will call",
+      "Sorry, wrong number", "That's not my name", "this isn't my phone, I'm borrowing it", "my name isn't Ana", "I'm not her.", "I'm not him, I'm his son", "i am not her"])
+      expect(notMe(text, "Ana"), text).toBe(true);
+    // without a name on the record the phrases still count
+    expect(notMe("That isn't me", null)).toBe(true);
+  });
+  it("I1 (EN541): ordinary sentences that hold the same words are not", () => {
+    for (const text of ["is this not the plumber?", "my son broke it, not me", "why not me?", "I'm not her husband, I just need a quote", "it wasn't me who called", "that's not my problem",
+      "is it not my turn yet", "the wrong part was sent", "I'm not home until five"])
+      expect(notMe(text, "Ana"), text).toBe(false);
+  });
 });

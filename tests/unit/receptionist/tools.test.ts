@@ -76,6 +76,10 @@ describe("tool inputs: the model's JSON is checked before anything runs", () => 
     // the names are data in the description: one line each, no markup
     expect(workflow.description).toContain('{"id":7,"name":"Estimate follow-up"}');
     expect(workflow.description).toContain('{"id":9,"name":"New lead welcome b"}');
+    // m5 (EN541): bidi and zero-width characters (\p{Cf}) are taken out of the names too
+    const hostile = toolDefs({ transfer: true, texts: false, fields: [], workflows: [{ id: 3, name: "Est‮imate​ follow⁦-up﻿" }] });
+    expect(hostile.find((t) => t.name === "start_workflow")!.description).toContain('{"id":3,"name":"Estimate follow-up"}');
+    expect(hostile.find((t) => t.name === "start_workflow")!.description).not.toMatch(/\p{Cf}/u);
     // a list with nothing the model may write shows no set_field at all
     expect(toolDefs({ transfer: true, texts: false, fields: [ADDRESS_FIELD, "contact.tags"], workflows: [] }).map((t) => t.name)).not.toContain("set_field");
   });
@@ -144,6 +148,10 @@ describe("the guards", () => {
     const forbidden = ["address_street", "do_not_call", "lifecycle_stage", "opt_in_texts", "owner", "sms_dnd", "website", "email", "phone", "owner_user_id", "tags",
       "membership_status", "marketing_consent", "custom", "client_id"];
     for (const key of forbidden) expect(fieldForbidden(`contact.${key}`), key).toBe(true);
+    // m6 (EN541): more ways of naming a consent or DND field; the integration suite checks the database's list says the same (parity)
+    for (const key of ["donotcall", "do_not_text", "dnc_list", "no_texts", "no_calls", "no_email", "sms_permission", "stop", "texts_stopped", "unsub", "newsletter_subscribed"])
+      expect(fieldForbidden(`contact.${key}`), key).toBe(true);
+    for (const key of ["notes", "nonprofit_name", "stopwatch", "no_of_units", "permit_number"]) expect(fieldForbidden(`contact.${key}`), key).toBe(false);
     for (const key of ["first_name", "last_name", "optional_notes", "owner_or_renter", "service_address", "equipment_brand"]) expect(fieldForbidden(`contact.${key}`), key).toBe(false);
     for (const key of ["opportunity.name", "contact.Bad", "contact.", "first_name"]) expect(fieldForbidden(key), key).toBe(true);
   });

@@ -3,6 +3,7 @@
 // the contact), the socket's claim (RXa-3b's call, made here through scopedDb), then each tool through runTool with the session's scopedDb
 // and generation. Nothing reaches Twilio, and no socket opens. Fixtures write the receptionist's tables as the superuser (C296).
 import { randomUUID } from "node:crypto";
+import { globSync, readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -11,7 +12,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 import { POST as voiceRoute } from "@/app/api/hooks/twilio/voice/[step]/route";
 import { attachTwilioNumbers, connectTwilio, saveNumberCalls } from "@/lib/actions/connections";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
-import { runTool, type ToolRequest, type ToolSession } from "@/lib/receptionist/tools";
+import { fieldForbidden, runTool, type ToolRequest, type ToolSession } from "@/lib/receptionist/tools";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type MockAccount, type MockNumber, startTwilioMock, type TwilioMock } from "./mocks/twilio";
@@ -164,4 +165,18 @@ test("a write from a socket the reconnect replaced is refused (C288, NI1)", asyn
   await expect(runTool(set("contact.first_name", "Maria"), call.tool)).resolves.toEqual({ ok: false, code: "RC023" });
   await expect(runTool({ name: "start_workflow", input: { id: rx.workflow } }, call.tool)).resolves.toEqual({ ok: false, code: "RC023" });
   expect((await contactOf(rx)).first_name).toBeNull();
+});
+
+test("m6 (EN541): the code's forbidden-field list and the database's agree on every key: each contacts column, each pack field, and the edge cases", () => {
+  const columns = (superuserQuery("select column_name as k from information_schema.columns where table_schema = 'public' and table_name = 'contacts'") as { k: string }[]).map((r) => r.k);
+  const packs = globSync("packs/**/*.json").flatMap((file) => ((JSON.parse(readFileSync(file, "utf8")) as { fields?: { key?: string }[] }).fields ?? []).map((f) => f.key ?? ""));
+  const edges = ["consent", "marketing_consent", "consented_at", "dnd", "sms_dnd", "dnc", "do_not_call", "do_not_text", "donotcall", "donottext", "donotemail", "donotcontact",
+    "opt_in", "optin", "opt_out_reason", "opted_out", "unsubscribe", "unsubscribed", "unsub", "newsletter_subscribed", "no_texts", "no_calls", "no_email", "no_sms",
+    "no_contact", "no_marketing", "no_messages", "no_of_units", "nonprofit_name", "sms_permission", "permissions", "stop", "stopped", "texts_stopped", "stopwatch",
+    "stage", "lifecycle_stage", "client_status", "status_note", "owner", "owner_id", "owner_name", "owner_or_renter", "assigned_to", "tag", "tags_note", "optional_notes",
+    "permit_number", "service_address", "gate_note", "first_name", "last_name"];
+  const keys = [...new Set([...columns, ...packs, ...edges])].filter((k) => /^[a-z][a-z0-9_]{0,62}$/.test(k)).sort();
+  expect(keys.length).toBeGreaterThan(100);
+  const rows = superuserQuery(`select k, private.receptionist_field_forbidden(k) as f from unnest(array[${keys.map((k) => `'${k}'`).join(", ")}]::text[]) k`) as { k: string; f: boolean }[];
+  expect(Object.fromEntries(rows.map((r) => [r.k, r.f]))).toEqual(Object.fromEntries(keys.map((k) => [k, fieldForbidden(`contact.${k}`)])));
 });
