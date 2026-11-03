@@ -6,6 +6,8 @@
 // passes (RC009: no price, amount, link, email, phone number, promise, tool or AI word, vendor, "bot"), field by field, before the database;
 // a page is read here (the audit's reader, with the member's session checked first: owners and admins only) and only its kept sentences
 // are saved.
+// Task RXc-2 (spec §8.6): "Add this answer" on a knowledge gap passes the same checks, then its definer saves the answer through
+// receptionist_knowledge_save and marks the gap answered, in one transaction; Dismiss takes a gap off the list (owners and admins).
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { siteReader } from "@/lib/business-audit/services";
@@ -60,6 +62,14 @@ function problemWords(value: string, business: string): string | null {
   if (problem === null) return null;
   return problem === "claims" ? (claimProblems(value)[0] ?? CODE_MESSAGES.RC009!) : WORDS[problem];
 }
+// Every field's problem in words, refused before the database (RC009).
+function checkWords(fields: Record<string, string>, business: string): void {
+  const errors = Object.fromEntries(Object.entries(fields).flatMap(([field, value]) => {
+    const words = problemWords(value, business);
+    return words ? [[field, words]] : [];
+  }));
+  if (Object.keys(errors).length > 0) throw invalid(errors);
+}
 
 const clientOf = async (supabase: Supabase, clientId: number) => {
   const { data, error } = await supabase.from("clients").select("name, agency_id").eq("id", clientId).maybeSingle();
@@ -93,12 +103,7 @@ export async function saveKnowledgeEntry(input: z.input<typeof entrySchema>): Pr
   return attempt(async () => {
     const { data, supabase } = await begin(entrySchema, input);
     const business = (await clientOf(supabase, data.clientId)).name;
-    const fields = data.kind === "faq" ? { question: data.question ?? "", body: data.body } : { title: data.title ?? "", body: data.body };
-    const errors = Object.fromEntries(Object.entries(fields).flatMap(([field, value]) => {
-      const words = problemWords(value, business);
-      return words ? [[field, words]] : [];
-    }));
-    if (Object.keys(errors).length > 0) throw invalid(errors);
+    checkWords(data.kind === "faq" ? { question: data.question ?? "", body: data.body } : { title: data.title ?? "", body: data.body }, business);
     const { data: id, error } = await supabase.rpc("receptionist_knowledge_save", {
       p_client_id: data.clientId,
       p_id: (data.id ?? null) as number, // the generated types call every argument non-null; null adds one
@@ -211,6 +216,40 @@ export async function removeKnowledgeEntry(input: z.input<typeof entryRef>): Pro
     const { data, supabase } = await begin(entryRef, input);
     const { error } = await supabase.rpc("receptionist_knowledge_remove", { p_client_id: data.clientId, p_id: data.id });
     if (error) throw knowledgeFailure(error, "remove the entry");
+    return done(true as const);
+  });
+}
+
+// ---------------------------------------------------------------- the gaps (Task RXc-2)
+
+const GAP_CLOSED = "That question was already answered or dismissed. Reload the page.";
+const gapFailure = (error: { code?: string; message?: string }, what: string) => (error.code === "P0002" ? fail(GAP_CLOSED) : knowledgeFailure(error, what));
+
+const gapAnswerSchema = z
+  .object({ clientId: recordId(), gapId: recordId(), question: line(QUESTION_MAX), body: text(ANSWER_MAX) })
+  .superRefine((v, ctx) => {
+    if (!v.question) ctx.addIssue({ code: "custom", path: ["question"], message: "Write the question" });
+    if (!v.body) ctx.addIssue({ code: "custom", path: ["body"], message: "Write the answer" });
+  });
+
+/** "Add this answer": the question as the owner words it and its answer, checked as every knowledge entry (RC009), saved as a question and
+ *  answer (on; staff's off, as the knowledge save decides) and the gap marked answered, in one transaction. Returns the entry's id. */
+export async function answerKnowledgeGap(input: z.input<typeof gapAnswerSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(gapAnswerSchema, input);
+    checkWords({ question: data.question, body: data.body }, (await clientOf(supabase, data.clientId)).name);
+    const { data: id, error } = await supabase.rpc("receptionist_gap_answer", { p_client_id: data.clientId, p_id: data.gapId, p_question: data.question, p_answer: data.body });
+    if (error) throw gapFailure(error, "save the answer");
+    return done({ id: id as number });
+  });
+}
+
+/** Takes a question off the gaps list (owners and admins; the database decides). */
+export async function dismissKnowledgeGap(input: z.input<typeof entryRef>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(entryRef, input);
+    const { error } = await supabase.rpc("receptionist_gap_dismiss", { p_client_id: data.clientId, p_id: data.id });
+    if (error) throw gapFailure(error, "dismiss the question");
     return done(true as const);
   });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Globe, MessageSquareText, Plus, StickyNote } from "lucide-react";
+import { CircleHelp, Globe, MessageSquare, MessageSquareText, MessagesSquare, Phone, Plus, StickyNote } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { ConfirmDelete, Modal, openModal } from "@/components/calendars/shared";
@@ -11,10 +11,22 @@ import { Chip, type ChipTone } from "@/components/ui/chip";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { RowMenu, type RowMenuItem } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
-import { addKnowledgePage, readKnowledgePageAgain, removeKnowledgeEntry, saveKnowledgeEntry, setKnowledgeEntry } from "@/lib/actions/receptionist-knowledge";
+import {
+  addKnowledgePage,
+  answerKnowledgeGap,
+  dismissKnowledgeGap,
+  readKnowledgePageAgain,
+  removeKnowledgeEntry,
+  saveKnowledgeEntry,
+  setKnowledgeEntry,
+} from "@/lib/actions/receptionist-knowledge";
 import { type HoursRange, weekWords } from "@/lib/conversations/hours";
 import {
   ANSWER_MAX,
+  GAP_SOURCE_WORDS,
+  dismissWords,
+  type GapSource,
+  GAPS_SHOWN,
   KNOWLEDGE_BUDGET,
   type KnowledgeStatus,
   lengthWords,
@@ -34,6 +46,9 @@ import {
 // room used (60,000 characters [A]), the business details it reads live (hours, services and their length, the ways to book; never a
 // price), then questions and answers, notes and pages of the client's own website, each on, off or not readable (words and a dot, never
 // colour alone), with Edit, Read now, how often a page is read again, Turn on or off and Remove (in ⋮). Owners and admins only (the page).
+// Task RXc-2 (spec §8.6, §17): first, the questions it could not answer (knowledge gaps), most asked first, each with how often and where it
+// was last asked (words and a shape), "Add this answer" (the question dialog, filled with the gap's words; saved through the knowledge
+// save's checks, then the gap is answered) and Dismiss (asks first). After either, focus moves to the list's heading.
 
 export type KnowledgeRow = {
   id: number;
@@ -48,28 +63,40 @@ export type KnowledgeRow = {
   failure: string | null;
   chars: number;
 };
+export type GapRow = { id: number; question: string; source: GapSource; times_asked: number; last_at: string };
 type Facts = { hours: HoursRange[]; services: { name: string; duration_min: number }[]; calendars: { name: string; location_kind: string }[] };
-type Editing = { kind: "faq" | "note"; entry: KnowledgeRow | null; n: number };
+type Editing = { kind: "faq" | "note"; entry: KnowledgeRow | null; gap?: GapRow; n: number };
 
 const TONE: Record<KnowledgeStatus, ChipTone> = { active: "success", off: "neutral", failed: "danger" };
 const count = (n: number) => n.toLocaleString("en-US");
 const CHECKS = "No prices, links, phone numbers or promises: anything like that is refused.";
+const SOURCE_ICON = { voice: Phone, autopilot: MessageSquare, chat: MessagesSquare } as const;
 
-export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, facts }: {
+export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, gaps, moreGaps, facts }: {
   clientId: number;
   timeZone: string;
   unavailable: string | null;
   entries: KnowledgeRow[];
+  gaps: GapRow[];
+  moreGaps: boolean;
   facts: Facts;
 }) {
   const [said, setSaid] = useState("");
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<KnowledgeRow | null>(null);
+  const [dismissing, setDismissing] = useState<GapRow | null>(null);
   const { busy, error, submit } = useSubmit();
+  // the gap just answered or dismissed: once it has left the list, focus goes to the list's heading (its row and buttons are gone)
+  const closed = useRef<number | null>(null);
+  useEffect(() => {
+    if (closed.current === null || gaps.some((g) => g.id === closed.current)) return;
+    closed.current = null;
+    document.getElementById("knowledge-gaps")?.focus();
+  }, [gaps]);
   const used = entries.reduce((sum, e) => sum + e.chars, 0);
-  const edit = (kind: Editing["kind"], entry: KnowledgeRow | null) => {
+  const edit = (kind: Editing["kind"], entry: KnowledgeRow | null, gap?: GapRow) => {
     setSaid("");
-    setEditing({ kind, entry, n: (editing?.n ?? 0) + 1 });
+    setEditing({ kind, entry, ...(gap ? { gap } : {}), n: (editing?.n ?? 0) + 1 });
   };
   const act = async (run: Parameters<typeof submit>[0], words: string) => {
     setSaid("");
@@ -119,6 +146,45 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, fa
   );
   const clamp = (text: string) => <span className="line-clamp-2 text-muted-foreground [overflow-wrap:anywhere]">{text}</span>;
   const noteName = (e: KnowledgeRow) => e.title ?? (e.body.length > 60 ? `${e.body.slice(0, 60).trimEnd()}…` : e.body);
+  const day = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(new Date(iso));
+
+  const gapColumns: DataColumn<GapRow>[] = [
+    { header: "Question", phone: "title", cell: (g) => <span className="font-medium [overflow-wrap:anywhere]">{g.question}</span> },
+    {
+      header: "Asked",
+      phone: "below",
+      cell: (g) => {
+        const Icon = SOURCE_ICON[g.source];
+        return (
+          <span className="flex flex-col">
+            <span>{g.times_asked === 1 ? "Asked once" : `Asked ${count(g.times_asked)} times`}</span>
+            <span className="meta inline-flex items-center gap-1">
+              <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+              {`Last ${GAP_SOURCE_WORDS[g.source]}, ${day(g.last_at)}`}
+            </span>
+          </span>
+        );
+      },
+    },
+    {
+      header: <span className="sr-only">Actions</span>,
+      phone: "below",
+      cell: (g) => (
+        <div className="relative z-10 flex flex-wrap items-center justify-end gap-1 max-md:justify-start">
+          <Button variant="outline" size="sm" aria-label={`Add this answer: ${g.question}`} disabled={busy} onClick={() => edit("faq", null, g)}>
+            Add this answer
+          </Button>
+          <Button variant="ghost" size="sm" aria-label={`Dismiss: ${g.question}`} disabled={busy}
+            onClick={() => {
+              setSaid("");
+              setDismissing(g);
+            }}>
+            Dismiss
+          </Button>
+        </div>
+      ),
+    },
+  ];
   const pageName = (e: KnowledgeRow) => e.title ?? e.source_url ?? "Page";
 
   const faqColumns: DataColumn<KnowledgeRow>[] = [
@@ -198,6 +264,18 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, fa
         <Room used={used} />
       </div>
 
+      <Part id="gaps" title="Questions it couldn't answer" focusable
+        note="Asked on calls and by text, with no answer here yet. Add an answer and the receptionist uses it from its next call.">
+        {gaps.length === 0 ? (
+          <EmptyState icon={CircleHelp} title="No questions waiting">When the receptionist can&apos;t answer a question, it shows here.</EmptyState>
+        ) : (
+          <>
+            <DataList caption="Questions it couldn't answer" rows={gaps} rowKey={(g) => g.id} columns={gapColumns} />
+            {moreGaps && <p className="meta">{`The ${GAPS_SHOWN} asked most are shown. Answer or dismiss some to see the rest.`}</p>}
+          </>
+        )}
+      </Part>
+
       <FactsCard clientId={clientId} facts={facts} />
 
       <Part id="faqs" title="Questions and answers" note="What callers ask most, answered the way you want it said." add="Add a question" onAdd={() => edit("faq", null)} busy={busy}>
@@ -228,7 +306,30 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, fa
       <p role="status" className="meta min-h-5">{said}</p>
       <FormError id="knowledge-error" message={error} />
 
-      {editing && <EntryDialog key={editing.n} clientId={clientId} editing={editing} onClose={() => setEditing(null)} onDone={setSaid} />}
+      {editing && (
+        <EntryDialog key={editing.n} clientId={clientId} editing={editing} onClose={() => setEditing(null)}
+          onDone={(words) => {
+            if (editing.gap) closed.current = editing.gap.id;
+            setSaid(words);
+          }} />
+      )}
+      {dismissing && (
+        <ConfirmDelete
+          title="Dismiss this question?"
+          body={dismissWords(dismissing.question)}
+          action="Dismiss"
+          run={async () => {
+            const result = await dismissKnowledgeGap({ clientId, id: dismissing.id });
+            if (result.ok) {
+              closed.current = dismissing.id;
+              setSaid("Dismissed.");
+            }
+            return result;
+          }}
+          onClosed={() => setDismissing(null)}
+          onDeleted={() => {}}
+        />
+      )}
       {removing && (
         <ConfirmDelete
           title={`Remove ${removing.kind === "faq" ? removing.question : removing.kind === "note" ? noteName(removing) : pageName(removing)}?`}
@@ -292,14 +393,15 @@ function FactsCard({ clientId, facts }: { clientId: number; facts: Facts }) {
   );
 }
 
-function Part({ id, title, note, add, onAdd, busy, children }: {
-  id: string; title: string; note: string; add?: string; onAdd?: () => void; busy?: boolean; children: ReactNode;
+// `focusable`: the heading takes focus when a row it lists leaves (the gaps)
+function Part({ id, title, note, add, onAdd, busy, focusable, children }: {
+  id: string; title: string; note: string; add?: string; onAdd?: () => void; busy?: boolean; focusable?: boolean; children: ReactNode;
 }) {
   return (
     <section aria-labelledby={`knowledge-${id}`} className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <h3 id={`knowledge-${id}`} className="font-heading text-lg font-semibold">{title}</h3>
+          <h3 id={`knowledge-${id}`} tabIndex={focusable ? -1 : undefined} className="font-heading text-lg font-semibold">{title}</h3>
           <p className="meta max-w-prose">{note}</p>
         </div>
         {add && (
@@ -352,48 +454,54 @@ function EntryDialog({ clientId, editing, onClose, onDone }: { clientId: number;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => openModal(dialog), []);
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const { kind, entry } = editing;
+  const { kind, entry, gap } = editing;
   const faq = kind === "faq";
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const body = String(form.get("entry-body") ?? "");
     const saved = await submit(() =>
-      saveKnowledgeEntry({
-        clientId,
-        id: entry?.id ?? null,
-        kind,
-        ...(faq ? { question: String(form.get("entry-question") ?? "") } : { title: String(form.get("entry-title") ?? "") }),
-        body: String(form.get("entry-body") ?? ""),
-        on: form.get("entry-on") === "on",
-      }),
+      gap
+        ? answerKnowledgeGap({ clientId, gapId: gap.id, question: String(form.get("entry-question") ?? ""), body })
+        : saveKnowledgeEntry({
+          clientId,
+          id: entry?.id ?? null,
+          kind,
+          ...(faq ? { question: String(form.get("entry-question") ?? "") } : { title: String(form.get("entry-title") ?? "") }),
+          body,
+          on: form.get("entry-on") === "on",
+        }),
     );
     if (!saved) return;
     dialog.current?.close();
-    onDone(entry ? "Saved." : faq ? "Question added." : "Note added.");
+    onDone(gap ? "Answer added. The receptionist uses it from its next call." : entry ? "Saved." : faq ? "Question added." : "Note added.");
   }
-  const title = entry ? (faq ? "Edit the question" : "Edit the note") : faq ? "Add a question" : "Add a note";
+  const title = gap ? "Add this answer" : entry ? (faq ? "Edit the question" : "Edit the note") : faq ? "Add a question" : "Add a note";
   return (
     <Modal dialog={dialog} title={title} onClose={onClose} wide>
       <form ref={formRef} noValidate onSubmit={onSubmit} className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
         {faq ? (
-          <TextField label="Question" id="entry-question" autoComplete="off" maxLength={QUESTION_MAX} defaultValue={entry?.question ?? ""} error={fieldErrors.question ?? null}
-            hint="As a caller would ask it, such as: Do you work in Brandon?" />
+          <TextField label="Question" id="entry-question" autoComplete="off" maxLength={QUESTION_MAX} defaultValue={entry?.question ?? gap?.question ?? ""}
+            error={fieldErrors.question ?? null}
+            hint={gap ? "As it was last asked. Reword it as a caller would ask it; [number] marks a number that was hidden." : "As a caller would ask it, such as: Do you work in Brandon?"} />
         ) : (
           <TextField label="Title (optional)" id="entry-title" autoComplete="off" maxLength={TITLE_MAX} defaultValue={entry?.title ?? ""} error={fieldErrors.title ?? null} />
         )}
         <TextAreaField label={faq ? "Answer" : "Note"} id="entry-body" rows={faq ? 4 : 6} maxLength={faq ? ANSWER_MAX : NOTE_MAX} defaultValue={entry?.body ?? ""}
           error={fieldErrors.body ?? null} hint={`Up to ${count(faq ? ANSWER_MAX : NOTE_MAX)} characters. ${CHECKS}`} />
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" name="entry-on" defaultChecked={entry ? entry.status !== "off" : true} className="mt-0.5 size-4 shrink-0 accent-primary" />
-          <span>The receptionist uses it on calls</span>
-        </label>
+        {!gap && (
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="entry-on" defaultChecked={entry ? entry.status !== "off" : true} className="mt-0.5 size-4 shrink-0 accent-primary" />
+            <span>The receptionist uses it on calls</span>
+          </label>
+        )}
         <FormError id="entry-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
             Cancel
           </Button>
           <Button type="submit" disabled={busy}>
-            {faq ? "Save question" : "Save note"}
+            {gap ? "Save answer" : faq ? "Save question" : "Save note"}
           </Button>
         </div>
       </form>

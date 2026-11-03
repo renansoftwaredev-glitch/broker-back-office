@@ -3093,6 +3093,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"receptionist_gaps": {
+                  Row: {
+                    "client_id": number,"closed_at": string | null,"closed_by": string | null,"created_at": string,"id": number,"key_sha256": string,"knowledge_id": number | null,"last_at": string,"message_id": number | null,"question": string,"session_id": string | null,"source": string,"status": string,"times_asked": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"closed_at"?: string | null,"closed_by"?: string | null,"created_at"?: string,"id"?: never,"key_sha256": string,"knowledge_id"?: number | null,"last_at"?: string,"message_id"?: number | null,"question": string,"session_id"?: string | null,"source": string,"status"?: string,"times_asked"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"closed_at"?: string | null,"closed_by"?: string | null,"created_at"?: string,"id"?: never,"key_sha256"?: string,"knowledge_id"?: number | null,"last_at"?: string,"message_id"?: number | null,"question"?: string,"session_id"?: string | null,"source"?: string,"status"?: string,"times_asked"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "receptionist_gaps_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "receptionist_gaps_client_id_knowledge_id_fkey"
+      columns: ["client_id","knowledge_id"]
+isOneToOne: false
+      referencedRelation: "receptionist_knowledge"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "receptionist_gaps_client_id_message_id_fkey"
+      columns: ["client_id","message_id"]
+isOneToOne: false
+      referencedRelation: "messages"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "receptionist_gaps_client_id_session_id_fkey"
+      columns: ["client_id","session_id"]
+isOneToOne: false
+      referencedRelation: "receptionist_sessions"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"receptionist_knowledge": {
                   Row: {
                     "body": string,"chars": number | null,"checked_at": string | null,"client_id": number,"created_at": string,"created_by": string | null,"failure": string | null,"failures": number,"fetched_at": string | null,"id": number,"kind": string,"locked_until": string | null,"question": string | null,"refresh": string | null,"source_url": string | null,"status": string,"title": string | null,"updated_at": string,"updated_by": string | null
@@ -5911,6 +5949,15 @@ isOneToOne: false
                            },
 "receptionist_field_set":
 { Args: { "p_client_id": number,"p_gen": number,"p_key": string,"p_session": string,"p_value": Json }; Returns: string
+                           },
+"receptionist_gap_add":
+{ Args: { "p_client_id": number,"p_gen": number,"p_message_id": number,"p_question": string,"p_session": string,"p_source": string }; Returns: number
+                           },
+"receptionist_gap_answer":
+{ Args: { "p_answer": string,"p_client_id": number,"p_id": number,"p_question": string }; Returns: number
+                           },
+"receptionist_gap_dismiss":
+{ Args: { "p_client_id": number,"p_id": number }; Returns: undefined
                            },
 "receptionist_in_check":
 { Args: { "p_client_id": number,"p_from": string,"p_number_id": number }; Returns: string

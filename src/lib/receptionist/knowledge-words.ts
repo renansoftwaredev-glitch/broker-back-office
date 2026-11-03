@@ -64,3 +64,10 @@ export function readFailureWords(code: string): string {
   if (status) return `The site answered with an error (${status}).`;
   return READ_WORDS[code] ?? "The page couldn't be read.";
 }
+
+// Task RXc-2 (spec §8.6, §17): the gaps list on the Knowledge screen. Where a question was last asked (receptionist_gaps.source), how many of
+// the open ones are shown [A], and what Dismiss does.
+export type GapSource = "voice" | "autopilot" | "chat";
+export const GAP_SOURCE_WORDS: Record<GapSource, string> = { voice: "on a call", autopilot: "by text", chat: "in chat" };
+export const GAPS_SHOWN = 50; // [A] the most asked first
+export const dismissWords = (question: string) => `"${question}" leaves this list for good, even if it is asked again.`;

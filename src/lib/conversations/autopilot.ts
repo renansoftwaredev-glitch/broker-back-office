@@ -14,6 +14,8 @@
 //  * Task R6d-1: a contact who is a prospecting lead (a prospecting run found them; never a win-back contact) is always handed over, before any
 //    AI call; fix round 1 (EN468 Q5): Auto-suggest calls no model for one either.
 //  * Auto-suggest (the switch on, and Auto-pilot not answering): one "reply" suggestion for the composer, stored with its nonce; nothing sent.
+//  * Task RXc-2 (spec rx-receptionist-spec.md §8.6): a handover for "unsure" also notes the burst's texts as a knowledge gap (masked, by the
+//    receptionist's one gap writer), after the handover and beside it: a note that fails is logged and changes nothing Auto-pilot does or sends.
 // Logs are codes and ids only.
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
@@ -25,6 +27,7 @@ import { claimProblems } from "@/lib/funding/claims";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import type { Providers } from "@/lib/automation/run";
 import type { Database } from "@/lib/database.types";
+import { noteGap } from "@/lib/receptionist/gaps";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
@@ -64,7 +67,7 @@ export async function drainAiReplies(admin: SupabaseClient<Database>, { provider
     const ids = { clientId: row.client_id, conversationId: row.conversation_id };
     const db = scopedDb(admin, row.client_id);
     try {
-      const outcome = await answer(admin, db, row, providers);
+      const outcome = await answer(admin, db, row, providers, log);
       if (outcome === "sent") sent++;
       const wait = typeof outcome === "object" ? outcome.wait : null;
       const done = await db.rpc("ai_reply_done", { p_conversation_id: row.conversation_id, p_lock: row.locked_until, p_wait_until: wait as string });
@@ -81,7 +84,7 @@ const must = <T>(result: { data: T; error: { code?: string } | null }, what: str
   return result.data;
 };
 
-async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claimed, providers: Providers): Promise<Outcome> {
+async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claimed, providers: Providers, log: Pick<Console, "error">): Promise<Outcome> {
   // the conversation's own client by its id (clients has no client_id for scopedDb to filter on)
   const client = must(await admin.from("clients").select("name, timezone, pack_key, deleted_at, agencies!clients_agency_id_fkey(is_demo)").eq("id", row.client_id).single(), "read the client")!;
   if (client.deleted_at || isStatusOnly(client.pack_key) || client.agencies?.is_demo === true) return "skipped";
@@ -160,6 +163,11 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         await db.rpc("ai_reply_handover", { p_conversation_id: row.conversation_id, p_reason: reason, p_title: `Reply to ${firstName ?? "this contact"}: ${HANDOVER_WORDS[reason]}`, p_key: String(newest.id) }),
         "hand the conversation over",
       );
+      // Task RXc-2: the question it could not answer, as a knowledge gap (the texts since the business last wrote, oldest first)
+      if (reason === "unsure") {
+        const noted = await noteGap(db, burst.toReversed().join(" "), { source: "autopilot", messageId: newest.id });
+        if (!noted.ok) log.error("engine: a question Auto-pilot could not answer was not noted", { code: noted.code, clientId: row.client_id, conversationId: row.conversation_id });
+      }
       return "handover";
     };
     // Task R6d-1 (spec R6d): a prospect a run found is never answered by Auto-pilot: handed to a person before anything else
