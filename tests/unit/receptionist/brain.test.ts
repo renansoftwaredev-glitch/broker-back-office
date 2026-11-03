@@ -70,7 +70,8 @@ describe("the opener and the model's answer", () => {
     expect(ends(run([turn("hello"), done()]).commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "other" }, outcome: "transferred" }]);
     const closed = run([turn("hello"), done()], context({ open: false }));
     expect(closed.said).toEqual([LINES.getSomeone]);
-    expect(tools(closed.commands)).toEqual([{ name: "take_message", input: {} }]);
+    // RXc-2: the caller's words are noted as a knowledge gap first, quietly
+    expect(tools(closed.commands)).toEqual([{ name: "note_gap", input: { question: "hello" } }, { name: "take_message", input: {} }]);
     const failed = run([turn("hello"), (s) => ({ type: "model_failed", ask: s.ask, now: at(2_000) })]);
     expect(failed.said).toEqual([LINES.trouble]);
     expect(ends(failed.commands)).toEqual([{ type: "end", next: { kind: "voicemail" }, outcome: "answered" }]);
@@ -823,5 +824,51 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     expect(callerName(context({ caller: ana }), initialState())).toBe("Ana");
     expect(callerName(context({ caller: { ...ana, verified: false } }), initialState())).toBeNull();
     expect(callerName(context({ caller: { ...ana, nameGreeting: false } }), initialState())).toBeNull();
+  });
+});
+
+// Task RXc-2 (spec §8.6): a call the model gave no answer to notes the caller's question as a knowledge gap (masked, as the turns are), once
+// per question a call, uncounted and unspoken: the handover speaks, and a gap that cannot be written changes nothing. The model's own
+// note_gap is unchanged. Every other handover notes no gap.
+describe("the capture seam: the model's empty answer is a knowledge gap (RXc-2)", () => {
+  const result = (ok: boolean, ms: number) => ({ type: "tool_result" as const, name: "note_gap" as const, result: ok ? { ok: true as const } : { ok: false as const, code: "RC023" }, now: at(ms) });
+
+  it("the caller's last turn, masked, is noted before the handover; uncounted; the handover speaks, the gap's result says nothing", () => {
+    const open = run([turn("do you fix boilers? call 415 555 1234", 0), done()]);
+    expect(tools(open.commands)).toEqual([{ name: "note_gap", input: { question: "do you fix boilers? call [number]" } }]);
+    expect(open.commands.findIndex((c) => c.type === "tool")).toBeLessThan(open.commands.findIndex((c) => c.type === "end"));
+    expect(open.state.actions).toBe(0);
+    const closed = run([turn("do you fix boilers?", 0), done(), result(true, 2_000), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(2_100) }],
+      context({ open: false }));
+    expect(tools(closed.commands)).toEqual([{ name: "note_gap", input: { question: "do you fix boilers?" } }, { name: "take_message", input: {} }]);
+    expect(closed.said).toEqual([LINES.getSomeone, LINES.message]);
+    expect(closed.state.outcome).toBe("message_taken");
+  });
+
+  it("a gap that cannot be written changes nothing: no second handover, nothing said", () => {
+    const call = run([turn("do you fix boilers?", 0), done(), result(false, 2_000)], context({ open: false }));
+    expect(call.said).toEqual([LINES.getSomeone]);
+    expect(tools(call.commands)).toEqual([{ name: "note_gap", input: { question: "do you fix boilers?" } }, { name: "take_message", input: {} }]);
+  });
+
+  it("once per question a call: the same question again, or the model's own note of it, writes no second gap", () => {
+    const closed = context({ open: false });
+    const call = run([turn("Do you fix boilers?", 0), done(), result(true, 2_000), turn("do you fix boilers", 3_000), done(3_600), turn("so, boilers?", 3_800),
+      modelTool("note_gap", { question: "Do you fix boilers?" }, 4_000)], closed);
+    expect(tools(call.commands).filter((t) => t.name === "note_gap")).toEqual([{ name: "note_gap", input: { question: "Do you fix boilers?" } }]);
+    expect(call.said.at(-1)).toBe(LINES.gap);
+    // the model's own note still speaks its line when its result comes back
+    const own = run([turn("do you fix boilers?", 0), modelTool("note_gap", { question: "Do you fix boilers?" }), result(true, 2_000)]);
+    expect(own.said).toEqual([LINES.gap]);
+  });
+
+  it("another handover (a person, an unknown tool, no free times, a failed check), notes no gap", () => {
+    const closed = context({ open: false });
+    for (const call of [
+      run([turn("can I talk to a person", 0)], closed),
+      run([turn("hi", 0), modelTool("send_email", {})], closed),
+      run([turn("book me", 0), modelTool("find_times", {}), { type: "tool_result", name: "find_times", result: { ok: true, slots: [] }, now: at(2_000) }], closed),
+      run([turn("hello", 0), sentence("I'm a bot.")], closed),
+    ]) expect(tools(call.commands).filter((t) => t.name === "note_gap")).toEqual([]);
   });
 });

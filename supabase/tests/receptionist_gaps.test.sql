@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(76);
+select plan(77);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -227,6 +227,8 @@ select throws_ok($$select receptionist_gap_answer((select a from fx), (select gu
                  'another agency''s owner answers nothing');
 select throws_ok($$select receptionist_gap_answer((select c from fx), (select gutters from fx), 'Do you clean gutters?', 'Yes, we do.')$$, 'P0002', null,
                  '... nor through their own client');
+select throws_ok($$select receptionist_gap_answer((select a from fx), -1, 'Q?', 'A.')$$, '42501', null,
+                 '... and cannot tell whether a gap is there (the access guard comes first)');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
 select throws_ok($$select receptionist_gap_dismiss((select a from fx), (select gutters from fx))$$, '42501', null, 'without MFA, nothing');
 select pg_temp.as_m();
