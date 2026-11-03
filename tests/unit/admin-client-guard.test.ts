@@ -472,6 +472,21 @@ test("the lead engine's audit entry points are called only from the audit's serv
   expect(callers.sort()).toEqual(AUDIT_ENGINE_ENTRY_POINTS.map((name) => `src/lib/business-audit/server.ts: db.rpc("${name}"`));
 }, 30_000); // reads every src file, as the allow-list test does
 
+// Task RXb-3: the receptionist's field write and workflow start (service role only, revoked from members) are named in one place, its live
+// executors, through the scopedDb the session hands in (the socket's driver, RXa-3b, makes it for the session's own client; the definers
+// check the session, its generation and its client again). The receptionist's tools file never holds the service role itself, and reads
+// only the client's field definitions through that scopedDb.
+test("receptionist_field_set and receptionist_workflow_start are called only from the receptionist's live executors, through the session's scopedDb", () => {
+  const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
+  for (const name of ["receptionist_field_set", "receptionist_workflow_start"]) {
+    const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
+    expect(mentions).toEqual([`src/lib/receptionist/tools.ts: db.rpc("${name}"`]);
+  }
+  const tools = readFileSync("src/lib/receptionist/tools.ts", "utf8");
+  expect(SERVICE_ROLE.test(tools)).toBe(false);
+  expect(tools.match(/\.select\("[a-z_]+"/g)).toEqual(['.select("field_definitions"']);
+}, 30_000);
+
 // Task R6b-1 (EN428 C4, C5): outreach_check_save, the checks' one writer (service role only, revoked from members), is named in one place,
 // the checks seam's saveCheck, through the scopedDb its caller hands in; buildFactSheet reads through that scopedDb too (no admin client).
 test("outreach_check_save is called only from the checks seam, through scopedDb", () => {

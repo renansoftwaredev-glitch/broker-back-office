@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Command, GIVE_UP_MS, initialState, KEY1_AGAIN_MS, LIMIT_MS, MOMENT_MS, SILENCE_MS, WRAP_MS } from "@/lib/receptionist/brain";
+import { callerName, type Command, GIVE_UP_MS, initialState, KEY1_AGAIN_MS, LIMIT_MS, MOMENT_MS, SILENCE_MS, WRAP_MS } from "@/lib/receptionist/brain";
 import { LINES } from "@/lib/receptionist/lines";
 import { at, context, done, key, modelTool, played, run, sentence, T0, tick, turn } from "./fixtures";
 
@@ -115,20 +115,24 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
 
   it("a keypad number is the caller's to type: speech during it does not end it, so its digits never reach key 1 (R1)", () => {
     const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), turn("okay", 3_000), ...typed("4155551234#", 4_000)]);
-    expect(call.said).toEqual([LINES.keypad]);
+    expect(call.said).toEqual([LINES.keypad, LINES.thanks]);
     expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
-    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "4155551234" }]);
+    // RXb-3: the number is code's, in memory only: no tool, never in the turns
+    expect(call.state.keypad).toBe("+14155551234");
+    expect(tools(call.commands)).toEqual([]);
+    expect(JSON.stringify(call.state.turns)).not.toContain("555");
     // speech during the capture still goes through life safety first (C1)
     const gas = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), turn("wait, I smell gas", 3_000)]);
     expect(ends(gas.commands)).toEqual([{ type: "end", next: { kind: "hang_up" }, outcome: "emergency" }]);
   });
 
   it("a slow typist is never hung up on: each key restarts the silence clock and the keypad's 10 seconds (R1, R3)", () => {
-    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), key("4", 6_000), tick(13_000), key("1", 13_500), tick(21_000), key("5", 21_400),
-      tick(29_000), key("#", 29_500), tick(37_000)]);
-    expect(call.said).toEqual([LINES.keypad]);
+    // a key every 7.5 seconds, a tick just before each
+    const slow = "4155551234#".split("").flatMap((d, i) => [tick(5_500 + i * 7_500), key(d, 6_000 + i * 7_500)]);
+    const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), ...slow]);
+    expect(call.said).toEqual([LINES.keypad, LINES.thanks]);
     expect(call.commands.some((c) => c.type === "end" || c.type === "life_safety")).toBe(false);
-    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "415" }]);
+    expect(call.state.keypad).toBe("+14155551234");
   });
 
   it("a keypad number with no key for 10 seconds is let go, counted from the prompt; key 0 then works (R1)", () => {
@@ -144,9 +148,9 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
   it("a pause mid-number: the caller answers 'Are you still there?' and types on; the whole number is theirs, no menu key (R1-r)", () => {
     const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), ...typed("415", 3_000), tick(11_700), played(13_000), tick(13_700),
       turn("yes, sorry, one second", 15_000), sentence("Take your time.", 15_500), done(15_600), ...typed("5551234#", 16_000), tick(25_000), tick(25_001)]);
-    expect(call.said).toEqual([LINES.keypad, LINES.stillThere, "Take your time."]);
+    expect(call.said).toEqual([LINES.keypad, LINES.stillThere, "Take your time.", LINES.thanks]);
     expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
-    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "4155551234" }]);
+    expect(call.state.keypad).toBe("+14155551234");
   });
 
   it("speech during the keypad number restarts its 10 seconds; a keypad prompt cut off by the caller starts them (R1-r)", () => {
@@ -170,10 +174,10 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
 
   it("after a let-go, a leading 1 followed by more digits is a typed number, collected as one: no gas line (EN531)", () => {
     const call = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), tick(12_001), ...typed("14155551234#", 14_000), tick(16_100), tick(30_000)]);
-    expect(call.said).toEqual([LINES.keypad, LINES.stillThere]);
+    expect(call.said).toEqual([LINES.keypad, LINES.stillThere, LINES.thanks]);
     expect(call.commands.some((c) => c.type === "life_safety" || c.type === "end")).toBe(false);
     expect(call.state.outcome).toBe("answered");
-    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "14155551234" }]);
+    expect(call.state.keypad).toBe("+14155551234");
   });
 
   it("after a let-go, a lone key 1 is held 2 seconds, then starts the gas flow (EN531)", () => {
@@ -205,14 +209,15 @@ describe("barge-in, silence and the time limit (§7.5)", () => {
 
   it("asking for the keypad again while it is open keeps the digits and says nothing over the typing (m-r4)", () => {
     const again = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), played(2_000), turn("okay", 3_000), key("4", 3_500), key("1", 3_800),
-      modelTool("collect", { kind: "phone" }, 4_000), key("5", 4_200), key("#", 4_500)]);
-    expect(again.said).toEqual([LINES.keypad]);
-    expect(tools(again.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "415" }]);
+      modelTool("collect", { kind: "phone" }, 4_000), ...typed("55551234#", 4_200)]);
+    expect(again.said).toEqual([LINES.keypad, LINES.thanks]);
+    expect(again.state.keypad).toBe("+14155551234");
     const slot = { type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots: [{ start: "2026-11-03T15:00:00.000Z", serviceId: 1 }] }, now: at(1_000) };
     const book = run([turn("a tune-up", 0), modelTool("find_times", {}, 500), slot, turn("the first", 2_000), modelTool("book", { choice: 1 }, 2_500), key("4", 6_000), key("1", 6_300),
-      turn("sorry", 7_000), modelTool("book", { choice: 1 }, 7_500), key("5", 8_000), key("#", 8_300)], context({ contact: null }));
-    expect(book.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad]);
-    expect(tools(book.commands)).toEqual([{ name: "find_times", input: {}, serviceId: null }, { name: "collect", input: { kind: "phone" }, value: "415" }]);
+      turn("sorry", 7_000), modelTool("book", { choice: 1 }, 7_500), ...typed("55551234#", 8_000)], context({ contact: null }));
+    // C312: the number typed, the booking picks up where it stopped
+    expect(book.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.thanks, LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?"]);
+    expect(tools(book.commands)).toEqual([{ name: "find_times", input: {}, serviceId: null }]);
   });
 
   it("an empty turn after noise: the caller is no longer speaking, a dropped answer is asked again, and silence still counts (R2)", () => {
@@ -302,8 +307,8 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
 
   it("a danger phrase in the address turn plays the 911 line and keeps the address capture open (C1)", () => {
     const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("hold on, someone is hurt", 3_000), turn("12 Main Street", 5_000)]);
-    expect(call.said).toEqual([LINES.address, LINES.danger]);
-    expect(tools(call.commands)).toEqual([{ name: "collect", input: { kind: "address" }, value: "12 Main Street" }]);
+    expect(call.said).toEqual([LINES.address, LINES.danger, LINES.thanks]);
+    expect(tools(call.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
   });
 
   it("a card turn with a gas phrase: the card is reported, and the gas ends the call (C1)", () => {
@@ -458,12 +463,14 @@ describe("card numbers (§8.7, NI4)", () => {
   });
   it("the keypad number and the address never enter a card run", () => {
     const keypad = run([turn("hello", 0), modelTool("collect", { kind: "phone" }), ..."4242424242424242".split("").map((d, i) => key(d, 2_000 + i)), key("#", 3_000)]);
-    expect(keypad.said).toEqual([LINES.keypad]);
-    expect(tools(keypad.commands)).toEqual([{ name: "collect", input: { kind: "phone" }, value: "424242424242424" }]); // at most 15 digits
+    // at most 15 digits, which is no phone number: the keypad is asked for once more
+    expect(keypad.said).toEqual([LINES.keypad, LINES.keypad]);
+    expect(keypad.state.keypad).toBeNull();
+    expect(keypad.state.cardRun).toBe("");
     expect(keypad.commands.some((c) => c.type === "card")).toBe(false);
     const address = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("4242 4242 4242 4242 Main Street", 3_000)]);
-    expect(address.said).toEqual([LINES.address]);
-    expect(tools(address.commands)).toEqual([{ name: "collect", input: { kind: "address" }, value: "4242 4242 4242 4242 Main Street" }]);
+    expect(address.said).toEqual([LINES.address, LINES.thanks]);
+    expect(tools(address.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "4242 4242 4242 4242 Main Street" } }]);
     expect(address.commands.some((c) => c.type === "card")).toBe(false);
     expect(address.state.turns.at(-1)).toEqual({ who: "caller", text: "[number] Main Street" });
   });
@@ -652,11 +659,116 @@ describe("the model's tools: code decides (§8.4)", () => {
   });
 
   it("a tool that fails hands over to a message (a live tool with no executor yet); a failed message apologises to the voicemail", () => {
-    const failed = run([turn("hi", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000), { type: "tool_result", name: "collect", result: { ok: false, code: "unavailable" }, now: at(3_000) }]);
-    expect(failed.said).toEqual([LINES.address, LINES.getSomeone]);
+    const failed = run([turn("hi", 0), modelTool("find_times", {}), { type: "tool_result", name: "find_times", result: { ok: false, code: "unavailable" }, now: at(3_000) }], context({ open: false }));
+    expect(failed.said).toEqual([LINES.getSomeone]);
     expect(tools(failed.commands).at(-1)).toEqual({ name: "take_message", input: {} });
     const message = run([turn("I want a person", 0), { type: "tool_result", name: "take_message", result: { ok: false, code: "unavailable" }, now: at(2_000) }], context({ open: false }));
     expect(message.said).toEqual([LINES.trouble]);
     expect(ends(message.commands)).toEqual([{ type: "end", next: { kind: "voicemail" }, outcome: "answered" }]);
+  });
+});
+
+describe("RXb-3: fields, workflows, the keypad number and returning callers (spec §8.4, §8.7, §10.10; C312)", () => {
+  const SLOT = { type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots: [{ start: "2026-11-03T15:00:00.000Z", serviceId: 1 }] }, now: at(1_000) };
+  const typed = (digits: string, from: number, gap = 300) => digits.split("").map((d, i) => key(d, from + i * gap));
+  const withheld = context({ contact: null });
+  const toKeypad = [turn("a tune-up", 0), modelTool("find_times", {}, 500), SLOT, turn("the first", 2_000), modelTool("book", { choice: 1 }, 2_500)];
+
+  it("C312: a caller with no number is asked to type it; once typed, the booking goes on and carries that number, in memory only", () => {
+    const call = run([...toKeypad, ...typed("4155551234#", 3_000), turn("yes", 7_000)], withheld);
+    expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.thanks, LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?"]);
+    // RXb-1's book makes or matches the contact from the typed number, only for a caller with no caller ID (§8.4)
+    expect(tools(call.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 }, value: "+14155551234" });
+    expect(JSON.stringify(call.state.turns)).not.toContain("555");
+    // a caller with a contact never hands a typed number on: it is never a destination (§8.4)
+    const own = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), ...typed("4155551234#", 2_000), turn("book Tuesday", 6_000), modelTool("find_times", {}, 6_500),
+      { ...SLOT, now: at(7_000) }, turn("the first", 8_000), modelTool("book", { choice: 1 }, 8_500), turn("yes", 9_000)]);
+    expect(tools(own.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 } });
+  });
+
+  it("a typed number that is no US phone number is asked for once more; a second one goes to a person", () => {
+    const retry = run([...toKeypad, ...typed("415#", 3_000), ...typed("4155551234#", 5_000)], withheld);
+    expect(retry.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.keypad, LINES.thanks, LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?"]);
+    for (const bad of ["1155551234", "0155551234", "41555512345"]) expect(run([...toKeypad, ...typed(`${bad}#`, 3_000)], withheld).state.keypad, bad).toBeNull();
+    const closed = context({ contact: null, open: false });
+    const twice = run([...toKeypad, ...typed("415#", 3_000), ...typed("999#", 5_000)], closed);
+    expect(twice.said.slice(-1)).toEqual([LINES.getSomeone]);
+    expect(tools(twice.commands).at(-1)).toEqual({ name: "take_message", input: {} });
+    expect(twice.state.keypad).toBeNull();
+    // the booking waiting for the number is dropped with it
+    expect(run([turn("yes", 9_000)], closed, twice.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
+  });
+
+  it("the address: Thanks, saved to service_address through set_field where the rules allow, and kept in memory for the message (NI5)", () => {
+    const saved = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000)]);
+    expect(saved.said).toEqual([LINES.address, LINES.thanks]);
+    expect(tools(saved.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+    expect(saved.state.address).toBe("12 Main Street");
+    // never saved where the owner did not list the field, with no contact, or on a contact that existed before for an unverified caller
+    for (const ctx of [context({ fields: ["contact.first_name"] }), withheld, context({ contact: { existed: true } })]) {
+      const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000)], ctx);
+      expect(call.said).toEqual([LINES.address, LINES.thanks]);
+      expect(tools(call.commands)).toEqual([]);
+      expect(call.state.address).toBe("12 Main Street");
+    }
+    // a verified caller's existing contact: the database fills it if blank, else notes it for staff
+    const verified = context({ contact: { existed: true }, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
+    expect(tools(run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000)], verified).commands).map((t) => t.name)).toEqual(["set_field"]);
+    // the message task carries the address (RXa-4 puts it in the task's body)
+    const message = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000), turn("I want a person", 3_000)], context({ open: false }));
+    expect(tools(message.commands).at(-1)).toEqual({ name: "take_message", input: {}, value: "12 Main Street" });
+  });
+
+  it("the model's set_field: never the address (code takes it), never a value with a number it never heard, never with no contact", () => {
+    const fields = (input: unknown, ctx = context()) => tools(run([turn("hi", 0), modelTool("set_field", input)], ctx).commands);
+    expect(fields({ key: "contact.service_address", value: "Main Street" })).toEqual([]);
+    expect(fields({ key: "contact.first_name", value: "[number]" })).toEqual([]);
+    expect(fields({ key: "contact.first_name", value: "Ana 415" })).toEqual([]);
+    expect(fields({ key: "contact.first_name", value: "Ana" }, withheld)).toEqual([]);
+    expect(fields({ key: "contact.first_name", value: "Ana" }, context({ contact: { existed: true }, caller: { verified: true, firstName: "Ann", nameGreeting: true } }))).toEqual([
+      { name: "set_field", input: { key: "contact.first_name", value: "Ana" } },
+    ]);
+  });
+
+  it("start_workflow: a listed workflow on the call's contact; an unverified caller's existing contact still asks, and the database notes it for staff", () => {
+    const start = (ctx: ReturnType<typeof context>) => tools(run([turn("hi", 0), modelTool("start_workflow", { id: 7 })], ctx).commands);
+    expect(start(context({ contact: { existed: true } }))).toEqual([{ name: "start_workflow", input: { id: 7 } }]);
+    expect(start(withheld)).toEqual([]);
+  });
+
+  it("a field write or workflow start the database refused says nothing to the caller: the silence clock runs, no handover", () => {
+    for (const name of ["set_field", "start_workflow"] as const) {
+      const input = name === "set_field" ? { key: "contact.first_name", value: "Ana" } : { id: 7 };
+      const call = run([turn("hi", 0), modelTool(name, input, 1_500), { type: "tool_result", name, result: { ok: false, code: "RC021" }, now: at(2_000) }, tick(2_000 + SILENCE_MS)]);
+      expect(call.said, name).toEqual([LINES.stillThere]);
+      expect(tools(call.commands), name).toHaveLength(1);
+    }
+  });
+
+  it("'That's not me' (§10.10): the name is dropped for the rest of the call and nothing more is written to that contact", () => {
+    const ana = context({ contact: { existed: true }, texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
+    const before = run([START, turn("hi", 500)], ana);
+    expect(callerName(ana, before.state)).toBe("Ana");
+    const call = run([START, turn("sorry, that's not me, it's her husband", 500)], ana);
+    expect(call.state.notMe).toBe(true);
+    expect(callerName(ana, call.state)).toBeNull();
+    expect(asks(call.commands)).toHaveLength(1); // the turn still goes to the model
+    const after = (events: Parameters<typeof run>[0]) => run(events, ana, call.state);
+    expect(tools(after([modelTool("set_field", { key: "contact.first_name", value: "Bob" }, 1_000)]).commands)).toEqual([]);
+    expect(tools(after([modelTool("start_workflow", { id: 7 }, 1_000)]).commands)).toEqual([]);
+    expect(tools(after([turn("can you text me", 2_000), modelTool("text_link", { kind: "booking" }, 2_500)]).commands)).toEqual([{ name: "take_message", input: {} }]);
+    const address = after([turn("ok", 2_000), modelTool("collect", { kind: "address" }, 2_500), turn("12 Main Street", 3_000)]);
+    expect(address.said.at(-1)).toBe(LINES.thanks);
+    expect(tools(address.commands)).toEqual([]);
+    // the name the record holds is no sign by itself unless the caller denies it
+    expect(run([turn("yes this is Ana", 500)], ana).state.notMe).toBe(false);
+    expect(run([turn("I'm not Ana, I'm her son", 500)], ana).state.notMe).toBe(true);
+  });
+
+  it("the opener's name is callerName's: a verified caller, the greeting on", () => {
+    const ana = { verified: true, firstName: "Ana", nameGreeting: true };
+    expect(callerName(context({ caller: ana }), initialState())).toBe("Ana");
+    expect(callerName(context({ caller: { ...ana, verified: false } }), initialState())).toBeNull();
+    expect(callerName(context({ caller: { ...ana, nameGreeting: false } }), initialState())).toBeNull();
   });
 });

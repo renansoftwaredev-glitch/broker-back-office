@@ -7,6 +7,7 @@ import {
   identityQuestion,
   lifeSafety,
   moneyQuestion,
+  notMe,
   RECEPTIONIST_VENDORS,
   saidYes,
   sentenceProblem,
@@ -138,5 +139,17 @@ describe("life safety (§9.4, NI7): phrases, never single words", () => {
       expect(lifeSafety(text, hvac), text).toBeNull();
       expect(lifeSafety(text, lawFirm), text).toBeNull();
     }
+  });
+});
+
+describe("§10.10: \"That's not me\" (RXb-3)", () => {
+  it("the caller says the record caller ID found is not theirs, by phrase or by the name it holds", () => {
+    for (const text of ["That's not me.", "that is not me", "it’s not me, it's my husband's phone", "Sorry, wrong person", "you have the wrong name", "I'm not Ana", "this isn't Ana, it's her sister"])
+      expect(notMe(text, "Ana"), text).toBe(true);
+    expect(notMe("No, I'm not Ana", null)).toBe(false); // no name was found, so a name is no sign
+  });
+  it("ordinary turns are not", () => {
+    for (const text of ["Yes, this is Ana", "Ana here, not me who called yesterday though?", "is Ana there", "it's not working", "that's not my problem", "I'm not sure", "Hi, it's Anabel"])
+      expect(notMe(text, "Ana"), text).toBe(false);
   });
 });

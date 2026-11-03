@@ -37,5 +37,9 @@ test("the receptionist's codes say the spec's words (§15.4); RC003 is composed 
     RC018: "Your plan needs a monthly receptionist minutes limit first.",
     RC019: "Texts need the texting campaign to list phone-call sign-ups first.",
     RC020: "Emergency alerts need texting for your team, and a checked cell for each on-call person, first.",
+    // RXb-3 (internal, kept on the session's actions): a field write or workflow start the database refused
+    RC021: "The receptionist can't change this caller's record.",
+    RC022: "That value can't be saved in this field.",
+    RC023: "This call has ended.",
   });
 });

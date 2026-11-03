@@ -1,22 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
+  ADDRESS_FIELD,
   bookRefusal,
   depositService,
   DRY_RUN,
   executorsFor,
   feeService,
+  fieldForbidden,
   fieldRefusal,
   LIMITS,
+  modelValueProblem,
   resolveService,
   runTool,
   textRefusal,
   toolCall,
   toolDefs,
   transferRefusal,
+  verifiedFor,
   workflowRefusal,
   type ToolRequest,
   type ToolSession,
 } from "@/lib/receptionist/tools";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { context } from "./fixtures";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §8.4, §10.8, §10.10, §11.2, §11.3): the receptionist's tools: inputs, guards and executors.
@@ -45,12 +50,34 @@ describe("tool inputs: the model's JSON is checked before anything runs", () => 
     expect(toolCall("book", null)).toBeNull();
   });
   it("the model is shown only the tools this client allows, in a fixed order, as plain JSON Schema", () => {
-    const all = toolDefs({ transfer: true, texts: true, fields: true, workflows: true });
+    const all = toolDefs({ transfer: true, texts: true, fields: ["contact.first_name"], workflows: [{ id: 7, name: "Estimate follow-up" }] });
     expect(all.map((t) => t.name)).toEqual(["find_times", "book", "transfer", "take_message", "text_link", "collect", "set_field", "start_workflow", "end_call", "note_gap"]);
-    expect(toolDefs({ transfer: false, texts: false, fields: false, workflows: false }).map((t) => t.name)).toEqual(["find_times", "book", "take_message", "collect", "end_call", "note_gap"]);
+    expect(toolDefs({ transfer: false, texts: false, fields: [], workflows: [] }).map((t) => t.name)).toEqual(["find_times", "book", "take_message", "collect", "end_call", "note_gap"]);
     const book = all.find((t) => t.name === "book")!;
     expect(book.input_schema).toEqual({ type: "object", properties: { choice: { type: "integer", minimum: 1, maximum: 3 } }, required: ["choice"], additionalProperties: false });
     expect(all.every((t) => !("$schema" in t.input_schema) && t.description.length > 0)).toBe(true);
+  });
+  it("C312: set_field shows the client's own field keys and start_workflow its workflows, never one invented; never a field code takes or no write may touch", () => {
+    const defs = toolDefs({
+      transfer: true,
+      texts: false,
+      fields: ["contact.first_name", "contact.equipment_brand", ADDRESS_FIELD, "contact.email", "contact.membership_status"],
+      workflows: [{ id: 7, name: "Estimate follow-up" }, { id: 9, name: "New lead\nwelcome <b>" }],
+    });
+    const field = defs.find((t) => t.name === "set_field")!;
+    expect(field.input_schema).toEqual({
+      type: "object",
+      properties: { key: { type: "string", enum: ["contact.first_name", "contact.equipment_brand"] }, value: { type: "string", minLength: 1, maxLength: 300 } },
+      required: ["key", "value"],
+      additionalProperties: false,
+    });
+    const workflow = defs.find((t) => t.name === "start_workflow")!;
+    expect(workflow.input_schema).toMatchObject({ properties: { id: { enum: [7, 9] } }, required: ["id"], additionalProperties: false });
+    // the names are data in the description: one line each, no markup
+    expect(workflow.description).toContain('{"id":7,"name":"Estimate follow-up"}');
+    expect(workflow.description).toContain('{"id":9,"name":"New lead welcome b"}');
+    // a list with nothing the model may write shows no set_field at all
+    expect(toolDefs({ transfer: true, texts: false, fields: [ADDRESS_FIELD, "contact.tags"], workflows: [] }).map((t) => t.name)).not.toContain("set_field");
   });
 });
 
@@ -98,24 +125,71 @@ describe("the guards", () => {
     expect(textRefusal({ texting: false, texts: 0 })).toBe("unverified");
   });
   it("set_field: a listed field, never email, consent, DND, owner or tags; an existing contact only for a verified caller (I3)", () => {
-    const p = { fields: ["contact.first_name", "contact.service_address", "contact.email", "contact.tags"], existed: false, verified: false };
-    expect(fieldRefusal("contact.service_address", p)).toBeNull();
+    const all = ["contact.first_name", ADDRESS_FIELD, "contact.email", "contact.tags", "contact.consent", "contact.dnd", "contact.owner"];
+    const p = { fields: all, contact: true, existed: false, verified: false, notMe: false };
     expect(fieldRefusal("first_name", p)).toBeNull();
     expect(fieldRefusal("contact.last_name", p)).toBe("not_allowed");
     for (const key of ["contact.email", "email", "contact.tags", "contact.consent", "contact.dnd", "contact.owner"]) expect(fieldRefusal(key, p), key).toBe("not_allowed");
+    // §8.7: the address is code's to take (collect), never the model's
+    expect(fieldRefusal(ADDRESS_FIELD, p)).toBe("not_allowed");
+    expect(fieldRefusal(ADDRESS_FIELD, { ...p, byCode: true })).toBeNull();
+    expect(fieldRefusal(ADDRESS_FIELD, { ...p, fields: ["contact.first_name"], byCode: true })).toBe("not_allowed");
+    expect(fieldRefusal("contact.first_name", { ...p, contact: false })).toBe("no_contact");
+    expect(fieldRefusal("contact.first_name", { ...p, notMe: true })).toBe("not_me");
     expect(fieldRefusal("contact.first_name", { ...p, existed: true })).toBe("unverified");
     expect(fieldRefusal("contact.first_name", { ...p, existed: true, verified: true })).toBeNull();
+    expect(fieldRefusal(ADDRESS_FIELD, { ...p, existed: true, byCode: true })).toBe("unverified");
   });
-  it("start_workflow: a listed workflow; an existing contact only for a verified caller", () => {
-    expect(workflowRefusal(7, { workflows: [7], existed: false, verified: false })).toBeNull();
-    expect(workflowRefusal(8, { workflows: [7], existed: false, verified: true })).toBe("not_allowed");
-    expect(workflowRefusal(7, { workflows: [7], existed: true, verified: false })).toBe("unverified");
-    expect(workflowRefusal(7, { workflows: [7], existed: true, verified: true })).toBeNull();
+  it("the fields no write may touch, as the database's private.receptionist_field_forbidden: every core column but the names, and consent, DND, owner and stage keys", () => {
+    const forbidden = ["address_street", "do_not_call", "lifecycle_stage", "opt_in_texts", "owner", "sms_dnd", "website", "email", "phone", "owner_user_id", "tags",
+      "membership_status", "marketing_consent", "custom", "client_id"];
+    for (const key of forbidden) expect(fieldForbidden(`contact.${key}`), key).toBe(true);
+    for (const key of ["first_name", "last_name", "optional_notes", "owner_or_renter", "service_address", "equipment_brand"]) expect(fieldForbidden(`contact.${key}`), key).toBe(false);
+    for (const key of ["opportunity.name", "contact.Bad", "contact.", "first_name"]) expect(fieldForbidden(key), key).toBe(true);
+  });
+  it("a value the model wrote never holds a masked number or a run of 3 digits: it never heard one (§8.7)", () => {
+    for (const value of ["Gate code [number]", "unit 4521", "415-555"]) expect(modelValueProblem(value), value).toBe(true);
+    for (const value of ["Maria", "unit 12B", "2 dogs"]) expect(modelValueProblem(value), value).toBe(false);
+  });
+  it("start_workflow: a listed workflow on a contact; an unverified caller's start on an existing contact goes to the database, which notes it", () => {
+    const p = { workflows: [7], contact: true, notMe: false };
+    expect(workflowRefusal(7, p)).toBeNull();
+    expect(workflowRefusal(8, p)).toBe("not_allowed");
+    expect(workflowRefusal(7, { ...p, contact: false })).toBe("no_contact");
+    expect(workflowRefusal(7, { ...p, notMe: true })).toBe("not_me");
+  });
+  it("§10.10 (NI2): caller ID verifies the contact only when Twilio attested the call and the contact's phone is the caller's number", () => {
+    expect(verifiedFor({ callerVerified: true, from: "+13125550111", contactPhone: "+13125550111" })).toBe(true);
+    expect(verifiedFor({ callerVerified: false, from: "+13125550111", contactPhone: "+13125550111" })).toBe(false);
+    expect(verifiedFor({ callerVerified: true, from: "+13125550111", contactPhone: "+13125550199" })).toBe(false); // a contact found by a typed number
+    expect(verifiedFor({ callerVerified: true, from: null, contactPhone: null })).toBe(false); // withheld
+    expect(verifiedFor({ callerVerified: true, from: "+13125550111", contactPhone: null })).toBe(false);
   });
 });
 
+// a scopedDb stand-in: field_definitions rows by their columns, and each rpc recorded with what it answers
+function fakeDb(o: { defs?: Record<string, unknown>[]; answer?: (name: string) => { data: unknown; error: { code: string } | null } } = {}) {
+  const rpcs: { name: string; args: Record<string, unknown> }[] = [];
+  const reads: string[] = [];
+  const query = (rows: Record<string, unknown>[]): unknown => ({
+    eq: (column: string, value: unknown) => query(rows.filter((row) => row[column] === value)),
+    then: (resolve: (r: { data: unknown; error: null }) => unknown) => resolve({ data: rows, error: null }),
+  });
+  const db = {
+    select: (table: string) => {
+      reads.push(table);
+      return query(table === "field_definitions" ? (o.defs ?? []) : []);
+    },
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      rpcs.push({ name, args });
+      return o.answer?.(name) ?? { data: name === "receptionist_field_set" ? "set" : "started", error: null };
+    },
+  };
+  return { db: db as unknown as ScopedDb, rpcs, reads };
+}
+
 describe("the executors: dry run or live, from the session's kind only (I15)", () => {
-  const session = (kind: ToolSession["kind"]): ToolSession => ({ kind, clientId: 1, sessionId: "s", zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
+  const session = (kind: ToolSession["kind"]): ToolSession => ({ kind, clientId: 1, sessionId: "s", gen: 2, db: fakeDb().db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
   it("a test session gets the dry run; a live one never does", async () => {
     expect(executorsFor("test_text")).toBe(DRY_RUN);
     expect(executorsFor("test_call")).toBe(DRY_RUN);
@@ -130,7 +204,8 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
       { name: "book", input: { choice: 1 } },
       { name: "text_link", input: { kind: "booking" } },
       { name: "take_message", input: {} },
-      { name: "set_field", input: { key: "contact.first_name", value: "Ana" } },
+      { name: "find_times", input: {} },
+      { name: "note_gap", input: { question: "Do you fix boilers?" } },
     ];
     for (const request of requests)
       await expect(runTool(request, session("live")), request.name).resolves.toEqual({ ok: false, code: "unavailable" });
@@ -151,5 +226,97 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
     expect(later).toMatchObject({ ok: true, slots: [{ start: "2026-11-09T15:00:00.000Z", serviceId: null }, {}, { start: "2026-11-10T16:00:00.000Z" }] });
     const past = await runTool({ name: "find_times", input: { from_day: "2026-10-01" } }, session("test_call"));
     expect(past).toMatchObject({ slots: [{ start: "2026-11-03T15:00:00.000Z" }, {}, {}] });
+  });
+  it("RXb-3: live sessions gain set_field and start_workflow only; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
+    expect(Object.keys(executorsFor("live")).sort()).toEqual(["set_field", "start_workflow"]);
+    expect(Object.keys(DRY_RUN)).not.toContain("collect");
+  });
+});
+
+describe("the live set_field and start_workflow (RXb-3): checked in code first, then the database's definers decide", () => {
+  const session = (db: ScopedDb): ToolSession => ({ kind: "live", clientId: 1, sessionId: "s-1", gen: 2, db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
+  const defs = [
+    { object: "contact", key: "equipment_brand", type: "dropdown", options: ["Trane", "Carrier"], required: true },
+    { object: "contact", key: "qualified", type: "boolean", options: null, required: false },
+    { object: "contact", key: "gate_note", type: "text", options: null, required: false },
+    { object: "contact", key: "monthly_dues", type: "money", options: null, required: false },
+    { object: "contact", key: "birthday", type: "date", options: null, required: false },
+    { object: "contact", key: "service_address", type: "text", options: null, required: false },
+  ];
+  const set = (key: string, value: string): ToolRequest => ({ name: "set_field", input: { key, value } });
+
+  it("a name, a choice, a yes or no and text go to receptionist_field_set in their stored form, with the session and its generation (C288)", async () => {
+    const { db, rpcs } = fakeDb({ defs });
+    const sent: [string, string][] = [["first_name", " Núñez "], ["contact.last_name", "O'Brien-Lee"], ["contact.equipment_brand", "Carrier"], ["contact.qualified", "true"],
+      ["contact.gate_note", "Blue gate, side door"], ["contact.first_name", "Mary Ann"]];
+    for (const [key, value] of sent) await expect(runTool(set(key, value), session(db)), key).resolves.toEqual({ ok: true });
+    expect(rpcs).toEqual([
+      { name: "receptionist_field_set", args: { p_session: "s-1", p_gen: 2, p_key: "contact.first_name", p_value: "Núñez" } },
+      { name: "receptionist_field_set", args: { p_session: "s-1", p_gen: 2, p_key: "contact.last_name", p_value: "O'Brien-Lee" } },
+      { name: "receptionist_field_set", args: { p_session: "s-1", p_gen: 2, p_key: "contact.equipment_brand", p_value: "Carrier" } },
+      { name: "receptionist_field_set", args: { p_session: "s-1", p_gen: 2, p_key: "contact.qualified", p_value: true } },
+      { name: "receptionist_field_set", args: { p_session: "s-1", p_gen: 2, p_key: "contact.gate_note", p_value: "Blue gate, side door" } },
+      { name: "receptionist_field_set", args: { p_session: "s-1", p_gen: 2, p_key: "contact.first_name", p_value: "Mary Ann" } },
+    ]);
+  });
+
+  it("refused in code before the database: a field no write may touch, a type a voice cannot fill, a value that fails its type, a link, a masked number", async () => {
+    const { db, rpcs } = fakeDb({ defs });
+    const refused: [string, string, string][] = [
+      ["contact.email", "a@b.co", "RC012"],
+      ["contact.membership_status", "Active", "RC012"],
+      ["contact.monthly_dues", "40", "RC012"],
+      ["contact.birthday", "1990-01-02", "RC012"],
+      ["contact.nickname", "Sam", "RC012"], // not one of the client's fields
+      ["contact.first_name", "R2D2", "RC022"],
+      ["contact.first_name", "evil.com", "RC022"],
+      ["contact.first_name", "-Ann", "RC022"],
+      ["contact.equipment_brand", "Lennox", "RC022"],
+      ["contact.qualified", "maybe", "RC022"],
+      ["contact.gate_note", "see acmehvac.com/gate", "RC022"],
+      ["contact.gate_note", "code [number]", "RC022"],
+      ["contact.gate_note", "code 4521", "RC022"],
+      ["contact.gate_note", "bell\u0007", "RC022"],
+    ];
+    for (const [key, value, code] of refused) await expect(runTool(set(key, value), session(db)), `${key} ${value}`).resolves.toEqual({ ok: false, code });
+    expect(rpcs).toEqual([]);
+  });
+
+  it("the address code took keeps its digits (§8.7: code captured it), but no link, and at most 300 characters", async () => {
+    const { db, rpcs } = fakeDb({ defs });
+    await expect(runTool(set(ADDRESS_FIELD, "12345 67th Ave, Apt 4"), session(db))).resolves.toEqual({ ok: true });
+    expect(rpcs.at(-1)?.args).toMatchObject({ p_key: ADDRESS_FIELD, p_value: "12345 67th Ave, Apt 4" });
+    await expect(runTool(set(ADDRESS_FIELD, "12 Main St, www.evil.com"), session(db))).resolves.toEqual({ ok: false, code: "RC022" });
+    await expect(runTool(set(ADDRESS_FIELD, "a".repeat(301)), session(db))).resolves.toEqual({ ok: false, code: "RC022" });
+    expect(rpcs).toHaveLength(1);
+  });
+
+  it("the database's answer: its code when it refuses (a stale generation, an unverified caller); any other failure is db_error", async () => {
+    for (const code of ["RC021", "RC023", "RC012", "RC022", "CR020"]) {
+      const { db } = fakeDb({ defs, answer: () => ({ data: null, error: { code } }) });
+      await expect(runTool(set("contact.first_name", "Ana"), session(db)), code).resolves.toEqual({ ok: false, code });
+    }
+    const { db } = fakeDb({ defs, answer: () => ({ data: null, error: { code: "08006" } }) });
+    await expect(runTool(set("contact.first_name", "Ana"), session(db))).resolves.toEqual({ ok: false, code: "db_error" });
+    await expect(runTool({ name: "start_workflow", input: { id: 7 } }, session(db))).resolves.toEqual({ ok: false, code: "db_error" });
+  });
+
+  it("start_workflow asks receptionist_workflow_start with the session, its generation and the workflow; nothing else", async () => {
+    const { db, rpcs, reads } = fakeDb();
+    await expect(runTool({ name: "start_workflow", input: { id: 7 } }, session(db))).resolves.toEqual({ ok: true });
+    expect(rpcs).toEqual([{ name: "receptionist_workflow_start", args: { p_session: "s-1", p_gen: 2, p_workflow_id: 7 } }]);
+    expect(reads).toEqual([]);
+    for (const code of ["RC013", "WF004", "RC021", "RC023"]) {
+      const refused = fakeDb({ answer: () => ({ data: null, error: { code } }) });
+      await expect(runTool({ name: "start_workflow", input: { id: 8 } }, session(refused.db)), code).resolves.toEqual({ ok: false, code });
+    }
+  });
+
+  it("a test session's set_field and start_workflow touch nothing", async () => {
+    const { db, rpcs, reads } = fakeDb({ defs });
+    const test: ToolSession = { ...session(db), kind: "test_call" };
+    await expect(runTool(set("contact.first_name", "Ana"), test)).resolves.toEqual({ ok: true });
+    await expect(runTool({ name: "start_workflow", input: { id: 7 } }, test)).resolves.toEqual({ ok: true });
+    expect([...rpcs, ...reads]).toEqual([]);
   });
 });
