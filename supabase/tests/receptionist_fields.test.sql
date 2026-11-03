@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(61);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -116,9 +116,10 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, 
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true], 'the two definers and the re-created call_record are the service role''s only');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-           from unnest(array['private.receptionist_writer(bigint, uuid, integer)', 'private.receptionist_field_forbidden(text)']) f,
+           from unnest(array['private.receptionist_writer(bigint, uuid, integer)', 'private.receptionist_field_forbidden(text)',
+                             'private.receptionist_note(bigint, bigint, bigint, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
-  array[false, false, false, false, false, false], 'the shared checks are no API role''s');
+  array[false, false, false, false, false, false, false, false, false], 'the shared checks are no API role''s');
 select is((select count(*) from pg_proc where proname in ('receptionist_field_set', 'receptionist_workflow_start', 'receptionist_writer', 'call_record')
              and prosecdef and proconfig @> array['search_path=""']), 4::bigint, 'each definer runs with an empty search_path');
 select is((select count(*) from pg_proc where proname in ('receptionist_field_set', 'receptionist_workflow_start', 'receptionist_writer', 'receptionist_field_forbidden', 'call_record')),
@@ -163,6 +164,12 @@ update receptionist_sessions set contact_id = (select bo from fx) where id = (se
 select throws_ok(format('select pg_temp.set(%L, ''contact.first_name'', ''"Ana"'')', (select none from s)), 'RC021', 'The receptionist can''t change this caller''s record.',
   'a session whose contact is not the call''s writes to neither');
 select is((select first_name from contacts where id = (select bo from fx)), 'Bo', '... and Bo is unchanged');
+-- mutant S6's pin: a session pointing at another contact than its call's (Bo; the call's is Old) writes to neither
+update receptionist_sessions set contact_id = (select bo from fx) where id = (select old_v from s);
+select throws_ok(format('select pg_temp.set(%L, ''contact.last_name'', ''"Lee"'')', (select old_v from s)), 'RC021', 'The receptionist can''t change this caller''s record.',
+  'a session whose contact differs from its call''s, though the call has one, writes nothing');
+select is((select string_agg(coalesce(last_name, '-'), ',') from contacts where id in ((select old from fx), (select bo from fx))), '-,-', '... to either contact');
+update receptionist_sessions set contact_id = (select old from fx) where id = (select old_v from s);
 
 -- ---------------------------------------------------------------- the owner's list and the fields never written
 
