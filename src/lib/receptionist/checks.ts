@@ -113,21 +113,32 @@ export function lifeSafety(text: string, p: { gas: boolean; endCall: readonly st
 // isn't Ana"). A false match only stops the writes, the text offer and the name: the safe side. "Not me" counts only at the start of the
 // turn (a reply to "Hi Ana": "Not me, my wife will call"); later in a sentence it is about something else ("my son broke it, not me").
 // "I'm not her" counts only as the end of a clause ("I'm not her husband" is not a denial).
+// n1 (EN543): a caller naming themselves by relation counts ("I'm her son", "That's my wife", "Ana's my wife"), never a relation's thing
+// ("it's her husband's car"). Not caught: a bare other name ("No, this is Mike"): only the first turn after the greeting could tell it.
+const REL = "husband|wife|son|daughter|mom|mother|dad|father|partner|spouse|boyfriend|girlfriend|brother|sister|grandson|granddaughter|grandma|grandpa|grandmother|grandfather|niece|nephew|aunt|uncle|roommate|assistant|caregiver|friend|neighbou?r";
+const END = "(?=\\s*(?:[.,!?;:]|$))"; // the end of a clause
 const NOT_ME = new RegExp(
   [
     "\\b(?:that|this|it)(?:'s|s|\\s+is)\\s+not\\s+me\\b", // that's not me, that is not me, thats not me
     "\\b(?:that|this|it)\\s+(?:isn't|isnt|ain't|aint)\\s+me\\b", // that isn't me, this isn't me
-    "^[\\s\\W]*(?:(?:no|nope|oh|sorry|um|uh|well)\\b[\\s\\W]*)*not\\s+me\\b", // an opening "Not me", "No, not me"
-    "\\bwrong\\s+(?:person|name|number)\\b",
+    "^[\\s\\W]*(?:(?:no|nope|oh|sorry|um|uh|well|yeah|yes|nah|hmm?|ah|actually|ok|okay|hi|hello|hey)\\b[\\s\\W]*)*not\\s+me\\b", // an opening "Not me", "Yeah no, not me"
+    "\\bwrong\\s+(?:person|name|number|guy|lady|woman|gal)\\b",
     "\\b(?:not|isn't|isnt)\\s+my\\s+(?:name|number|phone|account)\\b", // that's not my name, this isn't my phone
-    "\\b(?:i'm|im|i\\s+am)\\s+not\\s+(?:her|him|them|that\\s+person)(?=\\s*(?:[.,!?;:]|$))", // I'm not her. I'm not him, I'm his son
+    `\\b(?:i'm|im|i\\s+am)\\s+not\\s+(?:her|him|them|that\\s+person)${END}`, // I'm not her. I'm not him, I'm his son
+    `\\b(?:that|this|it)(?:(?:'s|s|\\s+is)\\s+not|\\s+(?:isn't|isnt))\\s+(?:her|him)${END}`, // no, it's not her. (never "this is her": "speaking")
+    `\\b(?:this\\s+is|it's|its|it\\s+is|i'm|im|i\\s+am|you're\\s+(?:talking|speaking)\\s+(?:to|with))\\s+(?:actually\\s+)?(?:her|his|their)\\s+(?:${REL})\\b(?!')`, // I'm her son
+    `\\b(?:that's|thats|that\\s+is|she's|shes|she\\s+is|he's|hes|he\\s+is)\\s+my\\s+(?:${REL})\\b(?!')`, // that's my wife
+    `\\bmy\\s+(?:${REL})(?:'s|s)\\s+(?:phone|number|cell|line)\\b`, // it's my wife's phone
   ].join("|"),
   "i",
 );
 export function notMe(text: string, firstName: string | null): boolean {
   const said = text.replace(/[’]/g, "'");
   if (NOT_ME.test(said)) return true;
-  return firstName !== null && firstName.trim() !== "" && new RegExp(`\\b(?:not|isn't|isnt)\\s+${escape(firstName.trim())}(?![\\p{L}\\p{N}])`, "iu").test(said);
+  if (firstName === null || firstName.trim() === "") return false;
+  const name = escape(firstName.trim());
+  // "not Ana", "Ana's my wife", "Ana is my wife", "I'm Ana's husband"
+  return new RegExp(`\\b(?:not|isn't|isnt)\\s+${name}(?![\\p{L}\\p{N}])|(?<![\\p{L}\\p{N}])${name}(?:(?:'s|s|\\s+is)\\s+my|'s)\\s+(?:${REL})\\b(?!')`, "iu").test(said);
 }
 
 // §10.8 [A]: a yes judged by code: a yes word and no negation ("yes", "sure, go ahead"; never "no", "not yet", "yes, but wait")

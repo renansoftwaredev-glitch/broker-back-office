@@ -216,6 +216,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
   };
   // `quietly`: the line said before it already tells the caller the team will follow up (m7)
   const message = (quietly = false) => {
+    s.bookAfter = null; // EN543 n3: a booking that waited for the keypad number never resumes after a message
     if (s.messages >= LIMITS.messages) return quietly ? undefined : say(LINES.message);
     s.messages += 1;
     s.messageQuiet = quietly;
@@ -352,6 +353,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         if (scanned.card) say(LINES.card(ctx.payLinks), false);
         break;
       }
+      // §10.10: "That's not me" drops the name and stops every write to that contact; the turn still goes on to the model.
+      // EN543 n2: before the address, so a denial in the address turn is never saved as the address
+      if (notMe(event.text, ctx.caller.firstName)) s.notMe = true;
       if (address) {
         // RXb-3 (NI5): the address is kept for the message, and saved to the contact's field where set_field's rules allow (code's own
         // request: the database fills a blank field, notes a filled one for staff); the caller hears "Thanks." either way
@@ -365,8 +369,6 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         say(LINES.card(ctx.payLinks), false);
         break;
       }
-      // §10.10: "That's not me" drops the name and stops every write to that contact; the turn still goes on to the model
-      if (notMe(event.text, ctx.caller.firstName)) s.notMe = true;
       const pending = s.pending;
       s.pending = null;
       if (pending && saidYes(event.text)) {
