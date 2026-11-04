@@ -14,13 +14,15 @@
 --    socket, with the generation that socket holds (RC023; C288, NI1: an older socket's write is refused), or from a text this client
 --    received; never for a funding, credit-repair or hipaa client (RC001); nothing for a client in Deleted (EN100), or for words that are all
 --    filler. The same session or text asking again counts nothing (once per question per call; a retried write). An answered gap asked again
---    opens again, since its answer did not cover it [A]; a dismissed one stays dismissed and still counts [A]. A new gap (never one more ask)
---    makes the client's one open task for its agency's first owner, "Add answers to the questions the receptionist couldn't answer": a
---    fixed title with no caller's words, on no contact, engine key receptionist_gaps (so one per client; a done one opens again), linked to
---    the Knowledge page on My tasks; the gap names it (task_id, on delete set null) (§8.6, §15.1; fix round 1, EN542 decision 1).
+--    opens again, since its answer did not cover it [A]; a dismissed one stays dismissed and still counts [A]. A gap that opens (a new one,
+--    or an answered one asked again; never one more ask of a gap still open) opens the client's one task for its agency's first owner, "Add
+--    answers to the questions the receptionist couldn't answer": a fixed title with no caller's words, on no contact, no due date, engine key
+--    receptionist_gaps (so one per client; a done one opens again), linked to the Knowledge page on My tasks; the gap names it (task_id, on
+--    delete set null) (§8.6, §15.1; fix round 1, EN542 decision 1; fix round 2, EN545).
 --  * receptionist_gap_answer (members): "Add this answer": saves the question and answer through receptionist_knowledge_save (RXc-1: its
 --    roles, staff's saved off, RC001 and the budget) and marks the gap answered with that entry, in one transaction. The words were checked by
 --    the app first (RC009), as every knowledge save. receptionist_gap_dismiss: owners and admins (RC014) [A]. Both only on an open gap (P0002).
+--    When the client's last open gap is answered or dismissed, its one task is done (EN545): the task is open while a gap is.
 -- Grants restated; search_path '' everywhere; no overloads.
 
 -- ---------------------------------------------------------------- the table
@@ -97,6 +99,7 @@ as $$
 declare
   v_key bytea;
   v_id bigint;
+  v_opened boolean;
 begin
   if p_client_id is null or p_source is null or p_source not in ('voice', 'autopilot', 'chat')
      or (case when p_source = 'voice' then p_session is null or p_gen is null or p_message_id is not null
@@ -130,31 +133,36 @@ begin
   values (p_client_id, btrim(p_question), v_key, p_source, p_session, p_message_id)
   on conflict (client_id, key_sha256) do nothing
   returning g.id into v_id;
-  if v_id is not null then
-    -- a new gap: the client's one open task for its agency's first owner, a fixed title with no caller's words, on no contact; a done one opens
-    -- again (§8.6; EN542 decision 1). Its engine key makes it one per client; on My tasks it links to the Knowledge page.
+  v_opened := v_id is not null; -- a new gap
+  if not v_opened then
+    -- one more ask of a gap already there: counted, holding the newest words and where they came from, unless the same session or text asked
+    -- it again (counted once). [A] an answered gap asked again opens again; a dismissed one stays dismissed.
+    select g.id, g.status = 'answered' into v_id, v_opened from public.receptionist_gaps g
+    where g.client_id = p_client_id and g.key_sha256 = v_key for update;
+    update public.receptionist_gaps g set
+      times_asked = g.times_asked + 1,
+      last_at = now(),
+      question = btrim(p_question), source = p_source, session_id = p_session, message_id = p_message_id,
+      status = case when g.status = 'answered' then 'open' else g.status end,
+      knowledge_id = case when g.status = 'answered' then null else g.knowledge_id end,
+      closed_by = case when g.status = 'answered' then null else g.closed_by end,
+      closed_at = case when g.status = 'answered' then null else g.closed_at end
+    where g.id = v_id and (g.session_id, g.message_id) is distinct from (p_session, p_message_id);
+    v_opened := v_opened and found; -- an answered gap asked again, now open
+  end if;
+  if v_opened then
+    -- a gap opened (new, or answered and asked again): the client's one task for its agency's first owner, open while the client has an open
+    -- gap: a fixed title with no caller's words, on no contact, no due date; a done one opens again (§8.6; EN542 decision 1, EN545). Its engine
+    -- key makes it one per client; on My tasks it links to the Knowledge page. A count of a gap still open makes nothing new.
     insert into public.tasks as t (client_id, title, due_at, assignee_user_id, engine_key)
-    select c.id, 'Add answers to the questions the receptionist couldn''t answer', now(), m.user_id, 'receptionist_gaps'
+    select c.id, 'Add answers to the questions the receptionist couldn''t answer', null, m.user_id, 'receptionist_gaps'
     from public.clients c join public.agency_members m on m.agency_id = c.agency_id and m.role = 'owner'
     where c.id = p_client_id
     order by m.created_at, m.id limit 1
-    on conflict (client_id, engine_key) do update set done_at = null, due_at = excluded.due_at where t.done_at is not null;
+    on conflict (client_id, engine_key) do update set done_at = null, due_at = null where t.done_at is not null;
     update public.receptionist_gaps g set task_id = t.id
     from public.tasks t where g.id = v_id and t.client_id = p_client_id and t.engine_key = 'receptionist_gaps';
-    return v_id;
   end if;
-  -- one more ask of a gap already there: counted, holding the newest words and where they came from, unless the same session or text asked
-  -- it again (counted once). [A] an answered gap asked again opens again; a dismissed one stays dismissed. No task: only a new gap makes one.
-  update public.receptionist_gaps g set
-    times_asked = g.times_asked + 1,
-    last_at = now(),
-    question = btrim(p_question), source = p_source, session_id = p_session, message_id = p_message_id,
-    status = case when g.status = 'answered' then 'open' else g.status end,
-    knowledge_id = case when g.status = 'answered' then null else g.knowledge_id end,
-    closed_by = case when g.status = 'answered' then null else g.closed_by end,
-    closed_at = case when g.status = 'answered' then null else g.closed_at end
-  where g.client_id = p_client_id and g.key_sha256 = v_key and (g.session_id, g.message_id) is distinct from (p_session, p_message_id);
-  select g.id into v_id from public.receptionist_gaps g where g.client_id = p_client_id and g.key_sha256 = v_key;
   return v_id;
 end;
 $$;
@@ -180,6 +188,10 @@ begin
   v_entry := public.receptionist_knowledge_save(p_client_id, null, 'faq', null, p_question, p_answer, null, null, true);
   update public.receptionist_gaps g set status = 'answered', knowledge_id = v_entry, closed_by = auth.uid(), closed_at = now()
   where g.client_id = p_client_id and g.id = p_id;
+  -- the client's last open gap: its one task is done (EN545)
+  update public.tasks t set done_at = now()
+  where t.client_id = p_client_id and t.engine_key = 'receptionist_gaps' and t.done_at is null
+    and not exists (select 1 from public.receptionist_gaps g where g.client_id = p_client_id and g.status = 'open');
   return v_entry;
 end;
 $$;
@@ -198,6 +210,10 @@ begin
   if not found then
     raise exception 'gap not found' using errcode = 'P0002';
   end if;
+  -- the client's last open gap: its one task is done (EN545)
+  update public.tasks t set done_at = now()
+  where t.client_id = p_client_id and t.engine_key = 'receptionist_gaps' and t.done_at is null
+    and not exists (select 1 from public.receptionist_gaps g where g.client_id = p_client_id and g.status = 'open');
 end;
 $$;
 
