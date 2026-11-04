@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(183);
+select plan(185);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -863,6 +863,23 @@ insert into speed select 1, pg_temp.step((select went::bigint from speed where n
 insert into speed select 2, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail02', 'Book again?');
 select is((select array_agg(went order by n) from speed where n > 0), array['go', 'OB053'],
           'EN504: its cancellation confirmation goes (a text before it does not count), a later email in that run is refused');
+update enrollments set status = 'completed', ended_at = now() where id = (select went::bigint from speed where n = 0);
+-- C279 (EN550; the R6f-3 re-review's re-check 2 fold): a first email that went and then did not arrive (undelivered: a soft bounce) still
+-- counts, so the run's follow-up is refused; so does a failed email of another step. Only a failed send's own retry, at the same step, is
+-- still the first (the case above).
+delete from speed;
+insert into speed select 0, pg_temp.new_run('Speed to lead', pg_temp.id('maria.contact'), 'lead.received');
+insert into speed select 1, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail01', 'Trifecta got your request', 'transactional', 1, 'undelivered');
+insert into speed select 2, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail02', 'Still need help, Maria?');
+select is((select array_agg(went order by n) from speed where n > 0), array['go', 'OB053'],
+          'C279: an auto-confirmation that went and then bounced still counts: the run''s follow-up is refused');
+update enrollments set status = 'completed', ended_at = now() where id = (select went::bigint from speed where n = 0);
+delete from speed;
+insert into speed select 0, pg_temp.new_run('Speed to lead', pg_temp.id('maria.contact'), 'lead.received');
+insert into speed select 1, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail01', 'Trifecta got your request', 'transactional', 1, 'failed');
+insert into speed select 2, pg_temp.step((select went::bigint from speed where n = 0), 'n_mail02', 'Still need help, Maria?');
+select is((select array_agg(went order by n) from speed where n > 0), array['go', 'OB053'],
+          'C279: a first email that failed counts for every other step of the run: its follow-up is refused');
 update enrollments set status = 'completed', ended_at = now() where id = (select went::bigint from speed where n = 0);
 
 -- ---------------------------------------------------------------- the booked call and after (spec R6d "Booking")
