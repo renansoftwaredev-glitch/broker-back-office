@@ -3095,14 +3095,14 @@ isOneToOne: false
                   ]
                 },"receptionist_gaps": {
                   Row: {
-                    "client_id": number,"closed_at": string | null,"closed_by": string | null,"created_at": string,"id": number,"key_sha256": string,"knowledge_id": number | null,"last_at": string,"message_id": number | null,"question": string,"session_id": string | null,"source": string,"status": string,"times_asked": number,"updated_at": string
+                    "client_id": number,"closed_at": string | null,"closed_by": string | null,"created_at": string,"id": number,"key_sha256": string,"knowledge_id": number | null,"last_at": string,"message_id": number | null,"question": string,"session_id": string | null,"source": string,"status": string,"task_id": number | null,"times_asked": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"closed_at"?: string | null,"closed_by"?: string | null,"created_at"?: string,"id"?: never,"key_sha256": string,"knowledge_id"?: number | null,"last_at"?: string,"message_id"?: number | null,"question": string,"session_id"?: string | null,"source": string,"status"?: string,"times_asked"?: number,"updated_at"?: string
+                    "client_id": number,"closed_at"?: string | null,"closed_by"?: string | null,"created_at"?: string,"id"?: never,"key_sha256": string,"knowledge_id"?: number | null,"last_at"?: string,"message_id"?: number | null,"question": string,"session_id"?: string | null,"source": string,"status"?: string,"task_id"?: number | null,"times_asked"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"closed_at"?: string | null,"closed_by"?: string | null,"created_at"?: string,"id"?: never,"key_sha256"?: string,"knowledge_id"?: number | null,"last_at"?: string,"message_id"?: number | null,"question"?: string,"session_id"?: string | null,"source"?: string,"status"?: string,"times_asked"?: number,"updated_at"?: string
+                    "client_id"?: number,"closed_at"?: string | null,"closed_by"?: string | null,"created_at"?: string,"id"?: never,"key_sha256"?: string,"knowledge_id"?: number | null,"last_at"?: string,"message_id"?: number | null,"question"?: string,"session_id"?: string | null,"source"?: string,"status"?: string,"task_id"?: number | null,"times_asked"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3128,6 +3128,12 @@ isOneToOne: false
       columns: ["client_id","session_id"]
 isOneToOne: false
       referencedRelation: "receptionist_sessions"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "receptionist_gaps_client_id_task_id_fkey"
+      columns: ["client_id","task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
       referencedColumns: ["client_id","id"]
     }
                   ]

@@ -70,4 +70,12 @@ export function readFailureWords(code: string): string {
 export type GapSource = "voice" | "autopilot" | "chat";
 export const GAP_SOURCE_WORDS: Record<GapSource, string> = { voice: "on a call", autopilot: "by text", chat: "in chat" };
 export const GAPS_SHOWN = 50; // [A] the most asked first
-export const dismissWords = (question: string) => `"${question}" leaves this list for good, even if it is asked again.`;
+// Fix round 1 (EN542 m6): a dismissed row goes with the call or text it was last asked in (an erase, a purge, the contact deleted), and the
+// next ask opens it again
+export const dismissWords = (question: string) =>
+  `"${question}" leaves this list until it is asked again after the call or text it was last asked in is deleted.`;
+// Fix round 1 (EN542 decision 1, §8.6, §15.1): a new gap makes the client's one open task (the gap writer's definer, this engine key,
+// words-free); on My tasks it opens the gaps here
+export const GAP_TASK_KEY = "receptionist_gaps";
+export const gapTaskLink = (engineKey: string | null, clientId: number) =>
+  engineKey === GAP_TASK_KEY ? `/clients/${clientId}/settings/receptionist-knowledge#knowledge-gaps` : null;

@@ -117,8 +117,8 @@ export function findSensitive(text: string): "ssn" | "card" | null {
   return kinds.includes("ssn") ? "ssn" : kinds.length > 0 ? "card" : null;
 }
 
-/** Each hit becomes "[removed]"; the rest of the text is kept as it was. */
-export function stripSensitive(text: string): { text: string; removed: number } {
+/** Each hit becomes "[removed]" (or `filler`: the receptionist's gaps say "[number]"); the rest of the text is kept as it was. */
+export function stripSensitive(text: string, filler = "[removed]"): { text: string; removed: number } {
   const found = hits(text);
-  return { text: replaceHits(text, found, () => "[removed]"), removed: found.length };
+  return { text: replaceHits(text, found, () => filler), removed: found.length };
 }

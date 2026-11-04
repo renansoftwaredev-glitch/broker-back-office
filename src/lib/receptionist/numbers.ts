@@ -1,7 +1,8 @@
 // Task RXa-2 (spec rx-receptionist-spec.md §8.7, NI4): numbers in what a caller says. Pure.
 // - maskVoice: before the model reads a caller's turn and before it is stored, every run of 3 or more digits (spaces, dashes or dots between
 //   them) and every run of 3 or more number words becomes "[number]". Times such as "2:30" and "10:30" stay readable (a colon is not a
-//   separator). It sits beside the transcripts' own `mask` (src/lib/calls/transcript-text.ts), which keeps runs of up to 7.
+//   separator). It sits beside the transcripts' own `mask` (src/lib/calls/transcript-text.ts), which keeps runs of up to 7. Every script's
+//   decimal digits are digits (C119; RXc-2 fix round 1, EN542 I1: the gap writer masks texts with it too).
 // - cardScan: a card candidate is one run of digits, spoken in one turn or in back-to-back caller turns with nothing but digits between the
 //   groups; any other word ends the run. The run is judged when it ends (at that word, or at the end of the turn); it counts as a card only
 //   when its length and first digits fit a card (15 digits starting 34 or 37; 16 starting 4, 51-55, 2221-2720, 6011 or 65; 13 or 19
@@ -16,7 +17,7 @@ const WORD_DIGITS: Readonly<Record<string, string>> = {
 };
 const WORD = `(?:${Object.keys(WORD_DIGITS).join("|")})`;
 const SPOKEN_RUN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){2,}\\b`, "gi");
-const DIGIT_RUN = /\d(?:[\s.-]*\d){2,}/g;
+const DIGIT_RUN = /\p{Nd}(?:[\s.-]*\p{Nd}){2,}/gu;
 
 /** A caller's turn as the model reads it and as it is stored: runs of 3 or more digits or number words are "[number]". */
 export const maskVoice = (text: string) => text.replace(SPOKEN_RUN, "[number]").replace(DIGIT_RUN, "[number]");

@@ -126,7 +126,8 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     (must(await db.select("messages", "id").eq("request_id", autoRequestId(row.client_id, newest.id)).limit(1), "check the reply") as unknown[]).length === 0;
   if (thread[0] !== newest && !crossed) return "skipped";
   const lastOut = thread.findIndex((m) => m.direction !== "in");
-  const burst = (lastOut === -1 ? thread : thread.slice(0, lastOut)).map((m) => m.body ?? "");
+  const inBurst = lastOut === -1 ? thread : thread.slice(0, lastOut);
+  const burst = inBurst.map((m) => m.body ?? "");
   const firstName = (contact.data as { first_name: string | null } | null)?.first_name?.trim() || null;
   const hoursRows = hours.data ?? [];
   const lines = thread.map((m) => ({ id: m.id, direction: m.direction === "in" ? ("in" as const) : ("out" as const), body: m.body }));
@@ -163,9 +164,11 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         await db.rpc("ai_reply_handover", { p_conversation_id: row.conversation_id, p_reason: reason, p_title: `Reply to ${firstName ?? "this contact"}: ${HANDOVER_WORDS[reason]}`, p_key: String(newest.id) }),
         "hand the conversation over",
       );
-      // Task RXc-2: the question it could not answer, as a knowledge gap (the texts since the business last wrote, oldest first)
+      // Task RXc-2: the question it could not answer, as a knowledge gap: the texts since the business last wrote, oldest first (fix round 1,
+      // EN542 m2: texts only, an email in the burst left out; cut, the newest words are kept), linked to the newest text
       if (reason === "unsure") {
-        const noted = await noteGap(db, burst.toReversed().join(" "), { source: "autopilot", messageId: newest.id });
+        const texts = inBurst.filter((m) => m.channel === "sms").map((m) => m.body ?? "");
+        const noted = await noteGap(db, texts.toReversed().join(" "), { source: "autopilot", messageId: newest.id });
         if (!noted.ok) log.error("engine: a question Auto-pilot could not answer was not noted", { code: noted.code, clientId: row.client_id, conversationId: row.conversation_id });
       }
       return "handover";

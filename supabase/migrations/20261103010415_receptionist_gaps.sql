@@ -4,8 +4,9 @@
 --    Auto-pilot (a handover for "unsure"; web chat later, RXd-3a/3b) could not answer. One row per question and client, grouped by a
 --    normalised key (private.receptionist_gap_key: lower case, apostrophes dropped, anything but letters and digits a space, a few filler
 --    words dropped [A]), with how many times it was asked and when last. The row holds the newest asker's words, masked by the app before they
---    come here (src/lib/receptionist/gaps.ts: maskVoice and runs of digits and number words, §8.7); a run of 3 or more digits is refused here
---    as well. It points at where those words came from, the call's session or the text, with on delete cascade, so a gap follows its words'
+--    come here (src/lib/receptionist/gaps.ts: maskVoice and runs of digits and number words, §8.7); a run of 3 or more digits, in any script's
+--    digits (private.ascii_digits, C119; fix round 1, EN542 I1), is refused here as well. It points at where those words came from, the
+--    call's session or the text, with on delete cascade, so a gap follows its words'
 --    retention and erase (§15.6): erasing or purging the session (RXa-5), or deleting the text (its contact's deletion), deletes the gap. Open,
 --    answered (with the knowledge entry "Add this answer" saved) or dismissed. Members read their clients' rows; only these definers write
 --    them, the service role included.
@@ -13,7 +14,10 @@
 --    socket, with the generation that socket holds (RC023; C288, NI1: an older socket's write is refused), or from a text this client
 --    received; never for a funding, credit-repair or hipaa client (RC001); nothing for a client in Deleted (EN100), or for words that are all
 --    filler. The same session or text asking again counts nothing (once per question per call; a retried write). An answered gap asked again
---    opens again, since its answer did not cover it [A]; a dismissed one stays dismissed and still counts [A].
+--    opens again, since its answer did not cover it [A]; a dismissed one stays dismissed and still counts [A]. A new gap (never one more ask)
+--    makes the client's one open task for its agency's first owner, "Add answers to the questions the receptionist couldn't answer": a
+--    fixed title with no caller's words, on no contact, engine key receptionist_gaps (so one per client; a done one opens again), linked to
+--    the Knowledge page on My tasks; the gap names it (task_id, on delete set null) (§8.6, §15.1; fix round 1, EN542 decision 1).
 --  * receptionist_gap_answer (members): "Add this answer": saves the question and answer through receptionist_knowledge_save (RXc-1: its
 --    roles, staff's saved off, RC001 and the budget) and marks the gap answered with that entry, in one transaction. The words were checked by
 --    the app first (RC009), as every knowledge save. receptionist_gap_dismiss: owners and admins (RC014) [A]. Both only on an open gap (P0002).
@@ -24,9 +28,9 @@
 create table public.receptionist_gaps (
   id bigint generated always as identity primary key,
   client_id bigint not null references public.clients (id) on delete cascade,
-  -- the newest asker's words, masked (§8.7): one line of at most 300 characters, never a run of 3 or more digits
+  -- the newest asker's words, masked (§8.7): one line of at most 300 characters, never a run of 3 or more digits in any script's digits
   question text not null check (char_length(question) between 1 and 300 and question = btrim(question) and question !~ '[[:cntrl:]]'
-                                and question !~ '[0-9]([[:space:].-]*[0-9]){2}'),
+                                and private.ascii_digits(question) !~ '[0-9]([[:space:].-]*[0-9]){2}'),
   key_sha256 bytea not null check (octet_length(key_sha256) = 32), -- private.receptionist_gap_key of a question
   source text not null check (source in ('voice', 'autopilot', 'chat')), -- where the words held came from
   session_id uuid, -- voice: the call's session
@@ -35,6 +39,7 @@ create table public.receptionist_gaps (
   last_at timestamptz not null default now(), -- last asked; created_at is first asked
   status text not null default 'open' check (status in ('open', 'answered', 'dismissed')),
   knowledge_id bigint, -- the entry "Add this answer" saved
+  task_id bigint, -- the client's one task the new gap made or opened again (§15.1)
   closed_by uuid, -- who answered or dismissed it (no foreign key, as receptionist_knowledge.created_by)
   closed_at timestamptz,
   created_at timestamptz not null default now(),
@@ -44,6 +49,7 @@ create table public.receptionist_gaps (
   foreign key (client_id, session_id) references public.receptionist_sessions (client_id, id) on delete cascade,
   foreign key (client_id, message_id) references public.messages (client_id, id) on delete cascade,
   foreign key (client_id, knowledge_id) references public.receptionist_knowledge (client_id, id) on delete set null (knowledge_id),
+  foreign key (client_id, task_id) references public.tasks (client_id, id) on delete set null (task_id),
   constraint receptionist_gaps_source check ((source = 'voice') = (session_id is not null) and (source = 'voice') = (message_id is null)),
   constraint receptionist_gaps_closed check ((status = 'open') = (closed_at is null) and (knowledge_id is null or status = 'answered'))
 );
@@ -53,6 +59,7 @@ create index receptionist_gaps_client_id_status_idx on public.receptionist_gaps 
 create index receptionist_gaps_client_id_session_id_idx on public.receptionist_gaps (client_id, session_id);
 create index receptionist_gaps_client_id_message_id_idx on public.receptionist_gaps (client_id, message_id);
 create index receptionist_gaps_client_id_knowledge_id_idx on public.receptionist_gaps (client_id, knowledge_id);
+create index receptionist_gaps_client_id_task_id_idx on public.receptionist_gaps (client_id, task_id);
 create trigger set_updated_at before update on public.receptionist_gaps for each row execute function private.set_updated_at();
 
 alter table public.receptionist_gaps enable row level security;
@@ -81,7 +88,8 @@ revoke execute on function private.receptionist_gap_key(text) from public, anon,
 -- ---------------------------------------------------------------- a gap noted (the service role)
 
 -- One question a call's session (p_source 'voice', p_session and its socket's p_gen) or a text (p_source 'autopilot' or 'chat',
--- p_message_id) could not answer: a new gap, or one more ask of the same question. Returns the gap's id, or null when nothing was written.
+-- p_message_id) could not answer: a new gap (with the client's one task), or one more ask of the same question. Returns the gap's id, or null
+-- when nothing was written.
 create function public.receptionist_gap_add(p_client_id bigint, p_source text, p_question text, p_session uuid, p_gen int, p_message_id bigint)
 returns bigint
 language plpgsql security definer set search_path = ''
@@ -120,20 +128,33 @@ begin
   end if;
   insert into public.receptionist_gaps as g (client_id, question, key_sha256, source, session_id, message_id)
   values (p_client_id, btrim(p_question), v_key, p_source, p_session, p_message_id)
-  on conflict (client_id, key_sha256) do update set
+  on conflict (client_id, key_sha256) do nothing
+  returning g.id into v_id;
+  if v_id is not null then
+    -- a new gap: the client's one open task for its agency's first owner, a fixed title with no caller's words, on no contact; a done one opens
+    -- again (§8.6; EN542 decision 1). Its engine key makes it one per client; on My tasks it links to the Knowledge page.
+    insert into public.tasks as t (client_id, title, due_at, assignee_user_id, engine_key)
+    select c.id, 'Add answers to the questions the receptionist couldn''t answer', now(), m.user_id, 'receptionist_gaps'
+    from public.clients c join public.agency_members m on m.agency_id = c.agency_id and m.role = 'owner'
+    where c.id = p_client_id
+    order by m.created_at, m.id limit 1
+    on conflict (client_id, engine_key) do update set done_at = null, due_at = excluded.due_at where t.done_at is not null;
+    update public.receptionist_gaps g set task_id = t.id
+    from public.tasks t where g.id = v_id and t.client_id = p_client_id and t.engine_key = 'receptionist_gaps';
+    return v_id;
+  end if;
+  -- one more ask of a gap already there: counted, holding the newest words and where they came from, unless the same session or text asked
+  -- it again (counted once). [A] an answered gap asked again opens again; a dismissed one stays dismissed. No task: only a new gap makes one.
+  update public.receptionist_gaps g set
     times_asked = g.times_asked + 1,
     last_at = now(),
-    question = excluded.question, source = excluded.source, session_id = excluded.session_id, message_id = excluded.message_id,
-    -- [A] an answered gap asked again opens again; a dismissed one stays dismissed
+    question = btrim(p_question), source = p_source, session_id = p_session, message_id = p_message_id,
     status = case when g.status = 'answered' then 'open' else g.status end,
     knowledge_id = case when g.status = 'answered' then null else g.knowledge_id end,
     closed_by = case when g.status = 'answered' then null else g.closed_by end,
     closed_at = case when g.status = 'answered' then null else g.closed_at end
-  where (g.session_id, g.message_id) is distinct from (excluded.session_id, excluded.message_id)
-  returning g.id into v_id;
-  if v_id is null then -- the same session or text asked it again: counted once
-    select g.id into v_id from public.receptionist_gaps g where g.client_id = p_client_id and g.key_sha256 = v_key;
-  end if;
+  where g.client_id = p_client_id and g.key_sha256 = v_key and (g.session_id, g.message_id) is distinct from (p_session, p_message_id);
+  select g.id into v_id from public.receptionist_gaps g where g.client_id = p_client_id and g.key_sha256 = v_key;
   return v_id;
 end;
 $$;

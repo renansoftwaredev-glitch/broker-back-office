@@ -12,6 +12,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
 import { taskReplyLink } from "@/lib/outreach/answer-words";
+import { gapTaskLink } from "@/lib/receptionist/knowledge-words";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { INTROS } from "@/lib/page-intros";
@@ -73,6 +74,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
             const deal = one(task.opportunities);
             const overdue = task.due_at !== null && isPast(task.due_at);
             const reply = taskReplyLink(task.engine_key, task.client_id); // Task R6d-2 fix round (EN479 I3): write again from Replies
+            const gaps = gapTaskLink(task.engine_key, task.client_id); // Task RXc-2 fix round 1 (EN542): the receptionist's questions
             return (
               <li key={task.id} className="card flex items-start justify-between gap-4 p-4">
                 <div className="flex min-w-0 flex-col gap-1">
@@ -86,6 +88,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                     {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`} className="break-words">{contactName(contact)}</AppLink>}
                     {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`} className="break-words">{deal.name}</AppLink>}
                     {reply && <AppLink href={reply} className="break-words">Write it on Replies</AppLink>}
+                    {gaps && <AppLink href={gaps} className="break-words">Answer them on Knowledge</AppLink>}
                   </p>
                   <Collapsible flat title="Edit" label={`Edit ${task.title}`}>
                     <TaskEditForm clientId={task.client_id} task={task} timeZone={client?.timezone ?? "UTC"} team={teams.get(task.client_id) ?? []} />
