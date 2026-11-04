@@ -5967,7 +5967,7 @@ isOneToOne: false
                            },
 "receptionist_find_times":
 { Args: { "p_client_id": number,"p_from_day": string,"p_gen": number,"p_service": number,"p_session": string }; Returns: {
-              "calendar_id": number,"service_id": number,"starts_at": string
+              "calendar_id": number,"fee": boolean,"service_id": number,"starts_at": string
             }[]
                            },
 "receptionist_gap_add":

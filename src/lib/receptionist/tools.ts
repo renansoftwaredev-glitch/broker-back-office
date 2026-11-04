@@ -22,7 +22,7 @@ export type Category = (typeof CATEGORIES)[number];
 // m1 (§9.3, §9.4): code chooses an emergency (key 1, life safety); a caller's own "emergency" is urgent service, so the model never has it
 const MODEL_CATEGORIES = ["urgent", "person", "other"] as const;
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const day = z.iso.date(); // EN547 m5: a real calendar day (2026-02-30 is refused here, not by the database)
 export const TOOL_INPUTS = {
   find_times: z.object({ service: z.string().trim().min(1).max(120).optional(), from_day: day.optional() }).strict(),
   // I3: one of the times code just read, by its number in the order read: the model never writes a time
@@ -85,8 +85,9 @@ export function toolDefs(allow: { transfer: boolean; texts: boolean; fields: rea
 // ---------------------------------------------------------------- the guards (pure)
 
 // a free time and the service it is for, by the client's own service id (null: none named, or not one of the client's active services);
-// RXb-1: a live find_times also names the calendar it is on (the dry run's times have none, so they never book for real)
-export type Slot = { start: string; serviceId: number | null; calendarId?: number };
+// RXb-1: a live find_times also names the calendar it is on (the dry run's times have none, so they never book for real) and whether the
+// service has a price (EN547 m2: the read-back's fee line reads it; a dry run's time has none and the call's services decide)
+export type Slot = { start: string; serviceId: number | null; calendarId?: number; fee?: boolean };
 export type Service = { id: number; name: string; priceCents: number | null; deposit: boolean };
 export const LIMITS = { actions: 15, bookings: 1, messages: 1, texts: 3 } as const; // [A] spec §8.4
 
@@ -264,7 +265,8 @@ const LIVE: Executors = {
       p_session: session.sessionId, p_gen: session.gen, p_service: request.serviceId ?? (null as unknown as number), p_from_day: request.input.from_day ?? (null as unknown as string),
     });
     if (read.error) return { ok: false, code: codeOf(read.error) };
-    const slots = (read.data ?? []).slice(0, 3).map((row) => ({ start: new Date(row.starts_at).toISOString(), serviceId: row.service_id ?? null, calendarId: row.calendar_id }));
+    const slots = (read.data ?? []).slice(0, 3)
+      .map((row) => ({ start: new Date(row.starts_at).toISOString(), serviceId: row.service_id ?? null, calendarId: row.calendar_id, fee: row.fee === true }));
     return { ok: true, slots };
   },
   book: async (request, session) => {

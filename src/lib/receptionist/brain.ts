@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem } from "./checks";
+import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -629,8 +629,11 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     }
     if (refused !== null) return handover("unsure");
     const slot = s.slots[choice - 1]!;
-    if (feeService(ctx.services, slot.serviceId)) say(LINES.fee);
-    say(LINES.readBack(spokenTime(slot.start, ctx.zone, new Date(now)), serviceName(ctx.services, slot.serviceId) ?? "your visit"));
+    // EN547 m2: the fee the database read with the time; a dry run's time has none, so the call's services decide
+    if (slot.fee ?? feeService(ctx.services, slot.serviceId)) say(LINES.fee);
+    // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken), else "your visit"
+    const name = serviceName(ctx.services, slot.serviceId);
+    say(LINES.readBack(spokenTime(slot.start, ctx.zone, new Date(now)), name !== null && wordProblem(name, ctx.business) === null ? name : "your visit"));
     s.pending = { name: "book", choice, slot };
   }
 

@@ -8,8 +8,10 @@
 --  * public.receptionist_find_times (service role): free times (private.calendar_slots_for, the booking page's engine) on the owner's
 --    allowed calendars of this client only, active, never a class calendar (appointment_book refuses it, BK003; collective is not built),
 --    and never one whose service takes a deposit (I6: its booking page takes it); for the service named (a service menu offers it, else the
---    calendar's own). From the day asked when it is after today, else tomorrow, as the dry run does, over 14 days [A], in the client's zone.
---    Up to 3 [A]: the first free time of each morning and afternoon, earliest first ("Tuesday at 9, Tuesday at 2 or Wednesday at 10", §8.4).
+--    calendar's own). From the day asked, else today (a past day is today; EN547 I1: calendar_slots_for already drops past times and the
+--    notice), over 14 days [A], in the client's zone. Up to 3 [A]: the first free time of each morning and afternoon, earliest first
+--    ("Tuesday at 9, Tuesday at 2 or Wednesday at 10", §8.4). Each time says whether its service has a price (fee), for the read-back's fee
+--    line (EN547 m2).
 --  * public.receptionist_book (service role): one time on an owner's calendar, through appointment_book (newest body:
 --    20261025213333_round_robin_groups.sql; its slot check under the person's locks, BK001, and its events and alerts, unchanged) with
 --    booked_via 'ai'. appointments.booked_via already takes 'ai' (20261022200537_calendars.sql) and appointment_book already lets the
@@ -17,8 +19,10 @@
 --    this client's, inactive or a class (RC024), a service with a deposit (RC025). The contact is the session's (the call's own, else
 --    RC021); a call with none (a withheld caller, C312) takes the number typed on the keypad: the client's oldest contact with it, else a
 --    lead made as the voice route's contactFor makes one (import_contacts: source "Phone call", no "Contact created" run), and the call and
---    the session get it, calls.contact_new true only when this call made it (C335). The address the caller gave goes into the visit's
---    notes (C334). Answers the appointment's id.
+--    the session get it, calls.contact_new true only when this call made it (C335). The match runs under import_contacts' own per-client lock
+--    (EN547 m6), so a contact made meanwhile is never written to. The address the caller gave goes into the visit's notes (C334), whitespace
+--    and control characters made single spaces and cut to 300 characters, never a refusal after the caller's yes (EN547 m1); on a
+--    customer-address calendar it is also the visit's place, as the booking page sets it (EN547 m8). Answers the appointment's id.
 -- Every refusal raises its code (CODE_MESSAGES) and writes nothing.
 
 -- ---------------------------------------------------------------- the visit a call booked
@@ -55,7 +59,7 @@ revoke execute on function private.receptionist_live(bigint, uuid, int) from pub
 -- ---------------------------------------------------------------- find_times
 
 create function public.receptionist_find_times(p_client_id bigint, p_session uuid, p_gen int, p_service bigint, p_from_day date)
-returns table (calendar_id bigint, starts_at timestamptz, service_id bigint)
+returns table (calendar_id bigint, starts_at timestamptz, service_id bigint, fee boolean)
 language plpgsql security definer set search_path = ''
 as $$
 #variable_conflict use_column
@@ -73,7 +77,7 @@ begin
   end if;
   select k.timezone into v_tz from public.clients k where k.id = p_client_id;
   v_today := (now() at time zone v_tz)::date;
-  v_from := case when p_from_day > v_today then p_from_day else v_today + 1 end;
+  v_from := greatest(p_from_day, v_today); -- EN547 I1: no day or a past day is today
   return query
   with cal as (
     -- the owner's calendars of this client, in the owner's order; the service each would book
@@ -84,12 +88,12 @@ begin
       and (p_service is null or c.type = 'service_menu' or c.service_id = p_service)
   ),
   bookable as (
-    select cal.* from cal left join public.services v on v.client_id = p_client_id and v.id = cal.svc
+    select cal.*, coalesce(v.price_cents, 0) > 0 as fee from cal left join public.services v on v.client_id = p_client_id and v.id = cal.svc
     where cal.svc is null or (v.active and v.deposit_cents is null and v.deposit_percent_bp is null)
   ),
   free as (
     -- ponytail: 14 days of every listed calendar's slots; a narrower window per calendar if lists grow long
-    select distinct on (f.starts_at) b.id, f.starts_at, b.svc
+    select distinct on (f.starts_at) b.id, f.starts_at, b.svc, b.fee
     from bookable b
     cross join lateral private.calendar_slots_for(b.id, v_from::timestamp at time zone v_tz, (v_from + 14)::timestamp at time zone v_tz, v_tz, null, b.svc) f
     where f.reason is null
@@ -100,7 +104,7 @@ begin
                                    order by x.starts_at) as k
     from free x
   )
-  select y.id, y.starts_at, y.svc from spread y where y.k = 1 order by y.starts_at limit 3;
+  select y.id, y.starts_at, y.svc, y.fee from spread y where y.k = 1 order by y.starts_at limit 3;
 end;
 $$;
 revoke execute on function public.receptionist_find_times(bigint, uuid, int, bigint, date) from public, anon, authenticated;
@@ -120,7 +124,8 @@ declare
   v_contact bigint;
   v_new boolean := false;
   v_bulk text;
-  v_address text := nullif(btrim(p_address), '');
+  -- EN547 m1: the caller's own words, whitespace and control characters made single spaces, at most 300 characters
+  v_address text := nullif(btrim(left(btrim(regexp_replace(p_address, '[[:space:][:cntrl:]]+', ' ', 'g')), 300)), '');
   v_id bigint;
 begin
   if p_client_id is null or p_session is null or p_gen is null or p_calendar is null or p_starts_at is null then
@@ -142,9 +147,6 @@ begin
              and (v.deposit_cents is not null or v.deposit_percent_bp is not null)) then
     raise exception 'A visit with a deposit is booked on the booking page.' using errcode = 'RC025';
   end if;
-  if v_address is not null and (char_length(v_address) > 300 or v_address ~ '[[:cntrl:]]') then
-    raise exception 'That value can''t be saved in this field.' using errcode = 'RC022';
-  end if;
 
   -- the call's own contact, which is the session's; a call with none takes the number typed (C312)
   select * into v_call from public.calls k where k.id = s.call_id and k.client_id = p_client_id for update;
@@ -157,7 +159,9 @@ begin
       raise exception 'a contact, or the number typed' using errcode = 'BK005';
     end if;
     -- as the voice route's contactFor: the client's oldest contact with the number, never changed; else a lead made by import_contacts
-    -- (its per-client lock matches the number again), which starts no "Contact created" run
+    -- (its per-client lock matches the number again), which starts no "Contact created" run. EN547 m6: that lock is taken before the match, so
+    -- a contact another transaction makes meanwhile is matched here, never filled in by the import
+    perform pg_advisory_xact_lock(hashtextextended('import_contacts:' || p_client_id, 0));
     select k.id into v_contact from public.contacts k where k.client_id = p_client_id and k.phone = p_phone order by k.id limit 1;
     if v_contact is null then
       v_bulk := current_setting('engine.bulk', true);
@@ -170,6 +174,10 @@ begin
 
   v_id := public.appointment_book(c.id, p_starts_at, v_contact, null, v_service, null, 'ai',
                                   case when v_address is not null then 'Address the caller gave: ' || v_address end);
+  -- EN547 m8: a customer-address calendar's visit takes place at the caller's address, as booking_page_book sets it
+  if c.location_kind = 'customer_address' and v_address is not null then
+    update public.appointments a set location_text = v_address where a.id = v_id and a.client_id = p_client_id;
+  end if;
 
   if s.contact_id is null then
     -- C335: the call and the session get the contact; contact_new true only when this call made it

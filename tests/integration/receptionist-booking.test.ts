@@ -127,9 +127,9 @@ test("a caller with caller ID: free times on the owner's calendars only (never a
   // the owner's Saturday is on the class and deposit calendars only: never offered, so the times start on Monday, a morning and an afternoon
   const slots = await times(call.tool, SAT);
   expect(slots).toEqual([
-    { start: at(MON, "09:00"), serviceId: rx.tune, calendarId: rx.visit },
-    { start: at(MON, "12:00"), serviceId: rx.tune, calendarId: rx.visit },
-    { start: at(addDays(MON, 1), "09:00"), serviceId: rx.tune, calendarId: rx.visit },
+    { start: at(MON, "09:00"), serviceId: rx.tune, calendarId: rx.visit, fee: true },
+    { start: at(MON, "12:00"), serviceId: rx.tune, calendarId: rx.visit, fee: true },
+    { start: at(addDays(MON, 1), "09:00"), serviceId: rx.tune, calendarId: rx.visit, fee: true },
   ]);
   await expect(runTool({ name: "book", input: { choice: 1 }, slot: { start: at(SAT, "10:00"), serviceId: null, calendarId: rx.deposit } }, call.tool)).resolves.toEqual({ ok: false, code: "RC025" });
   await expect(runTool({ name: "book", input: { choice: 1 }, slot: { start: at(SAT, "10:00"), serviceId: null, calendarId: rx.klass } }, call.tool)).resolves.toEqual({ ok: false, code: "RC024" });
