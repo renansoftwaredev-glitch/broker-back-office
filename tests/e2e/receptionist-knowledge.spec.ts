@@ -296,6 +296,7 @@ test.describe.serial("receptionist knowledge", () => {
     await hydrated(page);
     const task = page.getByRole("list", { name: "Open tasks" }).getByRole("listitem").filter({ hasText: "Add answers to the questions the receptionist couldn't answer" });
     await expect(task).toHaveCount(1);
+    await expect(task).toContainText("No due date"); // fix round 2 (EN545 a): never "Overdue" the moment it is made
     const link = task.getByRole("link", { name: "Answer them on Knowledge" });
     await expect(link).toHaveAttribute("href", `/clients/${clientId}/settings/receptionist-knowledge#knowledge-gaps`);
     await checks(page, "the gaps' task at 1440", task);

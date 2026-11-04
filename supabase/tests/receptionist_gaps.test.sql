@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(92);
+select plan(105);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -316,35 +316,65 @@ select is((select format('%s|%s', status, knowledge_id is null) from receptionis
 
 -- ---------------------------------------------------------------- the one task a new gap makes (§8.6, §15.1; fix round 1, EN542 decision 1)
 
--- A's new gaps above (six in all, two left) made one open task, for its agency's owner: words-free, on no contact or deal, by its engine key
+-- A's new gaps above (six in all, two left) made one open task, for its agency's owner: words-free, on no contact or deal, by its engine key,
+-- with no due date (fix round 2, EN545 a)
 select is((select format('%s|%s|%s|%s|%s', count(*), min(t.title), min(t.assignee_user_id::text), min(t.engine_key),
-                         bool_and(t.contact_id is null and t.opportunity_id is null and t.done_at is null and t.due_at is not null))
+                         bool_and(t.contact_id is null and t.opportunity_id is null and t.done_at is null and t.due_at is null))
            from tasks t where t.client_id = (select a from fx)),
           '1|Add answers to the questions the receptionist couldn''t answer|11111111-1111-1111-1111-111111111111|receptionist_gaps|t',
-          'a client''s new gaps make one open task in all, for its agency''s owner, words-free, deduped by its engine key');
+          'a client''s new gaps make one open task in all, for its agency''s owner, words-free, no due date, deduped by its engine key');
 select is((select array_agg(g.task_id = t.id order by g.id) from receptionist_gaps g join tasks t on t.client_id = g.client_id where g.client_id = (select a from fx)),
           array[true, true], '... and each gap names it (§15.1)');
 select is((select count(*) from tasks t where t.client_id in ((select f from fx), (select h from fx), (select z from fx))), 0::bigint,
           'a refused client, or one in Deleted, gets none');
--- asked again is a count, not a new gap: no task, even when the one task is done
+-- the owner marks it done while a gap is open: one more ask of that still-open gap makes nothing new
 update tasks set done_at = now() where client_id = (select a from fx);
 set local role service_role;
-select is(array[receptionist_gap_add((select a from fx), 'voice', 'What are your hours on Sunday?', (select s1 from fx), 2, null),
-                receptionist_gap_add((select a from fx), 'voice', 'Do you do roofs?', (select s1 from fx), 2, null)],
-          array[(select hours from fx), (select roofs from fx)], 'an open and an answered question asked again are counted ...');
+select is(receptionist_gap_add((select a from fx), 'voice', 'What are your hours on Sunday?', (select s1 from fx), 2, null), (select hours from fx),
+          'an open question asked again is counted ...');
 reset role;
 select is((select format('%s|%s', count(*), bool_and(done_at is not null)) from tasks where client_id = (select a from fx)), '1|t',
-          '... and make no task: the done one stays done');
+          '... and makes nothing new: the done task stays done');
+-- fix round 2 (EN545 b): an answered question asked again opens again, and the task with it, which it names (here the task was deleted:
+-- a new one is made)
+delete from tasks where client_id = (select a from fx);
+set local role service_role;
+select is(receptionist_gap_add((select a from fx), 'voice', 'Do you do roofs?', (select s1 from fx), 2, null), (select roofs from fx),
+          'an answered question asked again ...');
+reset role;
+select is((select format('%s|%s|%s|%s', g.status, g.task_id = t.id, t.done_at is null, t.due_at is null)
+           from receptionist_gaps g join tasks t on t.client_id = g.client_id and t.engine_key = 'receptionist_gaps' where g.id = (select roofs from fx)),
+          'open|t|t|t', '... opens again, and so does the task, which it names, with no due date');
+select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, '... still one task');
+-- a member gave the done task a due date: a new gap opens it again, with none
+update tasks set done_at = now(), due_at = now() + interval '1 day' where client_id = (select a from fx);
 set local role service_role;
 update fx set gutters = receptionist_gap_add((select a from fx), 'voice', 'Do you build fences?', (select s1 from fx), 2, null);
 reset role;
-select is((select format('%s|%s|%s', count(*), bool_and(t.done_at is null), min(t.title)) from tasks t where t.client_id = (select a from fx)),
-          '1|t|Add answers to the questions the receptionist couldn''t answer', 'a new gap opens the one task again');
+select is((select format('%s|%s|%s|%s', count(*), bool_and(t.done_at is null), bool_and(t.due_at is null), min(t.title)) from tasks t where t.client_id = (select a from fx)),
+          '1|t|t|Add answers to the questions the receptionist couldn''t answer', 'a new gap opens the one task again, with no due date');
 select is((select g.task_id = t.id from receptionist_gaps g join tasks t on t.client_id = g.client_id where g.id = (select gutters from fx)), true, '... and names it');
 set local role service_role;
-update fx set roofs = receptionist_gap_add((select a from fx), 'voice', 'Do you fix gates?', (select s2 from fx), 0, null);
+select isnt(receptionist_gap_add((select a from fx), 'voice', 'Do you fix gates?', (select s2 from fx), 0, null), null, 'another new gap while it is open ...');
 reset role;
-select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, 'another new gap while it is open: still the one task');
+select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, '... still the one task');
+-- fix round 2 (EN545 b): the task is done when the client's last open gap is answered or dismissed, and not before. A's open gaps: hours,
+-- roofs, fences, gates.
+select pg_temp.as_m();
+select lives_ok($$select receptionist_gap_dismiss((select a from fx), (select hours from fx))$$, 'the owner dismisses one open gap of four ...');
+reset role;
+select is((select done_at is null from tasks where client_id = (select a from fx)), true, '... the task stays open: others are open');
+select pg_temp.as_m();
+select lives_ok($$select receptionist_gap_answer((select a from fx), (select roofs from fx), 'Do you do roofs?', 'No, only gutters.')$$, 'answers another ...');
+select lives_ok($$select receptionist_gap_dismiss((select a from fx), (select id from receptionist_gaps where client_id = (select a from fx) and question = 'Do you build fences?'))$$,
+                '... and dismisses a third');
+reset role;
+select is((select done_at is null from tasks where client_id = (select a from fx)), true, '... the task stays open: one is still open');
+select pg_temp.as_m();
+select lives_ok($$select receptionist_gap_answer((select a from fx), (select id from receptionist_gaps where client_id = (select a from fx) and question = 'Do you fix gates?'),
+                                                 'Do you fix gates?', 'Yes, every kind.')$$, 'the last open gap answered ...');
+reset role;
+select is((select done_at is not null from tasks where client_id = (select a from fx)), true, '... marks the task done');
 -- one per client; agency 2 gains a staff member who joined before its owner and an owner who joined after: the task is its first owner's
 insert into auth.users (id) values ('66666666-6666-6666-6666-666666666666'), ('77777777-7777-7777-7777-777777777777');
 insert into agency_members (agency_id, user_id, role, created_at)
@@ -359,6 +389,11 @@ select is((select format('%s|%s|%s', count(*), min(assignee_user_id::text), min(
           '... makes that client''s own task, for its own agency''s first owner');
 select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, '... and the first client still has one');
 select is((select count(*) from tasks where title ~* 'fences|gates|hours|roofs|sunday'), 0::bigint, 'no task holds a caller''s words');
+select pg_temp.as_o();
+select lives_ok($$select receptionist_gap_dismiss((select c from fx), (select id from receptionist_gaps where client_id = (select c from fx)))$$,
+                'that client''s owner dismisses its only open gap ...');
+reset role;
+select is((select done_at is not null from tasks where client_id = (select c from fx)), true, '... and its task is done (EN545 b)');
 delete from tasks where client_id = (select c from fx);
 select is((select count(*) from receptionist_gaps where client_id = (select c from fx) and task_id is null), 1::bigint, 'a deleted task leaves its gap, unlinked');
 
