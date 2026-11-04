@@ -909,6 +909,33 @@ describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
     expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: later }]);
   });
 
+  it("I2 (EN547): the read-back says the service's name only when it passes the word checks; a name with an amount or a link is 'your visit'", () => {
+    for (const name of ["$49 Tune-Up Special", "Tune-up, forty nine dollars", "Tune-up at acmehvac.com"]) {
+      const ctx = context({ services: [{ id: 1, name, priceCents: 4_900, deposit: false }] });
+      const call = run([...book(0), turn("yes", 3_000)], ctx);
+      expect(call.said.slice(-2), name).toEqual([LINES.fee, "That's Tuesday at 9 AM for your visit. Should I book it?"]);
+      expect(booked(call.commands)[0]?.slot?.serviceId, name).toBe(1); // the service is still the one booked
+    }
+    // the business's own name in a service name is not a problem (wordProblem's rule)
+    const own = run([...book(0)], context({ business: "Harbor Air", services: [{ id: 1, name: "Harbor Air tune-up", priceCents: null, deposit: false }] }));
+    expect(own.said.at(-1)).toBe("That's Tuesday at 9 AM for Harbor Air tune-up. Should I book it?");
+  });
+
+  it("m2 (EN547): the fee line follows the fee the database read with the time, not the services the call was given", () => {
+    const at9 = (fee: boolean) => [turn("book a tune-up", 0), modelTool("find_times", {}, 500),
+      { type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots: [{ ...SLOT, fee }] }, now: at(1_000) }, turn("the first", 2_000),
+      modelTool("book", { choice: 1 }, 2_500)];
+    // the call's services say no price, the database says a price: the fee line plays
+    const priced = run(at9(true), context({ services: [{ id: 1, name: "Furnace tune-up", priceCents: null, deposit: false }] }));
+    expect(priced.said.slice(-2)).toEqual([LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?"]);
+    // and the other way round: no fee line
+    const free = run(at9(false));
+    expect(free.said.at(-1)).toBe("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+    expect(free.said).not.toContain(LINES.fee);
+    // a time with no fee flag (a test call's dry run) reads the call's services, as before
+    expect(run([...book(0)]).said).toContain(LINES.fee);
+  });
+
   it("a refused or failed booking hands over to a message; 'You're booked' is said only after the database says booked", () => {
     const call = run([...book(0), turn("yes", 3_000), { type: "tool_result", name: "book", result: { ok: false, code: "BK001" }, now: at(4_000) }], context({ open: false }));
     expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?", LINES.getSomeone]);

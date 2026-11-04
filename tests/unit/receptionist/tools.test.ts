@@ -49,6 +49,11 @@ describe("tool inputs: the model's JSON is checked before anything runs", () => 
     expect(toolCall("start_workflow", { id: "7" })).toBeNull();
     expect(toolCall("book", null)).toBeNull();
   });
+  it("m5 (EN547): find_times takes only a real calendar day: an impossible date is refused before anything runs", () => {
+    for (const day of ["2026-02-28", "2028-02-29", "2026-04-30", "2026-12-31"])
+      expect(toolCall("find_times", { from_day: day }), day).toEqual({ name: "find_times", input: { from_day: day } });
+    for (const day of ["2026-02-30", "2027-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "2026-1-5", "tomorrow"]) expect(toolCall("find_times", { from_day: day }), day).toBeNull();
+  });
   it("the model is shown only the tools this client allows, in a fixed order, as plain JSON Schema", () => {
     const all = toolDefs({ transfer: true, texts: true, fields: ["contact.first_name"], workflows: [{ id: 7, name: "Estimate follow-up" }] });
     expect(all.map((t) => t.name)).toEqual(["find_times", "book", "transfer", "take_message", "text_link", "collect", "set_field", "start_workflow", "end_call", "note_gap"]);
@@ -353,17 +358,17 @@ describe("the live note_gap (RXc-2)", () => {
 describe("the live find_times and book (RXb-1): the database's definers read the times and book, with the session and its generation", () => {
   const session = (db: ScopedDb): ToolSession => ({ kind: "live", clientId: 1, sessionId: "s-1", gen: 2, db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
   const rows = [
-    { calendar_id: 4, starts_at: "2026-11-03T15:00:00+00:00", service_id: 1 },
-    { calendar_id: 4, starts_at: "2026-11-03T18:00:00+00:00", service_id: 1 },
-    { calendar_id: 5, starts_at: "2026-11-04T15:00:00+00:00", service_id: null },
+    { calendar_id: 4, starts_at: "2026-11-03T15:00:00+00:00", service_id: 1, fee: true },
+    { calendar_id: 4, starts_at: "2026-11-03T18:00:00+00:00", service_id: 1, fee: true },
+    { calendar_id: 5, starts_at: "2026-11-04T15:00:00+00:00", service_id: null, fee: false },
   ];
-  const slot = { start: "2026-11-03T15:00:00.000Z", serviceId: 1, calendarId: 4 };
+  const slot = { start: "2026-11-03T15:00:00.000Z", serviceId: 1, calendarId: 4, fee: true };
 
   it("find_times asks receptionist_find_times for the service named and the day asked; the times come back with their calendar, as code reads them", async () => {
     const { db, rpcs, reads } = fakeDb({ answer: () => ({ data: rows, error: null }) });
     await expect(runTool({ name: "find_times", input: { from_day: "2026-11-09" }, serviceId: 1 }, session(db))).resolves.toEqual({
       ok: true,
-      slots: [slot, { start: "2026-11-03T18:00:00.000Z", serviceId: 1, calendarId: 4 }, { start: "2026-11-04T15:00:00.000Z", serviceId: null, calendarId: 5 }],
+      slots: [slot, { start: "2026-11-03T18:00:00.000Z", serviceId: 1, calendarId: 4, fee: true }, { start: "2026-11-04T15:00:00.000Z", serviceId: null, calendarId: 5, fee: false }],
     });
     await runTool({ name: "find_times", input: {} }, session(db));
     expect(rpcs).toEqual([

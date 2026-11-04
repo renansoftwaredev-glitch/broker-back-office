@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(79);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -29,15 +29,29 @@ end $$;
 -- (personal, R, the roof check). The owner's list: visit, menu, team, class, deposit, off and bcal (client B's calendar, K). Client F (a
 -- funding pack) and Z (put in Deleted later). Every calendar books 60 minutes every 60, no notice. mon is the Monday 7 to 13 days ahead;
 -- sat the Saturday before it.
+-- Fix round 1 (EN547): calendar home on A (S's, a customer-address calendar, on the list after visit, so it never changes which calendar a
+-- time is read from); clients H (a pack flagged hipaa after the client was made) and CR (credit repair); client C in a zone where it is now
+-- noon (an Etc/GMT zone picked from the clock), with T free every day from 00:00 to 24:00 on calendar always, so today always has free
+-- time left, whatever the hour or the day the file runs (m7).
 insert into auth.users (id) values
-  ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('55555555-5555-5555-5555-555555555555');
+  ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('55555555-5555-5555-5555-555555555555'),
+  ('66666666-6666-6666-6666-666666666666');
 insert into agencies (name, is_demo) values ('agency-1', false);
 insert into agency_members (agency_id, user_id, role)
   select a.id, u.u::uuid, 'owner' from agencies a,
-    (values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('55555555-5555-5555-5555-555555555555')) u (u);
+    (values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('55555555-5555-5555-5555-555555555555'),
+            ('66666666-6666-6666-6666-666666666666')) u (u);
 insert into clients (agency_id, name, pack_key, timezone, created_at)
   select a.id, v.c, v.p, 'America/Chicago', now() - interval '1 day' from agencies a,
-    (values ('A', null), ('B', null), ('F', 'funding'), ('Z', null)) v (c, p);
+    (values ('A', null), ('B', null), ('F', 'funding'), ('Z', null), ('C', null), ('CR', 'credit-repair')) v (c, p);
+insert into packs (key, version, archetype, name, definition) values ('rx-test-health', 1, 'a', 'Health', '{}');
+insert into clients (agency_id, name, pack_key, pack_version, timezone) select id, 'H', 'rx-test-health', 1, 'America/Chicago' from agencies;
+update packs set definition = '{"compliance_flags": ["hipaa"]}' where key = 'rx-test-health';
+-- C's zone: an Etc/GMT zone where the local hour is 12 now (Etc/GMT+5 is UTC-5)
+create temp table zone as
+select case when h.x > 0 then 'Etc/GMT+' || h.x when h.x < 0 then 'Etc/GMT-' || -h.x else 'Etc/GMT' end as z
+from (select extract(hour from now() at time zone 'UTC')::int - 12 as x) h;
+update clients set timezone = (select z from zone) where name = 'C';
 insert into contacts (client_id, first_name, phone)
   select c.id, v.f, v.p from clients c
   join (values ('A', 'Ann', '+13125550111'), ('A', null, '+13125550122'), ('B', 'Bea', '+13125550144')) v (n, f, p) on v.n = c.name;
@@ -50,6 +64,10 @@ insert into availability_schedules (client_id, owner_user_id, name, timezone)
   select c.id, v.u::uuid, v.n, 'America/Chicago' from clients c,
     (values ('11111111-1111-1111-1111-111111111111', 'S'), ('22222222-2222-2222-2222-222222222222', 'K'), ('55555555-5555-5555-5555-555555555555', 'R')) v (u, n)
   where c.name in ('A', 'B');
+insert into availability_schedules (client_id, owner_user_id, name, timezone)
+  select c.id, '66666666-6666-6666-6666-666666666666', 'T', (select z from zone) from clients c where c.name = 'C';
+insert into availability_rules (client_id, schedule_id, weekday, opens, closes)
+  select s.client_id, s.id, d, '00:00'::time, '24:00'::time from availability_schedules s, generate_series(0, 6) d where s.name = 'T';
 insert into availability_rules (client_id, schedule_id, weekday, opens, closes)
   select s.client_id, s.id, d, '09:00'::time, '17:00'::time from availability_schedules s, generate_series(1, 5) d where s.name = 'S';
 insert into availability_rules (client_id, schedule_id, weekday, opens, closes)
@@ -63,15 +81,20 @@ insert into calendars (client_id, name, slug, type, owner_user_id, service_id, d
                ('A', 'off', 'personal', '22222222-2222-2222-2222-222222222222', null, false),
                ('A', 'unlisted', 'personal', '22222222-2222-2222-2222-222222222222', null, true),
                ('A', 'roof', 'personal', '55555555-5555-5555-5555-555555555555', 'Roof check', true),
-               ('B', 'bcal', 'personal', '22222222-2222-2222-2222-222222222222', null, true)) v (c, n, t, u, svc, active) on v.c = c.name;
+               ('A', 'home', 'personal', '11111111-1111-1111-1111-111111111111', null, true),
+               ('B', 'bcal', 'personal', '22222222-2222-2222-2222-222222222222', null, true),
+               ('C', 'always', 'personal', '66666666-6666-6666-6666-666666666666', null, true)) v (c, n, t, u, svc, active) on v.c = c.name;
+update calendars set location_kind = 'customer_address' where slug = 'home';
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, s.owner_user_id, s.id from calendars k
   join availability_schedules s on s.client_id = k.client_id
-   and s.name = case when k.slug in ('visit', 'menu', 'team') then 'S' when k.slug = 'roof' then 'R' else 'K' end;
+   and s.name = case when k.slug in ('visit', 'menu', 'team', 'home') then 'S' when k.slug = 'roof' then 'R' when k.slug = 'always' then 'T' else 'K' end;
 
 create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
        (select id from clients where name = 'F') as f, (select id from clients where name = 'Z') as z,
+       (select id from clients where name = 'C') as c, (select id from clients where name = 'H') as h, (select id from clients where name = 'CR') as cr,
+       (select id from calendars where slug = 'home') as home, (select id from calendars where slug = 'always') as always,
        (select id from contacts where first_name = 'Ann') as old, (select id from contacts where phone = '+13125550122') as new,
        (select id from services where name = 'Furnace tune-up') as tune, (select id from services where name = 'New system install') as install,
        (select id from services where name = 'Duct cleaning') as duct,
@@ -85,8 +108,13 @@ select (select id from clients where name = 'A') as a, (select id from clients w
        current_date + 7 + (8 - extract(dow from current_date + 7)::int) % 7 as mon,
        current_date + 7 + (8 - extract(dow from current_date + 7)::int) % 7 - 2 as sat;
 insert into receptionist_settings (client_id, status, record, allowed_fields, allowed_calendars)
-  select c.id, 'live', false, '{contact.first_name}', array[x.visit, x.menu, x.team, x.class, x.deposit, x.off, x.bcal]
-  from fx x, clients c where c.id in (x.a, x.f, x.z);
+  select c.id, 'live', false, '{contact.first_name}',
+         case when c.id = x.c then array[x.always] else array[x.visit, x.menu, x.team, x.class, x.deposit, x.off, x.bcal, x.home] end
+  from fx x, clients c where c.id in (x.a, x.f, x.z, x.c, x.h, x.cr);
+-- the start of a day in C's zone
+create function pg_temp.c_day(p_offset int) returns timestamptz language sql as $$
+  select (((now() at time zone (select z from zone))::date + p_offset)::timestamp) at time zone (select z from zone)
+$$;
 
 create function pg_temp.at(p_day date, p_time time) returns timestamptz language sql as $$ select (p_day + p_time) at time zone 'America/Chicago' $$;
 -- a call in for a contact (null: a withheld caller), recorded as the `in` step records it
@@ -103,7 +131,7 @@ create function pg_temp.session(p_call bigint, p_from text, p_verified boolean) 
   returning id;
 $$;
 create function pg_temp.times(p_session uuid, p_service bigint, p_day date, p_gen int default 1, p_client bigint default null)
-returns table (calendar_id bigint, starts_at timestamptz, service_id bigint) language sql as $$
+returns table (calendar_id bigint, starts_at timestamptz, service_id bigint, fee boolean) language sql as $$
   select * from public.receptionist_find_times(coalesce(p_client, (select a from fx)), p_session, p_gen, p_service, p_day);
 $$;
 create function pg_temp.book(p_session uuid, p_calendar bigint, p_at timestamptz, p_service bigint default null, p_phone text default null,
@@ -124,9 +152,14 @@ select pg_temp.session(pg_temp.call((select a from fx), 'CA1', (select new from 
        pg_temp.session(pg_temp.call((select a from fx), 'CA3', (select old from fx), false), '+13125550111', false) as s3,
        pg_temp.session(pg_temp.call((select a from fx), 'CA4', (select old from fx), false), '+13125550111', false) as s4,
        pg_temp.session(pg_temp.call((select f from fx), 'CAF', null), null, false) as sf,
-       pg_temp.session(pg_temp.call((select z from fx), 'CAZ', null), null, false) as sz;
+       pg_temp.session(pg_temp.call((select z from fx), 'CAZ', null), null, false) as sz,
+       pg_temp.session(pg_temp.call((select a from fx), 'CA5', (select old from fx), false), '+13125550111', false) as s5,
+       pg_temp.session(pg_temp.call((select a from fx), 'CA6', (select old from fx), false), '+13125550111', false) as s6,
+       pg_temp.session(pg_temp.call((select c from fx), 'CAC', null), null, false) as sc,
+       pg_temp.session(pg_temp.call((select h from fx), 'CAH', null), null, false) as sh,
+       pg_temp.session(pg_temp.call((select cr from fx), 'CACR', null), null, false) as scr;
 update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where name = 'Z';
-grant select on fx, s to service_role;
+grant select on fx, s, zone to service_role;
 
 -- ---------------------------------------------------------------- who may call them, and how they are made
 
@@ -167,20 +200,29 @@ select results_eq(
             ((select visit from fx), pg_temp.at((select mon from fx) + 1, '12:00'), (select tune from fx)),
             ((select visit from fx), pg_temp.at((select mon from fx) + 2, '09:00'), (select tune from fx)) $$,
   'a weekday asked starts on that day');
-select ok((select min(starts_at) from pg_temp.times((select s1 from s), null, null))
-            >= (((now() at time zone 'America/Chicago')::date + 1)::timestamp at time zone 'America/Chicago')
-          and (select count(*) from pg_temp.times((select s1 from s), null, null)) = 3,
-  'no day asked: three times from tomorrow, in the client''s zone');
-select is(array(select starts_at from pg_temp.times((select s1 from s), null, (now() at time zone 'America/Chicago')::date - 3)),
-          array(select starts_at from pg_temp.times((select s1 from s), null, null)), 'a past day asked: from tomorrow');
-select is(array(select starts_at from pg_temp.times((select s1 from s), null, (now() at time zone 'America/Chicago')::date)),
-          array(select starts_at from pg_temp.times((select s1 from s), null, null)), 'today asked: from tomorrow too, as the dry run');
+-- I1 (EN547), m7: from today, on C's calendar, which always has free time left today
+create temp table today_free as
+select min(f.starts_at) as t from private.calendar_slots_for((select always from fx), pg_temp.c_day(0), pg_temp.c_day(1), (select z from zone)) f
+where f.reason is null;
+select ok((select t from today_free) is not null, 'the fixture has free time left today, whatever the hour the file runs');
+select is((select min(starts_at) from pg_temp.times((select sc from s), null, null, p_client => (select c from fx))), (select t from today_free),
+  'no day asked: from today''s first free time, in the client''s zone (I1)');
+select is(array(select starts_at from pg_temp.times((select sc from s), null, (now() at time zone (select z from zone))::date, p_client => (select c from fx))),
+          array(select starts_at from pg_temp.times((select sc from s), null, null, p_client => (select c from fx))), 'today asked: from today too (I1)');
+select is(array(select starts_at from pg_temp.times((select sc from s), null, (now() at time zone (select z from zone))::date - 20, p_client => (select c from fx))),
+          array(select starts_at from pg_temp.times((select sc from s), null, null, p_client => (select c from fx))), 'a past day asked: from today');
+select is((select min(starts_at) from pg_temp.times((select sc from s), null, (now() at time zone (select z from zone))::date + 1, p_client => (select c from fx))),
+  pg_temp.c_day(1), 'tomorrow asked: from tomorrow''s first time');
 select results_eq(
   $$ select calendar_id, starts_at, service_id from pg_temp.times((select s1 from s), (select roof_svc from fx), (select sat from fx)) $$,
   $$ values ((select menu from fx), pg_temp.at((select mon from fx), '09:00'), (select roof_svc from fx)),
             ((select menu from fx), pg_temp.at((select mon from fx), '12:00'), (select roof_svc from fx)),
             ((select menu from fx), pg_temp.at((select mon from fx) + 1, '09:00'), (select roof_svc from fx)) $$,
   'for the service named: the service menu offers it (the roof calendar is not on the owner''s list)');
+select is(array(select fee from pg_temp.times((select s1 from s), null, (select sat from fx))), array[true, true, true],
+  'each time says whether its service has a price, for the fee line (m2)');
+select is(array(select fee from pg_temp.times((select s1 from s), (select roof_svc from fx), (select sat from fx))), array[false, false, false],
+  '... a service with no price has none');
 select is((select count(*) from pg_temp.times((select s1 from s), (select install from fx), (select sat from fx))), 0::bigint,
   'a service with a deposit is never offered (I6): neither its own calendar nor the service menu');
 select is((select count(*) from pg_temp.times((select s1 from s), (select duct from fx), (select sat from fx))), 0::bigint,
@@ -198,7 +240,7 @@ select results_eq($$ select starts_at from pg_temp.times((select s1 from s), nul
 select public.appointment_book((select roof from fx), pg_temp.at((select sat from fx), '09:00'), p_contact => (select old from fx));
 select results_eq($$ select starts_at from pg_temp.times((select s1 from s), null, (select sat from fx)) $$,
   $$ values (pg_temp.at((select sat from fx) + 7, '09:00')) $$, 'a time already booked is not offered');
-update receptionist_settings set allowed_calendars = (select array[x.visit, x.menu, x.team, x.class, x.deposit, x.off, x.bcal] from fx x)
+update receptionist_settings set allowed_calendars = (select array[x.visit, x.menu, x.team, x.class, x.deposit, x.off, x.bcal, x.home] from fx x)
 where client_id = (select a from fx);
 
 -- ---------------------------------------------------------------- the session a tool runs in (C288, NI1, EN100, RC001)
@@ -227,6 +269,14 @@ select throws_ok(format('select * from pg_temp.times(%L, null, null, p_client =>
   'The receptionist isn''t available for this kind of business.', 'a funding client reads no times (RC001)');
 select throws_ok(format('select pg_temp.book(%L, %s, %L, p_phone => ''+14155550199'', p_client => %s)', (select sf from s), (select visit from fx),
   pg_temp.at((select mon from fx), '15:00'), (select f from fx)), 'RC001', 'The receptionist isn''t available for this kind of business.', '... and books nothing');
+select throws_ok(format('select * from pg_temp.times(%L, null, null, p_client => %s)', (select sh from s), (select h from fx)), 'RC001',
+  'The receptionist isn''t available for this kind of business.', 'a healthcare client (a hipaa pack) reads no times (RC001, m3)');
+select throws_ok(format('select pg_temp.book(%L, %s, %L, p_phone => ''+14155550199'', p_client => %s)', (select sh from s), (select visit from fx),
+  pg_temp.at((select mon from fx), '15:00'), (select h from fx)), 'RC001', 'The receptionist isn''t available for this kind of business.', '... and books nothing');
+select throws_ok(format('select * from pg_temp.times(%L, null, null, p_client => %s)', (select scr from s), (select cr from fx)), 'RC001',
+  'The receptionist isn''t available for this kind of business.', 'a credit-repair client reads no times (RC001, m3)');
+select throws_ok(format('select pg_temp.book(%L, %s, %L, p_phone => ''+14155550199'', p_client => %s)', (select scr from s), (select visit from fx),
+  pg_temp.at((select mon from fx), '15:00'), (select cr from fx)), 'RC001', 'The receptionist isn''t available for this kind of business.', '... and books nothing');
 select is((select count(*) from appointments where booked_via = 'ai'), 0::bigint, 'nothing was booked by any of them');
 
 -- ---------------------------------------------------------------- book: the session's contact
@@ -264,17 +314,23 @@ select throws_ok(format('select pg_temp.book(%L, %s, %L, %s)', (select s2 from s
   'RC025', 'A visit with a deposit is booked on the booking page.', '... nor one whose deposit is a share of the price');
 select throws_ok(format('select pg_temp.book(%L, %s, %L, %s)', (select s2 from s), (select visit from fx), pg_temp.at((select mon from fx), '10:00'), (select tune from fx)),
   'BK001', 'SLOT_TAKEN', 'a time taken since it was read is refused by appointment_book');
-select throws_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s2 from s), (select menu from fx), pg_temp.at((select mon from fx), '11:00'),
-  E'12 Main St\u0007'), 'RC022', 'That value can''t be saved in this field.', 'an address with a control character is refused');
-select throws_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s2 from s), (select menu from fx), pg_temp.at((select mon from fx), '11:00'),
-  repeat('a', 301)), 'RC022', 'That value can''t be saved in this field.', '... and one longer than 300 characters');
 select is((select appointment_id from receptionist_sessions where id = (select s2 from s)), null, 'none of them booked anything');
 
 -- C334: the address the caller gave goes into the appointment's notes
 select lives_ok(format('select pg_temp.book(%L, %s, %L, %s, p_address => %L)', (select s2 from s), (select menu from fx), pg_temp.at((select mon from fx), '11:00'),
-  (select tune from fx), '  12 Main St, Apt 4 '), 'a service menu books the service named');
-select is((select notes from appointments where id = (select appointment_id from receptionist_sessions where id = (select s2 from s))),
-  'Address the caller gave: 12 Main St, Apt 4', 'the address the caller gave is in the visit''s notes, where staff read it (C334)');
+  (select tune from fx), E'  12 Main St,\tApt 4\u0007 '), 'a service menu books the service named');
+select is((select row(notes, location_text)::text from appointments where id = (select appointment_id from receptionist_sessions where id = (select s2 from s))),
+  row('Address the caller gave: 12 Main St, Apt 4', null::text)::text,
+  'the address the caller gave is in the visit''s notes, where staff read it (C334), cleaned of control characters (m1); a calendar that is not the customer''s address keeps its place');
+select lives_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s5 from s), (select visit from fx), pg_temp.at((select mon from fx), '16:00'),
+  repeat('a', 301)), 'an address over 300 characters never refuses the booking after the yes (m1)');
+select is((select notes from appointments where id = (select appointment_id from receptionist_sessions where id = (select s5 from s))),
+  'Address the caller gave: ' || repeat('a', 300), '... it is cut to 300 characters');
+-- m8: a customer-address calendar's visit takes place at the address, as the booking page sets it
+select lives_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s6 from s), (select home from fx), pg_temp.at((select mon from fx), '15:00'),
+  '  9 Elm Rd '), 'a customer-address calendar books');
+select is((select row(notes, location_text)::text from appointments where id = (select appointment_id from receptionist_sessions where id = (select s6 from s))),
+  row('Address the caller gave: 9 Elm Rd', '9 Elm Rd')::text, '... and the visit''s place is the caller''s address (m8)');
 
 -- a session whose contact is not its call's books nothing
 update receptionist_sessions set contact_id = (select new from fx) where id = (select s4 from s);
@@ -282,6 +338,20 @@ select throws_ok(format('select pg_temp.book(%L, %s, %L)', (select s4 from s), (
   'RC021', 'The receptionist can''t change this caller''s record.', 'a session whose contact is not its call''s books nothing');
 
 -- ---------------------------------------------------------------- book: a withheld caller's keypad number (C312, C335)
+
+-- m6: the match first, before any import in this transaction takes the same lock
+create temp table old_row as select to_jsonb(k) - 'updated_at' as j from contacts k where k.id = (select old from fx);
+select lives_ok(format('select pg_temp.book(%L, %s, %L, p_phone => %L)', (select w2 from s), (select visit from fx), pg_temp.at((select mon from fx), '14:00'), '+13125550111'),
+  'a number a contact holds books for that contact');
+select ok(exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid()
+                  and ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended('import_contacts:' || (select a from fx), 0)),
+  'the number is matched under import_contacts'' own per-client lock, so a contact made meanwhile is never written to (m6)');
+select is((select row(c.contact_id, c.contact_new)::text from calls c where c.provider_call_id = 'CAW2'), (select row(x.old, false)::text from fx x),
+  'a contact matched by the number typed stays one that existed before (C335)');
+select is((select to_jsonb(k) - 'updated_at' from contacts k where k.id = (select old from fx)), (select j from old_row), '... and the match changed nothing on it');
+select throws_ok(format('select public.receptionist_field_set(%s, %L, 1, ''contact.first_name'', ''"Mia"'')', (select a from fx), (select w2 from s)), 'RC021',
+  'The receptionist can''t change this caller''s record.', '... so a caller nobody verified never writes to it');
+select is((select first_name from contacts where id = (select old from fx)), 'Ann', '... Ann is unchanged');
 
 select throws_ok(format('select pg_temp.book(%L, %s, %L)', (select w1 from s), (select visit from fx), pg_temp.at((select mon from fx), '13:00')),
   'BK005', 'a contact, or the number typed', 'a call with no contact needs the number typed');
@@ -309,16 +379,6 @@ select is((select count(*) from activities where contact_id = (select id from co
   'the call is on the contact''s timeline, as call_record puts a call with its contact');
 select is(public.receptionist_field_set((select a from fx), (select w1 from s), 1, 'contact.first_name', '"Maria"'), 'set',
   'the contact the call made takes the caller''s name (RXb-3''s rules: made by this call)');
-
-create temp table old_row as select to_jsonb(k) - 'updated_at' as j from contacts k where k.id = (select old from fx);
-select lives_ok(format('select pg_temp.book(%L, %s, %L, p_phone => %L)', (select w2 from s), (select visit from fx), pg_temp.at((select mon from fx), '14:00'), '+13125550111'),
-  'a number a contact holds books for that contact');
-select is((select row(c.contact_id, c.contact_new)::text from calls c where c.provider_call_id = 'CAW2'), (select row(x.old, false)::text from fx x),
-  'a contact matched by the number typed stays one that existed before (C335)');
-select is((select to_jsonb(k) - 'updated_at' from contacts k where k.id = (select old from fx)), (select j from old_row), '... and the match changed nothing on it');
-select throws_ok(format('select public.receptionist_field_set(%s, %L, 1, ''contact.first_name'', ''"Mia"'')', (select a from fx), (select w2 from s)), 'RC021',
-  'The receptionist can''t change this caller''s record.', '... so a caller nobody verified never writes to it');
-select is((select first_name from contacts where id = (select old from fx)), 'Ann', '... Ann is unchanged');
 
 select * from finish();
 rollback;

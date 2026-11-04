@@ -170,6 +170,17 @@ test("a withheld caller who types a number a contact holds: booked for that cont
   expect((await admin.from("contacts").select("first_name").eq("id", contactId).single()).data).toEqual({ first_name: "Ann" });
 });
 
+test("m4 (EN547): two bookings at once on one call: the session's lock lets one book, and the other is RC026", async () => {
+  const rx = await receptionist("Twice");
+  const call = await liveCall(rx);
+  const slots = await times(call.tool, SAT);
+  const results = await Promise.all([slots[0]!, slots[1]!].map((slot) => runTool({ name: "book", input: { choice: 1 }, slot }, call.tool)));
+  expect(results.map((r) => (r.ok ? "ok" : r.code)).sort()).toEqual(["RC026", "ok"]);
+  const visits = await visitsOf(rx);
+  expect(visits).toHaveLength(1);
+  expect((await sessionOf(call.tool)).appointment_id).toBe(visits[0]!.id);
+});
+
 test("a socket the reconnect replaced reads no times and books nothing (C288, NI1)", async () => {
   const rx = await receptionist("Stale");
   const call = await liveCall(rx);
