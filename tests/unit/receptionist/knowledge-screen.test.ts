@@ -1,5 +1,6 @@
 // Task RXc-1 fix round 1 (EN537, review m3, m7): the Knowledge screen. A button's name holds its visible words (WCAG 2.5.3 Label in Name),
 // and the business details the page shows are the ones the loader keeps.
+import { readFileSync } from "node:fs";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -21,6 +22,7 @@ vi.mock("@/lib/data/load", async (actual) => ({
 
 import KnowledgePage from "@/app/(app)/clients/[clientId]/settings/receptionist-knowledge/page";
 import { type GapRow, type KnowledgeRow, KnowledgeSettings } from "@/components/receptionist/knowledge";
+import { dismissWords, GAP_TASK_KEY, gapTaskLink } from "@/lib/receptionist/knowledge-words";
 import { fake } from "../actions/fake-supabase";
 
 const PAGE: KnowledgeRow = {
@@ -77,6 +79,22 @@ test("the gaps list: the question, how often and where it was last asked, Add th
   expect(html.indexOf("Do you clean gutters?")).toBeLessThan(html.indexOf("Do you do roofs?")); // the page's order is kept
   expect(html).not.toContain("The 50 asked most");
   expect(render(GAPS, true)).toContain("The 50 asked most are shown.");
+});
+
+// Fix round 1 (EN542 m6): what Dismiss says is true: a dismissed question's row goes when the call or text it was last asked in is deleted
+// (an erase, a purge, the contact deleted), and the next ask opens it again
+test("Dismiss says when a dismissed question can come back, in plain words", () => {
+  expect(dismissWords("Do you do roofs?")).toBe('"Do you do roofs?" leaves this list until it is asked again after the call or text it was last asked in is deleted.');
+  expect(dismissWords("Q?")).not.toMatch(/for good|\bAI\b|bot|Claude|Twilio/i);
+});
+
+// Fix round 1 (EN542 decision 1, spec §8.6, §15.1): a new gap makes the client's one open task, words-free, which opens the gaps on the
+// Knowledge page from My tasks (its engine key, as receptionist_gap_add writes it)
+test("the gaps' task opens the questions it couldn't answer on the Knowledge page", () => {
+  expect(gapTaskLink(GAP_TASK_KEY, 7)).toBe("/clients/7/settings/receptionist-knowledge#knowledge-gaps");
+  for (const key of [null, "receptionist_gaps:4", "outreach_wait:3", "Receptionist_gaps"]) expect(gapTaskLink(key, 7), String(key)).toBeNull();
+  expect(readFileSync("supabase/migrations/20261103010415_receptionist_gaps.sql", "utf8")).toContain(`'${GAP_TASK_KEY}'`);
+  expect(render(GAPS)).toContain('id="knowledge-gaps"');
 });
 
 test("no open gaps: an empty state", () => {

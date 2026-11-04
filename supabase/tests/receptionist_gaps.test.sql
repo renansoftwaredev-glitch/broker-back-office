@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(77);
+select plan(92);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -189,6 +189,11 @@ select throws_ok($$select receptionist_gap_add((select a from fx), 'voice', 'Can
                  'words holding a run of 3 or more digits are refused');
 select throws_ok($$select receptionist_gap_add((select a from fx), 'voice', 'My card is 4242-4242-4242-4242', (select s3 from fx), 0, null)$$, '23514', null,
                  '... dashes between them or not');
+-- fix round 1 (EN542 I1): every script's digits are digits (C119, private.ascii_digits)
+select throws_ok($$select receptionist_gap_add((select a from fx), 'voice', U&'Call me at \FF14\FF11\FF15 \FF15\FF15\FF15 \FF11\FF12\FF13\FF14', (select s3 from fx), 0, null)$$,
+                 '23514', null, '... in full-width digits');
+select throws_ok($$select receptionist_gap_add((select a from fx), 'voice', U&'My card is \0664\0662\0664\0662-\0664\0662\0664\0662', (select s3 from fx), 0, null)$$,
+                 '23514', null, '... or Arabic-Indic ones');
 select throws_ok($$select receptionist_gap_add((select a from fx), 'voice', E'Two\nlines', (select s3 from fx), 0, null)$$, '23514', null, 'one line only');
 select throws_ok($$select receptionist_gap_add((select a from fx), 'voice', repeat('x', 301), (select s3 from fx), 0, null)$$, '23514', null, 'at most 300 characters');
 select isnt(receptionist_gap_add((select a from fx), 'voice', 'Is 2:30 or 10:30 ok for 15 of us?', (select s3 from fx), 0, null), null, 'a time and a short number stay');
@@ -308,6 +313,49 @@ select is((select count(*) from receptionist_gaps where id = (select gutters fro
 delete from receptionist_knowledge where id = (select knowledge_id from receptionist_gaps where id = (select roofs from fx));
 select is((select format('%s|%s', status, knowledge_id is null) from receptionist_gaps where id = (select roofs from fx)), 'answered|t',
           'removing an answer keeps its gap, answered');
+
+-- ---------------------------------------------------------------- the one task a new gap makes (§8.6, §15.1; fix round 1, EN542 decision 1)
+
+-- A's new gaps above (six in all, two left) made one open task, for its agency's owner: words-free, on no contact or deal, by its engine key
+select is((select format('%s|%s|%s|%s|%s', count(*), min(t.title), min(t.assignee_user_id::text), min(t.engine_key),
+                         bool_and(t.contact_id is null and t.opportunity_id is null and t.done_at is null and t.due_at is not null))
+           from tasks t where t.client_id = (select a from fx)),
+          '1|Add answers to the questions the receptionist couldn''t answer|11111111-1111-1111-1111-111111111111|receptionist_gaps|t',
+          'a client''s new gaps make one open task in all, for its agency''s owner, words-free, deduped by its engine key');
+select is((select array_agg(g.task_id = t.id order by g.id) from receptionist_gaps g join tasks t on t.client_id = g.client_id where g.client_id = (select a from fx)),
+          array[true, true], '... and each gap names it (§15.1)');
+select is((select count(*) from tasks t where t.client_id in ((select f from fx), (select h from fx), (select z from fx))), 0::bigint,
+          'a refused client, or one in Deleted, gets none');
+-- asked again is a count, not a new gap: no task, even when the one task is done
+update tasks set done_at = now() where client_id = (select a from fx);
+set local role service_role;
+select is(array[receptionist_gap_add((select a from fx), 'voice', 'What are your hours on Sunday?', (select s1 from fx), 2, null),
+                receptionist_gap_add((select a from fx), 'voice', 'Do you do roofs?', (select s1 from fx), 2, null)],
+          array[(select hours from fx), (select roofs from fx)], 'an open and an answered question asked again are counted ...');
+reset role;
+select is((select format('%s|%s', count(*), bool_and(done_at is not null)) from tasks where client_id = (select a from fx)), '1|t',
+          '... and make no task: the done one stays done');
+set local role service_role;
+update fx set gutters = receptionist_gap_add((select a from fx), 'voice', 'Do you build fences?', (select s1 from fx), 2, null);
+reset role;
+select is((select format('%s|%s|%s', count(*), bool_and(t.done_at is null), min(t.title)) from tasks t where t.client_id = (select a from fx)),
+          '1|t|Add answers to the questions the receptionist couldn''t answer', 'a new gap opens the one task again');
+select is((select g.task_id = t.id from receptionist_gaps g join tasks t on t.client_id = g.client_id where g.id = (select gutters from fx)), true, '... and names it');
+set local role service_role;
+update fx set roofs = receptionist_gap_add((select a from fx), 'voice', 'Do you fix gates?', (select s2 from fx), 0, null);
+reset role;
+select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, 'another new gap while it is open: still the one task');
+-- one per client
+set local role service_role;
+select isnt(receptionist_gap_add((select c from fx), 'voice', 'Do you build fences?', (select c1 from fx), 0, null), null, 'another client''s new gap, in the same words ...');
+reset role;
+select is((select format('%s|%s|%s', count(*), min(assignee_user_id::text), min(title)) from tasks where client_id = (select c from fx)),
+          '1|33333333-3333-3333-3333-333333333333|Add answers to the questions the receptionist couldn''t answer',
+          '... makes that client''s own task, for its own agency''s owner');
+select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, '... and the first client still has one');
+select is((select count(*) from tasks where title ~* 'fences|gates|hours|roofs|sunday'), 0::bigint, 'no task holds a caller''s words');
+delete from tasks where client_id = (select c from fx);
+select is((select count(*) from receptionist_gaps where client_id = (select c from fx) and task_id is null), 1::bigint, 'a deleted task leaves its gap, unlinked');
 
 select * from finish();
 rollback;

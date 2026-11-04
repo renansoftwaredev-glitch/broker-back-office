@@ -193,19 +193,23 @@ test.describe.serial("receptionist knowledge", () => {
   // Task RXc-2 (spec §8.6, §17): the questions it could not answer. Seeded as the gap writer leaves them (a call's session and a text, both
   // the client's): most asked first, how often and where last asked. At 375 with the keyboard only and axe at each step: "Add this answer"
   // opens the question dialog with the gap's words, refuses a price, saves the answer on and answers the gap (focus to the list's heading);
-  // Dismiss asks first and takes the question off the list. At 1440: the list left.
+  // Dismiss asks first and takes the question off the list. At 1440: the list left. Fix round 1 (EN542): the client's one task the new gaps
+  // made, on My tasks at 1440 and 375, opens them.
   test("the questions it couldn't answer: Add this answer refused for a price then saved, Dismiss; at 375 with the keyboard, and at 1440", async ({ page }) => {
     test.setTimeout(180_000);
     sql(`with k as (insert into contacts (client_id, first_name, phone) values (${clientId}, 'Gia', '+18135550199') returning id),
          m as (insert into messages (client_id, contact_id, channel, direction, status, body) select ${clientId}, id, 'sms', 'in', 'received', 'Do you do roofs?' from k returning id),
-         c as (insert into calls (client_id, provider, provider_call_id, direction) values (${clientId}, 'twilio', 'CAe2eknowledgegaps', 'in') returning id),
-         s as (insert into receptionist_sessions (client_id, call_id, kind, key_sha256, key_used_at) select ${clientId}, id, 'live', sha256('e2e-gaps'::bytea), now() from c returning id)
-         insert into receptionist_gaps (client_id, question, key_sha256, source, session_id, message_id, times_asked, last_at)
-         select ${clientId}, v.q, sha256(convert_to(v.q, 'UTF8')), v.src, case when v.src = 'voice' then s.id end, case when v.src <> 'voice' then m.id end, v.n,
-                now() - make_interval(hours => v.h)
-         from s, m, (values ('Do you clean gutters?', 'voice', 4, 2), ('Can I bring my dog to the shop?', 'voice', 2, 30),
-                            ('Do you serve zip [number]?', 'chat', 2, 50), ('Do you do roofs?', 'autopilot', 1, 5)) v (q, src, n, h)
-         returning id`);
+         c as (insert into calls (client_id, provider, provider_call_id, direction) values (${clientId}, 'twilio', 'CAe2eknowledgegaps', 'in') returning id)
+         insert into receptionist_sessions (client_id, call_id, kind, key_sha256, key_used_at) select ${clientId}, id, 'live', sha256('e2e-gaps'::bytea), now() from c returning id`);
+    // written by the gap writer's definer, as a call and texts leave them (fix round 1, EN542: a new gap makes the client's one task too);
+    // how often and when each was last asked set after
+    for (const [q, src] of [["Do you clean gutters?", "voice"], ["Can I bring my dog to the shop?", "voice"], ["Do you serve zip [number]?", "chat"], ["Do you do roofs?", "autopilot"]]) {
+      sql(`select receptionist_gap_add(${clientId}, '${src}', '${q}', ${src === "voice" ? `(select id from receptionist_sessions where client_id = ${clientId})` : "null"},
+                                       ${src === "voice" ? "0" : "null"}, ${src === "voice" ? "null" : `(select id from messages where client_id = ${clientId} and direction = 'in')`}) as id`);
+    }
+    sql(`update receptionist_gaps g set times_asked = v.n, last_at = now() - make_interval(hours => v.h)
+         from (values ('Do you clean gutters?', 4, 2), ('Can I bring my dog to the shop?', 2, 30), ('Do you serve zip [number]?', 2, 50), ('Do you do roofs?', 1, 5)) v (q, n, h)
+         where g.client_id = ${clientId} and g.question = v.q returning g.id`);
     const gapRows = () => sql<{ question: string; status: string; answered: boolean }>(
       `select question, status, knowledge_id is not null as answered from receptionist_gaps where client_id = ${clientId} order by id`,
     );
@@ -255,12 +259,13 @@ test.describe.serial("receptionist knowledge", () => {
     expect(sql<{ question: string; body: string; status: string }>(`select question, body, status from receptionist_knowledge where client_id = ${clientId} and question = 'Do you clean gutters?'`))
       .toEqual([{ question: "Do you clean gutters?", body: "Yes, every spring and fall.", status: "active" }]);
 
-    // Dismiss asks first, then the question leaves the list for good
+    // Dismiss asks first, saying when it could come back (fix round 1, EN542 m6), then the question leaves the list
     await tabTo(page, gaps.getByRole("button", { name: "Dismiss: Do you do roofs?" }));
     await page.keyboard.press("Enter");
     const confirm = page.getByRole("dialog", { name: "Dismiss this question?" });
-    await expect(confirm).toContainText('"Do you do roofs?" leaves this list for good, even if it is asked again.');
+    await expect(confirm).toContainText('"Do you do roofs?" leaves this list until it is asked again after the call or text it was last asked in is deleted.');
     await checks(page, "the dismiss dialog", confirm);
+    await shot(page, "gaps-dismiss-375", GAP_SHOTS);
     await tabTo(page, confirm.getByRole("button", { name: "Dismiss", exact: true }));
     await page.keyboard.press("Enter");
     await expect(confirm).toBeHidden();
@@ -281,5 +286,27 @@ test.describe.serial("receptionist knowledge", () => {
     await expect(listed).toHaveCount(2);
     await checks(page, "the questions it couldn't answer at 1440", knowledge);
     await shot(page, "gaps-1440", GAP_SHOTS);
+
+    // Fix round 1 (EN542 decision 1): the four new gaps made the client's one open task, words-free, for the agency's first owner (pgTAP
+    // pins who); handed to this owner here so My tasks shows it. Its link opens the questions on the Knowledge page.
+    expect(sql<{ title: string; contact_id: number | null }>(`select title, contact_id from tasks where client_id = ${clientId} and engine_key = 'receptionist_gaps'`))
+      .toEqual([{ title: "Add answers to the questions the receptionist couldn't answer", contact_id: null }]);
+    sql(`update tasks set assignee_user_id = (select id from auth.users where email = '${ownerEmail}') where client_id = ${clientId} and engine_key = 'receptionist_gaps' returning id`);
+    await page.goto("/tasks");
+    await hydrated(page);
+    const task = page.getByRole("list", { name: "Open tasks" }).getByRole("listitem").filter({ hasText: "Add answers to the questions the receptionist couldn't answer" });
+    await expect(task).toHaveCount(1);
+    const link = task.getByRole("link", { name: "Answer them on Knowledge" });
+    await expect(link).toHaveAttribute("href", `/clients/${clientId}/settings/receptionist-knowledge#knowledge-gaps`);
+    await checks(page, "the gaps' task at 1440", task);
+    await shot(page, "gaps-task-1440", GAP_SHOTS);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await checks(page, "the gaps' task", task);
+    await shot(page, "gaps-task-375", GAP_SHOTS);
+    await tabTo(page, link);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/receptionist-knowledge#knowledge-gaps$`));
+    await hydrated(page);
+    await expect(page.getByRole("heading", { name: "Questions it couldn't answer" })).toBeInViewport();
   });
 });

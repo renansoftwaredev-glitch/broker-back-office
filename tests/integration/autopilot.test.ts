@@ -433,6 +433,29 @@ test("a handover for unsure notes the texts as a knowledge gap, masked; a topic 
   expect(logged).toContainEqual(["engine: a question Auto-pilot could not answer was not noted", expect.objectContaining({ code: "db_error", clientId: broken.clientId })]);
 });
 
+// Fix round 1 (EN542 m2): the gap holds the burst's texts only (an email in it is left out) and, when they are longer than a gap holds, the
+// newest words (the question is usually the last text); it links the newest text
+test("an unsure handover's gap holds the burst's texts only, its newest words when cut, and links the newest text", async () => {
+  const c = await client("Gap burst");
+  ok(
+    await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "email", direction: "in", status: "received", subject: "The basement",
+      body: "Long email about the basement leak.", created_at: new Date(Date.now() - 300_000).toISOString() }).select("id"),
+    "an email from Ana",
+  );
+  await textIn(c, `Also, ${"the heater has been making a rattling noise every night for weeks now. ".repeat(5)}`);
+  await textIn(c, "Do you service boilers?");
+  claude.answer = { action: "handover", text: "", reason: "unsure" };
+  expect(await sweep()).toBe(0);
+  const newest = ok(await admin.from("messages").select("id").eq("contact_id", c.contactId).eq("direction", "in").eq("channel", "sms").order("id", { ascending: false }).limit(1).single(), "read the newest text").id;
+  const [gap, ...more] = await gaps(c);
+  expect(more).toEqual([]);
+  expect([gap!.question.startsWith("…"), gap!.question.endsWith("rattling noise every night for weeks now. Do you service boilers?"), Array.from(gap!.question).length <= 300])
+    .toEqual([true, true, true]);
+  expect(gap!.question).not.toMatch(/email|basement|Thursday/);
+  expect([gap!.source, gap!.message_id]).toEqual(["autopilot", newest]);
+  expect(c.account.messages).toHaveLength(0);
+});
+
 test("a team member's reply pauses it in that conversation for 24 hours", async () => {
   const c = await client("Staff");
   ok(await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", body: "On it.", sent_by: owner.id }).select("id"), "a team member replies");

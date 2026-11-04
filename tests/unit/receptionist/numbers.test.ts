@@ -10,6 +10,12 @@ describe("maskVoice", () => {
     expect(maskVoice("the code is 123")).toBe("the code is [number]");
     expect(maskVoice("zip 94110, unit 7")).toBe("zip [number], unit 7");
   });
+  // Task RXc-2 fix round 1 (EN542 I1): every script's digits are digits (C119): a text's words go through maskVoice too (the gap writer)
+  it("masks a run in any script's digits: full-width, Arabic-Indic, Devanagari", () => {
+    expect(maskVoice("my number is ４１５ ５５５ １２３４")).toBe("my number is [number]");
+    expect(maskVoice("call ٤١٥-٥٥٥-١٢٣٤")).toBe("call [number]");
+    expect(maskVoice("code १२३, unit ७")).toBe("code [number], unit ७");
+  });
   it("masks every run of 3 or more number words", () => {
     expect(maskVoice("it's four one five, five five five, one two three four")).toBe("it's [number]");
     expect(maskVoice("Oh one two")).toBe("[number]");
