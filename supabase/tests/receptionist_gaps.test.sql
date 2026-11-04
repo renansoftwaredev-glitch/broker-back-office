@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(107);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -396,6 +396,22 @@ reset role;
 select is((select done_at is not null from tasks where client_id = (select c from fx)), true, '... and its task is done (EN545 b)');
 delete from tasks where client_id = (select c from fx);
 select is((select count(*) from receptionist_gaps where client_id = (select c from fx) and task_id is null), 1::bigint, 'a deleted task leaves its gap, unlinked');
+-- an agency with no owner: a new gap makes no task and names none, while another client's task is there (pin for mutant D3: the gap's task
+-- is looked up by its own client)
+insert into agencies (name, is_demo) values ('agency-3', false);
+insert into clients (agency_id, name, timezone) select id, 'D', 'America/Chicago' from agencies where name = 'agency-3';
+insert into calls (client_id, provider, provider_call_id, direction) select id, 'twilio', 'CAD1', 'in' from clients where name = 'D';
+insert into receptionist_sessions (client_id, call_id, kind, key_sha256, key_used_at)
+  select k.client_id, k.id, 'live', sha256('CAD1'::bytea), now() from calls k where k.provider_call_id = 'CAD1';
+alter table fx add column d bigint, add column d1 uuid;
+update fx set d = (select id from clients where name = 'D'),
+              d1 = (select s.id from receptionist_sessions s join calls k on k.id = s.call_id where k.provider_call_id = 'CAD1');
+set local role service_role;
+select isnt(receptionist_gap_add((select d from fx), 'voice', 'Do you fix gates?', (select d1 from fx), 0, null), null, 'a client whose agency has no owner notes a gap ...');
+reset role;
+select is((select format('%s|%s', (select count(*) from tasks where client_id = (select d from fx)),
+                         (select count(*) from receptionist_gaps where client_id = (select d from fx) and task_id is null))), '0|1',
+          '... with no task, and names none (another client''s task is never taken)');
 
 select * from finish();
 rollback;
