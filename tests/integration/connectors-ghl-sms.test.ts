@@ -301,7 +301,9 @@ test("the poll reads every page up to its bound and goes on from where it stoppe
     ghl.texts.push({ id: `p-${i}`, contactId: "x", body: `note ${i}`, direction: "inbound", dateAdded: new Date(start + i).toISOString(), from: PHONE, to: "+13125550100" });
   }
   await pollNow(c.id);
-  await tick();
+  // C346: a tick's polls stop about 24 s in (its 35 s budget less the after-loop share), and under CPU load a page of 100 texts takes 3-4
+  // s, so the deadline, not the bound, stopped this poll at 6 or 9 pages. A budget past this test's own timeout leaves only the bound.
+  await tick({ budgetMs: 180_000 });
   const stored = async () => (await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", c.id)).count;
   expect(await stored()).toBe(1_000); // 10 pages of 100
   await pollNow(c.id);
