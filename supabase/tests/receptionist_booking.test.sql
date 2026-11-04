@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(79);
+select plan(82);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -155,6 +155,7 @@ select pg_temp.session(pg_temp.call((select a from fx), 'CA1', (select new from 
        pg_temp.session(pg_temp.call((select z from fx), 'CAZ', null), null, false) as sz,
        pg_temp.session(pg_temp.call((select a from fx), 'CA5', (select old from fx), false), '+13125550111', false) as s5,
        pg_temp.session(pg_temp.call((select a from fx), 'CA6', (select old from fx), false), '+13125550111', false) as s6,
+       pg_temp.session(pg_temp.call((select a from fx), 'CA7', (select old from fx), false), '+13125550111', false) as s7,
        pg_temp.session(pg_temp.call((select c from fx), 'CAC', null), null, false) as sc,
        pg_temp.session(pg_temp.call((select h from fx), 'CAH', null), null, false) as sh,
        pg_temp.session(pg_temp.call((select cr from fx), 'CACR', null), null, false) as scr;
@@ -331,6 +332,15 @@ select lives_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (sele
   '  9 Elm Rd '), 'a customer-address calendar books');
 select is((select row(notes, location_text)::text from appointments where id = (select appointment_id from receptionist_sessions where id = (select s6 from s))),
   row('Address the caller gave: 9 Elm Rd', '9 Elm Rd')::text, '... and the visit''s place is the caller''s address (m8)');
+-- EN548 N1: a card number across character 300 is masked before the cut, so no part of it is kept where the notes guard cannot see it
+select lives_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s7 from s), (select home from fx), pg_temp.at((select mon from fx), '09:00'),
+  repeat('a', 281) || ' 4111 1111 1111 1111'), 'an address with a card number across character 300 books (N1)');
+select is((select array[right(notes, 16), right(location_text, 16)] from appointments
+           where id = (select appointment_id from receptionist_sessions where id = (select s7 from s))),
+  array['[number removed]', '[number removed]'], '... its notes and its place end with the number removed (N1)');
+select ok((select translate(notes, ' -', '') !~ '[0-9]{13}' and translate(location_text, ' -', '') !~ '[0-9]{13}' from appointments
+           where id = (select appointment_id from receptionist_sessions where id = (select s7 from s))),
+  '... and neither holds a run of 13 or more digits, spaces and dashes dropped (N1)');
 
 -- a session whose contact is not its call's books nothing
 update receptionist_sessions set contact_id = (select new from fx) where id = (select s4 from s);
