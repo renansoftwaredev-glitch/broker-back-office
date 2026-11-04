@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(66);
+select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -24,7 +24,7 @@ end $$;
 --    credit-repair or healthcare client (RC001). Every refusal writes nothing.
 -- Fixtures (superuser, C296; rolled back at the end): agency 1 with S (Monday to Friday 9 to 5), K (Saturdays) and R (Saturdays 9 to 10).
 -- Client A (America/Chicago; contacts Old "Ann" +13125550111 and New +13125550122): services Furnace tune-up (a price, no deposit), New
--- system install (a deposit), Roof check, Old service (inactive); calendars visit (personal, S, the tune-up), menu (service menu, S), team
+-- system install (a fixed deposit), Duct cleaning (a deposit of 20% of its price), Roof check, Old service (inactive); calendars visit (personal, S, the tune-up), menu (service menu, S), team
 -- (round robin, S), class (class, K), deposit (personal, K, the install), off (personal, K, inactive), unlisted (personal, K), roof
 -- (personal, R, the roof check). The owner's list: visit, menu, team, class, deposit, off and bcal (client B's calendar, K). Client F (a
 -- funding pack) and Z (put in Deleted later). Every calendar books 60 minutes every 60, no notice. mon is the Monday 7 to 13 days ahead;
@@ -43,8 +43,9 @@ insert into contacts (client_id, first_name, phone)
   join (values ('A', 'Ann', '+13125550111'), ('A', null, '+13125550122'), ('B', 'Bea', '+13125550144')) v (n, f, p) on v.n = c.name;
 insert into services (client_id, name, duration_min, price_cents, deposit_cents, active)
   select c.id, v.n, 60, v.price, v.deposit, v.active from clients c
-  join (values ('A', 'Furnace tune-up', 12900, null, true), ('A', 'New system install', 500000, 10000, true), ('A', 'Roof check', null, null, true),
+  join (values ('A', 'Furnace tune-up', 12900, null, true), ('A', 'New system install', 500000, 10000, true), ('A', 'Duct cleaning', 30000, null, true), ('A', 'Roof check', null, null, true),
                ('A', 'Old service', null, null, false), ('B', 'B visit', null, null, true)) v (c, n, price, deposit, active) on v.c = c.name;
+update services set deposit_percent_bp = 2000 where name = 'Duct cleaning';
 insert into availability_schedules (client_id, owner_user_id, name, timezone)
   select c.id, v.u::uuid, v.n, 'America/Chicago' from clients c,
     (values ('11111111-1111-1111-1111-111111111111', 'S'), ('22222222-2222-2222-2222-222222222222', 'K'), ('55555555-5555-5555-5555-555555555555', 'R')) v (u, n)
@@ -73,6 +74,7 @@ select (select id from clients where name = 'A') as a, (select id from clients w
        (select id from clients where name = 'F') as f, (select id from clients where name = 'Z') as z,
        (select id from contacts where first_name = 'Ann') as old, (select id from contacts where phone = '+13125550122') as new,
        (select id from services where name = 'Furnace tune-up') as tune, (select id from services where name = 'New system install') as install,
+       (select id from services where name = 'Duct cleaning') as duct,
        (select id from services where name = 'Roof check') as roof_svc, (select id from services where name = 'Old service') as old_svc,
        (select id from services where name = 'B visit') as b_svc,
        (select id from calendars where slug = 'visit') as visit, (select id from calendars where slug = 'menu') as menu,
@@ -181,6 +183,8 @@ select results_eq(
   'for the service named: the service menu offers it (the roof calendar is not on the owner''s list)');
 select is((select count(*) from pg_temp.times((select s1 from s), (select install from fx), (select sat from fx))), 0::bigint,
   'a service with a deposit is never offered (I6): neither its own calendar nor the service menu');
+select is((select count(*) from pg_temp.times((select s1 from s), (select duct from fx), (select sat from fx))), 0::bigint,
+  '... a deposit that is a share of the price too');
 select throws_ok(format('select * from pg_temp.times(%L, %s, null)', (select s1 from s), (select old_svc from fx)), 'BK008', 'service not offered',
   'an inactive service is not one to book');
 select throws_ok(format('select * from pg_temp.times(%L, %s, null)', (select s1 from s), (select b_svc from fx)), 'BK008', 'service not offered',
@@ -256,6 +260,8 @@ select throws_ok(format('select pg_temp.book(%L, %s, %L)', (select s2 from s), (
   'RC025', 'A visit with a deposit is booked on the booking page.', 'a calendar whose own service takes a deposit is never booked by voice (I6)');
 select throws_ok(format('select pg_temp.book(%L, %s, %L, %s)', (select s2 from s), (select menu from fx), pg_temp.at((select mon from fx), '11:00'), (select install from fx)),
   'RC025', 'A visit with a deposit is booked on the booking page.', '... nor a deposit service on the service menu');
+select throws_ok(format('select pg_temp.book(%L, %s, %L, %s)', (select s2 from s), (select menu from fx), pg_temp.at((select mon from fx), '11:00'), (select duct from fx)),
+  'RC025', 'A visit with a deposit is booked on the booking page.', '... nor one whose deposit is a share of the price');
 select throws_ok(format('select pg_temp.book(%L, %s, %L, %s)', (select s2 from s), (select visit from fx), pg_temp.at((select mon from fx), '10:00'), (select tune from fx)),
   'BK001', 'SLOT_TAKEN', 'a time taken since it was read is refused by appointment_book');
 select throws_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s2 from s), (select menu from fx), pg_temp.at((select mon from fx), '11:00'),
