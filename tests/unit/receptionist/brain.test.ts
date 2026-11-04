@@ -695,6 +695,12 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     expect(run([turn("yes", 9_000)], withheld, call.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
   });
 
+  it("EN544: a price question while the number is typed keeps the waiting booking: the quiet follow-up message does not drop it", () => {
+    const call = run([...toKeypad, played(3_000), turn("how much is it?", 3_500), ...typed("4155551234#", 4_500)], withheld);
+    expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "take_message"]); // the team follows up on the price
+    expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.price(false), LINES.thanks, LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?"]);
+  });
+
   it("m2 (EN541): a booking waiting for the number is dropped when the keypad is let go or new times are read; it never resumes unasked", () => {
     // the keypad prompt plays, 10 seconds pass with no key: the capture and the booking waiting for it are let go
     const letGo = run([...toKeypad, played(3_000), tick(13_001)], withheld);
