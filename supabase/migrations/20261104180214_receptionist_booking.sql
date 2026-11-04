@@ -20,9 +20,10 @@
 --    RC021); a call with none (a withheld caller, C312) takes the number typed on the keypad: the client's oldest contact with it, else a
 --    lead made as the voice route's contactFor makes one (import_contacts: source "Phone call", no "Contact created" run), and the call and
 --    the session get it, calls.contact_new true only when this call made it (C335). The match runs under import_contacts' own per-client lock
---    (EN547 m6), so a contact made meanwhile is never written to. The address the caller gave goes into the visit's notes (C334), whitespace
---    and control characters made single spaces and cut to 300 characters, never a refusal after the caller's yes (EN547 m1); on a
---    customer-address calendar it is also the visit's place, as the booking page sets it (EN547 m8). Answers the appointment's id.
+--    (EN547 m6), so a contact another import makes meanwhile is never written to (EN548 N2). The address the caller gave goes into the visit's
+--    notes (C334), whitespace and control characters made single spaces, a card or other sensitive number masked before it is cut to 300
+--    characters (EN548 N1), never a refusal after the caller's yes (EN547 m1); on a customer-address calendar it is also the visit's place,
+--    as the booking page sets it (EN547 m8). Answers the appointment's id.
 -- Every refusal raises its code (CODE_MESSAGES) and writes nothing.
 
 -- ---------------------------------------------------------------- the visit a call booked
@@ -124,8 +125,9 @@ declare
   v_contact bigint;
   v_new boolean := false;
   v_bulk text;
-  -- EN547 m1: the caller's own words, whitespace and control characters made single spaces, at most 300 characters
-  v_address text := nullif(btrim(left(btrim(regexp_replace(p_address, '[[:space:][:cntrl:]]+', ' ', 'g')), 300)), '');
+  -- EN547 m1: the caller's own words, whitespace and control characters made single spaces, at most 300 characters. EN548 N1: masked
+  -- before the cut, so a card number across character 300 is never kept in part where the notes guard cannot see it
+  v_address text := nullif(btrim(left(btrim(private.mask_sensitive(regexp_replace(p_address, '[[:space:][:cntrl:]]+', ' ', 'g'))), 300)), '');
   v_id bigint;
 begin
   if p_client_id is null or p_session is null or p_gen is null or p_calendar is null or p_starts_at is null then
@@ -160,7 +162,7 @@ begin
     end if;
     -- as the voice route's contactFor: the client's oldest contact with the number, never changed; else a lead made by import_contacts
     -- (its per-client lock matches the number again), which starts no "Contact created" run. EN547 m6: that lock is taken before the match, so
-    -- a contact another transaction makes meanwhile is matched here, never filled in by the import
+    -- a contact another import makes meanwhile is matched here, never filled in by the import (EN548 N2)
     perform pg_advisory_xact_lock(hashtextextended('import_contacts:' || p_client_id, 0));
     select k.id into v_contact from public.contacts k where k.client_id = p_client_id and k.phone = p_phone order by k.id limit 1;
     if v_contact is null then
