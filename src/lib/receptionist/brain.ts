@@ -216,7 +216,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
   };
   // `quietly`: the line said before it already tells the caller the team will follow up (m7)
   const message = (quietly = false) => {
-    s.bookAfter = null; // EN543 n3: a booking that waited for the keypad number never resumes after a message
+    // EN543 n3: a booking that waited for the keypad number never resumes after a message; EN544: the quiet price or deposit follow-up keeps it
+    if (!quietly) s.bookAfter = null;
     if (s.messages >= LIMITS.messages) return quietly ? undefined : say(LINES.message);
     s.messages += 1;
     s.messageQuiet = quietly;
