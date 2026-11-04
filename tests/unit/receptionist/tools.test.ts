@@ -209,10 +209,8 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
   });
   it("a live tool with no live executor yet is unavailable, so nothing is booked, texted or written for real by a dry run", async () => {
     const requests: ToolRequest[] = [
-      { name: "book", input: { choice: 1 } },
       { name: "text_link", input: { kind: "booking" } },
       { name: "take_message", input: {} },
-      { name: "find_times", input: {} },
     ];
     for (const request of requests)
       await expect(runTool(request, session("live")), request.name).resolves.toEqual({ ok: false, code: "unavailable" });
@@ -234,8 +232,8 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
     const past = await runTool({ name: "find_times", input: { from_day: "2026-10-01" } }, session("test_call"));
     expect(past).toMatchObject({ slots: [{ start: "2026-11-03T15:00:00.000Z" }, {}, {}] });
   });
-  it("RXb-3: live sessions gain set_field and start_workflow, and RXc-2 note_gap, only; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
-    expect(Object.keys(executorsFor("live")).sort()).toEqual(["note_gap", "set_field", "start_workflow"]);
+  it("RXb-3, RXc-2, RXb-1: live sessions gain set_field, start_workflow, note_gap, find_times and book; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
+    expect(Object.keys(executorsFor("live")).sort()).toEqual(["book", "find_times", "note_gap", "set_field", "start_workflow"]);
     expect(Object.keys(DRY_RUN)).not.toContain("collect");
   });
 });
@@ -349,5 +347,75 @@ describe("the live note_gap (RXc-2)", () => {
     const { rpc, db } = fake();
     await expect(runTool(gap, session(db, "test_call"))).resolves.toEqual({ ok: true });
     expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("the live find_times and book (RXb-1): the database's definers read the times and book, with the session and its generation", () => {
+  const session = (db: ScopedDb): ToolSession => ({ kind: "live", clientId: 1, sessionId: "s-1", gen: 2, db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
+  const rows = [
+    { calendar_id: 4, starts_at: "2026-11-03T15:00:00+00:00", service_id: 1 },
+    { calendar_id: 4, starts_at: "2026-11-03T18:00:00+00:00", service_id: 1 },
+    { calendar_id: 5, starts_at: "2026-11-04T15:00:00+00:00", service_id: null },
+  ];
+  const slot = { start: "2026-11-03T15:00:00.000Z", serviceId: 1, calendarId: 4 };
+
+  it("find_times asks receptionist_find_times for the service named and the day asked; the times come back with their calendar, as code reads them", async () => {
+    const { db, rpcs, reads } = fakeDb({ answer: () => ({ data: rows, error: null }) });
+    await expect(runTool({ name: "find_times", input: { from_day: "2026-11-09" }, serviceId: 1 }, session(db))).resolves.toEqual({
+      ok: true,
+      slots: [slot, { start: "2026-11-03T18:00:00.000Z", serviceId: 1, calendarId: 4 }, { start: "2026-11-04T15:00:00.000Z", serviceId: null, calendarId: 5 }],
+    });
+    await runTool({ name: "find_times", input: {} }, session(db));
+    expect(rpcs).toEqual([
+      { name: "receptionist_find_times", args: { p_session: "s-1", p_gen: 2, p_service: 1, p_from_day: "2026-11-09" } },
+      { name: "receptionist_find_times", args: { p_session: "s-1", p_gen: 2, p_service: null, p_from_day: null } },
+    ]);
+    expect(reads).toEqual([]);
+    // never more than three, whatever comes back
+    const many = fakeDb({ answer: () => ({ data: [...rows, ...rows], error: null }) });
+    expect(((await runTool({ name: "find_times", input: {} }, session(many.db))) as { slots: unknown[] }).slots).toHaveLength(3);
+  });
+
+  it("find_times: the database's code when it refuses (a stale generation, a funding client, a service not offered), else db_error", async () => {
+    for (const code of ["RC023", "RC001", "BK008"]) {
+      const { db } = fakeDb({ answer: () => ({ data: null, error: { code } }) });
+      await expect(runTool({ name: "find_times", input: {} }, session(db)), code).resolves.toEqual({ ok: false, code });
+    }
+    const { db } = fakeDb({ answer: () => ({ data: null, error: { code: "57014" } }) });
+    await expect(runTool({ name: "find_times", input: {} }, session(db))).resolves.toEqual({ ok: false, code: "db_error" });
+  });
+
+  it("book asks receptionist_book for the slot code read back, with the keypad number (a call with no contact, C312) and the caller's address (C334)", async () => {
+    const { db, rpcs } = fakeDb({ answer: () => ({ data: 77, error: null }) });
+    await expect(runTool({ name: "book", input: { choice: 1 }, slot, value: "+14155551234", address: "12 Main St" }, session(db))).resolves.toEqual({ ok: true });
+    await expect(runTool({ name: "book", input: { choice: 2 }, slot: { ...slot, serviceId: null } }, session(db))).resolves.toEqual({ ok: true });
+    expect(rpcs).toEqual([
+      { name: "receptionist_book", args: { p_session: "s-1", p_gen: 2, p_calendar: 4, p_starts_at: slot.start, p_service: 1, p_phone: "+14155551234", p_address: "12 Main St" } },
+      { name: "receptionist_book", args: { p_session: "s-1", p_gen: 2, p_calendar: 4, p_starts_at: slot.start, p_service: null, p_phone: null, p_address: null } },
+    ]);
+  });
+
+  it("book needs a slot a live find_times read (its calendar): a dry run's time, or none, books nothing", async () => {
+    const { db, rpcs } = fakeDb({ answer: () => ({ data: 77, error: null }) });
+    await expect(runTool({ name: "book", input: { choice: 1 } }, session(db))).resolves.toEqual({ ok: false, code: "slot" });
+    await expect(runTool({ name: "book", input: { choice: 1 }, slot: { start: slot.start, serviceId: 1 } }, session(db))).resolves.toEqual({ ok: false, code: "slot" });
+    expect(rpcs).toEqual([]);
+  });
+
+  it("book: the database's code when it refuses or the time was taken, else db_error; the brain then hands over to a message", async () => {
+    for (const code of ["RC001", "RC021", "RC022", "RC023", "RC024", "RC025", "RC026", "BK001", "BK005", "BK008", "CR020"]) {
+      const { db } = fakeDb({ answer: () => ({ data: null, error: { code } }) });
+      await expect(runTool({ name: "book", input: { choice: 1 }, slot }, session(db)), code).resolves.toEqual({ ok: false, code });
+    }
+    const { db } = fakeDb({ answer: () => ({ data: null, error: { code: "40P01" } }) });
+    await expect(runTool({ name: "book", input: { choice: 1 }, slot }, session(db))).resolves.toEqual({ ok: false, code: "db_error" });
+  });
+
+  it("a test session's find_times and book touch nothing", async () => {
+    const { db, rpcs } = fakeDb({ answer: () => ({ data: rows, error: null }) });
+    const test: ToolSession = { ...session(db), kind: "test_text" };
+    await expect(runTool({ name: "find_times", input: {} }, test)).resolves.toMatchObject({ ok: true });
+    await expect(runTool({ name: "book", input: { choice: 1 }, slot }, test)).resolves.toEqual({ ok: true });
+    expect(rpcs).toEqual([]);
   });
 });

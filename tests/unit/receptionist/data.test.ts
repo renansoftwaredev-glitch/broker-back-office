@@ -41,5 +41,9 @@ test("the receptionist's codes say the spec's words (§15.4); RC003 is composed 
     RC021: "The receptionist can't change this caller's record.",
     RC022: "That value can't be saved in this field.",
     RC023: "This call has ended.",
+    // RXb-1 (internal, kept on the session's actions): a booking the database refused
+    RC024: "That calendar isn't on the receptionist's list.",
+    RC025: "A visit with a deposit is booked on the booking page.",
+    RC026: "This call already booked a visit.",
   });
 });

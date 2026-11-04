@@ -872,3 +872,40 @@ describe("the capture seam: the model's empty answer is a knowledge gap (RXc-2)"
     ]) expect(tools(call.commands).filter((t) => t.name === "note_gap")).toEqual([]);
   });
 });
+
+describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
+  const SLOT = { start: "2026-11-03T15:00:00.000Z", serviceId: 1, calendarId: 4 };
+  const times = (ms: number) => ({ type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots: [SLOT] }, now: at(ms) });
+  const typed = (digits: string, from: number) => digits.split("").map((d, i) => key(d, from + i * 300));
+  const address = [turn("hi", 0), modelTool("collect", { kind: "address" }), turn("12 Main St, Apt 4", 2_000)];
+  const book = (from: number) => [turn("book a tune-up", from), modelTool("find_times", {}, from + 500), times(from + 1_000), turn("the first", from + 2_000),
+    modelTool("book", { choice: 1 }, from + 2_500)];
+  const booked = (commands: Command[]) => tools(commands).filter((t) => t.name === "book");
+
+  it("C334: an unverified caller's address on a contact that existed before is never written to it, so it goes into the booking's notes", () => {
+    const call = run([...address, ...book(3_000), turn("yes", 6_000)], context({ contact: { existed: true } }));
+    expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book"]); // no set_field
+    expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT, address: "12 Main St, Apt 4" }]);
+  });
+
+  it("C334: a withheld caller's address (no contact to write it to) goes with the typed number into the booking", () => {
+    const call = run([...address, ...book(3_000), ...typed("4155551234#", 6_000), turn("yes", 10_000)], context({ contact: null }));
+    expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT, value: "+14155551234", address: "12 Main St, Apt 4" }]);
+  });
+
+  it("C334: the address goes into the booking's notes even when it was also saved to the contact, as take_message carries it", () => {
+    const call = run([...address, ...book(3_000), turn("yes", 6_000)]);
+    expect(tools(call.commands).map((t) => t.name)).toEqual(["set_field", "find_times", "book"]);
+    expect(booked(call.commands)[0]).toMatchObject({ address: "12 Main St, Apt 4" });
+    // no address given: none in the booking
+    expect(booked(run([...book(0), turn("yes", 3_000)]).commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT }]);
+  });
+
+  it("a refused or failed booking hands over to a message; 'You're booked' is said only after the database says booked", () => {
+    const call = run([...book(0), turn("yes", 3_000), { type: "tool_result", name: "book", result: { ok: false, code: "BK001" }, now: at(4_000) }], context({ open: false }));
+    expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?", LINES.getSomeone]);
+    expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book", "take_message"]);
+    expect(call.state.booked).toBe(0);
+    expect(call.state.outcome).not.toBe("booked");
+  });
+});
