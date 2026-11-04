@@ -3,9 +3,9 @@
 //   shown, only the tools this client allows (toolDefs).
 // - The guards: pure answers to "may this run now?", read by the turn function (brain.ts) before it asks for a tool.
 // - The executors: what a tool does. Chosen from the session's kind ONLY (I15): a test session (test_text, test_call) gets the dry-run
-//   executors, which touch nothing; a live one gets the live executors. Live executors arrive with their tasks (find_times and book RXb-1,
-//   text_link RXb-2, take_message RXa-4; set_field and start_workflow are RXb-3's, note_gap RXc-2's): until then a live session's tool is
-//   "unavailable" and the receptionist takes a message. transfer and end_call need no executor: they end the call with `next`. collect has
+//   executors, which touch nothing; a live one gets the live executors. Live executors arrive with their tasks (text_link RXb-2,
+//   take_message RXa-4; set_field and start_workflow are RXb-3's, note_gap RXc-2's, find_times and book RXb-1's): until then a live session's
+//   tool is "unavailable" and the receptionist takes a message. transfer and end_call need no executor: they end the call with `next`. collect has
 //   none either (RXb-3): code takes the keypad number and the address itself (brain.ts); the address is saved as code's own set_field and
 //   the number waits in memory for the booking.
 import { z } from "zod";
@@ -84,8 +84,9 @@ export function toolDefs(allow: { transfer: boolean; texts: boolean; fields: rea
 
 // ---------------------------------------------------------------- the guards (pure)
 
-// a free time and the service it is for, by the client's own service id (null: none named, or not one of the client's active services)
-export type Slot = { start: string; serviceId: number | null };
+// a free time and the service it is for, by the client's own service id (null: none named, or not one of the client's active services);
+// RXb-1: a live find_times also names the calendar it is on (the dry run's times have none, so they never book for real)
+export type Slot = { start: string; serviceId: number | null; calendarId?: number };
 export type Service = { id: number; name: string; priceCents: number | null; deposit: boolean };
 export const LIMITS = { actions: 15, bookings: 1, messages: 1, texts: 3 } as const; // [A] spec §8.4
 
@@ -176,8 +177,9 @@ export const verifiedFor = (p: { callerVerified: boolean; from: string | null; c
 
 // What code adds to a request, never the model: `value`, in memory only (the caller's masked yes for text_link; the keypad number for book
 // when the call has no contact, C312; the address for take_message, NI5); `serviceId`, the client's service the model named (find_times,
-// text_link; C3); `slot`, the time chosen (book). collect is never a request: code takes the number and the address itself (brain.ts).
-export type ToolRequest = Exclude<ToolCall, { name: "transfer" | "end_call" | "collect" }> & { value?: string; serviceId?: number | null; slot?: Slot };
+// text_link; C3); `slot`, the time chosen (book); `address`, the address the caller gave, for the booking's notes (C334). collect is never a
+// request: code takes the number and the address itself (brain.ts).
+export type ToolRequest = Exclude<ToolCall, { name: "transfer" | "end_call" | "collect" }> & { value?: string; serviceId?: number | null; slot?: Slot; address?: string };
 export type ToolResult = { ok: true; slots?: Slot[]; sent?: boolean } | { ok: false; code: string };
 // `db`: scopedDb for the session's client (the socket's driver makes it); `gen`: the generation its socket claimed, which every write carries
 // (C288, NI1)
@@ -203,9 +205,10 @@ export const DRY_RUN: Readonly<Record<ToolRequest["name"], Executor>> = {
   note_gap: async () => ({ ok: true }),
 };
 
-// a refusal's code from the database (CODE_MESSAGES; CR020 a card or Social Security number in the value), else db_error: the brain says
-// nothing either way (the transcript keeps what was said), and the driver logs the code with the session's actions
-const codeOf = (error: { code?: string }) => (/^(?:RC\d{3}|WF\d{3}|CR020)$/.test(error.code ?? "") ? error.code! : "db_error");
+// a refusal's code from the database (CODE_MESSAGES; CR020 a card or Social Security number in the value; RXb-1: BK, appointment_book's,
+// such as BK001 a time taken since it was read), else db_error: the brain says nothing of it (a field write or workflow start) or hands over
+// to a message (a booking), and the driver logs the code with the session's actions
+const codeOf = (error: { code?: string }) => (/^(?:RC\d{3}|WF\d{3}|BK\d{3}|CR020)$/.test(error.code ?? "") ? error.code! : "db_error");
 const NAME = /^\p{L}(?:[\p{L}'’ -]{0,48}\p{L})?$/u;
 
 // RXb-3: the value checked in code before the database's definer checks it again (§8.4: validateCustom first): a name of letters; of the
@@ -252,6 +255,26 @@ const LIVE: Executors = {
   note_gap: async (request, session) => {
     if (request.name !== "note_gap") return { ok: false, code: "unavailable" };
     return noteGap(session.db, request.input.question, { source: "voice", sessionId: session.sessionId, gen: session.gen });
+  },
+  // RXb-1: the free times of the owner's calendars (the definer picks them, up to 3, in the client's zone) and the booking of one code read
+  // back and the caller said yes to; the definer checks the session, the calendar, the deposit and one booking a call again
+  find_times: async (request, session) => {
+    if (request.name !== "find_times") return { ok: false, code: "unavailable" };
+    const read = await session.db.rpc("receptionist_find_times", {
+      p_session: session.sessionId, p_gen: session.gen, p_service: request.serviceId ?? (null as unknown as number), p_from_day: request.input.from_day ?? (null as unknown as string),
+    });
+    if (read.error) return { ok: false, code: codeOf(read.error) };
+    const slots = (read.data ?? []).slice(0, 3).map((row) => ({ start: new Date(row.starts_at).toISOString(), serviceId: row.service_id ?? null, calendarId: row.calendar_id }));
+    return { ok: true, slots };
+  },
+  book: async (request, session) => {
+    const slot = request.slot;
+    if (request.name !== "book" || slot?.calendarId === undefined) return { ok: false, code: "slot" };
+    const booked = await session.db.rpc("receptionist_book", {
+      p_session: session.sessionId, p_gen: session.gen, p_calendar: slot.calendarId, p_starts_at: slot.start, p_service: slot.serviceId ?? (null as unknown as number),
+      p_phone: request.value ?? (null as unknown as string), p_address: request.address ?? (null as unknown as string),
+    });
+    return booked.error ? { ok: false, code: codeOf(booked.error) } : { ok: true };
   },
 };
 const NONE: Executors = {};

@@ -334,6 +334,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   RC021: "The receptionist can't change this caller's record.",
   RC022: "That value can't be saved in this field.",
   RC023: "This call has ended.",
+  // Task RXb-1 (internal, kept on the session's actions): a booking the database refused
+  RC024: "That calendar isn't on the receptionist's list.",
+  RC025: "A visit with a deposit is booked on the booking page.",
+  RC026: "This call already booked a visit.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

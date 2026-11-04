@@ -390,8 +390,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       if (pending && saidYes(event.text)) {
         if (pending.name === "book") {
           s.booking = pending.slot;
-          // C312: a call with no contact books with the number the caller typed (RXb-1 makes or matches the contact from it)
-          request({ name: "book", input: { choice: pending.choice }, slot: pending.slot, ...(ctx.contact === null && s.keypad ? { value: s.keypad } : {}) });
+          // C312: a call with no contact books with the number the caller typed (RXb-1 makes or matches the contact from it); C334: the
+          // address the caller gave goes into the visit's notes, as take_message carries it into the message (NI5)
+          request({ name: "book", input: { choice: pending.choice }, slot: pending.slot, ...(ctx.contact === null && s.keypad ? { value: s.keypad } : {}),
+            ...(s.address ? { address: s.address } : {}) });
         } else request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskVoice(event.text) });
         break;
       }

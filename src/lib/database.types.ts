@@ -3159,17 +3159,23 @@ isOneToOne: false
                   ]
                 },"receptionist_sessions": {
                   Row: {
-                    "actions": NonNullable<Json>,"ai_cost_microcents": number,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
+                    "actions": NonNullable<Json>,"ai_cost_microcents": number,"appointment_id": number | null,"call_id": number | null,"caller_sha256": string | null,"caller_verified": boolean,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"failure": string | null,"handover_reason": string | null,"id": string,"key_sha256": string | null,"key_used_at": string | null,"kind": string,"latency_p50_ms": number | null,"latency_p95_ms": number | null,"life_safety": boolean,"minutes_taken": number,"next": Json | null,"notice_sent_at": string | null,"outcome": string | null,"reconnects": number,"seconds": number | null,"socket_gen": number,"socket_open_at": string | null,"speech_cost_microcents": number,"started_at": string,"turns": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind": string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind": string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind"?: string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
+                    "actions"?: NonNullable<Json>,"ai_cost_microcents"?: number,"appointment_id"?: number | null,"call_id"?: number | null,"caller_sha256"?: string | null,"caller_verified"?: boolean,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"failure"?: string | null,"handover_reason"?: string | null,"id"?: string,"key_sha256"?: string | null,"key_used_at"?: string | null,"kind"?: string,"latency_p50_ms"?: number | null,"latency_p95_ms"?: number | null,"life_safety"?: boolean,"minutes_taken"?: number,"next"?: Json | null,"notice_sent_at"?: string | null,"outcome"?: string | null,"reconnects"?: number,"seconds"?: number | null,"socket_gen"?: number,"socket_open_at"?: string | null,"speech_cost_microcents"?: number,"started_at"?: string,"turns"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "receptionist_sessions_appointment_fkey"
+      columns: ["client_id","appointment_id"]
+isOneToOne: false
+      referencedRelation: "appointments"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "receptionist_sessions_client_id_call_id_fkey"
       columns: ["client_id","call_id"]
 isOneToOne: false
@@ -5953,8 +5959,16 @@ isOneToOne: false
 "provider_request_finish":
 { Args: { "p_client_id": number,"p_provider": string,"p_request_key": string,"p_status": string }; Returns: boolean
                            },
+"receptionist_book":
+{ Args: { "p_address": string,"p_calendar": number,"p_client_id": number,"p_gen": number,"p_phone": string,"p_service": number,"p_session": string,"p_starts_at": string }; Returns: number
+                           },
 "receptionist_field_set":
 { Args: { "p_client_id": number,"p_gen": number,"p_key": string,"p_session": string,"p_value": Json }; Returns: string
+                           },
+"receptionist_find_times":
+{ Args: { "p_client_id": number,"p_from_day": string,"p_gen": number,"p_service": number,"p_session": string }; Returns: {
+              "calendar_id": number,"service_id": number,"starts_at": string
+            }[]
                            },
 "receptionist_gap_add":
 { Args: { "p_client_id": number,"p_gen": number,"p_message_id": number,"p_question": string,"p_session": string,"p_source": string }; Returns: number
