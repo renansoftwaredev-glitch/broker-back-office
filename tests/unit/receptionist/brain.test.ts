@@ -901,6 +901,14 @@ describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
     expect(booked(run([...book(0), turn("yes", 3_000)]).commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT }]);
   });
 
+  it("a booking takes a time from the last find_times only: new times replace the old ones", () => {
+    const later = { start: "2026-11-05T21:00:00.000Z", serviceId: 1, calendarId: 5 };
+    const call = run([...book(0).slice(0, 3), turn("anything Thursday?", 2_000), modelTool("find_times", { from_day: "2026-11-05" }, 2_500),
+      { type: "tool_result", name: "find_times", result: { ok: true, slots: [later] }, now: at(3_000) }, turn("the first", 4_000), modelTool("book", { choice: 1 }, 4_500), turn("yes", 5_000)]);
+    expect(call.said.slice(-2)).toEqual([LINES.fee, "That's Thursday at 3 PM for Furnace tune-up. Should I book it?"]);
+    expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: later }]);
+  });
+
   it("a refused or failed booking hands over to a message; 'You're booked' is said only after the database says booked", () => {
     const call = run([...book(0), turn("yes", 3_000), { type: "tool_result", name: "book", result: { ok: false, code: "BK001" }, now: at(4_000) }], context({ open: false }));
     expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?", LINES.getSomeone]);
