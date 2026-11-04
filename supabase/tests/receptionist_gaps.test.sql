@@ -345,13 +345,18 @@ set local role service_role;
 update fx set roofs = receptionist_gap_add((select a from fx), 'voice', 'Do you fix gates?', (select s2 from fx), 0, null);
 reset role;
 select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, 'another new gap while it is open: still the one task');
--- one per client
+-- one per client; agency 2 gains a staff member who joined before its owner and an owner who joined after: the task is its first owner's
+insert into auth.users (id) values ('66666666-6666-6666-6666-666666666666'), ('77777777-7777-7777-7777-777777777777');
+insert into agency_members (agency_id, user_id, role, created_at)
+  select a.id, v.u::uuid, v.r, now() + v.d from agencies a,
+         (values ('66666666-6666-6666-6666-666666666666', 'staff', interval '-1 day'), ('77777777-7777-7777-7777-777777777777', 'owner', interval '1 day')) v (u, r, d)
+  where a.name = 'agency-2';
 set local role service_role;
 select isnt(receptionist_gap_add((select c from fx), 'voice', 'Do you build fences?', (select c1 from fx), 0, null), null, 'another client''s new gap, in the same words ...');
 reset role;
 select is((select format('%s|%s|%s', count(*), min(assignee_user_id::text), min(title)) from tasks where client_id = (select c from fx)),
           '1|33333333-3333-3333-3333-333333333333|Add answers to the questions the receptionist couldn''t answer',
-          '... makes that client''s own task, for its own agency''s owner');
+          '... makes that client''s own task, for its own agency''s first owner');
 select is((select count(*) from tasks where client_id = (select a from fx)), 1::bigint, '... and the first client still has one');
 select is((select count(*) from tasks where title ~* 'fences|gates|hours|roofs|sunday'), 0::bigint, 'no task holds a caller''s words');
 delete from tasks where client_id = (select c from fx);

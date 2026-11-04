@@ -437,12 +437,13 @@ test("a handover for unsure notes the texts as a knowledge gap, masked; a topic 
 // newest words (the question is usually the last text); it links the newest text
 test("an unsure handover's gap holds the burst's texts only, its newest words when cut, and links the newest text", async () => {
   const c = await client("Gap burst");
+  await textIn(c, `Also, ${"the heater has been making a rattling noise every night for weeks now. ".repeat(5)}`);
+  // an email between the texts, inside the newest words a gap keeps (pin for mutant m2b)
   ok(
     await admin.from("messages").insert({ client_id: c.clientId, contact_id: c.contactId, channel: "email", direction: "in", status: "received", subject: "The basement",
-      body: "Long email about the basement leak.", created_at: new Date(Date.now() - 300_000).toISOString() }).select("id"),
+      body: "Long email about the basement leak." }).select("id"),
     "an email from Ana",
   );
-  await textIn(c, `Also, ${"the heater has been making a rattling noise every night for weeks now. ".repeat(5)}`);
   await textIn(c, "Do you service boilers?");
   claude.answer = { action: "handover", text: "", reason: "unsure" };
   expect(await sweep()).toBe(0);
