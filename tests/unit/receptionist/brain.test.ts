@@ -689,6 +689,12 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     expect(tools(own.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 } });
   });
 
+  it("n3 (EN543): a message asked for while the number is typed drops the waiting booking: the typed number gets only 'Thanks.'", () => {
+    const call = run([...toKeypad, played(3_000), turn("actually just take a message", 3_500), modelTool("take_message", {}, 4_000), ...typed("4155551234#", 4_500)], withheld);
+    expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.thanks]);
+    expect(run([turn("yes", 9_000)], withheld, call.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
+  });
+
   it("m2 (EN541): a booking waiting for the number is dropped when the keypad is let go or new times are read; it never resumes unasked", () => {
     // the keypad prompt plays, 10 seconds pass with no key: the capture and the booking waiting for it are let go
     const letGo = run([...toKeypad, played(3_000), tick(13_001)], withheld);
@@ -791,6 +797,19 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     // I1 (EN541): the common forms
     for (const text of ["No, that isn't me, Ana's my wife", "Not me.", "That's not my name", "Sorry, wrong number", "I'm not her."])
       expect(run([turn(text, 500)], ana).state.notMe, text).toBe(true);
+    // n1 (EN543): a caller naming themselves by relation
+    for (const text of ["No, this is her husband.", "Ana's my wife."]) expect(run([turn(text, 500)], ana).state.notMe, text).toBe(true);
+  });
+
+  it("n2 (EN543): a denial said in the address turn sets notMe; the address is kept for the message and never saved to the contact", () => {
+    const ana = context({ contact: { existed: true }, open: false, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
+    const text = "Oh, that's not me, I'm her husband. It's 12 Main Street";
+    const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn(text, 2_000)], ana);
+    expect(call.state.notMe).toBe(true);
+    expect(call.said).toEqual([LINES.address, LINES.thanks]);
+    expect(tools(call.commands)).toEqual([]);
+    const message = run([turn("I want a person", 3_000)], ana, call.state);
+    expect(tools(message.commands).at(-1)).toEqual({ name: "take_message", input: {}, value: text });
   });
 
   it("the opener's name is callerName's: a verified caller, the greeting on", () => {

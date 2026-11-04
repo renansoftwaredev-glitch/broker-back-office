@@ -164,4 +164,21 @@ describe("§10.10: \"That's not me\" (RXb-3)", () => {
       "is it not my turn yet", "the wrong part was sent", "I'm not home until five"])
       expect(notMe(text, "Ana"), text).toBe(false);
   });
+  it("n1 (EN543): a caller naming themselves by relation, 'wrong guy', and an opening 'not me' after a filler", () => {
+    for (const text of ["Yeah no, not me.", "Nah, not me.", "Actually, not me.", "Hi, not me, my wife will call back.", "Hmm, not me.", "This isn't her, it's her husband.",
+      "No, it's not her.", "That's not her, that's my wife's name.", "She's not here, this is her husband.", "Ana's my wife.", "Ana is my wife.", "I'm Ana's husband.",
+      "This is Ana's husband.", "You're talking to her husband.", "No, I'm her son.", "This is her daughter.", "This is actually her husband, Mike.", "It's my wife's phone.",
+      "I'm on my husband's phone.", "You've got the wrong guy.", "Wrong lady.", "No, this is her husband.", "That's my wife.", "She's my wife."])
+      expect(notMe(text, "Ana"), text).toBe(true);
+  });
+  it("n1 (EN543): ordinary sentences with a relation, a 'not her' or a 'wrong' in them are not", () => {
+    for (const text of ["is this not the plumber?", "my son broke it, not me", "why not me?", "I'm not her husband, I just need a quote", "it wasn't me who called",
+      "that's not my problem", "is it not my turn yet", "the wrong part was sent", "I'm not home until five", "Yes, this is Ana", "Ana here, not me who called yesterday though?",
+      "is Ana there", "it's not working", "I'm not sure", "Hi, it's Anabel", "Yes, it's me.", "That's me.", "It's her husband's car that needs the oil change.",
+      "It's not her fault, the unit is old.", "My husband will be home, he can let the tech in.", "Can the tech call my husband when he's close?", "My wife booked last time.",
+      "Is it him or the other tech coming?", "This is about my wife's car.", "My son is home after three.", "That's my wife's car in the driveway, park behind it.",
+      "I'm calling about my mom's furnace.", "Hi, yes, I need a tune-up.", "Yeah, Tuesday works.", "Hi, this is Ana, I need a tune-up.", "the wrong man came last time",
+      "Yes, this is her.", "This is him."]) // "this is her": the phone idiom for "speaking"
+      expect(notMe(text, "Ana"), text).toBe(false);
+  });
 });

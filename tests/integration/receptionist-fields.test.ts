@@ -172,7 +172,7 @@ test("m6 (EN541): the code's forbidden-field list and the database's agree on ev
   const packs = globSync("packs/**/*.json").flatMap((file) => ((JSON.parse(readFileSync(file, "utf8")) as { fields?: { key?: string }[] }).fields ?? []).map((f) => f.key ?? ""));
   const edges = ["consent", "marketing_consent", "consented_at", "dnd", "sms_dnd", "dnc", "do_not_call", "do_not_text", "donotcall", "donottext", "donotemail", "donotcontact",
     "opt_in", "optin", "opt_out_reason", "opted_out", "unsubscribe", "unsubscribed", "unsub", "newsletter_subscribed", "no_texts", "no_calls", "no_email", "no_sms",
-    "no_contact", "no_marketing", "no_messages", "no_of_units", "nonprofit_name", "sms_permission", "permissions", "stop", "stopped", "texts_stopped", "stopwatch",
+    "no_contact", "no_marketing", "no_messages", "consents", "optout", "stages", "lifecycle", "no_text", "no_call", "no_emails", "no_message", "no_of_units", "nonprofit_name", "sms_permission", "permissions", "stop", "stopped", "texts_stopped", "stopwatch",
     "stage", "lifecycle_stage", "client_status", "status_note", "owner", "owner_id", "owner_name", "owner_or_renter", "assigned_to", "tag", "tags_note", "optional_notes",
     "permit_number", "service_address", "gate_note", "first_name", "last_name"];
   const keys = [...new Set([...columns, ...packs, ...edges])].filter((k) => /^[a-z][a-z0-9_]{0,62}$/.test(k)).sort();
