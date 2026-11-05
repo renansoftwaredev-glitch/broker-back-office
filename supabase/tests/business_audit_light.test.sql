@@ -115,7 +115,7 @@ select is((select string_agg(key || ':' || origin, ',') from business_audit_find
 
 -- no review, no freeze, nothing added by a person
 set local role service_role;
-select throws_ok($$select business_audit_review((select a from fx), pg_temp.audit('light'), '{"v": 1}', '11111111-1111-1111-1111-111111111111')$$, '22023', null,
+select throws_ok($$select business_audit_review((select a from fx), pg_temp.audit('light'), '{"v": 1}', '11111111-1111-1111-1111-111111111111', null)$$, '22023', null,
   'business_audit_review refuses a light audit');
 reset role;
 select throws_ok($$update business_audits set status = 'done', report = '{"v": 1}', reviewed_at = now() where id = pg_temp.audit('light')$$, '23514', null,

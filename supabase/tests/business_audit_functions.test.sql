@@ -191,7 +191,7 @@ select lives_ok($$select business_audit_finding_dismiss((select a from fx), (sel
 select is((select array[status, dismissed_reason, dismissed_by::text] from business_audit_findings where key = 'call_not_answered'),
   array['dismissed', 'They called back in 5 minutes', '77777777-7777-7777-7777-777777777777'], 'and says who and why');
 -- carry C186 (Audit Task 13): no member freezes a report they wrote; the server builds and checks it, then freezes it with the service role
-select throws_ok($$select business_audit_review((select a from fx), (select id from started), '{"v": 1}', '77777777-7777-7777-7777-777777777777')$$, '42501', null,
+select throws_ok($$select business_audit_review((select a from fx), (select id from started), '{"v": 1}', '77777777-7777-7777-7777-777777777777', null)$$, '42501', null,
   'a member cannot call business_audit_review (C186)');
 select throws_ok($$select business_audit_delete((select a from fx), (select id from started))$$, 'CR007', null, 'staff cannot delete an audit (CR007)');
 select throws_ok($$select business_audit_optout_set((select a1 from fx), 'x.example', true, 'asked')$$, 'CR007', null, 'staff cannot change the opt-out list');
@@ -206,11 +206,11 @@ select lives_ok($$select business_audit_finding_dismiss((select a from fx), (sel
   'a dismissal is undone');
 reset role;
 set local role service_role;
-select throws_ok($$select business_audit_review((select a from fx), (select id from started), '{"v": 1}', '22222222-2222-2222-2222-222222222222')$$, '42501', null,
+select throws_ok($$select business_audit_review((select a from fx), (select id from started), '{"v": 1}', '22222222-2222-2222-2222-222222222222', null)$$, '42501', null,
   'the reviewer must reach the client (another agency''s owner cannot)');
-select throws_ok($$select business_audit_review((select a from fx), (select id from started), '[1]', '77777777-7777-7777-7777-777777777777')$$, '22023', null,
+select throws_ok($$select business_audit_review((select a from fx), (select id from started), '[1]', '77777777-7777-7777-7777-777777777777', null)$$, '22023', null,
   'a report is an object');
-select lives_ok($$select business_audit_review((select a from fx), (select id from started), '{"v": 1}', '77777777-7777-7777-7777-777777777777')$$, 'a reviewed audit is frozen');
+select lives_ok($$select business_audit_review((select a from fx), (select id from started), '{"v": 1}', '77777777-7777-7777-7777-777777777777', null)$$, 'a reviewed audit is frozen');
 reset role;
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
 set local role authenticated;

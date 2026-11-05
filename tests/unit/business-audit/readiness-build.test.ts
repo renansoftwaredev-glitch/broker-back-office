@@ -598,7 +598,7 @@ describe("money (§8.4)", () => {
       rates: [{ job: null, rate: { value: 2200, unit: "money", kind: "business" } }],
       text: "That time is worth about $110 to $290 a month at your $22 an hour (Assumption).",
     });
-    expect(sources).toEqual([{ name: "What you told us on our call, Nov 5, 2026", url: null, date: "Nov 5, 2026", kind: "what you told us" }]);
+    expect(sources).toEqual([{ name: "What you told us on our call", url: null, date: "Nov 5, 2026", kind: "what you told us" }]);
     expect(part.sources).toEqual([1]);
   });
 
@@ -609,7 +609,7 @@ describe("money (§8.4)", () => {
     expect(part.money!.low.formula).toBe("(10 h × $18.27 + 5 h × $18.27 + 3 h × $21.53 + 4 h × $23.32 + 1 h × $23.23) a week × 52 ÷ 12 × 5%");
     expect(part.money!.text).toBe("That time is worth about $100 to $260 a month at the national median wage for each job (Assumption).");
     expect(sources).toEqual([
-      { name: "What you told us on our call, Nov 5, 2026", url: null, date: "Nov 5, 2026", kind: "what you told us" },
+      { name: "What you told us on our call", url: null, date: "Nov 5, 2026", kind: "what you told us" },
       {
         name: "BLS Occupational Outlook Handbook, median pay, May 2025: Receptionists; Customer service representatives; Billing and posting clerks; Secretaries and administrative assistants",
         url: "https://www.bls.gov/ooh/", date: "May 2025", kind: "sourced",
@@ -653,6 +653,13 @@ describe("money (§8.4)", () => {
     expect(build(SHOP).part.formula).toBe(
       "Your hours a week × 52 ÷ 12 × our assumed share of 5% to 13%, × your wage (or the national median wage for the closest job, BLS, May 2025); by day 90, once texting is approved; our build estimates.",
     );
+  });
+
+  // AR-4a, R1-N1 (C364): at $1 an hour the money's low end is under $10, so no money line prints (M3) and the formula names no wage
+  test("with the hours shown and no money line, the formula line drops the wage clause", () => {
+    const { part } = build({ ...SHOP, wage: 1 });
+    expect([part.hours === null, part.money]).toEqual([false, null]);
+    expect(part.formula).toBe("Your hours a week × 52 ÷ 12 × our assumed share of 5% to 13%; by day 90, once texting is approved; our build estimates.");
   });
 });
 

@@ -17,15 +17,15 @@ vi.mock("@/lib/business-audit/google", async () => {
   return google;
 });
 const admin = vi.hoisted(() => ({ client: null as unknown }));
-const review = vi.hoisted(() => ({ audit: null as unknown }));
+const review = vi.hoisted(() => ({ audit: null as unknown, interview: null as unknown }));
 vi.mock("@/lib/business-audit/load", () => ({ getAudit: async () => review.audit }));
 vi.mock("@/lib/business-audit/review", async () => {
   const { CATALOG } = await import("@/lib/proposals/catalog");
   const { live } = await import("../../fixtures/proposal");
   return {
-    reportInput: async (_s: unknown, _c: number, audit: unknown, choices: { show: Record<string, boolean>; evidencePage: boolean }) => ({
+    reportInput: async (_s: unknown, _c: number, audit: unknown, choices: { show: Record<string, boolean>; evidencePage: boolean; readinessFigures?: boolean }) => ({
       audit, pack: null, audit_block: null, catalog: CATALOG, modules: live("crm"), prepared_by: "Trifecta", show_estimates: choices.show, today: "2026-10-12",
-      include_evidence_page: choices.evidencePage, zone: "UTC",
+      include_evidence_page: choices.evidencePage, zone: "UTC", interview: review.interview, show_readiness_figures: choices.readinessFigures === true,
     }),
   };
 });
@@ -45,6 +45,7 @@ const start = { clientId: 7, url: " Lumen.example ", companyId: null, companyNam
 beforeEach(() => {
   fake.reset();
   service.reset();
+  review.interview = null;
   admin.client = service.client();
   refresh.mockClear();
   kick.mockClear();
@@ -265,6 +266,45 @@ test("Freeze report refuses while a check runs, once reviewed, and when the repo
   expect(service.calls).toEqual([]);
 });
 
+// Task AR-4a (AI readiness spec §5 items 4 and 5, PG5b; carry C358): page 2 is frozen with the report, its hours and money only when the
+// reviewer switched them on (off by default), and the freeze sends the interview's saved time as it read it, so an edit made since is refused.
+const finished = {
+  status: "done", businessType: "job_estimate", how: "phone", ownerAgreed: true, notHealth: true, savedAt: "2026-11-05T15:30:00.123456+00:00", finishedAt: "2026-11-05T15:30:00Z",
+  answers: { office_hours_week: 30, wage: 22, tasks: ["quotes"], hours_quotes: 20, handover_person: "yes", kickoff: "yes", goal: "money" },
+};
+type Frozen = { p_interview_updated_at: string | null; p_report: { readiness: { shown: boolean; hours: unknown } | null } };
+
+test("Freeze report freezes page 2 with the switch off by default, and sends the interview's saved time it read (C358)", async () => {
+  review.audit = reviewed("review");
+  review.interview = finished;
+  service.ok("rpc.business_audit_review", null);
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toEqual({ ok: true, data: true });
+  const call = service.one("rpc.business_audit_review").payload as Frozen;
+  expect(call.p_interview_updated_at).toBe("2026-11-05T15:30:00.123456+00:00");
+  expect([call.p_report.readiness!.shown, call.p_report.readiness!.hours]).toEqual([false, null]);
+});
+
+test("Freeze report shows the hours and money when the reviewer switched them on", async () => {
+  review.audit = reviewed("review");
+  review.interview = finished;
+  service.ok("rpc.business_audit_review", null);
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41, showReadinessFigures: true })).toEqual({ ok: true, data: true });
+  const call = service.one("rpc.business_audit_review").payload as Frozen;
+  expect(call.p_report.readiness!.shown).toBe(true);
+  expect(call.p_report.readiness!.hours).toMatchObject({ low: { kind: "assumption" } });
+});
+
+test("Freeze report with no interview sends none, and an interview changed since the freeze read it reads BA013's words", async () => {
+  review.audit = reviewed("review");
+  service.ok("rpc.business_audit_review", null);
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toEqual({ ok: true, data: true });
+  const call = service.one("rpc.business_audit_review").payload as Frozen;
+  expect([call.p_interview_updated_at, call.p_report.readiness]).toEqual([null, null]);
+  service.fail("rpc.business_audit_review", failure("BA013"));
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toEqual({ ok: false, error: CODE_MESSAGES.BA013 });
+  expect(CODE_MESSAGES.BA013).toBe("The owner interview changed while the report was being frozen. Check the preview and freeze it again.");
+});
+
 test.each(["", "ftp://lumen.example/", "https://lumen.example:8443/", "https://user:pw@lumen.example/", "https://localhost/", "not a site"])(
   "a bad address is refused before any call: %j",
   async (url) => {
@@ -298,6 +338,12 @@ test("BA009-BA012 say the owner interview's refusals, right after BA008", () => 
     "Confirm this business is not a health provider first.",
     "The owner interview isn't offered in this account.",
   ]);
+});
+
+// Task AR-4a (carry C358): the freeze's refusal of an interview changed since it was read, right after BA012
+test("BA013 follows BA012", () => {
+  const codes = Object.keys(CODE_MESSAGES);
+  expect(codes[codes.indexOf("BA012") + 1]).toBe("BA013");
 });
 
 test("a dismissal without a reason is refused before any call; with one, and undoing it, go to the database", async () => {
