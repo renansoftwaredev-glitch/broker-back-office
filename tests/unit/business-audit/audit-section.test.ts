@@ -37,13 +37,14 @@ test("the deal's Audit section names the owner interview's state where it is off
   fake.ok("clients.select", { agencies: { is_demo: false } });
   expect(await html()).not.toContain("Owner interview");
   fake.ok("clients.select", { agencies: { is_demo: true } });
-  expect(await html()).toContain("Owner interview: not taken");
+  expect(await html()).toContain("Owner interview: not taken.");
   fake.ok("business_audits.select", audit({ status: "draft", finished_at: null }));
-  expect(await html()).toContain("Owner interview: in progress");
+  expect(await html()).toContain("Owner interview: in progress.");
   own.account = true;
   fake.ok("clients.select", { agencies: { is_demo: false } });
   fake.ok("business_audits.select", audit([{ status: "done", finished_at: "2026-11-05T14:58:00Z" }]));
-  expect(await html()).toContain("Owner interview: finished Nov 5, 2026, 9:58 AM EST");
+  // fix round 1 (N2): the date only, with a full stop as the section's other lines
+  expect(await html()).toContain("Owner interview: finished Nov 5, 2026.</p>");
   fake.ok("packs.select", [{ compliance_flags: ["hipaa"] }]);
   fake.ok("business_audits.select", audit(null, "med-spa"));
   expect(await html()).toContain("Owner interview: not offered for health businesses.");

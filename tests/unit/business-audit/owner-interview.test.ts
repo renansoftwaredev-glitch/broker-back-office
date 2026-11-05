@@ -12,6 +12,7 @@ vi.mock("@/lib/data/load", () => ({ getOwnAccount: async () => own.account }));
 const { OwnerInterview } = await import("@/components/business-audit/owner-interview");
 const { InterviewForm } = await import("@/components/business-audit/interview-form");
 const { CODE_MESSAGES } = await import("@/lib/actions/common");
+const { readAnswers } = await import("@/lib/business-audit/interview");
 
 const client = { id: 7, pack_key: "ai-agency" };
 const audit = { id: 41, status: "review", packKey: "hvac" } as const;
@@ -84,7 +85,9 @@ test("a draft: in progress, when it was saved, Continue and Clear", async () => 
 test("finished: a summary of what the owner said, Edit and Clear", async () => {
   fake.ok("business_audit_interviews.select", row({ status: "done", finished_at: "2026-11-05T14:58:00Z" }));
   const html = (await render())!;
-  expect(html).toContain("Finished Nov 5, 2026, 9:58 AM EST, by phone.");
+  // fix round 1 (N1): the chip says Finished; the line does not say it again
+  expect(html).toContain("Finished</span>Nov 5, 2026, 9:58 AM EST, by phone.");
+  expect(html).not.toContain("Finished Nov");
   expect(html).toContain("32 hours a week");
   expect(html).toContain("Answering calls and taking messages · 6 hours a week");
   expect(html).toContain("Sending invoices and chasing payments · 4.5 hours a week");
@@ -97,6 +100,24 @@ test("finished: a summary of what the owner said, Edit and Clear", async () => {
   // a stored value outside its question's choices (the definer's shape allows any token) is not trusted either
   fake.ok("business_audit_interviews.select", row({ status: "done", finished_at: "2026-11-05T14:58:00Z", answers: { goal: "fame" } }));
   expect(await render()).not.toContain("Matters most");
+});
+
+// fix round 1 (M2): one stored value the read schema refuses (a bound or choice tightened in the registry later, or the definer called
+// directly) drops only itself; every valid answer is kept, so the summary and the form (and so a later Save draft) keep them
+test("a stored row is read key by key: an invalid answer drops only itself", async () => {
+  const stored = { office_hours_week: 32, wage: 0, tasks: ["answering"], hours_answering: 6, goal: "fame", kickoff: "yes", owner_name: "sam" };
+  expect(readAnswers(stored)).toEqual({ office_hours_week: 32, tasks: ["answering"], hours_answering: 6, kickoff: "yes" });
+  expect(readAnswers(JSON.parse('{"__proto__": {"x": 1}, "goal": "money"}'))).toEqual({ goal: "money" });
+  for (const bad of [null, [], "x", 3]) expect(readAnswers(bad), JSON.stringify(bad)).toEqual({});
+  fake.ok("business_audit_interviews.select", row({ status: "done", finished_at: "2026-11-05T14:58:00Z", answers: stored }));
+  const html = (await render())!;
+  expect(html).toContain("32 hours a week");
+  expect(html).toContain("Answering calls and taking messages · 6 hours a week");
+  expect(html).not.toContain("Matters most");
+  const filled = form({ saved: { status: "done", businessType: null, how: "phone", ownerAgreed: true, notHealth: true, answers: readAnswers(stored) } });
+  expect(filled).toMatch(/id="interview-office_hours_week"[^>]*value="32"/);
+  expect(filled).toMatch(/id="interview-hours_answering"[^>]*value="6"/);
+  expect(filled).toMatch(/id="interview-kickoff-yes"[^>]*checked=""/);
 });
 
 const form = (props: Partial<Parameters<typeof InterviewForm>[0]> = {}) =>

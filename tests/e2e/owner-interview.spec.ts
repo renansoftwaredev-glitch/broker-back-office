@@ -109,7 +109,7 @@ test.describe.serial("the owner interview", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginWithMfa(page, admin);
     await open(page, `/clients/${clientId}/opportunities/${dealId}`);
-    await expect(page.getByText("Owner interview: not taken")).toBeVisible();
+    await expect(page.getByText("Owner interview: not taken.", { exact: true })).toBeVisible();
     await open(page, shopPath);
     const card = page.getByRole("region", { name: "Owner interview" });
     await expect(card).toContainText("About 15 minutes on a call with the owner");
@@ -154,10 +154,13 @@ test.describe.serial("the owner interview", () => {
     await page.keyboard.press("Enter");
     const problems = card.getByRole("alert").filter({ hasText: "Fix these to save:" });
     await expect(problems).toBeFocused();
+    // fix round 1 (M4): the list is the only alert; each field's error is linked to its field, not announced again
+    await expect(card.getByRole("alert")).toHaveCount(1);
+    // fix round 1 (M1): in the form's own order (the billing hours sit above the total office hours)
     await expect(problems.getByRole("listitem")).toHaveText([
       "Confirm this business is not a health provider first.",
-      "Enter the total office hours in a normal week.",
       "Enter the hours a week for: Sending invoices and chasing payments.",
+      "Enter the total office hours in a normal week.",
       "Choose what matters most right now.",
     ]);
     const billingHours = form.getByRole("textbox", { name: "Sending invoices and chasing payments: About how many hours a week?" });
@@ -179,7 +182,7 @@ test.describe.serial("the owner interview", () => {
     await arrowTo(page, form.getByRole("radio", { name: "Make more money" }));
     await tabTo(page, form.getByRole("button", { name: "Save and finish" }));
     await page.keyboard.press("Enter");
-    await expect(card).toContainText(/Finished .+, by phone\./);
+    await expect(card.locator('p[tabindex="-1"]')).toHaveText(/^Finished\s*[A-Z][a-z]{2} \d{1,2}, \d{4}, .+, by phone\.$/); // fix round 1 (N1): "Finished" once
     await expect(card.locator('p[tabindex="-1"]')).toBeFocused(); // focus stays in the card, on its new state
     await expect(card.getByRole("listitem")).toHaveText(["Answering calls and taking messages · 6 hours a week", "Sending invoices and chasing payments · 4.5 hours a week"]);
     await expect(card).toContainText("32 hours a week");
@@ -195,7 +198,7 @@ test.describe.serial("the owner interview", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, `/clients/${clientId}/opportunities/${dealId}`);
-    await expect(page.getByText(/^Owner interview: finished .+$/)).toBeVisible();
+    await expect(page.getByText(/^Owner interview: finished [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/)).toBeVisible(); // fix round 1 (N2): the date only
 
     // Edit: the answers are kept; unticking a task takes its hours away
     await open(page, shopPath);
@@ -206,6 +209,12 @@ test.describe.serial("the owner interview", () => {
     await tabTo(page, form.getByRole("checkbox", { name: "Sending invoices and chasing payments" }));
     await page.keyboard.press("Space");
     await expect(billingHours).toHaveCount(0);
+    // fix round 1 (M6): Save draft on a finished interview says, in words, that it is a draft again
+    await tabTo(page, form.getByRole("button", { name: "Save draft" }));
+    await page.keyboard.press("Enter");
+    await expect(form.getByRole("status")).toHaveText("Saved as a draft: the interview is not finished any more. Choose Save and finish to finish it again.");
+    await expect(card).toContainText(/In progress\s*Saved .+\./);
+    expect(stored(auditId)[0]!.status).toBe("draft");
     await tabTo(page, form.getByRole("button", { name: "Save and finish" }));
     await page.keyboard.press("Enter");
     await expect(card.getByRole("listitem")).toHaveText(["Answering calls and taking messages · 6 hours a week"]);
@@ -223,7 +232,7 @@ test.describe.serial("the owner interview", () => {
     await expect(card.locator('p[tabindex="-1"]')).toBeFocused();
     expect(stored(auditId)).toEqual([]);
     await open(page, `/clients/${clientId}/opportunities/${dealId}`);
-    await expect(page.getByText("Owner interview: not taken")).toBeVisible();
+    await expect(page.getByText("Owner interview: not taken.", { exact: true })).toBeVisible();
   });
 
   test("at 1440 and 375: the card's form opens in one column, nothing sideways", async ({ page }) => {
@@ -240,6 +249,35 @@ test.describe.serial("the owner interview", () => {
       await checks(page, card);
       await shot(page, `form-${width}`);
     }
+  });
+
+  // fix round 1 (M5): Cancel throws nothing away without asking, and on a phone it sits apart from Save and finish
+  test("at 390: Cancel closes at once when nothing changed, and asks first when something did", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginWithMfa(page, admin);
+    await open(page, shopPath);
+    const card = page.getByRole("region", { name: "Owner interview" });
+    const form = card.getByRole("form", { name: "The owner's answers" });
+    const take = card.getByRole("button", { name: "Take the owner interview" });
+    await take.click();
+    const finish = (await form.getByRole("button", { name: "Save and finish" }).boundingBox())!;
+    const cancel = (await form.getByRole("button", { name: "Cancel" }).boundingBox())!;
+    expect(cancel.y, "Cancel sits on its own line below Save and finish").toBeGreaterThanOrEqual(finish.y + finish.height + 8);
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await expect(form).toHaveCount(0); // nothing changed: closed, no question
+    await take.click();
+    await form.getByRole("checkbox", { name: "Answering calls and taking messages" }).check();
+    await form.getByRole("button", { name: "Cancel" }).click();
+    const leave = page.getByRole("dialog", { name: "Leave without saving?" });
+    await expect(leave).toBeVisible();
+    await axe(page);
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(form.getByRole("checkbox", { name: "Answering calls and taking messages" })).toBeChecked();
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await leave.getByRole("button", { name: "Leave without saving" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(take).toBeVisible();
+    expect(stored(auditOf(shopPath))).toEqual([]);
   });
 
   test("a health business's audit: BA009's words and no form", async ({ page }) => {
