@@ -37,7 +37,7 @@ Checked October 7, 2026, by WebFetch of each cited page (plus primary rule text 
 ### Still open: do not use until resolved
 
 - **Missed-call text-back consent (lawyer).** CTIA treats a reply as "conversational" only when the consumer texted first. A text after a voice call is a business-first text. Counsel must confirm the legal basis before any client goes live with text-back.
-- **Tagline "Every call answered, every missed caller texted back in under a minute"** (README line 3, sales-kit §0). The guarantee covers 98% of calls that reach our line, and the default setup misses hang-ups during the shop's own ringing. Renan to decide the wording.
+- **Tagline "Every call answered, every missed caller texted back in under a minute"** (README line 3, sales-kit §0). The guarantee covers 98% of calls that reach our line, and the default setup misses hang-ups during the shop's own ringing. Renan decided 2026-11-05: "Calls your team can't pick up get answered, day and night."
 - **HVAC 34% / plumbing 74% answer rates.** Only a secondary site shows them; Invoca's own text shows the 32%–74% range. Say "a secondary reading of Invoca's data", never "Invoca says HVAC answers 34%".
 
 ### Needs a lawyer
@@ -183,7 +183,7 @@ Labels: **S** = sourced (link in the kit), **A** = assumption, **C** = computed,
 | 90 | proposal; hvac.md | Healthy maintenance programs renew 86%+ | S (Contracting Business) | [Contracting Business, Sept 8, 2026](https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement) | MISMATCH | No "86" anywhere in the article. A vendor quoted there says retention ran "roughly 65% to 75%". Removed; the 65–75% quote added as context. |
 | 91 | proposal | Plan customers close new work at about 70% | S (vendor) | [ServiceTitan KPIs](https://www.servicetitan.com/field-service-management/kpis) | VERIFIED | Closing-rate benchmark: "Service agreement customer 70%". |
 | 92 | README, proposal | Any caller who hangs up before talking to anyone gets a text in 60 s | none | delivery-stack.md §4 (the kit's own design) | MISMATCH (internal) | In the default setup, hang-ups while the shop's phones ring never reach GHL. Reworded to "anyone who reaches our line". |
-| 93 | README §line 3, sales-kit §0 | "Every call answered, every missed caller texted back in under a minute" | none | Same | OPEN | Same gap; guarantee is 98% of calls that reach our line. Not changed: Renan decides the tagline. |
+| 93 | README §line 3, sales-kit §0 | "Every call answered, every missed caller texted back in under a minute" | none | Same | DONE | Renan 2026-11-05: the tagline is now "Calls your team can't pick up get answered, day and night." (README title, sales-kit §0 core line, proposal template). 
 | 94 | sales-kit, proposal | Live in 7 days (incl. texting) | none | Row 57 timeline; [Twilio](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/direct-sole-proprietor-registration-overview) | MISMATCH | Campaign vetting "might take several weeks". Now "calls live in 7 days; texting when carriers approve". |
 
 ### G. Computed figures

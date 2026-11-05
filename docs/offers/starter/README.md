@@ -1,4 +1,4 @@
-# Starter offer: "Every call answered"
+# Starter offer: "Calls your team can't pick up get answered, day and night"
 
 **One line:** We answer every call your team misses, day and night, and text back every missed caller and web lead within 60 seconds, so the job gets booked with you instead of the next shop on Google.
 

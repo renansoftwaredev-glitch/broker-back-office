@@ -4,7 +4,7 @@ The sales path: **build a list → run a free missed-call audit → show the own
 
 ## 0. Message (use the same words everywhere)
 
-- **Core line:** "When you can't pick up, we do. Every call answered, every missed caller texted back in under a minute."
+- **Core line:** "Calls your team can't pick up get answered, day and night."
 - **Positioning:** Starter helps HVAC and plumbing shops with 2–10 trucks book the calls they miss today, by answering every unanswered and after-hours call with an AI receptionist and texting back every missed caller and web lead within 60 seconds.
 - **Angle:** the call you didn't pick up may have gone to the next shop on Google [assumption: no source measured how many do]. In Invoca's survey of 134 US and UK home-services buyers, 51% said they would stop after one bad experience ([Invoca Buyer Experience Report 2026](https://www.invoca.com/uk/reports/home-services-buyer-experience-report-2026), vendor).
 - **Tone:** owner to owner. Short sentences. Numbers, not adjectives. Talk about calls, trucks and jobs, never "AI transformation."

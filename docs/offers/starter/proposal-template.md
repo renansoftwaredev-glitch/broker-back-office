@@ -9,7 +9,7 @@
 
 ---
 
-# [Shop name]: Every call answered
+# [Shop name]: Calls your team can't pick up get answered, day and night
 
 **Prepared for:** [Owner name], [Shop name], [City, State]
 **Prepared by:** Renan [Last name], [Agency], [phone], [email]
@@ -55,7 +55,7 @@ For Option A, add (also estimates):
 
 ## 3. Two options
 
-| | **Option A: Growth, "fill the calendar"** | **Option B: Starter, "every call answered"** |
+| | **Option A: Growth, "fill the calendar"** | **Option B: Starter, "calls your team can't pick up, answered"** |
 |---|---|---|
 | Monthly, per location | **$1,497** | **$497** |
 | Setup, per location | $2,500 | $497 |
