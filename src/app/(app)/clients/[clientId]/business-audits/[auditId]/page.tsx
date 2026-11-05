@@ -6,6 +6,7 @@ import { AuditReport } from "@/components/business-audit/audit-report";
 import { FreezeForm } from "@/components/business-audit/freeze-form";
 import { ViewScreenshot } from "@/components/business-audit/evidence-upload";
 import { LiveGooglePanel } from "@/components/business-audit/live-google-panel";
+import { OwnerInterview } from "@/components/business-audit/owner-interview";
 import { PersonChecks } from "@/components/business-audit/person-checks";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
@@ -84,7 +85,7 @@ function Finding({ finding, clientId, zone, frozen }: { finding: AuditFinding; c
 // with their proof, Dismiss with a reason, the dismissed ones, and Delete for owners and admins. While a check waits or runs the page reads
 // again every 10 seconds (only the audit's own rows: nothing billable, refresh §T8; Google's live data only on a click, C187). Task 13: once
 // nothing automated is left, Review and freeze with the report's preview (?show=<gain keys>&evidence=1 are the reviewer's choices); once
-// frozen, the report and its printed page.
+// frozen, the report and its printed page. Task AR-2: the Owner interview card under Person checks, until the report is frozen.
 export default async function AuditPage({ params, searchParams }: PageProps<"/clients/[clientId]/business-audits/[auditId]">) {
   const raw = await params;
   const query = await searchParams;
@@ -161,6 +162,7 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/cl
           )}
         </section>
         {!frozen && <PersonChecks audit={audit} clientId={clientId} zone={zone} question={INDUSTRY_AUDITS[audit.packKey ?? ""]?.test_question ?? null} />}
+        {!frozen && <OwnerInterview client={client} audit={audit} zone={zone} />}
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
