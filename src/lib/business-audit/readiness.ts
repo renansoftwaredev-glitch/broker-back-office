@@ -5,6 +5,7 @@
 // Pure: AR-4a places the part in buildAuditReport and walks it in auditFactsCheck. Every sentence passes readinessWordProblems
 // (tests/unit/business-audit/readiness-build.test.ts).
 import { plural } from "@/lib/format";
+import { TEXTING_WAIT } from "@/lib/proposals/build";
 import { type Labelled, pct, showValue, usd } from "@/lib/proposals/figure";
 import type { Cite } from "@/lib/proposals/figures";
 import { isLive, MODULES, type ModuleRegistry } from "@/lib/proposals/modules";
@@ -13,6 +14,7 @@ import {
   type InterviewAnswers,
   type PartKey,
   PARTS,
+  refLine,
   REFS,
   type RefKey,
   ROLES,
@@ -56,14 +58,47 @@ export const RULE_FIXES = {
   M4: "Two hours with you to set up and test.",
 } as const;
 
-/** The fixed sentences the builder places (§9.2-§9.4, §10.1, §8.4). The formula line names no study (I1). */
+/**
+ * §7 M1 (EN581): what an answer left blank or "not sure" leaves open, printed as "Not known yet: {this}." under Before we start (a setup
+ * rule) or over the groundwork (a blocker). Our words [A]: the spec gives none.
+ */
+export const NOT_KNOWN: Readonly<Record<RuleKey, string>> = {
+  W1: "your total office hours and the hours for each task",
+  C1: "whether customers call a business number",
+  C3: "whether your site has a privacy policy",
+  K1: "where your customer details live",
+  K2: "which card processor you use",
+  K3: "where your books are kept",
+  R1: "whether you can export your customer list",
+  R2: "which customers agreed to marketing",
+  R3: "whether your services and prices are written down",
+  R4: "whether you have your Google review link",
+  M1: "who takes a call or message handed over during open hours",
+  M2: "who approves payments and entries in your books",
+  M3: "whether an accountant or bookkeeper can check the setup",
+  M4: "whether you or a manager can give us two hours to set up and test",
+};
+
+/**
+ * The fixed sentences of page 2 (§7, §9.2-§9.4, §10.1, §11), word-tested here. The builder places the first group; AR-4b prints the rest:
+ * `label` under the areas, `sheets` and `we_build` under the plan, and `closing` when the hours are shown (it names our assumed share),
+ * else `not_a_promise`. The formula line names no study (I1).
+ */
 export const READINESS_WORDS = {
   windows: { first_30: "First 30 days", days_31_60: "Days 31–60", days_61_90: "Days 61–90", after_90: "After 90 days" },
   groundwork: "Once the groundwork is done",
+  build_label: "Build times are our estimates.",
   no_quick_win: "No quick win yet: start with the setup above.",
-  texting: "* Texts start once the carriers approve your registration, which can take several weeks.",
+  no_quick_win_alone: "No quick win yet.",
+  // N3: the proposal's own words, so the report and the proposal read alike
+  texting: `* ${TEXTING_WAIT}`,
   books: "A person approves every payment and every entry in your books. We give no accounting or tax advice; your accountant checks the setup.",
   formula: `Your hours a week × 52 ÷ 12 × our assumed share of ${pct(LOW)} to ${pct(HIGH)}, × your wage (or the national median wage for the closest job, BLS, May 2025); by day 90, once texting is approved; our build estimates.`,
+  label: (date: string) => `A Trifecta checklist of your answers and what we saw on ${date}. It is not a score of your business and not a prediction of results.`,
+  sheets: "Some workflows are built for your business after you sign; your proposal states the build time for each.",
+  we_build: "We build and run the work this plan names. This page is how we would start.",
+  not_a_promise: "Not a promise.",
+  closing: "Not a promise. Your own numbers, with our assumed share of what can run without you.",
 } as const;
 
 const AREAS: Readonly<Record<AreaKey, string>> = {
@@ -121,8 +156,9 @@ const custom = (r: RefKey, type: BusinessType | null): boolean => REFS[r].tier =
 export type Build = { weeks: readonly [number, number]; outside_approval: boolean };
 /**
  * §9.2: a task's build weeks [lower, upper]. With no unbuilt part: 2 when all its workflows come from templates, 4 with any custom build.
- * Otherwise the longest chain of its unbuilt parts (by upper weeks; a part with `after` adds its unbuilt predecessor's), plus 2 weeks of
- * this business's setup, never below 4. `outside_approval`: an unbuilt part waits on someone else's review (B5, B11, B18).
+ * Otherwise the longest chain of its unbuilt parts (by upper weeks; a part with `after` adds its predecessor's while that is unbuilt,
+ * whether or not the task needs it otherwise, N1), plus 2 weeks of this business's setup, never below 4. `outside_approval`: a part in
+ * those chains waits on someone else's review (B5, B11, B18).
  */
 export function taskBuild(task: TaskKey, a: InterviewAnswers, type: BusinessType | null, modules: ModuleRegistry = MODULES): Build {
   const refs = TASKS[task].refs;
@@ -131,17 +167,17 @@ export function taskBuild(task: TaskKey, a: InterviewAnswers, type: BusinessType
     const w = refs.some((r) => custom(r, type)) ? WEEKS.custom : WEEKS.template;
     return { weeks: [w, w], outside_approval: false };
   }
-  const chain = (p: PartKey): [number, number] => {
-    const [lo, hi] = PARTS[p].weeks;
+  const chain = (p: PartKey): PartKey[] => {
     const after = PARTS[p].after;
-    if (after === undefined || !unbuilt.includes(after)) return [lo, hi];
-    const [alo, ahi] = chain(after);
-    return [lo + alo, hi + ahi];
+    return after !== undefined && !partBuilt(after, modules) ? [p, ...chain(after)] : [p];
   };
-  const [lo, hi] = unbuilt.map(chain).reduce((longest, c) => (c[1] > longest[1] ? c : longest));
+  const chains = unbuilt.map(chain);
+  const [lo, hi] = chains
+    .map((c) => c.reduce<[number, number]>(([l, h], p) => [l + PARTS[p].weeks[0], h + PARTS[p].weeks[1]], [0, 0]))
+    .reduce((longest, w) => (w[1] > longest[1] ? w : longest));
   return {
     weeks: [Math.max(lo + WEEKS.setup, WEEKS.least_with_parts), Math.max(hi + WEEKS.setup, WEEKS.least_with_parts)],
-    outside_approval: unbuilt.some((p) => PARTS[p].outside_approval === true),
+    outside_approval: chains.flat().some((p) => PARTS[p].outside_approval === true),
   };
 }
 
@@ -155,13 +191,16 @@ export type PlanLine = {
   task: TaskKey;
   label: string;
   role: string;
-  refs: string[]; // the workflows' owner-facing names
-  weeks: readonly [number, number];
+  // the workflows' owner-facing names and approved lines (§24 item 2); FD-1's names the channels chosen, resolved here (I3)
+  refs: { name: string; line: string }[];
+  weeks: readonly [number, number]; // labelled by the part's build_label
   build: string; // "about 2 weeks", "about 5–7 weeks plus the outside approval"
   texts: boolean; // the texting mark
   outside_approval: boolean;
   start_here: boolean;
-  hours: { low: Labelled; high: Labelled } | null; // only when shown, and only for a task dated inside 90 days
+  // only when the part's hours are shown, and only for a task dated inside 90 days. `whole`: the whole hours printed, which add up to the
+  // part's (M4); `text` is null when both are 0, so no line prints a 0
+  hours: { low: Labelled; high: Labelled; whole: readonly [number, number]; text: string | null } | null;
 };
 export type ReadinessPart = {
   told_on: string;
@@ -172,13 +211,14 @@ export type ReadinessPart = {
   before_we_start: { fixes: string[]; more: string | null };
   windows: { key: WindowKey; heading: string; lines: PlanLine[] }[];
   groundwork: { heading: string; fixes: string[]; lines: PlanLine[] };
+  build_label: string | null; // the build weeks' label (I2), whenever a line prints
   more_tasks: string | null;
   no_quick_win: string | null;
   texting_note: string | null;
   books_note: string | null;
   dated: { count: number; text: string };
-  // only when shown
-  hours: { low: Labelled; high: Labelled; tile: string; text: string } | null;
+  // only when shown, a task is dated inside 90 days and the low end reads at least 1 hour (money: at least $10) (M3)
+  hours: { low: Labelled; high: Labelled; whole: readonly [number, number]; tile: string; text: string } | null;
   money: { low: Labelled; high: Labelled; rates: { job: string | null; rate: Labelled }[]; text: string } | null;
   formula: string | null;
   // always: the owner's own figures, for the proposal's prefill (§10.1, §10.3); never printed on page 2 when the switch is off
@@ -213,6 +253,27 @@ const byKeys = (key: (t: TaskKey) => number[]) => (x: TaskKey, y: TaskKey): numb
   const ky = key(y);
   return key(x).reduce((d, v, i) => d || v - ky[i]!, 0);
 };
+// "5–13 hours", "1 hour": a range of one number prints once.
+const span = ([lo, hi]: readonly [number, number], sep: string): string => (lo === hi ? plural(hi, "hour") : `${lo}${sep}${hi} hours`);
+/**
+ * M4: whole numbers adding up to `total`, by largest remainder: each value's floor, then one more to the largest remainders (ties in
+ * order). `cap` keeps each at most its cap, so a line's low end is never above its high end.
+ * ponytail: when the caps leave too little room, a second pass without them keeps the sum; no answer we tried reaches it.
+ */
+const apportion = (xs: readonly number[], total: number, cap?: readonly number[]): number[] => {
+  const whole = xs.map((x) => Math.floor(x));
+  const order = xs.map((_, i) => i).sort((i, j) => xs[j]! - whole[j]! - (xs[i]! - whole[i]!));
+  let left = total - whole.reduce((sum, n) => sum + n, 0);
+  for (const capped of [true, false]) {
+    for (const i of order) {
+      if (left > 0 && !(capped && cap !== undefined && whole[i]! >= cap[i]!)) {
+        whole[i] = whole[i]! + 1;
+        left -= 1;
+      }
+    }
+  }
+  return whole;
+};
 
 /** Page 2's readiness part from a finished interview (§7-§9). Hours and money exist only when `shown`. */
 export function buildReadiness(input: ReadinessInput): ReadinessPart {
@@ -234,8 +295,13 @@ export function buildReadiness(input: ReadinessInput): ReadinessPart {
     return { key, name: AREAS[key], level, word: LEVELS[level], rules: mine.map(({ rule, outcome }) => ({ rule, outcome })) };
   });
   const count = (l: Level) => areas.filter((x) => x.level === l).length;
-  const setup = results.filter((r) => !r.blocker && r.outcome === "fail").map((r) => r.fixed);
-  const blockers = results.filter((r) => r.blocker && r.outcome === "fail");
+  // a failed rule prints its fix; one not known prints what is open (M1)
+  const open = (r: (typeof results)[number]) => r.outcome === "fail" || r.outcome === "not_known";
+  const said = (r: (typeof results)[number]) => (r.outcome === "not_known" ? `Not known yet: ${NOT_KNOWN[r.rule]}.` : r.fixed);
+  const setup = results.filter((r) => !r.blocker && open(r)).map(said);
+  // M5: a blocker not known guards its tasks as a failed one does (the safe side: their hours are not counted by day 90); only a failed one
+  // makes its area Groundwork first (§7)
+  const blockers = results.filter((r) => r.blocker && open(r));
   const guarded = new Set(blockers.flatMap((r) => (r.tasks ?? []).filter((t) => ticked.includes(t))));
 
   // §9.2, §9.3: each task's place, the plan's order and its cap
@@ -260,72 +326,93 @@ export function buildReadiness(input: ReadinessInput): ReadinessPart {
   const office = a.office_hours_week;
   const total = ticked.reduce((sum, t) => sum + weekly(a, t), 0);
   const scale = office !== undefined && total > office ? { office, total } : null;
-  const month = (h: number): number => ((scale ? (h * scale.office) / scale.total : h) * 52) / 12;
+  const scaleWords = scale ? ` × ${scale.office} ÷ ${scale.total}` : "";
+  // any weekly quantity (hours, or hours × a rate) a month, scaled
+  const month = (weeklyAmount: number): number => ((scale ? (weeklyAmount * scale.office) / scale.total : weeklyAmount) * 52) / 12;
   const back = (h: number, share: number): Labelled => ({
     value: round2(month(h) * share),
     unit: "hours",
     kind: "assumption",
-    formula: `${showValue({ value: h, unit: "hours" })} a week${scale ? ` × ${scale.office} ÷ ${scale.total}` : ""} × 52 ÷ 12 × ${pct(share)}`,
+    formula: `${showValue({ value: h, unit: "hours" })} a week${scaleWords} × 52 ÷ 12 × ${pct(share)}`,
   });
   const dated = ticked.filter((t) => place(t) !== "after_90" && place(t) !== "groundwork");
   const datedWeekly = dated.reduce((sum, t) => sum + weekly(a, t), 0);
-  const estimate = shown && dated.length > 0;
 
   const sources = [cite({ name: `What you told us on our call, ${input.told_on}`, url: null, date: input.told_on, kind: "what you told us" })];
   const wage = a.wage === undefined ? null : Math.round(a.wage * 100);
   let hours: ReadinessPart["hours"] = null;
   let money: ReadinessPart["money"] = null;
-  if (estimate) {
-    const low = back(datedWeekly, LOW);
-    const high = back(datedWeekly, HIGH);
-    const [lo, hi] = [Math.round(low.value), Math.round(high.value)];
+  const wholes = new Map<TaskKey, readonly [number, number]>();
+  const low = back(datedWeekly, LOW);
+  const high = back(datedWeekly, HIGH);
+  const whole = [Math.round(low.value), Math.round(high.value)] as const;
+  // M3: no 0 figure: the hours only when their low end reads at least 1 hour
+  if (shown && dated.length > 0 && whole[0] >= 1) {
     hours = {
-      low, high,
-      tile: `By day 90: about ${lo}–${hi} hours a month back (Assumption)`,
-      text: `By day 90, about ${lo} to ${hi} hours a month of this work could run without you (Assumption).`,
+      low, high, whole,
+      tile: `By day 90: about ${span(whole, "–")} a month back (Assumption)`,
+      text: `By day 90, about ${span(whole, " to ")} a month of this work could run without you (Assumption).`,
     };
-    // §8.4: Σ over the counted tasks of hours back × the rate: the owner's wage (their figure), else the BLS median for the task's job
+    // M4: each dated line's whole hours, so they add up to the tile's
+    const highs = apportion(dated.map((t) => month(weekly(a, t)) * HIGH), whole[1]);
+    const lows = apportion(dated.map((t) => month(weekly(a, t)) * LOW), whole[0], highs);
+    dated.forEach((t, i) => wholes.set(t, [lows[i]!, highs[i]!]));
+
+    // §8.4: Σ over the counted tasks of hours back × the rate: the owner's wage (their figure), else the BLS median for the task's job. The
+    // formula is written from the weekly hours, so it gives its own value to the cent (N2).
     const rate = (t: TaskKey): number => wage ?? ROLES[roleOf(t)].bls.cents;
-    const terms = wage !== null ? [`${showValue({ value: month(datedWeekly), unit: "hours" })} × ${usd(wage)}`]
-      : dated.map((t) => `${showValue({ value: month(weekly(a, t)), unit: "hours" })} × ${usd(rate(t))}`);
+    const terms = wage !== null ? `${showValue({ value: datedWeekly, unit: "hours" })} × ${usd(wage)}`
+      : dated.map((t) => `${showValue({ value: weekly(a, t), unit: "hours" })} × ${usd(rate(t))}`).join(" + ");
     const worth = (share: number): Labelled => ({
-      value: Math.round(dated.reduce((sum, t) => sum + month(weekly(a, t)) * rate(t), 0) * share) + 0,
+      value: Math.round(month(dated.reduce((sum, t) => sum + weekly(a, t) * rate(t), 0)) * share) + 0,
       unit: "money",
       kind: "assumption",
-      formula: `(${terms.join(" + ")}) × ${pct(share)}`,
+      formula: `(${terms}) a week${scaleWords} × 52 ÷ 12 × ${pct(share)}`,
     });
-    let rates: { job: string | null; rate: Labelled }[];
-    if (wage !== null) rates = [{ job: null, rate: { value: wage, unit: "money", kind: "business" } }];
-    else {
-      const roles = [...new Set(dated.map(roleOf))];
-      const source = cite({ name: `${BLS.name}: ${roles.map((r) => ROLES[r].bls.job).join("; ")}`, url: BLS.url, date: BLS.date, kind: "sourced" });
-      sources.push(source);
-      rates = roles.map((r) => {
-        const computed = BLS_COMPUTED[r];
-        const value = ROLES[r].bls.cents;
-        return { job: ROLES[r].bls.job, rate: computed ? { value, unit: "money", kind: "computed", formula: computed, source } : { value, unit: "money", kind: "sourced", source } };
-      });
-    }
     const [mLow, mHigh] = [worth(LOW), worth(HIGH)];
-    money = {
-      low: mLow, high: mHigh, rates,
-      text: `That time is worth about ${usd(to10(mLow.value))} to ${usd(to10(mHigh.value))} a month at ${wage !== null ? `your ${usd(wage)} an hour` : "the national median wage for each job"}.`,
-    };
+    const [dLow, dHigh] = [to10(mLow.value), to10(mHigh.value)];
+    // M3: the money only when its low end reads at least $10
+    if (dLow >= 1000) {
+      let rates: { job: string | null; rate: Labelled }[];
+      if (wage !== null) rates = [{ job: null, rate: { value: wage, unit: "money", kind: "business" } }];
+      else {
+        const roles = [...new Set(dated.map(roleOf))];
+        const source = cite({ name: `${BLS.name}: ${roles.map((r) => ROLES[r].bls.job).join("; ")}`, url: BLS.url, date: BLS.date, kind: "sourced" });
+        sources.push(source);
+        rates = roles.map((r) => {
+          const computed = BLS_COMPUTED[r];
+          const value = ROLES[r].bls.cents;
+          return { job: ROLES[r].bls.job, rate: computed ? { value, unit: "money", kind: "computed", formula: computed, source } : { value, unit: "money", kind: "sourced", source } };
+        });
+      }
+      const worthWords = dLow === dHigh ? usd(dLow) : `${usd(dLow)} to ${usd(dHigh)}`;
+      money = {
+        low: mLow, high: mHigh, rates,
+        // I1: the dollars read "Assumption" as the hours do (§8.4)
+        text: `That time is worth about ${worthWords} a month at ${wage !== null ? `your ${usd(wage)} an hour` : "the national median wage for each job"} (Assumption).`,
+      };
+    }
   }
 
+  const lineHours = (t: TaskKey): PlanLine["hours"] => {
+    const w = wholes.get(t);
+    if (w === undefined) return null;
+    const text = w[1] === 0 ? null : w[0] === 0 ? `up to ${plural(w[1], "hour")} a month (Assumption)` : `about ${span(w, "–")} a month (Assumption)`;
+    return { low: back(weekly(a, t), LOW), high: back(weekly(a, t), HIGH), whole: w, text };
+  };
   const line = (t: TaskKey): PlanLine => {
     const b = builds.get(t)!;
     return {
       task: t,
       label: TASKS[t].label,
       role: ROLES[roleOf(t)].name,
-      refs: TASKS[t].refs.map((r) => REFS[r].name),
+      refs: TASKS[t].refs.map((r) => ({ name: REFS[r].name, line: refLine(r, a.message_channels ?? []) })),
       weeks: b.weeks,
       build: `${weeksWords(b.weeks)}${b.outside_approval ? " plus the outside approval" : ""}`,
       texts: TASKS[t].texts,
       outside_approval: b.outside_approval,
       start_here: quick.includes(t),
-      hours: estimate && dated.includes(t) ? { low: back(weekly(a, t), LOW), high: back(weekly(a, t), HIGH) } : null,
+      hours: lineHours(t),
     };
   };
   const linesIn = (p: Place) => printed.filter((t) => place(t) === p).map(line);
@@ -341,15 +428,17 @@ export function buildReadiness(input: ReadinessInput): ReadinessPart {
       more: setup.length > READINESS_SETUP_CAP ? `and ${plural(setup.length - READINESS_SETUP_CAP, "more setup step")} we go through with you` : null,
     },
     windows: (["first_30", "days_31_60", "days_61_90", "after_90"] as const).map((key) => ({ key, heading: READINESS_WORDS.windows[key], lines: linesIn(key) })),
-    groundwork: { heading: READINESS_WORDS.groundwork, fixes: blockers.map((r) => r.fixed), lines: linesIn("groundwork") },
+    groundwork: { heading: READINESS_WORDS.groundwork, fixes: blockers.map(said), lines: linesIn("groundwork") },
+    build_label: printed.length > 0 ? READINESS_WORDS.build_label : null,
     more_tasks: plan.length > READINESS_PLAN_CAP ? `and ${plural(plan.length - READINESS_PLAN_CAP, "more task")} we plan with you` : null,
-    no_quick_win: quick.length === 0 ? READINESS_WORDS.no_quick_win : null,
+    // M2: "start with the setup above" only when Before we start prints a line
+    no_quick_win: quick.length === 0 ? (setup.length > 0 ? READINESS_WORDS.no_quick_win : READINESS_WORDS.no_quick_win_alone) : null,
     texting_note: printed.some((t) => TASKS[t].texts) ? READINESS_WORDS.texting : null,
     books_note: printed.some((t) => roleOf(t) === "accountant" || roleOf(t) === "finance_agent") ? READINESS_WORDS.books : null,
     dated: { count: dated.length, text: `${plural(dated.length, "task")} dated in your first 90 days` },
     hours,
     money,
-    formula: estimate ? READINESS_WORDS.formula : null,
+    formula: hours !== null ? READINESS_WORDS.formula : null,
     staff_hours_month: office === undefined ? null : { value: round2((office * 52) / 12), unit: "hours", kind: "business" },
     wage_cents: wage === null ? null : { value: wage, unit: "money", kind: "business" },
     sources,
