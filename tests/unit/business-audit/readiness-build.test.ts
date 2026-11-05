@@ -241,14 +241,14 @@ describe("each rule's fix sentence (§7, word for word)", () => {
       C1: "whether customers call a business number",
       C3: "whether your site has a privacy policy",
       K1: "where your customer details live",
-      K2: "which card processor you use",
+      K2: "whether you have a card processor, and which one", // AR-4b, C370 (R1-N5): K2, M1, M2 and R2 no longer presume an answer
       K3: "where your books are kept",
       R1: "whether you can export your customer list",
-      R2: "which customers agreed to marketing",
+      R2: "whether you know which customers agreed to marketing",
       R3: "whether your services and prices are written down",
       R4: "whether you have your Google review link",
-      M1: "who takes a call or message handed over during open hours",
-      M2: "who approves payments and entries in your books",
+      M1: "whether someone can take a call or message handed over during open hours",
+      M2: "whether a named person approves payments and entries in your books",
       M3: "whether an accountant or bookkeeper can check the setup",
       M4: "whether you or a manager can give us two hours to set up and test",
     });
@@ -309,6 +309,15 @@ describe("each area's level and the tile (§7, M10)", () => {
     const { part } = build({ ...READY, tasks: ["residents"], hours_residents: 3, approver: undefined }, { business_type: "property" });
     expect([placeOf(part, "residents"), part.groundwork.fixes]).toEqual(["groundwork", [`Not known yet: ${NOT_KNOWN.M2}.`]]);
     expect(placeOf(build(READY).part, "bookkeeping")).toBe("days_61_90"); // answered: counted
+  });
+
+  // AR-4b, C370 (R1-N4): only blockers not known leave the tile at "0 groundwork first", so their section is not called groundwork
+  test("C370: the section of blockers not known reads Once we have these answers; with one failed, Once the groundwork is done", () => {
+    const unknown = build({ ...READY, accountant: undefined }).part;
+    expect([unknown.tile.groundwork, unknown.groundwork.heading]).toEqual([0, READINESS_WORDS.groundwork_not_known]);
+    expect(READINESS_WORDS.groundwork_not_known).toBe("Once we have these answers");
+    const failed = build({ ...READY, accountant: undefined, accounting: "nowhere_yet" }).part;
+    expect([failed.tile.groundwork, failed.groundwork.heading]).toEqual([1, READINESS_WORDS.groundwork]);
   });
 
   test("a failed blocker: groundwork first, whatever else fails", () => {
@@ -503,12 +512,12 @@ describe("hours back (§8.2)", () => {
       if (p.more_tasks === null) expect(sums).toEqual(p.hours!.whole);
       for (const l of lines(p)) if (l.hours) expect(l.hours.whole[0]).toBeLessThanOrEqual(l.hours.whole[1]);
     }
-    // a low of 0 with a high reads "up to"; one hour reads in the singular
+    // a low of 0 with a high reads "at most about" (AR-4b, C370, R1-N3: "up to" reads as a typical result); one hour reads in the singular
     const two = build({ ...SHOP, tasks: ["quotes", "reviews"], hours_quotes: 8, hours_reviews: 3 }).part;
     expect(two.hours!.whole).toEqual([2, 6]); // 1.73 + 0.65 = 2.38 → 2; 4.51 + 1.69 = 6.2 → 6
     expect(lines(two).map((l) => [l.task, l.hours!.whole, l.hours!.text])).toEqual([
       ["quotes", [2, 4], "about 2–4 hours a month (Assumption)"], // 1.73 → 2; 4.51 → 4 (remainder .51 under reviews' .69)
-      ["reviews", [0, 2], "up to 2 hours a month (Assumption)"], // 0.65 → 0; 1.69 → 2
+      ["reviews", [0, 2], "at most about 2 hours a month (Assumption)"], // 0.65 → 0; 1.69 → 2
     ]);
     // a low end never above its high: lows 2.17 1.19 0.22 (4 in all) would give the one more to reviews (.22), whose high is 0
     // (highs 5.63 3.10 0.56: 9 in all, the one more to answering), so it goes to scheduling instead
@@ -844,8 +853,24 @@ describe("words (§11, I1)", () => {
     );
   });
 
+  // AR-4b (§10.1, §11, N1, I5): the rest of page 2's furniture, so every word the page prints is a word-checked constant here
+  test("AR-4b: page 2's title, header, lead line, headings, marks and method, word for word", () => {
+    expect(READINESS_WORDS).toMatchObject({
+      title: "Your time-back plan",
+      lead: "Make you more money: calls, leads and estimates that wait today get a reply from you, in your words.",
+      plan: "Your 30/60/90-day plan",
+      before_we_start: "Before we start",
+      start_here: "Start here",
+      method_heading: "How we worked it out",
+      method: "We matched each task you named to one of our roles, checked your answers and what we saw against what each role needs to run, and dated each task by its build time.",
+      sources: "Sources",
+    });
+    expect([READINESS_WORDS.from_call("Nov 5, 2026"), READINESS_WORDS.prepared_by("Trifecta")]).toEqual(["From our call on Nov 5, 2026", "Prepared by Trifecta"]);
+  });
+
   test("the fixed sentences, every fix and every Not known yet line pass too", () => {
-    const all = [...strings(READINESS_WORDS), READINESS_WORDS.label("Nov 5, 2026"), ...Object.values(RULE_FIXES), ...Object.values(NOT_KNOWN).map((w) => `Not known yet: ${w}.`)];
+    const all = [...strings(READINESS_WORDS), READINESS_WORDS.label("Nov 5, 2026"), READINESS_WORDS.from_call("Nov 5, 2026"), READINESS_WORDS.prepared_by("Trifecta"),
+      ...Object.values(RULE_FIXES), ...Object.values(NOT_KNOWN).map((w) => `Not known yet: ${w}.`)];
     expect(all.length).toBeGreaterThan(40);
     for (const s of all) expect([s, readinessWordProblems(s)]).toEqual([s, []]);
   });

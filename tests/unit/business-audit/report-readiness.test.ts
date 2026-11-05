@@ -312,3 +312,43 @@ describe("fix round 1, M1: page 2's figures are judged by where they sit", () =>
     expect(auditFactsCheck(withPart(on, { groundwork: { ...p.groundwork, count: 3 } as ReadinessPart["groundwork"] }))).toContain("A number on page 2 has no label (groundwork.count).");
   });
 });
+
+// Task AR-4b, carry C376 (EN592; the AR-4a re-check's Nits 1 to 3): a figure of the owner's own cites no source; page 2's one published
+// source is the BLS entry, whatever another source is named; no hours on a line not dated inside 90 days, even switched on (§8.2).
+describe("C376: the facts check's follow-up", () => {
+  const OWN = "The owner's own figures on page 2 cite no source.";
+  const BLS_ONLY = "Page 2's published source is the BLS entry only.";
+  const NOT_DATED = "Page 2 prints hours on a line not dated in the first 90 days.";
+
+  test("a business figure cites no source: the owner's office hours, and the owner's wage as the rate", () => {
+    const off = frozen();
+    const q = off.readiness!;
+    expect(auditFactsCheck(withPart(off, { staff_hours_month: { ...q.staff_hours_month!, source: q.sources[0] } }))).toContain(OWN);
+    const on = frozen(ON);
+    const p = on.readiness!;
+    const money = { ...p.money!, rates: p.money!.rates.map((x) => ({ ...x, rate: { ...x.rate, source: p.sources[0] } })) };
+    expect(p.money!.rates.map((x) => x.rate.kind)).toEqual(["business"]);
+    expect(auditFactsCheck(withPart(on, { money }))).toContain(OWN);
+    expect(auditFactsCheck(on)).toEqual([]);
+  });
+
+  test("page 2's published source is pinned to the BLS entry: a study under a neutral name in its place is refused", () => {
+    const bls = frozen(NO_WAGE);
+    const n = bls.readiness!.sources[1]!;
+    expect(bls.sources[n - 1]!.url).toBe("https://www.bls.gov/ooh/");
+    const study = { name: "Brynjolfsson, Li and Raymond, Quarterly Journal of Economics 140(2)", url: "https://econpapers.repec.org/RePEc:oup:qjecon:v:140:y:2025:i:2:p:889-942", date: "2025", kind: "sourced" };
+    expect(auditFactsCheck({ ...bls, sources: bls.sources.map((s, i) => (i === n - 1 ? study : s)) })).toContain(BLS_ONLY);
+    expect(auditFactsCheck(bls)).toEqual([]);
+  });
+
+  test("no hours on a groundwork line or an After 90 days line, even with the switch on", () => {
+    const on = frozen(ON);
+    const p = on.readiness!;
+    const dated = lines(p).find((l) => l.hours !== null)!;
+    expect(auditFactsCheck(withPart(on, { groundwork: { ...p.groundwork, lines: [...p.groundwork.lines, dated] } }))).toContain(NOT_DATED);
+    expect(auditFactsCheck(withPart(on, { windows: p.windows.map((w) => (w.key === "after_90" ? { ...w, lines: [dated] } : w)) }))).toContain(NOT_DATED);
+    const blocked = p.groundwork.lines[0]!; // bookkeeping, behind K3: listed with no hours
+    expect(blocked.hours).toBeNull();
+    expect(auditFactsCheck(on)).toEqual([]);
+  });
+});
