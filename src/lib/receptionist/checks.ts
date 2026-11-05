@@ -187,3 +187,14 @@ export function addressTurn(text: string): AddressTurn {
 // fix round 6 (EN571 BL2) [A]: a word that disputes the address just read back ("Sounds good, but that's the wrong address", "yes, actually...")
 const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|different)\b/i;
 export const correctsAddress = (text: string) => CORRECTION.test(text.replace(/[’]/g, "'"));
+/** Fix round 6b (EN574 point 1): the word checks an address passes before code speaks it back: wordProblem without its phone rule (a house
+ *  and street number, "12345 67th Ave", reads as 7 digits). Amounts, links, emails, domains and vendor names still fail; a card is S1's
+ *  (cardScan, before this). linkLike gives "phone" only when the text holds no link, email or domain. */
+export function addressProblem(text: string, business = ""): WordProblem | null {
+  const problem = wordProblem(text, business);
+  return problem === "link" && linkLike(text) === "phone" ? null : problem;
+}
+// fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street")
+const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is)\b[\s,.!]*)+/i;
+/** The address as held and read back: the caller's turn without its leading yes, correction or filler words. */
+export const addressWords = (text: string) => text.replace(/[’]/g, "'").replace(LEAD, "").trim();

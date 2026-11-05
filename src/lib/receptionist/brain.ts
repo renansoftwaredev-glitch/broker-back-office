@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressTurn, asksForPersonVoice, correctsAddress, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -397,8 +397,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         }
         const read = card ? "unclear" : addressTurn(event.text);
         // fix round 6 (EN571 S2; §10.7, EN514 Q2): code speaks the address back, so it must pass the word checks the service name passes (no
-        // amount, link or vendor); one that fails is asked for again
-        const unspeakable = card || (read === "address" && wordProblem(event.text, ctx.business) !== null);
+        // amount, link or vendor; fix round 6b, EN574: a long house number is no phone number); one that fails is asked for again. Fix round
+        // 6b (EN574 point 2): what is held and spoken is the address alone, without the caller's leading yes, correction or filler words
+        const held = addressWords(event.text);
+        const unspeakable = card || (read === "address" && addressProblem(held, ctx.business) !== null);
         // fix rounds 1 and 2 (EN556 M1, EN559 R1, R2): the caller is looking it up: the address stays open, with one short line
         if (read === "stall") {
           say(LINES.takeYourTime);
@@ -437,7 +439,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         }
         // RXb-3 (NI5): the address is kept for the message and the booking's read-back; the caller hears "Thanks." Fix round 5 (EN569): the
         // contact's field is written only after the caller's yes to a read-back that holds it (in the booking's yes below)
-        s.address = event.text.trim();
+        s.address = held;
         say(LINES.thanks);
         // C345: the booking that waited for it goes on to its read-back
         const choice = s.bookAfter;
@@ -462,8 +464,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           // address is read back again, a correction with none asks for it; the old address is never booked or written
           if (pending.address !== null && (correctsAddress(event.text) || addressTurn(event.text) === "address")) {
             s.address = null;
-            if (addressTurn(event.text) === "address" && wordProblem(event.text, ctx.business) === null) {
-              s.address = event.text.trim();
+            const held = addressWords(event.text);
+            if (addressTurn(event.text) === "address" && addressProblem(held, ctx.business) === null) {
+              s.address = held;
               bookChoice(pending.choice);
             } else {
               s.bookAfter = pending.choice;
@@ -796,6 +799,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       case "collect":
         if (call.input.kind === "address") {
           s.collecting = { kind: "address" };
+          s.addressAskedAgain = false; // fix round 6b (EN574 point 3): each new address question asks once more
           return say(LINES.address);
         }
         if (s.collecting?.kind === "phone") return; // m-r4: the keypad number already open keeps its digits, with no prompt over the typing
