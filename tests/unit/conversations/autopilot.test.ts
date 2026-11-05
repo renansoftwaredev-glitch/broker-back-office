@@ -164,6 +164,8 @@ describe("what the thread shows staff", () => {
       "The business hours",
     ]);
     expect(sourceWords({ keys: ["thread.messages"], messages: [1] }, null)).toEqual(["The last message in this conversation"]);
+    // Task RXc-4: the receptionist's knowledge (Settings, Receptionist knowledge)
+    expect(sourceWords({ keys: ["thread.messages", "business.knowledge"], messages: [1] }, null)).toEqual(["The last message in this conversation", "The receptionist's knowledge"]);
     expect(sourceWords(null, "Ann")).toEqual([]);
     expect(sourceWords({ keys: ["unknown.key"], messages: [] }, "Ann")).toEqual([]);
   });
