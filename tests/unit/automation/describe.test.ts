@@ -148,6 +148,10 @@ const NOT_REASONS: Record<string, string> = {
   CL013: "a forward number the call rule refuses, on save (Task C174, C169)",
   // Task R4b-4: Settings, Phone numbers (phone_number_label_set, phone_number_default_set), said by CODE_MESSAGES; never a run's reason
   PN001: "the no-oracle refusal of a number the member does not reach",
+  // Task RXd-4: Bring your own number (number_port_start, number_port_step_set), said by CODE_MESSAGES; never a run's reason
+  PN002: "a porting checklist for a funding or credit-repair client",
+  PN003: "the cancel step marked done before test calls pass",
+  PN004: "test calls undone while the cancel step is done",
   // Task R4c-2: the AI replies settings (ai_replies_set, business_hours_set), said by CODE_MESSAGES; never a run's reason
   AR001: "AI replies switched on for a client they are never for",
   AR002: "Auto-pilot switched on before 20 suggested replies were sent (EN339)",

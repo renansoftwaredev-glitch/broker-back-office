@@ -134,6 +134,8 @@ insert into receptionist_knowledge (client_id, kind, body) select id, 'note', 'P
 -- the receptionist's knowledge gaps (Task RXc-2; written by definers only): one per client, from its call's session
 insert into receptionist_gaps (client_id, question, key_sha256, source, session_id)
   select client_id, 'Do you work Sundays?', sha256('do you work sundays'), 'voice', id from receptionist_sessions;
+-- the porting checklist (Task RXd-4; written by definers only): one step per client, not done
+insert into number_port_steps (client_id, number, step) select id, '+18135550142', 'forwarding' from clients;
 -- saved replies and Send later (Task R4a-2): one of each per client (the message above made a conversation per contact)
 insert into snippets (client_id, name, body) select id, 'Hello', 'Hi there' from clients;
 insert into scheduled_messages (client_id, conversation_id, contact_id, channel, body, send_at, created_by)
