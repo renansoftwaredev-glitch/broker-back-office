@@ -56,7 +56,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
           <Switch
             id="auto-pilot"
             label="Auto-pilot for texts"
-            note="Answers texts as the business during business hours, through every sending rule. A text that comes while closed waits for the opening, up to 12 hours. Hands a conversation to a person when it should."
+            note="Answers texts as the business during business hours, through every sending rule. It answers from the conversation, your business details and your receptionist knowledge. A text that comes while closed waits for the opening, up to 12 hours. Hands a conversation to a person when it should."
             checked={on.autoPilot}
             disabled={off(on.autoPilot) || (!unlocked && !on.autoPilot)}
             onChange={(value) => save({ ...on, autoPilot: value }, value ? "Auto-pilot is on." : "Auto-pilot is off.")}
@@ -89,7 +89,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
             <ul className="ml-5 list-disc text-muted-foreground">
               <li>the contact asks for a person</li>
               <li>it is unsure, or a reply would break a rule</li>
-              <li>money, prices, dates or funding come up</li>
+              <li>money, prices, discounts, offers, dates or funding come up</li>
               <li>{`it has replied ${AUTO_PER_DAY} times today in that conversation`}</li>
               <li>a text has waited 12 hours for business hours</li>
             </ul>

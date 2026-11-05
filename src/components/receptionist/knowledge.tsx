@@ -69,7 +69,7 @@ type Editing = { kind: "faq" | "note"; entry: KnowledgeRow | null; gap?: GapRow;
 
 const TONE: Record<KnowledgeStatus, ChipTone> = { active: "success", off: "neutral", failed: "danger" };
 const count = (n: number) => n.toLocaleString("en-US");
-const CHECKS = "No prices, links, phone numbers or promises: anything like that is refused.";
+const CHECKS = "No prices, discounts, offers, links, phone numbers or promises: anything like that is refused."; // Ruling EN584 (C1)
 const SOURCE_ICON = { voice: Phone, autopilot: MessageSquare, chat: MessagesSquare } as const;
 
 export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, gaps, moreGaps, facts }: {
@@ -267,14 +267,14 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, ga
       <div className="flex flex-col gap-2">
         <h2 id="knowledge-title" className="section-title">Knowledge</h2>
         <p className="meta max-w-prose">
-          The receptionist answers callers only from what is here and your business details. When it can&apos;t answer, it passes the question to
-          your team. It never says a price on a call.
+          The receptionist (on calls) and Auto-pilot (in texts) answer only from what is here and your business details. When they can&apos;t
+          answer, they pass the question to your team. They never say a price, a discount or an offer.
         </p>
         <Room used={used} />
       </div>
 
       <Part id="gaps" title="Questions it couldn't answer" focusable
-        note="Asked on calls and by text, with no answer here yet. Add an answer and the receptionist uses it from its next call.">
+        note="Asked on calls and by text, with no answer here yet. Add an answer and it is used from the next call or text.">
         {gaps.length === 0 ? (
           <EmptyState icon={CircleHelp} title="No questions waiting">When the receptionist can&apos;t answer a question, it shows here.</EmptyState>
         ) : (
@@ -498,7 +498,7 @@ function EntryDialog({ clientId, editing, onClose, onDone }: { clientId: number;
         {!gap && (
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="entry-on" defaultChecked={entry ? entry.status !== "off" : true} className="mt-0.5 size-4 shrink-0 accent-primary" />
-            <span>The receptionist uses it on calls</span>
+            <span>Used on calls and in automatic texts</span>
           </label>
         )}
         <FormError id="entry-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />

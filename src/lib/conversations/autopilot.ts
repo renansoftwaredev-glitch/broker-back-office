@@ -17,7 +17,9 @@
 //  * Task RXc-2 (spec rx-receptionist-spec.md §8.6): a handover for "unsure" also notes the burst's texts as a knowledge gap (masked, by the
 //    receptionist's one gap writer), after the handover and beside it: a note that fails is logged and changes nothing Auto-pilot does or sends.
 //  * Task RXc-4 (spec §8.6): its model call also reads the receptionist's knowledge (loadKnowledge: the facts read live, never a price, the
-//    entries that are on, checked again, within the budget), as data inside the input tags (runAiStep's "business.knowledge").
+//    entries that are on, checked again, within the budget), as data inside the input tags (runAiStep's "business.knowledge"). Fix round 1
+//    (Ruling EN584): money and offer terms hand over as a topic (touchesTopic), each reply passes the receptionist's word checks too, and a
+//    reply replyProblem refuses notes no gap.
 // Logs are codes and ids only.
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
@@ -29,6 +31,7 @@ import { claimProblems } from "@/lib/funding/claims";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import type { Providers } from "@/lib/automation/run";
 import type { Database } from "@/lib/database.types";
+import { wordProblem } from "@/lib/receptionist/checks";
 import { noteGap } from "@/lib/receptionist/gaps";
 import { loadKnowledge } from "@/lib/receptionist/knowledge";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
@@ -162,14 +165,15 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   const prospect = runIds.length > 0
     && (must(await db.select("outbound_runs", "id").in("id", runIds).eq("kind", "prospecting").limit(1), "check the lead's run") as unknown[]).length > 0;
   if (switches.auto_pilot && pauseOf({ aiPause: pause.ai_pause, aiPausedAt: pause.ai_paused_at, lastStaffAt, now }) === null) {
-    const handover = async (reason: HandoverReason): Promise<Outcome> => {
+    // Ruling EN584 (RXc-4 review I1): `gap` false for a failed check (replyProblem's refusal): handed over the same, never a gap
+    const handover = async (reason: HandoverReason, gap = reason === "unsure"): Promise<Outcome> => {
       must(
         await db.rpc("ai_reply_handover", { p_conversation_id: row.conversation_id, p_reason: reason, p_title: `Reply to ${firstName ?? "this contact"}: ${HANDOVER_WORDS[reason]}`, p_key: String(newest.id) }),
         "hand the conversation over",
       );
       // Task RXc-2: the question it could not answer, as a knowledge gap: the texts since the business last wrote, oldest first (fix round 1,
       // EN542 m2: texts only, an email in the burst left out; cut, the newest words are kept), linked to the newest text
-      if (reason === "unsure") {
+      if (gap) {
         const texts = inBurst.filter((m) => m.channel === "sms").map((m) => m.body ?? "");
         const noted = await noteGap(db, texts.toReversed().join(" "), { source: "autopilot", messageId: newest.id });
         if (!noted.ok) log.error("engine: a question Auto-pilot could not answer was not noted", { code: noted.code, clientId: row.client_id, conversationId: row.conversation_id });
@@ -202,10 +206,15 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     }
     await spent(out);
     if (out.handover) return handover(out.handover);
+    // Ruling EN584: a money or offer term is a topic (touchesTopic holds moneyTerms, C1); a day or time the thread does not hold is unsure,
+    // a failed check, so no gap (I1)
     const problem = replyProblem(out.output, input["thread.messages"] ?? "", input["business.hours"] ?? "");
-    if (problem) return handover(problem);
-    // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes)
-    if (claims(out.output)) return handover("claim");
+    if (problem) return handover(problem, false);
+    // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes). Ruling EN584
+    // (C1, spec §8.1): the receptionist's word checks (checks.ts), one set: a claim, a tool or AI word, a vendor or "bot" is a claim; an amount
+    // in digits or words, a link, an email or a phone number breaks a rule
+    const word = wordProblem(out.output, client.name);
+    if (word) return handover(word === "amount" || word === "link" ? "checks" : "claim");
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== row.client_id) return "skipped";
     const result = await sendOneOff(

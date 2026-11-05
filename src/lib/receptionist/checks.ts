@@ -5,7 +5,7 @@
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
 import { DIGIT_RUN } from "./numbers";
-import { PERSON_PHRASES, replyProblem, touchesTopic } from "@/lib/conversations/autopilot-rules";
+import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 
 // ---------------------------------------------------------------- what the receptionist may say
@@ -21,19 +21,21 @@ const NUMBER_WORD =
   "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|few|couple|several|half)";
 const SPOKEN_AMOUNT = new RegExp(`\\b${NUMBER_WORD}(?:[\\s-]+(?:and[\\s-]+)?${NUMBER_WORD})*[\\s-]+(?:dollars?|bucks|cents?|grand)\\b|\\d[\\d,.]*\\s*(?:cents?|grand)\\b`, "i");
 
-export type WordProblem = "claims" | "vendor" | "bot" | "amount" | "link";
+export type WordProblem = "claims" | "vendor" | "bot" | "amount" | "link" | "money";
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The first word check a line fails, or null: a promise or a tool word (claimProblems, TOOL_WORDS), a vendor, "bot" or "robot", an amount
- *  in digits or words, a link, email or phone number. The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). */
-export function wordProblem(text: string, business = ""): WordProblem | null {
+ *  in digits or words, a link, email or phone number; with `money` (what the knowledge keeps, Ruling EN584 C1), then a money or offer term
+ *  (moneyTerms, the test every check shares). The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). */
+export function wordProblem(text: string, business = "", money = false): WordProblem | null {
   const own = business.trim() ? text.replace(new RegExp(escape(business.trim()), "gi"), " ") : text;
   if (claimProblems(own).length > 0) return "claims";
   if (vendorProblem(own) || SPEECH_VENDOR.test(own)) return "vendor";
   if (BOT.test(own)) return "bot";
   if (AMOUNT.test(own) || SPOKEN_AMOUNT.test(own)) return "amount";
   if (linkLike(own) !== null) return "link";
+  if (money && moneyTerms(own)) return "money";
   return null;
 }
 

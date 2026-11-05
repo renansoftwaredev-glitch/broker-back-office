@@ -1,6 +1,6 @@
 // Task RXc-1 (spec rx-receptionist-spec.md §8.2, §8.6, §10.7; EN514 Q2): the receptionist's knowledge base.
 //  * The checks every stored fact passes (RC009): the receptionist's own word checks (wordProblem: no promise, tool or AI word, vendor, "bot",
-//    amount in digits or words, link, email or phone number). The app checks before it saves, and loadKnowledge checks again before the
+//    amount in digits or words, link, email or phone number; Ruling EN584: no money or offer term). The app checks before it saves, and loadKnowledge checks again before the
 //    model reads anything, so a row saved around the app (a member can call the save directly) never reaches a caller.
 //  * A page of the client's own site, read with the audit's reader (robots.txt, the SSRF guard, size and time limits, redirects within the
 //    site only): its title and its visible text outside the menus, header, footer and forms, sentence by sentence; a sentence that fails a
@@ -22,10 +22,14 @@ import { KNOWLEDGE_BUDGET, type KnowledgeKind, lengthWords, PAGE_CHARS, TITLE_MA
 
 // ---------------------------------------------------------------- the checks
 
+// Ruling EN584 (RXc-4 review C1): every check of what the knowledge keeps (an entry on save and on load, a page's sentences, the facts' names)
+// is wordProblem with its money and offer terms: no discount, special, offer, percentage or financing ever enters the knowledge
+const problemOf = (text: string, business: string) => wordProblem(text, business, true);
+
 /** The first word problem among an entry's texts (RC009), or null. The business's own name is not checked. */
 export function entryProblem(texts: readonly (string | null | undefined)[], business: string): WordProblem | null {
   for (const text of texts) {
-    const problem = text ? wordProblem(text, business) : null;
+    const problem = text ? problemOf(text, business) : null;
     if (problem) return problem;
   }
   return null;
@@ -109,13 +113,13 @@ export function keptPage(html: string, business: string): { title: string | null
     let started = false; // a sentence of this line is kept: the next joins it with a space, else it starts a new line
     for (const sentence of sentences(line)) {
       const next = body ? `${body}${started ? " " : "\n"}${sentence}` : sentence;
-      if (next.length > PAGE_CHARS || wordProblem(next, business)) continue;
+      if (next.length > PAGE_CHARS || problemOf(next, business)) continue;
       body = next;
       started = true;
     }
   }
   const named = title ? cut(title, TITLE_MAX) : null;
-  return { title: named && !wordProblem(named, business) ? named : null, body };
+  return { title: named && !problemOf(named, business) ? named : null, body };
 }
 
 export type PageRead = { ok: true; url: string; title: string | null; body: string } | { ok: false; code: string };
@@ -146,7 +150,7 @@ export type BusinessFacts = {
 /** The facts the brain gets: a service or a calendar whose name fails a word check is left out. Fix round 1 (EN537, m7): the Knowledge
  *  screen shows these same ones. */
 export function keptFacts(facts: BusinessFacts): BusinessFacts {
-  const ok = (name: string) => wordProblem(name, facts.business) === null;
+  const ok = (name: string) => problemOf(name, facts.business) === null;
   return { ...facts, services: facts.services.filter((s) => ok(s.name)), calendars: facts.calendars.filter((c) => ok(c.name)) };
 }
 

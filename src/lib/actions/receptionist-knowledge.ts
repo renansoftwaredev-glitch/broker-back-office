@@ -56,6 +56,7 @@ const WORDS = {
   bot: 'Answers can\'t say "bot" or "robot".',
   amount: "Answers can't hold prices or amounts of money.",
   link: "Answers can't hold links, email addresses or phone numbers.",
+  money: "Answers can't hold discounts, specials, offers, percentages or financing.", // Ruling EN584 (C1)
 } as const;
 function problemWords(value: string, business: string): string | null {
   const problem = entryProblem([value], business);

@@ -41,8 +41,19 @@ const PERSON = new RegExp(`\\b(?:${PERSON_PHRASES.join("|")})\\b`, "i");
 const TOPIC =
   /\$|\bhow much\b|\b(?:price|prices|pricing|cost|costs|fee|fees|charge|charges|pay|paying|payment|payments|refund|refunds|invoice|invoices|bill|billing|quote|quotes|estimate|estimates|discount|deposit|money|financing|finance|loan|loans|credit|funding|fund|lender|expensive|inexpensive|cheap|cheaper|cheapest|afford|affordable|rate|rates|dollar|dollars|budget|cash)\b|\bfree\b(?!\s+to\b)/i;
 
+// Ruling EN584 (RXc-4 review C1): the money and offer terms, the one test every check shares: Auto-pilot's burst (beforeCall) and replies
+// (replyProblem), through touchesTopic; the receptionist's sentences and the caller's money question, through voiceTopic, which alone takes
+// out the words of the client's own active service names (§8.5); and what the knowledge keeps (knowledge.ts). Percent and "% off", APR,
+// discounts, specials, offers, deals, complimentary, bucks, cents, financing, lending, payment plans, coupons, promotions and rebates, in
+// their usual forms. Not counted: the verb "offer" after its subject or a helper ("we offer boiler repair", "do you offer ..."), and "deal
+// with". Accepted on the safe side: "special" anywhere ("a special request"), "Apr" as April, "Bucks County", "lend a hand".
+const MONEY_TERMS =
+  /%|\bper\s?cent(?:s|age|ages)?\b|\ba\.?p\.?r\b\.?(?!\p{L})|\bhalf[\s-]off\b|\bdiscount(?:s|ed|ing)?\b|\bspecials?\b|\boffer(?:s|ed|ing|ings)?\b|\bdeals?\b|\bcomplimentary\b|\bbucks?\b|\bcents?\b|\bfinanc(?:e|es|ed|ing|ial|ially)\b|\blend(?:s|ing|er|ers)?\b|\bpayment\s+plans?\b|\bcoupons?\b|\bpromo(?:s|tion|tions|tional)?\b|\brebates?\b/iu;
+const OFFER_VERB = /\b(?:we|you|they|i|also|do|does|did|can|could|still|now|not|to)\s+offer(?:s|ed|ing)?\b|\bdeal(?:s|t|ing)?\s+with\b/gi;
+export const moneyTerms = (text: string) => MONEY_TERMS.test(text.replace(OFFER_VERB, " "));
+
 export const asksForPerson = (text: string) => PERSON.test(text);
-export const touchesTopic = (text: string) => TOPIC.test(text);
+export const touchesTopic = (text: string) => TOPIC.test(text) || moneyTerms(text);
 
 /** The handover decided before any AI call, or null: a person first, then a topic, then the day's limit. */
 export function beforeCall({ burst, autoToday }: { burst: string[]; autoToday: number }): HandoverReason | null {
@@ -56,10 +67,11 @@ const DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday";
 const MONTHS = "january|february|march|april|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
 // review m3: relative times too ("this afternoon", "in an hour", "noon")
 const RELATIVE = "today|tonight|tomorrow|next week|this (?:morning|afternoon|evening|weekend|week)|noon|midnight|in an hour|in a few (?:minutes|hours)|in \\d+ (?:min(?:ute)?s?|h(?:ou)?rs?)";
-const WHEN = new RegExp(`\\b(?:${DAYS}|${MONTHS}|${RELATIVE})\\b|\\bmay \\d|\\b\\d{1,2}(?::\\d{2})?\\s?(?:a\\.?m\\.?|p\\.?m\\.?)|\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`, "gi");
+// Ruling EN584 (RXc-4 review M1): a day name in the plural too ("closed on Sundays")
+const WHEN = new RegExp(`\\b(?:(?:${DAYS})s?|${MONTHS}|${RELATIVE})\\b|\\bmay \\d|\\b\\d{1,2}(?::\\d{2})?\\s?(?:a\\.?m\\.?|p\\.?m\\.?)|\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`, "gi");
 const norm = (text: string) => text.toLowerCase().replace(/[\s.]/g, "");
 
-const CALENDAR = new RegExp(`^(?:${DAYS}|${MONTHS})$`, "i");
+const CALENDAR = new RegExp(`^(?:(?:${DAYS})s?|${MONTHS})$`, "i");
 
 // re-review r1-1: a sentence that states the business's hours, and one that promises a visit. Task RXa-2 (NI8, C178): VISIT also holds
 // "send someone out", "head over" and "swing by", and feeds only replyProblem's hours rule (the receptionist's sentence check too): it holds
