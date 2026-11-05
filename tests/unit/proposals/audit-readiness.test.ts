@@ -1,8 +1,13 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { ProposalView } from "@/components/proposal-view";
 import { applyAuditToDraft, type AuditForProposal, auditForProposal } from "@/lib/business-audit/for-proposal";
 import { buildReadiness } from "@/lib/business-audit/readiness";
 import type { InterviewAnswers } from "@/lib/business-audit/readiness-registry";
-import { type BuildInput, buildProposal, factsCheck, TIME_HOURS_HIDDEN, TIME_WITH_ROLE_PRICES } from "@/lib/proposals/build";
+import {
+  type BuildInput, buildProposal, factsCheck, NO_TIME, NOT_COUNTED, type ProposalContent, SECTION_TITLES, TIME_HOURS_HIDDEN, TIME_WITH_ROLE_PRICES,
+} from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
 import type { ProposalDraft } from "@/lib/proposals/draft";
 import type { SourceRef } from "@/lib/proposals/figures";
@@ -81,6 +86,12 @@ test("Use audit findings never overwrites a staff hours or wage the user typed, 
   // each on its own: a typed wage keeps the hours' prefill, and typed hours keep the wage's
   expect(applyAuditToDraft({ ...draft, staff_hours: "90" }, feedOf(false), CATALOG).draft).toMatchObject({ staff_hours: "90", figures: { cost_per_hour: { value: "22.00" } } });
   expect(applyAuditToDraft({ ...typed, staff_hours: "" }, feedOf(true), CATALOG).draft).toMatchObject({ staff_hours: "130", figures: { cost_per_hour: { value: "31.25" } } });
+  // M1: a typed 0 is a figure, not a blank, for each field on its own
+  for (const shown of [false, true]) {
+    expect(applyAuditToDraft({ ...draft, staff_hours: "0" }, feedOf(shown), CATALOG).draft, `shown ${shown}`).toMatchObject({ staff_hours: "0", figures: { cost_per_hour: { value: "22.00" } } });
+    const zeroWage = { ...draft, figures: { ...draft.figures, ...own({ cost_per_hour: "0" }) } };
+    expect(applyAuditToDraft(zeroWage, feedOf(shown), CATALOG).draft, `shown ${shown}`).toMatchObject({ staff_hours: "130", figures: { cost_per_hour: { value: "0" } } });
+  }
 });
 
 test("an audit with no readiness part prefills nothing", () => {
@@ -123,6 +134,8 @@ test("case 1: no audit, or an audit with no readiness part: the time section, he
     expect(r.warnings.filter((w) => WARNINGS.includes(w))).toEqual([]);
   }
   for (const r of [before, none]) expect(r.warnings.filter((w) => WARNINGS.includes(w))).toEqual([]);
+  // I1: no case 1 snapshot carries the marker, so it reads and renders as every snapshot already saved
+  for (const r of [before, none, build(null), build({ ...feedOf(false), id: 10 })]) expect("time_left_out" in r.content!).toBe(false);
 });
 
 test.each([
@@ -133,13 +146,46 @@ test.each([
   const r = build(feedOf(shown));
   const c = r.content!;
   expect([c.time, c.headline.hours, c.proposal_targets.hours_base]).toEqual([null, null, null]);
+  expect(c.time_left_out).toBe(true); // I1: the view can tell this from a time estimate switched off
   expect(r.warnings.filter((w) => WARNINGS.includes(w))).toEqual([warning]);
   expect(r.blockers).toEqual([]);
   expect(factsCheck(c)).toEqual([]);
   // the rest of the snapshot is today's: the money, its totals and break-even, the headline's money and software, the sources
   const b = before.content!;
-  expect({ ...c, time: b.time, headline: { ...c.headline, hours: b.headline.hours }, proposal_targets: { ...c.proposal_targets, hours_base: b.proposal_targets.hours_base } }).toEqual(b);
+  const same = { ...c, time: b.time, time_left_out: undefined, headline: { ...c.headline, hours: b.headline.hours }, proposal_targets: { ...c.proposal_targets, hours_base: b.proposal_targets.hours_base } };
+  expect(same).toEqual(b);
   expect(r.warnings.filter((w) => !WARNINGS.includes(w))).toEqual(before.warnings);
+});
+
+// M3 with I1's gate: a pack with no time estimate (visit) never has a time section, so nothing is left out: no warning and no marker
+test("a readiness part on a pack with no time estimate adds no warning and no marker", () => {
+  const visit = roiPack("visit");
+  expect(visit.roi.estimates.some((e) => e.section === "time")).toBe(false);
+  for (const shown of [false, true]) {
+    const r = buildProposal({ ...input(feedOf(shown), { pack_key: "visit", show_estimates: {} }), pack: visit });
+    const plain = buildProposal({ ...input(feedOf(null), { pack_key: "visit", show_estimates: {} }), pack: visit });
+    expect(r.warnings.filter((w) => WARNINGS.includes(w)), `shown ${shown}`).toEqual([]);
+    expect("time_left_out" in r.content!, `shown ${shown}`).toBe(false);
+    expect(r).toEqual(plain);
+  }
+});
+
+// I1: the prospect's page (and the editor's preview) in cases 2 and 3 read the glance cell's "Not counted yet" under Time given back, never
+// NO_TIME; a null time section without the marker (case 1 with the time estimate switched off, and every snapshot already saved) reads as today
+test("the view: Time given back reads Not counted yet with the marker, and NO_TIME without it", () => {
+  const timeSection = (content: ProposalContent) => {
+    const html = renderToStaticMarkup(createElement(ProposalView, { content, validUntil: "2026-11-08" }));
+    const at = html.indexOf(`<span>${SECTION_TITLES.time}</span>`);
+    return html.slice(at, html.indexOf("</section>", at)).replace(/<[^>]+>/g, "");
+  };
+  for (const shown of [false, true]) {
+    const words = timeSection(build(feedOf(shown)).content!);
+    expect(words, `shown ${shown}`).toBe(`${SECTION_TITLES.time}${NOT_COUNTED}`);
+  }
+  const off = build(feedOf(null), { show_estimates: {} }).content!; // case 1, the time estimate switched off (PG5b)
+  expect(off.time).toBeNull();
+  expect(timeSection(off)).toBe(`${SECTION_TITLES.time}${NO_TIME.replaceAll("'", "&#x27;")}`);
+  expect(NOT_COUNTED).toBe("Not counted yet"); // the glance cell's words, unchanged
 });
 
 test("no readiness figure enters money in any case, also once the owner's own hours and wage are prefilled", () => {

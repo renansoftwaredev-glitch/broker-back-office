@@ -1,7 +1,7 @@
 import { expect, type Locator, test } from "@playwright/test";
 import { buildReadiness } from "../../src/lib/business-audit/readiness";
 import type { InterviewAnswers } from "../../src/lib/business-audit/readiness-registry";
-import { buildProposal, DEAD_LINK_MESSAGE, SECTION_TITLES, TIME_HOURS_HIDDEN, type ProposalContent } from "../../src/lib/proposals/build";
+import { buildProposal, DEAD_LINK_MESSAGE, NO_TIME, NOT_COUNTED, SECTION_TITLES, TIME_HOURS_HIDDEN, type ProposalContent } from "../../src/lib/proposals/build";
 import { CATALOG } from "../../src/lib/proposals/catalog";
 import type { SourceRef } from "../../src/lib/proposals/figures";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
@@ -22,6 +22,8 @@ import {
   seedSentProposal,
   setProposalLink,
 } from "./users";
+
+const AR5_SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ar-5"; // the ledger's design record: never staged
 
 // This spec's own agency and members, each with their own TOTP factor (F16). The shared local agency's Plans and prices are never touched.
 const ownerEmail = "e2e-proposals@example.com";
@@ -710,8 +712,14 @@ test.describe.serial("proposals", () => {
       await expect(check).toContainText("Using 1 finding from the audit.");
       await expect(hours).toHaveValue("90"); // typed first: kept
       await expect(wage).toHaveValue("22.00"); // blank: the owner's own wage
+      // fix round 1 M2: the status names what was filled
+      await expect(check.getByRole("status")).toHaveText("Added 1 finding and 0 tools from the audit. Filled in the hourly wage from the owner interview. Save to keep them.");
       const before = page.getByRole("list", { name: "Before you send" });
       await expect(before.getByRole("listitem").filter({ hasText: TIME_HOURS_HIDDEN })).toHaveText(`Check: ${TIME_HOURS_HIDDEN}`);
+      // fix round 1 I1: the preview's Time given back reads the glance cell's words, never "needs your team's hours"
+      const time = page.getByRole("region", { name: "Preview" }).getByRole("region", { name: new RegExp(`^\\d\\d ${SECTION_TITLES.time}$`) });
+      await expect(time).toContainText(NOT_COUNTED);
+      await expect(time).not.toContainText(NO_TIME);
       await axe(page);
       // used again with the staff hours cleared: they take the owner's 130 a month, and the wage now filled stays
       await hours.fill("");
@@ -720,7 +728,14 @@ test.describe.serial("proposals", () => {
       await check.getByRole("button", { name: /^Use audit findings \(reviewed / }).click();
       await expect(hours).toHaveValue("130");
       await expect(wage).toHaveValue("31.25");
+      await expect(check.getByRole("status")).toHaveText("Added 1 finding and 0 tools from the audit. Filled in the staff hours from the owner interview. Save to keep them.");
       await expect(before.getByRole("listitem").filter({ hasText: TIME_HOURS_HIDDEN })).toHaveCount(1);
+      // the design record: the preview's Time given back in case 2, at 1440 and 390
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(time).toContainText(NOT_COUNTED);
+        await time.screenshot({ path: `${AR5_SHOTS}/preview-time-case-2-${width}.png`, animations: "disabled" });
+      }
     });
 
     // FR33: the funding pack is internal, so the industry picker never offers it. Its ROI block stays in code, and the unit tests still
