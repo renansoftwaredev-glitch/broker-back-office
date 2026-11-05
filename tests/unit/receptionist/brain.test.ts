@@ -1011,7 +1011,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
     ["Give me 2 minutes", "stall"],
     ["Hold on 1 second", "stall"],
     ["1 sec", "stall"],
-    ["Can you call me back in 5 minutes?", "stall"],
+    ["Can you call me back in 5 minutes?", "message"], // fix round 3 (EN566 Nit 3): a call back is a message, before the stall
     ["I'd rather not give my street address", "ask again"],
     ["I don't want to give out my street", "ask again"],
     ["Not my apartment, I'm at my mom's", "ask again"],
@@ -1025,6 +1025,20 @@ describe("C345: the address before the read-back on a customer-address calendar"
     ["the yellow house on Elm St", "address"],
     ["no", "message"],
     ["I'd rather not say", "message"],
+    // fix round 3 (EN566 Minor 1): a bare "one" is no house number; number words count as a run of two or more, or one other than "one"
+    ["I don't have one", "message"],
+    ["No one is home", "message"],
+    ["Hold on, I don't have one", "message"],
+    ["Use the one you have on file", "ask again"],
+    ["It's the same one as before", "ask again"],
+    ["Which one?", "ask again"],
+    ["I already gave you one", "ask again"],
+    ["not this one", "message"],
+    ["One Main Street", "address"],
+    ["one oh one Oak Drive", "address"],
+    ["Hold on, one twenty Oak Drive", "address"],
+    // fix round 3 (EN566 Nit 2): stall phrases set aside, a no word with no street word is a no
+    ["Hold on, no, I don't want to", "message"],
   ])("R1: %j reads as %s", (where, read) => {
     expect(READ(where)).toBe(read);
   });
