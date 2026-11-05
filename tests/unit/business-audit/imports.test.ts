@@ -27,6 +27,16 @@ test("no business-audit file imports a texting or calling provider", () => {
   expect(bad).toEqual([]);
 });
 
+// Carry C369 (AR-5): the audit code takes the proposal's shared words from their own leaf module, never from the proposal builder, so the
+// builder may import audit code (for-proposal.ts imports report.ts, which imports readiness.ts) without an import loop.
+const valueImportOf = (spec: string) => new RegExp(`import\\s+(?!type\\s)[^;]*?from\\s+["']${spec.replaceAll("/", "\\/")}["']`);
+test("no business-audit file imports the proposal builder except for its types", () => {
+  const files = globSync("src/{lib/business-audit,components/business-audit}/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/"));
+  expect(files.filter((file) => valueImportOf("@/lib/proposals/build").test(readFileSync(file, "utf8")))).toEqual([]);
+  expect(valueImportOf("@/lib/proposals/build").test('import {\n  TEXTING_WAIT,\n} from "@/lib/proposals/build";')).toBe(true);
+  expect(valueImportOf("@/lib/proposals/build").test('import type { BuildInput } from "@/lib/proposals/build";')).toBe(false);
+});
+
 test("the scan catches each refused import", () => {
   for (const spec of ["@/lib/connectors/twilio/sms", "@/lib/calls/dial", "@/lib/conversations/send", "@/lib/automation/providers", "@/lib/actions/messages", "@/lib/actions/calls",
     "@/lib/actions/conversations", "@twilio/voice-sdk", "twilio", "telnyx"]) {

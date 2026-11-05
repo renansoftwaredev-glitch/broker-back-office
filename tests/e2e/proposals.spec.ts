@@ -1,6 +1,9 @@
 import { expect, type Locator, test } from "@playwright/test";
-import { buildProposal, DEAD_LINK_MESSAGE, SECTION_TITLES, type ProposalContent } from "../../src/lib/proposals/build";
+import { buildReadiness } from "../../src/lib/business-audit/readiness";
+import type { InterviewAnswers } from "../../src/lib/business-audit/readiness-registry";
+import { buildProposal, DEAD_LINK_MESSAGE, SECTION_TITLES, TIME_HOURS_HIDDEN, type ProposalContent } from "../../src/lib/proposals/build";
 import { CATALOG } from "../../src/lib/proposals/catalog";
+import type { SourceRef } from "../../src/lib/proposals/figures";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
@@ -672,6 +675,52 @@ test.describe.serial("proposals", () => {
       await axe(prospect);
       await prospect.setViewportSize({ width: 390, height: 844 });
       expect(await prospect.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    });
+
+    // Task AR-5 (ai-readiness-spec.md revision 2.1 §10.3; M4: the frozen report is seeded directly): a reviewed audit whose report has page 2
+    // (the owner interview's readiness part, hours switch off). "Use audit findings" fills only blank figures with the owner's own (130 hours
+    // a month, $22 an hour), never one typed first, and Before you send says why Time given back is left out.
+    test("Use audit findings fills the blank staff hours and wage from page 2, keeps a typed one, and warns that Time given back is left out", async ({ page }) => {
+      const deal = await seedDeal(clientId, { name: "Gulf Air deal", stageKey: "discovery_held", custom: { industry: "HVAC" }, company: "Gulf Air", contactFirst: "Lee", contactLast: "Park", ownerEmail: owner.email });
+      const sources: SourceRef[] = [{ name: "The pages of your site we read", url: "https://gulf-e2e.example/", date: "Oct 20, 2026", kind: "what we observed" }];
+      const answers: InterviewAnswers = {
+        office_hours_week: 30, wage: 22, tasks: ["answering", "quotes"], hours_answering: 10, hours_quotes: 3, first_task: "quotes", business_line: "business_number",
+        customer_records: "software", list_export: "yes", price_list: "yes", handover_person: "yes", kickoff: "yes", goal: "money",
+      };
+      const readiness = buildReadiness({ answers, business_type: "job_estimate", told_on: "Oct 20, 2026", shown: false, open_gaps: [], cite: (ref) => sources.push(ref) });
+      const report = {
+        v: 1, business: "Gulf Air", url: "https://gulf-e2e.example/", city: null, checked_on: "2026-10-20", prepared_by: "E2E Agency",
+        glance: { gaps: 1, save: null, largest_gain: null }, needs: [], gains: [], not_checked: [], more: 0, method: "How we checked: what each gap names.", evidence_page: null,
+        lacks: [{ n: 1, key: "no_online_booking", sentence: "We did not find a way to book online on the 4 pages we read.", source: 1 }],
+        save: [], save_total: null, save_total_unit: null, sources, readiness,
+      };
+      localQuery(`
+        insert into public.business_audits (client_id, company_id, url, status, started_at, reviewed_at, report)
+        select o.client_id, o.company_id, 'https://gulf-e2e.example/', 'done', now() - interval '1 day', now(), '${JSON.stringify(report).replaceAll("'", "''")}'::jsonb
+        from public.opportunities o where o.id = ${deal} returning id`);
+      await loginWithMfa(page, owner);
+      await page.goto(`/clients/${clientId}/opportunities/${deal}/proposal`);
+      await hydrated(page);
+      const hours = page.getByLabel("Staff hours a month on phones and follow-up");
+      const wage = page.getByLabel("Hourly wage ($)");
+      const check = page.getByRole("group", { name: "Business check" });
+      await hours.fill("90");
+      await expect(wage).toHaveValue("");
+      await check.getByRole("button", { name: /^Use audit findings \(reviewed / }).click();
+      await expect(check).toContainText("Using 1 finding from the audit.");
+      await expect(hours).toHaveValue("90"); // typed first: kept
+      await expect(wage).toHaveValue("22.00"); // blank: the owner's own wage
+      const before = page.getByRole("list", { name: "Before you send" });
+      await expect(before.getByRole("listitem").filter({ hasText: TIME_HOURS_HIDDEN })).toHaveText(`Check: ${TIME_HOURS_HIDDEN}`);
+      await axe(page);
+      // used again with the staff hours cleared: they take the owner's 130 a month, and the wage now filled stays
+      await hours.fill("");
+      await wage.fill("31.25");
+      await check.getByRole("button", { name: "Stop using the audit findings" }).click();
+      await check.getByRole("button", { name: /^Use audit findings \(reviewed / }).click();
+      await expect(hours).toHaveValue("130");
+      await expect(wage).toHaveValue("31.25");
+      await expect(before.getByRole("listitem").filter({ hasText: TIME_HOURS_HIDDEN })).toHaveCount(1);
     });
 
     // FR33: the funding pack is internal, so the industry picker never offers it. Its ROI block stays in code, and the unit tests still
