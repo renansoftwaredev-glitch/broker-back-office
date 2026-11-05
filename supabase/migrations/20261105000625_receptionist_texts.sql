@@ -24,8 +24,9 @@
 --  * public.receptionist_text_held (service role): on any hold or block, the team task with the request (what was asked for, which link),
 --    once a call and kind, for the contact's owner, else the person who takes the receptionist's messages, else the agency's first owner; no
 --    due date (EN545). Nothing is queued to send later (NI3).
---  * public.receptionist_texts_page (anon, the public page /b/<booking slug>/texts that the texting campaign cites, Nm5): the business's name,
---    and nothing else; null for an unknown slug, a client in Deleted, a funding, credit-repair or healthcare client.
+--  * public.receptionist_texts_page (service role, for the public page /b/<booking slug>/texts that the texting campaign cites, Nm5, read as
+--    the booking page reads its own: anon executes proposal_view only, Ruling 52): the business's name, and nothing else; null for an unknown
+--    slug, a client in Deleted, a funding, credit-repair or healthcare client.
 --  * Carry C345: public.receptionist_find_times re-made (a new column, so dropped first) with `address`, a time on a customer-address
 --    calendar, so the receptionist asks for the address before the read-back; public.receptionist_book re-created from its newest body
 --    (20261104180214_receptionist_booking.sql) refuses such a calendar with no address (BK005, as the booking page). Grants restated.
@@ -50,8 +51,8 @@ create index receptionist_text_consents_client_id_contact_id_idx on private.rece
 alter table private.receptionist_text_consents enable row level security; -- no policy: closed even if a grant ever slips
 revoke all on private.receptionist_text_consents from public, anon, authenticated, service_role;
 
--- The gate's check of a receptionist's text: the call's yes for this contact and the phone it goes to, its session live and its call not
--- over, fewer than 3 texts sent.
+-- The gate's check of a receptionist's text: the call's yes for this contact and the phone it goes to, its session not ended and its call
+-- not over, fewer than 3 texts sent (only receptionist_text_begin writes a yes, and only for a live session's own contact).
 create function private.receptionist_text_ok(p_client_id bigint, p_contact_id bigint, p_phone text, p_session uuid) returns boolean
 language sql stable set search_path = ''
 as $$
@@ -60,7 +61,7 @@ as $$
     join public.receptionist_sessions s on s.id = t.session_id and s.client_id = t.client_id
     join public.calls c on c.id = s.call_id and c.client_id = s.client_id
     where t.client_id = p_client_id and t.session_id = p_session and t.contact_id = p_contact_id
-      and s.kind = 'live' and s.ended_at is null and s.contact_id = p_contact_id and c.duration_seconds is null
+      and s.ended_at is null and c.duration_seconds is null
       and t.phone_sha256 = private.phone_hash(p_phone) and t.texts_sent < 3);
 $$;
 revoke execute on function private.receptionist_text_ok(bigint, bigint, text, uuid) from public, anon, authenticated, service_role;
@@ -598,14 +599,11 @@ begin
          >= (select s.sms_per_day from public.messaging_settings s where s.client_id = p_client_id) then
     return jsonb_build_object('go', false, 'decision', 'block', 'reason', 'LAST_TEXT');
   end if;
-  -- Task RXb-2 (NI3): the call's texts are counted here, after the gate's send and under the contact's lock, never in the gate and never on a
-  -- hold: at most 3 a call
+  -- Task RXb-2 (NI3): the call's texts are counted here, after the gate's send and under the contact's lock (so the gate's "fewer than 3"
+  -- holds), never in the gate and never on a hold
   if v_session is not null then
     update private.receptionist_text_consents t set texts_sent = t.texts_sent + 1
-    where t.client_id = p_client_id and t.session_id = v_session and t.contact_id = p_contact_id and t.texts_sent < 3;
-    if not found then
-      return jsonb_build_object('go', false, 'decision', 'block', 'reason', 'NO_CONSENT', 'fallback', 'task');
-    end if;
+    where t.client_id = p_client_id and t.session_id = v_session and t.contact_id = p_contact_id;
   end if;
 
   -- the redact_message trigger stores the masked copy (Task 5)
@@ -747,8 +745,8 @@ as $$
   where p_slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and c.booking_slug = p_slug and c.deleted_at is null
     and not private.status_only_sms(c.id) and not private.pack_hipaa(c.id);
 $$;
-revoke execute on function public.receptionist_texts_page(text) from public, anon, authenticated, service_role;
-grant execute on function public.receptionist_texts_page(text) to anon;
+revoke execute on function public.receptionist_texts_page(text) from public, anon, authenticated;
+grant execute on function public.receptionist_texts_page(text) to service_role;
 
 -- ---------------------------------------------------------------- C345: find_times says a time is at the caller's address
 

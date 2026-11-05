@@ -120,6 +120,9 @@ const ALLOWED = [
   // link's ids and decide everything, the cross-client claims (holds that ran out, refunds due), and each booking's own client through
   // scopedDb; pinned in BOOKING_PAY_DIRECT_CALLS
   "src/lib/booking/pay.ts",
+  // Task RXb-2: the receptionist's public texting page (/b/<booking slug>/texts, no user, as the booking page): one definer,
+  // receptionist_texts_page, which takes the slug and answers the business's name or nothing; pinned with the text tool's test below
+  "src/lib/booking/texts-page.ts",
   // Task R6a-2: the outreach worker runs without a user (pg_cron, the worker secret). Its route hands the service role to the job registry;
   // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
   // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS
@@ -502,7 +505,7 @@ test("receptionist_field_set, receptionist_workflow_start, receptionist_find_tim
 // team task; both service role only, revoked from members) is named in one place, its live text tool, through the session's scopedDb (the
 // definers check the session, its generation and its client again); the text itself goes through the one-off path with that scopedDb. The
 // file never holds the service role, and reads only the client's sending rules through that scopedDb. The public consent page reads its
-// one definer (receptionist_texts_page) as anon, never with the service role.
+// one definer (receptionist_texts_page) through src/lib/booking/texts-page.ts only, as the booking page reads its own.
 test("receptionist_text_begin and receptionist_text_held are called only from the receptionist's live text tool, through the session's scopedDb", () => {
   const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
   for (const name of ["receptionist_text_begin", "receptionist_text_held"]) {
@@ -515,7 +518,8 @@ test("receptionist_text_begin and receptionist_text_held are called only from th
   const page = files.filter((f) => f.startsWith("src/app/(public)/b/[client]/texts/")).sort();
   expect(page).toEqual(["src/app/(public)/b/[client]/texts/not-found.tsx", "src/app/(public)/b/[client]/texts/page.tsx"]);
   for (const f of page) expect(SERVICE_ROLE.test(readFileSync(f, "utf8")), f).toBe(false);
-  expect(readFileSync(page[1]!, "utf8")).toMatch(/createAnonSupabase\(\)\.rpc\("receptionist_texts_page"/);
+  const file = "src/lib/booking/texts-page.ts";
+  expect(serviceRoleUses(file, readFileSync(file, "utf8"))).toEqual(["src/lib/booking/texts-page.ts: rpc receptionist_texts_page"]);
 }, 30_000);
 
 // Task R6b-1 (EN428 C4, C5): outreach_check_save, the checks' one writer (service role only, revoked from members), is named in one place,

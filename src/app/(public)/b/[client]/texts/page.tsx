@@ -1,26 +1,16 @@
 import { MessageSquareText } from "lucide-react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { cache } from "react";
 import { BusinessBar } from "@/components/booking/business-bar";
+import { textsPageBusiness as businessOf } from "@/lib/booking/texts-page";
 import { LINES } from "@/lib/receptionist/lines";
 import { TEXT_SAMPLE } from "@/lib/receptionist/texts";
-import { createAnonSupabase } from "@/lib/supabase/anon";
 
 // /b/<booking slug>/texts (Task RXb-2; spec rx-receptionist-spec.md §10.8, §20 item 4; Nm5): the page a client's texting campaign cites for
 // sign-ups by phone call. It shows the business's name, the question the receptionist asks before any text, what the texts are and what the
 // first one looks like with its opt-out line. Nothing private: no number, address, person or record. No session: receptionist_texts_page
-// runs as anon and answers the name only, or nothing (an unknown slug, a client in Deleted, one the receptionist never texts for), which
-// reads the same "not available" page.
-
-const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const businessOf = cache(async (slug: string): Promise<string | null> => {
-  if (!SLUG.test(slug) || slug.length > 60) return null;
-  const { data, error } = await createAnonSupabase().rpc("receptionist_texts_page", { p_slug: slug });
-  if (error) throw Object.assign(new Error("Could not read the texting page"), { code: error.code });
-  const business = (data as { business?: unknown } | null)?.business;
-  return typeof business === "string" && business.trim() !== "" ? business : null;
-});
+// (service role, src/lib/booking/texts-page.ts) answers the name only, or nothing (an unknown slug, a client in Deleted, one the
+// receptionist never texts for), which reads the same "not available" page.
 
 export async function generateMetadata({ params }: PageProps<"/b/[client]/texts">): Promise<Metadata> {
   const business = (await businessOf((await params).client)) ?? notFound();

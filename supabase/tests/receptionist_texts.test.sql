@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(74);
+select plan(76);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -23,7 +23,7 @@ end $$;
 --    text from the number the call came in on; send_gate gate 3 accepts the call's yes only for a send naming that same live session, to
 --    the same contact and phone, at most 3 (counted by message_begin after a send, never on a hold); a workflow never carries it.
 --  * receptionist_text_held: the team task with the request on any hold or block, once a call and kind.
---  * receptionist_texts_page (anon): the public page by the client's booking slug shows the business name and nothing else.
+--  * receptionist_texts_page (service role, the booking page's way): the public page by the client's booking slug shows the business name and nothing else.
 -- Fixtures (superuser, C296; rolled back at the end): agency 1 (owner O, staff M who takes the receptionist's messages, staff P who owns Ann).
 -- Harbor Air (A; texting approved): numbers PN1 (+13125550100, the campaign lists phone-call sign-ups) and PN2 (+13125550109, not listed);
 -- Ann +13125550111 (P's), Bea +13125550122, both in a zone where texts may go now; calendars general (no service, made first) and visit
@@ -136,7 +136,7 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, 
   array[false, false, true, false, false, true], 'the two text definers are the service role''s only');
 select is((select array_agg(has_function_privilege(r, 'public.receptionist_texts_page(text)', 'execute') order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),
-  array[true, false, false], 'the public page''s read is anon''s only, as a link page''s');
+  array[false, false, true], 'the public page''s read is the service role''s only, as the booking page''s (anon runs proposal_view only, Ruling 52)');
 select is((select array_agg(has_function_privilege(r, 'private.receptionist_text_ok(bigint, bigint, text, uuid)', 'execute') order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, false], 'the gate''s session check is no API role''s');
@@ -208,6 +208,12 @@ select is(pg_temp.went(pg_temp.text((select bea from fx), jsonb_build_object('re
   'another contact with this call''s yes: refused');
 select throws_ok(format($$select pg_temp.text(%s, jsonb_build_object('receptionist_session', gen_random_uuid()))$$, (select ann from fx)),
   '22023', 'a receptionist''s text goes from the number the call came in on', 'a session that is no call''s: refused');
+-- the gate itself: a send naming a session is held to the call's yes, which covers a transactional text only
+select is(array[private.send_gate((select a from fx), (select ann from fx), 'email', 'transactional', null, null, null, true, now(),
+                                  jsonb_build_object('receptionist_session', (select s1 from s))) ->> 'reason',
+                private.send_gate((select a from fx), (select ann from fx), 'sms', 'marketing', null, null, null, true, now(),
+                                  jsonb_build_object('receptionist_session', (select s1 from s))) ->> 'reason'],
+  array['NO_CONSENT', 'NO_CONSENT'], 'the gate takes the call''s yes for a transactional text only, never an email or a marketing text');
 select throws_ok(format($$select pg_temp.text(%s, jsonb_build_object('receptionist_session', %L, 'user_id', '11111111-1111-1111-1111-111111111111'))$$,
                         (select ann from fx), (select s1 from s)), '22023', 'a receptionist''s text is the call''s own, from server code only',
   'a person''s send never carries a session');
@@ -316,7 +322,7 @@ select throws_ok(format('select public.receptionist_text_held(%s, %L, 1, ''invoi
 
 -- ---------------------------------------------------------------- the public page by the booking slug (Nm5)
 
-set local role anon;
+set local role service_role;
 select is(public.receptionist_texts_page((select slug from fx)), '{"business": "Harbor Air"}'::jsonb, 'the page shows the business''s name and nothing else');
 select is(public.receptionist_texts_page('no-such-business'), null, 'an unknown slug shows nothing');
 select is(public.receptionist_texts_page((select f_slug from fx)), null, 'a funding client has no page (the receptionist never texts for it)');
@@ -325,6 +331,9 @@ select is(public.receptionist_texts_page(''), null, 'nor an empty slug');
 reset role;
 set local role authenticated;
 select throws_ok(format('select public.receptionist_texts_page(%L)', (select slug from fx)), '42501', null, 'a signed-in caller cannot call it');
+reset role;
+set local role anon;
+select throws_ok(format('select public.receptionist_texts_page(%L)', (select slug from fx)), '42501', null, 'nor anon (Ruling 52)');
 reset role;
 
 select * from finish();
