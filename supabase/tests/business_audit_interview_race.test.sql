@@ -165,12 +165,12 @@ select is((select array_agg(r order by r) from unnest(array['anon', 'authenticat
 
 -- Fix round 1 (Ruling EN590, review M2): the lock comes before the open check in each body. One session cannot race itself, so the order is
 -- read from the function source: with the lock after business_audit_open, a save could pass the check while the audit is in review, wait
--- for the freeze, then write to a frozen audit (the lost edit C358 closes). Task AR-4b (C376): the statement's own "for share;", so a comment
--- holding those words above the open check cannot pass it.
-select ok((select position('for share;' in p.prosrc) between 1 and position('private.business_audit_open' in p.prosrc)
+-- for the freeze, then write to a frozen audit (the lost edit C358 closes). Task AR-4b (C376, fix round 1 N1): the statement's own tail,
+-- "p_client_id for share;", so a comment holding "for share;" above the open check cannot pass it.
+select ok((select position('p_client_id for share;' in p.prosrc) between 1 and position('private.business_audit_open' in p.prosrc)
            from pg_proc p where p.oid = 'public.business_audit_interview_save(bigint, bigint, text, jsonb, text, boolean, boolean, boolean)'::regprocedure),
   'the save takes its FOR SHARE lock before it reads whether the audit is open');
-select ok((select position('for share;' in p.prosrc) between 1 and position('private.business_audit_open' in p.prosrc)
+select ok((select position('p_client_id for share;' in p.prosrc) between 1 and position('private.business_audit_open' in p.prosrc)
            from pg_proc p where p.oid = 'public.business_audit_interview_clear(bigint, bigint)'::regprocedure),
   'the clear takes its FOR SHARE lock before it reads whether the audit is open');
 

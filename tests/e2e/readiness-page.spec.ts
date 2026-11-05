@@ -84,10 +84,24 @@ const FULL_ANSWERS = {
   business_line: "personal_cell", customer_records: "paper", card_payments: "square", accounting: "nowhere_yet", list_export: "no", marketing_consent: "no",
   price_list: "no", review_link: "no", handover_person: "no", approver: "nobody_yet", accountant: "no", kickoff: "no", goal: "time",
 };
+// Fix round 1 (review I1): the longest page 2 we know of. Fewer short tasks than the full caps, so the 8 printed lines carry the most workflow
+// text (19 wrapped lines against 13), all four headings, a groundwork line and the books line; every rule and blocker failing, switched on,
+// no wage. Re-run it whenever a workflow line, a task or a cap changes. The name is the longest an audit takes (companyName, 200 characters).
+const LONGEST_TASKS = ["scheduling", "billing", "reviews", "messages", "new_leads", "residents", "answering", "bookkeeping", "money_reports"];
+const LONGEST_ANSWERS = {
+  ...FULL_ANSWERS, tasks: LONGEST_TASKS, ...Object.fromEntries(TASK_KEYS.map((t) => [`hours_${t}`, undefined])),
+  ...Object.fromEntries(LONGEST_TASKS.map((t) => [`hours_${t}`, t === "bookkeeping" ? 9 : 2])),
+};
+const LONGEST = "E2E Plan Gulf Coast Property Management, Maintenance, Repairs and Tenant Services for Apartments, Condominiums, Townhomes and Homes in Sarasota, Manatee and Charlotte Counties of SW Florida LLC (Demo)";
+let longestPath = "";
 function cleanup() {
   localQuery(`delete from public.contacts where last_name = 'Plan (Demo)' returning id`);
-  localQuery(`delete from public.companies where client_id = ${clientId} and name in ('${SHOP}', '${FULL}') returning id`); // audits and interviews go with them
+  localQuery(`delete from public.companies where client_id = ${clientId} and name in ('${SHOP}', '${FULL}', '${LONGEST}') returning id`); // audits and interviews go with them
 }
+// a finished interview, as the definer leaves one (superuser; the audit is this spec's own)
+const seedInterview = (path: string, answers: object) =>
+  localQuery(`insert into public.business_audit_interviews (client_id, audit_id, status, business_type, answers, how, owner_agreed_at, not_health_at, finished_at)
+    values (${clientId}, ${auditOf(path)}, 'done', 'property', '${JSON.stringify(answers)}'::jsonb, 'phone', now(), now(), now()) returning id`);
 
 test.describe.serial("page 2, Your time-back plan", () => {
   test.beforeAll(async () => {
@@ -106,8 +120,11 @@ test.describe.serial("page 2, Your time-back plan", () => {
     const [full] = localQuery<{ id: number }>(`insert into public.companies (client_id, name) values (${clientId}, '${FULL}') returning id`);
     fullPath = seedAudit(full!.id, null);
     seedGaps(auditOf(fullPath), full!.id);
-    localQuery(`insert into public.business_audit_interviews (client_id, audit_id, status, business_type, answers, how, owner_agreed_at, not_health_at, finished_at)
-      values (${clientId}, ${auditOf(fullPath)}, 'done', 'property', '${JSON.stringify(FULL_ANSWERS)}'::jsonb, 'phone', now(), now(), now()) returning id`);
+    seedInterview(fullPath, FULL_ANSWERS);
+    const [longest] = localQuery<{ id: number }>(`insert into public.companies (client_id, name) values (${clientId}, '${LONGEST}') returning id`);
+    longestPath = seedAudit(longest!.id, null);
+    seedGaps(auditOf(longestPath), longest!.id);
+    seedInterview(longestPath, LONGEST_ANSWERS);
   });
   test.afterAll(async () => {
     await deleteOpportunitiesNamed(DEAL);
@@ -233,6 +250,31 @@ test.describe.serial("page 2, Your time-back plan", () => {
     }
   });
 
+  // fix round 1 (review I1): the longest page 2 we know of, with a 200-character name, still prints on one sheet
+  test("the longest page 2, frozen with the switch on: two Letter pages, so page 2 is one", async ({ page }) => {
+    test.setTimeout(120_000);
+    expect(LONGEST.length).toBe(200);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, admin);
+    await open(page, `${longestPath}?hours=1`);
+    const review = page.getByRole("region", { name: "Review and freeze the report" });
+    await expect(review.getByRole("checkbox", { name: SWITCH })).toBeChecked();
+    await review.getByRole("button", { name: "Freeze report" }).click();
+    await expect(page.getByText(/^Reviewed .+\. The report is frozen\.$/)).toBeVisible({ timeout: 20_000 });
+    expect(frozenPart(longestPath)).toEqual({ shown: true, part: true });
+    await open(page, `${longestPath}/report`);
+    const printed = page.getByRole("region", { name: TITLE });
+    // what makes it the longest: all four headings, a groundwork line, the books line, every workflow line whole
+    for (const words of [READINESS_WORDS.windows.first_30, READINESS_WORDS.windows.days_31_60, READINESS_WORDS.windows.days_61_90, READINESS_WORDS.groundwork,
+      READINESS_WORDS.books, "and 1 more task we plan with you", "Bookkeeping: receipts, supplier bills, matching payments", READINESS_WORDS.closing]) {
+      await expect(printed).toContainText(words);
+    }
+    await expect(printed.getByRole("heading", { level: 2 })).toHaveText(`${READINESS_WORDS.title}: ${LONGEST}`);
+    expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
+    await shot(page, "report-longest-1440");
+    expect(await letterPages(page, "report-longest"), "page 1 and page 2, each one Letter page").toBe(2);
+  });
+
   test("an old report without readiness prints one page as before; with the evidence page ticked, it follows page 2", async ({ page }) => {
     await loginWithMfa(page, admin);
     const copy = (report: string) => {
@@ -240,9 +282,13 @@ test.describe.serial("page 2, Your time-back plan", () => {
         select client_id, company_id, url, 'done', ${report}, now() from public.business_audits where id = ${auditOf(fullPath)} returning id`);
       return `/clients/${clientId}/business-audits/${row!.id}/report`;
     };
+    // fix round 1 (review M4): a report frozen before AR-4a has no readiness key and lists only page 1's own sources
     await open(page, copy("report - 'readiness'"));
     await expect(page.getByRole("heading", { level: 1, name: /^Business check: / })).toBeVisible();
     await expect(page.getByRole("region", { name: TITLE })).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText(/What you told us|BLS/);
+    await expect(page.getByRole("article").locator("footer ol > li")).toHaveText([/^The pages of your site we read, /]);
+    await expect(page.getByRole("article").locator("footer ol > li")).toHaveAttribute("value", "1");
     expect(await letterPages(page, "report-old")).toBe(1);
     await open(page, copy(`jsonb_set(report, '{evidence_page}', '[{"sentence": "We found no Google listing for the business.", "source": 1}]')`));
     await expect(page.getByRole("region", { name: TITLE })).toBeVisible();

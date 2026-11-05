@@ -77,7 +77,16 @@ test("a tool whose cheaper plan is unverified counts nothing and cites no source
 
 test("a tool on a planned module is listed, not counted", () => {
   const r = report(build(audit([tool("Calendly", "Calendly")]), { modules: live("crm") }));
-  expect(r.save[0]).toMatchObject({ tool: "Calendly", counted: false, reason: "Replaced when calendar and booking ship" });
+  expect(r.save[0]).toMatchObject({ tool: "Calendly", counted: false, reason: "replaced once ours is ready" });
+});
+
+// Task AR-4b fix round 1, carry C379 (EN595): the reason named the module's roadmap ("Replaced when the AI receptionist ship"), which the
+// report's own word check refuses, so an audit that saw an answering service could not be frozen. It now names no module.
+test("a checked replace row on a planned module freezes, and its reason names no module and no AI word", () => {
+  const built = build(audit([tool("Goodcall", "Goodcall")]), { modules: live("crm") });
+  expect(built.blockers).toEqual([]);
+  expect(built.report!.save[0]).toMatchObject({ tool: "Goodcall", counted: false, reason: "replaced once ours is ready" });
+  expect(built.report!.save[0]!.reason).not.toMatch(/\bAI\b|receptionist|ship/);
 });
 
 test("a V tool on a live module counts its lowest price, labelled if you pay for it", () => {

@@ -91,18 +91,22 @@ describe("page 2 prints only with a readiness part (§10.1)", () => {
 });
 
 describe("page 2's layout and words (§10.1, §11)", () => {
-  test("the header, then the lead line first, then the tiles, the areas and the label, in READINESS_WORDS's words", () => {
-    const text = page2(render(OFF));
+  // fix round 1 (M1): §10.1's order puts the not-a-prediction label after How we worked it out, before Not a promise and the sources
+  test.each([["off", OFF], ["on", ON]] as const)("§10.1's order, in READINESS_WORDS's words, switched %s", (_, r) => {
+    const text = page2(render(r));
+    const p = r.readiness!;
     const order = [
       `${READINESS_WORDS.title}: Sunrise Coast Property Management and Maintenance Services (Demo)`,
       READINESS_WORDS.from_call("Nov 5, 2026"), READINESS_WORDS.prepared_by("Trifecta (Demo)"), READINESS_WORDS.lead,
-      OFF.readiness!.tile.text, OFF.readiness!.dated.text, "Your team's work Ready after setup", "Your tools Groundwork first",
-      READINESS_WORDS.label("Nov 5, 2026"), READINESS_WORDS.plan, READINESS_WORDS.build_label,
+      p.tile.text, p.dated.text, "Your team's work Ready after setup", "Your tools Groundwork first",
+      READINESS_WORDS.plan, READINESS_WORDS.build_label, READINESS_WORDS.we_build, READINESS_WORDS.method_heading, READINESS_WORDS.method,
+      ...(p.formula ? [p.formula] : []), READINESS_WORDS.label("Nov 5, 2026"), p.hours ? READINESS_WORDS.closing : READINESS_WORDS.not_a_promise,
+      `${READINESS_WORDS.sources} What you told us on our call`,
     ];
     const at = order.map((s) => text.indexOf(s));
     expect(at.every((n) => n >= 0), JSON.stringify(order.filter((_, i) => at[i]! < 0))).toBe(true);
     expect(at).toEqual([...at].sort((a, b) => a - b));
-    expect(text.indexOf(READINESS_WORDS.lead)).toBeLessThan(text.indexOf(OFF.readiness!.tile.text)); // the lead line before the tiles (N1)
+    expect(text.indexOf(READINESS_WORDS.lead)).toBeLessThan(text.indexOf(p.tile.text)); // the lead line before the tiles (N1)
   });
 
   test("the plan at full caps: Before we start and its overflow, the windows, the Start here marks, the groundwork fixes, the overflow, the notes", () => {
@@ -211,4 +215,12 @@ describe("sources: each page lists its own, by explicit number (C373)", () => {
     expect(built.report!.readiness!.sources).toEqual([11, 12]);
     expect(built.warnings.join(" ")).not.toMatch(/the page has room for/);
   });
+});
+
+// fix round 1 (M3): page 1 prints no Sources heading when it has no entries of its own (here every listed source is page 2's)
+test("page 1 with no sources of its own prints no Sources heading, and page 2 prints its own", () => {
+  const html = render(frozen(FULL, { audit: audit([]) }));
+  expect(html.slice(0, html.indexOf("data-readiness-page"))).not.toContain(">Sources<");
+  expect(html.match(/>Sources</g)).toHaveLength(1);
+  expect(render(OFF).match(/>Sources</g)).toHaveLength(2); // page 1's own source, then page 2's
 });

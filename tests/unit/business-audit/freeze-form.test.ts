@@ -30,3 +30,12 @@ test("with no finished interview there is no page 2, so no switch", () => {
   expect(html).not.toContain(SWITCH);
   expect(box(html)).toBe("");
 });
+
+// fix round 1 (M2): with a finished interview the evidence page prints after page 2, so its box no longer says "on a second page"
+test("the evidence page's box holds with or without page 2", () => {
+  for (const readiness of [true, false]) {
+    const html = form({ readiness });
+    expect(html).toContain("Include the evidence page (the gaps past the first 6, on a page of its own after the report)");
+    expect(html).not.toContain("second page");
+  }
+});
