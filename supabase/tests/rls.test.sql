@@ -190,6 +190,8 @@ insert into business_audit_tests (client_id, audit_id, channel, to_number, place
   select client_id, audit_id, 'call', '+12125550100', now(), 'rang_out', id from business_audit_evidence;
 insert into business_audit_observations (client_id, audit_id, check_key, field, value, seen_at, evidence_id)
   select client_id, audit_id, 'reviews', 'rating', '4.5', now(), id from business_audit_evidence;
+-- the owner interview (Task AR-1; written by its definers only): one per audit, a draft
+insert into business_audit_interviews (client_id, audit_id) select client_id, id from business_audits;
 insert into business_audit_optouts (agency_id, domain) select id, 'optedout.example' from agencies;
 insert into business_audit_usage (agency_id, month, sku) select id, date_trunc('month', now(), 'UTC')::date, 'places_details_enterprise' from agencies;
 -- internal notes (Task R4a-3; written only through their definer functions): one per conversation, by the client's owner
@@ -640,6 +642,7 @@ select is(
                                  'receptionist_knowledge', -- RXc-1: written by its definers only
                                  'receptionist_gaps', -- RXc-2: written by its definers only
                                  'number_port_steps', -- RXd-4: written by its definers only
+                                 'business_audit_interviews', -- AR-1: written by its definers only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

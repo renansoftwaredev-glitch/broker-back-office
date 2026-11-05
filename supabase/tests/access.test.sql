@@ -172,6 +172,8 @@ insert into business_audit_tests (client_id, audit_id, channel, to_number, place
   select client_id, audit_id, 'call', '+12125550100', now(), 'rang_out', id from business_audit_evidence;
 insert into business_audit_observations (client_id, audit_id, check_key, field, value, seen_at, evidence_id)
   select client_id, audit_id, 'reviews', 'rating', '4.5', now(), id from business_audit_evidence;
+-- the owner interview (Task AR-1; written by its definers only): one per audit, a draft
+insert into business_audit_interviews (client_id, audit_id) select client_id, id from business_audits;
 -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
 -- review and the switch per client
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
