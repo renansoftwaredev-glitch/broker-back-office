@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(86);
+select plan(88);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -216,6 +216,12 @@ select is(private.number_port_note('PIN ' || chr(185) || chr(178) || chr(179) ||
 select is(private.number_port_note('PIN ' || chr(9312) || chr(9313) || chr(9314) || chr(9315)), 'PIN [number removed]', 'circled digits');
 select is(array[private.number_port_note('Acme Phone, account in Ana''s name, Suite 210'), private.number_port_note('Call 3 to 5 pm')],
           array['Acme Phone, account in Ana''s name, Suite 210', 'Call 3 to 5 pm'], 'a suite number and a time range in words are kept');
+-- the hidden characters go before NFKC: a letter and its accent kept apart only by one are joined, so the definer's own write passes the check
+select pg_temp.as_m();
+select lives_ok(format($$select number_port_step_set((select a from fx), '+18135550142', 'carrier', false, %L)$$, 'Ask Rene' || chr(8203) || chr(769)),
+                'a hidden character between a letter and its accent ...');
+reset role;
+select is(pg_temp.note(), 'Ask Ren' || chr(233), '... is stored as the one letter');
 -- fix round 1, M1 (EN553): the table holds every note to the mask's own output, whoever writes it
 select throws_ok($$insert into number_port_steps (client_id, number, step, note) values ((select a from fx), '+18135550177', 'pin', 'PIN 4821')$$, '23514', null,
                  'the table itself refuses a note the mask would change: a PIN ...');
