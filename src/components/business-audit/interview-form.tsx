@@ -337,7 +337,7 @@ export function InterviewForm({ clientId, auditId, industry, industryType, saved
                 return (
                   <li key={field}>
                     {to ? (
-                      <a href={`#${to}`} className="underline underline-offset-2"
+                      <a href={`#${to}`} className="inline-flex min-h-6 items-center rounded-sm underline underline-offset-2 hover:no-underline"
                         onClick={(e) => {
                           e.preventDefault();
                           document.getElementById(to)?.querySelector<HTMLElement>("input")?.focus();
