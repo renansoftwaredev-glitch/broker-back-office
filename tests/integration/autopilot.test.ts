@@ -551,8 +551,8 @@ test("Auto-pilot's new gaps make the client's one Add this answer task; the same
   await asks("Do you clean air ducts?");
   await asks("Do you service boilers?");
   expect((await gaps(c)).map((g) => [g.question, g.times_asked]).sort()).toEqual([["Do you clean air ducts?", 1], ["Do you service boilers?", 2]]);
-  expect(ok(await admin.from("tasks").select("title, assignee_user_id, done_at").eq("client_id", c.clientId).eq("engine_key", "receptionist_gaps"), "read the gaps' task"))
-    .toEqual([{ title: "Add answers to the questions the receptionist couldn't answer", assignee_user_id: owner.id, done_at: null }]);
+  expect(ok(await admin.from("tasks").select("title, engine_key, assignee_user_id, done_at").eq("client_id", c.clientId).like("title", "Add answers%"), "read the gaps' task"))
+    .toEqual([{ title: "Add answers to the questions the receptionist couldn't answer", engine_key: "receptionist_gaps", assignee_user_id: owner.id, done_at: null }]);
 });
 
 test("a team member's reply pauses it in that conversation for 24 hours", async () => {
