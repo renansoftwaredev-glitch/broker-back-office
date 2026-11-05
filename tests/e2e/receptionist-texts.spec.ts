@@ -48,16 +48,16 @@ test.describe.serial("the receptionist's texting page", () => {
     await expect(main).toContainText("Reply STOP to any text");
     // nothing private: no phone number, email, street address or person's name
     expect(await main.innerText()).not.toMatch(/\d{3}[\s.-]?\d{4}|@|\bSt\b|\bAve\b/);
-    // the page is read with the keyboard alone: nothing on it takes focus that cannot be seen
+    // the page is read with the keyboard alone: nothing on it takes focus that cannot be seen (Next's dev tools, a dev server's own, aside)
     for (let i = 0; i < 5; i++) {
       await page.keyboard.press("Tab");
       const hidden = await page.evaluate(() => {
         const a = document.activeElement as HTMLElement | null;
-        if (!a || a === document.body) return false;
+        if (!a || a === document.body || a.tagName === "NEXTJS-PORTAL") return null;
         const r = a.getBoundingClientRect();
-        return r.width === 0 || r.height === 0;
+        return r.width === 0 || r.height === 0 ? a.outerHTML.slice(0, 120) : null;
       });
-      expect(hidden).toBe(false);
+      expect(hidden).toBeNull();
     }
     await checks(page, "the texting page at 375");
     await shot(page, "texts-page-375");
