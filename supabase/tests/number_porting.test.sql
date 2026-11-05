@@ -244,9 +244,10 @@ select is(private.number_port_note('SSN 123 -- 45 -- 6789'), 'SSN [number remove
 select is(private.number_port_note('PIN 1' || repeat(chr(8229), 2) || '2' || repeat(chr(8229), 2) || '3' || repeat(chr(8229), 2) || '4'), 'PIN [number removed]', 'two-dot leaders');
 select is(private.number_port_note('PIN 1' || repeat(chr(768), 4) || '2' || repeat(chr(768), 4) || '3' || repeat(chr(768), 4) || '4'), 'PIN [number removed]', 'four stacked combining marks');
 select is(private.number_port_note('PIN 1' || repeat(chr(10240), 4) || '2' || repeat(chr(10240), 4) || '3' || repeat(chr(10240), 4) || '4'), 'PIN [number removed]', 'four blank braille patterns');
-select is(array_agg(private.number_port_note('PIN 1' || repeat(chr(c), 4) || '2' || repeat(chr(c), 4) || '3' || repeat(chr(c), 4) || '4') order by c),
+-- six of each, more than the gap closes, so only the drop list masks them (pins for mutants D3 to D5)
+select is(array_agg(private.number_port_note('PIN 1' || repeat(chr(c), 6) || '2' || repeat(chr(c), 6) || '3' || repeat(chr(c), 6) || '4') order by c),
           array_fill('PIN [number removed]'::text, array[9]),
-          'four default-ignorable characters between every digit: U+034F, U+061C, U+17B4, U+180B, U+206A, U+FE0F, U+1BCA0, U+1D173, U+E0020')
+          'six default-ignorable characters between every digit: U+034F, U+061C, U+17B4, U+180B, U+206A, U+FE0F, U+1BCA0, U+1D173, U+E0020')
   from unnest(array[847, 1564, 6068, 6155, 8298, 65039, 113824, 119155, 917536]) c;
 select is(private.number_port_note('PIN 1' || chr(8203) || chr(847) || chr(8203) || chr(847) || '2' || chr(8203) || chr(847) || chr(8203) || chr(847) || '3'
                                    || chr(8203) || chr(847) || chr(8203) || chr(847) || '4'), 'PIN [number removed]', 'zero-width spaces and joiners mixed');
