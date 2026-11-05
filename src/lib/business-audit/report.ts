@@ -305,45 +305,71 @@ export function auditFactsCheck(report: AuditReport): string[] {
   return problems;
 }
 
-// Page 2's plain numbers: the tile's and the dated tasks' counts, the build weeks (labelled by "Build times are our estimates."), the whole
-// hours printed beside their labelled values (R1-N6) and the source numbers. Every other number is a labelled figure.
-const PLAIN = new Set(["ready", "after_setup", "groundwork", "count", "weeks", "whole", "sources"]);
-// C364: the owner's own figures, kept for the proposal's prefill (AR-5) whether or not the switch was on; never printed when it is off
-const PREFILL = new Set(["staff_hours_month", "wage_cents"]);
+// Page 2 is judged by where a value sits, never by its shape or by a key name met anywhere (fix round 1, EN590 M1). A place is the path to
+// a value with list positions as "#".
+// The plain numbers: the tile's counts, the dated tasks' count, the source numbers, the build weeks (labelled by "Build times are our
+// estimates.") and the whole hours printed beside their labelled ends (R1-N6).
+const PLAIN = new Set(["tile.ready", "tile.after_setup", "tile.groundwork", "dated.count", "sources.#", "hours.whole.#", "windows.#.lines.#.weeks.#",
+  "groundwork.lines.#.weeks.#", "windows.#.lines.#.hours.whole.#", "groundwork.lines.#.hours.whole.#"]);
+// §8.2, §8.4: the hours and money ends, each an assumption that keeps its formula and cites no source (PG5)
+const ASSUMED = new Set(["hours.low", "hours.high", "money.low", "money.high", "windows.#.lines.#.hours.low", "windows.#.lines.#.hours.high",
+  "groundwork.lines.#.hours.low", "groundwork.lines.#.hours.high"]);
+// a rate: the owner's wage (business), or a BLS median (sourced, or computed from the yearly one, C364) citing a source page 2 lists
+const RATE = "money.rates.#.rate";
+// C364: the owner's own figures, at the top level only, kept for the proposal's prefill (AR-5) whether or not the switch was on
+const OWN = new Set(["staff_hours_month", "wage_cents"]);
 const TOLD = "what you told us";
+const isFigure = (v: unknown): boolean => v !== null && typeof v === "object" && "value" in v;
 
 /**
- * AR-4a (§10.1, §19 "Unit (AR-4a)"): page 2's own reasons not to freeze. Every number is a labelled figure or one of PLAIN; an assumption
- * keeps its formula and cites no source (PG5); with the switch off, no hours or money and no formula line (the owner's own figures exempt,
- * as their own); every sentence and formula passes readinessWordProblems (claimProblems, vendorProblem, the money stems, the owner's choice
- * labels); the tile counts the areas' levels; the part cites only listed sources, each what you told us or a published one (the outside-
- * source check above refuses a published one naming AI, a tool or a vendor, so neither share study can be cited, I1). Money is never
- * recomputed from the frozen two-decimal hours: AR-3b's values are the truth (C364).
+ * AR-4a (§8.2, §8.4, §10.1, §19 "Unit (AR-4a)"): page 2's own reasons not to freeze.
+ *  * With the switch off: no hours, money or formula line anywhere, in any form (C364: the owner's own two figures stay, at the top level).
+ *  * Every number is a labelled figure in its place, or one of PLAIN. Shown hours and money carry both labelled ends, each an assumption
+ *    with its formula and no source (PG5); a rate is the owner's wage or a published median citing a source page 2 lists; a figure anywhere
+ *    else is refused.
+ *  * Every sentence and formula passes readinessWordProblems (claimProblems, vendorProblem, the money stems, the owner's choice labels).
+ *  * The tile counts the areas' levels.
+ *  * The part lists only listed sources, each what you told us or a published one cited by its figures; the outside-source check above also
+ *    refuses a published one naming AI, a tool or a vendor (I1), and no study can be cited under any name, since no hours figure may cite.
+ * Money is never recomputed from the frozen two-decimal hours: AR-3b's values are the truth (C364).
  */
 function readinessProblems(part: ReadinessPart, sources: readonly SourceRef[], inRange: (n: number | undefined) => boolean, labelled: (l: Labelled | null, what: string) => void): string[] {
   const problems: string[] = [];
   const words: string[] = [];
-  let hidden = !part.shown && part.formula !== null;
-  const figure = (l: Labelled, key: string) => {
+  const cited = new Set<number>();
+  const lines = [...part.windows.flatMap((w) => w.lines), ...part.groundwork.lines];
+  if (!part.shown && (part.hours != null || part.money != null || part.formula != null || lines.some((l) => l.hours != null))) {
+    problems.push("Page 2 shows hours or money, but the switch to show them is off.");
+  }
+  for (const h of [part.hours, part.money, ...lines.map((l) => l.hours)]) {
+    if (h != null && (!isFigure(h.low) || !isFigure(h.high))) problems.push("Page 2 prints hours or money without both labelled ends.");
+  }
+  const figure = (l: Labelled, at: string, place: string) => {
     labelled(l, "A page 2 figure");
-    if (l.kind === "assumption" && !l.formula) problems.push("An assumption on page 2 has no formula.");
-    if (l.kind === "assumption" && l.source !== undefined) problems.push("An assumption on page 2 cites a source.");
-    if (l.kind === "sourced" && !part.sources.includes(l.source!)) problems.push("A page 2 figure cites a source page 2 does not list.");
-    if (!part.shown && !(PREFILL.has(key) && l.kind === "business")) hidden = true;
     if (l.formula) words.push(l.formula);
+    if (l.source !== undefined) cited.add(l.source);
+    if (OWN.has(place)) {
+      if (l.kind !== "business") problems.push("The owner's own figures on page 2 must be labelled as theirs.");
+    } else if (ASSUMED.has(place)) {
+      if (l.kind !== "assumption") problems.push("Page 2's hours and money read as an assumption only.");
+      else if (!l.formula) problems.push("An assumption on page 2 has no formula.");
+      else if (l.source !== undefined) problems.push("An assumption on page 2 cites a source.");
+    } else if (place === RATE) {
+      if (l.kind !== "business" && l.kind !== "sourced" && l.kind !== "computed") problems.push("A page 2 rate is neither the owner's wage nor a published median.");
+      else if (l.kind !== "business" && !part.sources.includes(l.source!)) problems.push("A page 2 figure cites a source page 2 does not list.");
+    } else problems.push(`A page 2 figure is where no figure goes (${at}).`);
   };
-  const walk = (v: unknown, key: string): void => {
+  const walk = (v: unknown, path: (string | number)[]): void => {
     if (typeof v === "string") words.push(v);
     else if (typeof v === "number") {
-      if (!PLAIN.has(key)) problems.push(`A number on page 2 has no label (${key}).`);
-    } else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+      if (!PLAIN.has(path.map((k) => (typeof k === "number" ? "#" : k)).join("."))) problems.push(`A number on page 2 has no label (${path.join(".")}).`);
+    } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, [...path, i]));
     else if (v !== null && typeof v === "object") {
-      if ("value" in v) figure(v as Labelled, key);
-      else for (const [k, x] of Object.entries(v)) walk(x, k);
+      if ("value" in v) figure(v as Labelled, path.join("."), path.map((k) => (typeof k === "number" ? "#" : k)).join("."));
+      else for (const [k, x] of Object.entries(v)) walk(x, [...path, k]);
     }
   };
-  walk(part, "");
-  if (hidden) problems.push("Page 2 shows hours or money, but the switch to show them is off.");
+  walk(part, []);
   for (const text of words) for (const p of readinessWordProblems(text)) problems.push(`${p}: ${text}`);
   const count = (level: string) => part.areas.filter((a) => a.level === level).length;
   const { ready, after_setup, groundwork, text: tile } = part.tile;
@@ -354,6 +380,7 @@ function readinessProblems(part: ReadinessPart, sources: readonly SourceRef[], i
   for (const n of part.sources) {
     if (!inRange(n)) problems.push("Page 2 cites a source that is not listed.");
     else if (sources[n - 1]!.kind !== TOLD && sources[n - 1]!.kind !== SOURCED) problems.push("Page 2 cites a source that is neither what you told us nor a published source.");
+    else if (sources[n - 1]!.kind === SOURCED && !cited.has(n)) problems.push("Page 2 lists a published source none of its figures cites.");
   }
   return problems;
 }

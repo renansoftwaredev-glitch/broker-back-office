@@ -353,7 +353,11 @@ export async function freezeAuditReport(input: z.input<typeof freezeSchema>): Pr
     const { error } = await scopedDb(createAdminSupabase(), data.clientId).rpc("business_audit_review", {
       p_audit_id: data.auditId, p_report: built.report as unknown as Json, p_user_id: userId, p_interview_updated_at: orNull(read.interview?.savedAt),
     });
-    if (error) throw dbFailure(error, "freeze the report");
+    if (error) {
+      // fix round 1 (EN590, M3): BA013 asks the reviewer to check the preview, so the page shows the interview as stored now first
+      if (error.code === "BA013") refresh();
+      throw dbFailure(error, "freeze the report");
+    }
     return done(true as const);
   });
 }
