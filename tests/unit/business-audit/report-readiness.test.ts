@@ -215,6 +215,8 @@ describe("auditFactsCheck walks page 2 (§10.1, §19 'Unit (AR-4a)')", () => {
     const TILE = "Page 2's tile does not count the areas' levels.";
     expect(auditFactsCheck(withPart(on, { tile: { ...p.tile, ready: p.tile.ready + 1 } }))).toContain(TILE);
     expect(auditFactsCheck(withPart(on, { tile: { ...p.tile, text: "5 ready · 0 after setup · 0 groundwork first" } }))).toContain(TILE);
+    // the counts and their words wrong together: the words agree with the counts, the counts not with the areas
+    expect(auditFactsCheck(withPart(on, { tile: { ready: 5, after_setup: 0, groundwork: 0, text: "5 ready · 0 after setup · 0 groundwork first" } }))).toContain(TILE);
   });
 
   // I1: both studies behind the share name "AI", so the report's outside-source check refuses a part citing either
