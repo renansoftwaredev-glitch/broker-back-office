@@ -128,7 +128,7 @@ describe("moneyTerms: money and offer terms, shared by every check", () => {
   // Fix round 3 (EN589 K1, K3, K4, C372): a payment without "$", the repayment period, down-payment slang, lease and approval wording
   it("a monthly payment, the repayment period, little down, rent or lease to own, monthly terms, get approved, pre-approved", () => {
     for (const text of ["As low as 99 a month.", "Only 49 per month.", "Plans from 49 a month.", "Just 39/mo on new systems.", "From 59 monthly.", "Up to 60 months on new systems.",
-      "Terms up to 120 months.", "Take up to 5 years to repay.", "Little down, low monthly.", "Low down, low monthly.", "Rent to own is available.", "Lease to own a new system.",
+      "Terms up to 120 months.", "Take up to 5 years to repay.", "Plenty of time to repay.", "Little down, low monthly.", "Low down, low monthly.", "Rent to own is available.", "Lease to own a new system.",
       "Rent-to-own plans.", "Easy monthly terms.", "Get approved in minutes.", "You're pre-approved.", "Preapproved customers welcome.", "Ask about pre-approval.",
       "this month's offers", "Any offers?", "Our offer ends Friday.", "You save when you join.", "You save money on every visit."])
       expect(moneyTerms(text), text).toBe(true);
