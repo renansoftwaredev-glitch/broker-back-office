@@ -173,14 +173,17 @@ test("a readiness part on a pack with no time estimate adds no warning and no ma
 // I1: the prospect's page (and the editor's preview) in cases 2 and 3 read the glance cell's "Not counted yet" under Time given back, never
 // NO_TIME; a null time section without the marker (case 1 with the time estimate switched off, and every snapshot already saved) reads as today
 test("the view: Time given back reads Not counted yet with the marker, and NO_TIME without it", () => {
-  const timeSection = (content: ProposalContent) => {
+  const markup = (content: ProposalContent) => {
     const html = renderToStaticMarkup(createElement(ProposalView, { content, validUntil: "2026-11-08" }));
     const at = html.indexOf(`<span>${SECTION_TITLES.time}</span>`);
-    return html.slice(at, html.indexOf("</section>", at)).replace(/<[^>]+>/g, "");
+    return html.slice(at, html.indexOf("</section>", at));
   };
+  const timeSection = (content: ProposalContent) => markup(content).replace(/<[^>]+>/g, "");
   for (const shown of [false, true]) {
     const words = timeSection(build(feedOf(shown)).content!);
     expect(words, `shown ${shown}`).toBe(`${SECTION_TITLES.time}${NOT_COUNTED}`);
+    // EN596: the section's plain paragraph, as NO_TIME prints, not the glance cell's big word
+    expect(markup(build(feedOf(shown)).content!), `shown ${shown}`).toContain(`<p>${NOT_COUNTED}</p>`);
   }
   const off = build(feedOf(null), { show_estimates: {} }).content!; // case 1, the time estimate switched off (PG5b)
   expect(off.time).toBeNull();

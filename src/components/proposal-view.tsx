@@ -650,10 +650,10 @@ export function ProposalView({
         {section(
           "time",
           SECTION_TITLES.time,
-          // AR-5 I1: left out because the audit's readiness part holds the owner's own hours (§10.3 cases 2 and 3), so it reads as the glance
-          // cell does; any other null time section still asks for the team's hours
+          // AR-5 I1: left out because the audit's readiness part holds the owner's own hours (§10.3 cases 2 and 3), so it reads the glance
+          // cell's words, as a plain paragraph (EN596); any other null time section still asks for the team's hours
           time === null ? (
-            c.time_left_out ? notCounted(NOT_COUNTED) : <p>{NO_TIME}</p>
+            <p>{c.time_left_out ? NOT_COUNTED : NO_TIME}</p>
           ) : time.planned ? (
             <>
               <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
