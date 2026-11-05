@@ -431,6 +431,12 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
     expect(asks(run([turn("I'd like to book an install estimate")]).commands)).toHaveLength(1);
   });
 
+  // Fix round 2 (Ruling EN588 R1): the business's own name is no money question
+  it("a caller who names a business called Discount Plumbing is answered; the same words to another business hand over", () => {
+    expect(asks(run([turn("Is this Discount Plumbing?")], context({ business: "Discount Plumbing" })).commands)).toHaveLength(1);
+    expect(ends(run([turn("Is this Discount Plumbing?")]).commands)).toEqual([{ type: "end", next: { kind: "transfer", to: "team", category: "other" }, outcome: "transferred" }]);
+  });
+
   it("with no text allowed, the price line offers no text: the team follows up, and a message is taken with no more words (m7, NI3)", () => {
     const price = run([turn("How much is a furnace tune-up?")]);
     expect(price.said).toEqual([LINES.price(false)]);
