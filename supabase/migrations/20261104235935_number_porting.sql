@@ -52,8 +52,8 @@ language sql immutable strict parallel safe set search_path = ''
 as $$
   select nullif(btrim(left(regexp_replace(
            private.mask_sensitive(private.ascii_digits(regexp_replace(
-             translate(regexp_replace(p_note, '[­​-‏‪-‮⁠-⁤﻿]', '', 'g'),
-                       E'   ‐‑‒–—―−', '   -------'),
+             translate(regexp_replace(p_note, '[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]', '', 'g'),
+                       E'\u00a0\u2007\u202f\u2010\u2011\u2012\u2013\u2014\u2015\u2212', '   -------'),
              '[[:space:][:cntrl:]]+', ' ', 'g'))),
            '[0-9](?:[ .-]?[0-9]){3,}', '[number removed]', 'g'), 300)), '')
 $$;
