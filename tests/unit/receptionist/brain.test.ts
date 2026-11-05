@@ -1171,7 +1171,8 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(tools(fixed.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
     expect(fixed.said.at(-1)).toContain("14 Main Street");
     expect(fixed.said.at(-1)).not.toContain("12 Main Street");
-    expect(fixed.state.pending).toMatchObject({ name: "book", address: "Yes, actually it's 14 Main Street" });
+    expect(fixed.said.at(-1)).toBe(READ_BACK_AT("14 Main Street")); // fix round 6b (EN574 point 2): only the address is read back
+    expect(fixed.state.pending).toMatchObject({ name: "book", address: "14 Main Street" });
     const wrong = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Sounds good, but that's the wrong address", 6_000)]);
     expect(tools(wrong.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
     expect(wrong.said.at(-1)).toBe(LINES.address);
@@ -1180,7 +1181,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
     // a new address with no correction word is read back too; one that fails the word checks is asked for (S2)
     const plain = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Yes, 14 Main Street", 6_000)]);
     expect(tools(plain.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
-    expect(plain.said.at(-1)).toBe(READ_BACK_AT("Yes, 14 Main Street"));
+    expect(plain.said.at(-1)).toBe(READ_BACK_AT("14 Main Street"));
     const priced = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Yes, 14 Main Street, it's $200 right?", 6_000)]);
     expect(tools(priced.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
     expect(priced.said.at(-1)).toBe(LINES.address);
@@ -1213,6 +1214,46 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(call.said.some((line) => line.includes(where))).toBe(false);
       expect(call.state.address).toBeNull();
     });
+
+  // fix round 6b (EN574 point 1): the S2 check on an address drops only the long digit run rule (a house number and a street number), and
+  // keeps amounts, links and vendor names; a card is still S1's
+  it("6b point 1: a long house number is read back; an amount, a link, a vendor and a card are still not", () => {
+    const long = run([...homeTimes(), turn("12345 67th Ave, Apt 4", 4_000)]);
+    expect(long.said.at(-1)).toBe(READ_BACK_AT("12345 67th Ave, Apt 4"));
+    expect(long.state.pending).toMatchObject({ name: "book", address: "12345 67th Ave, Apt 4" });
+    const priced = run([...homeTimes(), turn("12345 67th Ave, it's $200 right?", 4_000)]);
+    expect(priced.said.slice(1)).toEqual([LINES.address, LINES.address]);
+    const card = run([...homeTimes(), turn("12 Main Street 4111 1111 1111 1111", 4_000)]);
+    expect(card.commands.filter((c) => c.type === "card")).toHaveLength(1);
+    expect(card.said.some((line) => /4111|1111/.test(line))).toBe(false);
+    expect(card.state.address).toBeNull();
+  });
+
+  // fix round 6b (EN574 point 2): a leading yes, correction or filler word is not part of the address held and read back
+  it.each([["Yes, actually it's 14 Main Street", "14 Main Street"], ["Yeah, the address is 14 Main Street", "14 Main Street"],
+    ["No, but it is 14 Main Street", "14 Main Street"], ["That's 14 Main Street", "14 Main Street"], ["Yep 14 Main Street", "14 Main Street"]])(
+    "6b point 2: %j is held and read back as %j", (said, where) => {
+      const call = run([...homeTimes(), turn(said, 4_000)]);
+      expect(call.said.at(-1)).toBe(READ_BACK_AT(where));
+      expect(call.state.address).toBe(where);
+    });
+
+  it("6b point 2: nothing left after those words is asked for again; the model's own question holds the address alone", () => {
+    const empty = run([...homeTimes(), turn("Yes, actually", 4_000)]);
+    expect(empty.said.slice(1)).toEqual([LINES.address, LINES.address]);
+    expect(empty.state.address).toBeNull();
+    const asked = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("Yes, it's 12 Main Street", 1_000)]);
+    expect(asked.state.address).toBe("12 Main Street");
+  });
+
+  // fix round 6b (EN574 point 3): each new address question from the model asks once more for an answer that cannot be spoken back
+  it("6b point 3: a second address question asks once more again", () => {
+    const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }, 500), turn("12 Main Street, it's $200 right?", 1_000),
+      turn("I'd say later", 2_000), modelTool("collect", { kind: "address" }, 2_500), turn("14 Main Street, it's $5 right?", 3_000)]);
+    expect(call.said.filter((line) => line === LINES.address)).toHaveLength(4);
+    expect(call.state.collecting).toEqual({ kind: "address" });
+    expect(call.state.address).toBeNull();
+  });
 
   // fix round 6 (EN571 M1): a visit at the business's own place is never read back at the caller's address, and writes no field
   it("M1: an earlier address is not read back for a visit at the business's own place", () => {
