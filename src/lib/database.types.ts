@@ -6025,7 +6025,7 @@ isOneToOne: false
                            },
 "receptionist_find_times":
 { Args: { "p_client_id": number,"p_from_day": string,"p_gen": number,"p_service": number,"p_session": string }; Returns: {
-              "calendar_id": number,"fee": boolean,"service_id": number,"starts_at": string
+              "address": boolean,"calendar_id": number,"fee": boolean,"service_id": number,"starts_at": string
             }[]
                            },
 "receptionist_gap_add":
@@ -6071,6 +6071,15 @@ isOneToOne: false
                            },
 "receptionist_socket_close":
 { Args: { "p_client_id": number,"p_gen": number,"p_session": string }; Returns: boolean
+                           },
+"receptionist_text_begin":
+{ Args: { "p_answer": string,"p_client_id": number,"p_gen": number,"p_kind": string,"p_question": string,"p_service": number,"p_session": string }; Returns: Json
+                           },
+"receptionist_text_held":
+{ Args: { "p_client_id": number,"p_gen": number,"p_kind": string,"p_service": number,"p_session": string }; Returns: number
+                           },
+"receptionist_texts_page":
+{ Args: { "p_slug": string }; Returns: Json
                            },
 "receptionist_workflow_start":
 { Args: { "p_client_id": number,"p_gen": number,"p_session": string,"p_workflow_id": number }; Returns: string

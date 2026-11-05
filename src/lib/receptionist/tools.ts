@@ -3,9 +3,9 @@
 //   shown, only the tools this client allows (toolDefs).
 // - The guards: pure answers to "may this run now?", read by the turn function (brain.ts) before it asks for a tool.
 // - The executors: what a tool does. Chosen from the session's kind ONLY (I15): a test session (test_text, test_call) gets the dry-run
-//   executors, which touch nothing; a live one gets the live executors. Live executors arrive with their tasks (text_link RXb-2,
-//   take_message RXa-4; set_field and start_workflow are RXb-3's, note_gap RXc-2's, find_times and book RXb-1's): until then a live session's
-//   tool is "unavailable" and the receptionist takes a message. transfer and end_call need no executor: they end the call with `next`. collect has
+//   executors, which touch nothing; a live one gets the live executors. Live executors arrive with their tasks (take_message RXa-4;
+//   set_field and start_workflow are RXb-3's, note_gap RXc-2's, find_times and book RXb-1's, text_link RXb-2's, in texts.ts): until then a
+//   live session's tool is "unavailable" and the receptionist takes a message. transfer and end_call need no executor: they end the call with `next`. collect has
 //   none either (RXb-3): code takes the keypad number and the address itself (brain.ts); the address is saved as code's own set_field and
 //   the number waits in memory for the booking.
 import { z } from "zod";
@@ -15,6 +15,7 @@ import { validateCustom } from "@/lib/fields/validate";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { noteGap } from "./gaps";
+import { textLink } from "./texts";
 
 export type SessionKind = "live" | "test_call" | "test_text";
 export const CATEGORIES = ["emergency", "urgent", "person", "other"] as const;
@@ -86,8 +87,9 @@ export function toolDefs(allow: { transfer: boolean; texts: boolean; fields: rea
 
 // a free time and the service it is for, by the client's own service id (null: none named, or not one of the client's active services);
 // RXb-1: a live find_times also names the calendar it is on (the dry run's times have none, so they never book for real) and whether the
-// service has a price (EN547 m2: the read-back's fee line reads it; a dry run's time has none and the call's services decide)
-export type Slot = { start: string; serviceId: number | null; calendarId?: number; fee?: boolean };
+// service has a price (EN547 m2: the read-back's fee line reads it; a dry run's time has none and the call's services decide). C345: and
+// whether the visit is at the caller's address (a customer-address calendar), so code asks for the address before the read-back
+export type Slot = { start: string; serviceId: number | null; calendarId?: number; fee?: boolean; address?: boolean };
 export type Service = { id: number; name: string; priceCents: number | null; deposit: boolean };
 export const LIMITS = { actions: 15, bookings: 1, messages: 1, texts: 3 } as const; // [A] spec §8.4
 
@@ -173,6 +175,9 @@ export const workflowRefusal = (id: number, p: { workflows: readonly number[]; c
  *  builds the turn function's `caller.verified` with it, as the database's private.receptionist_writer does for every write. */
 export const verifiedFor = (p: { callerVerified: boolean; from: string | null; contactPhone: string | null }) =>
   p.callerVerified && p.from !== null && p.contactPhone === p.from;
+/** §10.8 (RXb-2): a text may be offered (the turn function's `texting`) only to a verified caller, on a number whose texting campaign lists
+ *  phone-call sign-ups (phone_numbers.text_optin_listed, agency staff's switch). The database checks both again before any text (texts.ts). */
+export const textingFor = (p: { callerVerified: boolean; from: string | null; contactPhone: string | null; optinListed: boolean }) => verifiedFor(p) && p.optinListed;
 
 // ---------------------------------------------------------------- the executors
 
@@ -266,7 +271,7 @@ const LIVE: Executors = {
     });
     if (read.error) return { ok: false, code: codeOf(read.error) };
     const slots = (read.data ?? []).slice(0, 3)
-      .map((row) => ({ start: new Date(row.starts_at).toISOString(), serviceId: row.service_id ?? null, calendarId: row.calendar_id, fee: row.fee === true }));
+      .map((row) => ({ start: new Date(row.starts_at).toISOString(), serviceId: row.service_id ?? null, calendarId: row.calendar_id, fee: row.fee === true, address: row.address === true }));
     return { ok: true, slots };
   },
   book: async (request, session) => {
@@ -278,6 +283,8 @@ const LIVE: Executors = {
     });
     return booked.error ? { ok: false, code: codeOf(booked.error) } : { ok: true };
   },
+  // RXb-2 (§10.8, NI3): the yes recorded, the text sent from the call's number, or the team's task on any hold or block (texts.ts)
+  text_link: (request, session) => (request.name === "text_link" ? textLink(request, session) : Promise.resolve({ ok: false, code: "unavailable" })),
 };
 const NONE: Executors = {};
 

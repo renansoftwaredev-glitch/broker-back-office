@@ -348,6 +348,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   RC024: "That calendar isn't on the receptionist's list.",
   RC025: "A visit with a deposit is booked on the booking page.",
   RC026: "This call already booked a visit.",
+  // Task RXb-2 (internal, kept on the session's actions): a text on a call the database refused (the caller then hears it can't be texted now)
+  RC027: "Texts go only to a caller whose number is confirmed.",
+  RC028: "There is no link to send for that request.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

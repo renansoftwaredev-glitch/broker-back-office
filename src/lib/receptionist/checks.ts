@@ -145,3 +145,6 @@ export function notMe(text: string, firstName: string | null): boolean {
 const YES = /\b(?:yes|yeah|yep|yup|sure|okay|ok|correct|please do|go ahead|do it|book it|send it|that works|sounds good|absolutely|of course)\b/i;
 const NO = /\b(?:no|not|nope|don't|dont|do not|never|wait|cancel|stop|hold on)\b/i;
 export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace(/[’]/g, "'"));
+/** Carry C345 [A]: the caller gave no address when asked for one: a no word ("no", "I'd rather not", "I don't know it") in a turn with no
+ *  digit (an address holds its number). */
+export const noAddress = (text: string) => !/\d/.test(text) && NO.test(text.replace(/[’]/g, "'"));

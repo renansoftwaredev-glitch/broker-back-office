@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
+import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, noAddress, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -373,12 +373,21 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // EN543 n2: before the address, so a denial in the address turn is never saved as the address
       if (notMe(event.text, ctx.caller.firstName)) s.notMe = true;
       if (address) {
+        s.collecting = null;
+        // C345: a booking at the caller's address waited for it, and the caller gave none: no booking; staff call back (a message)
+        if (s.bookAfter !== null && noAddress(event.text)) {
+          message();
+          break;
+        }
         // RXb-3 (NI5): the address is kept for the message, and saved to the contact's field where set_field's rules allow (code's own
         // request: the database fills a blank field, notes a filled one for staff); the caller hears "Thanks." either way
-        s.collecting = null;
         s.address = event.text.trim();
         say(LINES.thanks);
         if (fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null) request({ name: "set_field", input: { key: ADDRESS_FIELD, value: s.address } });
+        // C345: the booking that waited for it goes on to its read-back
+        const choice = s.bookAfter;
+        s.bookAfter = null;
+        if (choice !== null) bookChoice(choice);
         break;
       }
       if (scanned.card) {
@@ -629,6 +638,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     }
     if (refused !== null) return handover("unsure");
     const slot = s.slots[choice - 1]!;
+    // C345: a visit at the caller's address (a customer-address calendar) is read back only once code has the address
+    if (slot.address && s.address === null) {
+      s.bookAfter = choice;
+      s.collecting = { kind: "address" };
+      return say(LINES.address);
+    }
     // EN547 m2: the fee the database read with the time; a dry run's time has none, so the call's services decide
     if (slot.fee ?? feeService(ctx.services, slot.serviceId)) say(LINES.fee);
     // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken), else "your visit"

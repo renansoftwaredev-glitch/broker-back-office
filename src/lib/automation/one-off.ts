@@ -111,6 +111,11 @@ export type OneOff = {
   // refund, its deposit link), with appointmentId: the contact's own appointment, which message_begin checks holds a deposit
   system?: "invoice" | "booking";
   appointmentId?: number;
+  // Task RXb-2 (§10.8): the receptionist's text on a call, by the call's session. Set only by the receptionist's live text tool
+  // (src/lib/receptionist/texts.ts, server code), never from a request, a workflow step, Auto-pilot or a person: message_begin takes it only
+  // as a transactional text with none of those, from the number the call came in on (`from`, passed with it), and the gate only under that
+  // call's own yes
+  receptionistSession?: string;
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -209,6 +214,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     ...(message.aiAssist === "auto" && { ai_assist: "auto", ai_sources: message.aiSources, reply_to: message.replyTo }),
     ...(message.system && { system: message.system }),
     ...(message.system === "booking" && { appointment_id: message.appointmentId }),
+    ...(message.receptionistSession && { receptionist_session: message.receptionistSession, from: message.from ?? null }),
   };
   // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
   // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.
