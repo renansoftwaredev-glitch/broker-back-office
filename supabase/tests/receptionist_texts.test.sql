@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(76);
+select plan(78);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -27,8 +27,8 @@ end $$;
 -- Fixtures (superuser, C296; rolled back at the end): agency 1 (owner O, staff M who takes the receptionist's messages, staff P who owns Ann).
 -- Harbor Air (A; texting approved): numbers PN1 (+13125550100, the campaign lists phone-call sign-ups) and PN2 (+13125550109, not listed);
 -- Ann +13125550111 (P's), Bea +13125550122, both in a zone where texts may go now; calendars general (no service, made first) and visit
--- (Furnace tune-up); Ann's visit in 3 days (reschedule) and one in 5 days waiting for its deposit (pay). Bay Plumbing (B), Fund Co (F, a
--- funding pack), Gone Co (Z, in Deleted).
+-- (Furnace tune-up); Ann's visits in 2 hours (too soon to move), in 3 days (reschedule; its deposit paid) and in 5 days waiting for its
+-- deposit (pay); a third number PN5 (+13125550105, listed). Bay Plumbing (B), Fund Co (F, a funding pack), Gone Co (Z, in Deleted).
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('33333333-3333-3333-3333-333333333333');
 insert into agencies (name, is_demo) values ('agency-1', false);
@@ -49,7 +49,7 @@ insert into messaging_settings (client_id, sms_provider, a2p_status, a2p_provide
 insert into phone_numbers (client_id, provider, e164, provider_ref, voice_on, text_optin_listed)
   select c.id, 'twilio', v.e, v.r, true, v.l from clients c
   join (values ('Harbor Air', '+13125550100', 'PN1', true), ('Harbor Air', '+13125550109', 'PN2', false), ('Bay Plumbing', '+13125550200', 'PN3', true),
-               ('Fund Co', '+13125550300', 'PN4', true)) v (n, e, r, l) on v.n = c.name;
+               ('Fund Co', '+13125550300', 'PN4', true), ('Harbor Air', '+13125550105', 'PN5', true)) v (n, e, r, l) on v.n = c.name;
 insert into contacts (client_id, first_name, phone, timezone, owner_user_id)
   select c.id, v.f, v.p, pg_temp.zone_at(13, 18), v.o::uuid from clients c
   join (values ('Harbor Air', 'Ann', '+13125550111', '33333333-3333-3333-3333-333333333333'), ('Harbor Air', 'Bea', '+13125550122', null),
@@ -75,9 +75,9 @@ select (select id from clients where name = 'Harbor Air') as a, (select id from 
        (select id from contacts where first_name = 'Fred') as fred, (select id from services where name = 'Furnace tune-up') as tune;
 insert into appointments (client_id, contact_id, calendar_id, title, starts_at, ends_at, assigned_user_id)
   select x.a, x.ann, k.id, v.t, now() + v.d, now() + v.d + interval '1 hour', '11111111-1111-1111-1111-111111111111'
-  from fx x join calendars k on k.client_id = x.a and k.slug = 'visit', (values ('Tune-up', interval '3 days'), ('Deposit visit', interval '5 days')) v (t, d);
+  from fx x join calendars k on k.client_id = x.a and k.slug = 'visit', (values ('Soon', interval '2 hours'), ('Tune-up', interval '3 days'), ('Deposit visit', interval '5 days')) v (t, d);
 insert into booking_payments (appointment_id, client_id, price_cents, deposit_cents, state)
-  select a.id, a.client_id, 12900, 2500, 'pending' from appointments a where a.title = 'Deposit visit';
+  select a.id, a.client_id, 12900, 2500, case a.title when 'Deposit visit' then 'pending' else 'paid' end from appointments a where a.title in ('Deposit visit', 'Tune-up');
 
 -- a call in on a number for a contact, and its live session with its socket's claim at generation 1 (fixtures, C296): the caller's number,
 -- and whether Twilio attested it exactly (calls.caller_verified, copied by begin)
@@ -101,7 +101,8 @@ select pg_temp.session((select a from fx), 'CA1', (select ann from fx), '+131255
        pg_temp.session((select a from fx), 'CA5', (select ann from fx), '+13125550109', '+13125550111', true) as s5,
        pg_temp.session((select a from fx), 'CA6', (select bea from fx), '+13125550100', '+13125550122', true) as s6,
        pg_temp.session((select a from fx), 'CA7', (select ann from fx), '+13125550100', '+13125550111', true) as s7,
-       pg_temp.session((select f from fx), 'CAF', (select fred from fx), '+13125550300', '+13125550144', true) as sf;
+       pg_temp.session((select f from fx), 'CAF', (select fred from fx), '+13125550300', '+13125550144', true) as sf,
+       pg_temp.session((select a from fx), 'CA8', (select ann from fx), '+13125550105', '+13125550111', true) as s8;
 update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where name = 'Gone Co';
 
 create function pg_temp.begin(p_session uuid, p_kind text default 'booking', p_service bigint default null, p_answer text default 'Yes, please.',
@@ -174,9 +175,10 @@ select is((select count(*) from private.receptionist_text_consents where session
 select is(pg_temp.begin((select s1 from s), 'booking', (select tune from fx)) ->> 'path', '/b/' || (select slug from fx) || '/visit',
   'a service named: its own booking page');
 select is((pg_temp.begin((select s1 from s), 'reschedule') ->> 'appointment_id')::bigint,
-  (select id from appointments where title = 'Tune-up'), 'reschedule: the caller''s next visit that can still move');
+  (select id from appointments where title = 'Tune-up'), 'reschedule: the caller''s next visit that can still move (not one too soon to change)');
 select is((pg_temp.begin((select s1 from s), 'pay') ->> 'appointment_id')::bigint,
-  (select id from appointments where title = 'Deposit visit'), 'pay: the caller''s visit waiting for its deposit');
+  (select id from appointments where title = 'Deposit visit'), 'pay: the caller''s visit waiting for its deposit (a paid one is not)');
+select is(pg_temp.begin((select s8 from s)) ->> 'from', '+13125550105', 'a call on another listed number texts from that number (Nm4)');
 select throws_ok(format('select pg_temp.begin(%L, ''reschedule'')', (select s6 from s)), 'RC028', 'There is no link to send for that request.',
   'nothing to move: no link, and nothing kept');
 select is((select count(*) from private.receptionist_text_consents where session_id = (select s6 from s)), 0::bigint, '... no yes is kept for it');
@@ -206,6 +208,9 @@ select is(pg_temp.went(pg_temp.text((select ann from fx), jsonb_build_object('re
   'another live call with no yes of its own: refused (a later call)');
 select is(pg_temp.went(pg_temp.text((select bea from fx), jsonb_build_object('receptionist_session', (select s1 from s)))), 'NO_CONSENT',
   'another contact with this call''s yes: refused');
+insert into contacts (client_id, first_name, phone, timezone) select a, 'Ann Two', '+13125550111', pg_temp.zone_at(13, 18) from fx;
+select is(pg_temp.went(pg_temp.text((select id from contacts where first_name = 'Ann Two'), jsonb_build_object('receptionist_session', (select s1 from s)))), 'NO_CONSENT',
+  '... even one with the same phone (the yes is the contact''s own)');
 select throws_ok(format($$select pg_temp.text(%s, jsonb_build_object('receptionist_session', gen_random_uuid()))$$, (select ann from fx)),
   '22023', 'a receptionist''s text goes from the number the call came in on', 'a session that is no call''s: refused');
 -- the gate itself: a send naming a session is held to the call's yes, which covers a transactional text only

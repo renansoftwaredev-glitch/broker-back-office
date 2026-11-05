@@ -139,6 +139,15 @@ describe("any hold or block: the team task, never a text later (NI3)", () => {
     expect(names(lost.rpcs).at(-1)).toBe("receptionist_text_held");
   });
 
+  it("an answer that names no link (no page, no visit): the team task, nothing sent", async () => {
+    for (const kind of ["booking", "reschedule", "pay"] as const) {
+      const { db, rpcs } = fakeDb({ begin: { data: { ...BEGUN, path: null, appointment_id: null }, error: null } });
+      await expect(runTool(ask(kind), live(db)), kind).resolves.toEqual({ ok: true, sent: false });
+      expect(names(rpcs), kind).toEqual(["receptionist_text_begin", "receptionist_text_held"]);
+    }
+    expect(sms.sent).toEqual([]);
+  });
+
   it("a link that cannot be made (no address for the app): the team task", async () => {
     vi.stubEnv("APP_URL", "");
     const { db, rpcs } = fakeDb();
