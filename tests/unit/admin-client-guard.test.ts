@@ -498,6 +498,26 @@ test("receptionist_field_set, receptionist_workflow_start, receptionist_find_tim
   expect(tools.match(/\.select\("[a-z_]+"/g)).toEqual(['.select("field_definitions"']);
 }, 30_000);
 
+// Task RXb-2: the receptionist's text on a call (receptionist_text_begin records the yes and names the link; receptionist_text_held makes the
+// team task; both service role only, revoked from members) is named in one place, its live text tool, through the session's scopedDb (the
+// definers check the session, its generation and its client again); the text itself goes through the one-off path with that scopedDb. The
+// file never holds the service role, and reads only the client's sending rules through that scopedDb. The public consent page reads its
+// one definer (receptionist_texts_page) as anon, never with the service role.
+test("receptionist_text_begin and receptionist_text_held are called only from the receptionist's live text tool, through the session's scopedDb", () => {
+  const files = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/database.types.ts");
+  for (const name of ["receptionist_text_begin", "receptionist_text_held"]) {
+    const mentions = files.flatMap((f) => (readFileSync(f, "utf8").match(new RegExp(`\\b\\w+\\.rpc\\("${name}"|${name}`, "g")) ?? []).map((m) => `${f}: ${m}`));
+    expect(mentions).toEqual([`src/lib/receptionist/texts.ts: db.rpc("${name}"`]);
+  }
+  const texts = readFileSync("src/lib/receptionist/texts.ts", "utf8");
+  expect(SERVICE_ROLE.test(texts)).toBe(false);
+  expect(texts.match(/\.select\("[a-z_]+"/g)).toEqual(['.select("messaging_settings"']);
+  const page = files.filter((f) => f.startsWith("src/app/(public)/b/[client]/texts/")).sort();
+  expect(page).toEqual(["src/app/(public)/b/[client]/texts/not-found.tsx", "src/app/(public)/b/[client]/texts/page.tsx"]);
+  for (const f of page) expect(SERVICE_ROLE.test(readFileSync(f, "utf8")), f).toBe(false);
+  expect(readFileSync(page[1]!, "utf8")).toMatch(/createAnonSupabase\(\)\.rpc\("receptionist_texts_page"/);
+}, 30_000);
+
 // Task R6b-1 (EN428 C4, C5): outreach_check_save, the checks' one writer (service role only, revoked from members), is named in one place,
 // the checks seam's saveCheck, through the scopedDb its caller hands in; buildFactSheet reads through that scopedDb too (no admin client).
 test("outreach_check_save is called only from the checks seam, through scopedDb", () => {

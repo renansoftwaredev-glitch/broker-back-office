@@ -12,6 +12,7 @@ import {
   modelValueProblem,
   resolveService,
   runTool,
+  textingFor,
   textRefusal,
   toolCall,
   toolDefs,
@@ -133,6 +134,14 @@ describe("the guards", () => {
     expect(textRefusal({ texting: true, texts: 3 })).toBe("limit");
     expect(textRefusal({ texting: false, texts: 0 })).toBe("unverified");
   });
+  it("RXb-2 (§10.8): texting is allowed only for a verified caller whose contact's phone is the call's From, on a number whose campaign lists phone-call sign-ups", () => {
+    const p = { callerVerified: true, from: "+13125550111", contactPhone: "+13125550111", optinListed: true };
+    expect(textingFor(p)).toBe(true);
+    expect(textingFor({ ...p, optinListed: false })).toBe(false); // text_optin_listed off: no text is offered
+    expect(textingFor({ ...p, callerVerified: false })).toBe(false); // not exactly TN-Validation-Passed-A
+    expect(textingFor({ ...p, contactPhone: "+13125550199" })).toBe(false); // the contact's phone is not the call's From
+    expect(textingFor({ ...p, from: null, contactPhone: null })).toBe(false); // withheld
+  });
   it("set_field: a listed field, never email, consent, DND, owner or tags; an existing contact only for a verified caller (I3)", () => {
     const all = ["contact.first_name", ADDRESS_FIELD, "contact.email", "contact.tags", "contact.consent", "contact.dnd", "contact.owner"];
     const p = { fields: all, contact: true, existed: false, verified: false, notMe: false };
@@ -213,10 +222,7 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
     await expect(runTool({ name: "book", input: { choice: 1 } }, session("bogus" as ToolSession["kind"]))).resolves.toEqual({ ok: false, code: "unavailable" });
   });
   it("a live tool with no live executor yet is unavailable, so nothing is booked, texted or written for real by a dry run", async () => {
-    const requests: ToolRequest[] = [
-      { name: "text_link", input: { kind: "booking" } },
-      { name: "take_message", input: {} },
-    ];
+    const requests: ToolRequest[] = [{ name: "take_message", input: {} }];
     for (const request of requests)
       await expect(runTool(request, session("live")), request.name).resolves.toEqual({ ok: false, code: "unavailable" });
     await expect(runTool({ name: "book", input: { choice: 1 } }, session("test_call"))).resolves.toEqual({ ok: true });
@@ -237,8 +243,8 @@ describe("the executors: dry run or live, from the session's kind only (I15)", (
     const past = await runTool({ name: "find_times", input: { from_day: "2026-10-01" } }, session("test_call"));
     expect(past).toMatchObject({ slots: [{ start: "2026-11-03T15:00:00.000Z" }, {}, {}] });
   });
-  it("RXb-3, RXc-2, RXb-1: live sessions gain set_field, start_workflow, note_gap, find_times and book; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
-    expect(Object.keys(executorsFor("live")).sort()).toEqual(["book", "find_times", "note_gap", "set_field", "start_workflow"]);
+  it("RXb-3, RXc-2, RXb-1, RXb-2: live sessions gain set_field, start_workflow, note_gap, find_times, book and text_link; collect is code's own (the address saves as set_field, the keypad number waits in memory)", () => {
+    expect(Object.keys(executorsFor("live")).sort()).toEqual(["book", "find_times", "note_gap", "set_field", "start_workflow", "text_link"]);
     expect(Object.keys(DRY_RUN)).not.toContain("collect");
   });
 });
@@ -358,17 +364,19 @@ describe("the live note_gap (RXc-2)", () => {
 describe("the live find_times and book (RXb-1): the database's definers read the times and book, with the session and its generation", () => {
   const session = (db: ScopedDb): ToolSession => ({ kind: "live", clientId: 1, sessionId: "s-1", gen: 2, db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
   const rows = [
-    { calendar_id: 4, starts_at: "2026-11-03T15:00:00+00:00", service_id: 1, fee: true },
-    { calendar_id: 4, starts_at: "2026-11-03T18:00:00+00:00", service_id: 1, fee: true },
-    { calendar_id: 5, starts_at: "2026-11-04T15:00:00+00:00", service_id: null, fee: false },
+    { calendar_id: 4, starts_at: "2026-11-03T15:00:00+00:00", service_id: 1, fee: true, address: false },
+    { calendar_id: 4, starts_at: "2026-11-03T18:00:00+00:00", service_id: 1, fee: true, address: false },
+    { calendar_id: 5, starts_at: "2026-11-04T15:00:00+00:00", service_id: null, fee: false, address: true },
   ];
-  const slot = { start: "2026-11-03T15:00:00.000Z", serviceId: 1, calendarId: 4, fee: true };
+  const slot = { start: "2026-11-03T15:00:00.000Z", serviceId: 1, calendarId: 4, fee: true, address: false };
 
   it("find_times asks receptionist_find_times for the service named and the day asked; the times come back with their calendar, as code reads them", async () => {
     const { db, rpcs, reads } = fakeDb({ answer: () => ({ data: rows, error: null }) });
     await expect(runTool({ name: "find_times", input: { from_day: "2026-11-09" }, serviceId: 1 }, session(db))).resolves.toEqual({
       ok: true,
-      slots: [slot, { start: "2026-11-03T18:00:00.000Z", serviceId: 1, calendarId: 4, fee: true }, { start: "2026-11-04T15:00:00.000Z", serviceId: null, calendarId: 5, fee: false }],
+      // C345: the third is on a customer-address calendar
+      slots: [slot, { start: "2026-11-03T18:00:00.000Z", serviceId: 1, calendarId: 4, fee: true, address: false },
+              { start: "2026-11-04T15:00:00.000Z", serviceId: null, calendarId: 5, fee: false, address: true }],
     });
     await runTool({ name: "find_times", input: {} }, session(db));
     expect(rpcs).toEqual([

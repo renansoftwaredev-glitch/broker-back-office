@@ -45,5 +45,8 @@ test("the receptionist's codes say the spec's words (§15.4); RC003 is composed 
     RC024: "That calendar isn't on the receptionist's list.",
     RC025: "A visit with a deposit is booked on the booking page.",
     RC026: "This call already booked a visit.",
+    // RXb-2 (internal, kept on the session's actions): a text on a call the database refused
+    RC027: "Texts go only to a caller whose number is confirmed.",
+    RC028: "There is no link to send for that request.",
   });
 });

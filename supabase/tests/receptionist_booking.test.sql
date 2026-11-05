@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(82);
+select plan(86);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -131,7 +131,7 @@ create function pg_temp.session(p_call bigint, p_from text, p_verified boolean) 
   returning id;
 $$;
 create function pg_temp.times(p_session uuid, p_service bigint, p_day date, p_gen int default 1, p_client bigint default null)
-returns table (calendar_id bigint, starts_at timestamptz, service_id bigint, fee boolean) language sql as $$
+returns table (calendar_id bigint, starts_at timestamptz, service_id bigint, fee boolean, address boolean) language sql as $$
   select * from public.receptionist_find_times(coalesce(p_client, (select a from fx)), p_session, p_gen, p_service, p_day);
 $$;
 create function pg_temp.book(p_session uuid, p_calendar bigint, p_at timestamptz, p_service bigint default null, p_phone text default null,
@@ -243,6 +243,15 @@ select results_eq($$ select starts_at from pg_temp.times((select s1 from s), nul
   $$ values (pg_temp.at((select sat from fx) + 7, '09:00')) $$, 'a time already booked is not offered');
 update receptionist_settings set allowed_calendars = (select array[x.visit, x.menu, x.team, x.class, x.deposit, x.off, x.bcal, x.home] from fx x)
 where client_id = (select a from fx);
+-- Carry C345 (EN550): each time says whether its visit is at the caller's address (a customer-address calendar), so the receptionist asks
+-- for the address before the read-back
+select is(array(select distinct address from pg_temp.times((select s1 from s), null, (select sat from fx))), array[false],
+  'C345: times on calendars with a place of their own say so');
+update receptionist_settings set allowed_calendars = array[(select home from fx)] where client_id = (select a from fx);
+select is(array(select distinct address from pg_temp.times((select s1 from s), null, (select sat from fx))), array[true],
+  'C345: the times of a customer-address calendar say the visit is at the caller''s address');
+update receptionist_settings set allowed_calendars = (select array[x.visit, x.menu, x.team, x.class, x.deposit, x.off, x.bcal, x.home] from fx x)
+where client_id = (select a from fx);
 
 -- ---------------------------------------------------------------- the session a tool runs in (C288, NI1, EN100, RC001)
 
@@ -327,6 +336,10 @@ select lives_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (sele
   repeat('a', 301)), 'an address over 300 characters never refuses the booking after the yes (m1)');
 select is((select notes from appointments where id = (select appointment_id from receptionist_sessions where id = (select s5 from s))),
   'Address the caller gave: ' || repeat('a', 300), '... it is cut to 300 characters');
+-- C345: never with no address, as the booking page refuses it (BK005), and a refusal writes nothing
+select throws_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s6 from s), (select home from fx), pg_temp.at((select mon from fx), '15:00'), ' '),
+  'BK005', 'the address for a visit at the caller''s', 'C345: a customer-address calendar never books with no address');
+select is((select appointment_id from receptionist_sessions where id = (select s6 from s)), null, '... and books nothing');
 -- m8: a customer-address calendar's visit takes place at the address, as the booking page sets it
 select lives_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s6 from s), (select home from fx), pg_temp.at((select mon from fx), '15:00'),
   '  9 Elm Rd '), 'a customer-address calendar books');

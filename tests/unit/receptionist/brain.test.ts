@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { callerName, type Command, GIVE_UP_MS, initialState, KEY1_AGAIN_MS, LIMIT_MS, MOMENT_MS, SILENCE_MS, WRAP_MS } from "@/lib/receptionist/brain";
 import { LINES } from "@/lib/receptionist/lines";
+import type { Slot } from "@/lib/receptionist/tools";
 import { at, context, done, key, modelTool, played, run, sentence, T0, tick, turn } from "./fixtures";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §6 steps 5-8, §7.5, §7.6, §8, §9.2, §9.4, §10, §19): the receptionist's turn function.
@@ -942,5 +943,55 @@ describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
     expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book", "take_message"]);
     expect(call.state.booked).toBe(0);
     expect(call.state.outcome).not.toBe("booked");
+  });
+});
+
+// Carry C345 (EN550): a customer-address calendar (the visit is at the caller's address; the booking page refuses it with no address,
+// BK005): code asks for the address before the fee line and the read-back; with none given, no booking, and staff call back (a message).
+describe("C345: the address before the read-back on a customer-address calendar", () => {
+  const HOME: Slot = { start: "2026-11-03T15:00:00.000Z", serviceId: 1, calendarId: 9, fee: true, address: true };
+  const homeTimes = (slots: Slot[] = [HOME]) => [turn("a tune-up at my house", 0), modelTool("find_times", {}),
+    { type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots }, now: at(2_000) }, turn("Tuesday at 9", 3_000),
+    modelTool("book", { choice: 1 }, 3_500)];
+  const READ_BACK = "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?";
+
+  it("asks for the address first; then the fee line and the read-back, and the booking carries the address", () => {
+    const asked = run(homeTimes());
+    expect(asked.said.slice(1)).toEqual([LINES.address]);
+    expect(asked.state.collecting).toEqual({ kind: "address" });
+    expect(asked.state.pending).toBeNull(); // no read-back yet, so no yes can book
+    const call = run([...homeTimes(), turn("12 Main Street", 4_000), turn("yes", 5_000)]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+    expect(tools(call.commands).filter((t) => t.name === "book")).toEqual([{ name: "book", input: { choice: 1 }, slot: HOME, address: "12 Main Street" }]);
+    // the address is saved to the contact's field as any address code takes (RXb-3)
+    expect(tools(call.commands).filter((t) => t.name === "set_field")).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+  });
+
+  it("an address the caller already gave is not asked again", () => {
+    const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 500), ...homeTimes()]);
+    expect(call.said.slice(-2)).toEqual([LINES.fee, READ_BACK]);
+    expect(call.said.filter((line) => line === LINES.address)).toHaveLength(1);
+  });
+
+  it("with no address given, no booking: a message for staff to call back", () => {
+    for (const none of ["I'd rather not say", "no", "I don't know it"]) {
+      const call = run([...homeTimes(), turn(none, 4_000), turn("yes", 5_000), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(6_000) }]);
+      expect(tools(call.commands).map((t) => t.name), none).toEqual(["find_times", "take_message"]);
+      expect(call.said.slice(1), none).toEqual([LINES.address, LINES.message]);
+      expect(call.state.address, none).toBeNull();
+      expect(call.state.bookAfter, none).toBeNull();
+    }
+  });
+
+  it("a time on a calendar with a place of its own (or a test call's time) books as before, with no address asked", () => {
+    const office = run([...homeTimes([{ ...HOME, address: false }])]);
+    expect(office.said.slice(1)).toEqual([LINES.fee, READ_BACK]);
+    const dry = run([...homeTimes([{ start: HOME.start, serviceId: 1 }])]);
+    expect(dry.said.slice(1)).toEqual([LINES.fee, READ_BACK]);
+  });
+
+  it("a withheld caller types the number first, then gives the address, then hears the read-back", () => {
+    const call = run([...homeTimes(), key("4", 4_000), ...[..."155550101"].map((d, i) => key(d, 4_100 + i * 10)), key("#", 4_300), turn("9 Elm Road", 5_000)], context({ contact: null }));
+    expect(call.said.slice(1)).toEqual([LINES.keypad, LINES.thanks, LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
   });
 });

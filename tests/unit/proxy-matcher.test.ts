@@ -96,6 +96,7 @@ test.each([
   "/c/callback/stripe",
   "/b/northside/diagnostic-visit", // the public booking page, its posts and the confirmation link: no session (Task R5b-2)
   "/b/confirm/tok",
+  "/b/northside/texts", // Task RXb-2: the receptionist's texting page for the texting campaign, by the booking slug: no session
   "/b",
   // an /api address with no route (Task 92-13, C137): the catch-all answers 404 JSON, never a redirect to /login
   "/api/nope",
