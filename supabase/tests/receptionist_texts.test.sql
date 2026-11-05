@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(78);
+select plan(86);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -71,6 +71,7 @@ select (select id from clients where name = 'Harbor Air') as a, (select id from 
        (select id from clients where name = 'Fund Co') as f, (select id from clients where name = 'Gone Co') as z,
        (select booking_slug from clients where name = 'Harbor Air') as slug,
        (select booking_slug from clients where name = 'Fund Co') as f_slug, (select booking_slug from clients where name = 'Gone Co') as z_slug,
+       (select booking_slug from clients where name = 'Bay Plumbing') as b_slug,
        (select id from contacts where first_name = 'Ann') as ann, (select id from contacts where first_name = 'Bea') as bea,
        (select id from contacts where first_name = 'Fred') as fred, (select id from services where name = 'Furnace tune-up') as tune;
 insert into appointments (client_id, contact_id, calendar_id, title, starts_at, ends_at, assigned_user_id)
@@ -102,7 +103,8 @@ select pg_temp.session((select a from fx), 'CA1', (select ann from fx), '+131255
        pg_temp.session((select a from fx), 'CA6', (select bea from fx), '+13125550100', '+13125550122', true) as s6,
        pg_temp.session((select a from fx), 'CA7', (select ann from fx), '+13125550100', '+13125550111', true) as s7,
        pg_temp.session((select f from fx), 'CAF', (select fred from fx), '+13125550300', '+13125550144', true) as sf,
-       pg_temp.session((select a from fx), 'CA8', (select ann from fx), '+13125550105', '+13125550111', true) as s8;
+       pg_temp.session((select a from fx), 'CA8', (select ann from fx), '+13125550105', '+13125550111', true) as s8,
+       pg_temp.session((select a from fx), 'CA9', (select ann from fx), '+13125550100', '+13125550111', true) as s9;
 update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where name = 'Gone Co';
 
 create function pg_temp.begin(p_session uuid, p_kind text default 'booking', p_service bigint default null, p_answer text default 'Yes, please.',
@@ -190,6 +192,13 @@ select throws_ok(format('select pg_temp.begin(%L)', (select s5 from s)), 'RC019'
   'nor on a number whose texting campaign does not list phone-call sign-ups (text_optin_listed off)');
 select is((select count(*) from private.receptionist_text_consents where session_id in ((select s3 from s), (select s4 from s), (select s5 from s))), 0::bigint,
   '... and none of them keeps a yes');
+-- Fix round 1 (EN556 I1): the text goes from the number the call came in on, so only through that number's own phone account (Twilio): a
+-- client that texts through GoHighLevel would send it from another number, under a campaign nobody checked lists phone-call sign-ups
+update messaging_settings set sms_provider = 'ghl', a2p_provider = 'ghl' where client_id = (select a from fx);
+select throws_ok(format('select pg_temp.begin(%L)', (select s9 from s)), 'RC029',
+  'Texts on a call go only through the phone account the call came in on.', 'I1: a client texting through GoHighLevel is not texted on a call');
+select is((select count(*) from private.receptionist_text_consents where session_id = (select s9 from s)), 0::bigint, '... and keeps no yes');
+update messaging_settings set sms_provider = 'twilio', a2p_provider = 'twilio' where client_id = (select a from fx);
 select throws_ok(format('select pg_temp.begin(%L, p_gen => 0)', (select s2 from s)), 'RC023', 'This call has ended.', 'a socket the reconnect replaced records nothing');
 select throws_ok(format('select pg_temp.begin(%L, p_client => %s)', (select s1 from s), (select b from fx)), 'RC023', 'This call has ended.', 'nor another client''s session');
 select throws_ok(format('select pg_temp.begin(%L, p_client => %s)', (select sf from s), (select f from fx)), 'RC001',
@@ -213,6 +222,18 @@ select is(pg_temp.went(pg_temp.text((select id from contacts where first_name = 
   '... even one with the same phone (the yes is the contact''s own)');
 select throws_ok(format($$select pg_temp.text(%s, jsonb_build_object('receptionist_session', gen_random_uuid()))$$, (select ann from fx)),
   '22023', 'a receptionist''s text goes from the number the call came in on', 'a session that is no call''s: refused');
+-- Fix round 1 (EN556 N1): a test call's session never texts, even with a yes written for it (a superuser fixture, C296: no definer writes
+-- one for a test session)
+create temp table tc as
+with c as (insert into calls (client_id, contact_id, phone_number_id, provider, provider_call_id, direction, caller_verified, started_at)
+           select x.a, x.ann, (select n.id from phone_numbers n where n.e164 = '+13125550100'), 'twilio', 'CAT', 'in', true, now() from fx x returning id),
+     t as (insert into receptionist_sessions (client_id, call_id, contact_id, kind, caller_sha256, caller_verified, key_sha256, key_used_at, socket_gen, notice_sent_at)
+           select x.a, c.id, x.ann, 'test_call', private.phone_hash('+13125550111'), true, sha256('test'::bytea), now(), 1, now() from fx x, c returning id)
+select id from t;
+insert into private.receptionist_text_consents (client_id, session_id, contact_id, phone_sha256, call_sid, stir_verstat, question, answer)
+  select x.a, t.id, x.ann, private.phone_hash('+13125550111'), 'CAT', 'TN-Validation-Passed-A', 'Can I text that?', 'Yes.' from fx x, tc t;
+select is(pg_temp.went(pg_temp.text((select ann from fx), jsonb_build_object('receptionist_session', (select id from tc)))), 'NO_CONSENT',
+  'N1: a test call''s session never texts, even with a yes written for it');
 -- the gate itself: a send naming a session is held to the call's yes, which covers a transactional text only
 select is(array[private.send_gate((select a from fx), (select ann from fx), 'email', 'transactional', null, null, null, true, now(),
                                   jsonb_build_object('receptionist_session', (select s1 from s))) ->> 'reason',
@@ -324,6 +345,16 @@ select is((select row(assignee_user_id, title)::text from tasks where id = (sele
 select throws_ok(format('select public.receptionist_text_held(%s, %L, 0, ''booking'', null)', (select a from fx), (select s1 from s)), 'RC023', 'This call has ended.',
   'a socket the reconnect replaced makes no task');
 select throws_ok(format('select public.receptionist_text_held(%s, %L, 1, ''invoice'', null)', (select a from fx), (select s1 from s)), '22023', null, 'only the three kinds');
+-- Fix round 1 (EN556 M3): the caller said yes and the call ended before the text could go: the gate refuses it (the yes counts only while the
+-- session is live), and the team task is still made for that call, at whatever generation; a session that ended with no yes makes none
+update receptionist_sessions set ended_at = now() where id in ((select s2 from s), (select s7 from s));
+select is(pg_temp.went(pg_temp.text((select ann from fx), jsonb_build_object('receptionist_session', (select s2 from s)))), 'NO_CONSENT',
+  'M3: a call that ended after its yes sends nothing ...');
+insert into held select 5, public.receptionist_text_held((select a from fx), (select s2 from s), 0, 'booking', null);
+select is((select row(contact_id, engine_key)::text from tasks where id = (select id from held where n = 5)),
+  (select row(x.ann, 'receptionist_text:' || y.s2 || ':booking')::text from fx x, s y), '... and its team task is made');
+select throws_ok(format('select public.receptionist_text_held(%s, %L, 1, ''booking'', null)', (select a from fx), (select s7 from s)), 'RC023', 'This call has ended.',
+  'a call that ended with no yes makes no task');
 
 -- ---------------------------------------------------------------- the public page by the booking slug (Nm5)
 
@@ -333,6 +364,7 @@ select is(public.receptionist_texts_page('no-such-business'), null, 'an unknown 
 select is(public.receptionist_texts_page((select f_slug from fx)), null, 'a funding client has no page (the receptionist never texts for it)');
 select is(public.receptionist_texts_page((select z_slug from fx)), null, 'nor a client in Deleted');
 select is(public.receptionist_texts_page(''), null, 'nor an empty slug');
+select is(public.receptionist_texts_page((select b_slug from fx)), null, 'M2 (EN556): nor a client with no receptionist set up');
 reset role;
 set local role authenticated;
 select throws_ok(format('select public.receptionist_texts_page(%L)', (select slug from fx)), '42501', null, 'a signed-in caller cannot call it');

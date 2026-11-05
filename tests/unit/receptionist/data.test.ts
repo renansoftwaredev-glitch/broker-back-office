@@ -48,5 +48,8 @@ test("the receptionist's codes say the spec's words (§15.4); RC003 is composed 
     // RXb-2 (internal, kept on the session's actions): a text on a call the database refused
     RC027: "Texts go only to a caller whose number is confirmed.",
     RC028: "There is no link to send for that request.",
+    // RXb-2 fix round 1 (EN556 I1, N5)
+    RC029: "Texts on a call go only through the phone account the call came in on.",
+    RC030: "A visit at the caller's address needs the address first.",
   });
 });

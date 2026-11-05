@@ -338,7 +338,7 @@ select is((select notes from appointments where id = (select appointment_id from
   'Address the caller gave: ' || repeat('a', 300), '... it is cut to 300 characters');
 -- C345: never with no address, as the booking page refuses it (BK005), and a refusal writes nothing
 select throws_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s6 from s), (select home from fx), pg_temp.at((select mon from fx), '15:00'), ' '),
-  'BK005', 'the address for a visit at the caller''s', 'C345: a customer-address calendar never books with no address');
+  'RC030', 'A visit at the caller''s address needs the address first.', 'C345: a customer-address calendar never books with no address (EN556 N5: its own code)');
 select is((select appointment_id from receptionist_sessions where id = (select s6 from s)), null, '... and books nothing');
 -- m8: a customer-address calendar's visit takes place at the address, as the booking page sets it
 select lives_ok(format('select pg_temp.book(%L, %s, %L, p_address => %L)', (select s6 from s), (select home from fx), pg_temp.at((select mon from fx), '15:00'),

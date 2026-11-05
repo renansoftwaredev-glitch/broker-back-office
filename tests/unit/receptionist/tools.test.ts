@@ -416,7 +416,7 @@ describe("the live find_times and book (RXb-1): the database's definers read the
   });
 
   it("book: the database's code when it refuses or the time was taken, else db_error; the brain then hands over to a message", async () => {
-    for (const code of ["RC001", "RC021", "RC022", "RC023", "RC024", "RC025", "RC026", "BK001", "BK005", "BK008", "CR020"]) {
+    for (const code of ["RC001", "RC021", "RC022", "RC023", "RC024", "RC025", "RC026", "RC030", "BK001", "BK005", "BK008", "CR020"]) {
       const { db } = fakeDb({ answer: () => ({ data: null, error: { code } }) });
       await expect(runTool({ name: "book", input: { choice: 1 }, slot }, session(db)), code).resolves.toEqual({ ok: false, code });
     }

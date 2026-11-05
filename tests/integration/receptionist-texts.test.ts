@@ -169,3 +169,26 @@ test("the same ask again on the call is the same text, sent once; a socket the r
   expect(rx.account.messages).toHaveLength(1);
   expect(await tasksOf(rx)).toEqual([]);
 });
+
+// Fix round 1 (EN556 M4): two texts at once on a call with 2 already sent: message_begin takes the contact's send lock before the gate reads
+// the count, so exactly one goes and the cap holds; the other is held with its team task
+test("two texts at once at the third: exactly one is sent, the count stops at 3, the other makes its team task", async () => {
+  vi.stubEnv("LINK_TOKEN_SECRET", "x".repeat(40));
+  const rx = await receptionist("Race");
+  const call = await liveCall(rx);
+  await expect(text(call)).resolves.toEqual({ ok: true, sent: true });
+  // a visit of Ann's that can still move, for the reschedule link
+  superuserExec(`insert into public.appointments (client_id, contact_id, calendar_id, title, starts_at, ends_at, assigned_user_id)
+    select ${rx.clientId}, ${rx.contactId}, k.id, 'Tune-up', now() + interval '3 days', now() + interval '3 days 1 hour', '${owner.id}'
+    from public.calendars k where k.client_id = ${rx.clientId} and k.slug = 'visit'`);
+  superuserExec(`update private.receptionist_text_consents set texts_sent = 2 where session_id = '${call.sessionId}'`);
+  const results = await Promise.all([
+    runTool({ name: "text_link", input: { kind: "reschedule" }, value: "Yes." }, call),
+    runTool({ name: "text_link", input: { kind: "booking" }, serviceId: 999_999, value: "Sure." }, call),
+  ]);
+  expect(results.filter((r) => r.ok && r.sent)).toHaveLength(1);
+  expect(results.every((r) => r.ok)).toBe(true);
+  expect(rx.account.messages).toHaveLength(2);
+  expect(consentsOf(call)).toMatchObject([{ texts_sent: 3 }]);
+  expect(await tasksOf(rx)).toHaveLength(1);
+});

@@ -121,7 +121,7 @@ describe("any hold or block: the team task, never a text later (NI3)", () => {
   });
 
   it("the database refuses the yes (not verified, the campaign does not list calls, nothing to link): the team task, nothing sent", async () => {
-    for (const code of ["RC027", "RC019", "RC028", "RC021", "57014"]) {
+    for (const code of ["RC027", "RC019", "RC028", "RC029", "RC021", "57014"]) {
       const { db, rpcs } = fakeDb({ begin: { data: null, error: { code } } });
       await expect(runTool(ask("pay"), live(db)), code).resolves.toEqual({ ok: true, sent: false });
       expect(names(rpcs), code).toEqual(["receptionist_text_begin", "receptionist_text_held"]);

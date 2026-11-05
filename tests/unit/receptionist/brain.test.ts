@@ -983,6 +983,40 @@ describe("C345: the address before the read-back on a customer-address calendar"
     }
   });
 
+  // Fix round 1 (EN556 M1): a stall keeps the address open; a turn with no digit and no street word is asked again once, then a message; a
+  // turn with a street word is an address, whatever else it says
+  it("a stall (hold on, wait, one sec, let me check) keeps the address open: the address said next books", () => {
+    for (const stall of ["Hold on, let me check", "Wait, it's on my lease", "one sec", "hang on a moment"]) {
+      const call = run([...homeTimes(), turn(stall, 4_000), turn("12 Main Street", 6_000)]);
+      expect(call.said.slice(1), stall).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+      expect(call.state.address, stall).toBe("12 Main Street");
+    }
+  });
+
+  it("a turn with no digit and no street word is not an address: asked once more, then a message and no booking", () => {
+    const again = run([...homeTimes(), turn("Why do you need that?", 4_000)]);
+    expect(again.said.slice(1)).toEqual([LINES.address, LINES.address]);
+    expect(again.state.collecting).toEqual({ kind: "address" });
+    expect(again.state.address).toBeNull();
+    const then = run([...homeTimes(), turn("Why do you need that?", 4_000), turn("12 Main Street", 5_000)]);
+    expect(then.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+    const twice = run([...homeTimes(), turn("Why do you need that?", 4_000), turn("I'm not sure what you mean", 5_000),
+      { type: "tool_result", name: "take_message", result: { ok: true }, now: at(6_000) }]);
+    expect(tools(twice.commands).map((t) => t.name)).toEqual(["find_times", "take_message"]);
+    expect(twice.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.message]);
+    expect(twice.state.address).toBeNull();
+    // a new booking's address gets its own second ask
+    expect(run([...homeTimes(), turn("Why?", 4_000), turn("12 Main Street", 5_000)]).state.address).toBe("12 Main Street");
+  });
+
+  it("a street word makes an address even with no digit or with a no word in it", () => {
+    for (const where of ["I don't have a house number, it's the farm on Route Nine", "the yellow house on Elm Street", "Apartment B, Oak Avenue"]) {
+      const call = run([...homeTimes(), turn(where, 4_000)]);
+      expect(call.said.slice(1), where).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+      expect(call.state.address, where).toBe(where);
+    }
+  });
+
   it("a time on a calendar with a place of its own (or a test call's time) books as before, with no address asked", () => {
     const office = run([...homeTimes([{ ...HOME, address: false }])]);
     expect(office.said.slice(1)).toEqual([LINES.fee, READ_BACK]);

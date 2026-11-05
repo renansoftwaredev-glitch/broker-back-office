@@ -8,10 +8,12 @@ import { axe, localQuery } from "./helpers";
 // sign-ups, by the client's booking slug (/b/<slug>/texts): the business's name, the question the receptionist asks, and what the first
 // text looks like with its opt-out line. Nothing private: no number, address, person or record. No session. At 375 and 1440: axe, nothing
 // scrolls sideways, every word passes claimProblems; the keyboard reaches nothing hidden. A slug that is no business's, or a funding
-// client's (the receptionist never texts for it), reads the same "not available" page. Screenshots go to the design record.
+// client's (the receptionist never texts for it), or one with no receptionist set up (fix round 1, EN556 M2), reads the same "not available"
+// page; 390 too (N2). Screenshots go to the design record.
 const AGENCY = "E2E Receptionist texts agency";
 const SLUG = "e2e-texts-harbor-air";
 const FUNDING_SLUG = "e2e-texts-fund-co";
+const NO_RECEPTIONIST_SLUG = "e2e-texts-bay-plumbing";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/rxb-2"; // the ledger's design record: never staged
 
 const sql = <T>(query: string) => localQuery<T>(query);
@@ -30,7 +32,10 @@ test.describe.serial("the receptionist's texting page", () => {
     sql(`delete from agencies where name = '${AGENCY}' returning id`);
     const agency = sql<{ id: number }>(`insert into agencies (name) values ('${AGENCY}') returning id`)[0]!.id;
     sql(`insert into clients (agency_id, name, timezone, booking_slug, pack_key) values
-           (${agency}, 'Harbor Air', 'America/Chicago', '${SLUG}', null), (${agency}, 'Fund Co', 'America/Chicago', '${FUNDING_SLUG}', 'funding') returning id`);
+           (${agency}, 'Harbor Air', 'America/Chicago', '${SLUG}', null), (${agency}, 'Fund Co', 'America/Chicago', '${FUNDING_SLUG}', 'funding'),
+           (${agency}, 'Bay Plumbing', 'America/Chicago', '${NO_RECEPTIONIST_SLUG}', null) returning id`);
+    // fix round 1 (EN556 M2): the page is for a client that has set up the receptionist (its settings row, any status)
+    sql(`insert into receptionist_settings (client_id) select id from clients where booking_slug in ('${SLUG}', '${FUNDING_SLUG}') returning client_id`);
   });
   test.afterAll(() => {
     sql(`delete from agencies where name = '${AGENCY}' returning id`);
@@ -61,6 +66,9 @@ test.describe.serial("the receptionist's texting page", () => {
     }
     await checks(page, "the texting page at 375");
     await shot(page, "texts-page-375");
+    // fix round 1 (EN556 N2): and at 390
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checks(page, "the texting page at 390");
   });
 
   test("at 1440", async ({ page }) => {
@@ -71,13 +79,13 @@ test.describe.serial("the receptionist's texting page", () => {
     await shot(page, "texts-page-1440");
   });
 
-  test("a slug that is no business's, or a funding client's, reads the same page that is not available", async ({ page }) => {
+  test("a slug that is no business's, a funding client's, or one with no receptionist reads the same page that is not available", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    for (const slug of ["e2e-texts-no-such-business", FUNDING_SLUG]) {
+    for (const slug of ["e2e-texts-no-such-business", FUNDING_SLUG, NO_RECEPTIONIST_SLUG]) {
       const response = await page.goto(`/b/${slug}/texts`);
       expect(response?.status(), slug).toBe(404);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page is not available");
-      await expect(page.locator("main")).not.toContainText("Fund Co");
+      await expect(page.locator("main")).not.toContainText(/Fund Co|Bay Plumbing/);
     }
     await checks(page, "the page that is not available at 375");
     await shot(page, "texts-page-not-available-375");
