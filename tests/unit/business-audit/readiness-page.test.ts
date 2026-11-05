@@ -224,3 +224,8 @@ test("page 1 with no sources of its own prints no Sources heading, and page 2 pr
   expect(html.match(/>Sources</g)).toHaveLength(1);
   expect(render(OFF).match(/>Sources</g)).toHaveLength(2); // page 1's own source, then page 2's
 });
+
+// fix round 1 (I1): §10.1's cut order, step 3: the sheets' line and "We build and run…" print as one line
+test("the sheets' line and We build and run… print as one paragraph", () => {
+  expect(render(ON)).toContain(`<p>${READINESS_WORDS.sheets} ${READINESS_WORDS.we_build}</p>`);
+});
