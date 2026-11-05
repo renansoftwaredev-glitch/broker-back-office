@@ -145,14 +145,24 @@ export function notMe(text: string, firstName: string | null): boolean {
 const YES = /\b(?:yes|yeah|yep|yup|sure|okay|ok|correct|please do|go ahead|do it|book it|send it|that works|sounds good|absolutely|of course)\b/i;
 const NO = /\b(?:no|not|nope|don't|dont|do not|never|wait|cancel|stop|hold on)\b/i;
 export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace(/[’]/g, "'"));
-/** Carry C345 [A]: the caller gave no address when asked for one: a no word ("no", "I'd rather not", "I don't know it") in a turn with no
- *  digit (an address holds its number). */
-export const noAddress = (text: string) => !/\d/.test(text) && NO.test(text.replace(/[’]/g, "'"));
-// Fix round 1 (EN556 M1) [A]: the caller is looking the address up ("hold on", "wait, let me check", "one sec"): no digit yet
-const STALL = /\b(?:hold on|hang on|wait|one sec(?:ond)?|just a sec(?:ond)?|one moment|just a moment|give me a (?:sec|second|minute|moment)|let me (?:check|look|find|see))\b/i;
-export const addressStall = (text: string) => !/\d/.test(text) && STALL.test(text);
-// ponytail: a short list of street words (no "way", "drive", "court" or "place": "no way", "I'll drive", "in court", "my place"); a street
-// with none of them and no number is asked for again once
+// Carry C345, fix rounds 1 and 2 (EN556 M1, EN559 R1) [A]: how the caller's answer to "What's the address for the visit?" reads.
+// - Stall phrases: the caller is looking it up ("hold on", "wait, let me check", "one sec", "give me 2 minutes", "in 5 minutes"). They are
+//   set aside before anything else is read, so their numbers and no words count for nothing.
+const STALL = /\b(?:hold on|hang on|wait|one sec(?:ond)?|just a sec(?:ond)?|one moment|just a moment|give me a (?:sec|second|minute|moment)|let me (?:check|look|find|see))\b|(?:\bin\s+)?\b(?:\d+|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:secs?|seconds?|mins?|minutes?|moments?|hours?)\b/gi;
+// - A number: a digit, or a number in words (§8.7: caller turns hold them, "one twenty three Oak Drive")
+const NUMBER = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b/i;
+// - A street word. ponytail: a short list (no "way", "drive", "court" or "place": "no way", "I'll drive", "in court", "my place"), so a street
+//   with none of them and no number is asked for again once; "St." before a name is a saint, a city ("St. Louis"), not a street
 const STREET = /\b(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|route|rte|highway|hwy|parkway|pkwy|circle|terrace|trail|apartment|apt|suite|farm|ranch)\b/i;
-/** Fix round 1 (EN556 M1): a turn that reads as an address: a digit or a street word, whatever else it says. */
-export const addressLike = (text: string) => /\d/.test(text) || STREET.test(text);
+const SAINT = /\b[Ss][Tt]\.?\s+(?=[A-Z])/g;
+/** The caller's answer to the address question: an address (a number, or a street word with no no word), a stall (a stall phrase and no
+ *  address), a no (a no word, no street, no number), or unclear (anything else, a refusal that names a street among them: asked once more). */
+export function addressTurn(text: string): "address" | "stall" | "no" | "unclear" {
+  const rest = text.replace(/[’]/g, "'").replace(STALL, " ");
+  if (NUMBER.test(rest)) return "address";
+  const street = STREET.test(rest.replace(SAINT, " "));
+  const no = NO.test(rest);
+  if (street && !no) return "address";
+  if (rest !== text.replace(/[’]/g, "'")) return "stall";
+  return no && !street ? "no" : "unclear";
+}

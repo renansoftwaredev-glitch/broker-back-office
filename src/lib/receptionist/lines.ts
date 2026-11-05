@@ -40,6 +40,8 @@ export const LINES = {
   thanks: "Thanks.",
   spanish: "Para español, deje su nombre y número después del tono.",
   stillThere: "Are you still there?",
+  // EN559 R2: the caller is looking the address up
+  takeYourTime: "Sure, take your time.",
   silenceGoodbye: "I'll let you go now. Please call back any time.",
   wrapUp: "I need to wrap up soon. Would you like me to take a message or connect you to the team?",
   reconnect: "Sorry, I lost you for a second. Where were we?",

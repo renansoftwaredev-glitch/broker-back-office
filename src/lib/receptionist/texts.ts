@@ -65,7 +65,9 @@ export async function textLink(request: Extract<ToolRequest, { name: "text_link"
     const link = await linkOf(begun, kind, session);
     if (!link) return held();
     const settings = await session.db.select("messaging_settings", "*").maybeSingle();
-    if (settings.error) return held();
+    // EN559 K1: the sender is picked from these settings, so they too must say the called number's own account (RC029 checked it at the yes;
+    // texting switched to another account since would send the text from another number)
+    if (settings.error || (settings.data as { sms_provider?: unknown } | null)?.sms_provider !== "twilio") return held();
     const to: Recipient = {
       clientId: session.clientId,
       contactId: begun.contact_id,

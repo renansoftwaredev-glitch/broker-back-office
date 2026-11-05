@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressLike, addressStall, asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, noAddress, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
+import { addressTurn, asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -43,6 +43,7 @@ export const WRAP_MS = 11 * 60_000; // §7.5 rule 6, from the session's started_
 export const LIMIT_MS = 12 * 60_000;
 export const KEY1_AGAIN_MS = 6_000; // §9.2 [A]: the second key 1 on HVAC and plumbing, from when the press-again prompt has played (C2)
 export const KEYPAD_IDLE_MS = 10_000; // [A] (R1): a keypad number with nothing from the caller this long, after our last line, is let go
+export const ADDRESS_IDLE_MS = 30_000; // [A] (EN559 R2): the caller's silence while the address question is open (looking up a lease)
 export const TYPED_GAP_MS = 2_000; // [A] (R1-r): after a let-go, a 0 to 3 this soon after another digit is still a typed number
 export const MAX_SENTENCES = 2; // §7.5 rule 4
 export const MAX_CHARS = 300;
@@ -374,12 +375,16 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // EN543 n2: before the address, so a denial in the address turn is never saved as the address
       if (notMe(event.text, ctx.caller.firstName)) s.notMe = true;
       if (address) {
-        // fix round 1 (EN556 M1): the caller is looking it up: the address stays open, and nothing is said over them
-        if (addressStall(event.text)) break;
+        const read = addressTurn(event.text);
+        // fix rounds 1 and 2 (EN556 M1, EN559 R1, R2): the caller is looking it up: the address stays open, with one short line
+        if (read === "stall") {
+          say(LINES.takeYourTime);
+          break;
+        }
         // C345: a booking at the caller's address waited for it, and the turn is no address: a no is a message (staff call back); anything
         // else is asked for once more, then a message. No booking either way
-        if (s.bookAfter !== null && !addressLike(event.text)) {
-          if (!noAddress(event.text) && !s.addressAskedAgain) {
+        if (s.bookAfter !== null && read !== "address") {
+          if (read === "unclear" && !s.addressAskedAgain) {
             s.addressAskedAgain = true;
             say(LINES.address);
             break;
@@ -539,11 +544,15 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           say(LINES.oneMoment);
         }
       }
-      if (s.phase === "listening" && s.quietSince !== null && s.waiting.length === 0 && now - s.quietSince >= SILENCE_MS) {
+      // EN559 R2: the open address question waits longer, as the keypad has its own window
+      const quietMs = s.collecting?.kind === "address" ? ADDRESS_IDLE_MS : SILENCE_MS;
+      if (s.phase === "listening" && s.quietSince !== null && s.waiting.length === 0 && now - s.quietSince >= quietMs) {
         if (!s.stillThere) {
           s.stillThere = true;
           say(LINES.stillThere);
         } else {
+          // EN559 R2: a booking still waiting for its address: the team calls back (the message first, quietly: the goodbye follows)
+          if (s.bookAfter !== null && s.collecting?.kind === "address") message(true);
           say(LINES.silenceGoodbye);
           outcome("hung_up");
           end({ kind: "hang_up" });
