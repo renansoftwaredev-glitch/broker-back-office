@@ -310,7 +310,8 @@ describe("code first: keys, life safety, who it is, a person, money (rule 8)", (
   it("a danger phrase in the address turn plays the 911 line and keeps the address capture open (C1)", () => {
     const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("hold on, someone is hurt", 3_000), turn("12 Main Street", 5_000)]);
     expect(call.said).toEqual([LINES.address, LINES.danger, LINES.thanks]);
-    expect(tools(call.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+    expect(call.state.address).toBe("12 Main Street"); // fix round 5 (EN569): kept; the field is written only after a yes to its read-back
+    expect(tools(call.commands)).toEqual([]);
   });
 
   it("a card turn with a gas phrase: the card is reported, and the gas ends the call (C1)", () => {
@@ -475,7 +476,8 @@ describe("card numbers (§8.7, NI4)", () => {
     expect(sixteen.state.collecting).toMatchObject({ kind: "phone", digits: "424242424242424" });
     const address = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("4242 4242 4242 4242 Main Street", 3_000)]);
     expect(address.said).toEqual([LINES.address, LINES.thanks]);
-    expect(tools(address.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "4242 4242 4242 4242 Main Street" } }]);
+    expect(address.state.address).toBe("4242 4242 4242 4242 Main Street"); // kept in memory; no field before a yes (fix round 5, EN569)
+    expect(tools(address.commands)).toEqual([]);
     expect(address.commands.some((c) => c.type === "card")).toBe(false);
     expect(address.state.turns.at(-1)).toEqual({ who: "caller", text: "[number] Main Street" });
   });
@@ -738,21 +740,16 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     expect(run([turn("yes", 9_000)], closed, twice.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
   });
 
-  it("the address: Thanks, saved to service_address through set_field where the rules allow, and kept in memory for the message (NI5)", () => {
+  it("the address: Thanks, kept in memory for the message and a later read-back; no field is written before a yes (NI5; fix round 5, EN569)", () => {
     const saved = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000)]);
     expect(saved.said).toEqual([LINES.address, LINES.thanks]);
-    expect(tools(saved.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+    expect(tools(saved.commands)).toEqual([]);
     expect(saved.state.address).toBe("12 Main Street");
-    // never saved where the owner did not list the field, with no contact, or on a contact that existed before for an unverified caller
     for (const ctx of [context({ fields: ["contact.first_name"] }), withheld, context({ contact: { existed: true } })]) {
       const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000)], ctx);
-      expect(call.said).toEqual([LINES.address, LINES.thanks]);
       expect(tools(call.commands)).toEqual([]);
       expect(call.state.address).toBe("12 Main Street");
     }
-    // a verified caller's existing contact: the database fills it if blank, else notes it for staff
-    const verified = context({ contact: { existed: true }, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
-    expect(tools(run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000)], verified).commands).map((t) => t.name)).toEqual(["set_field"]);
     // the message task carries the address (RXa-4 puts it in the task's body)
     const message = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 2_000), turn("I want a person", 3_000)], context({ open: false }));
     expect(tools(message.commands).at(-1)).toEqual({ name: "take_message", input: {}, value: "12 Main Street" });
@@ -954,6 +951,8 @@ describe("C345: the address before the read-back on a customer-address calendar"
     { type: "tool_result" as const, name: "find_times" as const, result: { ok: true as const, slots }, now: at(2_000) }, turn("Tuesday at 9", 3_000),
     modelTool("book", { choice: 1 }, 3_500)];
   const READ_BACK = "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?";
+  // fix round 5 (EN569): a read-back holds the address the booking carries, so the caller's yes confirms it
+  const READ_BACK_AT = (where: string) => `That's Tuesday at 9 AM for Furnace tune-up, at ${where}. Should I book it?`;
 
   it("asks for the address first; then the fee line and the read-back, and the booking carries the address", () => {
     const asked = run(homeTimes());
@@ -961,15 +960,15 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(asked.state.collecting).toEqual({ kind: "address" });
     expect(asked.state.pending).toBeNull(); // no read-back yet, so no yes can book
     const call = run([...homeTimes(), turn("12 Main Street", 4_000), turn("yes", 5_000)]);
-    expect(call.said.slice(1)).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT("12 Main Street")]);
     expect(tools(call.commands).filter((t) => t.name === "book")).toEqual([{ name: "book", input: { choice: 1 }, slot: HOME, address: "12 Main Street" }]);
-    // the address is saved to the contact's field as any address code takes (RXb-3)
+    // the address is saved to the contact's field once the caller said yes to its read-back (RXb-3; fix round 5, EN569)
     expect(tools(call.commands).filter((t) => t.name === "set_field")).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
   });
 
   it("an address the caller already gave is not asked again", () => {
     const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 500), ...homeTimes()]);
-    expect(call.said.slice(-2)).toEqual([LINES.fee, READ_BACK]);
+    expect(call.said.slice(-2)).toEqual([LINES.fee, READ_BACK_AT("12 Main Street")]);
     expect(call.said.filter((line) => line === LINES.address)).toHaveLength(1);
   });
 
@@ -988,7 +987,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
   it("a stall (hold on, wait, one sec, let me check) keeps the address open: the address said next books", () => {
     for (const stall of ["Hold on, let me check", "Wait, it's on my lease", "one sec", "hang on a moment"]) {
       const call = run([...homeTimes(), turn(stall, 4_000), turn("12 Main Street", 6_000)]);
-      expect(call.said.slice(1), stall).toEqual([LINES.address, LINES.takeYourTime, LINES.thanks, LINES.fee, READ_BACK]);
+      expect(call.said.slice(1), stall).toEqual([LINES.address, LINES.takeYourTime, LINES.thanks, LINES.fee, READ_BACK_AT("12 Main Street")]);
       expect(call.state.address, stall).toBe("12 Main Street");
     }
     // a turn with a number in it is the address, a stall word or not
@@ -1047,6 +1046,13 @@ describe("C345: the address before the read-back on a customer-address calendar"
     ["Wait, I don't know it offhand", "stall"],
     ["Wait, never mind", "message"],
     ["Hold on, I'd rather not", "message"],
+    // fix round 5 (EN569 B1): a refusal after a bare hold or wait that names a street is asked once more, never a no
+    ["Wait, no, it's Elm Street", "ask again"],
+    ["Wait no, Elm Street", "ask again"],
+    ["Hold on, no, the apartment on Oak Avenue", "ask again"],
+    ["Wait, never mind, it's on Oak Street", "ask again"],
+    ["Hold on, stop, it's Elm Street", "ask again"],
+    ["No wait, it's the ranch on Mill Road", "ask again"],
   ])("R1: %j reads as %s", (where, read) => {
     expect(READ(where)).toBe(read);
   });
@@ -1067,10 +1073,65 @@ describe("C345: the address before the read-back on a customer-address calendar"
     // an address is kept and saved as before
     const kept = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 1_000)]);
     expect(kept.state.address).toBe("12 Main Street");
-    expect(tools(kept.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+    expect(tools(kept.commands)).toEqual([]); // fix round 5 (EN569): no field before a yes to its read-back
   });
 
   // fix round 4 (EN568 Nit 3): a call back asked for in the same turn as an address is a message that carries the address; nothing is booked
+  it("B1 (EN569): mid-booking, a no then a street is asked once more, never a message", () => {
+    const call = run([...homeTimes(), turn("Wait, no, it's Elm Street", 4_000)]);
+    expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times"]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+    expect(call.state.collecting).toEqual({ kind: "address" });
+  });
+
+  it("B2 (EN569): a call back's words go only into its message; a later booking at the caller's address asks for the address", () => {
+    const call = run([...homeTimes(), turn("call me back after five", 4_000), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(4_500) },
+      turn("Actually, can you book Tuesday at 9 after all?", 6_000), modelTool("book", { choice: 1 }, 6_500)]);
+    expect(tools(call.commands).filter((t) => t.name === "take_message")).toEqual([{ name: "take_message", input: {}, value: "call me back after five" }]);
+    expect(call.state.address).toBeNull();
+    expect(call.said.at(-1)).toBe(LINES.address);
+    expect(tools(call.commands).some((t) => t.name === "book")).toBe(false);
+  });
+
+  // fix round 5 (EN569, bar (a)'s root): service_address is written only after the caller's yes to a read-back that holds the address
+  it("the field: a misread address is never written before a yes; it is read back with the time", () => {
+    const misread = run([...homeTimes(), turn("I'll be home after five", 4_000)]);
+    expect(tools(misread.commands).some((t) => t.name === "set_field")).toBe(false);
+    expect(misread.said.at(-1)).toBe(READ_BACK_AT("I'll be home after five"));
+  });
+
+  it("the field: a no to the read-back writes nothing, and the next booking asks for the address again", () => {
+    const no = run([...homeTimes(), turn("I'll be home after five", 4_000), turn("no, that's wrong", 5_000), modelTool("book", { choice: 1 }, 5_500)]);
+    expect(tools(no.commands).some((t) => t.name === "set_field" || t.name === "book")).toBe(false);
+    expect(no.state.address).toBeNull();
+    expect(no.said.at(-1)).toBe(LINES.address);
+  });
+
+  it("the field: a yes writes exactly the confirmed text, where the rules allow", () => {
+    const yes = run([...homeTimes(), turn("12 Main Street, Apt 4", 4_000), turn("yes", 5_000)]);
+    expect(tools(yes.commands).filter((t) => t.name !== "find_times")).toEqual([
+      { name: "book", input: { choice: 1 }, slot: HOME, address: "12 Main Street, Apt 4" },
+      { name: "set_field", input: { key: "contact.service_address", value: "12 Main Street, Apt 4" } },
+    ]);
+    // never where the owner did not list the field, or on a contact that existed before for an unverified caller; a verified caller's is
+    for (const ctx of [context({ fields: ["contact.first_name"] }), context({ contact: { existed: true } })]) {
+      const call = run([...homeTimes(), turn("12 Main Street", 4_000), turn("yes", 5_000)], ctx);
+      expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book"]);
+    }
+    const verified = context({ contact: { existed: true }, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
+    expect(tools(run([...homeTimes(), turn("12 Main Street", 4_000), turn("yes", 5_000)], verified).commands).map((t) => t.name)).toEqual(["find_times", "book", "set_field"]);
+  });
+
+  it("the field: the model's own address question writes no field; a later booking reads the address back first, and its yes writes it", () => {
+    const asked = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 1_000)]);
+    expect(tools(asked.commands)).toEqual([]);
+    expect(asked.state.address).toBe("12 Main Street");
+    const later = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 1_000), ...homeTimes(), turn("yes", 6_000)]);
+    expect(later.said).toContain(READ_BACK_AT("12 Main Street"));
+    expect(later.said.filter((line) => line === LINES.address)).toHaveLength(1);
+    expect(tools(later.commands).filter((t) => t.name === "set_field")).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+  });
+
   it("Nit 3: a call back with an address is a message carrying the address", () => {
     const call = run([...homeTimes(), turn("call me back at 123 Main Street", 4_000)]);
     expect(tools(call.commands).filter((t) => t.name !== "find_times")).toEqual([{ name: "take_message", input: {}, value: "call me back at 123 Main Street" }]);
@@ -1083,7 +1144,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
 
   it("R1: a refusal that names a street is asked once more; the farm on Route Nine said then books", () => {
     const call = run([...homeTimes(), turn("I'd rather not give my street address", 4_000), turn("OK, the farm on Route Nine", 5_000)]);
-    expect(call.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT("OK, the farm on Route Nine")]);
     expect(call.state.address).toBe("OK, the farm on Route Nine");
   });
 
@@ -1121,7 +1182,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(again.state.collecting).toEqual({ kind: "address" });
     expect(again.state.address).toBeNull();
     const then = run([...homeTimes(), turn("Why do you need that?", 4_000), turn("12 Main Street", 5_000)]);
-    expect(then.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+    expect(then.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT("12 Main Street")]);
     const twice = run([...homeTimes(), turn("Why do you need that?", 4_000), turn("Is that really needed?", 5_000),
       { type: "tool_result", name: "take_message", result: { ok: true }, now: at(6_000) }]);
     expect(tools(twice.commands).map((t) => t.name)).toEqual(["find_times", "take_message"]);
@@ -1137,7 +1198,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
   it("a street word makes an address even with no digit or with a no word in it", () => {
     for (const where of ["I don't have a house number, it's the farm on Route Nine", "the yellow house on Elm Street", "Apartment B, Oak Avenue"]) {
       const call = run([...homeTimes(), turn(where, 4_000)]);
-      expect(call.said.slice(1), where).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+      expect(call.said.slice(1), where).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT(where)]);
       expect(call.state.address, where).toBe(where);
     }
   });
@@ -1151,6 +1212,6 @@ describe("C345: the address before the read-back on a customer-address calendar"
 
   it("a withheld caller types the number first, then gives the address, then hears the read-back", () => {
     const call = run([...homeTimes(), key("4", 4_000), ...[..."155550101"].map((d, i) => key(d, 4_100 + i * 10)), key("#", 4_300), turn("9 Elm Road", 5_000)], context({ contact: null }));
-    expect(call.said.slice(1)).toEqual([LINES.keypad, LINES.thanks, LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+    expect(call.said.slice(1)).toEqual([LINES.keypad, LINES.thanks, LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT("9 Elm Road")]);
   });
 });

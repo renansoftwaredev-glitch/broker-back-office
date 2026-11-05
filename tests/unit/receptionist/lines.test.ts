@@ -23,6 +23,7 @@ const every = (): string[] => [
   LINES.goodbye(business),
   LINES.times(["Tuesday at 9 AM", "Tuesday at 2 PM", "Wednesday at 10 AM"]),
   LINES.readBack("Tuesday at 9 AM", "Furnace tune-up"),
+  LINES.readBack("Tuesday at 9 AM", "Furnace tune-up", "the farm on Route Nine"), // fix round 5 (EN569): with the address the booking carries
   LINES.booked("Tuesday at 9 AM"),
 ];
 const MADE = ["notice", "opener", "person", "ai", "price", "deposit", "card", "goodbye", "times", "readBack", "booked"];
