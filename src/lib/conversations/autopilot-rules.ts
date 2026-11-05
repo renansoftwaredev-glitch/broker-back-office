@@ -51,26 +51,37 @@ const TOPIC =
 // and an amount in words ("ninety bucks", "50 cents") is wordProblem's (SPOKEN_AMOUNT), so bare "bucks" and "cents" are not terms; "deal
 // with" after its subject or a helper is not a deal ("we deal with every brand"); R1: the business's own name is taken out first, as
 // wordProblem does. Accepted on the safe side: "Apr" as April, "%" anywhere, "deal" outside "deal with" ("no big deal"), "lend a hand".
+// Fix round 3 (Ruling EN589, re-check 2): K1 a payment without "$" ("99 a month", "39/mo", "59 monthly"), the repayment period ("up to 60
+// months", "5 years to repay") and "little down"; K3 no "that" or "these" before "offers" (a relative or demonstrative pronoun: "a company
+// that offers"); K4 "you save" never before an object ("can you save me a spot"); C372 rent or lease to own, monthly terms, get approved,
+// pre-approved; K2 the name is taken out only as whole words (withoutName).
 const MONEY_TERMS = new RegExp(
   [
     String.raw`%|\bper\s?cent(?:s|age|ages)?\b|\ba\.?p\.?r\b\.?(?!\p{L})|\bhalf[\s-]off\b|\bdiscount(?:s|ed|ing)?\b`,
     String.raw`\bspecials\b|\bspecial\s+(?:offers?|deals?|pric(?:e|es|ing)|rates?|financing|discounts?|promotions?|on)\b|\bon\s+special\b`,
     String.raw`\b(?:spring|summer|fall|autumn|winter|holiday|seasonal|weekly|monthly|current|our|this\s+month['’]?s)\s+special\b`,
-    String.raw`\b(?:an?|any|our|this|that|these|the|special|limited[\s-]time|exclusive|current|seasonal|introductory|best|great|latest|new|(?:this\s+)?(?:month|week|season)['’]?s)\s+offers?\b`,
+    String.raw`\b(?:an?|any|our|this|the|special|limited[\s-]time|exclusive|current|seasonal|introductory|best|great|latest|new|(?:this\s+)?(?:month|week|season)['’]?s)\s+offers?\b`,
     String.raw`\boffers?\s+(?:end|ends|expire|expires|valid|available)\b`,
     String.raw`\bdeals?\b|\bcomplimentary\b|\bfinanc(?:e|es|ed|ing|ial|ially)\b|\blend(?:s|ing|er|ers)?\b|\bpayment\s+plans?\b|\bcoupons?\b|\bpromo(?:s|tion|tions|tional)?\b|\brebates?\b`,
     String.raw`\bcredits\b|(?<!(?:mineral|calcium|scale|lime|sediment)\s)\bdeposits\b|\bfund(?:s|ed)\b|\binstal(?:l)?ments?\b`,
     String.raw`\b(?:no|zero|0|low|deferred|special)\s+interest\b|\binterest[\s-]+(?:free|rates?)\b|\b(?:zero|nothing|0)\s+down\b`,
-    String.raw`\bsavings?\b|\bsave\s+(?:on|up|big|\d)|\b(?:members?|you|customers?)\s+save\b|\bsale\b|\bany\s+sales\b`,
+    String.raw`\bsavings?\b|\bsave\s+(?:on|up|big|\d)|\b(?:members?|customers?)\s+save\b|\byou\s+save\b(?!\s+(?:me|us|a|an|my|our|him|her|them|the|it|that|this|your)\b)`,
+    String.raw`\bsale\b|\bany\s+sales\b`,
     String.raw`\b(?:\d+|ten|fifteen|twenty|twenty-five|thirty|forty|fifty|hundred)\s+off\b|\bbogo\b|\b(?:two|2)[\s-]+for[\s-]+(?:one|1)\b`,
     String.raw`\bwaiv(?:e|es|ed|ing)\b|\bbonus(?:es)?\b|\bgift\s+cards?\b|\bcash\s?back\b`,
+    // fix round 3 (K1, the reviewer's alternative as given)
+    String.raw`\b\d[\d,.]*\s*(?:a|an|per|/)\s*mo(?:nth)?\b|\b\d[\d,.]*\s+monthly\b|\bup\s+to\s+\d+\s+months\b|\b\d+\s+(?:months|years)\s+to\s+(?:pay|repay)\b|\bto\s+repay\b|\b(?:little|low)\s+down\b`,
+    // fix round 3 (C372)
+    String.raw`\b(?:rent|lease)[\s-]+to[\s-]+own\b|\bmonthly\s+terms?\b|\bget\s+approved\b|\bpre-?approv(?:ed|al)\b`,
   ].join("|"),
   "iu",
 );
 const DEAL_WITH = /\b(?:we|i|they|you|also|can|to|will)\s+deal(?:s|t|ing)?\s+with\b/gi;
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** The text with the business's own name taken out (a space in its place, any case): what every word check reads (wordProblem too). */
-export const withoutName = (text: string, business = "") => (business.trim() ? text.replace(new RegExp(escapeRe(business.trim()), "gi"), " ") : text);
+/** The text with the business's own name taken out (a space in its place, any case): what every word check reads (wordProblem too). Fix
+ *  round 3 (EN589 K2): only as whole words, so a short name ("Fin", "Edit") never takes out part of a word ("financing", "credit"). */
+export const withoutName = (text: string, business = "") =>
+  business.trim() ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(business.trim())}(?![\\p{L}\\p{N}])`, "giu"), " ") : text;
 export const moneyTerms = (text: string, business = "") => MONEY_TERMS.test(withoutName(text, business).replace(DEAL_WITH, " "));
 
 export const asksForPerson = (text: string) => PERSON.test(text);
