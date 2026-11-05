@@ -510,6 +510,11 @@ describe("hours back (§8.2)", () => {
       ["quotes", [2, 4], "about 2–4 hours a month (Assumption)"], // 1.73 → 2; 4.51 → 4 (remainder .51 under reviews' .69)
       ["reviews", [0, 2], "up to 2 hours a month (Assumption)"], // 0.65 → 0; 1.69 → 2
     ]);
+    // a low end never above its high: lows 2.17 1.19 0.22 (4 in all) would give the one more to reviews (.22), whose high is 0
+    // (highs 5.63 3.10 0.56: 9 in all, the one more to answering), so it goes to scheduling instead
+    const capped = build({ ...SHOP, tasks: ["answering", "scheduling", "reviews"], hours_scheduling: 5.5, hours_reviews: 1 }).part;
+    expect(capped.hours!.whole).toEqual([4, 9]);
+    expect(["answering", "scheduling", "reviews"].map((t) => lineOf(capped, t as TaskKey)!.hours!.whole)).toEqual([[2, 6], [2, 3], [0, 0]]);
   });
 
   test("the scaled cap: task hours over the total are scaled to it before the share", () => {
