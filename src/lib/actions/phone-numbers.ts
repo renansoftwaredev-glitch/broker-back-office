@@ -79,18 +79,22 @@ const stepSchema = z.object({
   clientId: recordId(),
   number: z.string().regex(/^\+[1-9]\d{7,14}$/, "Not a phone number"),
   step: z.enum(PORT_STEP_KEYS),
-  done: z.boolean("Choose done or not done"),
+  // fix round 2, R3 (EN557): no done keeps the stored mark (the note form sends none, so a page loaded earlier never undoes another admin's)
+  done: z.boolean("Choose done or not done").nullish().transform((v) => v ?? null),
   // fix round 1, M2 (EN553): no note keeps the stored one (a toggle sends none, so a page loaded earlier never reverts another admin's
   // note); an empty one clears it
   note: z.string().trim().max(300, "Use 300 characters or fewer").nullish().transform((v) => v ?? null),
 });
 
-/** Task RXd-4: marks a step done or not done, and sets its note when one is given (empty clears it; the database stores it masked). */
+/** Task RXd-4: marks a step done or not done when that is given, and sets its note when one is given (empty clears it; the database stores
+ *  it masked). */
 export async function setPortStep(input: z.input<typeof stepSchema>): Promise<ActionResult<{ step: PortStep }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(stepSchema, input);
     const { error } = await supabase.rpc("number_port_step_set", {
-      p_client_id: data.clientId, p_number: data.number, p_step: data.step, p_done: data.done, p_note: data.note as string, // null keeps the stored note (the generated types call it a string)
+      p_client_id: data.clientId, p_number: data.number, p_step: data.step,
+      p_done: data.done as boolean, // null keeps the stored mark (the generated types call it a boolean)
+      p_note: data.note as string, // null keeps the stored note (the generated types call it a string)
     });
     if (error) throw dbFailure(error, "save the step");
     refresh();

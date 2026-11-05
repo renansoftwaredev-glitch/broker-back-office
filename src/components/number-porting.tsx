@@ -155,7 +155,8 @@ function StepItem({ clientId, number, admin, step, locked, onSaved }: {
     event.preventDefault();
     onSaved("");
     const note = String(new FormData(event.currentTarget).get(noteId) ?? "");
-    if (!(await submit(() => setPortStep({ clientId, number, step: step.key, done: step.done, note })))) return;
+    // no done: the stored mark stays, whatever this page last loaded (fix round 2, R3)
+    if (!(await submit(() => setPortStep({ clientId, number, step: step.key, note })))) return;
     onSaved(`Note saved: ${words.title}.`);
     closeNote();
   }

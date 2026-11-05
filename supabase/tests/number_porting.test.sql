@@ -190,7 +190,7 @@ select pg_temp.as_d();
 select lives_ok($$select number_port_step_set((select a from fx), '+18135550142', 'forwarding', null, 'Forwarding checked again')$$,
                 'another admin, on a page from before the step was marked, saves a note and sends no done ...');
 reset role;
-select is((select format('%s|%s', done_by, done_at = (select done_at from fx_auth)) from number_port_steps
+select is((select format('%s|%s', done_by, (done_at = (select done_at from fx_auth))::text) from number_port_steps
            where client_id = (select a from fx) and number = '+18135550142' and step = 'forwarding'),
           '11111111-1111-1111-1111-111111111111|true', '... the step stays done, by its first marker, at the same time');
 select is(pg_temp.step((select a from fx), '+18135550142', 'forwarding'), 'true|11111111-1111-1111-1111-111111111111|Forwarding checked again', '... with the new note');
