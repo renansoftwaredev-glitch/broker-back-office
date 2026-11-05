@@ -51,12 +51,13 @@ create index receptionist_text_consents_client_id_contact_id_idx on private.rece
 alter table private.receptionist_text_consents enable row level security; -- no policy: closed even if a grant ever slips
 revoke all on private.receptionist_text_consents from public, anon, authenticated, service_role;
 
--- The gate's check of a receptionist's text: the call's yes for this contact and the phone it goes to, its session not ended and its call
--- not over, fewer than 3 texts sent (only receptionist_text_begin writes a yes, and only for a live session's own contact).
+-- The gate's check of a receptionist's text: the call's yes for this contact and the phone it goes to (a contact with no phone matches none),
+-- its session not ended and its call not over, fewer than 3 texts sent (only receptionist_text_begin writes a yes, and only for a live
+-- session's own contact).
 create function private.receptionist_text_ok(p_client_id bigint, p_contact_id bigint, p_phone text, p_session uuid) returns boolean
 language sql stable set search_path = ''
 as $$
-  select p_phone is not null and exists (
+  select exists (
     select 1 from private.receptionist_text_consents t
     join public.receptionist_sessions s on s.id = t.session_id and s.client_id = t.client_id
     join public.calls c on c.id = s.call_id and c.client_id = s.client_id
