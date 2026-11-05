@@ -4,6 +4,16 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists pgrowlocks with schema extensions;
 select plan(26);
 
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
+-- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
+-- block that refuses to run outside this file's transaction.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
 -- Task AR-4a (ai-readiness-spec.md revision 2.1, §5 items 3 and 5; carry C358, Ruling EN570 M5): an owner interview edit racing the freeze
 -- is refused, never lost or half-frozen. The save and the clear lock the audit row FOR SHARE before they read whether it is open, and the
 -- freeze (business_audit_review) locks it FOR UPDATE, so one waits for the other; the freeze then checks that the interview is still the
