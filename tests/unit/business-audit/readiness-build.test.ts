@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   buildReadiness,
+  NOT_KNOWN,
   type Outcome,
   partBuilt,
   type ReadinessPart,
@@ -10,7 +11,19 @@ import {
   taskBuild,
   windowOf,
 } from "@/lib/business-audit/readiness";
-import { type InterviewAnswers, PARTS, type PartKey, readinessWordProblems, ROLES, TASKS, type TaskKey } from "@/lib/business-audit/readiness-registry";
+import {
+  type InterviewAnswers,
+  MESSAGE_CHANNELS,
+  type MessageChannel,
+  PARTS,
+  type PartKey,
+  readinessWordProblems,
+  refLine,
+  REFS,
+  ROLES,
+  TASKS,
+  type TaskKey,
+} from "@/lib/business-audit/readiness-registry";
 import {
   READINESS_PLAN_CAP,
   READINESS_QUICK_WINS,
@@ -20,6 +33,7 @@ import {
   READINESS_WINDOW_WEEKS,
 } from "@/lib/business-audit/thresholds";
 import { outsideSourceNamesTool } from "@/lib/funding/claims";
+import { TEXTING_WAIT } from "@/lib/proposals/build";
 import type { Labelled, SourceRef } from "@/lib/proposals/figures";
 import { MODULES, type ModuleRegistry } from "@/lib/proposals/modules";
 
@@ -48,6 +62,9 @@ const labelled = (v: unknown): Labelled[] =>
   Array.isArray(v) ? v.flatMap(labelled)
   : v !== null && typeof v === "object" ? ("kind" in v && "value" in v ? [v as Labelled] : Object.values(v).flatMap(labelled))
   : [];
+// A formula's own arithmetic ("(23 h × $22) a week × 52 ÷ 12 × 5%"), so a test can check it gives the figure it labels (N2).
+const evaluate = (formula: string): number =>
+  Function(`return ${formula.replace(/ a week| a year| hours| h\b|\$|,/g, "").replace(/×/g, "*").replace(/÷/g, "/").replace(/(\d+)%/g, "($1 / 100)")}`)() as number;
 // A test that needs a part of another length or a built part sets it here and puts it back.
 function withPart<T>(key: PartKey, part: (typeof PARTS)[PartKey], fn: () => T): T {
   const parts = PARTS as Record<PartKey, (typeof PARTS)[PartKey]>;
@@ -204,10 +221,47 @@ describe("each rule's fix sentence (§7, word for word)", () => {
     for (const card of ["another", "none"] as const) expect(build({ ...READY, card_payments: card }).part.before_we_start.fixes).toEqual([RULE_FIXES.K2_none]);
   });
 
-  test("a failed setup rule's fix prints in Before we start, a blocker's under the groundwork; a rule not known prints nothing", () => {
-    const { part } = build({ ...READY, business_line: "personal_cell", accounting: "nowhere_yet", list_export: "not_sure" });
+  test("a failed setup rule's fix prints in Before we start, a blocker's under the groundwork", () => {
+    const { part } = build({ ...READY, business_line: "personal_cell", accounting: "nowhere_yet" });
     expect(part.before_we_start).toEqual({ fixes: [RULE_FIXES.C1], more: null });
     expect(part.groundwork.fixes).toEqual([RULE_FIXES.K3]);
+  });
+
+  test("M1: a rule not known prints Not known yet, in the rules' order: a setup rule in Before we start, a blocker over the groundwork", () => {
+    const { part } = build({ ...READY, business_line: "personal_cell", list_export: "not_sure", kickoff: undefined, accounting: "nowhere_yet", accountant: undefined });
+    expect(part.before_we_start.fixes).toEqual([
+      RULE_FIXES.C1, "Not known yet: whether you can export your customer list.", "Not known yet: whether you or a manager can give us two hours to set up and test.",
+    ]);
+    expect(part.groundwork.fixes).toEqual([RULE_FIXES.K3, "Not known yet: whether an accountant or bookkeeper can check the setup."]);
+  });
+
+  test("what each Not known yet line names (our words: the spec gives none)", () => {
+    expect(NOT_KNOWN).toEqual({
+      W1: "your total office hours and the hours for each task",
+      C1: "whether customers call a business number",
+      C3: "whether your site has a privacy policy",
+      K1: "where your customer details live",
+      K2: "which card processor you use",
+      K3: "where your books are kept",
+      R1: "whether you can export your customer list",
+      R2: "which customers agreed to marketing",
+      R3: "whether your services and prices are written down",
+      R4: "whether you have your Google review link",
+      M1: "who takes a call or message handed over during open hours",
+      M2: "who approves payments and entries in your books",
+      M3: "whether an accountant or bookkeeper can check the setup",
+      M4: "whether you or a manager can give us two hours to set up and test",
+    });
+    // every setup rule that can be not known prints its line
+    const blank: InterviewAnswers = { ...READY, hours_billing: undefined, business_line: undefined, customer_records: undefined, card_payments: undefined };
+    expect(build(blank).part.before_we_start.fixes.slice(0, 4)).toEqual([
+      `Not known yet: ${NOT_KNOWN.W1}.`, `Not known yet: ${NOT_KNOWN.C1}.`, `Not known yet: ${NOT_KNOWN.K1}.`, `Not known yet: ${NOT_KNOWN.K2}.`,
+    ]);
+    const unsure: InterviewAnswers = { ...READY, list_export: "not_sure", marketing_consent: "not_sure", price_list: undefined, review_link: "not_sure", handover_person: undefined };
+    expect(build(unsure).part.before_we_start).toEqual({
+      fixes: [`Not known yet: ${NOT_KNOWN.R1}.`, `Not known yet: ${NOT_KNOWN.R2}.`, `Not known yet: ${NOT_KNOWN.R3}.`, `Not known yet: ${NOT_KNOWN.R4}.`, `Not known yet: ${NOT_KNOWN.M1}.`],
+      more: null,
+    });
   });
 
   test("Before we start in the rules' order; the groundwork's fixes K3, M2, M3", () => {
@@ -240,10 +294,21 @@ describe("each area's level and the tile (§7, M10)", () => {
 
   test("an answer not known: ready after setup at best", () => {
     expect(level(build({ ...READY, list_export: "not_sure" }).part, "records")).toBe("after_setup");
-    // a blocker not known holds its area too, and moves nothing to the groundwork
-    const { part } = build({ ...READY, accounting: undefined });
-    expect(level(part, "tools")).toBe("after_setup");
-    expect(placeOf(part, "bookkeeping")).toBe("days_61_90");
+    // a blocker not known holds its area too (only a failed one is groundwork first)
+    expect(level(build({ ...READY, accounting: undefined }).part, "tools")).toBe("after_setup");
+  });
+
+  test("M5: a blocker not known guards its tasks as a failed one does, so their hours are not counted by day 90", () => {
+    for (const blank of [{ accounting: undefined }, { approver: undefined }, { accountant: undefined }]) {
+      const { part } = build({ ...READY, ...blank });
+      expect(placeOf(part, "bookkeeping")).toBe("groundwork");
+      expect(lineOf(part, "bookkeeping")!.hours).toBeNull();
+      expect(part.dated.count).toBe(4);
+      expect(part.hours!.low.formula).toBe("17 h a week × 52 ÷ 12 × 5%"); // 10 + 4 + 1 + 2, bookkeeping's 2 left out
+    }
+    const { part } = build({ ...READY, tasks: ["residents"], hours_residents: 3, approver: undefined }, { business_type: "property" });
+    expect([placeOf(part, "residents"), part.groundwork.fixes]).toEqual(["groundwork", [`Not known yet: ${NOT_KNOWN.M2}.`]]);
+    expect(placeOf(build(READY).part, "bookkeeping")).toBe("days_61_90"); // answered: counted
   });
 
   test("a failed blocker: groundwork first, whatever else fails", () => {
@@ -304,6 +369,13 @@ describe("build weeks, after chains and the windows (§9.2)", () => {
     expect(time("residents", {}, "property")).toEqual({ weeks: [6, 6], outside_approval: false }); // B20 + B10 + 2
   });
 
+  test("N1: an unbuilt predecessor joins the chain, with its outside approval, even when the task needs no other use of it", () => {
+    withPart("B6", { ...PARTS.B6, after: "B11" }, () => {
+      expect(time("new_leads")).toEqual({ weeks: [8, 10], outside_approval: true }); // B6 (3–4) + B11 (3–4) + 2
+      withPart("B11", { ...PARTS.B11, evidence: "src/lib/example.ts" }, () => expect(time("new_leads")).toEqual({ weeks: [5, 6], outside_approval: false }));
+    });
+  });
+
   test("a built part leaves the chain and its outside approval", () => {
     withPart("B11", { ...PARTS.B11, evidence: "src/lib/example.ts" }, () => {
       expect(partBuilt("B11")).toBe(true);
@@ -352,11 +424,38 @@ describe("build weeks, after chains and the windows (§9.2)", () => {
     expect(part.groundwork.heading).toBe("Once the groundwork is done");
   });
 
-  test("a line names its task, role and workflows", () => {
+  test("I2: the part labels its own build weeks", () => {
+    expect(build(SHOP).part.build_label).toBe("Build times are our estimates.");
+    expect(build(SHOP, { shown: false }).part.build_label).toBe("Build times are our estimates.");
+    expect(build({ ...SHOP, tasks: [] }).part.build_label).toBeNull(); // no line, no weeks
+  });
+
+  test("I3: a line names its task, role and workflows, each with its approved line", () => {
     expect(lineOf(build(SHOP).part, "scheduling")).toMatchObject({
-      label: "Booking, confirming and rescheduling visits", role: "Front Desk", refs: ["Online booking and reminders", "Missed-visit rebook"],
+      label: "Booking, confirming and rescheduling visits", role: "Front Desk",
+      refs: [
+        { name: "Online booking and reminders", line: REFS["FD-4"].line },
+        { name: "Missed-visit rebook", line: "When a visit is missed, the customer gets a text an hour later, then an email and a rebook link, with call tasks for your team." },
+      ],
     });
     expect(lineOf(build(SHOP).part, "bookkeeping")).toMatchObject({ role: "Accountant", hours: null, start_here: false });
+    expect(lineOf(build(SHOP).part, "bookkeeping")!.refs.map((r) => r.name)).toEqual(["Card spend matched to receipts", "Supplier invoices read and coded", "Customer payments matched", "Supplier statements checked", "Weekly bank match"]);
+  });
+
+  test("I3: FD-1's line names the channels chosen, resolved when the part is built, for every channel set", () => {
+    const sets = MESSAGE_CHANNELS.reduce<MessageChannel[][]>((all, c) => [...all, ...all.map((s) => [...s, c])], [[]]);
+    expect(sets).toHaveLength(8);
+    for (const set of sets) {
+      const { part } = build({ ...SHOP, tasks: ["messages"], hours_messages: 2, message_channels: [...set].reverse() });
+      const [ref] = lineOf(part, "messages")!.refs;
+      expect([set, ref]).toEqual([set, { name: "Inbox with suggested replies", line: refLine("FD-1", set) }]);
+      expect(readinessWordProblems(ref!.line)).toEqual([]);
+    }
+    const email = build({ ...SHOP, tasks: ["messages"], hours_messages: 2, message_channels: ["email"] }).part;
+    expect(lineOf(email, "messages")!.refs[0]!.line).toBe(
+      "Texts, calls and voicemails and emails in one thread per customer, with replies drafted for you to send; money questions and anyone who asks for a person go to your team.",
+    );
+    expect(lineOf(build({ ...SHOP, tasks: ["messages"], hours_messages: 2 }).part, "messages")!.refs[0]!.line).toBe(refLine("FD-1", []));
   });
 });
 
@@ -370,6 +469,7 @@ describe("hours back (§8.2)", () => {
     expect(part.hours).toEqual({
       low: { value: 4.98, unit: "hours", kind: "assumption", formula: "23 h a week × 52 ÷ 12 × 5%" },
       high: { value: 12.96, unit: "hours", kind: "assumption", formula: "23 h a week × 52 ÷ 12 × 13%" },
+      whole: [5, 13],
       tile: "By day 90: about 5–13 hours a month back (Assumption)",
       text: "By day 90, about 5 to 13 hours a month of this work could run without you (Assumption).",
     });
@@ -383,8 +483,33 @@ describe("hours back (§8.2)", () => {
     expect(lineOf(part, "answering")!.hours).toEqual({
       low: { value: 2.17, unit: "hours", kind: "assumption", formula: "10 h a week × 52 ÷ 12 × 5%" }, // 43.33 × 0.05 = 2.1667
       high: { value: 5.63, unit: "hours", kind: "assumption", formula: "10 h a week × 52 ÷ 12 × 13%" }, // 43.33 × 0.13 = 5.6333
+      whole: [2, 6],
+      text: "about 2–6 hours a month (Assumption)",
     });
     expect(lineOf(part, "quotes")!.hours).toMatchObject({ low: { value: 0.65 }, high: { value: 1.69 } }); // 13 × 0.05, 13 × 0.13
+  });
+
+  test("M4: each line's whole hours by largest remainder, so the dated lines add up to the tile", () => {
+    // low 2.17 1.08 0.65 0.87 0.22: floors 2 1 0 0 0, two more to reach 5 go to billing (.87) and quotes (.65)
+    // high 5.63 2.82 1.69 2.25 0.56: floors 5 2 1 2 0, three more to reach 13 go to scheduling (.82), quotes (.69) and answering (.63)
+    const { part } = build(SHOP);
+    expect(["answering", "scheduling", "quotes", "billing", "reviews"].map((t) => lineOf(part, t as TaskKey)!.hours!.whole)).toEqual([[2, 6], [1, 3], [1, 2], [1, 2], [0, 0]]);
+    expect(["scheduling", "quotes", "reviews"].map((t) => lineOf(part, t as TaskKey)!.hours!.text)).toEqual([
+      "about 1–3 hours a month (Assumption)", "about 1–2 hours a month (Assumption)", null, // no "0" figure on a line
+    ]);
+    for (const answers of [SHOP, NO_WAGE_SHOP, { ...SHOP, office_hours_week: 20 }, { ...FULL, office_hours_week: 26 }, { ...FULL, office_hours_week: 7 }]) {
+      const p = build(answers, answers.tasks === FULL.tasks ? FULL_OVER : {}).part;
+      const sums = [0, 1].map((i) => lines(p).reduce((s, l) => s + (l.hours?.whole[i] ?? 0), 0));
+      if (p.more_tasks === null) expect(sums).toEqual(p.hours!.whole);
+      for (const l of lines(p)) if (l.hours) expect(l.hours.whole[0]).toBeLessThanOrEqual(l.hours.whole[1]);
+    }
+    // a low of 0 with a high reads "up to"; one hour reads in the singular
+    const two = build({ ...SHOP, tasks: ["quotes", "reviews"], hours_quotes: 8, hours_reviews: 3 }).part;
+    expect(two.hours!.whole).toEqual([2, 6]); // 1.73 + 0.65 = 2.38 → 2; 4.51 + 1.69 = 6.2 → 6
+    expect(lines(two).map((l) => [l.task, l.hours!.whole, l.hours!.text])).toEqual([
+      ["quotes", [2, 4], "about 2–4 hours a month (Assumption)"], // 1.73 → 2; 4.51 → 4 (remainder .51 under reviews' .69)
+      ["reviews", [0, 2], "up to 2 hours a month (Assumption)"], // 0.65 → 0; 1.69 → 2
+    ]);
   });
 
   test("the scaled cap: task hours over the total are scaled to it before the share", () => {
@@ -395,6 +520,12 @@ describe("hours back (§8.2)", () => {
       tile: "By day 90: about 4–10 hours a month back (Assumption)",
     });
     expect(lineOf(part, "answering")!.hours).toMatchObject({ low: { value: 1.73 }, high: { value: 4.51 } }); // 8 × 52 ÷ 12 = 34.67
+    // M6: money from the scaled hours too: 18.4 × 52 ÷ 12 × $22 = $1,754.13; × 5% = $87.71, × 13% = $228.04
+    expect(part.money).toMatchObject({
+      low: { value: 8771, formula: "(23 h × $22) a week × 20 ÷ 25 × 52 ÷ 12 × 5%" },
+      high: { value: 22804, formula: "(23 h × $22) a week × 20 ÷ 25 × 52 ÷ 12 × 13%" },
+      text: "That time is worth about $90 to $230 a month at your $22 an hour (Assumption).",
+    });
     expect(part.before_we_start.fixes).toEqual([RULE_FIXES.W1]);
     // at the total exactly, nothing is scaled
     expect(build({ ...SHOP, office_hours_week: 25 }).part.hours).toMatchObject({ low: { value: 4.98, formula: "23 h a week × 52 ÷ 12 × 5%" } });
@@ -418,6 +549,25 @@ describe("hours back (§8.2)", () => {
     expect(sources).toHaveLength(1);
   });
 
+  test("M3: no 0 figure: the hours only when their low end rounds to at least 1 hour", () => {
+    // quotes alone: 2 h a week × 52 ÷ 12 × 5% = 0.43 → 0, hidden; 2.5 h = 0.54 → 1, shown
+    const hidden = build({ ...NO_WAGE_SHOP, tasks: ["quotes"], hours_quotes: 2 });
+    expect([hidden.part.hours, hidden.part.money, hidden.part.formula, lineOf(hidden.part, "quotes")!.hours]).toEqual([null, null, null, null]);
+    expect(hidden.sources).toHaveLength(1); // no BLS entry for money not shown
+    expect(hidden.part.dated.count).toBe(1);
+    const shown = build({ ...NO_WAGE_SHOP, tasks: ["quotes"], hours_quotes: 2.5 }).part;
+    expect(shown.hours).toMatchObject({ whole: [1, 1], tile: "By day 90: about 1 hour a month back (Assumption)" }); // 0.54 → 1, 1.41 → 1
+    expect(shown.hours!.text).toBe("By day 90, about 1 hour a month of this work could run without you (Assumption).");
+    expect(shown.money!.text).toBe("That time is worth about $10 to $30 a month at the national median wage for each job (Assumption)."); // $11.66, $30.32
+  });
+
+  test("M3: the money only when its low end rounds to at least $10", () => {
+    // quotes 3 h a week: 0.65 to 1.69 h a month; at $7.50 an hour $4.88 → $0, hidden; at $8, $5.20 → $10, shown
+    const hidden = build({ ...SHOP, tasks: ["quotes"], wage: 7.5 }).part;
+    expect([hidden.hours?.whole, hidden.money]).toEqual([[1, 2], null]);
+    expect(build({ ...SHOP, tasks: ["quotes"], wage: 8 }).part.money!.text).toBe("That time is worth about $10 a month at your $8 an hour (Assumption)."); // $5.20, $13.52
+  });
+
   test("one task reads in the singular", () => {
     expect(build({ ...SHOP, tasks: ["quotes"] }).part.dated.text).toBe("1 task dated in your first 90 days");
   });
@@ -438,10 +588,10 @@ describe("money (§8.4)", () => {
     // 99.67 h a month × $22 = $2,192.67; × 5% = $109.63, × 13% = $285.05 (the spec multiplies the rounded 4.98 and 12.96 h: $109.56 and
     // $285.12); to $10, both read $110 and $290
     expect(part.money).toEqual({
-      low: { value: 10963, unit: "money", kind: "assumption", formula: "(99.7 h × $22) × 5%" },
-      high: { value: 28505, unit: "money", kind: "assumption", formula: "(99.7 h × $22) × 13%" },
+      low: { value: 10963, unit: "money", kind: "assumption", formula: "(23 h × $22) a week × 52 ÷ 12 × 5%" },
+      high: { value: 28505, unit: "money", kind: "assumption", formula: "(23 h × $22) a week × 52 ÷ 12 × 13%" },
       rates: [{ job: null, rate: { value: 2200, unit: "money", kind: "business" } }],
-      text: "That time is worth about $110 to $290 a month at your $22 an hour.",
+      text: "That time is worth about $110 to $290 a month at your $22 an hour (Assumption).",
     });
     expect(sources).toEqual([{ name: "What you told us on our call, Nov 5, 2026", url: null, date: "Nov 5, 2026", kind: "what you told us" }]);
     expect(part.sources).toEqual([1]);
@@ -451,8 +601,8 @@ describe("money (§8.4)", () => {
     const { part, sources } = build(NO_WAGE_SHOP);
     // 43.33 × $18.27 + 21.67 × $18.27 + 13.00 × $21.53 + 17.33 × $23.32 + 4.33 × $23.23 = $1,972.32; × 5% = $98.62, × 13% = $256.40
     expect(part.money).toMatchObject({ low: { value: 9862, kind: "assumption" }, high: { value: 25640, kind: "assumption" } });
-    expect(part.money!.low.formula).toBe("(43.3 h × $18.27 + 21.7 h × $18.27 + 13 h × $21.53 + 17.3 h × $23.32 + 4.3 h × $23.23) × 5%");
-    expect(part.money!.text).toBe("That time is worth about $100 to $260 a month at the national median wage for each job.");
+    expect(part.money!.low.formula).toBe("(10 h × $18.27 + 5 h × $18.27 + 3 h × $21.53 + 4 h × $23.32 + 1 h × $23.23) a week × 52 ÷ 12 × 5%");
+    expect(part.money!.text).toBe("That time is worth about $100 to $260 a month at the national median wage for each job (Assumption).");
     expect(sources).toEqual([
       { name: "What you told us on our call, Nov 5, 2026", url: null, date: "Nov 5, 2026", kind: "what you told us" },
       {
@@ -468,6 +618,24 @@ describe("money (§8.4)", () => {
       { job: "Secretaries and administrative assistants", rate: { value: 2323, unit: "money", kind: "sourced", source: 2 } },
     ]);
     expect(Math.round((48_500 * 100) / 2080)).toBe(ROLES.billing_clerk.bls.cents);
+  });
+
+  test("M6: to $10 by rounding, not up: at $21 an hour, $104.65 reads $100 and $272.09 reads $270", () => {
+    // 99.67 h a month × $21 = $2,093; × 5% = $104.65, × 13% = $272.09
+    expect(build({ ...SHOP, wage: 21 }).part.money).toMatchObject({
+      low: { value: 10465 }, high: { value: 27209 }, text: "That time is worth about $100 to $270 a month at your $21 an hour (Assumption).",
+    });
+  });
+
+  test("N2: every formula gives the figure it labels", () => {
+    for (const [answers, over] of [[SHOP, {}], [NO_WAGE_SHOP, {}], [{ ...SHOP, office_hours_week: 20 }, {}], [{ ...NO_WAGE_SHOP, office_hours_week: 7 }, {}], [FULL, FULL_OVER]] as const) {
+      const all = labelled(build(answers, over).part).filter((l) => l.formula);
+      expect(all.length).toBeGreaterThan(4);
+      for (const l of all) {
+        const got = evaluate(l.formula!);
+        expect([l.formula, l.unit === "money" ? Math.round(got * 100) : Math.round(got * 100) / 100]).toEqual([l.formula, l.value]);
+      }
+    }
   });
 
   test("the BLS fallback only when no wage is given, and its source passes the report's outside-source check", () => {
@@ -564,16 +732,19 @@ describe("quick wins: Start here (§9.4)", () => {
     const { part } = build({ ...SHOP, tasks: ["answering", "messages"], hours_messages: 2 }, { modules: LIVE });
     expect(order(part, "first_30")).toEqual(["answering", "messages"]);
     expect(starred(part)).toEqual([]);
-    expect(part.no_quick_win).toBe("No quick win yet: start with the setup above.");
+    expect(part.no_quick_win).toBe("No quick win yet.");
   });
 
   test("templates only but after the first 30 days is not a quick win", () => {
     const { part } = build({ ...SHOP, tasks: ["scheduling"] }, { business_type: "appointment" }); // B7: about 4–5 weeks
-    expect([placeOf(part, "scheduling"), starred(part), part.no_quick_win]).toEqual(["days_31_60", [], "No quick win yet: start with the setup above."]);
+    expect([placeOf(part, "scheduling"), starred(part), part.no_quick_win]).toEqual(["days_31_60", [], "No quick win yet."]);
   });
 
-  test("none qualifies: the plan's first line says so", () => {
-    expect(build({ ...SHOP, tasks: ["answering", "bookkeeping"] }).part.no_quick_win).toBe("No quick win yet: start with the setup above.");
+  test("M2: none qualifies: the plan's first line says so, pointing at the setup only when setup lines print", () => {
+    const none: InterviewAnswers = { ...SHOP, tasks: ["answering", "bookkeeping"] };
+    expect(build(none).part).toMatchObject({ before_we_start: { fixes: [] }, no_quick_win: "No quick win yet." });
+    expect(build({ ...none, kickoff: "no" }).part.no_quick_win).toBe("No quick win yet: start with the setup above.");
+    expect(build({ ...none, list_export: "not_sure" }).part.no_quick_win).toBe("No quick win yet: start with the setup above."); // a Not known yet line
   });
 });
 
@@ -616,7 +787,9 @@ describe("the texting mark and the notes (§9.2, §10.1)", () => {
     const { part } = build({ ...FULL, office_hours_week: 26, approver: "owner", accountant: "yes", accounting: "xero" }, FULL_OVER);
     for (const l of lines(part)) expect(l.texts).toBe(TASKS[l.task].texts);
     expect(lines(part).filter((l) => !l.texts).map((l) => l.task)).toEqual(["admin"]);
-    expect(build(SHOP).part.texting_note).toBe("* Texts start once the carriers approve your registration, which can take several weeks.");
+    // N3: the proposal's own words (TEXTING_WAIT), so the two documents read alike
+    expect(build(SHOP).part.texting_note).toBe("* Texting starts once the carriers approve your registration, which can take several weeks.");
+    expect(build(SHOP).part.texting_note).toBe(`* ${TEXTING_WAIT}`);
   });
 
   test("no texting line, no note", () => {
@@ -644,8 +817,25 @@ describe("words (§11, I1)", () => {
     },
   );
 
-  test("the fixed sentences and every fix pass too", () => {
-    for (const s of [...strings(READINESS_WORDS), ...Object.values(RULE_FIXES)]) expect([s, readinessWordProblems(s)]).toEqual([s, []]);
+  test("I2, M7: the fixed sentences AR-4b prints, word for word (§7, §9.2, §10.1, §11)", () => {
+    expect(READINESS_WORDS).toMatchObject({
+      build_label: "Build times are our estimates.",
+      sheets: "Some workflows are built for your business after you sign; your proposal states the build time for each.",
+      we_build: "We build and run the work this plan names. This page is how we would start.",
+      not_a_promise: "Not a promise.",
+      closing: "Not a promise. Your own numbers, with our assumed share of what can run without you.",
+      no_quick_win: "No quick win yet: start with the setup above.",
+      no_quick_win_alone: "No quick win yet.",
+    });
+    expect(READINESS_WORDS.label("Nov 5, 2026")).toBe(
+      "A Trifecta checklist of your answers and what we saw on Nov 5, 2026. It is not a score of your business and not a prediction of results.",
+    );
+  });
+
+  test("the fixed sentences, every fix and every Not known yet line pass too", () => {
+    const all = [...strings(READINESS_WORDS), READINESS_WORDS.label("Nov 5, 2026"), ...Object.values(RULE_FIXES), ...Object.values(NOT_KNOWN).map((w) => `Not known yet: ${w}.`)];
+    expect(all.length).toBeGreaterThan(40);
+    for (const s of all) expect([s, readinessWordProblems(s)]).toEqual([s, []]);
   });
 
   test("no formula line names a study", () => {
