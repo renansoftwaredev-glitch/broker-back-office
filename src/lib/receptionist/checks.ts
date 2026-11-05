@@ -4,9 +4,10 @@
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
-import { DIGIT_RUN } from "./numbers";
+import { cardShaped, DIGIT_RUN } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
+import { findSensitive } from "@/lib/funding/sensitive";
 
 // ---------------------------------------------------------------- what the receptionist may say
 
@@ -156,53 +157,107 @@ export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace
 //   follows ("Let me check, I'm not at home"); a bare "hold on" or "wait" is a stall unless a refusal follows it (fix round 4, EN568)
 const LOOKUP = /\b(?:one sec(?:ond)?|just a sec(?:ond)?|one moment|just a moment|give me a (?:sec|second|minute|moment)|let me (?:check|look|find|see))\b|(?:\bin\s+)?\b(?:\d+|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:secs?|seconds?|mins?|minutes?|moments?|hours?)\b/gi;
 const HOLD = /\b(?:hold on|hang on|wait)\b/gi;
-const REFUSAL = /\b(?:no|nope|never|cancel|stop|rather not|don't want|do not want|don't have one|do not have one)\b/i;
+const REFUSAL = /\b(?:no|nope|never|cancel|stop|don't have one|do not have one)\b/i;
+// - C357 item 2 (re-check 4 N-a, N-b): a refusal said outright is a no anywhere in the turn, after a looking-up phrase too ("One sec, I'd
+//   rather not", "Wait, don't book it"); one that waits on something ("don't book it yet", "I'd rather not guess") is not, so a caller looking
+//   the address up is never cut to a message (EN568 bar (b)); "don't know", "remember" or "have it handy" stay a stall (EN568 Minor 1)
+const STRONG = /\b(?:rather not|(?:don'?t|do not) (?:want|book))\b(?![^.,!?;]*\b(?:yet|guess|mistake)\b)/i;
+// - C357 item 6 (re-check 6 N-h): an address the caller calls wrong is never read back ("No, 12 Main Street is wrong"): asked once more
+const WRONG = /\b(?:wrong|incorrect)\b/i;
 // - A number: a digit, or a number in words (§8.7: caller turns hold them, "one twenty three Oak Drive", "one oh five"): a run of two or more
-//   words, or one word other than "one" (fix round 3, EN566: "I don't have one", "No one is home", "Which one?" hold no house number)
+//   words, "and" between them too ("a hundred and five"; fix round 3, EN566: "I don't have one", "No one is home", "Which one?" hold no house
+//   number); C357 item 1 (re-check 3 Nit 5): one number word counts only with a street word ("twelve Main Street"; "maybe two", "I'm at Four
+//   Seasons" are none)
 const DIGIT_WORD = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)";
-const NUMBER = new RegExp(`\\d|\\b${DIGIT_WORD}(?:[\\s-]+(?:oh|${DIGIT_WORD}))+\\b|\\b(?!one\\b)${DIGIT_WORD}\\b`, "i");
-// - A call back asked for: a message, whatever else the turn holds (fix round 3, EN566: "Can you call me back in 5 minutes?"); one that also
-//   holds an address carries it (fix round 4, EN568 Nit 3: "call me back at 123 Main Street")
-const CALL_BACK = /\bcall\s+(?:me\s+|us\s+)?back\b/gi;
+const NUMBER = new RegExp(`\\d|\\b${DIGIT_WORD}(?:[\\s-]+(?:and[\\s-]+)?(?:oh|${DIGIT_WORD}))+\\b`, "i");
+const LONE = new RegExp(`\\b(?!one\\b)${DIGIT_WORD}\\b`, "i");
+// - C357 item 1 (re-check 3 Nit 5, re-check 6 N-f): a time is no house number: set aside with the stall phrases, its number counting for nothing
+//   ("after five", "Saturday at ten", "2 PM works", "5:30"); "at" and an hour only at the end of a clause, so "at 12 Oak Drive" keeps its number
+const HOUR = `(?:\\d{1,2}(?::\\d{2})?|${DIGIT_WORD}(?:[\\s-]+${DIGIT_WORD})?)`;
+const TIME = new RegExp(`\\b${HOUR}\\s*(?:[ap]\\.?m\\b\\.?|o'?clock\\b)|\\b\\d{1,2}:\\d{2}\\b|\\b(?:at|after|before|until|till|by|around)\\s+${HOUR}(?=\\s*(?:[.,!?;]|$))`, "gi");
+// - C357 item 8 (re-check 7 N-j): numbers alone hold no street, and may be the first part of a card read in parts ("4242 4242"): no address
+const NUMBER_WORDS = new RegExp(`\\b(?:${DIGIT_WORD}|oh|and)\\b`, "gi");
+const numbersOnly = (text: string) => !/\p{L}/u.test(text.replace(LEAD, "").replace(NUMBER_WORDS, ""));
 // - A street word. ponytail: a short list (no "way", "drive", "court" or "place": "no way", "I'll drive", "in court", "my place"), so a street
 //   with none of them and no number is asked for again once; "St." before a name is a saint, a city ("St. Louis"), not a street
-const STREET = /\b(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|route|rte|highway|hwy|parkway|pkwy|circle|terrace|trail|apartment|apt|suite|farm|ranch)\b/i;
+const ROADS = "street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|route|rte|highway|hwy|parkway|pkwy|circle|terrace|trail|farm|ranch";
+const STREET = new RegExp(`\\b(?:${ROADS}|apartment|apt|suite)\\b`, "i");
+const ROAD = new RegExp(`\\b(?:${ROADS})\\b`, "i");
 const SAINT = /\b[Ss][Tt]\.?\s+(?=[A-Z])/g;
+// - A call back asked for: a message, whatever else the turn holds (fix round 3, EN566: "Can you call me back in 5 minutes?"); one that also
+//   holds an address carries it (fix round 4, EN568 Nit 3: "call me back at 123 Main Street"). C357 item 3 (re-check 4 N-c): "call back"
+//   before a street word is a street's name ("Call Back Lane")
+const CALL_BACK = new RegExp(`\\bcall\\s+(?:me\\s+|us\\s+)?back\\b(?!\\s+(?:${ROADS})\\b)`, "gi");
 export type AddressTurn = "address" | "stall" | "no" | "unclear" | "call_back" | "call_back_address";
 /** The caller's answer to the address question: a call back asked for (with an address in it, or not), an address (a number, or a street
- *  word with no no word), a stall (a looking-up phrase; or a bare "hold on" or "wait" with no refusal after it), a no (a refusal after a bare
- *  "hold on" or "wait"; or a no word with no street and no number), or unclear (anything else, a refusal that names a street among them:
- *  asked once more). */
+ *  word with no no word), a stall (a looking-up phrase; or a bare "hold on" or "wait" with no refusal after it), a no (a refusal said
+ *  outright; a refusal after a bare "hold on" or "wait"; or a no word with no street and no number), or unclear (anything else, a refusal
+ *  that names a street or an address called wrong among them: asked once more). Times, and numbers alone, are no address. */
 export function addressTurn(text: string): AddressTurn {
   const plain = text.replace(/[’]/g, "'");
   const back = plain.replace(CALL_BACK, " ");
   if (back !== plain) return addressTurn(back) === "address" ? "call_back_address" : "call_back";
   const looking = plain.replace(LOOKUP, " ");
-  const rest = looking.replace(HOLD, " ");
-  if (NUMBER.test(rest)) return "address";
+  const bare = looking.replace(HOLD, " ");
+  const rest = bare.replace(TIME, " ");
+  if (WRONG.test(rest)) return looking !== plain ? "stall" : "unclear";
   const street = STREET.test(rest.replace(SAINT, " "));
+  const lone = LONE.test(rest);
+  if ((NUMBER.test(rest) || (lone && street)) && !numbersOnly(rest)) return "address";
   const no = NO.test(rest);
   if (street && !no) return "address";
+  if (STRONG.test(rest)) return street ? "unclear" : "no";
   if (looking !== plain) return "stall";
   // fix rounds 3 and 4 (EN566 Nit 2, EN568 Minor 1): a refusal after a bare "hold on" or "wait" is a no ("Hold on, no, I don't want to")
   // fix round 5 (EN569 B1): a refusal that names a street is asked once more, never a no ("Wait, no, it's Elm Street")
-  if (rest !== looking) return REFUSAL.test(rest) && !street ? "no" : street ? "unclear" : "stall";
-  return no && !street ? "no" : "unclear";
+  if (bare !== looking) return REFUSAL.test(rest) && !street ? "no" : street ? "unclear" : "stall";
+  // C357 item 1: a lone number word is asked once more, never a no ("I'm not sure, maybe two")
+  return no && !street && !lone ? "no" : "unclear";
 }
 // fix round 6 (EN571 BL2) [A]: a word that disputes the address just read back ("Sounds good, but that's the wrong address", "yes, actually...")
 const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|different)\b/i;
-export const correctsAddress = (text: string) => CORRECTION.test(text.replace(/[’]/g, "'"));
+// C357 item 5 (re-check 6 N-d): a "but" that opens a request to text or send ("Yes, but can you text me the link too?") disputes nothing,
+// unless the turn names a place ("...send it to my other house?"); "Yes, but I moved" still does
+const REQUEST_BUT = /\bbut\s+(?=(?:can|could|would|will)\s+you\s+(?:also\s+|please\s+)?(?:text|send|email)\b)/gi;
+const PLACE = /\b(?:address|house|home|place|location|other|another|new|old|moved)\b/i;
+export function correctsAddress(text: string): boolean {
+  const said = text.replace(/[’]/g, "'");
+  return CORRECTION.test(PLACE.test(said) ? said : said.replace(REQUEST_BUT, ""));
+}
+// C357 item 5 (re-check 6 N-e): a unit with no road ("the apartment is 4B", "unit 2"), which joins the address already held
+const UNIT = /\b(?:apartment|apt|suite|unit)\b/i;
+export const unitOnly = (text: string) => UNIT.test(text) && !ROAD.test(text.replace(SAINT, " "));
+// C357 item 4 (re-check 6 N-c): the same address, case, punctuation and spaces aside
+const addressKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+export const sameAddress = (a: string, b: string) => addressKey(a) === addressKey(b);
+// C357 item 7 (re-check 7 N-i, bar (c)): an SSN or card number in what the caller said: the platform's own detector (findSensitive: an SSN
+// joined to a house number, "12 123-45-6789"; "SSN 123456789"), and nine digits a few words after an SSN label, which its label rule (FR8:
+// the digits right after the label) misses ("my social security number is 123456789")
+const SSN_SAID = /\b(?:ssn|social(?: security)?|soc\.? ?sec)\b\D{0,30}?\d{3}[\s.-]?\d{2}[\s.-]?\d{4}(?!\d)/i;
+export const sensitiveSaid = (text: string) => findSensitive(text) !== null || SSN_SAID.test(text);
 /** Fix round 6b (EN574 point 1): the word checks an address passes before code speaks it back: wordProblem without its phone rule (a house
  *  and street number, "12345 67th Ave", reads as 7 digits). Amounts, links, emails, domains and vendor names still fail; a card is S1's
- *  (cardScan, before this). linkLike gives "phone" only when the text holds no link, email or domain. */
-export function addressProblem(text: string, business = ""): WordProblem | null {
+ *  (cardScan, before this). linkLike gives "phone" only when the text holds no link, email or domain. C357 item 7: first, no SSN or card
+ *  number (sensitiveSaid). */
+export function addressProblem(text: string, business = ""): WordProblem | "sensitive" | null {
+  if (sensitiveSaid(text)) return "sensitive";
   const problem = wordProblem(text, business);
   return problem === "link" && linkLike(text) === "phone" && phoneRuns(text) ? null : problem;
 }
 // fix round 7 (EN576 point 2): the phone exemption holds only for runs a phone number can be: no joined run (spaces, dashes, dots) of more than
-// 11 digits, and none in a social security number's 3-2-4 shape ("123-45-6789")
+// 11 digits, and none in a social security number's 3-2-4 shape ("123-45-6789"). C357 item 9 (re-check 7 N-k): a longer run whose groups
+// make whole ZIP codes (5 digits) and phone numbers (10, or 11 with a leading 1) is those numbers ("60601 312 555 0100"), unless its digits
+// have a card's length and first digits (Luhn aside: a card that passes it is S1's, before this)
 const SSN = /^\p{Nd}{3}[\s.-]+\p{Nd}{2}[\s.-]+\p{Nd}{4}$/u;
-const phoneRuns = (text: string) => (text.match(DIGIT_RUN) ?? []).every((run) => run.replace(/\P{Nd}/gu, "").length <= 11 && !SSN.test(run));
+const PIECE = /^(?:\d{5}|1?\d{10})$/;
+const pieces = (groups: string[]): boolean =>
+  groups.length === 0 || groups.some((_, i) => PIECE.test(groups.slice(0, i + 1).join("")) && pieces(groups.slice(i + 1)));
+function phoneRun(run: string): boolean {
+  const digits = run.replace(/\P{Nd}/gu, "");
+  if (SSN.test(run)) return false;
+  return digits.length <= 11 || (!cardShaped(digits) && pieces(run.split(/[\s.-]+/)));
+}
+const phoneRuns = (text: string) => (text.match(DIGIT_RUN) ?? []).every(phoneRun);
 // fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street")
 const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is)\b[\s,.!]*)+/i;
 /** The address as held and read back: the caller's turn without its leading yes, correction or filler words. */

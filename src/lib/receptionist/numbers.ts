@@ -8,7 +8,8 @@
 //   13- to 19-digit stretch of it fits a card's length and first digits (15 digits starting 34 or 37; 16 starting 4, 51-55, 2221-2720, 6011
 //   or 65; 13 or 19 starting 4), and then Luhn, checked last, passes (RXb-2 fix round 7, EN576: so a card read straight on into more digits,
 //   "4242 4242 4242 4242 12 27", is caught). The run lives in memory only (the brain's state), never in a stored turn. Keypad digits never
-//   enter a run; the turn `collect(address)` takes is scanned on its own (RXb-2 fix round 6, EN571 S1).
+//   enter a run; the turn `collect(address)` takes is scanned with the run carried into it, and carries its own on (C357 item 8, EN578 N-j:
+//   a card read in parts across the address answer, "4242 4242" then "4242 4242 12 27", is caught).
 // ponytail: two numbers read as one run with no word between (two phone numbers, a phone and a zip) can, rarely, hold a stretch that fits a
 // card and passes Luhn: the card line is said and the recording is hidden, the safe side. A run of up to 19 digits is judged as before.
 import { luhn } from "@/lib/funding/sensitive";
@@ -30,8 +31,10 @@ const CARD_SHAPE: Readonly<Record<number, RegExp>> = {
   19: /^4/,
 };
 
+/** Whether a run of digits has a card's length and first digits, Luhn aside (C357: what an address read back never holds). */
+export const cardShaped = (digits: string) => CARD_SHAPE[digits.length]?.test(digits) === true;
 /** Whether one whole run of digits is a card number: its length and first digits fit a card, then Luhn. */
-export const isCardRun = (digits: string) => CARD_SHAPE[digits.length]?.test(digits) === true && luhn(digits);
+export const isCardRun = (digits: string) => cardShaped(digits) && luhn(digits);
 
 /** Whether a run of digits holds a card number: any 13- to 19-digit stretch of it that isCardRun accepts (RXb-2 fix round 7, EN576). */
 export function holdsCard(digits: string): boolean {

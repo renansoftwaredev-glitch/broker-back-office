@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sameAddress, sensitiveSaid, sentenceProblem, unitOnly, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -362,9 +362,11 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // C1 (§9.4, §7.5 rule 8): life safety first, on every turn, before the address, the card and everything else
       const danger = lifeSafety(event.text, ctx.template);
       const urgent = danger === "end_call" || (danger === "danger" && !s.dangerSaid);
-      // NI5: the address turn is the field's, raw, in memory only; it never enters a card run
+      // NI5: the address turn is the field's, raw, in memory only. C357 item 8 (EN578 N-j): it is scanned with the run carried from the
+      // caller's last turn and carries its own on, so a card read in parts across it is caught (n1: the address's words still end any run)
       const address = s.collecting?.kind === "address" && !urgent;
-      const scanned = address ? { card: false, run: "" } : cardScan(s.cardRun, event.text); // n1: the address's words end any run
+      const carried = s.cardRun !== "";
+      const scanned = cardScan(s.cardRun, event.text);
       s.cardRun = scanned.run;
       s.turns.push({ who: "caller", text: maskVoice(event.text) });
       if (scanned.card) out.push({ type: "card" }); // the recording is stopped and hidden whatever else this turn holds
@@ -390,12 +392,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       if (notMe(event.text, ctx.caller.firstName)) s.notMe = true;
       if (address) {
         // fix round 6 (EN571 S1; §8.7, NI4): a card read out as the address: the card line and its command (the recording stopped and
-        // hidden); it is never held, spoken back or stored, and the address is asked for again
-        const card = cardScan("", event.text).card;
-        if (card) {
-          out.push({ type: "card" });
-          say(LINES.card(ctx.payLinks), false);
-        }
+        // hidden, above); it is never held, spoken back or stored, and the address is asked for again
+        const card = scanned.card;
+        if (card) say(LINES.card(ctx.payLinks), false);
         const read = card ? "unclear" : addressTurn(event.text);
         // fix round 6 (EN571 S2; §10.7, EN514 Q2): code speaks the address back, so it must pass the word checks the service name passes (no
         // amount, link or vendor; fix round 6b, EN574: a long house number is no phone number); one that fails is asked for again. Fix round
@@ -411,7 +410,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         // message (never saved to the field, never booked)
         if (read === "call_back" || read === "call_back_address") {
           s.collecting = null;
-          message(false, read === "call_back_address" ? event.text.trim() : undefined);
+          // C357 item 7 (EN578 N-i, bar (c)): never with an SSN or card number in it
+          message(false, read === "call_back_address" && !sensitiveSaid(event.text) ? event.text.trim() : undefined);
           break;
         }
         // C345: a booking at the caller's address waited for it, and the turn is no address: a no is a message (staff call back); anything
@@ -450,6 +450,19 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       }
       if (scanned.card) {
         say(LINES.card(ctx.payLinks), false);
+        // C357 item 8 (EN578 N-j): the run began in the caller's last turn, which may be the address held ("12 Main Street 4242 4242"): it
+        // is let go, never read back again or stored, and a booking that read it back asks for it again. ponytail: any held address is let
+        // go, so one the run never touched is rarely asked for again (the safe side)
+        if (carried && s.address !== null) {
+          s.address = null;
+          if (s.pending?.name === "book" && s.pending.address !== null) {
+            s.bookAfter = s.pending.choice;
+            s.pending = null;
+            s.collecting = { kind: "address" };
+            s.addressAskedAgain = false;
+            say(LINES.address);
+          }
+        }
         break;
       }
       const pending = s.pending;
@@ -462,12 +475,17 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
             break;
           }
           // fix round 6 (EN571 BL2): a yes to a read-back that held the address counts only with no new address and no correction in it: a new
-          // address is read back again, a correction with none asks for it; the old address is never booked or written
-          if (pending.address !== null && (correctsAddress(event.text) || addressTurn(event.text) === "address")) {
+          // address is read back again, a correction with none asks for it; the old address is never booked or written. C357 item 4 (N-c): a
+          // yes that repeats the address read back is a plain yes
+          const read = addressTurn(event.text);
+          const held = addressWords(event.text);
+          const repeated = pending.address !== null && sameAddress(held, pending.address);
+          if (pending.address !== null && !repeated && (correctsAddress(event.text) || read === "address")) {
             s.address = null;
-            const held = addressWords(event.text);
-            if (addressTurn(event.text) === "address" && addressProblem(held, ctx.business) === null) {
-              s.address = held;
+            // C357 item 5 (N-e): a unit said with the yes ("Yes, but the apartment is 4B") joins the address, and the joined one is read back
+            const next = read === "address" && unitOnly(held) ? `${pending.address}, ${held}` : held;
+            if (read === "address" && addressProblem(next, ctx.business) === null) {
+              s.address = next;
               bookChoice(pending.choice);
             } else {
               s.bookAfter = pending.choice;

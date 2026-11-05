@@ -488,7 +488,7 @@ describe("card numbers (§8.7, NI4)", () => {
     expect(address.state.collecting).toEqual({ kind: "address" });
     expect(tools(address.commands)).toEqual([]);
     expect(address.state.turns.at(-1)).toEqual({ who: "caller", text: "[number] Main Street" });
-    expect(address.state.cardRun).toBe(""); // the address turn still never enters the run across turns
+    expect(address.state.cardRun).toBe(""); // the card ends the run (C357 item 8: the address turn carries a run that ends on digits)
   });
 });
 
@@ -1095,9 +1095,9 @@ describe("C345: the address before the read-back on a customer-address calendar"
   });
 
   it("B2 (EN569): a call back's words go only into its message; a later booking at the caller's address asks for the address", () => {
-    const call = run([...homeTimes(), turn("call me back after five", 4_000), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(4_500) },
+    const call = run([...homeTimes(), turn("call me back, I'm at 12 Main Street", 4_000), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(4_500) },
       turn("Actually, can you book Tuesday at 9 after all?", 6_000), modelTool("book", { choice: 1 }, 6_500)]);
-    expect(tools(call.commands).filter((t) => t.name === "take_message")).toEqual([{ name: "take_message", input: {}, value: "call me back after five" }]);
+    expect(tools(call.commands).filter((t) => t.name === "take_message")).toEqual([{ name: "take_message", input: {}, value: "call me back, I'm at 12 Main Street" }]);
     expect(call.state.address).toBeNull();
     expect(call.said.at(-1)).toBe(LINES.address);
     expect(tools(call.commands).some((t) => t.name === "book")).toBe(false);
@@ -1105,13 +1105,13 @@ describe("C345: the address before the read-back on a customer-address calendar"
 
   // fix round 5 (EN569, bar (a)'s root): service_address is written only after the caller's yes to a read-back that holds the address
   it("the field: a misread address is never written before a yes; it is read back with the time", () => {
-    const misread = run([...homeTimes(), turn("I'll be home after five", 4_000)]);
+    const misread = run([...homeTimes(), turn("my unit is 4B", 4_000)]);
     expect(tools(misread.commands).some((t) => t.name === "set_field")).toBe(false);
-    expect(misread.said.at(-1)).toBe(READ_BACK_AT("I'll be home after five"));
+    expect(misread.said.at(-1)).toBe(READ_BACK_AT("my unit is 4B"));
   });
 
   it("the field: a no to the read-back writes nothing, and the next booking asks for the address again", () => {
-    const no = run([...homeTimes(), turn("I'll be home after five", 4_000), turn("no, that's wrong", 5_000), modelTool("book", { choice: 1 }, 5_500)]);
+    const no = run([...homeTimes(), turn("my unit is 4B", 4_000), turn("no, that's wrong", 5_000), modelTool("book", { choice: 1 }, 5_500)]);
     expect(tools(no.commands).some((t) => t.name === "set_field" || t.name === "book")).toBe(false);
     expect(no.state.address).toBeNull();
     expect(no.said.at(-1)).toBe(LINES.address);
@@ -1145,10 +1145,10 @@ describe("C345: the address before the read-back on a customer-address calendar"
   // fix round 6 (EN571 BL1, N1): a yes confirms a booking only as the caller's next turn after a read-back that played to its end, with no
   // other line between; else the booking is read back again, never booked on that yes
   it("BL1: a read-back cut off before the address: the yes reads it back again, and books nothing", () => {
-    const call = run([...homeTimes(), turn("I'll be home after five", 4_000), played(4_500), played(4_600),
+    const call = run([...homeTimes(), turn("12 Main Street", 4_000), played(4_500), played(4_600),
       { type: "interrupted", heard: "That's Tuesday at 9 AM for Furnace tune-up", now: at(4_700) }, turn("yes", 5_000)]);
     expect(tools(call.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
-    expect(call.said.at(-1)).toBe(READ_BACK_AT("I'll be home after five"));
+    expect(call.said.at(-1)).toBe(READ_BACK_AT("12 Main Street"));
     expect(call.state.pending).toMatchObject({ name: "book" });
     // heard to its end this time, the next yes books
     const then = run([heard(5_500), turn("yes", 6_000)], context(), call.state);
@@ -1393,4 +1393,126 @@ describe("C345: the address before the read-back on a customer-address calendar"
     const call = run([...homeTimes(), key("4", 4_000), ...[..."155550101"].map((d, i) => key(d, 4_100 + i * 10)), key("#", 4_300), turn("9 Elm Road", 5_000)], context({ contact: null }));
     expect(call.said.slice(1)).toEqual([LINES.keypad, LINES.thanks, LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT("9 Elm Road")]);
   });
+
+  // Carry C357 (EN598): the address turns' heuristics, under EN568's bar: (a) no address the caller did not confirm is booked or saved; (b) no
+  // caller mid-booking is cut to a message by a misread; (c) no card or SSN shape is read back or stored
+  const BOOKED = (where: string) => [{ name: "book", input: { choice: 1 }, slot: HOME, address: where },
+    { name: "set_field", input: { key: "contact.service_address", value: where } }];
+  const afterYes = (where: string, yes: string) => run([...homeTimes(), turn(where, 4_000), heard(4_500), turn(yes, 6_000)]);
+  const sent = (call: ReturnType<typeof run>) => tools(call.commands).filter((t) => t.name !== "find_times");
+
+  it.each(["I'll be home after five", "I'm only home after 5", "at two pm", "Saturday at ten", "I'm not sure, maybe two", "I'm at Four Seasons",
+    "I have two addresses", "5:30"])("C357 item 1: %j is no address: asked once more, never read back", (said) => {
+    const call = run([...homeTimes(), turn(said, 4_000)]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+    expect(call.state.address).toBeNull();
+  });
+
+  it("C357 item 1: a number with a street word, or a house number after 'at', is still an address; a yes with a time is a plain yes", () => {
+    for (const where of ["12 Main Street", "twelve Main Street", "One Main Street", "Nine Mile Road", "a hundred and five Oak Drive", "We're at 12 Oak Drive",
+      "Let me see, it's 44 Elm"])
+      expect(READ(where), where).toBe("address");
+    expect(sent(afterYes("12 Main Street", "Yes, 2 PM works"))).toEqual(BOOKED("12 Main Street"));
+    // a call back at a time carries no address
+    expect(sent(run([...homeTimes(), turn("call me back after five", 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
+  });
+
+  it.each([
+    ["One sec, no, I don't want to", "message"],
+    ["let me see, I'd rather not", "message"],
+    ["Give me a minute, I don't want to give it", "message"],
+    ["Wait, don't book it", "message"],
+    ["Let me check, don't book it", "message"],
+    // EN568 Minor 1 stays: don't know, remember or have it handy with a looking-up phrase is a stall
+    ["Hold on, I don't remember the number, let me check", "stall"],
+    ["Let me check, I don't know it offhand", "stall"],
+    ["One sec, I don't have it handy", "stall"],
+    // bar (b): a refusal phrase that waits on something keeps a caller looking it up; a refusal naming a street is asked once more (EN569)
+    ["Hang on, don't book it yet", "stall"],
+    ["One sec, I'd rather not guess", "stall"],
+    ["I'd rather not give my street address", "ask again"],
+  ])("C357 item 2: %j reads as %s", (said, read) => {
+    expect(READ(said)).toBe(read);
+  });
+
+  it("C357 item 3: a street named Call Back Lane is an address, not a call back", () => {
+    for (const where of ["12 Call Back Lane", "Call Back Lane"]) {
+      const call = run([...homeTimes(), turn(where, 4_000)]);
+      expect(call.said.at(-1), where).toBe(READ_BACK_AT(where));
+      expect(sent(call), where).toEqual([]);
+    }
+    expect(sent(run([...homeTimes(), turn("call me back at 12 Main Street", 4_000)]))).toEqual([{ name: "take_message", input: {}, value: "call me back at 12 Main Street" }]);
+  });
+
+  it("C357 item 4: a yes that repeats the address read back books it; a different address is read back", () => {
+    for (const yes of ["Yes, 12 Main Street", "yes, 12 main street.", "Yes, it's 12  Main Street!"]) expect(sent(afterYes("12 Main Street", yes)), yes).toEqual(BOOKED("12 Main Street"));
+    const other = afterYes("12 Main Street", "Yes, 12 Main Street, Apt 4");
+    expect(sent(other)).toEqual([]);
+    expect(other.said.at(-1)).toBe(READ_BACK_AT("12 Main Street, Apt 4"));
+  });
+
+  it("C357 item 5: 'yes, but' with a request keeps the address; with a unit it joins the address and reads it back", () => {
+    expect(sent(afterYes("12 Main Street", "Yes, but can you text me the link too?"))).toEqual(BOOKED("12 Main Street"));
+    const unit = afterYes("12 Main Street", "Yes, but the apartment is 4B");
+    expect(sent(unit)).toEqual([]);
+    expect(unit.said.at(-1)).toBe(READ_BACK_AT("12 Main Street, the apartment is 4B"));
+    expect(sent(run([heard(6_500), turn("yes", 7_000)], context(), unit.state))).toEqual(BOOKED("12 Main Street, the apartment is 4B"));
+    // bar (a): a "but" about another place, or with no request, still asks for the address; nothing is booked
+    for (const yes of ["Yes, but can you send it to my other house?", "Yes, but I moved"]) {
+      const call = afterYes("12 Main Street", yes);
+      expect(sent(call), yes).toEqual([]);
+      expect(call.said.at(-1), yes).toBe(LINES.address);
+    }
+  });
+
+  it("C357 item 6: at the address question, an address called wrong is asked once more, never read back", () => {
+    const call = run([...homeTimes(), turn("No, 12 Main Street is wrong", 4_000)]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+    expect(call.said.some((line) => line.includes("is wrong"))).toBe(false);
+    expect(sent(call)).toEqual([]);
+    expect(call.state.address).toBeNull();
+    expect(run([...homeTimes(), turn("No, 12 Main Street is wrong", 4_000), turn("14 Main Street", 5_000)]).said.at(-1)).toBe(READ_BACK_AT("14 Main Street"));
+    expect(READ("Let me check, I don't want to give you the wrong one")).toBe("stall");
+  });
+
+  it.each(["12 Main Street, my social security number is 123456789", "12 Main Street, SSN 123456789", "12 123-45-6789 Main Street"])(
+    "C357 item 7: %j is never read back or held", (where) => {
+    const call = run([...homeTimes(), turn(where, 4_000)]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+    expect(call.state.address).toBeNull();
+    expect(JSON.stringify([call.state.turns, call.state.unplayed])).not.toMatch(/6789/); // the card run alone holds digits, in memory (NI4)
+  });
+
+  it("C357 item 7: a call back with an SSN in it carries nothing into the message", () => {
+    expect(sent(run([...homeTimes(), turn("call me back at 12 Main Street, my social is 123-45-6789", 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
+  });
+
+  it("C357 item 8: a card split across the address answer and the next turn is caught; neither half is read back or held", () => {
+    const clean = (call: ReturnType<typeof run>) => {
+      expect(call.commands.filter((c) => c.type === "card")).toHaveLength(1);
+      expect(call.said.some((line) => /4242/.test(line))).toBe(false);
+      expect(JSON.stringify(tools(call.commands))).not.toMatch(/4242/);
+      expect(JSON.stringify(call.state)).not.toMatch(/4242/);
+    };
+    clean(run([...homeTimes(), turn("4242 4242", 4_000), turn("4242 4242 12 27", 5_000)]));
+    clean(run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("4242 4242", 2_000), turn("4242 4242 12 27", 3_000)]));
+    clean(run([turn("my card is 4242 4242", 0), modelTool("collect", { kind: "address" }), turn("4242 4242 12 27", 2_000)]));
+    // an address read back with the first half: on the second half the address is let go and asked for again; nothing is booked or written
+    const held = run([...homeTimes(), turn("12 Main Street 4242 4242", 4_000), heard(4_500), turn("4242 4242 12 27", 6_000)]);
+    expect(held.commands.filter((c) => c.type === "card")).toHaveLength(1);
+    expect(held.said.slice(-2)).toEqual([LINES.card(false), LINES.address]);
+    expect(JSON.stringify(held.state)).not.toMatch(/4242/);
+    expect(sent(run([heard(6_500), turn("yes", 7_000)], context(), held.state))).toEqual([]);
+  });
+
+  it.each(["12 Main Street 60601 312 555 0100", "12 Main Street, 4155551234 4155559876"])("C357 item 9: %j (a ZIP or a phone joined to a phone) is read back", (where) => {
+    expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1)).toBe(READ_BACK_AT(where));
+  });
+
+  it.each(["1234 5678 9012 Main Street", "3782 822463 10006 Main Street", "4242 4242 4242 4241 Main Street"])(
+    "C357 item 9: %j (a card's length or grouping) is still asked again", (where) => {
+      const call = run([...homeTimes(), turn(where, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address).toBeNull();
+    });
 });
