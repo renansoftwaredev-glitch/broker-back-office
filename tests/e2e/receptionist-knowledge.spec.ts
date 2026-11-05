@@ -253,7 +253,7 @@ test.describe.serial("receptionist knowledge", () => {
     await tabTo(page, dialog.getByRole("button", { name: "Save answer" }));
     await page.keyboard.press("Enter");
     await expect(dialog).toBeHidden();
-    await expect(knowledge.getByRole("status").filter({ hasText: "Answer added. The receptionist uses it from its next call." })).toBeVisible();
+    await expect(knowledge.getByRole("status").filter({ hasText: "Answer added. It is used from the next call or text." })).toBeVisible(); // Ruling EN588 (R4)
     await expect(gaps.getByRole("heading", { name: "Questions it couldn't answer" })).toBeFocused();
     await expect(listed).toHaveCount(3);
     await expect(knowledge.getByRole("region", { name: "Questions and answers" }).getByRole("row").filter({ hasText: "Do you clean gutters?" })).toContainText("On");

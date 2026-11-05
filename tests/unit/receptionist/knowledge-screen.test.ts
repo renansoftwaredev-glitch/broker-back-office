@@ -100,7 +100,8 @@ test("the gaps' task opens the questions it couldn't answer on the Knowledge pag
 // Ruling EN584 (RXc-4 review M2): the screen says the knowledge answers texts as well as calls, in plain words
 test("the Knowledge screen says it is used on calls and in automatic texts, and never for a price or an offer", () => {
   const html = render(GAPS);
-  expect(html).toContain("The receptionist (on calls) and Auto-pilot (in texts) answer only from what is here and your business details.");
+  // fix round 2 (Ruling EN588 R4): the conversation itself too
+  expect(html).toContain("The receptionist (on calls) and Auto-pilot (in texts) answer only from what is here, your business details and the conversation itself.");
   expect(html).toContain("They never say a price, a discount or an offer.");
   expect(html).toContain("Add an answer and it is used from the next call or text.");
   expect(html).not.toMatch(/\bAI\b|Claude|Twilio|callers only/);
@@ -109,6 +110,7 @@ test("the Knowledge screen says it is used on calls and in automatic texts, and 
 test("no open gaps: an empty state", () => {
   const html = render([]);
   expect(html).toContain("No questions waiting");
+  expect(html).toContain("When the receptionist or Auto-pilot can&#x27;t answer a question, it shows here."); // fix round 2 (EN588 R4)
   expect(html).not.toContain("Add this answer");
 });
 

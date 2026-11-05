@@ -74,6 +74,18 @@ describe("sentenceProblem: every model sentence before it is spoken (§8.3)", ()
     expect(sentenceProblem("I can book your complimentary consult.", p)).toBe("topic");
     expect(sentenceProblem("We offer furnace tune-ups.", p)).toBeNull();
   });
+  // Fix round 2 (Ruling EN588): B1's credit, funding and offer wording is a topic; B2's everyday words pass; "ninety bucks" is an amount;
+  // R1: the business's own name is taken out first
+  it("credit, funding and more offers are a topic; plain offer, special and Bucks County pass; the business's own name is not a term", () => {
+    for (const text of ["No interest if paid in full within 12 months.", "Zero down on new systems.", "New heat pumps qualify for federal tax credits.", "We take deposits on large installs.",
+      "Our spring sale is on.", "Get a great deal with every tune-up.", "We'll waive the service call."])
+      expect([text, sentenceProblem(text, p)]).toEqual([text, "topic"]);
+    for (const text of ["We don't offer roofing.", "Nothing special is needed before the visit.", "Yes, we serve all of Bucks County."]) expect([text, sentenceProblem(text, p)]).toEqual([text, null]);
+    expect(sentenceProblem("That's about ninety bucks.", p)).toBe("amount");
+    const named = { ...p, business: "Discount Plumbing" };
+    expect(sentenceProblem("Thanks for calling Discount Plumbing.", named)).toBeNull();
+    expect(sentenceProblem("Thanks for calling Discount Plumbing.", p)).toBe("topic");
+  });
   it("the word checks come first", () => {
     expect(sentenceProblem("I'm a bot.", p)).toBe("bot");
     // m4: markup, a masked number or a tool written out is never spoken
@@ -120,6 +132,12 @@ describe("what the caller says, read by code first", () => {
     for (const text of ["Do you have any specials right now?", "Are there discounts for seniors?", "Do you work with lenders?", "is there a payment plan?"])
       expect(moneyQuestion(text, services), text).toBe("topic");
     expect(moneyQuestion("I'd like the complimentary consult", ["Complimentary consult"])).toBeNull();
+    // Fix round 2 (EN588 B1, B2, R1)
+    for (const text of ["Can I get it funded?", "Do you do tax credits?", "Is there zero down?"]) expect(moneyQuestion(text, services), text).toBe("topic");
+    for (const text of ["Do you guys offer duct cleaning?", "Is there anything special I need to do before you come?", "I'm in Bucks County, do you come out here?"])
+      expect(moneyQuestion(text, services), text).toBeNull();
+    expect(moneyQuestion("Is this Discount Plumbing?", services, "Discount Plumbing")).toBeNull();
+    expect(moneyQuestion("Is this Discount Plumbing?", services)).toBe("topic");
     expect(moneyQuestion("my furnace is loud", services)).toBeNull();
   });
   it("saidYes: a yes word and no negation", () => {

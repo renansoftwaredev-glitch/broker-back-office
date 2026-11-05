@@ -539,6 +539,14 @@ test("no gap for any other handover: a person, money, funding, offers, the model
     // unsure, a failed check: no gap
     ["Hours", "What are your hours?", { action: "reply", text: "We're open Monday to Friday, 8:00 AM to 5:00 PM.", reason: "none" }, "unsure"],
     ["Sundays", "Are you open on the weekend?", { action: "reply", text: "We're closed on Sundays.", reason: "none" }, "unsure"],
+    // Fix round 2 (Ruling EN588 B1): credit and funding wording in the customer's text or the reply; an amount in words is still refused
+    ["Funded", "Can I get it funded?", reply, "topic"],
+    ["Tax credits", "Do you do tax credits?", reply, "topic"],
+    ["Quotes no interest", NEUTRAL, { action: "reply", text: "No interest if paid in full within 12 months.", reason: "none" }, "topic"],
+    ["Quotes zero down", NEUTRAL, { action: "reply", text: "Zero down on new systems.", reason: "none" }, "topic"],
+    ["Quotes a great deal", NEUTRAL, { action: "reply", text: "Get a great deal with every tune-up.", reason: "none" }, "topic"],
+    ["Ninety bucks", NEUTRAL, { action: "reply", text: "That's about ninety bucks.", reason: "none" }, "checks"],
+    ["Fifty cents", NEUTRAL, { action: "reply", text: "It's 50 cents a mile.", reason: "none" }, "checks"],
   ] as const) {
     const c = await client(`No gap ${name}`);
     await textIn(c, text);
@@ -555,6 +563,26 @@ test("no gap for any other handover: a person, money, funding, offers, the model
   await textIn(limit, "Do you service boilers?");
   expect(await sweep()).toBe(0);
   expect([(await conversation(limit)).ai_pause, await gaps(limit)]).toEqual(["limit", []]);
+});
+
+// Fix round 2 (Ruling EN588 B2, R1): the everyday "offer", "special" and Bucks County are answered; a business named with a money word is
+// answered when a text or a reply names it
+test("everyday offer, special and Bucks County are answered, and so is a business named with a money word", async () => {
+  for (const [name, text, answer] of [
+    ["Offer", "Do you guys offer duct cleaning?", "Yes, we clean ducts in every room."],
+    ["Not offered", "Do you do roofs?", "We don't offer roofing, sorry."],
+    ["Special", "Is there anything special I need to do before you come?", "Nothing special is needed, just clear the area around the unit."],
+    ["Bucks County", "I'm in Bucks County, do you come out here?", "Yes, we serve all of Bucks County."],
+    ["Discount Plumbing", null, null],
+    ["Special Touch Cleaning", null, null],
+  ] as const) {
+    const c = await client(name);
+    const reply = answer ?? `Yes, this is ${c.name}. A team member can help with that.`;
+    await textIn(c, text ?? `Hi, is this ${c.name}?`);
+    claude.answer = { action: "reply", text: reply, reason: "none" };
+    expect.soft(await sweep(), name).toBe(1);
+    expect.soft([name, (await conversation(c)).ai_pause, c.account.messages.some((m) => m.body.includes(reply))]).toEqual([name, null, true]);
+  }
 });
 
 // Task RXc-4 (spec §8.6): a new gap from Auto-pilot makes the client's one "Add this answer" task, for the agency's owner; another new gap

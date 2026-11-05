@@ -61,34 +61,67 @@ describe("touchesTopic", () => {
 // Ruling EN584 (RXc-4 review C1): the one money and offer test every check shares (Auto-pilot's burst and replies, the receptionist's
 // sentences and caller turns through voiceTopic, what the knowledge keeps)
 describe("moneyTerms: money and offer terms, shared by every check", () => {
-  it("percent and % off, APR, discounts, specials, offers, deals, complimentary, bucks, cents, financing, lenders, payment plans, in their usual forms", () => {
+  it("percent and % off, APR, discounts, specials, offers, deals, complimentary, financing, lenders, payment plans, in their usual forms", () => {
     for (const text of [
       "15% off duct cleaning", "0% for a year", "Save 10 percent", "a percentage of the bill", "ten per cent", "0% APR for 18 months", "what's the apr?",
       "Half off your second unit", "half-off Fridays", "senior discounts", "Any discount?", "discounted visits", "Spring special", "Any specials going on?",
       "a limited-time offer", "Any offers this month?", "The offer ends soon.", "great deals", "Is there a deal?", "Your first inspection is complimentary.",
-      "That's about ninety bucks.", "a buck", "50 cents", "Can the job be financed?", "We finance new systems.", "financial help", "our lending partners",
+      "Can the job be financed?", "We finance new systems.", "financial help", "our lending partners",
       "Do you work with lenders?", "a lender", "Ask about payment plans.", "a payment plan", "Use the coupon.", "a promo code", "our spring promotion", "mail-in rebates",
     ])
       expect(moneyTerms(text), text).toBe(true);
   });
-  it("not the verb offer after its subject or helper, deal with, or other words", () => {
+  // Fix round 2 (Ruling EN588, re-check 1 B1): credit and funding wording, and more offers
+  it("interest, installments, zero down, tax credits, funds, deposits, BOGO, save and savings, sale, waive, bonus, gift cards, cashback", () => {
+    for (const text of [
+      "No interest if paid in full within 12 months.", "Deferred interest for 12 months on new systems.", "Monthly installments are available.", "Zero down on new systems.",
+      "Nothing down on new systems.", "New heat pumps qualify for federal tax credits.", "We help get your project funded.", "Funds are available for new systems.",
+      "We take deposits on large installs.", "BOGO tune-ups this spring.", "Two for one tune-ups all spring.", "Save 50 on a tune-up.", "Members save on every repair.",
+      "Join our club for big savings.", "Our spring sale is on.", "Get 20 off your first visit.", "We'll waive the service call.", "Get a bonus filter with every tune-up.",
+      "Get a gift card with every install.", "Ask about cashback on installs.", "Get a great deal with every tune-up.", "Can I get it funded?", "Do you do tax credits?",
+      "Do you have any sales?", "Ask about this month's offers.", "Is it on special?", "special financing", "our offers",
+    ])
+      expect(moneyTerms(text), text).toBe(true);
+  });
+  // Fix round 2 (EN588 B2): "offer" counts only as a noun, "special" only in its offer senses, and "bucks" or "cents" only as an amount (AMOUNT
+  // and SPOKEN_AMOUNT hold "ninety bucks" and "50 cents")
+  it("not the verb offer, plain special, Bucks County, deal with after its subject, interest, install, save you a trip, mineral deposits, or other words", () => {
     for (const text of [
       "We offer boiler repair.", "Do you offer gutter cleaning?", "We also offer duct cleaning.", "They offered to come back.", "We are proud to offer same-day visits.",
-      "We deal with every brand.", "Should I clear space around the unit?", "Our specialist will call.", "We specialize in boilers.", "April showers", "The apron is in the van.",
+      "Do you guys offer duct cleaning?", "Does your company offer drain cleaning?", "Is drain cleaning offered?", "We don't offer roofing.",
+      "Knows Heating offers boiler repair and AC tune-ups across Tampa.", "Our company offers 24/7 emergency service.", "Our team offers same-day service.", "our service offerings",
+      "Is there anything special I need to do before you come?", "Nothing special is needed, just clear the area around the unit.", "No special tools are needed before a visit.",
+      "a special request", "We serve Bucks County.", "I'm in Bucks County, do you come out here?",
+      "We deal with every brand.", "Thanks for your interest!", "We install new systems.", "That will save you a trip.", "Flushing removes mineral deposits.",
+      "Should I clear space around the unit?", "Our specialist will call.", "We specialize in boilers.", "April showers", "The apron is in the van.",
       "Vincent will be there.", "a decent unit", "Thanks so much",
     ])
       expect(moneyTerms(text), text).toBe(false);
   });
-  it("accepted on the safe side: special anywhere, Apr as April, Bucks County", () => {
-    for (const text of ["a special request", "Open Apr 5", "We serve Bucks County."]) expect(moneyTerms(text), text).toBe(true);
+  it("accepted on the safe side: Apr as April, % anywhere, deal outside deal with", () => {
+    for (const text of ["Open Apr 5", "I'm 100% sure it's the compressor.", "no big deal"]) expect(moneyTerms(text), text).toBe(true);
+  });
+  // Fix round 2 (EN588 R1): the business's own name is taken out first, as wordProblem does
+  it("the business's own name is not a money term", () => {
+    expect(moneyTerms("Thanks for texting Discount Plumbing!", "Discount Plumbing")).toBe(false);
+    expect(moneyTerms("Thanks for texting Discount Plumbing!")).toBe(true);
+    expect(touchesTopic("Is this Special Touch Cleaning's number?", "Special Touch Cleaning")).toBe(false);
+    expect(touchesTopic("Special Touch Cleaning has spring specials.", "Special Touch Cleaning")).toBe(true);
+    expect(beforeCall({ burst: ["Is this Discount Plumbing?"], autoToday: 0, business: "Discount Plumbing" })).toBeNull();
+    expect(beforeCall({ burst: ["Is this Discount Plumbing?"], autoToday: 0 })).toBe("topic");
   });
   it("touchesTopic holds them: a customer's text hands over before any AI call, and a reply that holds one is a topic", () => {
-    for (const text of ["Do you have any specials going on?", "Do you give senior discounts?", "Do you work with lenders?", "Can the job be financed?", "Is the first inspection complimentary?"])
+    for (const text of ["Do you have any specials going on?", "Do you give senior discounts?", "Do you work with lenders?", "Can the job be financed?", "Is the first inspection complimentary?",
+      "Can I get it funded?", "Do you do tax credits?"])
       expect([text, beforeCall({ burst: [text], autoToday: 0 })]).toEqual([text, "topic"]);
     for (const reply of ["Yes! 15% off duct cleaning through the end of May.", "Yes, we offer senior and military discounts.", "We work with several lenders, so most jobs can be financed.",
-      "Your first inspection is complimentary.", "Half off your second unit this spring.", "We offer 0% APR for 18 months on new systems.", "That's about ninety bucks."])
+      "Your first inspection is complimentary.", "Half off your second unit this spring.", "We offer 0% APR for 18 months on new systems.",
+      "No interest if paid in full within 12 months.", "Zero down on new systems.", "Get a great deal with every tune-up."])
       expect([reply, replyProblem(reply, "Contact: Hi")]).toEqual([reply, "topic"]);
-    expect(beforeCall({ burst: ["Do you offer gutter cleaning?"], autoToday: 0 })).toBeNull();
+    for (const text of ["Do you offer gutter cleaning?", "Do you guys offer duct cleaning?", "Is there anything special I need to do before you come?", "I'm in Bucks County, do you come out here?"])
+      expect([text, beforeCall({ burst: [text], autoToday: 0 })]).toEqual([text, null]);
+    for (const reply of ["We don't offer roofing, sorry.", "Nothing special is needed, just clear the area around the unit.", "Yes, we serve all of Bucks County."])
+      expect([reply, replyProblem(reply, "Contact: Hi")]).toEqual([reply, null]);
   });
 });
 

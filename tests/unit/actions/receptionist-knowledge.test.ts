@@ -74,7 +74,16 @@ test("refuses, field by field and before the database, a price, a link, a promis
   expect((await refused({ body: "Seniors get 10% off every visit." })).fieldErrors).toEqual({ body: money });
   expect((await refused({ question: "Do you have any specials?" })).fieldErrors).toEqual({ question: money });
   expect((await refused({ kind: "note", question: undefined, title: "Financing", body: "Ask about our payment plans." })).fieldErrors).toEqual({ title: money, body: money });
+  // Fix round 2 (Ruling EN588 B1)
+  expect((await refused({ body: "We take deposits on large installs." })).fieldErrors).toEqual({ body: money });
   expect(fake.calls.map((c) => c.key)).not.toContain("rpc.receptionist_knowledge_save");
+});
+
+// Fix round 2 (Ruling EN588 B2): an everyday offer of service, plain "special" and Bucks County save
+test("saves an answer that offers a service, says special plainly or names Bucks County", async () => {
+  fake.ok("rpc.receptionist_knowledge_save", 33);
+  for (const body of ["Our team offers same-day service.", "Nothing special is needed before a visit.", "Yes, we serve all of Bucks County."])
+    expect([body, await saveKnowledgeEntry({ ...entry, body })]).toEqual([body, { ok: true, data: { id: 33 } }]);
 });
 
 test("the business's own name is not checked", async () => {

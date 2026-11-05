@@ -72,6 +72,19 @@ describe("entryProblem: the checks every stored fact passes (RC009)", () => {
     expect(entryProblem(["We offer boiler repair.", "We deal with every brand."], "")).toBeNull();
     expect(entryProblem(["Discount Plumbing has served Tampa since 1990."], "Discount Plumbing")).toBeNull(); // the business's own name, as every check
   });
+  // Fix round 2 (Ruling EN588): B1's credit, funding and offer wording never enters the knowledge; B2's everyday sentences do; an amount in
+  // words ("ninety bucks", "50 cents") is still refused as an amount
+  it("refuses interest, installments, zero down, tax credits, funds, deposits, BOGO, savings, a sale, waive, bonus, gift cards, cashback; keeps everyday offer and special", () => {
+    for (const text of ["No interest if paid in full within 12 months.", "Monthly installments are available.", "Zero down on new systems.", "New heat pumps qualify for federal tax credits.",
+      "Funds are available for new systems.", "We take deposits on large installs.", "BOGO tune-ups this spring.", "Join our club for big savings.", "Our spring sale is on.",
+      "We'll waive the service call.", "Get a bonus filter with every tune-up.", "Get a gift card with every install.", "Ask about cashback on installs.", "Get a great deal with every tune-up."])
+      expect(entryProblem([text], ""), text).toBe("money");
+    for (const text of ["Our company offers 24/7 emergency service.", "Our team offers same-day service.", "Nothing special is needed before a visit.", "We serve all of Bucks County.",
+      "Flushing removes mineral deposits.", "Thanks for your interest!"])
+      expect([text, entryProblem([text], "")]).toEqual([text, null]);
+    expect(entryProblem(["Knows Heating offers boiler repair and AC tune-ups across Tampa."], "Knows Heating")).toBeNull();
+    for (const text of ["It's about ninety bucks.", "It's 50 cents a mile."]) expect(entryProblem([text], ""), text).toBe("amount");
+  });
 });
 
 describe("keptPage: what is kept of a page", () => {
@@ -96,6 +109,14 @@ describe("keptPage: what is kept of a page", () => {
       <p>Financing available: 0% APR for 18 months on new systems through our lending partners.</p>
       <p>Your first inspection is complimentary. We offer senior and military discounts. We offer boiler repair.</p><p>We service gas and oil boilers.</p></main>`);
     expect(keptPage(html, "").body).toBe("We offer boiler repair.\nWe service gas and oil boilers.");
+  });
+  // Fix round 2 (EN588 B2): a services page keeps its everyday offer and special sentences; B1's credit and offer lines are dropped
+  it("keeps the business's offers of service and plain special, drops credit, funding and offer lines", () => {
+    const html = page(`<main><p>Knows Heating offers boiler repair and AC tune-ups across Tampa. Our company offers 24/7 emergency service.</p>
+      <p>No special tools are needed before a visit. We serve all of Bucks County.</p>
+      <p>No interest if paid in full within 12 months. Zero down on new systems. Get a gift card with every install.</p></main>`);
+    expect(keptPage(html, "Knows Heating").body).toBe(
+      "Knows Heating offers boiler repair and AC tune-ups across Tampa. Our company offers 24/7 emergency service.\nNo special tools are needed before a visit. We serve all of Bucks County.");
   });
   it("keeps a line seen already once", () => {
     expect(keptPage(page("<main><p>Same line.</p><p>Same line.</p><p>Other line.</p></main>"), "").body).toBe("Same line.\nOther line.");
