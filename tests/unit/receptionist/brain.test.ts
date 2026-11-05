@@ -991,6 +991,8 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(call.said.slice(1), stall).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
       expect(call.state.address, stall).toBe("12 Main Street");
     }
+    // a turn with a number in it is the address, a stall word or not
+    expect(run([...homeTimes(), turn("Wait, it's 12 Main Street", 4_000)]).state.address).toBe("Wait, it's 12 Main Street");
   });
 
   it("a turn with no digit and no street word is not an address: asked once more, then a message and no booking", () => {
