@@ -5,7 +5,7 @@
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
 import { DIGIT_RUN } from "./numbers";
-import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic } from "@/lib/conversations/autopilot-rules";
+import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 
 // ---------------------------------------------------------------- what the receptionist may say
@@ -29,7 +29,7 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  *  in digits or words, a link, email or phone number; with `money` (what the knowledge keeps, Ruling EN584 C1), then a money or offer term
  *  (moneyTerms, the test every check shares). The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). */
 export function wordProblem(text: string, business = "", money = false): WordProblem | null {
-  const own = business.trim() ? text.replace(new RegExp(escape(business.trim()), "gi"), " ") : text;
+  const own = withoutName(text, business);
   if (claimProblems(own).length > 0) return "claims";
   if (vendorProblem(own) || SPEECH_VENDOR.test(own)) return "vendor";
   if (BOT.test(own)) return "bot";
@@ -40,10 +40,11 @@ export function wordProblem(text: string, business = "", money = false): WordPro
 }
 
 /** §8.5 (I1): the voice topic test: Auto-pilot's touchesTopic once the words of the client's own active service names are taken out, so "I
- *  need a roof estimate" and "the free consultation" book normally where those are services. */
-export function voiceTopic(serviceNames: readonly string[]): (text: string) => boolean {
+ *  need a roof estimate" and "the free consultation" book normally where those are services. Fix round 2 (Ruling EN588 R1): `business`, the
+ *  client's own name, is never a money term (touchesTopic). */
+export function voiceTopic(serviceNames: readonly string[], business = ""): (text: string) => boolean {
   const own = new Set(serviceNames.flatMap((name) => name.toLowerCase().match(/\p{L}+/gu) ?? []));
-  return (text) => touchesTopic(text.replace(/\p{L}+/gu, (word) => (own.has(word.toLowerCase()) ? " " : word)));
+  return (text) => touchesTopic(text.replace(/\p{L}+/gu, (word) => (own.has(word.toLowerCase()) ? " " : word)), business);
 }
 
 // m4: what is never spoken: markup, a masked "[number]", a tag, a tool written out as text ("find_times"), which thinking turned off can leak
@@ -53,7 +54,7 @@ const MARKUP = /[[\]<>{}_*]/;
  *  or time the call, the hours or a tool result do not hold; VISIT and C178's phrases feed only its hours rule, NI8). */
 export function sentenceProblem(sentence: string, p: { business: string; thread: string; hours: string; services: readonly string[] }): WordProblem | "markup" | "unsure" | "topic" | null {
   if (MARKUP.test(sentence)) return "markup";
-  return wordProblem(sentence, p.business) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services));
+  return wordProblem(sentence, p.business) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services, p.business));
 }
 
 // ---------------------------------------------------------------- what the caller says (code reads it first, never the model)
@@ -84,9 +85,9 @@ export function identityQuestion(text: string): "ai" | "person" | null {
 const FUNDING = /\b(?:financing|finance|finances|loan|loans|credit|funding|fund|funds|lender|lenders)\b/i;
 const PRICE = /\$|\bhow much\b|\b(?:price|prices|pricing|cost|costs|fee|fees|charge|charges|rate|rates|expensive|inexpensive|cheap|cheaper|cheapest|afford|affordable)\b/i;
 /** §8.5: a caller's money question: "price" gets the price line (EN514 Q2: no price is ever spoken; not a handover); "topic" (funding, credit,
- *  loans, payments, refunds and the rest) hands over; null when the voice topic test passes. */
-export function moneyQuestion(text: string, serviceNames: readonly string[]): "price" | "topic" | null {
-  if (!voiceTopic(serviceNames)(text)) return null;
+ *  loans, payments, refunds and the rest) hands over; null when the voice topic test passes (`business`: the client's own name, EN588 R1). */
+export function moneyQuestion(text: string, serviceNames: readonly string[], business = ""): "price" | "topic" | null {
+  if (!voiceTopic(serviceNames, business)(text)) return null;
   if (FUNDING.test(text)) return "topic";
   return PRICE.test(text) ? "price" : "topic";
 }

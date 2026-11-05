@@ -503,7 +503,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         handover("person");
         break;
       }
-      const money = moneyQuestion(event.text, services);
+      const money = moneyQuestion(event.text, services, ctx.business); // fix round 2 (Ruling EN588 R1): the business's own name is no money term
       if (money === "price") followUp(LINES.price);
       else if (money === "topic") handover("topic");
       else ask();

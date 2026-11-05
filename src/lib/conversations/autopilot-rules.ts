@@ -44,21 +44,44 @@ const TOPIC =
 // Ruling EN584 (RXc-4 review C1): the money and offer terms, the one test every check shares: Auto-pilot's burst (beforeCall) and replies
 // (replyProblem), through touchesTopic; the receptionist's sentences and the caller's money question, through voiceTopic, which alone takes
 // out the words of the client's own active service names (§8.5); and what the knowledge keeps (knowledge.ts). Percent and "% off", APR,
-// discounts, specials, offers, deals, complimentary, bucks, cents, financing, lending, payment plans, coupons, promotions and rebates, in
-// their usual forms. Not counted: the verb "offer" after its subject or a helper ("we offer boiler repair", "do you offer ..."), and "deal
-// with". Accepted on the safe side: "special" anywhere ("a special request"), "Apr" as April, "Bucks County", "lend a hand".
-const MONEY_TERMS =
-  /%|\bper\s?cent(?:s|age|ages)?\b|\ba\.?p\.?r\b\.?(?!\p{L})|\bhalf[\s-]off\b|\bdiscount(?:s|ed|ing)?\b|\bspecials?\b|\boffer(?:s|ed|ing|ings)?\b|\bdeals?\b|\bcomplimentary\b|\bbucks?\b|\bcents?\b|\bfinanc(?:e|es|ed|ing|ial|ially)\b|\blend(?:s|ing|er|ers)?\b|\bpayment\s+plans?\b|\bcoupons?\b|\bpromo(?:s|tion|tions|tional)?\b|\brebates?\b/iu;
-const OFFER_VERB = /\b(?:we|you|they|i|also|do|does|did|can|could|still|now|not|to)\s+offer(?:s|ed|ing)?\b|\bdeal(?:s|t|ing)?\s+with\b/gi;
-export const moneyTerms = (text: string) => MONEY_TERMS.test(text.replace(OFFER_VERB, " "));
+// discounts, specials, offers, deals, complimentary, financing, lending, payment plans, coupons, promotions and rebates, in their usual forms.
+// Fix round 2 (Ruling EN588, re-check 1): B1 adds credit and funding wording (interest, installments, zero down, tax credits, funds,
+// deposits) and more offers (BOGO, two for one, save and savings, a sale, waive, bonus, gift cards, cashback); B2: "offer" counts only as a
+// noun (an offer, our offers, the offer ends), "special" only in its offer senses (specials, a special price, on special, a season's special),
+// and an amount in words ("ninety bucks", "50 cents") is wordProblem's (SPOKEN_AMOUNT), so bare "bucks" and "cents" are not terms; "deal
+// with" after its subject or a helper is not a deal ("we deal with every brand"); R1: the business's own name is taken out first, as
+// wordProblem does. Accepted on the safe side: "Apr" as April, "%" anywhere, "deal" outside "deal with" ("no big deal"), "lend a hand".
+const MONEY_TERMS = new RegExp(
+  [
+    String.raw`%|\bper\s?cent(?:s|age|ages)?\b|\ba\.?p\.?r\b\.?(?!\p{L})|\bhalf[\s-]off\b|\bdiscount(?:s|ed|ing)?\b`,
+    String.raw`\bspecials\b|\bspecial\s+(?:offers?|deals?|pric(?:e|es|ing)|rates?|financing|discounts?|promotions?|on)\b|\bon\s+special\b`,
+    String.raw`\b(?:spring|summer|fall|autumn|winter|holiday|seasonal|weekly|monthly|current|our|this\s+month['’]?s)\s+special\b`,
+    String.raw`\b(?:an?|any|our|this|that|these|the|special|limited[\s-]time|exclusive|current|seasonal|introductory|best|great|latest|new|(?:this\s+)?(?:month|week|season)['’]?s)\s+offers?\b`,
+    String.raw`\boffers?\s+(?:end|ends|expire|expires|valid|available)\b`,
+    String.raw`\bdeals?\b|\bcomplimentary\b|\bfinanc(?:e|es|ed|ing|ial|ially)\b|\blend(?:s|ing|er|ers)?\b|\bpayment\s+plans?\b|\bcoupons?\b|\bpromo(?:s|tion|tions|tional)?\b|\brebates?\b`,
+    String.raw`\bcredits\b|(?<!(?:mineral|calcium|scale|lime|sediment)\s)\bdeposits\b|\bfund(?:s|ed)\b|\binstal(?:l)?ments?\b`,
+    String.raw`\b(?:no|zero|0|low|deferred|special)\s+interest\b|\binterest[\s-]+(?:free|rates?)\b|\b(?:zero|nothing|0)\s+down\b`,
+    String.raw`\bsavings?\b|\bsave\s+(?:on|up|big|\d)|\b(?:members?|you|customers?)\s+save\b|\bsale\b|\bany\s+sales\b`,
+    String.raw`\b(?:\d+|ten|fifteen|twenty|twenty-five|thirty|forty|fifty|hundred)\s+off\b|\bbogo\b|\b(?:two|2)[\s-]+for[\s-]+(?:one|1)\b`,
+    String.raw`\bwaiv(?:e|es|ed|ing)\b|\bbonus(?:es)?\b|\bgift\s+cards?\b|\bcash\s?back\b`,
+  ].join("|"),
+  "iu",
+);
+const DEAL_WITH = /\b(?:we|i|they|you|also|can|to|will)\s+deal(?:s|t|ing)?\s+with\b/gi;
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The text with the business's own name taken out (a space in its place, any case): what every word check reads (wordProblem too). */
+export const withoutName = (text: string, business = "") => (business.trim() ? text.replace(new RegExp(escapeRe(business.trim()), "gi"), " ") : text);
+export const moneyTerms = (text: string, business = "") => MONEY_TERMS.test(withoutName(text, business).replace(DEAL_WITH, " "));
 
 export const asksForPerson = (text: string) => PERSON.test(text);
-export const touchesTopic = (text: string) => TOPIC.test(text) || moneyTerms(text);
+// fix round 2 (EN588 R1): TOPIC reads the text without the business's own name too ("discount" is in both lists: "Discount Plumbing")
+export const touchesTopic = (text: string, business = "") => TOPIC.test(withoutName(text, business)) || moneyTerms(text, business);
 
-/** The handover decided before any AI call, or null: a person first, then a topic, then the day's limit. */
-export function beforeCall({ burst, autoToday }: { burst: string[]; autoToday: number }): HandoverReason | null {
+/** The handover decided before any AI call, or null: a person first, then a topic, then the day's limit. `business`: the client's own name,
+ *  never a money term (fix round 2, EN588 R1). */
+export function beforeCall({ burst, autoToday, business = "" }: { burst: string[]; autoToday: number; business?: string }): HandoverReason | null {
   if (burst.some(asksForPerson)) return "person";
-  if (burst.some(touchesTopic)) return "topic";
+  if (burst.some((text) => touchesTopic(text, business))) return "topic";
   if (autoToday >= AUTO_PER_DAY) return "limit";
   return null;
 }

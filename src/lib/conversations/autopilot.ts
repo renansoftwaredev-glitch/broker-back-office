@@ -36,7 +36,7 @@ import { noteGap } from "@/lib/receptionist/gaps";
 import { loadKnowledge } from "@/lib/receptionist/knowledge";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
-import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
+import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem, touchesTopic } from "./autopilot-rules";
 import { hoursInput, hoursState } from "./hours";
 import { replyInput, THREAD_MESSAGES, threadIds } from "./suggest";
 
@@ -189,7 +189,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       const opens = state.open ? now.getTime() : state.opensAt ? Date.parse(state.opensAt) : now.getTime() + 12 * 3_600_000;
       return { wait: new Date(Math.max(opens, row.quiet_until ? Date.parse(row.quiet_until) : 0)).toISOString() };
     }
-    const early = beforeCall({ burst, autoToday: (autos.data ?? []).length });
+    const early = beforeCall({ burst, autoToday: (autos.data ?? []).length, business: client.name }); // fix round 2 (EN588 R1): its own name
     if (early) return handover(early);
     const requestId = autoRequestId(row.client_id, newest.id);
     if ((must(await db.select("messages", "id").eq("request_id", requestId).limit(1), "check the reply") as unknown[]).length > 0) return "skipped"; // a claim before this one answered
@@ -208,7 +208,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     if (out.handover) return handover(out.handover);
     // Ruling EN584: a money or offer term is a topic (touchesTopic holds moneyTerms, C1); a day or time the thread does not hold is unsure,
     // a failed check, so no gap (I1)
-    const problem = replyProblem(out.output, input["thread.messages"] ?? "", input["business.hours"] ?? "");
+    const problem = replyProblem(out.output, input["thread.messages"] ?? "", input["business.hours"] ?? "", (text) => touchesTopic(text, client.name));
     if (problem) return handover(problem, false);
     // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes). Ruling EN584
     // (C1, spec §8.1): the receptionist's word checks (checks.ts), one set: a claim, a tool or AI word, a vendor or "bot" is a claim; an amount

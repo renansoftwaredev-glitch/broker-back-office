@@ -267,8 +267,8 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, ga
       <div className="flex flex-col gap-2">
         <h2 id="knowledge-title" className="section-title">Knowledge</h2>
         <p className="meta max-w-prose">
-          The receptionist (on calls) and Auto-pilot (in texts) answer only from what is here and your business details. When they can&apos;t
-          answer, they pass the question to your team. They never say a price, a discount or an offer.
+          The receptionist (on calls) and Auto-pilot (in texts) answer only from what is here, your business details and the conversation itself.
+          When they can&apos;t answer, they pass the question to your team. They never say a price, a discount or an offer.
         </p>
         <Room used={used} />
       </div>
@@ -276,7 +276,7 @@ export function KnowledgeSettings({ clientId, timeZone, unavailable, entries, ga
       <Part id="gaps" title="Questions it couldn't answer" focusable
         note="Asked on calls and by text, with no answer here yet. Add an answer and it is used from the next call or text.">
         {gaps.length === 0 ? (
-          <EmptyState icon={CircleHelp} title="No questions waiting">When the receptionist can&apos;t answer a question, it shows here.</EmptyState>
+          <EmptyState icon={CircleHelp} title="No questions waiting">When the receptionist or Auto-pilot can&apos;t answer a question, it shows here.</EmptyState>
         ) : (
           <>
             <DataList caption="Questions it couldn't answer" rows={gaps} rowKey={(g) => g.id} columns={gapColumns} />
@@ -480,7 +480,7 @@ function EntryDialog({ clientId, editing, onClose, onDone }: { clientId: number;
     );
     if (!saved) return;
     dialog.current?.close();
-    onDone(gap ? "Answer added. The receptionist uses it from its next call." : entry ? "Saved." : faq ? "Question added." : "Note added.");
+    onDone(gap ? "Answer added. It is used from the next call or text." : entry ? "Saved." : faq ? "Question added." : "Note added."); // EN588 R4
   }
   const title = gap ? "Add this answer" : entry ? (faq ? "Edit the question" : "Edit the note") : faq ? "Add a question" : "Add a note";
   return (
