@@ -101,9 +101,12 @@ select has_column('public', 'scheduled_messages', 'ai_nonce', 'and its nonce');
 -- ---------------------------------------------------------------- the unlock count
 
 -- 1 already (the nonce above); 2 more nonces; a delivered and a demo one; before the nonce: 3 by m to Ann by text the same day (one), the
--- same the next day (one), by email (one), by s (one); a failed one, an undelivered one, an inbound one and the auto one never count
+-- same the next day (one), by email (one), by s (one); a failed one, an undelivered one, an inbound one and the auto one never count.
+-- C356: a past day's rows at that day's local noon in the clients' America/Chicago, so 3 and 4 days ago are two local days whatever the
+-- time (now() minus 3 and 4 days both fell on 2026-11-01, the 25-hour day DST ended, between 05:00Z and 06:00Z on 2026-11-05)
 insert into messages (client_id, contact_id, channel, direction, status, body, ai_assist, ai_nonce, sent_by, created_at)
-select (select a from fx), (select ann from fx), v.ch, 'out', v.st, 'x', v.aa, v.nonce::uuid, v.who::uuid, now() - (v.days || ' days')::interval
+select (select a from fx), (select ann from fx), v.ch, 'out', v.st, 'x', v.aa, v.nonce::uuid, v.who::uuid,
+  case when v.days = 0 then now() else ((now() at time zone 'America/Chicago')::date - v.days + time '12:00') at time zone 'America/Chicago' end
 from (values
   ('sms', 'sent', 'edited', 'aaaaaaaa-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', 0),
   ('sms', 'delivered', 'suggested', 'aaaaaaaa-0000-0000-0000-000000000003', '11111111-1111-1111-1111-111111111111', 0),
