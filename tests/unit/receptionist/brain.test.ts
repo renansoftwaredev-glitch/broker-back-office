@@ -1177,6 +1177,22 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(wrong.said.at(-1)).toBe(LINES.address);
     expect(wrong.state.collecting).toEqual({ kind: "address" });
     expect(wrong.state.address).toBeNull();
+    // a new address with no correction word is read back too; one that fails the word checks is asked for (S2)
+    const plain = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Yes, 14 Main Street", 6_000)]);
+    expect(tools(plain.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(plain.said.at(-1)).toBe(READ_BACK_AT("Yes, 14 Main Street"));
+    const priced = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Yes, 14 Main Street, it's $200 right?", 6_000)]);
+    expect(tools(priced.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(priced.said.at(-1)).toBe(LINES.address);
+    expect(priced.state.address).toBeNull();
+  });
+
+  it("S1: a card in a call back asked for at the address question is never carried into the message", () => {
+    const call = run([...homeTimes(), turn("Call me back, the card is 4111 1111 1111 1111", 4_000)]);
+    expect(call.commands.filter((c) => c.type === "card")).toHaveLength(1);
+    expect(JSON.stringify(tools(call.commands))).not.toMatch(/4111|1111/);
+    expect(call.said.some((line) => /4111|1111/.test(line))).toBe(false);
+    expect(call.state.address).toBeNull();
   });
 
   // fix round 6 (EN571 S1): a card read out as the address is the card line and its command, and asked again; never spoken back or stored

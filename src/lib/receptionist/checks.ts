@@ -184,3 +184,6 @@ export function addressTurn(text: string): AddressTurn {
   if (rest !== looking) return REFUSAL.test(rest) && !street ? "no" : street ? "unclear" : "stall";
   return no && !street ? "no" : "unclear";
 }
+// fix round 6 (EN571 BL2) [A]: a word that disputes the address just read back ("Sounds good, but that's the wrong address", "yes, actually...")
+const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|different)\b/i;
+export const correctsAddress = (text: string) => CORRECTION.test(text.replace(/[’]/g, "'"));
