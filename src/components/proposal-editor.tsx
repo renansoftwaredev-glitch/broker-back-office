@@ -139,12 +139,15 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   const question = (key: string) => `What is their figure for ${(inputs.get(key)?.label ?? key).toLowerCase()}?`;
 
   // Audit Task 14 (spec §10.2): the audit's gaps lead as What we found and every tool it saw joins Current tools, up to the draft's cap,
-  // saying so when the cap leaves some out (EN406); saved with the draft. AR-5: a readiness part fills a blank staff hours and wage.
+  // saying so when the cap leaves some out (EN406); saved with the draft. AR-5: a readiness part fills a blank staff hours and wage, and the
+  // status names the fields it filled (fix round 1, M2).
   function applyAudit(latest: AuditForProposal) {
     const { draft: next, leftOut } = applyAuditToDraft(draft, latest, CATALOG);
     setAudit(latest);
     const full = leftOut > 0 ? ` ${plural(leftOut, "tool")} it saw ${leftOut === 1 ? "was" : "were"} not added: a proposal lists at most ${MAX_TOOLS} tools.` : "";
-    setAuditStatus(`Added ${plural(next.audit!.found.length, "finding")} and ${plural(next.tools.length - draft.tools.length, "tool")} from the audit.${full} Save to keep them.`);
+    const filled = [next.staff_hours !== draft.staff_hours && "the staff hours", next.figures.cost_per_hour !== draft.figures.cost_per_hour && "the hourly wage"].filter(Boolean);
+    const fromInterview = filled.length > 0 ? ` Filled in ${filled.join(" and ")} from the owner interview.` : "";
+    setAuditStatus(`Added ${plural(next.audit!.found.length, "finding")} and ${plural(next.tools.length - draft.tools.length, "tool")} from the audit.${full}${fromInterview} Save to keep them.`);
     moveRows((d) => {
       d.audit = next.audit;
       d.tools = next.tools;

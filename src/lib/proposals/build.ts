@@ -59,6 +59,8 @@ export const AUDIT_GONE = 'The audit findings this draft uses can no longer be r
 export const NO_GUARANTEE_YET = "No operating guarantee is offered yet, because the services it measures are not live.";
 export const NO_SOFTWARE = "No current software was listed.";
 export const NO_TIME = "Time given back needs your team's hours.";
+// The view's words for a figure the proposal does not count: the At a glance cells, and Time given back when it is left out (AR-5 I1).
+export const NOT_COUNTED = "Not counted yet";
 // AR-5 (ai-readiness-spec.md revision 2.1 §10.3 cases 2 and 3): the audit the draft uses has a readiness part, so Time given back is left out
 export const TIME_HOURS_HIDDEN = "The audit's hours back were not shown, so Time given back is left out.";
 export const TIME_WITH_ROLE_PRICES = "Time given back from the owner interview comes with the role prices; page 2 of the audit report shows it.";
@@ -107,6 +109,9 @@ export type ProposalContent = {
   money: { counted: Estimate[]; planned: Estimate[]; one_time: Estimate[]; total: Range | null; gross_profit: Range | null; break_even: { text: string; jobs: Labelled } | null };
   software: { rows: SoftwareRow[]; today: Labelled; stop: Labelled; stays: Labelled; after: { option: "Option A" | "Option B"; after: Labelled; sentence: string }[] } | null;
   time: { key: string; label: string; estimate: Range; cap: Labelled | null; hours: Range; cost: Range | null; wage: Range | null; capped: boolean; planned: boolean } | null;
+  // AR-5 fix round 1 (I1): set only when the audit the draft uses has a readiness part and the pack has a time estimate (§10.3 cases 2 and 3),
+  // so the view reads NOT_COUNTED under Time given back instead of NO_TIME. Absent from every other snapshot, which reads as before.
+  time_left_out?: true;
   proof: { demo_url: string | null; test: { date: string; placed: Labelled; answered: Labelled; unanswered: Labelled; recording_url: string | null } | null } | null;
   // `recommended`: the plan the offer marks as recommended (PG18, PG20), written even when it is neither option, so the view tells "marked,
   // not shown" (no badge) from "none" (Option A). Absent from snapshots sent before the mark: they keep Option A (PG15).
@@ -204,8 +209,10 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   }
   // AR-5 (§10.3, I4): with a readiness part in the audit the draft uses, no time section (so no headline hours), with the warning of its
   // switch: the pack's office-hours assumption never stands in for the owner's own task hours, and the readiness hours come with the role
-  // prices (Q5's spec). With no audit, or one with no readiness part, the time section is today's.
-  const readiness = draft.audit && audit?.id === draft.audit.id ? (audit.readiness ?? null) : null;
+  // prices (Q5's spec). With no audit, or one with no readiness part, the time section is today's. A pack with no time estimate has no time
+  // section to leave out: no warning and no marker (fix round 1, M3).
+  const hasTime = renderedEstimates(roi.estimates).some((e) => e.section === "time");
+  const readiness = hasTime && draft.audit && audit?.id === draft.audit.id ? (audit.readiness ?? null) : null;
   if (readiness) warnings.push(readiness.shown ? TIME_WITH_ROLE_PRICES : TIME_HOURS_HIDDEN);
   const { inputs, errors } = resolveInputs(roi, draft.figures, cite);
   Object.assign(figureErrors, errors);
@@ -399,6 +406,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
       return { key, name, status, delivered_on, roadmap };
     }),
     ...shown,
+    ...(readiness && { time_left_out: true as const }),
     options: a && b ? { a: a.option, b: b.option, annual_discount_bp, ...(recommended && { recommended }) } : null,
     guarantee: proposal
       ? {

@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
-import { FOUND_TITLE, NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
+import { FOUND_TITLE, NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, NOT_COUNTED, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
 import { labelWord, pct, showValue, usd, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
 import { dayWords } from "@/lib/format";
 import { type PlanKey, usdExact } from "@/lib/proposals/offer";
@@ -272,7 +272,7 @@ export function ProposalView({
   const notCounted = (text: string) => <p className="pv-big pv-word">{text}</p>;
   // A headline range at a glance: the two figures large, "(estimate)" and the label in words, the bar, and the formula.
   const glanceRange = (r: Range | null) => {
-    if (r === null) return notCounted("Not counted yet");
+    if (r === null) return notCounted(NOT_COUNTED);
     const { conservative: lo, base: hi } = r;
     const sameLabel = labelWord(lo) === labelWord(hi) && lo.source === hi.source;
     return (
@@ -465,7 +465,7 @@ export function ProposalView({
                 </>
               ) : (
                 <>
-                  {notCounted(nothingToStop ?? "Not counted yet")}
+                  {notCounted(nothingToStop ?? NOT_COUNTED)}
                   {software === null && <p className="pv-cellNote pv-small">{NO_SOFTWARE}</p>}
                 </>
               )}
@@ -650,8 +650,10 @@ export function ProposalView({
         {section(
           "time",
           SECTION_TITLES.time,
+          // AR-5 I1: left out because the audit's readiness part holds the owner's own hours (§10.3 cases 2 and 3), so it reads as the glance
+          // cell does; any other null time section still asks for the team's hours
           time === null ? (
-            <p>{NO_TIME}</p>
+            c.time_left_out ? notCounted(NOT_COUNTED) : <p>{NO_TIME}</p>
           ) : time.planned ? (
             <>
               <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
