@@ -120,6 +120,8 @@ describe("replyProblem", () => {
     for (const reply of ["We're closed on Sundays.", "We're closed on Saturdays and Sundays.", "A technician can come out on Saturdays."]) {
       expect([reply, replyProblem(reply, thread)]).toEqual([reply, "unsure"]);
       expect([reply, replyProblem(reply, thread, hours)]).toEqual([reply, "unsure"]);
+      // even hours words that hold the plural: a day name is never taken from the hours (mutant D2)
+      expect([reply, replyProblem(reply, thread, "Hours: closed Saturdays and Sundays.")]).toEqual([reply, "unsure"]);
     }
     expect(replyProblem("Yes, Thursdays work.", "Contact: Do Thursdays work?")).toBeNull();
   });
