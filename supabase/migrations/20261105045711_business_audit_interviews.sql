@@ -12,9 +12,12 @@
 --    audit's pack holds hipaa (as private.refuse_healthcare_pack reads it); a business type when the audit's industry sets it; any answer
 --    outside the shape; finishing without the owner's agreement (BA010) or the not-a-health-provider line (BA011).
 --  * The shape (spec §14.1, 2.1 I3): an object of at most 60 keys matching ^[a-z_]{1,40}$, each value a number from 0 to 500 in steps of
---    0.5, a token matching ^[a-z_]{1,40}$ or an array of at most 14 such tokens; anything else 22023. So neither free text nor a long number
---    (an account, card or tax number) can be stored. Accepted (decision 20): a token can still spell a word; only an assigned member calls
---    the save, and the report reads the answers through AR-3a's schema, never trusting the row.
+--    0.5, a token matching ^[a-z_]{1,40}$ or an array of at most 14 such tokens; anything else 22023. So no free text is stored, and no value
+--    holds a long number (an account, card or tax number). Accepted (decision 20): a token can still spell a word, and a long number split
+--    across several keys (a card as eight numbers of two digits) is kept; only an assigned member calls the save, and the report reads the
+--    answers through AR-3a's schema (unknown keys dropped), never trusting the row. A key list from AR-3a's registry would close both (C359).
+--  * Fix round 1 (EN570, M1): a table check's refusal (the business type, how, the size cap, finishing) leaves the save as 22023 with plain
+--    words and no detail, so the row, and with it the answers, never reaches the error or the server log.
 -- Grants restated; search_path '' everywhere; no overloads.
 
 -- ---------------------------------------------------------------- the table
@@ -38,8 +41,9 @@ create table public.business_audit_interviews (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint business_audit_interviews_audit_key unique (client_id, audit_id),
+  -- finished: both confirmations, when, and how the owner was reached (spec §6.2 row 0a; fix round 1, N2)
   constraint business_audit_interviews_done_check
-    check (status = 'draft' or (owner_agreed_at is not null and not_health_at is not null and finished_at is not null)),
+    check (status = 'draft' or (owner_agreed_at is not null and not_health_at is not null and finished_at is not null and how is not null)),
   foreign key (client_id, audit_id) references public.business_audits (client_id, id) on delete cascade
 );
 create trigger set_updated_at before update on public.business_audit_interviews for each row execute function private.set_updated_at();
@@ -99,20 +103,25 @@ begin
   if v_done and not v_not_health then
     raise exception 'Confirm this business is not a health provider first.' using errcode = 'BA011';
   end if;
-  insert into public.business_audit_interviews as i (client_id, audit_id, status, business_type, answers, how, owner_agreed_by, owner_agreed_at,
-                                                     not_health_by, not_health_at, taken_by, finished_at)
-  values (p_client_id, p_audit_id, case when v_done then 'done' else 'draft' end, p_business_type, p_answers, p_how,
-          case when v_agreed then auth.uid() end, case when v_agreed then now() end,
-          case when v_not_health then auth.uid() end, case when v_not_health then now() end,
-          auth.uid(), case when v_done then now() end)
-  on conflict (client_id, audit_id) do update set
-    status = excluded.status, business_type = excluded.business_type, answers = excluded.answers, how = excluded.how,
-    owner_agreed_by = case when excluded.owner_agreed_at is null then null when i.owner_agreed_at is null then excluded.owner_agreed_by else i.owner_agreed_by end,
-    owner_agreed_at = case when excluded.owner_agreed_at is not null then coalesce(i.owner_agreed_at, excluded.owner_agreed_at) end,
-    not_health_by = case when excluded.not_health_at is null then null when i.not_health_at is null then excluded.not_health_by else i.not_health_by end,
-    not_health_at = case when excluded.not_health_at is not null then coalesce(i.not_health_at, excluded.not_health_at) end,
-    finished_at = case when excluded.finished_at is not null then coalesce(i.finished_at, excluded.finished_at) end
-  returning i.id into v_id;
+  -- a table check's refusal names the row in its detail; caught here, it leaves with plain words and no detail (fix round 1, M1)
+  begin
+    insert into public.business_audit_interviews as i (client_id, audit_id, status, business_type, answers, how, owner_agreed_by, owner_agreed_at,
+                                                       not_health_by, not_health_at, taken_by, finished_at)
+    values (p_client_id, p_audit_id, case when v_done then 'done' else 'draft' end, p_business_type, p_answers, p_how,
+            case when v_agreed then auth.uid() end, case when v_agreed then now() end,
+            case when v_not_health then auth.uid() end, case when v_not_health then now() end,
+            auth.uid(), case when v_done then now() end)
+    on conflict (client_id, audit_id) do update set
+      status = excluded.status, business_type = excluded.business_type, answers = excluded.answers, how = excluded.how,
+      owner_agreed_by = case when excluded.owner_agreed_at is null then null when i.owner_agreed_at is null then excluded.owner_agreed_by else i.owner_agreed_by end,
+      owner_agreed_at = case when excluded.owner_agreed_at is not null then coalesce(i.owner_agreed_at, excluded.owner_agreed_at) end,
+      not_health_by = case when excluded.not_health_at is null then null when i.not_health_at is null then excluded.not_health_by else i.not_health_by end,
+      not_health_at = case when excluded.not_health_at is not null then coalesce(i.not_health_at, excluded.not_health_at) end,
+      finished_at = case when excluded.finished_at is not null then coalesce(i.finished_at, excluded.finished_at) end
+    returning i.id into v_id;
+  exception when check_violation then
+    raise exception 'The answers are numbers and choices only.' using errcode = '22023';
+  end;
   return v_id;
 end;
 $$;

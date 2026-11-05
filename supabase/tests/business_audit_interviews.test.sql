@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(95);
+select plan(108);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -95,6 +95,18 @@ exception when others then
   return sqlstate;
 end;
 $$;
+-- fix round 1 (M1): a save's refusal as it leaves the definer: its code, words, detail and hint (an answer must appear in none)
+create function pg_temp.refusal(p_type text, p_answers jsonb, p_how text) returns text language plpgsql as $$
+declare
+  v_state text; v_msg text; v_detail text; v_hint text;
+begin
+  perform public.business_audit_interview_save((select a from fx), (select one from fx), p_type, p_answers, p_how, false, false, false);
+  return 'kept';
+exception when others then
+  get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text, v_detail = pg_exception_detail, v_hint = pg_exception_hint;
+  return format('%s|%s|detail: %s|hint: %s', v_state, v_msg, v_detail, v_hint);
+end;
+$$;
 -- n keys spelled in letters only (aa, ab, ... the shape allows no digit in a key), each holding the value given
 create function pg_temp.keys(p_n int, p_value jsonb) returns jsonb language sql as $$
   select jsonb_object_agg(chr(97 + i / 26) || chr(97 + i % 26), p_value) from generate_series(0, p_n - 1) i
@@ -151,6 +163,10 @@ select throws_ok($$select business_audit_interview_save((select a from fx), (sel
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
 select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{}', 'phone', false, false, false)$$, '42501', null,
   'the owner without MFA cannot');
+-- fix round 1 (M3): the access check comes before BA012, so a non-member learns nothing of an account (whether it is Trifecta's or a demo's)
+select pg_temp.as_u();
+select throws_ok($$select business_audit_interview_save((select x from fx), (select ax from fx), null, '{}', 'phone', false, false, false)$$, '42501', null,
+  'a non-member gets 42501 on an account BA012 refuses too, never BA012');
 
 -- ---------------------------------------------------------------- BA012: Trifecta's own account or a demo agency's only
 
@@ -197,10 +213,17 @@ select throws_ok($$select business_audit_interview_save((select a from fx), (sel
 select lives_ok($$select business_audit_interview_save((select a from fx), (select one from fx), 'job_estimate', '{}', 'phone', false, false, false)$$,
   'an audit with no industry takes one of the seven');
 select is(pg_temp.row((select one from fx)), 'draft|job_estimate|phone|-:false|-:false|4444|false', '... stored, with who took it');
-select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), 'bakery', '{}', 'phone', false, false, false)$$, '23514', null,
+select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), 'bakery', '{}', 'phone', false, false, false)$$, '22023', null,
   'a business type outside the seven is refused');
-select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{}', 'fax', false, false, false)$$, '23514', null,
+select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{}', 'fax', false, false, false)$$, '22023', null,
   'how is phone, video or in person');
+-- fix round 1 (M1): a table check's refusal leaves the definer with plain words, no row in its detail (the server log would keep it)
+select is(pg_temp.refusal('bakery', '{"office_hours_week": 40, "wage": 22.5, "goal": "time"}', 'phone'), '22023|The answers are numbers and choices only.|detail: |hint: ',
+  'a refused business type''s error holds no answer: no detail, no hint');
+select is(pg_temp.refusal(null, '{"office_hours_week": 40, "wage": 22.5, "goal": "time"}', 'fax'), '22023|The answers are numbers and choices only.|detail: |hint: ',
+  '... nor does a refused how''s');
+select is(pg_temp.refusal(null, pg_temp.keys(7, pg_temp.tokens(14)), 'phone'), '22023|The answers are numbers and choices only.|detail: |hint: ',
+  '... nor do answers over the size cap');
 
 -- ---------------------------------------------------------------- the answers' shape
 
@@ -235,7 +258,7 @@ select is(pg_temp.shape(pg_temp.keys(60, '1')), 'kept', '60 keys are kept');
 -- the size cap: six arrays of 14 tokens of 40 letters are 3,744 bytes, seven are 4,368
 select is(pg_temp.shape(pg_temp.keys(6, pg_temp.tokens(14))), 'kept', 'answers under 4,000 bytes are kept');
 select is((select octet_length(answers::text) from business_audit_interviews where audit_id = (select one from fx)), 3744, '... (3,744 bytes)');
-select is(pg_temp.shape(pg_temp.keys(7, pg_temp.tokens(14))), '23514', 'answers over 4,000 bytes are refused');
+select is(pg_temp.shape(pg_temp.keys(7, pg_temp.tokens(14))), '22023', 'answers over 4,000 bytes are refused');
 select is(pg_temp.shape('{"office_hours_week": 40, "tasks": ["answering", "billing"], "hours_answering": 6.5, "goal": "time"}'), 'kept', 'a real draft is kept');
 select is((select answers from business_audit_interviews where audit_id = (select one from fx)),
           '{"office_hours_week": 40, "tasks": ["answering", "billing"], "hours_answering": 6.5, "goal": "time"}'::jsonb, '... as given');
@@ -259,13 +282,37 @@ select lives_ok($$select business_audit_interview_save((select a from fx), (sele
 select is(pg_temp.row((select one from fx)), 'draft|-|phone|4444:true|1111:true|4444|false',
   '... the agreement keeps who first ticked it, the health line is the owner''s, who took it unchanged');
 select pg_temp.as_s();
+-- fix round 1 (N2): how the owner was reached is required to finish (spec §6.2 row 0a)
+select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', null, true, true, true)$$, '22023', null,
+  'finishing without how the owner was reached is refused');
+select is(pg_temp.row((select one from fx)), 'draft|-|phone|4444:true|1111:true|4444|false', '... and the draft stays as it was');
 select is(business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', 'phone', true, true, true),
           (select id from business_audit_interviews where audit_id = (select one from fx)), 'finishing returns the interview''s id');
 select is(pg_temp.row((select one from fx)), 'done|-|phone|4444:true|1111:true|4444|true', '... done, finished, the confirmations kept');
 select is((select count(*) from business_audit_interviews where audit_id = (select one from fx)), 1::bigint, '... one interview per audit');
+-- fix round 1 (M2): now() is one time in this transaction, so the first times are set back to 2026-01-01 to tell them from a later save's
+reset role;
+update business_audit_interviews set owner_agreed_at = '2026-01-01', not_health_at = '2026-01-01', finished_at = '2026-01-01', created_at = '2026-01-01'
+where audit_id = (select one from fx);
+select throws_ok($$update business_audit_interviews set how = null where audit_id = (select one from fx)$$, '23514', null,
+  'the table itself refuses a finished interview with no how');
+select pg_temp.as_m();
+select lives_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', 'video', true, true, true)$$,
+  'the owner saves it as done again');
+select is((select array[owner_agreed_at, not_health_at, created_at, finished_at] from business_audit_interviews where audit_id = (select one from fx)),
+          array['2026-01-01', '2026-01-01', '2026-01-01', '2026-01-01']::timestamptz[],
+          '... when each confirmation was first ticked, when it was taken and when it was first finished all stay');
+select is(pg_temp.row((select one from fx)), 'done|-|video|4444:true|1111:true|4444|true', '... and so do who ticked each and who took it');
+select pg_temp.as_s();
 select lives_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', 'phone', false, true, false)$$,
   'saving it as a draft again with the agreement unticked');
 select is(pg_temp.row((select one from fx)), 'draft|-|phone|-:false|1111:true|4444|false', '... is a draft, not finished, with no agreement stored');
+select is((select array[owner_agreed_by::text, owner_agreed_at::text, finished_at::text] from business_audit_interviews where audit_id = (select one from fx)),
+          array[null, null, null]::text[], '... who agreed, when, and when it was finished are cleared');
+select lives_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', 'phone', true, false, false)$$,
+  'unticking the health line on a draft');
+select is((select array[not_health_by::text, not_health_at::text] from business_audit_interviews where audit_id = (select one from fx)),
+          array[null, null]::text[], '... clears who ticked it and when');
 reset role;
 select throws_ok($$update business_audit_interviews set status = 'done', finished_at = now() where audit_id = (select one from fx)$$, '23514', null,
   'the table itself refuses a finished interview without both confirmations');
