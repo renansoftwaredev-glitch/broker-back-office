@@ -84,16 +84,22 @@ const FULL_ANSWERS = {
   business_line: "personal_cell", customer_records: "paper", card_payments: "square", accounting: "nowhere_yet", list_export: "no", marketing_consent: "no",
   price_list: "no", review_link: "no", handover_person: "no", approver: "nobody_yet", accountant: "no", kickoff: "no", goal: "time",
 };
-// Fix round 1 (review I1): the longest page 2 we know of. Fewer short tasks than the full caps, so the 8 printed lines carry the most workflow
-// text (19 wrapped lines against 13), all four headings, a groundwork line and the books line; every rule and blocker failing, switched on,
-// no wage. Re-run it whenever a workflow line, a task or a cap changes. The name is the longest an audit takes (companyName, 200 characters).
-const LONGEST_TASKS = ["scheduling", "billing", "reviews", "messages", "new_leads", "residents", "answering", "bookkeeping", "money_reports"];
-const LONGEST_ANSWERS = {
-  ...FULL_ANSWERS, tasks: LONGEST_TASKS, ...Object.fromEntries(TASK_KEYS.map((t) => [`hours_${t}`, undefined])),
-  ...Object.fromEntries(LONGEST_TASKS.map((t) => [`hours_${t}`, t === "bookkeeping" ? 9 : 2])),
-};
+// Fix round 1 (review I1): the longest page 2s we know of, every rule and blocker failing, switched on, no wage, with the longest name an
+// audit takes (companyName, 200 characters). Re-run them whenever a workflow line, a task or a cap changes.
+//  * b2, the reviewer's shape: fewer short tasks than the full caps, so the printed lines carry the most workflow text. It printed page 2 on
+//    two sheets at the caps of 8 lines and 6 fixes, so §10.1's cut order took steps 2 to 4 (4 fixes, the two closing lines as one, 6 lines).
+//  * max6, the longest at the new caps (every task set measured with buildReadiness): 6 lines that end with bookkeeping, the books line,
+//    all four headings and the overflow line.
+const LONGEST_SHAPES = {
+  b2: ["scheduling", "billing", "reviews", "messages", "new_leads", "residents", "answering", "bookkeeping", "money_reports"],
+  max6: ["answering", "messages", "new_leads", "scheduling", "billing", "bookkeeping", "money_reports"],
+} as const;
+const longestAnswers = (tasks: readonly string[]) => ({
+  ...FULL_ANSWERS, tasks, ...Object.fromEntries(TASK_KEYS.map((t) => [`hours_${t}`, undefined])),
+  ...Object.fromEntries(tasks.map((t) => [`hours_${t}`, t === "bookkeeping" ? 9 : 2])),
+});
 const LONGEST = "E2E Plan Gulf Coast Property Management, Maintenance, Repairs and Tenant Services for Apartments, Condominiums, Townhomes and Homes in Sarasota, Manatee and Charlotte Counties of SW Florida LLC (Demo)";
-let longestPath = "";
+const longestPaths: Record<string, string> = {};
 function cleanup() {
   localQuery(`delete from public.contacts where last_name = 'Plan (Demo)' returning id`);
   localQuery(`delete from public.companies where client_id = ${clientId} and name in ('${SHOP}', '${FULL}', '${LONGEST}') returning id`); // audits and interviews go with them
@@ -121,10 +127,12 @@ test.describe.serial("page 2, Your time-back plan", () => {
     fullPath = seedAudit(full!.id, null);
     seedGaps(auditOf(fullPath), full!.id);
     seedInterview(fullPath, FULL_ANSWERS);
-    const [longest] = localQuery<{ id: number }>(`insert into public.companies (client_id, name) values (${clientId}, '${LONGEST}') returning id`);
-    longestPath = seedAudit(longest!.id, null);
-    seedGaps(auditOf(longestPath), longest!.id);
-    seedInterview(longestPath, LONGEST_ANSWERS);
+    for (const [shape, tasks] of Object.entries(LONGEST_SHAPES)) {
+      const [longest] = localQuery<{ id: number }>(`insert into public.companies (client_id, name) values (${clientId}, '${LONGEST}') returning id`);
+      longestPaths[shape] = seedAudit(longest!.id, null);
+      seedGaps(auditOf(longestPaths[shape]), longest!.id);
+      seedInterview(longestPaths[shape], longestAnswers(tasks));
+    }
   });
   test.afterAll(async () => {
     await deleteOpportunitiesNamed(DEAL);
@@ -228,7 +236,7 @@ test.describe.serial("page 2, Your time-back plan", () => {
     const printed = page.getByRole("region", { name: TITLE });
     await expect(page.locator("h1")).toHaveCount(1);
     for (const words of [READINESS_WORDS.lead, READINESS_WORDS.build_label, READINESS_WORDS.sheets, READINESS_WORDS.we_build, READINESS_WORDS.closing,
-      "and 5 more setup steps we go through with you", "and 5 more tasks we plan with you", "BLS Occupational Outlook Handbook"]) {
+      "and 7 more setup steps we go through with you", "and 7 more tasks we plan with you", "BLS Occupational Outlook Handbook"]) {
       await expect(printed).toContainText(words);
     }
     expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
@@ -250,30 +258,36 @@ test.describe.serial("page 2, Your time-back plan", () => {
     }
   });
 
-  // fix round 1 (review I1): the longest page 2 we know of, with a 200-character name, still prints on one sheet
-  test("the longest page 2, frozen with the switch on: two Letter pages, so page 2 is one", async ({ page }) => {
-    test.setTimeout(120_000);
-    expect(LONGEST.length).toBe(200);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await loginWithMfa(page, admin);
-    await open(page, `${longestPath}?hours=1`);
-    const review = page.getByRole("region", { name: "Review and freeze the report" });
-    await expect(review.getByRole("checkbox", { name: SWITCH })).toBeChecked();
-    await review.getByRole("button", { name: "Freeze report" }).click();
-    await expect(page.getByText(/^Reviewed .+\. The report is frozen\.$/)).toBeVisible({ timeout: 20_000 });
-    expect(frozenPart(longestPath)).toEqual({ shown: true, part: true });
-    await open(page, `${longestPath}/report`);
-    const printed = page.getByRole("region", { name: TITLE });
-    // what makes it the longest: all four headings, a groundwork line, the books line, every workflow line whole
-    for (const words of [READINESS_WORDS.windows.first_30, READINESS_WORDS.windows.days_31_60, READINESS_WORDS.windows.days_61_90, READINESS_WORDS.groundwork,
-      READINESS_WORDS.books, "and 1 more task we plan with you", "Bookkeeping: receipts, supplier bills, matching payments", READINESS_WORDS.closing]) {
-      await expect(printed).toContainText(words);
-    }
-    await expect(printed.getByRole("heading", { level: 2 })).toHaveText(`${READINESS_WORDS.title}: ${LONGEST}`);
-    expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
-    await shot(page, "report-longest-1440");
-    expect(await letterPages(page, "report-longest"), "page 1 and page 2, each one Letter page").toBe(2);
-  });
+  // fix round 1 (review I1): the longest page 2s we know of, with a 200-character name, still print on one sheet. What each prints: all four
+  // headings, 4 setup fixes and their overflow, 6 plan lines (§10.1's cut order, steps 2 to 4) with every workflow line whole
+  const LONGEST_PRINTS: Record<keyof typeof LONGEST_SHAPES, string[]> = {
+    b2: ["and 6 more setup steps we go through with you", "and 3 more tasks we plan with you"], // the groundwork's two lines go to the count
+    max6: ["and 5 more setup steps we go through with you", "and 1 more task we plan with you", "Bookkeeping: receipts, supplier bills, matching payments", READINESS_WORDS.books],
+  };
+  for (const shape of Object.keys(LONGEST_SHAPES) as (keyof typeof LONGEST_SHAPES)[]) {
+    test(`the longest page 2 (${shape}), frozen with the switch on: two Letter pages, so page 2 is one`, async ({ page }) => {
+      test.setTimeout(120_000);
+      expect(LONGEST.length).toBe(200);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginWithMfa(page, admin);
+      await open(page, `${longestPaths[shape]}?hours=1`);
+      const review = page.getByRole("region", { name: "Review and freeze the report" });
+      await expect(review.getByRole("checkbox", { name: SWITCH })).toBeChecked();
+      await review.getByRole("button", { name: "Freeze report" }).click();
+      await expect(page.getByText(/^Reviewed .+\. The report is frozen\.$/)).toBeVisible({ timeout: 20_000 });
+      expect(frozenPart(longestPaths[shape]!)).toEqual({ shown: true, part: true });
+      await open(page, `${longestPaths[shape]}/report`);
+      const printed = page.getByRole("region", { name: TITLE });
+      for (const words of [READINESS_WORDS.windows.first_30, READINESS_WORDS.windows.days_31_60, READINESS_WORDS.windows.days_61_90, READINESS_WORDS.groundwork,
+        ...LONGEST_PRINTS[shape], READINESS_WORDS.closing]) {
+        await expect(printed).toContainText(words);
+      }
+      await expect(printed.getByRole("heading", { level: 2 })).toHaveText(`${READINESS_WORDS.title}: ${LONGEST}`);
+      expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
+      await shot(page, `report-longest-${shape}-1440`);
+      expect(await letterPages(page, `report-longest-${shape}`), "page 1 and page 2, each one Letter page").toBe(2);
+    });
+  }
 
   test("an old report without readiness prints one page as before; with the evidence page ticked, it follows page 2", async ({ page }) => {
     await loginWithMfa(page, admin);
@@ -282,8 +296,10 @@ test.describe.serial("page 2, Your time-back plan", () => {
         select client_id, company_id, url, 'done', ${report}, now() from public.business_audits where id = ${auditOf(fullPath)} returning id`);
       return `/clients/${clientId}/business-audits/${row!.id}/report`;
     };
-    // fix round 1 (review M4): a report frozen before AR-4a has no readiness key and lists only page 1's own sources
-    await open(page, copy("report - 'readiness'"));
+    // fix round 1 (review M4): a report frozen before AR-4a has no readiness key and lists only page 1's own sources, so the copy drops page
+    // 2's two entries too (sources 2 and 3: array positions 2 and 1)
+    expect(localQuery<{ two: number[] }>(`select report -> 'readiness' -> 'sources' as two from public.business_audits where id = ${auditOf(fullPath)}`)).toEqual([{ two: [2, 3] }]);
+    await open(page, copy("jsonb_set(report - 'readiness', '{sources}', (report -> 'sources') - 2 - 1)"));
     await expect(page.getByRole("heading", { level: 1, name: /^Business check: / })).toBeVisible();
     await expect(page.getByRole("region", { name: TITLE })).toHaveCount(0);
     await expect(page.locator("main")).not.toContainText(/What you told us|BLS/);

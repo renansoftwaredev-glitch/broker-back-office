@@ -258,10 +258,12 @@ describe("each rule's fix sentence (§7, word for word)", () => {
       `Not known yet: ${NOT_KNOWN.W1}.`, `Not known yet: ${NOT_KNOWN.C1}.`, `Not known yet: ${NOT_KNOWN.K1}.`, `Not known yet: ${NOT_KNOWN.K2}.`,
     ]);
     const unsure: InterviewAnswers = { ...READY, list_export: "not_sure", marketing_consent: "not_sure", price_list: undefined, review_link: "not_sure", handover_person: undefined };
+    // AR-4b fix round 1 (I1): Before we start prints 4 (§10.1's cut order, step 2), so the fifth goes to the count
     expect(build(unsure).part.before_we_start).toEqual({
-      fixes: [`Not known yet: ${NOT_KNOWN.R1}.`, `Not known yet: ${NOT_KNOWN.R2}.`, `Not known yet: ${NOT_KNOWN.R3}.`, `Not known yet: ${NOT_KNOWN.R4}.`, `Not known yet: ${NOT_KNOWN.M1}.`],
-      more: null,
+      fixes: [`Not known yet: ${NOT_KNOWN.R1}.`, `Not known yet: ${NOT_KNOWN.R2}.`, `Not known yet: ${NOT_KNOWN.R3}.`, `Not known yet: ${NOT_KNOWN.R4}.`],
+      more: "and 1 more setup step we go through with you",
     });
+    expect(build({ ...unsure, handover_person: "yes" }).part.before_we_start.more).toBeNull();
   });
 
   test("Before we start in the rules' order; the groundwork's fixes K3, M2, M3", () => {
@@ -717,8 +719,9 @@ describe("the plan's order (§9.3)", () => {
   test("the windows in order, then the groundwork", () => {
     const { part } = build(FULL, FULL_OVER);
     expect(part.windows.map((w) => w.lines.map((l) => l.task))).toEqual([
-      ["call_backs", "quotes", "scheduling", "admin", "billing", "reviews", "repeat"], // contact, then goal "time", then table order (all 2 h)
-      ["messages"],
+      // contact, then goal "time", then table order (all 2 h); the cap of 6 (AR-4b fix round 1, I1) leaves repeat and messages to the count
+      ["call_backs", "quotes", "scheduling", "admin", "billing", "reviews"],
+      [],
       [],
       [],
     ]);
@@ -770,30 +773,32 @@ describe("quick wins: Start here (§9.4)", () => {
 });
 
 describe("the caps and overflow lines (§9.3, I8)", () => {
-  test("Before we start: up to 6 fixes, then how many more", () => {
-    expect(READINESS_SETUP_CAP).toBe(6);
+  // AR-4b fix round 1 (I1): the longest page 2 printed on two sheets at 6 fixes and 8 lines, so §10.1's cut order took step 2 (Before we
+  // start caps at 4) and step 4 (plan lines cap at 6)
+  test("Before we start: up to 4 fixes, then how many more", () => {
+    expect(READINESS_SETUP_CAP).toBe(4);
     const { part } = build(FULL, FULL_OVER);
     // W1, C1, C3, K1, K2, R1, R2, R3, R4, M1, M4 fail
     expect(part.before_we_start).toEqual({
-      fixes: [RULE_FIXES.W1, RULE_FIXES.C1, RULE_FIXES.C3, RULE_FIXES.K1, RULE_FIXES.K2, RULE_FIXES.R1],
-      more: "and 5 more setup steps we go through with you",
+      fixes: [RULE_FIXES.W1, RULE_FIXES.C1, RULE_FIXES.C3, RULE_FIXES.K1],
+      more: "and 7 more setup steps we go through with you",
     });
-    const six: InterviewAnswers = { ...READY, business_line: "personal_cell", customer_records: "paper", list_export: "no", price_list: "no", review_link: "no", kickoff: "no" };
-    expect(build(six).part.before_we_start.more).toBeNull();
-    expect(build({ ...six, handover_person: "no" }).part.before_we_start).toMatchObject({ more: "and 1 more setup step we go through with you" });
-    expect(build({ ...six, handover_person: "no" }).part.before_we_start.fixes).toHaveLength(6);
+    const four: InterviewAnswers = { ...READY, business_line: "personal_cell", customer_records: "paper", list_export: "no", kickoff: "no" };
+    expect(build(four).part.before_we_start.more).toBeNull();
+    expect(build({ ...four, price_list: "no" }).part.before_we_start).toMatchObject({ more: "and 1 more setup step we go through with you" });
+    expect(build({ ...four, price_list: "no" }).part.before_we_start.fixes).toHaveLength(4);
   });
 
-  test("the plan: up to 8 task lines in all windows together, then how many more", () => {
-    expect(READINESS_PLAN_CAP).toBe(8);
+  test("the plan: up to 6 task lines in all windows together, then how many more", () => {
+    expect(READINESS_PLAN_CAP).toBe(6);
     const { part } = build(FULL, FULL_OVER);
-    expect(lines(part)).toHaveLength(8);
-    expect(part.more_tasks).toBe("and 5 more tasks we plan with you"); // 13 ticked
+    expect(lines(part)).toHaveLength(6);
+    expect(part.more_tasks).toBe("and 7 more tasks we plan with you"); // 13 ticked
     const nine = ALL_TASKS.filter((t) => t !== "residents" && t !== "admin" && t !== "money_reports" && t !== "bookkeeping");
     expect(nine).toHaveLength(9);
-    expect(build({ ...FULL, tasks: nine }, FULL_OVER).part.more_tasks).toBe("and 1 more task we plan with you");
-    expect(build({ ...FULL, tasks: nine.slice(1) }, FULL_OVER).part.more_tasks).toBeNull();
-    expect(lines(build({ ...FULL, tasks: nine.slice(1) }, FULL_OVER).part)).toHaveLength(8);
+    expect(build({ ...FULL, tasks: nine.slice(2) }, FULL_OVER).part.more_tasks).toBe("and 1 more task we plan with you");
+    expect(build({ ...FULL, tasks: nine.slice(3) }, FULL_OVER).part.more_tasks).toBeNull();
+    expect(lines(build({ ...FULL, tasks: nine.slice(3) }, FULL_OVER).part)).toHaveLength(6);
   });
 
   test("a cut line's hours still count by day 90", () => {

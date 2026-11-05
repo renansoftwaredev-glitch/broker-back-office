@@ -69,8 +69,9 @@ export const READINESS_SHARE_HIGH = 0.13;
 // upper build weeks are at most 4.3, 8.6 or 12.9 [computed: 30, 60 and 90 days / 7, to one decimal]; more is after 90 days.
 export const READINESS_BUILD_WEEKS = { template: 2, custom: 4, setup: 2, least_with_parts: 4 } as const;
 export const READINESS_WINDOW_WEEKS = [4.3, 8.6, 12.9] as const;
-// [A] spec §9.3, §9.4 (I8, so page 2 fits one Letter page): Before we start prints up to 6 fix sentences, the plan up to 8 task lines in all
-// windows together, and up to 3 lines are marked Start here.
-export const READINESS_SETUP_CAP = 6;
-export const READINESS_PLAN_CAP = 8;
+// [A] spec §9.3, §9.4 (I8, so page 2 fits one Letter page): Before we start prints up to 4 fix sentences, the plan up to 6 task lines in all
+// windows together, and up to 3 lines are marked Start here. AR-4b fix round 1 (I1): the longest page 2 printed on two sheets at 6 and 8,
+// so §10.1's cut order took step 2 (Before we start caps at 4) and step 4 (plan lines cap at 6); its e2e is tests/e2e/readiness-page.spec.ts.
+export const READINESS_SETUP_CAP = 4;
+export const READINESS_PLAN_CAP = 6;
 export const READINESS_QUICK_WINS = 3;

@@ -113,8 +113,8 @@ export function ReadinessPage({ part: p, business, preparedBy, sources, at, leve
           {p.more_tasks && <p className="text-muted-foreground">{p.more_tasks}</p>}
           {p.texting_note && <p className="text-muted-foreground">{p.texting_note}</p>}
           {p.books_note && <p>{p.books_note}</p>}
-          <p>{W.sheets}</p>
-          <p>{W.we_build}</p>
+          {/* §10.1 cut order step 3 (fix round 1, I1): the sheets' line and "We build and run…" on one line */}
+          <p>{`${W.sheets} ${W.we_build}`}</p>
         </div>
       </section>
 

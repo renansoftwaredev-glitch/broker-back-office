@@ -126,7 +126,7 @@ describe("page 2's layout and words (§10.1, §11)", () => {
 
   test("C365: every printed plan line carries its workflows' names and approved lines whole, never cut", () => {
     const lines = [...ON.readiness!.windows.flatMap((w) => w.lines), ...ON.readiness!.groundwork.lines];
-    expect(lines.length).toBe(8);
+    expect(lines.length).toBe(6); // the plan's cap (§10.1's cut order, step 4: fix round 1, I1)
     const text = page2(render(ON));
     for (const l of lines) {
       expect(text).toContain(l.label);
