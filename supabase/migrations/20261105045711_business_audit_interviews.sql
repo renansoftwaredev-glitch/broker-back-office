@@ -17,7 +17,8 @@
 --    across several keys (a card as eight numbers of two digits) is kept; only an assigned member calls the save, and the report reads the
 --    answers through AR-3a's schema (unknown keys dropped), never trusting the row. A key list from AR-3a's registry would close both (C359).
 --  * Fix round 1 (EN570, M1): a table check's refusal (the business type, how, the size cap, finishing) leaves the save as 22023 with plain
---    words and no detail, so the row, and with it the answers, never reaches the error or the server log.
+--    words and the check's name (it holds no data; re-check R1, EN575) and no detail, so the row, and with it the answers, never reaches the
+--    error or the server log.
 -- Grants restated; search_path '' everywhere; no overloads.
 
 -- ---------------------------------------------------------------- the table
@@ -68,6 +69,7 @@ declare
   v_agreed boolean := coalesce(p_owner_agreed, false);
   v_not_health boolean := coalesce(p_not_health, false);
   v_id bigint;
+  v_check text;
 begin
   perform private.require_client_access(p_client_id);
   if not private.is_trifecta_account(p_client_id)
@@ -120,7 +122,8 @@ begin
       finished_at = case when excluded.finished_at is not null then coalesce(i.finished_at, excluded.finished_at) end
     returning i.id into v_id;
   exception when check_violation then
-    raise exception 'The answers are numbers and choices only.' using errcode = '22023';
+    get stacked diagnostics v_check = constraint_name;
+    raise exception 'The answers are numbers and choices only (%).', v_check using errcode = '22023';
   end;
   return v_id;
 end;

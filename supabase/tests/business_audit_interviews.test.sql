@@ -217,12 +217,16 @@ select throws_ok($$select business_audit_interview_save((select a from fx), (sel
   'a business type outside the seven is refused');
 select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{}', 'fax', false, false, false)$$, '22023', null,
   'how is phone, video or in person');
--- fix round 1 (M1): a table check's refusal leaves the definer with plain words, no row in its detail (the server log would keep it)
-select is(pg_temp.refusal('bakery', '{"office_hours_week": 40, "wage": 22.5, "goal": "time"}', 'phone'), '22023|The answers are numbers and choices only.|detail: |hint: ',
+-- fix round 1 (M1): a table check's refusal leaves the definer with plain words and the check's name (re-check R1), no row in its detail
+-- (the server log would keep it)
+select is(pg_temp.refusal('bakery', '{"office_hours_week": 40, "wage": 22.5, "goal": "time"}', 'phone'),
+          '22023|The answers are numbers and choices only (business_audit_interviews_business_type_check).|detail: |hint: ',
   'a refused business type''s error holds no answer: no detail, no hint');
-select is(pg_temp.refusal(null, '{"office_hours_week": 40, "wage": 22.5, "goal": "time"}', 'fax'), '22023|The answers are numbers and choices only.|detail: |hint: ',
+select is(pg_temp.refusal(null, '{"office_hours_week": 40, "wage": 22.5, "goal": "time"}', 'fax'),
+          '22023|The answers are numbers and choices only (business_audit_interviews_how_check).|detail: |hint: ',
   '... nor does a refused how''s');
-select is(pg_temp.refusal(null, pg_temp.keys(7, pg_temp.tokens(14)), 'phone'), '22023|The answers are numbers and choices only.|detail: |hint: ',
+select is(pg_temp.refusal(null, pg_temp.keys(7, pg_temp.tokens(14)), 'phone'),
+          '22023|The answers are numbers and choices only (business_audit_interviews_answers_check).|detail: |hint: ',
   '... nor do answers over the size cap');
 
 -- ---------------------------------------------------------------- the answers' shape
@@ -283,8 +287,8 @@ select is(pg_temp.row((select one from fx)), 'draft|-|phone|4444:true|1111:true|
   '... the agreement keeps who first ticked it, the health line is the owner''s, who took it unchanged');
 select pg_temp.as_s();
 -- fix round 1 (N2): how the owner was reached is required to finish (spec §6.2 row 0a)
-select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', null, true, true, true)$$, '22023', null,
-  'finishing without how the owner was reached is refused');
+select throws_ok($$select business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', null, true, true, true)$$, '22023',
+  'The answers are numbers and choices only (business_audit_interviews_done_check).', 'finishing without how the owner was reached is refused');
 select is(pg_temp.row((select one from fx)), 'draft|-|phone|4444:true|1111:true|4444|false', '... and the draft stays as it was');
 select is(business_audit_interview_save((select a from fx), (select one from fx), null, '{"goal": "money"}', 'phone', true, true, true),
           (select id from business_audit_interviews where audit_id = (select one from fx)), 'finishing returns the interview''s id');
