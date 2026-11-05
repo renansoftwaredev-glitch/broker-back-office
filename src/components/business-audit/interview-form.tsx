@@ -36,17 +36,15 @@ export function InterviewCard({ clientId, auditId, industry, industryType, saved
   finishedWords: string | null;
 }) {
   const [editing, setEditing] = useState(false);
+  // after a finish, Cancel or Clear, focus stays in the card, on its new state line
   const lead = useRef<HTMLParagraphElement>(null);
-  const focusLead = useRef(false);
+  const [closed, setClosed] = useState(0);
   useEffect(() => {
-    if (!editing && focusLead.current) {
-      focusLead.current = false;
-      lead.current?.focus();
-    }
-  });
+    if (closed > 0) lead.current?.focus();
+  }, [closed]);
   const close = () => {
-    focusLead.current = true;
     setEditing(false);
+    setClosed((n) => n + 1);
   };
   const how = saved?.how === "in_person" ? "in person" : saved?.how ? `by ${CHOICES.how[saved.how].toLowerCase()}` : null;
   const line = !saved ? null : saved.status === "done" && finishedWords
