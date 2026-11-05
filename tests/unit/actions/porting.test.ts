@@ -34,10 +34,13 @@ test("saves a step's note trimmed; an empty note clears it; a toggle sends no no
   expect(await setPortStep({ clientId: 7, number: "+18135550142", step: "carrier", done: true, note: "  Acme Phone  " })).toEqual({ ok: true, data: { step: "carrier" } });
   await setPortStep({ clientId: 7, number: "+18135550142", step: "forwarding", done: false, note: "   " });
   await setPortStep({ clientId: 7, number: "+18135550142", step: "bill", done: true });
+  // fix round 2, R3: a note saved with no done sends none, so the stored mark stays
+  await setPortStep({ clientId: 7, number: "+18135550142", step: "pin", note: "Ana asks the carrier" });
   expect(fake.all("rpc.number_port_step_set").map((c) => c.payload)).toEqual([
     { p_client_id: 7, p_number: "+18135550142", p_step: "carrier", p_done: true, p_note: "Acme Phone" },
     { p_client_id: 7, p_number: "+18135550142", p_step: "forwarding", p_done: false, p_note: "" },
     { p_client_id: 7, p_number: "+18135550142", p_step: "bill", p_done: true, p_note: null },
+    { p_client_id: 7, p_number: "+18135550142", p_step: "pin", p_done: null, p_note: "Ana asks the carrier" },
   ]);
 });
 

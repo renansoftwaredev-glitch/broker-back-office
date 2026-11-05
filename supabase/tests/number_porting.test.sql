@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(88);
+select plan(102);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -77,16 +77,24 @@ select ok((select relrowsecurity from pg_class where oid = 'public.number_port_s
 select is((select array_agg(cmd::text) from pg_policies where tablename = 'number_port_steps'), array['SELECT'], 'its only policy reads');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['public.number_port_start(bigint, text)', 'public.number_port_step_set(bigint, text, text, boolean, text)',
-                             'private.number_port_note(text)']) f,
+                             'private.number_port_note(text)', 'private.number_port_steps_mask()']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
-          array[false, false, false, false, true, false, false, true, false],
-          'the note mask is no API role''s; start and step_set members'' only (each checks who they are)');
+          array[false, false, false, false, false, false, false, true, false, false, true, false],
+          'the note mask and its trigger are no API role''s; start and step_set members'' only (each checks who they are)');
 select is((select count(*) from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.proname like 'number_port%'
              and (proowner <> 'postgres'::regrole or not coalesce(proconfig @> array['search_path=""'], false)
                   or (prosecdef <> (p.proname <> 'number_port_note')))),
-          0::bigint, 'postgres-owned, an empty search_path; definers but the note mask');
+          0::bigint, 'postgres-owned, an empty search_path; definers but the note mask (its trigger a definer, so any writer is masked)');
 select is((select count(*) from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.proname like 'number_port%'),
-          3::bigint, 'three functions, no overloads');
+          4::bigint, 'four functions, no overloads');
+-- fix round 2, R4 (EN557): a trigger masks every write, and no check ties a stored row to the mask's body
+select is((select array_agg(tgname::text order by tgname) from pg_trigger where tgrelid = 'public.number_port_steps'::regclass and not tgisinternal),
+          array['number_port_steps_mask', 'set_updated_at'], 'the mask is a trigger on the table, beside updated_at');
+select is((select count(*) from pg_trigger where tgname = 'number_port_steps_mask' and tgrelid = 'public.number_port_steps'::regclass
+             and tgtype & 2 = 2 and tgtype & 4 = 4 and tgtype & 16 = 16 and tgtype & 1 = 1),
+          1::bigint, '... before insert or update, for each row');
+select is((select count(*) from pg_constraint where conrelid = 'public.number_port_steps'::regclass and contype = 'c'
+             and pg_get_constraintdef(oid) ~ 'number_port_note'), 0::bigint, '... and no check calls the mask');
 
 -- ---------------------------------------------------------------- start
 
@@ -174,7 +182,23 @@ select is(pg_temp.step((select a from fx), '+18135550142', 'bill'), 'true|222222
 select pg_temp.as_m();
 select throws_ok($$select number_port_step_set((select a from fx), '+18135550111', 'forwarding', true, null)$$, 'PN001', null, 'a number with no checklist');
 select throws_ok($$select number_port_step_set((select a from fx), '+18135550142', 'porting', true, null)$$, 'PN001', null, 'a step that is not on it');
-select throws_ok($$select number_port_step_set((select a from fx), '+18135550142', 'forwarding', null, null)$$, '22023', null, 'done or not is given');
+-- fix round 2, R3 (EN557): no done (null) keeps the stored mark, so a note saved from a page loaded earlier never undoes another admin's mark
+reset role;
+create temp table fx_auth as select done_at from number_port_steps where client_id = (select a from fx) and number = '+18135550142' and step = 'forwarding';
+grant select on fx_auth to authenticated;
+select pg_temp.as_d();
+select lives_ok($$select number_port_step_set((select a from fx), '+18135550142', 'forwarding', null, 'Forwarding checked again')$$,
+                'another admin, on a page from before the step was marked, saves a note and sends no done ...');
+reset role;
+select is((select format('%s|%s', done_by, done_at = (select done_at from fx_auth)) from number_port_steps
+           where client_id = (select a from fx) and number = '+18135550142' and step = 'forwarding'),
+          '11111111-1111-1111-1111-111111111111|true', '... the step stays done, by its first marker, at the same time');
+select is(pg_temp.step((select a from fx), '+18135550142', 'forwarding'), 'true|11111111-1111-1111-1111-111111111111|Forwarding checked again', '... with the new note');
+select pg_temp.as_m();
+select lives_ok($$select number_port_step_set((select a from fx), '+18135550142', 'pin', null, 'Ana asks the carrier')$$, 'a note on a step not done, with no done ...');
+reset role;
+select is(pg_temp.step((select a from fx), '+18135550142', 'pin'), 'false|-|Ana asks the carrier', '... leaves it not done');
+select pg_temp.as_m();
 select throws_ok($$select number_port_step_set((select a from fx), '+18135550142', 'carrier', false, repeat('a', 301))$$, '22023', null,
                  'a note is at most 300 characters');
 reset role;
@@ -214,6 +238,28 @@ select is(private.number_port_note('PIN 1' || chr(769) || '2' || chr(769) || '3'
 select is(private.number_port_note('PIN 1' || chr(12644) || '2' || chr(12644) || '3' || chr(12644) || '4'), 'PIN [number removed]', 'a Hangul filler');
 select is(private.number_port_note('PIN ' || chr(185) || chr(178) || chr(179) || chr(8308)), 'PIN [number removed]', 'superscript digits');
 select is(private.number_port_note('PIN ' || chr(9312) || chr(9313) || chr(9314) || chr(9315)), 'PIN [number removed]', 'circled digits');
+-- fix round 2, R1 (EN557): Unicode's default-ignorable characters dropped, and up to 5 characters between digits
+select is(private.number_port_note('PIN 1 -- 2 -- 3 -- 4'), 'PIN [number removed]', 'digits with spaced double dashes between them');
+select is(private.number_port_note('SSN 123 -- 45 -- 6789'), 'SSN [number removed]', 'an SSN with spaced double dashes, whole');
+select is(private.number_port_note('PIN 1' || repeat(chr(8229), 2) || '2' || repeat(chr(8229), 2) || '3' || repeat(chr(8229), 2) || '4'), 'PIN [number removed]', 'two-dot leaders');
+select is(private.number_port_note('PIN 1' || repeat(chr(768), 4) || '2' || repeat(chr(768), 4) || '3' || repeat(chr(768), 4) || '4'), 'PIN [number removed]', 'four stacked combining marks');
+select is(private.number_port_note('PIN 1' || repeat(chr(10240), 4) || '2' || repeat(chr(10240), 4) || '3' || repeat(chr(10240), 4) || '4'), 'PIN [number removed]', 'four blank braille patterns');
+select is(array_agg(private.number_port_note('PIN 1' || repeat(chr(c), 4) || '2' || repeat(chr(c), 4) || '3' || repeat(chr(c), 4) || '4') order by c),
+          array_fill('PIN [number removed]'::text, array[9]),
+          'four default-ignorable characters between every digit: U+034F, U+061C, U+17B4, U+180B, U+206A, U+FE0F, U+1BCA0, U+1D173, U+E0020')
+  from unnest(array[847, 1564, 6068, 6155, 8298, 65039, 113824, 119155, 917536]) c;
+select is(private.number_port_note('PIN 1' || chr(8203) || chr(847) || chr(8203) || chr(847) || '2' || chr(8203) || chr(847) || chr(8203) || chr(847) || '3'
+                                   || chr(8203) || chr(847) || chr(8203) || chr(847) || '4'), 'PIN [number removed]', 'zero-width spaces and joiners mixed');
+select is(private.number_port_note('Love it ' || chr(10084) || chr(65039)), 'Love it ' || chr(10084), 'an emoji''s variation selector is dropped, the emoji kept');
+-- fix round 2, R2 (EN557): dingbat and circled digits NFKC leaves alone are read as digits
+select is(array_agg(private.number_port_note('PIN ' || chr(c) || chr(c + 1) || chr(c + 2) || chr(c + 3)) order by c),
+          array_fill('PIN [number removed]'::text, array[6]),
+          'dingbat digits: negative circled, circled sans-serif, negative circled sans-serif, double circled, negative circled 11 to 20, and to 10')
+  from unnest(array[10102, 10112, 10122, 9461, 9451, 10108]) c;
+select is(private.number_port_note('PIN ' || repeat(chr(9471), 4)), 'PIN [number removed]', 'negative circled zero');
+select is(private.number_port_note('Step ' || chr(10102) || ' done'), 'Step 1 done', 'one dingbat digit alone reads as its digit');
+select is(private.number_port_note('Port date Nov 20 at 10 am, suite 210, call 3 to 5 pm, $45 deposit'),
+          'Port date Nov 20 at 10 am, suite 210, call 3 to 5 pm, $45 deposit', 'an everyday sentence with short numbers is kept');
 select is(array[private.number_port_note('Acme Phone, account in Ana''s name, Suite 210'), private.number_port_note('Call 3 to 5 pm')],
           array['Acme Phone, account in Ana''s name, Suite 210', 'Call 3 to 5 pm'], 'a suite number and a time range in words are kept');
 -- the hidden characters go before NFKC: a letter and its accent kept apart only by one are joined, so the definer's own write passes the check
@@ -222,21 +268,15 @@ select lives_ok(format($$select number_port_step_set((select a from fx), '+18135
                 'a hidden character between a letter and its accent ...');
 reset role;
 select is(pg_temp.note(), 'Ask Ren' || chr(233), '... is stored as the one letter');
--- fix round 1, M1 (EN553): the table holds every note to the mask's own output, whoever writes it
-select throws_ok($$insert into number_port_steps (client_id, number, step, note) values ((select a from fx), '+18135550177', 'pin', 'PIN 4821')$$, '23514', null,
-                 'the table itself refuses a note the mask would change: a PIN ...');
-select throws_ok(format($$insert into number_port_steps (client_id, number, step, note) values (%s, '+18135550177', 'pin', %L)$$, (select a from fx),
-                        'PIN ' || chr(1636) || chr(1640) || chr(1634) || chr(1633)), '23514', null, '... in another script''s digits');
-select throws_ok(format($$insert into number_port_steps (client_id, number, step, note) values (%s, '+18135550177', 'pin', %L)$$, (select a from fx),
-                        'PIN ' || chr(65300) || chr(65304) || chr(65298) || chr(65297)), '23514', null, '... in fullwidth digits');
-select throws_ok(format($$insert into number_port_steps (client_id, number, step, note) values (%s, '+18135550177', 'pin', %L)$$, (select a from fx),
-                        'PIN 4' || chr(8203) || '8' || chr(8203) || '2' || chr(8203) || '1'), '23514', null, '... with hidden characters between its digits');
-select throws_ok($$insert into number_port_steps (client_id, number, step, note) values ((select a from fx), '+18135550177', 'pin', '')$$, '23514', null,
-                 '... an empty note');
-select throws_ok($$insert into number_port_steps (client_id, number, step, note) values ((select a from fx), '+18135550177', 'pin', ' Ask Ana')$$, '23514', null,
-                 '... an untrimmed one');
-select lives_ok($$insert into number_port_steps (client_id, number, step, note) values ((select a from fx), '+18135550177', 'pin', 'PIN [number removed], ask Ana')$$,
-                'the mask''s own output is accepted');
+-- fix round 2, R4 (EN557): the table's trigger masks every write, whoever writes it (a superuser here), insert or update
+insert into number_port_steps (client_id, number, step, note) select (select a from fx), '+18135550177', s, n
+  from (values ('pin', 'PIN 4821'), ('bill', 'PIN ' || chr(1636) || chr(1640) || chr(1634) || chr(1633)), ('carrier', 'PIN ' || chr(65300) || chr(65304) || chr(65298) || chr(65297)),
+               ('filed', 'PIN 4' || chr(8203) || '8' || chr(8203) || '2' || chr(8203) || '1'), ('forwarding', ''), ('authorization', '  Ask Ana  ')) v (s, n);
+select is((select array_agg(coalesce(note, '-') order by step) from number_port_steps where number = '+18135550177'),
+          array['Ask Ana', 'PIN [number removed]', 'PIN [number removed]', 'PIN [number removed]', '-', 'PIN [number removed]'],
+          'a raw insert is stored masked: a PIN in any script or with hidden characters, an empty note as none, a padded one trimmed');
+update number_port_steps set note = 'Card 4111 1111 1111 1111' where number = '+18135550177' and step = 'pin';
+select is((select note from number_port_steps where number = '+18135550177' and step = 'pin'), 'Card [number removed]', 'a raw update too');
 delete from number_port_steps where number = '+18135550177';
 
 -- ---------------------------------------------------------------- packs and Deleted
