@@ -2,10 +2,13 @@
 
 // Settings > Phone numbers (Task R4b-4, Ruling EN345): a number's name and the client's default number, through the member's own session
 // (phone_number_label_set and phone_number_default_set check owner or admin, and give one refusal for a number that is missing or another
-// client's). Searching and buying a number stay with the Twilio actions (connections.ts).
+// client's). Searching and buying a number stay with the Twilio actions (connections.ts). Task RXd-4: Bring your own number, the porting
+// checklist (number_port_start and number_port_step_set check owner or admin, the pack, the cancel lock, and store the note masked).
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { attempt, begin, dbFailure, recordId } from "./common";
+import { PORT_STEP_KEYS, type PortStep } from "@/lib/calls/porting";
+import { normalizePhone } from "@/lib/contacts/phone";
+import { attempt, begin, blankText, dbFailure, recordId } from "./common";
 import type { ActionResult } from "./result";
 
 const labelSchema = z.object({ phoneNumberId: recordId(), label: z.string().trim().max(60, "Use 60 characters or fewer.") });
@@ -45,5 +48,50 @@ export async function makeNumberDefault(input: z.input<typeof defaultSchema>): P
     if (error) throw dbFailure(error, "make the number the default");
     refresh();
     return { ok: true, data: { id: data.phoneNumberId } };
+  });
+}
+
+const portSchema = z.object({
+  clientId: recordId(),
+  number: z
+    .string()
+    .trim()
+    .min(1, "Enter the number to bring.")
+    .transform((value, ctx) => {
+      const e164 = normalizePhone(value);
+      if (!e164) ctx.issues.push({ code: "custom", message: "Enter a phone number, like (813) 555-0142.", input: value });
+      return e164 ?? "";
+    }),
+});
+
+/** Task RXd-4: starts the porting checklist for a number the business already has (starting it again changes nothing). */
+export async function startNumberPort(input: z.input<typeof portSchema>): Promise<ActionResult<{ number: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(portSchema, input);
+    const { error } = await supabase.rpc("number_port_start", { p_client_id: data.clientId, p_number: data.number });
+    if (error) throw dbFailure(error, "start the checklist");
+    refresh();
+    return { ok: true, data: { number: data.number } };
+  });
+}
+
+const stepSchema = z.object({
+  clientId: recordId(),
+  number: z.string().regex(/^\+[1-9]\d{7,14}$/, "Not a phone number"),
+  step: z.enum(PORT_STEP_KEYS),
+  done: z.boolean("Choose done or not done"),
+  note: blankText(300),
+});
+
+/** Task RXd-4: marks a step done or not done, with its note (blank clears it; the database stores it masked). */
+export async function setPortStep(input: z.input<typeof stepSchema>): Promise<ActionResult<{ step: PortStep }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(stepSchema, input);
+    const { error } = await supabase.rpc("number_port_step_set", {
+      p_client_id: data.clientId, p_number: data.number, p_step: data.step, p_done: data.done, p_note: data.note as string, // null clears it (the generated types call it a string)
+    });
+    if (error) throw dbFailure(error, "save the step");
+    refresh();
+    return { ok: true, data: { step: data.step } };
   });
 }

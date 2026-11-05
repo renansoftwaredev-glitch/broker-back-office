@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { type DncList, DncLists } from "@/components/dnc-lists";
+import { NumberPorting, type PortChecklist } from "@/components/number-porting";
 import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
 import { isStatusOnly } from "@/lib/automation/content";
+import { PORT_STEPS, PORT_WORDS } from "@/lib/calls/porting";
 import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
+import { dayIn } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Phone numbers" };
@@ -13,10 +17,12 @@ export const metadata = { title: "Phone numbers" };
 // through GoHighLevel only, so they have no numbers here (the menu leaves the page out). Task C174 (C169): "Allow calls to other
 // countries" (every member reads it, only an owner changes it), and under each number the forward numbers a call does not ring, and why.
 // Task R6a-6: in Trifecta's own account, the national do-not-call lists sales calls check (every member reads them, an owner uploads one).
+// Task RXd-4: "Bring your own number", the porting checklist (every member reads it; owners and admins work it), oldest first; who marked a
+// step is the team member's email, and when is the day in the client's time zone.
 export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[clientId]/settings/phone-numbers">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
-  const [client, powers, numbers, twilio, settings] = await Promise.all([
+  const [client, powers, numbers, twilio, settings, ports, team] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase
@@ -28,6 +34,8 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
       .order("id"),
     supabase.from("connections").select("status").eq("client_id", clientId).eq("provider", "twilio").maybeSingle(),
     supabase.from("messaging_settings").select("calls_abroad").eq("client_id", clientId).maybeSingle(),
+    supabase.from("number_port_steps").select("number, step, done_at, done_by, note, created_at").eq("client_id", clientId).order("created_at").order("number"),
+    getClientTeam(clientId),
   ]);
   const list: PhoneNumberRow[] = rows(numbers, "load the numbers");
   if (twilio.error) throw new Error(`could not load the Twilio connection (${twilio.error.code})`);
@@ -46,6 +54,15 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
   if (dnc?.error) throw new Error(`could not load the do-not-call lists (${dnc.error.code})`);
   const dncLists = (dnc?.data ?? null) as DncList[] | null;
   const connections = `/clients/${clientId}/settings/connections`;
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const portRows = rows(ports, "load the porting checklists");
+  const checklists: PortChecklist[] = [...new Set(portRows.map((r) => r.number))].map((number) => ({
+    number,
+    steps: PORT_STEPS.flatMap(({ key }) => {
+      const r = portRows.find((p) => p.number === number && p.step === key);
+      return r ? [{ key, done: r.done_at !== null, by: r.done_by ? (emails.get(r.done_by) ?? PORT_WORDS.formerMember) : null, on: r.done_at && dayIn(r.done_at, client.timezone), note: r.note }] : [];
+    }),
+  }));
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -92,6 +109,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
       </section>
       {connected && !isStatusOnly(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
       {admin && connected && !isStatusOnly(client.pack_key) && <AddNumber clientId={clientId} />}
+      {!isStatusOnly(client.pack_key) && <NumberPorting clientId={clientId} admin={admin} checklists={checklists} />}
       {dncLists && <DncLists clientId={clientId} lists={dncLists} owner={owner} />}
     </div>
   );

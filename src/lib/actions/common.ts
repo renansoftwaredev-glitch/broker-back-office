@@ -171,6 +171,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
   // not reachable now reads the same (no oracle)
   PN001: "This number was not found. Refresh the page.",
+  // Task RXd-4: Bring your own number (number_port_start, number_port_step_set); PN001 also reads a checklist that is not there
+  PN002: "Bringing a number isn't available for this kind of business.",
+  PN003: "Mark that test calls pass first: the old service is cancelled only once calls work on the new line.",
+  PN004: "Mark the cancel step not done first.",
   // Task R4c-2: Settings, AI replies and Business hours
   AR001: "AI replies are not available for this business.",
   AR002: "Auto-pilot unlocks after 20 suggested replies are sent.",

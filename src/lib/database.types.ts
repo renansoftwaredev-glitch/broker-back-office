@@ -2319,6 +2319,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"number_port_steps": {
+                  Row: {
+                    "client_id": number,"created_at": string,"done_at": string | null,"done_by": string | null,"note": string | null,"number": string,"step": string,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"done_at"?: string | null,"done_by"?: string | null,"note"?: string | null,"number": string,"step": string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"done_at"?: string | null,"done_by"?: string | null,"note"?: string | null,"number"?: string,"step"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "number_port_steps_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"offers": {
                   Row: {
                     "amount_cents": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"fees_text": string | null,"holdback_text": string | null,"id": number,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_frequency": string | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"total_repayment_cents": number | null,"updated_at": string
@@ -5486,6 +5506,12 @@ isOneToOne: false
                            },
 "number_calls_set":
 { Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_record_calls"?: boolean,"p_record_notice"?: string,"p_ring_seconds": number,"p_transcribe_calls"?: boolean,"p_voice_on": boolean }; Returns: undefined
+                           },
+"number_port_start":
+{ Args: { "p_client_id": number,"p_number": string }; Returns: undefined
+                           },
+"number_port_step_set":
+{ Args: { "p_client_id": number,"p_done": boolean,"p_note": string,"p_number": string,"p_step": string }; Returns: undefined
                            },
 "number_voice_before":
 { Args: { "p_client_id": number,"p_phone_number_id": number }; Returns: Json
