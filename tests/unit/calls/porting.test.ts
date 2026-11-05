@@ -45,7 +45,7 @@ test("the screen says where a PIN, a tax ID, a card or bank number goes, and tha
   expect(PORT_WORDS.never).toMatch(/only to the person filing the port, in the carrier's own form/);
   expect(PORT_STEPS.find((s) => s.key === "pin")!.detail).toMatch(/Never write it here\.$/);
   expect(PORT_WORDS.uploads).toMatch(/Nothing is uploaded here\./);
-  expect(PORT_WORDS.noteHint).toMatch(/run of 4 or more digits is removed/);
+  expect(PORT_WORDS.noteHint).toMatch(/run of 4 or more digits is removed, so write dates like Nov 20 and times like 10 am\.$/);
 });
 
 test("the refusals have words", () => {

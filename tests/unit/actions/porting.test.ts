@@ -30,12 +30,14 @@ test("a missing or wrong number is refused on its field, before the database", a
   expect(fake.all("rpc.number_port_start")).toHaveLength(0);
 });
 
-test("marks a step with its note trimmed; a blank note is none", async () => {
+test("saves a step's note trimmed; an empty note clears it; a toggle sends no note, so the stored one stays (fix round 1, M2)", async () => {
   expect(await setPortStep({ clientId: 7, number: "+18135550142", step: "carrier", done: true, note: "  Acme Phone  " })).toEqual({ ok: true, data: { step: "carrier" } });
   await setPortStep({ clientId: 7, number: "+18135550142", step: "forwarding", done: false, note: "   " });
+  await setPortStep({ clientId: 7, number: "+18135550142", step: "bill", done: true });
   expect(fake.all("rpc.number_port_step_set").map((c) => c.payload)).toEqual([
     { p_client_id: 7, p_number: "+18135550142", p_step: "carrier", p_done: true, p_note: "Acme Phone" },
-    { p_client_id: 7, p_number: "+18135550142", p_step: "forwarding", p_done: false, p_note: null },
+    { p_client_id: 7, p_number: "+18135550142", p_step: "forwarding", p_done: false, p_note: "" },
+    { p_client_id: 7, p_number: "+18135550142", p_step: "bill", p_done: true, p_note: null },
   ]);
 });
 

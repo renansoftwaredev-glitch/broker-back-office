@@ -6,7 +6,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } fro
 
 // Task RXd-4 (spec rx-receptionist-spec.md §2 row F2, §17): Settings, Phone numbers, "Bring your own number". At 375 with the keyboard only
 // and axe at each step: a checklist started for a number, steps marked with who and when, a note with a pasted PIN stored and shown masked,
-// the cancel step locked until test calls pass, then open and marked. At 1440: the checklist under way. Staff read it with no buttons.
+// the cancel step locked until test calls pass, then open and marked; nothing scrolls sideways at 390 either (fix round 1, N2). At 1440:
+// the checklist under way. Staff read it with no buttons.
 // Every word passes claimProblems, nothing scrolls sideways; screenshots go to the design record.
 const CLIENT = "E2E Number Porting";
 const ownerEmail = "e2e-porting-owner@example.com";
@@ -117,6 +118,9 @@ test.describe.serial("bring your own number", () => {
     ]);
     await checks(page, "the checklist done to the end", porting);
     await shot(page, "porting-done-375");
+    // fix round 1, N2 (EN553): no sideways scroll at 390 either
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checks(page, "the checklist at 390", porting);
   });
 
   test("at 1440: the checklist under way; staff read it with no buttons", async ({ page }) => {
