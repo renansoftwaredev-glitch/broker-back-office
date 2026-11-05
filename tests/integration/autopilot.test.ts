@@ -516,7 +516,7 @@ test("the knowledge cannot be read: no AI call and nothing sent; answered once i
 test("no gap for any other handover: a person, money, funding, offers, the model's person or topic, a failed check, a claim, the day's limit", async () => {
   const NEUTRAL = "Should I clear some space around the unit?";
   const reply = { action: "reply", text: REPLY, reason: "none" };
-  for (const [name, text, answer, pause] of [
+  for (const row of [
     ["Person", "Can I talk to a real person please?", reply, "person"],
     ["Money", "How much is the visit?", reply, "topic"],
     ["Funding", "Do you offer financing or loans?", reply, "topic"],
@@ -547,8 +547,19 @@ test("no gap for any other handover: a person, money, funding, offers, the model
     ["Quotes a great deal", NEUTRAL, { action: "reply", text: "Get a great deal with every tune-up.", reason: "none" }, "topic"],
     ["Ninety bucks", NEUTRAL, { action: "reply", text: "That's about ninety bucks.", reason: "none" }, "checks"],
     ["Fifty cents", NEUTRAL, { action: "reply", text: "It's 50 cents a mile.", reason: "none" }, "checks"],
+    // Fix round 3 (Ruling EN589 K1, C372): a payment without "$", the repayment period, rent to own, get approved
+    ["Monthly payment", NEUTRAL, { action: "reply", text: "As low as 99 a month.", reason: "none" }, "topic"],
+    ["Repay", NEUTRAL, { action: "reply", text: "Take up to 5 years to repay.", reason: "none" }, "topic"],
+    ["Rent to own", NEUTRAL, { action: "reply", text: "Rent to own is available.", reason: "none" }, "topic"],
+    ["Get approved", NEUTRAL, { action: "reply", text: "Get approved in minutes.", reason: "none" }, "topic"],
+    // Fix round 3 (EN589 K2): a client whose whole name is a short word ("Fin", "Edit") never hides a money word that holds it
+    ["Fin", "Do you offer financing?", reply, "topic", "Fin"],
+    ["Edit", NEUTRAL, { action: "reply", text: "We take all credit cards.", reason: "none" }, "topic", "Edit"],
   ] as const) {
+    const [name, text, answer, pause] = row;
     const c = await client(`No gap ${name}`);
+    const exact = (row as readonly unknown[])[4];
+    if (typeof exact === "string") ok(await admin.from("clients").update({ name: exact }).eq("id", c.clientId).select("id"), "the client's exact name");
     await textIn(c, text);
     claude.answer = answer;
     expect.soft(await sweep(), name).toBe(0); // soft: every case is checked and reported
@@ -573,6 +584,10 @@ test("everyday offer, special and Bucks County are answered, and so is a busines
     ["Not offered", "Do you do roofs?", "We don't offer roofing, sorry."],
     ["Special", "Is there anything special I need to do before you come?", "Nothing special is needed, just clear the area around the unit."],
     ["Bucks County", "I'm in Bucks County, do you come out here?", "Yes, we serve all of Bucks County."],
+    // Fix round 3 (Ruling EN589 K3, K4): "that offers" is no offer, and "save me a spot" no saving
+    ["That offers", "Do you know a company that offers duct cleaning?", "Yes, we clean ducts ourselves."],
+    ["Company that offers", "What do you do?", "We're a family-owned company that offers heating, cooling and plumbing."],
+    ["Save me a spot", "Can you save me a spot for Tuesday?", "A team member will text you to set a time."],
     ["Discount Plumbing", null, null],
     ["Special Touch Cleaning", null, null],
   ] as const) {

@@ -15,6 +15,7 @@ import {
   UNLOCK_AT,
   unlockWords,
   VISIT,
+  withoutName,
 } from "@/lib/conversations/autopilot-rules";
 import { autoRequestId } from "@/lib/conversations/autopilot";
 
@@ -112,6 +113,30 @@ describe("moneyTerms: money and offer terms, shared by every check", () => {
     expect(touchesTopic("Special Touch Cleaning has spring specials.", "Special Touch Cleaning")).toBe(true);
     expect(beforeCall({ burst: ["Is this Discount Plumbing?"], autoToday: 0, business: "Discount Plumbing" })).toBeNull();
     expect(beforeCall({ burst: ["Is this Discount Plumbing?"], autoToday: 0 })).toBe("topic");
+  });
+  // Fix round 3 (Ruling EN589, re-check 2 K2): the name is taken out only as whole words, so a short name never hides a word that holds it
+  it("a short business name never hides a money word that holds it", () => {
+    for (const [business, text] of [["Fin", "Yes, we offer financing."], ["Fin", "Do you offer financing?"], ["Edit", "We take all credit cards."], ["Lo", "A loan can cover it."],
+      ["Pro", "Any promotions?"], ["Count", "Any discounts?"], ["Rest", "No interest for a year?"]] as const)
+      expect([business, text, touchesTopic(text, business)]).toEqual([business, text, true]);
+    expect(withoutName("Fin can help with financing.", "Fin")).toBe("  can help with financing.");
+    expect(touchesTopic("Fin can help with that.", "Fin")).toBe(false);
+    expect(beforeCall({ burst: ["Do you offer financing?"], autoToday: 0, business: "Easy Financing HVAC" })).toBe("topic");
+    expect(beforeCall({ burst: ["Hi Easy Financing HVAC, do you take deposits?"], autoToday: 0, business: "Easy Financing HVAC" })).toBe("topic");
+    expect(beforeCall({ burst: ["Is this Easy Financing HVAC?"], autoToday: 0, business: "Easy Financing HVAC" })).toBeNull();
+  });
+  // Fix round 3 (EN589 K1, K3, K4, C372): a payment without "$", the repayment period, down-payment slang, lease and approval wording
+  it("a monthly payment, the repayment period, little down, rent or lease to own, monthly terms, get approved, pre-approved", () => {
+    for (const text of ["As low as 99 a month.", "Only 49 per month.", "Plans from 49 a month.", "Just 39/mo on new systems.", "From 59 monthly.", "Up to 60 months on new systems.",
+      "Terms up to 120 months.", "Take up to 5 years to repay.", "Little down, low monthly.", "Low down, low monthly.", "Rent to own is available.", "Lease to own a new system.",
+      "Rent-to-own plans.", "Easy monthly terms.", "Get approved in minutes.", "You're pre-approved.", "Preapproved customers welcome.", "Ask about pre-approval.",
+      "this month's offers", "Any offers?", "Our offer ends Friday.", "You save when you join.", "You save money on every visit."])
+      expect(moneyTerms(text), text).toBe(true);
+    for (const text of ["Parts warranty up to 10 years.", "A 10-year parts warranty.", "We service 2 units a month.", "We do about 40 installs a month.", "Most jobs take up to 2 hours.",
+      "Filters every 3 months.", "We're a family-owned company that offers heating, cooling and plumbing.", "We're a company that offers same-day service.",
+      "Do you know a company that offers duct cleaning?", "These offer the best efficiency.", "Can you save me a spot for Tuesday?", "Could you save me a time tomorrow?",
+      "Did you save my info?", "We're an approved installer.", "The city approved the permit.", "Owner-approved parts only."])
+      expect(moneyTerms(text), text).toBe(false);
   });
   it("touchesTopic holds them: a customer's text hands over before any AI call, and a reply that holds one is a topic", () => {
     for (const text of ["Do you have any specials going on?", "Do you give senior discounts?", "Do you work with lenders?", "Can the job be financed?", "Is the first inspection complimentary?",

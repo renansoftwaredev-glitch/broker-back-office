@@ -82,7 +82,8 @@ test("refuses, field by field and before the database, a price, a link, a promis
 // Fix round 2 (Ruling EN588 B2): an everyday offer of service, plain "special" and Bucks County save
 test("saves an answer that offers a service, says special plainly or names Bucks County", async () => {
   fake.ok("rpc.receptionist_knowledge_save", 33);
-  for (const body of ["Our team offers same-day service.", "Nothing special is needed before a visit.", "Yes, we serve all of Bucks County."])
+  for (const body of ["Our team offers same-day service.", "Nothing special is needed before a visit.", "Yes, we serve all of Bucks County.",
+    "We're a company that offers same-day service."]) // fix round 3 (EN589 K3)
     expect([body, await saveKnowledgeEntry({ ...entry, body })]).toEqual([body, { ok: true, data: { id: 33 } }]);
 });
 

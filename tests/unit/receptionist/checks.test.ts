@@ -86,6 +86,21 @@ describe("sentenceProblem: every model sentence before it is spoken (§8.3)", ()
     expect(sentenceProblem("Thanks for calling Discount Plumbing.", named)).toBeNull();
     expect(sentenceProblem("Thanks for calling Discount Plumbing.", p)).toBe("topic");
   });
+  // Fix round 3 (Ruling EN589): K1 a payment without "$" and the repayment period; K2 the business's name only as whole words (in wordProblem
+  // too); K3 "a company that offers"; K4 "can you save me a spot"
+  it("a monthly payment is a topic; a short name hides no word that holds it; that offers and save me a spot pass", () => {
+    // services with no short word: §8.5 takes out every word of a service name, so a "Furnace tune-up" service takes out "up" ("up to 60
+    // months" then passes on voice; reported in fix round 3)
+    const plain = { ...p, services: ["Furnace repair", "Free estimate"] };
+    for (const text of ["As low as 99 a month.", "Up to 60 months on new systems.", "Little down, low monthly.", "Rent to own is available.", "Get approved in minutes."])
+      expect([text, sentenceProblem(text, plain)]).toEqual([text, "topic"]);
+    expect(sentenceProblem("Yes, we offer financing.", { ...p, business: "Fin" })).toBe("topic");
+    expect(sentenceProblem("Fin can help with that.", { ...p, business: "Fin" })).toBeNull();
+    expect(wordProblem("We book through Jobber.", "Job")).toBe("vendor"); // the name "Job" never hides the vendor "Jobber"
+    expect(wordProblem("Job Heating books every visit.", "Job Heating")).toBeNull();
+    for (const text of ["We're a family-owned company that offers heating, cooling and plumbing.", "Can you save me a spot for Tuesday at 9 AM?"])
+      expect([text, sentenceProblem(text, p)]).toEqual([text, null]);
+  });
   it("the word checks come first", () => {
     expect(sentenceProblem("I'm a bot.", p)).toBe("bot");
     // m4: markup, a masked number or a tool written out is never spoken
@@ -138,6 +153,9 @@ describe("what the caller says, read by code first", () => {
       expect(moneyQuestion(text, services), text).toBeNull();
     expect(moneyQuestion("Is this Discount Plumbing?", services, "Discount Plumbing")).toBeNull();
     expect(moneyQuestion("Is this Discount Plumbing?", services)).toBe("topic");
+    // Fix round 3 (EN589 K2, K3, K4)
+    expect(moneyQuestion("Do you offer financing?", services, "Fin")).toBe("topic");
+    for (const text of ["Can you save me a spot for Tuesday?", "Do you know a company that offers duct cleaning?"]) expect(moneyQuestion(text, services), text).toBeNull();
     expect(moneyQuestion("my furnace is loud", services)).toBeNull();
   });
   it("saidYes: a yes word and no negation", () => {

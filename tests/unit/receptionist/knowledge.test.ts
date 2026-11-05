@@ -85,6 +85,19 @@ describe("entryProblem: the checks every stored fact passes (RC009)", () => {
     expect(entryProblem(["Knows Heating offers boiler repair and AC tune-ups across Tampa."], "Knows Heating")).toBeNull();
     for (const text of ["It's about ninety bucks.", "It's 50 cents a mile."]) expect(entryProblem([text], ""), text).toBe("amount");
   });
+  // Fix round 3 (Ruling EN589): K1 a payment without "$" and the repayment period; K2 a short business name hides no word; K3 "a company that
+  // offers"; C372 lease and approval wording
+  it("refuses a monthly payment, the repayment period, rent to own and get approved; a short name hides nothing; keeps a company that offers", () => {
+    for (const text of ["As low as 99 a month.", "Just 39/mo on new systems.", "Terms up to 120 months.", "Take up to 5 years to repay.", "Little down, low monthly.",
+      "Lease to own a new system.", "Easy monthly terms.", "Get approved in minutes."])
+      expect(entryProblem([text], ""), text).toBe("money");
+    // pre-approved is a claim before it is a money term (claimProblems comes first): refused either way
+    for (const text of ["You're pre-approved.", "Ask about pre-approval."]) expect(entryProblem([text], ""), text).toBe("claims");
+    expect(entryProblem(["Yes, we offer financing."], "Fin")).toBe("money");
+    for (const text of ["We're a family-owned company that offers heating, cooling and plumbing.", "We're a company that offers same-day service.", "We service 2 units a month.",
+      "Filters every 3 months.", "We're an approved installer."])
+      expect([text, entryProblem([text], "")]).toEqual([text, null]);
+  });
 });
 
 describe("keptPage: what is kept of a page", () => {
