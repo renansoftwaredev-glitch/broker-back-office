@@ -96,6 +96,13 @@ const input = (audit: AuditForProposal | null, over: Partial<ProposalDraft> = {}
 const build = (audit: AuditForProposal | null, over: Partial<ProposalDraft> = {}) => buildProposal(input(audit, over));
 const WARNINGS = [TIME_HOURS_HIDDEN, TIME_WITH_ROLE_PRICES];
 
+test("the two warnings are §10.3's words", () => {
+  expect(WARNINGS).toEqual([
+    "The audit's hours back were not shown, so Time given back is left out.",
+    "Time given back from the owner interview comes with the role prices; page 2 of the audit report shows it.",
+  ]);
+});
+
 test("case 1: no audit, or an audit with no readiness part: the time section, headline hours and snapshot are today's", () => {
   // today's feed has no readiness key
   const today = feedOf(null);

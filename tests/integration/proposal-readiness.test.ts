@@ -37,11 +37,11 @@ async function frozenDeal(name: string, showReadinessFigures: boolean): Promise<
   const form = { clientId, auditId: audit, businessType: "job_estimate" as const, how: "phone" as const, ownerAgreed: true, notHealth: true, answers: ANSWERS };
   expect(await finishInterview(form)).toMatchObject({ ok: true });
   expect(await freezeAuditReport({ clientId, auditId: audit, showReadinessFigures })).toEqual({ ok: true, data: true });
-  const pipeline = ok(await admin.from("pipelines").select("id").eq("client_id", clientId).limit(1).single(), "find a pipeline");
-  const stage = ok(await admin.from("pipeline_stages").select("id").eq("pipeline_id", pipeline.id).limit(1).single(), "find a stage");
-  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, company_id: company, name: `${name} deal` }).select("id").single(), "make a deal").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, company_id: company, name: `${name} deal` }).select("id").single(), "make a deal").id;
   return { audit, deal };
 }
+let pipeline = 0;
+let stage = 0;
 
 beforeAll(async () => {
   fx = await Fixture.create(admin);
@@ -49,6 +49,8 @@ beforeAll(async () => {
   ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
   clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trifecta", pack_key: "ai-agency", pack_version: 1, timezone: "America/Chicago" }).select("id").single(), "make the client").id;
   await fx.ownAccount(clientId);
+  pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline").id;
+  stage = ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "discovery_held", name: "Discovery held" }).select("id").single(), "make a stage").id;
   member = await fx.owner();
   session.client = member.client;
 });
