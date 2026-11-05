@@ -64,7 +64,7 @@ insert into calendars (client_id, name, slug, type, owner_user_id, service_id, d
 insert into calendar_members (client_id, calendar_id, user_id, schedule_id)
   select k.client_id, k.id, '11111111-1111-1111-1111-111111111111', s.id from calendars k join availability_schedules s on s.client_id = k.client_id;
 insert into receptionist_settings (client_id, status, record, message_to)
-  select id, 'live', false, '22222222-2222-2222-2222-222222222222' from clients where name in ('Harbor Air', 'Fund Co');
+  select id, 'live', false, '22222222-2222-2222-2222-222222222222' from clients where name in ('Harbor Air', 'Fund Co', 'Gone Co');
 
 create temp table fx as
 select (select id from clients where name = 'Harbor Air') as a, (select id from clients where name = 'Bay Plumbing') as b,

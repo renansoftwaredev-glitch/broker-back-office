@@ -730,7 +730,8 @@ begin
     -- fix round 1 (EN556 M3): the call ended after its yes was kept (the caller said yes and hung up before the text could go): the task is
     -- still made, at any generation; only the task, never a send (the gate refuses an ended session)
     select x.* into s from public.receptionist_sessions x join public.clients c on c.id = x.client_id
-    where x.id = p_session and x.client_id = p_client_id and x.kind = 'live' and x.ended_at is not null and c.deleted_at is null
+    -- (the yes kept before the call's end: an ended call only, since a null end compares to nothing)
+    where x.id = p_session and x.client_id = p_client_id and x.kind = 'live' and c.deleted_at is null
       and exists (select 1 from private.receptionist_text_consents t where t.client_id = p_client_id and t.session_id = x.id and t.at <= x.ended_at);
     if not found then
       raise exception 'This call has ended.' using errcode = 'RC023';

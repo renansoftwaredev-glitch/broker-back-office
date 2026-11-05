@@ -1002,7 +1002,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(again.state.address).toBeNull();
     const then = run([...homeTimes(), turn("Why do you need that?", 4_000), turn("12 Main Street", 5_000)]);
     expect(then.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
-    const twice = run([...homeTimes(), turn("Why do you need that?", 4_000), turn("I'm not sure what you mean", 5_000),
+    const twice = run([...homeTimes(), turn("Why do you need that?", 4_000), turn("Is that really needed?", 5_000),
       { type: "tool_result", name: "take_message", result: { ok: true }, now: at(6_000) }]);
     expect(tools(twice.commands).map((t) => t.name)).toEqual(["find_times", "take_message"]);
     expect(twice.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.message]);
