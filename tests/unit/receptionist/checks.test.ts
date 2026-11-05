@@ -89,8 +89,6 @@ describe("sentenceProblem: every model sentence before it is spoken (§8.3)", ()
   // Fix round 3 (Ruling EN589): K1 a payment without "$" and the repayment period; K2 the business's name only as whole words (in wordProblem
   // too); K3 "a company that offers"; K4 "can you save me a spot"
   it("a monthly payment is a topic; a short name hides no word that holds it; that offers and save me a spot pass", () => {
-    // services with no short word: §8.5 takes out every word of a service name, so a "Furnace tune-up" service takes out "up" ("up to 60
-    // months" then passes on voice; reported in fix round 3)
     const plain = { ...p, services: ["Furnace repair", "Free estimate"] };
     for (const text of ["As low as 99 a month.", "Up to 60 months on new systems.", "Little down, low monthly.", "Rent to own is available.", "Get approved in minutes."])
       expect([text, sentenceProblem(text, plain)]).toEqual([text, "topic"]);
@@ -100,6 +98,16 @@ describe("sentenceProblem: every model sentence before it is spoken (§8.3)", ()
     expect(wordProblem("Job Heating books every visit.", "Job Heating")).toBeNull();
     for (const text of ["We're a family-owned company that offers heating, cooling and plumbing.", "Can you save me a spot for Tuesday at 9 AM?"])
       expect([text, sentenceProblem(text, p)]).toEqual([text, null]);
+  });
+  // Ruling EN591 (fix round 3's finding): §8.5 takes out only service words of 3 or more letters, so a short word in a service name ("up" in
+  // "tune-up", "on" in "add-on", "no" in "No-mess install") never hides a money phrase; "roof estimate" and "the free consultation" book normally
+  it("a short word in a service name never hides a money phrase", () => {
+    const topic = voiceTopic(["Furnace tune-up", "Filter add-on", "No-mess install"]);
+    for (const text of ["Up to 60 months on new systems.", "Filters are on special this week.", "No interest for a year."]) expect(topic(text), text).toBe(true);
+    expect(sentenceProblem("Up to 60 months on new systems.", p)).toBe("topic"); // p's services hold "Furnace tune-up"
+    const own = voiceTopic(["Roof estimate", "Free consultation"]);
+    expect([own("I need a roof estimate"), own("can I book the free consultation?")]).toEqual([false, false]);
+    expect(voiceTopic(["Furnace tune-up"])("I need a furnace tune-up")).toBe(false);
   });
   it("the word checks come first", () => {
     expect(sentenceProblem("I'm a bot.", p)).toBe("bot");
