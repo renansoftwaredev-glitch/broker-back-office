@@ -1039,8 +1039,46 @@ describe("C345: the address before the read-back on a customer-address calendar"
     ["Hold on, one twenty Oak Drive", "address"],
     // fix round 3 (EN566 Nit 2): stall phrases set aside, a no word with no street word is a no
     ["Hold on, no, I don't want to", "message"],
+    // fix round 4 (EN568 Minor 1): a looking-up phrase keeps the turn a stall, whatever no word follows; only a bare "hold on" or "wait"
+    // followed by a refusal is a no
+    ["Hold on, I don't remember the number, let me check", "stall"],
+    ["Hold on, let me check, I don't have it handy", "stall"],
+    ["Let me check, I'm not at home", "stall"],
+    ["Wait, I don't know it offhand", "stall"],
+    ["Wait, never mind", "message"],
+    ["Hold on, I'd rather not", "message"],
   ])("R1: %j reads as %s", (where, read) => {
     expect(READ(where)).toBe(read);
+  });
+
+  // fix round 4 (EN568 Minor 2): the model's own address question, with no booking waiting, saves only an address; anything else closes the
+  // question with nothing saved and goes to the model, and a later booking at the caller's address still asks for it
+  it("Minor 2: the model's address question keeps only an address", () => {
+    const asked = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("I don't have one", 1_000)]);
+    expect(tools(asked.commands)).toEqual([]);
+    expect(asked.state.address).toBeNull();
+    expect(asked.state.collecting).toBeNull();
+    expect(asked.said).toEqual([LINES.address]); // no "Thanks." for an answer that is no address
+    expect(asks(asked.commands)).toHaveLength(2); // the model answers the turn
+    const later = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("I don't have one", 1_000), ...homeTimes().map((e) =>
+      typeof e === "function" ? e : { ...e, now: e.now + 10_000 })]);
+    expect(later.said.at(-1)).toBe(LINES.address); // the customer-address booking still asks
+    expect(later.state.pending).toBeNull();
+    // an address is kept and saved as before
+    const kept = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 1_000)]);
+    expect(kept.state.address).toBe("12 Main Street");
+    expect(tools(kept.commands)).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+  });
+
+  // fix round 4 (EN568 Nit 3): a call back asked for in the same turn as an address is a message that carries the address; nothing is booked
+  it("Nit 3: a call back with an address is a message carrying the address", () => {
+    const call = run([...homeTimes(), turn("call me back at 123 Main Street", 4_000)]);
+    expect(tools(call.commands).filter((t) => t.name !== "find_times")).toEqual([{ name: "take_message", input: {}, value: "call me back at 123 Main Street" }]);
+    expect(tools(call.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(call.state.bookAfter).toBeNull();
+    // with no address in it, the message carries none
+    const bare = run([...homeTimes(), turn("Just call me back", 4_000)]);
+    expect(tools(bare.commands).filter((t) => t.name !== "find_times")).toEqual([{ name: "take_message", input: {} }]);
   });
 
   it("R1: a refusal that names a street is asked once more; the farm on Route Nine said then books", () => {
