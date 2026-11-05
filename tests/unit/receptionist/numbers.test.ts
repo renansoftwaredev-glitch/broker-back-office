@@ -72,9 +72,16 @@ describe("card runs (NI4)", () => {
     expect(cardScan("", "four oh two")).toEqual({ card: false, run: "402" });
     expect(cardScan("", "oh, okay")).toEqual({ card: false, run: "" });
   });
-  it("D1, a known miss: a card read straight into more digits is one run of 20 and is not caught; with a word between it is", () => {
-    expect(scan("4242 4242 4242 4242 12 27")).toEqual([false]);
+  // fix round 7 of RXb-2 (EN576): D1 closed: every 13- to 19-digit stretch of a joined run is checked, so a card read straight into more
+  // digits is caught; a plain 20-digit run, and two phone numbers read as one run, still are not
+  it("a card read straight into more digits is caught, with or without a word between; a plain 20-digit run is not", () => {
+    expect(scan("4242 4242 4242 4242 12 27")).toEqual([true]);
     expect(scan("4242 4242 4242 4242 expires 12 27")).toEqual([true]);
+    expect(scan("4111 1111 1111 1111 12 Main Street")).toEqual([true]);
+    expect(scan("12 4242-4242-4242-4242")).toEqual([true]); // a stretch that starts inside the run
+    expect(scan("4242 4242", "4242 4242 12 27")).toEqual([false, true]); // across turns too
+    expect(scan("1234 5678 9012 3456 7890")).toEqual([false]);
+    expect(scan("4155551234 4155559876")).toEqual([false]);
   });
   it("any other word ends the run: digits a turn ends on carry over, a turn that starts with a word drops them", () => {
     expect(cardScan("", "my card is 4242 4242")).toEqual({ card: false, run: "42424242" });

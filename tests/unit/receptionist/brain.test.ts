@@ -1247,6 +1247,47 @@ describe("C345: the address before the read-back on a customer-address calendar"
   });
 
   // fix round 6b (EN574 point 3): each new address question from the model asks once more for an answer that cannot be spoken back
+  // fix round 7 (EN576 point 1): a card read straight into more digits is still a card at the address question and in a yes: the card line
+  // and its command; never spoken, held or written
+  it.each(["4242 4242 4242 4242 12 27", "4111 1111 1111 1111 12 Main Street"])("7 point 1: %j at the address question is a card", (said) => {
+    const call = run([...homeTimes(), turn(said, 4_000)]);
+    expect(call.commands.filter((c) => c.type === "card")).toHaveLength(1);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.card(false), LINES.address]);
+    expect(call.said.some((line) => /4242|4111|1111/.test(line))).toBe(false);
+    expect(JSON.stringify(tools(call.commands))).not.toMatch(/4242|4111|1111/);
+    expect(JSON.stringify(call.state)).not.toMatch(/4242|4111|1111/);
+  });
+
+  it("7 point 1: a card read straight into more digits in a yes to the read-back is a card; nothing is booked", () => {
+    const call = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Yes, actually it's 4242 4242 4242 4242 12 27", 6_000)]);
+    expect(call.commands.filter((c) => c.type === "card")).toHaveLength(1);
+    expect(call.said.at(-1)).toBe(LINES.card(false));
+    expect(call.said.some((line) => /4242/.test(line))).toBe(false);
+    expect(tools(call.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(JSON.stringify(tools(call.commands))).not.toMatch(/4242/);
+    expect(JSON.stringify(call.state)).not.toMatch(/4242/);
+  });
+
+  // fix round 7 (EN576 point 2): the phone exemption only for runs a phone number can be: none longer than 11 digits, none in an SSN's shape
+  it("7 point 2: a phone number and a long house number are read back; an SSN shape and a 12-digit run are asked again", () => {
+    for (const where of ["12 Main Street, 555 123 4567", "12345 67th Ave, Apt 4"])
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1)).toBe(READ_BACK_AT(where));
+    for (const where of ["123-45-6789 Main Street", "123 45 6789 Main Street", "1234 5678 9012 Main Street"]) {
+      const call = run([...homeTimes(), turn(where, 4_000)]);
+      expect(call.said.slice(1), where).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address, where).toBeNull();
+    }
+  });
+
+  // fix round 7 (EN576 point 3, N-b): the read-back is heard only when no other line is left to play after it
+  it("7 point 3: a line queued after the read-back keeps it unheard; the yes reads it back again", () => {
+    const state = run([...homeTimes(), turn("12 Main Street", 4_000)]).state;
+    state.unplayed.push({ text: LINES.stillThere, interruptible: true });
+    const call = run([heard(4_500), turn("yes", 6_000)], context(), state);
+    expect(tools(call.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(call.said.at(-1)).toBe(READ_BACK_AT("12 Main Street"));
+  });
+
   it("6b point 3: a second address question asks once more again", () => {
     const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }, 500), turn("12 Main Street, it's $200 right?", 1_000),
       turn("I'd say later", 2_000), modelTool("collect", { kind: "address" }, 2_500), turn("14 Main Street, it's $5 right?", 3_000)]);
