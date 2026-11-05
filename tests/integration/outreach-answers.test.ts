@@ -748,8 +748,9 @@ test("C251: a light audit that has not landed in its time, or a site that asked 
   await later();
   const [audit] = await auditsToday(slow.s.companyId);
   expect(audit).toMatchObject({ mode: "light", status: "running" });
-  ok(await admin.from("business_audits").update({ started_at: new Date(Date.now() - LATER_WAIT_MS - 60_000).toISOString() }).eq("id", audit!.id).select("id"), "started over 2 hours ago");
-  await later();
+  // C363: over 2 hours after it started, by the job's clock moved on, not by its start moved back: a start moved back past the reply's local
+  // midnight (05:00Z-07:01Z in New York) is no longer its day's audit, so the job tries another, gets BA004 and waits
+  await laterJob.run(admin, new Date(Date.now() + LATER_WAIT_MS + 60_000), Date.now() + 60_000);
   expect((await answerOf(slow.replyId)).body).toBe("Hi Maria,\n\nYou asked to hear back around now. If now is a better time to talk, just reply to this email.");
   // a site that asked not to be read: no audit, the answer at once
   const opted = await notNowDue();
