@@ -3,17 +3,19 @@ import { describe, expect, test } from "vitest";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import {
   ANSWER_KEYS,
-  answersSchema,
+  answersFinishSchema,
+  answersReadSchema,
+  answersSaveSchema,
   answersShape,
   BUSINESS_TYPE_ARCHETYPES,
   BUSINESS_TYPES,
   CHOICE_NAMES,
   CHOICES,
-  finishedAnswersSchema,
   MESSAGE_CHANNELS,
   PACK_BUSINESS_TYPES,
   PARTS,
   type PartKey,
+  QUESTIONS,
   readinessWordProblems,
   refLine,
   REFS,
@@ -41,6 +43,8 @@ describe("the answers' shape (§14.1, the same rule as AR-1's definer)", () => {
     ["an uppercase token", "Not_sure"], ["a long token", "a".repeat(41)], ["a token with a space", "not sure"], ["an empty token", ""],
     ["a digit in a token", "b2"], ["a 15-item array", Array(15).fill("x")], ["an array holding a number", ["x", 1]],
     ["a nested object", { a: 1 }], ["true", true], ["null", null],
+    // a hair off a half: zod's multipleOf tolerance passed these, the SQL's value * 2 = trunc(value * 2) refuses them (review M1)
+    ["22.500000000000004", 22.500000000000004], ["100.00000000000001", 100.00000000000001], ["1e-16", 1e-16],
   ])("refuses %s", (_, value) => {
     expect(ok(answersShape, { some_key: value })).toBe(false);
   });
@@ -64,7 +68,8 @@ describe("the answers' shape (§14.1, the same rule as AR-1's definer)", () => {
     expect(ok(answersShape, big("y".repeat(11)))).toBe(false); // 4,001
   });
   test("every key and token the interview schema accepts passes the shape, so a valid form always saves", () => {
-    const keys = Object.keys(answersSchema.out.shape);
+    const keys = Object.keys(answersReadSchema.out.shape);
+    expect(Object.keys(answersSaveSchema.out.shape)).toEqual(keys);
     expect(keys.length).toBeLessThanOrEqual(60);
     for (const key of keys) expect(key).toMatch(KEY);
     // how and business_type are AR-1's own columns with their own checks (b2b_coaching has a digit), never keys of answers
@@ -88,38 +93,47 @@ describe("the interview's answers (§6.2)", () => {
       "business_line", "customer_records", "card_payments", "accounting", "list_export", "marketing_consent", "price_list", "review_link",
       "handover_person", "approver", "accountant", "kickoff", "goal"]);
   });
-  test("a full set of answers passes unchanged", () => {
-    expect(answersSchema.parse(done)).toEqual(done);
+  test("a full set of answers passes unchanged, saved or read", () => {
+    expect(answersSaveSchema.parse(done)).toEqual(done);
+    expect(answersReadSchema.parse(done)).toEqual(done);
   });
-  test("an unknown key of the right form is dropped, so nothing spelled in it reaches a page", () => {
-    expect(answersSchema.parse({ ...done, owner_name: "smith", hours_typing: 3 })).toEqual(done);
+  test("saving refuses an unknown key (§19, C359)", () => {
+    expect(ok(answersSaveSchema, { ...done, owner_name: "smith" })).toBe(false);
+    expect(ok(answersSaveSchema, { ...done, hours_typing: 3 })).toBe(false);
+    expect(ok(answersFinishSchema("job_estimate"), { ...done, owner_name: "smith" })).toBe(false);
+  });
+  test("reading a stored row drops an unknown key of the right form, so nothing spelled in it reaches a page", () => {
+    expect(answersReadSchema.parse({ ...done, owner_name: "smith", hours_typing: 3 })).toEqual(done);
   });
   test("a draft may leave anything out", () => {
-    expect(answersSchema.parse({})).toEqual({});
+    expect(answersSaveSchema.parse({})).toEqual({});
+    expect(answersReadSchema.parse({})).toEqual({});
   });
   test.each([
     ["office_hours_week", 0.5, false], ["office_hours_week", 1, true], ["office_hours_week", 400, true], ["office_hours_week", 400.5, false],
     ["wage", 0.5, false], ["wage", 1, true], ["wage", 22.5, true], ["wage", 22.25, false], ["wage", 500, true], ["wage", 500.5, false],
     ["hours_answering", 0, false], ["hours_answering", 0.5, true], ["hours_answering", 80, true], ["hours_answering", 80.5, false],
     ["hours_residents", 0.25, false], ["wage", -1, false], ["wage", "22", false],
+    ["wage", 22.500000000000004, false], ["office_hours_week", 100.00000000000001, false],
   ])("%s = %s passes: %s", (key, value, passes) => {
-    expect(ok(answersSchema, { [key]: value })).toBe(passes);
+    expect(ok(answersSaveSchema, { [key]: value })).toBe(passes);
+    expect(ok(answersReadSchema, { [key]: value })).toBe(passes);
   });
   test("choices are the registry's tokens only, and a list holds no repeat", () => {
-    expect(ok(answersSchema, { tasks: ["answering", "typing"] })).toBe(false);
-    expect(ok(answersSchema, { tasks: ["answering", "answering"] })).toBe(false);
-    expect(ok(answersSchema, { tasks: [...TASK_KEYS] })).toBe(true);
-    expect(ok(answersSchema, { message_channels: ["email", "email"] })).toBe(false);
-    expect(ok(answersSchema, { message_channels: ["texts"] })).toBe(false);
-    expect(ok(answersSchema, { business_line: "landline" })).toBe(false);
-    expect(ok(answersSchema, { card_payments: "Stripe" })).toBe(false);
-    expect(ok(answersSchema, { first_task: "typing" })).toBe(false);
+    expect(ok(answersSaveSchema, { tasks: ["answering", "typing"] })).toBe(false);
+    expect(ok(answersSaveSchema, { tasks: ["answering", "answering"] })).toBe(false);
+    expect(ok(answersSaveSchema, { tasks: [...TASK_KEYS] })).toBe(true);
+    expect(ok(answersSaveSchema, { message_channels: ["email", "email"] })).toBe(false);
+    expect(ok(answersSaveSchema, { message_channels: ["texts"] })).toBe(false);
+    expect(ok(answersSaveSchema, { business_line: "landline" })).toBe(false);
+    expect(ok(answersSaveSchema, { card_payments: "Stripe" })).toBe(false);
+    expect(ok(answersSaveSchema, { first_task: "typing" })).toBe(false);
   });
 });
 
 describe("finishing an interview (§6.2's required answers)", () => {
-  const issues = (answers: object, type: Parameters<typeof finishedAnswersSchema>[0] = "job_estimate") => {
-    const r = finishedAnswersSchema(type).safeParse(answers);
+  const issues = (answers: object, type: Parameters<typeof answersFinishSchema>[0] = "job_estimate") => {
+    const r = answersFinishSchema(type).safeParse(answers);
     return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
   };
   test("a full set finishes", () => {
@@ -165,6 +179,23 @@ describe("the task registry (§8.1)", () => {
     expect(TASK_KEYS.filter((k) => TASKS[k].only)).toEqual(["residents"]);
     expect(TASKS.residents.only).toBe("property");
   });
+  test("the owner-facing labels and goal tags, as §8.1 gives them (the spec's residents note is its `only`)", () => {
+    expect(Object.fromEntries(TASK_KEYS.map((k) => [k, `${TASKS[k].label} | ${TASKS[k].goals.join(" ")}`]))).toEqual({
+      answering: "Answering calls and taking messages | time money",
+      call_backs: "Calling back missed calls | money",
+      messages: "Replying to customer messages | time",
+      new_leads: "Getting back to new leads and web requests | money",
+      scheduling: "Booking, confirming and rescheduling visits | time save",
+      quotes: "Following up on quotes and estimates | money",
+      billing: "Sending invoices and chasing payments | money save",
+      reviews: "Asking for reviews and replying to them | money",
+      repeat: "Bringing back past customers | money",
+      admin: "Task lists and the daily summary | time",
+      bookkeeping: "Bookkeeping: receipts, supplier bills, matching payments | save",
+      money_reports: "Cash, budget and monthly numbers | save",
+      residents: "Tenant requests and maintenance jobs | time",
+    });
+  });
   test("the 25 workflows the tasks use, and no other", () => {
     expect(Object.keys(REFS).sort()).toEqual([...new Set(TASK_KEYS.flatMap((k) => TASKS[k].refs))].sort());
     expect(Object.keys(REFS)).toHaveLength(25);
@@ -193,6 +224,30 @@ describe("the task registry (§8.1)", () => {
   });
 });
 
+describe("the question registry (§6.2)", () => {
+  test("the questions in order, each with the condition it is asked on", () => {
+    expect(QUESTIONS.map((q) => `${q.key}: ${q.if_tasks?.join(" ") ?? (q.if_no_industry ? "no industry" : "always")}`)).toEqual([
+      "how: always", "business_type: no industry", "office_hours_week: always", "wage: always", "tasks: always", "hours: always",
+      "first_task: always", "message_channels: messages", "business_line: always", "customer_records: always", "card_payments: billing",
+      "accounting: bookkeeping money_reports", "list_export: always", "marketing_consent: repeat", "price_list: answering messages",
+      "review_link: reviews", "handover_person: answering call_backs messages new_leads", "approver: bookkeeping residents",
+      "accountant: bookkeeping money_reports", "kickoff: always", "goal: always",
+    ]);
+  });
+  test("every stored answer is asked by a question, and every question but the two columns stores one", () => {
+    const stored = QUESTIONS.flatMap((q) => (q.key === "hours" ? TASK_KEYS.map((t) => `hours_${t}`) : [q.key])).filter((k) => k !== "how" && k !== "business_type");
+    expect(stored).toEqual([...ANSWER_KEYS]);
+  });
+  test("the required flags are the finish check's, plus AR-1's two columns", () => {
+    const missing = (answers: object) => {
+      const r = answersFinishSchema(null).safeParse(answers);
+      return r.success ? [] : r.error.issues.map((i) => String(i.path[0]).replace(/^hours_.*/, "hours"));
+    };
+    const finish = new Set([...missing({}), ...missing({ tasks: ["admin"] })]);
+    expect(QUESTIONS.filter((q) => q.required).map((q) => q.key).sort()).toEqual([...finish, "how", "business_type"].sort());
+  });
+});
+
 // README §2.2-2.3, §5 and §6 (docs/offers/ai-staff/README.md), parsed by fixed rules.
 const readme = readFileSync("docs/offers/ai-staff/README.md", "utf8");
 const section = (from: string, to: string) => readme.slice(readme.indexOf(from), readme.indexOf(to));
@@ -217,10 +272,10 @@ function readmeRefs(): Map<string, ReadmeRef> {
   return refs;
 }
 
-// §8.3's rules for README §5's weeks: the first number or range (a–b), "under 1" as 1, anything after it ignored.
+// §8.3's rules for README §5's weeks: the first number or range (a–b, or a-b with a hyphen), "under 1" as 1, anything after it ignored.
 function weeks(cell: string): [number, number] {
   if (cell.startsWith("under 1")) return [1, 1];
-  const m = /^(\d+)(?:–(\d+))?/.exec(cell);
+  const m = /^(\d+)(?:[–-](\d+))?/.exec(cell);
   if (!m) throw new Error(`No weeks in "${cell}"`);
   return [Number(m[1]), Number(m[2] ?? m[1])];
 }
@@ -237,6 +292,7 @@ function readmeParts(): Map<string, { weeks: [number, number]; outside: boolean 
 describe("parity with README §2.2-2.3, §5 and §6 (§8.3)", () => {
   test("the week rules", () => {
     expect(weeks("6–8")).toEqual([6, 8]);
+    expect(weeks("3-4")).toEqual([3, 4]);
     expect(weeks("under 1")).toEqual([1, 1]);
     expect(weeks("3–5 (Meta review [A])")).toEqual([3, 5]);
     expect(weeks("3–4 each")).toEqual([3, 4]);
@@ -321,11 +377,14 @@ describe("the words (§11)", () => {
 describe("FD-1's line names the channels the owner chose (§24 item 2)", () => {
   const tail = " in one thread per customer, with replies drafted for you to send; money questions and anyone who asks for a person go to your team.";
   test.each([
+    // the chosen parts join as a list: ", " between them, " and " before the last (review I1); the approved words do not change
     [[], "Texts, calls and voicemails"],
-    [["email"], "Texts, calls and voicemails, emails"],
-    [["web_chat"], "Texts, calls and voicemails, website chats"],
+    [["email"], "Texts, calls and voicemails and emails"],
+    [["web_chat"], "Texts, calls and voicemails and website chats"],
     [["social"], "Texts, calls and voicemails and social media messages"],
+    [["web_chat", "email"], "Texts, calls and voicemails, emails and website chats"],
     [["social", "email"], "Texts, calls and voicemails, emails and social media messages"],
+    [["web_chat", "social"], "Texts, calls and voicemails, website chats and social media messages"],
     [["web_chat", "email", "social"], "Texts, calls and voicemails, emails, website chats and social media messages"],
   ] as const)("%j", (channels, head) => {
     expect(refLine("FD-1", channels)).toBe(head + tail);

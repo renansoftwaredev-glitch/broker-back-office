@@ -216,10 +216,17 @@ const refs = {
 export type RefKey = keyof typeof refs;
 export const REFS: Readonly<Record<RefKey, Ref>> = refs;
 
-/** A workflow's line; FD-1's names only the channels chosen (texts and calls always). */
+/**
+ * A workflow's line; FD-1's names only the channels chosen (texts and calls always). The chosen parts' approved words join as a list:
+ * ", " between them and " and " before the last, so "…voicemails and emails" reads as the approved "…voicemails and social media messages".
+ */
 export function refLine(ref: RefKey, channels: readonly MessageChannel[] = []): string {
+  const chosen = MESSAGE_CHANNELS.filter((c) => channels.includes(c));
   let i = 0;
-  return REFS[ref].line.replace(/\{([^}]*)\}/g, (_, part: string) => (channels.includes(MESSAGE_CHANNELS[i++]!) ? part : ""));
+  return REFS[ref].line.replace(/\{(?:, | and )([^}]*)\}/g, (_, words: string) => {
+    const channel = MESSAGE_CHANNELS[i++]!;
+    return chosen.includes(channel) ? `${channel === chosen.at(-1) ? " and " : ", "}${words}` : "";
+  });
 }
 
 export const TASK_KEYS = ["answering", "call_backs", "messages", "new_leads", "scheduling", "quotes", "billing", "reviews", "repeat", "admin",
@@ -288,7 +295,8 @@ const jsonbText = (v: unknown): string =>
   : v !== null && typeof v === "object" ? `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}: ${jsonbText(x)}`).join(", ")}}`
   : JSON.stringify(v);
 export const answersShape = z
-  .record(z.string().regex(TOKEN), z.union([z.number().min(0).max(500).multipleOf(0.5), token, z.array(token).max(14)]))
+  // a half exactly, as the SQL's value * 2 = trunc(value * 2): doubling is exact, and zod's multipleOf passes a hair off (22.500000000000004)
+  .record(z.string().regex(TOKEN), z.union([z.number().min(0).max(500).refine((n) => Number.isInteger(n * 2), "Use whole or half numbers."), token, z.array(token).max(14)]))
   .refine((a) => Object.keys(a).length <= 60, "At most 60 answers.")
   .refine((a) => new TextEncoder().encode(jsonbText(a)).length <= 4000, "The answers are too long.");
 
@@ -323,16 +331,16 @@ const answersObject = z
 /** Every key an interview may store, in question order (C359: the save will refuse any other). */
 export const ANSWER_KEYS = Object.keys(answersObject.shape) as (keyof typeof answersObject.shape)[];
 
-/**
- * The answers of a draft or a stored row: the shape first, then each question's own bound and choices. A key of the right form that no
- * question asks is dropped (the report parses stored rows with safeParse, never trusting them); a wrong form or value is refused.
- */
-export const answersSchema = answersShape.pipe(answersObject);
-export type InterviewAnswers = z.infer<typeof answersSchema>;
+// Both: the shape first, then each question's own bound and choices; a wrong form or value is refused.
+/** Saving (the action, Save draft): also refuses a key no question asks (§19, C359). The action sends the parsed output to the definer. */
+export const answersSaveSchema = answersShape.pipe(answersObject.strict());
+/** Reading a stored row (the report): drops a key of the right form that no question asks, never trusting the row (§14.1). */
+export const answersReadSchema = answersShape.pipe(answersObject);
+export type InterviewAnswers = z.infer<typeof answersReadSchema>;
 
-/** Save and finish (§6.2): the total hours, at least one task with its hours, and the goal; the task handed off first is a ticked one. */
-export const finishedAnswersSchema = (businessType: BusinessType | null) =>
-  answersSchema.superRefine((a, ctx) => {
+/** Save and finish (§6.2), on the save schema: the total hours, at least one task with its hours, and the goal; the task handed off first is a ticked one. */
+export const answersFinishSchema = (businessType: BusinessType | null) =>
+  answersSaveSchema.superRefine((a, ctx) => {
     const need = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
     if (a.office_hours_week === undefined) need("office_hours_week", "Enter the total office hours in a normal week.");
     if (!a.tasks?.length) need("tasks", "Tick at least one task that takes the team's time.");
