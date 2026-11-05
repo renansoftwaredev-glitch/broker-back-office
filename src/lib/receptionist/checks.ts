@@ -149,20 +149,27 @@ export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace
 // - Stall phrases: the caller is looking it up ("hold on", "wait, let me check", "one sec", "give me 2 minutes", "in 5 minutes"). They are
 //   set aside before anything else is read, so their numbers and no words count for nothing.
 const STALL = /\b(?:hold on|hang on|wait|one sec(?:ond)?|just a sec(?:ond)?|one moment|just a moment|give me a (?:sec|second|minute|moment)|let me (?:check|look|find|see))\b|(?:\bin\s+)?\b(?:\d+|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:secs?|seconds?|mins?|minutes?|moments?|hours?)\b/gi;
-// - A number: a digit, or a number in words (§8.7: caller turns hold them, "one twenty three Oak Drive")
-const NUMBER = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b/i;
+// - A number: a digit, or a number in words (§8.7: caller turns hold them, "one twenty three Oak Drive", "one oh five"): a run of two or more
+//   words, or one word other than "one" (fix round 3, EN566: "I don't have one", "No one is home", "Which one?" hold no house number)
+const DIGIT_WORD = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)";
+const NUMBER = new RegExp(`\\d|\\b${DIGIT_WORD}(?:[\\s-]+(?:oh|${DIGIT_WORD}))+\\b|\\b(?!one\\b)${DIGIT_WORD}\\b`, "i");
+// - A call back asked for: a message, whatever else the turn holds (fix round 3, EN566: "Can you call me back in 5 minutes?")
+const CALL_BACK = /\bcall\s+(?:me\s+|us\s+)?back\b/i;
 // - A street word. ponytail: a short list (no "way", "drive", "court" or "place": "no way", "I'll drive", "in court", "my place"), so a street
 //   with none of them and no number is asked for again once; "St." before a name is a saint, a city ("St. Louis"), not a street
 const STREET = /\b(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|route|rte|highway|hwy|parkway|pkwy|circle|terrace|trail|apartment|apt|suite|farm|ranch)\b/i;
 const SAINT = /\b[Ss][Tt]\.?\s+(?=[A-Z])/g;
-/** The caller's answer to the address question: an address (a number, or a street word with no no word), a stall (a stall phrase and no
- *  address), a no (a no word, no street, no number), or unclear (anything else, a refusal that names a street among them: asked once more). */
+/** The caller's answer to the address question: a no (a call back asked for; or a no word with no street and no number), an address (a
+ *  number, or a street word with no no word), a stall (a stall phrase and neither), or unclear (anything else, a refusal that names a street
+ *  among them: asked once more). */
 export function addressTurn(text: string): "address" | "stall" | "no" | "unclear" {
+  if (CALL_BACK.test(text)) return "no";
   const rest = text.replace(/[’]/g, "'").replace(STALL, " ");
   if (NUMBER.test(rest)) return "address";
   const street = STREET.test(rest.replace(SAINT, " "));
   const no = NO.test(rest);
   if (street && !no) return "address";
-  if (rest !== text.replace(/[’]/g, "'")) return "stall";
-  return no && !street ? "no" : "unclear";
+  // fix round 3 (EN566 Nit 2): a no after a stall phrase is a no ("Hold on, no, I don't want to")
+  if (no && !street) return "no";
+  return rest !== text.replace(/[’]/g, "'") ? "stall" : "unclear";
 }
