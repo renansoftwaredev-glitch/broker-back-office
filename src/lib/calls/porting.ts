@@ -40,7 +40,7 @@ export const PORT_WORDS = {
   intro: "To move a number this business already has, work through these steps with the account holder. Calls forward here until the port is done.",
   never: "Never write a PIN, a tax ID, or a card or bank number here: they go only to the person filing the port, in the carrier's own form.",
   uploads: "The bill and the signed form stay with the person filing the port. Nothing is uploaded here.",
-  noteHint: "Up to 300 characters. Any run of 4 or more digits is removed, so write dates like Nov 20.",
+  noteHint: "Up to 300 characters. Any run of 4 or more digits is removed, so write dates like Nov 20 and times like 10 am.",
   locked: "Locked until test calls pass. Cancelling the old service first can lose the number for good.",
   numberLabel: "Number to bring",
   numberHint: "The number the business has now, like (813) 555-0142.",

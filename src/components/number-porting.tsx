@@ -146,7 +146,8 @@ function StepItem({ clientId, number, admin, step, locked, onSaved }: {
   async function toggle() {
     if (busy) return;
     onSaved("");
-    if (!(await submit(() => setPortStep({ clientId, number, step: step.key, done: !step.done, note: step.note ?? "" })))) return;
+    // no note: the stored one stays, whatever this page last loaded (fix round 1, M2)
+    if (!(await submit(() => setPortStep({ clientId, number, step: step.key, done: !step.done })))) return;
     onSaved(`${step.done ? "Marked not done" : "Marked done"}: ${words.title}.`);
   }
 

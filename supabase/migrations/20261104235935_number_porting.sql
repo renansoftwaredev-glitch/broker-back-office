@@ -5,13 +5,38 @@
 --    when, and one short note. Members read their accessible clients' rows; only these definers write it (no write grant to any API role,
 --    the service role included). No foreign key on done_by and updated_by, as calls.placed_by.
 --  * Never stored: the carrier's account PIN or transfer PIN, a tax id, a card or bank number. The screen says they go to the person filing
---    the port, in the carrier's own form, and every note is stored masked (private.number_port_note: hidden characters dropped, one line,
---    every script's digits read as 0-9, private.mask_sensitive, then any run of 4 or more digits, with spaces, dots or dashes between them,
---    is "[number removed]" [A], then cut to 300 characters). The table's own check refuses a note with such a run, whoever writes it.
+--    the port, in the carrier's own form, and every note is stored masked (private.number_port_note: hidden characters dropped, Unicode
+--    compatibility forms folded, one line, every script's digits read as 0-9, private.mask_sensitive, then any run of 4 or more digits with up
+--    to 3 non-letter, non-digit characters between each is "[number removed]" [A], then cut to 300 characters). The table's own check holds
+--    every note to the mask's own output, whoever writes it (fix round 1, I1 and M1, EN553).
 --  * number_port_start and number_port_step_set (members, aal2; owners and admins of the client, CR007 otherwise): never for a funding or
 --    credit-repair client, which texts and calls through another system (PN002); a client in Deleted is no member's (EN100, 42501). The
 --    cancel step stays locked until test calls pass (PN003), and test calls are not undone while the cancel step is done (PN004).
 -- Grants restated; search_path '' everywhere; no overloads.
+
+-- ---------------------------------------------------------------- the note mask (no API role)
+
+-- A note as it is stored: hidden characters (soft hyphen, zero-width and direction marks, word joiners, the byte-order mark, and the
+-- Hangul fillers, which are blank letters, so no gap would close over them) dropped; then
+-- Unicode compatibility forms folded (NFKC: superscript, circled and fullwidth digits, the fullwidth hyphen, odd spaces); the dash family
+-- made plain dashes, one line, trimmed; every script's digits read as 0-9; SSNs and card numbers masked as everywhere (mask_sensitive); then
+-- any run of 4 or more digits with up to 3 non-letter, non-digit characters between each (spaces, dots, dashes, commas, slashes,
+-- underscores, and invisible marks: variation selectors, joiners, tags, combining marks) masked (a PIN, a tax id, an account number; a
+-- phone number's last part, a slashed date or a time like 10:30 too [A]); then cut to 300 characters (after the mask, so a cut never leaves
+-- part of a number). Null when blank. Fix round 1 (I1, EN553): NFKC and the wider gap. The hidden characters go before NFKC, not after:
+-- dropping one after it can leave a letter and its accent apart, which a second NFKC joins, and the table's check (the mask of a stored note
+-- is the note) would then refuse the definer's own write.
+create function private.number_port_note(p_note text) returns text
+language sql immutable strict parallel safe set search_path = ''
+as $$
+  select nullif(btrim(left(regexp_replace(
+           private.mask_sensitive(private.ascii_digits(regexp_replace(
+             translate(normalize(regexp_replace(p_note, '[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u115f\u1160\u3164\uffa0]', '', 'g'), NFKC),
+                       E'\u00a0\u2007\u202f\u2010\u2011\u2012\u2013\u2014\u2015\u2212', '   -------'),
+             '[[:space:][:cntrl:]]+', ' ', 'g'))),
+           '[0-9](?:[^[:alnum:]]{0,3}[0-9]){3,}', '[number removed]', 'g'), 300)), '')
+$$;
+revoke execute on function private.number_port_note(text) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the table
 
@@ -22,8 +47,9 @@ create table public.number_port_steps (
   step text not null check (step in ('forwarding', 'carrier', 'bill_details', 'bill', 'pin', 'authorization', 'filed', 'port_date', 'test_calls', 'cancel')),
   done_at timestamptz,
   done_by uuid,
-  -- one line, already masked: no run of 4 digits with spaces, dots or dashes between them
-  note text check (char_length(note) between 1 and 300 and note = btrim(note) and note !~ '[[:cntrl:]]' and note !~ '[0-9](?:[ .-]?[0-9]){3}'),
+  -- stored masked: the mask of a stored note is the note (so it is one line, trimmed, at most 300 characters, never blank, and holds no run of
+  -- 4 digits in any script or with any gap the mask closes), whoever writes it (fix round 1, M1, EN553)
+  note text check (note is not distinct from private.number_port_note(note)),
   updated_by uuid,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -40,24 +66,6 @@ grant select on public.number_port_steps to authenticated;
 grant select on public.number_port_steps to service_role; -- only definers write it
 create policy number_port_steps_select on public.number_port_steps for select to authenticated
   using (client_id = any (array(select private.accessible_client_ids())));
-
--- ---------------------------------------------------------------- the note mask (no API role)
-
--- A note as it is stored: hidden characters (soft hyphen, zero-width and direction marks, word joiners, the byte-order mark) dropped, odd
--- spaces and dashes made plain, one line, trimmed; every script's digits read as 0-9; SSNs and card numbers masked as everywhere
--- (mask_sensitive); then any run of 4 or more digits, with spaces, dots or dashes between them, masked (a PIN, a tax id, an account number;
--- a phone number's last part too [A]); then cut to 300 characters (after the mask, so a cut never leaves part of a number). Null when blank.
-create function private.number_port_note(p_note text) returns text
-language sql immutable strict parallel safe set search_path = ''
-as $$
-  select nullif(btrim(left(regexp_replace(
-           private.mask_sensitive(private.ascii_digits(regexp_replace(
-             translate(regexp_replace(p_note, '[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]', '', 'g'),
-                       E'\u00a0\u2007\u202f\u2010\u2011\u2012\u2013\u2014\u2015\u2212', '   -------'),
-             '[[:space:][:cntrl:]]+', ' ', 'g'))),
-           '[0-9](?:[ .-]?[0-9]){3,}', '[number removed]', 'g'), 300)), '')
-$$;
-revoke execute on function private.number_port_note(text) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the people's functions
 
@@ -81,7 +89,8 @@ begin
 end;
 $$;
 
--- Marks a step done or not done (p_done) and sets its note (p_note, stored masked; blank or null is none). Marking a done step done again
+-- Marks a step done or not done (p_done) and sets its note (p_note, stored masked; empty or blank clears it). No note (null) keeps the stored
+-- one, so a toggle from a page loaded earlier never reverts another admin's note (fix round 1, M2, EN553). Marking a done step done again
 -- keeps who marked it and when. The cancel step stays locked until test calls pass (PN003); test calls are not undone while it is done (PN004).
 create function public.number_port_step_set(p_client_id bigint, p_number text, p_step text, p_done boolean, p_note text) returns void
 language plpgsql security definer set search_path = ''
@@ -112,7 +121,7 @@ begin
   update public.number_port_steps s set
     done_at = case when not p_done then null else coalesce(s.done_at, now()) end,
     done_by = case when not p_done then null when s.done_at is null then auth.uid() else s.done_by end,
-    note = private.number_port_note(p_note),
+    note = case when p_note is null then s.note else private.number_port_note(p_note) end,
     updated_by = auth.uid()
   where s.client_id = p_client_id and s.number = p_number and s.step = p_step;
   if not found then
