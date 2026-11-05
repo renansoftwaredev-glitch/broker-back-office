@@ -381,6 +381,14 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           say(LINES.takeYourTime);
           break;
         }
+        // fix round 4 (EN568 Nit 3): a call back asked for is a message, with no booking; one that holds an address carries it in the
+        // message (never saved to the field, never booked)
+        if (read === "call_back" || read === "call_back_address") {
+          s.collecting = null;
+          if (read === "call_back_address") s.address = event.text.trim();
+          message();
+          break;
+        }
         // C345: a booking at the caller's address waited for it, and the turn is no address: a no is a message (staff call back); anything
         // else is asked for once more, then a message. No booking either way
         if (s.bookAfter !== null && read !== "address") {
@@ -394,8 +402,14 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           break;
         }
         s.collecting = null;
+        // fix round 4 (EN568 Minor 2): the model's own question, with no booking waiting, keeps only an address; anything else closes the
+        // question with nothing saved, and the model answers the turn
+        if (read !== "address") {
+          ask();
+          break;
+        }
         // RXb-3 (NI5): the address is kept for the message, and saved to the contact's field where set_field's rules allow (code's own
-        // request: the database fills a blank field, notes a filled one for staff); the caller hears "Thanks." either way
+        // request: the database fills a blank field, notes a filled one for staff); the caller hears "Thanks."
         s.address = event.text.trim();
         say(LINES.thanks);
         if (fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null) request({ name: "set_field", input: { key: ADDRESS_FIELD, value: s.address } });
