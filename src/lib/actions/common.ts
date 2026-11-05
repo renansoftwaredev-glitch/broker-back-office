@@ -240,6 +240,12 @@ export const CODE_MESSAGES: Record<string, string> = {
   BA007: "A test result cannot be in the future or before the test.",
   // Task R6a-3 (Ruling EN414): the lead engine's light audits, 1,000 a month per agency (business_audit_light_start)
   BA008: "This month's light check limit is reached.",
+  // Task AR-1 (AI readiness spec §14.4): the owner interview (business_audit_interview_save): never for a health business (any version of the
+  // audit's pack holds hipaa), finished only with both confirmations, and only in Trifecta's own account or a demo agency's
+  BA009: "The owner interview isn't offered for health businesses.",
+  BA010: "Confirm the owner agreed to these questions first.",
+  BA011: "Confirm this business is not a health provider first.",
+  BA012: "The owner interview isn't offered in this account.",
   // Task R6a-1 (lead engine spec rev 8): prospecting (OB001) and open map data (OB018) in Trifecta's own account only (EN434); the run
   // moves (OB002-OB005, worded under EN429); Texas off until registration or counsel (OB017, EN416).
   // OB006-OB009 are reserved (EN428 C30): never assigned, so do not use them.

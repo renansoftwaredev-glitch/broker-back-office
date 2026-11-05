@@ -595,6 +595,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"business_audit_interviews": {
+                  Row: {
+                    "answers": NonNullable<Json>,"audit_id": number,"business_type": string | null,"client_id": number,"created_at": string,"finished_at": string | null,"how": string | null,"id": number,"not_health_at": string | null,"not_health_by": string | null,"owner_agreed_at": string | null,"owner_agreed_by": string | null,"status": string,"taken_by": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "answers"?: NonNullable<Json>,"audit_id": number,"business_type"?: string | null,"client_id": number,"created_at"?: string,"finished_at"?: string | null,"how"?: string | null,"id"?: never,"not_health_at"?: string | null,"not_health_by"?: string | null,"owner_agreed_at"?: string | null,"owner_agreed_by"?: string | null,"status"?: string,"taken_by"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "answers"?: NonNullable<Json>,"audit_id"?: number,"business_type"?: string | null,"client_id"?: number,"created_at"?: string,"finished_at"?: string | null,"how"?: string | null,"id"?: never,"not_health_at"?: string | null,"not_health_by"?: string | null,"owner_agreed_at"?: string | null,"owner_agreed_by"?: string | null,"status"?: string,"taken_by"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "business_audit_interviews_client_id_audit_id_fkey"
+      columns: ["client_id","audit_id"]
+isOneToOne: true
+      referencedRelation: "business_audits"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "business_audit_interviews_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"business_audit_observations": {
                   Row: {
                     "audit_id": number,"check_key": string,"client_id": number,"created_at": string,"evidence_id": number | null,"field": string,"id": number,"seen_at": string,"seen_by": string | null,"updated_at": string,"value": NonNullable<Json>
@@ -4683,6 +4709,12 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_company_id": number }; Returns: {
               "audit_id": number,"check_key": string,"evidence_ids": (number)[],"id": number,"key": string,"kind": string,"measured_at": string,"mode": string,"origin": string,"sentence": string,"severity": number,"stale": boolean,"status": string,"v": number
             }[]
+                           },
+"business_audit_interview_clear":
+{ Args: { "p_audit_id": number,"p_client_id": number }; Returns: undefined
+                           },
+"business_audit_interview_save":
+{ Args: { "p_answers": Json,"p_audit_id": number,"p_business_type": string,"p_client_id": number,"p_done": boolean,"p_how": string,"p_not_health": boolean,"p_owner_agreed": boolean }; Returns: number
                            },
 "business_audit_light_claim":
 { Args: { "p_audit_id": number,"p_client_id": number,"p_keys": (string)[],"p_until": string }; Returns: {

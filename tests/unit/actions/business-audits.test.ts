@@ -288,6 +288,18 @@ test.each(["BA001", "BA002", "BA003", "BA004", "BA005", "BA007"])("%s maps to it
   expect(kick).not.toHaveBeenCalled();
 });
 
+// Task AR-1 (AI readiness spec §14.4): the owner interview's codes, right after BA008
+test("BA009-BA012 say the owner interview's refusals, right after BA008", () => {
+  const codes = Object.keys(CODE_MESSAGES);
+  expect(codes.slice(codes.indexOf("BA008"), codes.indexOf("BA008") + 5)).toEqual(["BA008", "BA009", "BA010", "BA011", "BA012"]);
+  expect([CODE_MESSAGES.BA009, CODE_MESSAGES.BA010, CODE_MESSAGES.BA011, CODE_MESSAGES.BA012]).toEqual([
+    "The owner interview isn't offered for health businesses.",
+    "Confirm the owner agreed to these questions first.",
+    "Confirm this business is not a health provider first.",
+    "The owner interview isn't offered in this account.",
+  ]);
+});
+
 test("a dismissal without a reason is refused before any call; with one, and undoing it, go to the database", async () => {
   expect(await dismissAuditFinding({ clientId: 7, findingId: 3, reason: " ab ", dismiss: true })).toMatchObject({
     ok: false, fieldErrors: { reason: "Say why, in 3 to 300 characters" },
