@@ -7,7 +7,8 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_MESSAGE, type ModuleKey } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, offerSchema } from "@/lib/proposals/offer";
 import type { AuditForProposal } from "@/lib/business-audit/for-proposal";
-import { AUDIT_GONE, buildProposal, factsCheck, NOT_PROMISED, NOT_PROMISED_AFTER_FOUND, planOption, readProposalView, renderedEstimates, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+import { AUDIT_GONE, buildProposal, factsCheck, NOT_PROMISED, NOT_PROMISED_AFTER_FOUND, planOption, readProposalView, renderedEstimates, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+import { TEXTING_WAIT } from "@/lib/proposals/texting";
 import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
 
 const pack = roiPack("hvac");

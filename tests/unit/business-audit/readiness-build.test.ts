@@ -33,7 +33,7 @@ import {
   READINESS_WINDOW_WEEKS,
 } from "@/lib/business-audit/thresholds";
 import { outsideSourceNamesTool } from "@/lib/funding/claims";
-import { TEXTING_WAIT } from "@/lib/proposals/build";
+import { TEXTING_WAIT } from "@/lib/proposals/texting";
 import type { Labelled, SourceRef } from "@/lib/proposals/figures";
 import { MODULES, type ModuleRegistry } from "@/lib/proposals/modules";
 

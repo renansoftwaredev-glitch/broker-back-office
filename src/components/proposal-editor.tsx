@@ -139,7 +139,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   const question = (key: string) => `What is their figure for ${(inputs.get(key)?.label ?? key).toLowerCase()}?`;
 
   // Audit Task 14 (spec §10.2): the audit's gaps lead as What we found and every tool it saw joins Current tools, up to the draft's cap,
-  // saying so when the cap leaves some out (EN406); saved with the draft.
+  // saying so when the cap leaves some out (EN406); saved with the draft. AR-5: a readiness part fills a blank staff hours and wage.
   function applyAudit(latest: AuditForProposal) {
     const { draft: next, leftOut } = applyAuditToDraft(draft, latest, CATALOG);
     setAudit(latest);
@@ -148,6 +148,8 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
     moveRows((d) => {
       d.audit = next.audit;
       d.tools = next.tools;
+      d.staff_hours = next.staff_hours;
+      d.figures = next.figures;
     }, "stop-audit");
   }
   function stopAudit() {

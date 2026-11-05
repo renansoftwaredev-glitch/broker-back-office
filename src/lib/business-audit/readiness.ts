@@ -5,7 +5,7 @@
 // Pure: AR-4a places the part in buildAuditReport and walks it in auditFactsCheck. Every sentence passes readinessWordProblems
 // (tests/unit/business-audit/readiness-build.test.ts).
 import { plural } from "@/lib/format";
-import { TEXTING_WAIT } from "@/lib/proposals/build";
+import { TEXTING_WAIT } from "@/lib/proposals/texting";
 import { type Labelled, pct, showValue, usd } from "@/lib/proposals/figure";
 import type { Cite } from "@/lib/proposals/figures";
 import { isLive, MODULES, type ModuleRegistry } from "@/lib/proposals/modules";

@@ -32,7 +32,8 @@ test("the feed carries the readiness part's switch and the owner's own figures; 
   expect(feedOf(false, { ...SHOP, wage: undefined }).readiness).toEqual({ shown: false, staff_hours_month: 130, wage_cents: null });
   expect(feedOf(null).readiness).toBeNull();
   // a report frozen before page 2 has no readiness key at all
-  const { readiness: _, ...old } = report(null);
+  const old: Partial<ReturnType<typeof report>> = report(null);
+  delete old.readiness;
   expect(auditForProposal(9, "2026-10-08T20:00:00Z", old, [], CATALOG)!.readiness).toBeNull();
   expect(feedOf(false).findings.map((f) => f.sentence)).toEqual([GAP]);
 });
@@ -97,7 +98,8 @@ const WARNINGS = [TIME_HOURS_HIDDEN, TIME_WITH_ROLE_PRICES];
 
 test("case 1: no audit, or an audit with no readiness part: the time section, headline hours and snapshot are today's", () => {
   // today's feed has no readiness key
-  const { readiness: _, ...today } = feedOf(null);
+  const today = feedOf(null);
+  delete today.readiness;
   const before = build(today);
   expect(before.content!.time).not.toBeNull();
   expect(before.content!.headline.hours).not.toBeNull();

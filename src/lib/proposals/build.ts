@@ -30,6 +30,7 @@ import {
 } from "./figures";
 import { isLive, MODULE_KEYS, moduleStatusText, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey, type ModuleRegistry } from "./modules";
 import { DEFAULT_OFFER, offerReady, PLAN_KEYS, type AgencyOffer, type OfferPlan, type PlanKey } from "./offer";
+import { TEXTING_WAIT } from "./texting";
 
 // The proposal snapshot (spec §4, §5, §6, §10). Pure, so the editor preview and the server send build the same thing. The snapshot holds
 // only what the prospect may see: never the typed figures, the resolved inputs (they hold a hidden wage, PG3) or the pack's AI scripts.
@@ -58,7 +59,9 @@ export const AUDIT_GONE = 'The audit findings this draft uses can no longer be r
 export const NO_GUARANTEE_YET = "No operating guarantee is offered yet, because the services it measures are not live.";
 export const NO_SOFTWARE = "No current software was listed.";
 export const NO_TIME = "Time given back needs your team's hours.";
-export const TEXTING_WAIT = "Texting starts once the carriers approve your registration, which can take several weeks.";
+// AR-5 (ai-readiness-spec.md revision 2.1 §10.3 cases 2 and 3): the audit the draft uses has a readiness part, so Time given back is left out
+export const TIME_HOURS_HIDDEN = "The audit's hours back were not shown, so Time given back is left out.";
+export const TIME_WITH_ROLE_PRICES = "Time given back from the owner interview comes with the role prices; page 2 of the audit report shows it.";
 export const DEAD_LINK_MESSAGE = "This proposal link is no longer active. Ask the person who sent it for a new one.";
 
 const TEST_KIND = "test calls we placed";
@@ -199,6 +202,11 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
     if (audit?.id !== draft.audit.id) warnings.push(AUDIT_GONE);
     else if (items.length > 0) found = { checked_on: audit.checked_on, items: items.map((f) => ({ sentence: f.sentence, source: cite({ ...f.source, kind: OBSERVED_KIND }) })) };
   }
+  // AR-5 (§10.3, I4): with a readiness part in the audit the draft uses, no time section (so no headline hours), with the warning of its
+  // switch: the pack's office-hours assumption never stands in for the owner's own task hours, and the readiness hours come with the role
+  // prices (Q5's spec). With no audit, or one with no readiness part, the time section is today's.
+  const readiness = draft.audit && audit?.id === draft.audit.id ? (audit.readiness ?? null) : null;
+  if (readiness) warnings.push(readiness.shown ? TIME_WITH_ROLE_PRICES : TIME_HOURS_HIDDEN);
   const { inputs, errors } = resolveInputs(roi, draft.figures, cite);
   Object.assign(figureErrors, errors);
   const typed = (key: "staff_hours" | "gross_margin", unit: "hours" | "share"): number | null => {
@@ -227,6 +235,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   let time: ProposalContent["time"] = null;
   let wageMissing = false;
   for (const est of renderedEstimates(roi.estimates)) {
+    if (readiness && est.section === "time") continue;
     const r = computeEstimate(est, roi, inputs);
     if (!r.ok) {
       warnings.push(r.why);
