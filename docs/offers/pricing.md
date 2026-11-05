@@ -603,7 +603,7 @@ The ready-pack Starter setup stays at $497 on purpose, so a pilot is an easy yes
 
 ### 7.2 Job and estimate (home and auto services)
 
-What we build (`job-estimate/_shared.md`, overlays): main service pipeline (new lead → booked → estimate → options → financing → sold → installed → paid → review), unsold-estimate follow-up (24 h, 3 d, 7 d, then 30/60/90 d), memberships and renewals, financing; automations for missed-call follow-up, web-lead reply in a minute, reminders, review requests and win-back; an AI receptionist that answers every call and after-hours, qualifies, books windows and escalates emergencies, and never quotes monthly payments without required disclosures; templates for estimate, renewal and review messages; connections to Jobber, Housecall Pro, Workiz (open APIs) and ServiceTitan (paid partner API).
+What we build (`job-estimate/_shared.md`, overlays): main service pipeline (new lead → booked → estimate → options → financing → sold → installed → paid → review), unsold-estimate follow-up (24 h, 3 d, 7 d, then 30/60/90 d), memberships and renewals, financing; automations for missed-call follow-up, web-lead reply in a minute, reminders, review requests and win-back; an AI receptionist that answers after-hours calls and any call the team does not pick up within the rings the owner sets, answers questions, qualifies, books windows and escalates emergencies, and never quotes monthly payments without required disclosures; templates for estimate, renewal and review messages; connections to Jobber, Housecall Pro, Workiz (open APIs) and ServiceTitan (paid partner API).
 
 | Type | Extra build | Setup (S / G / C) | Package fit | Software today | Estimated gain / month |
 |---|---|---|---|---|---|
