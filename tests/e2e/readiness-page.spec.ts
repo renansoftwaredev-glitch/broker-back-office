@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { CHECK_KEYS } from "@/lib/business-audit/checks";
 import { READINESS_WORDS } from "@/lib/business-audit/readiness";
 import { TASK_KEYS } from "@/lib/business-audit/readiness-registry";
 import { claimProblems } from "@/lib/funding/claims";
@@ -43,7 +44,10 @@ async function letterPages(page: Page, name: string): Promise<number> {
   writeFileSync(`${SHOTS}/${name}.pdf`, pdf);
   return (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
 }
-const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+// what scrolls sideways: [] when nothing does, else the first elements past the window's right edge
+const sideways = (page: Page) =>
+  page.evaluate(() => (document.documentElement.scrollWidth <= window.innerWidth ? [] : [...document.querySelectorAll("main *")]
+    .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).slice(-3).map((el) => `${el.tagName} ${el.className}`.slice(0, 120))));
 // presses Tab (or Shift+Tab) until the target has focus (at most 150 times)
 async function tabTo(page: Page, target: Locator, key = "Tab") {
   for (let i = 0; i < 150 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press(key);
@@ -62,6 +66,8 @@ function seedAudit(company: number, packKey: string | null, deal: number | null 
   const [row] = localQuery<{ id: number }>(`
     insert into public.business_audits (client_id, company_id, opportunity_id, url, pack_key, status)
     values (${clientId}, ${company}, ${deal ?? "null"}, 'https://plan-e2e.example/', ${packKey ? `'${packKey}'` : "null"}, 'review') returning id`);
+  localQuery(`insert into public.business_audit_checks (client_id, audit_id, check_key, status)
+    select ${clientId}, ${row!.id}, k, 'done' from unnest(array['${CHECK_KEYS.join("', '")}']) k returning id`);
   return `/clients/${clientId}/business-audits/${row!.id}`;
 }
 // the two gaps the full caps needs (C3 reads no_privacy_policy, R4 profile_not_found), each with the pages it was judged on
@@ -147,7 +153,7 @@ test.describe.serial("page 2, Your time-back plan", () => {
     await expect(sw).not.toBeChecked();
     await expect(two).toContainText(READINESS_WORDS.lead);
     await expect(two).not.toContainText(/Assumption|\$|hours? a month/);
-    expect(await sideways(page)).toBe(false);
+    expect(await sideways(page)).toEqual([]);
     await axe(page);
     await shot(page, "preview-off-390");
     // on: the 90-day tile and its money; then off again, before the freeze
@@ -175,7 +181,7 @@ test.describe.serial("page 2, Your time-back plan", () => {
     const printed = page.getByRole("region", { name: TITLE });
     await expect(printed).not.toContainText(/Assumption|\$|hours? a month/);
     expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
-    expect(await sideways(page)).toBe(false);
+    expect(await sideways(page)).toEqual([]);
     await axe(page);
     await shot(page, "report-off-390");
     expect(await letterPages(page, "report-off")).toBe(2);
@@ -214,7 +220,7 @@ test.describe.serial("page 2, Your time-back plan", () => {
     expect(await letterPages(page, "report-full"), "page 1 and page 2, each one Letter page").toBe(2);
     for (const [width, height] of [[390, 844], [375, 812]] as const) {
       await page.setViewportSize({ width, height });
-      expect(await sideways(page), `${width}`).toBe(false);
+      expect(await sideways(page), `${width}`).toEqual([]);
       await shot(page, `report-full-${width}`);
     }
     await axe(page);
@@ -222,9 +228,9 @@ test.describe.serial("page 2, Your time-back plan", () => {
     for (const width of [320, 640]) {
       await page.setViewportSize({ width, height: 800 });
       await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
-      expect(await sideways(page), `${width} px at 200% text`).toBe(false);
+      expect(await sideways(page), `${width} px at 200% text`).toEqual([]);
+      await shot(page, `report-full-${width}-200`);
     }
-    await shot(page, "report-full-320-200");
   });
 
   test("an old report without readiness prints one page as before; with the evidence page ticked, it follows page 2", async ({ page }) => {

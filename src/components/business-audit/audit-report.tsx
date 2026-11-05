@@ -19,9 +19,10 @@ export const AUDIT_PRINT_CSS = [
   "@media print { html { font-size: 10.5px; } body { display: block; background: #fff; } [data-proposal] { background: #fff; }",
   "  [data-print-hide] { display: none !important; }",
   "  [data-sheet] { border: 0 !important; box-shadow: none !important; padding: 0 !important; } [data-paper] { max-width: none !important; padding: 0.45in 0.5in !important; }",
-  // page 2 (AR-4b) on a Letter page of its own after page 1; the evidence page, when ticked, after it
-  "  [data-readiness-page] { break-before: page; border-top: 0 !important; margin-top: 0 !important; padding-top: 0 !important; }",
-  "  [data-evidence-page] { break-before: page; } }",
+  // page 2 (AR-4b) on a Letter page of its own after page 1, the evidence page, when ticked, after it; each starts 0.45in down, as page 1 does
+  // (the page margin is 0, so the browser prints no address header)
+  "  [data-readiness-page] { break-before: page; border-top: 0 !important; margin-top: 0 !important; padding-top: 0.45in !important; }",
+  "  [data-evidence-page] { break-before: page; border-top: 0 !important; margin-top: 0 !important; padding-top: 0.45in !important; } }",
 ].join("\n");
 
 /** A sentence whole on screen; on paper, cut at a word with "…" when it is longer than PRINT_CUT. */

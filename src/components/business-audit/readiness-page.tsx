@@ -28,7 +28,10 @@ function Line({ line: l }: { line: PlanLine }) {
     <li className="flex flex-col gap-0.5 break-inside-avoid">
       <p className="[overflow-wrap:anywhere]">
         {l.start_here && (
-          <span className="inline-flex items-baseline gap-0.5 font-semibold text-brand-strong"><Star aria-hidden="true" className="size-3 self-center fill-current" />{W.start_here}{" · "}</span>
+          <>
+            <span className="inline-flex items-baseline gap-0.5 font-semibold text-brand-strong"><Star aria-hidden="true" className="size-3 self-center fill-current" />{W.start_here}</span>
+            {" · "}
+          </>
         )}
         <b className="font-semibold">{`${l.label}${l.texts ? "*" : ""}`}</b>
         {` · ${l.role} · ${l.build}${l.hours?.text ? ` · ${l.hours.text}` : ""}`}
@@ -52,14 +55,15 @@ export function ReadinessPage({ part: p, business, preparedBy, sources, at, leve
   const windows = p.windows.filter((w) => w.lines.length > 0 || (w === first && (before || p.no_quick_win !== null)));
   const groundwork = p.groundwork.fixes.length > 0 || p.groundwork.lines.length > 0;
   return (
-    <section data-readiness-page aria-labelledby={`${at}-plan`} className="mt-6 flex flex-col gap-3 border-t pt-6">
+    <section data-readiness-page aria-labelledby={`${at}-plan`} className="mt-6 flex flex-col gap-3 border-t pt-6 [overflow-wrap:anywhere]">
       <header className="flex flex-col gap-0.5 border-b pb-3">
         <Title id={`${at}-plan`} className="font-heading text-[1.375rem] leading-7 font-medium [overflow-wrap:anywhere]">{`${W.title}: ${business}`}</Title>
         <p className="text-muted-foreground">{`${W.from_call(p.told_on)} · ${W.prepared_by(preparedBy)}`}</p>
       </header>
       <p className="font-heading text-[1.0625rem] leading-6 font-medium">{W.lead}</p>
 
-      <div className={`grid gap-2 ${p.hours ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+      {/* columns by the text size, not the window: at 200% text the tiles and the areas stack, on paper they sit side by side */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(12rem,100%),1fr))] gap-2">
         <p className="rounded-md border bg-muted px-3 py-2 font-heading text-base leading-[1.375rem] font-semibold">{p.tile.text}</p>
         <p className="rounded-md border bg-muted px-3 py-2 font-heading text-base leading-[1.375rem] font-semibold">{p.dated.text}</p>
         {p.hours && (
@@ -71,7 +75,7 @@ export function ReadinessPage({ part: p, business, preparedBy, sources, at, leve
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <ul className="grid gap-x-3 gap-y-1 sm:grid-cols-5">
+        <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(8rem,100%),1fr))] gap-x-3 gap-y-1">
           {p.areas.map((a) => (
             <li key={a.key} className="flex items-start gap-1.5">
               <Shape level={a.level} />
