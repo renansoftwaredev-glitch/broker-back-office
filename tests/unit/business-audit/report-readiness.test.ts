@@ -6,7 +6,7 @@ import { auditForProposal } from "@/lib/business-audit/for-proposal";
 import type { SavedInterview } from "@/lib/business-audit/interview";
 import type { AuditDetail, AuditFinding } from "@/lib/business-audit/load";
 import { type ReadinessPart, READINESS_WORDS } from "@/lib/business-audit/readiness";
-import type { InterviewAnswers } from "@/lib/business-audit/readiness-registry";
+import { BUSINESS_TYPES, type InterviewAnswers, TASKS, type TaskKey } from "@/lib/business-audit/readiness-registry";
 import { auditFactsCheck, type AuditReport as Report, buildAuditReport, type ReportInput } from "@/lib/business-audit/report";
 import { CATALOG } from "@/lib/proposals/catalog";
 import type { Labelled } from "@/lib/proposals/figures";
@@ -127,6 +127,30 @@ describe("the readiness part in the report (§10.1)", () => {
     expect([p.hours === null, p.money]).toEqual([false, null]);
     expect(p.formula).toBe(READINESS_WORDS.formula_hours);
     expect(p.formula).not.toMatch(/wage/);
+  });
+
+  // the walk must never block a real freeze: every task ticked, every rule failing or passing, each business type, wage or none, switch on or off
+  test("every interview shape freezes: full caps and all passing, each business type, with and without a wage, the switch on and off", () => {
+    const all = Object.keys(TASKS) as TaskKey[];
+    const FAILING: InterviewAnswers = {
+      office_hours_week: 10, message_channels: ["email", "web_chat", "social"],
+      business_line: "personal_cell", customer_records: "paper", card_payments: "square", accounting: "nowhere_yet", list_export: "no", marketing_consent: "no",
+      price_list: "no", review_link: "no", handover_person: "no", approver: "nobody_yet", accountant: "no", kickoff: "no", goal: "time",
+    };
+    const PASSING: InterviewAnswers = { ...SHOP, office_hours_week: 400, accounting: "quickbooks_online", marketing_consent: "yes", message_channels: ["email"] };
+    for (const type of BUSINESS_TYPES) {
+      const tasks = all.filter((t) => t !== "residents" || type === "property");
+      const hours = Object.fromEntries(tasks.map((t) => [`hours_${t}`, 2]));
+      for (const base of [FAILING, PASSING]) {
+        for (const wage of [undefined, 22]) {
+          for (const shown of [false, true]) {
+            const answers = { ...base, ...hours, tasks, wage };
+            const built = buildAuditReport(input({ show_readiness_figures: shown, interview: interview({ businessType: type, answers }) }));
+            expect(built.blockers, `${type} ${base === FAILING ? "failing" : "passing"} wage ${wage} shown ${shown}`).toEqual([]);
+          }
+        }
+      }
+    }
   });
 
   test("an old frozen report without readiness passes the check, feeds the proposal and renders as before; frozenSchema drops the new part", () => {
