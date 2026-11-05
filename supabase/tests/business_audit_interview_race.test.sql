@@ -2,7 +2,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 -- pgrowlocks shows which row locks this transaction holds (rolled back with it).
 create extension if not exists pgrowlocks with schema extensions;
-select plan(26);
+select plan(28);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -162,6 +162,16 @@ select is((select array_agg(r order by r) from unnest(array['anon', 'authenticat
 select is((select array_agg(r order by r) from unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, 'public.business_audit_interview_clear(bigint, bigint)', 'execute')),
   array['authenticated'], 'members clear the interview; nobody else');
+
+-- Fix round 1 (Ruling EN590, review M2): the lock comes before the open check in each body. One session cannot race itself, so the order is
+-- read from the function source: with the lock after business_audit_open, a save could pass the check while the audit is in review, wait
+-- for the freeze, then write to a frozen audit (the lost edit C358 closes).
+select ok((select position('for share' in p.prosrc) between 1 and position('private.business_audit_open' in p.prosrc)
+           from pg_proc p where p.oid = 'public.business_audit_interview_save(bigint, bigint, text, jsonb, text, boolean, boolean, boolean)'::regprocedure),
+  'the save takes its FOR SHARE lock before it reads whether the audit is open');
+select ok((select position('for share' in p.prosrc) between 1 and position('private.business_audit_open' in p.prosrc)
+           from pg_proc p where p.oid = 'public.business_audit_interview_clear(bigint, bigint)'::regprocedure),
+  'the clear takes its FOR SHARE lock before it reads whether the audit is open');
 
 select * from finish();
 rollback;

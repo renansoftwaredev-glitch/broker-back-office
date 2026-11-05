@@ -305,6 +305,20 @@ test("Freeze report with no interview sends none, and an interview changed since
   expect(CODE_MESSAGES.BA013).toBe("The owner interview changed while the report was being frozen. Check the preview and freeze it again.");
 });
 
+// Fix round 1 (Ruling EN590, review M3): BA013 refreshes the page, so the preview the words ask to check shows the interview as stored now and
+// the next Freeze is of what the reviewer saw; any other refusal leaves the page as it was
+test("Freeze report refreshes the preview on BA013, and only on BA013", async () => {
+  review.audit = reviewed("review");
+  review.interview = finished;
+  service.fail("rpc.business_audit_review", failure("BA013"));
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toEqual({ ok: false, error: CODE_MESSAGES.BA013 });
+  expect(refresh).toHaveBeenCalledTimes(1);
+  refresh.mockClear();
+  service.fail("rpc.business_audit_review", failure("22023"));
+  expect(await freezeAuditReport({ clientId: 7, auditId: 41 })).toMatchObject({ ok: false });
+  expect(refresh).not.toHaveBeenCalled();
+});
+
 test.each(["", "ftp://lumen.example/", "https://lumen.example:8443/", "https://user:pw@lumen.example/", "https://localhost/", "not a site"])(
   "a bad address is refused before any call: %j",
   async (url) => {

@@ -172,8 +172,8 @@ describe("auditFactsCheck walks page 2 (§10.1, §19 'Unit (AR-4a)')", () => {
 
   test("an unlabelled number is refused: a figure with no label, a bare number where a figure goes, a plain number of a new kind", () => {
     expect(auditFactsCheck(withPart(on, { hours: { ...p.hours!, low: { value: 4.98, unit: "hours" } as Labelled } }))).toContain("A page 2 figure has no label.");
-    expect(auditFactsCheck(withPart(on, { money: { ...p.money!, low: 10963 as unknown as Labelled } }))).toContain("A number on page 2 has no label (low).");
-    expect(auditFactsCheck(withPart(on, { tile: { ...p.tile, total: 5 } as ReadinessPart["tile"] }))).toContain("A number on page 2 has no label (total).");
+    expect(auditFactsCheck(withPart(on, { money: { ...p.money!, low: 10963 as unknown as Labelled } }))).toContain("A number on page 2 has no label (money.low).");
+    expect(auditFactsCheck(withPart(on, { tile: { ...p.tile, total: 5 } as ReadinessPart["tile"] }))).toContain("A number on page 2 has no label (tile.total).");
   });
 
   test("the printed whole hours, the counts and the build weeks are plain numbers beside their labelled values (R1-N6)", () => {
@@ -199,7 +199,7 @@ describe("auditFactsCheck walks page 2 (§10.1, §19 'Unit (AR-4a)')", () => {
     expect(off.readiness!.staff_hours_month).not.toBeNull();
     expect(auditFactsCheck(off)).toEqual([]);
     const assumed: Labelled = { value: 130, unit: "hours", kind: "assumption", formula: "30 h a week × 52 ÷ 12" };
-    expect(auditFactsCheck(withPart(off, { staff_hours_month: assumed }))).toContain("Page 2 shows hours or money, but the switch to show them is off.");
+    expect(auditFactsCheck(withPart(off, { staff_hours_month: assumed }))).toContain("The owner's own figures on page 2 must be labelled as theirs.");
   });
 
   test("an AI word, a vendor name or a product the owner chose, in any sentence, is refused", () => {
@@ -236,5 +236,79 @@ describe("auditFactsCheck walks page 2 (§10.1, §19 'Unit (AR-4a)')", () => {
     const q = bls.readiness!;
     const money = { ...q.money!, rates: q.money!.rates.map((x) => ({ ...x, rate: { ...x.rate, source: 1 } })) }; // 1: page 1's own source
     expect(auditFactsCheck(withPart(bls, { money }))).toContain("A page 2 figure cites a source page 2 does not list.");
+  });
+});
+
+// Fix round 1 (Ruling EN590, review M1): the walk judges a figure by where it sits, not by how it is shaped. The reviewer's probe parts
+// (probe.ts) first, then the rest of M1 (a)-(d). None of these can come from today's buildReadiness; the check guards a later builder edit.
+describe("fix round 1, M1: page 2's figures are judged by where they sit", () => {
+  const on = frozen(ON);
+  const p = on.readiness!;
+  const off = frozen();
+  const q = off.readiness!;
+  const OFF = "Page 2 shows hours or money, but the switch to show them is off.";
+  const ASSUMED = "Page 2's hours and money read as an assumption only.";
+  // the QJE paper under a name with no "AI" in it, as the reviewer's probe cites it
+  const QJE = { name: "Brynjolfsson, Li and Raymond, Quarterly Journal of Economics 140(2)", url: "https://econpapers.repec.org/RePEc:oup:qjecon:v:140:y:2025:i:2:p:889-942", date: "2025", kind: "sourced" };
+  const withQje = { ...on, sources: [...on.sources, QJE] };
+  const n = on.sources.length + 1;
+  const eachLine = (r: ReadinessPart, hours: unknown) => r.windows.map((w) => ({ ...w, lines: w.lines.map((l) => ({ ...l, hours })) })) as ReadinessPart["windows"];
+
+  test("probe 1: switch off, each plan line carries whole hours and their words with no labelled figure", () => {
+    expect(auditFactsCheck(withPart(off, { windows: eachLine(q, { whole: [2, 6], text: "about 2-6 hours a month (Assumption)" }) }))).toContain(OFF);
+  });
+
+  test("probe 2: switch off, the 90-day hours carry only their whole numbers and words", () => {
+    const hours = { whole: [5, 13], tile: "By day 90: about 5-13 hours a month back (Assumption)", text: "x" } as unknown as ReadinessPart["hours"];
+    expect(auditFactsCheck(withPart(off, { hours }))).toContain(OFF);
+  });
+
+  test("probe 3: a published source page 2 lists but none of its figures cites (a study under a neutral name) is refused", () => {
+    expect(auditFactsCheck(withPart(withQje, { sources: [...p.sources, n] }))).toContain("Page 2 lists a published source none of its figures cites.");
+  });
+
+  test("probe 4: the hours labelled sourced, citing that study as a published fact, are refused", () => {
+    const hours = { ...p.hours!, low: { value: 4.98, unit: "hours" as const, kind: "sourced" as const, source: n }, high: { value: 12.96, unit: "hours" as const, kind: "sourced" as const, source: n } };
+    expect(auditFactsCheck(withPart(withQje, { sources: [...p.sources, n], hours }))).toContain(ASSUMED);
+  });
+
+  test("probe 5: the hours labelled the owner's own figure, with no formula, are refused", () => {
+    expect(auditFactsCheck(withPart(on, { hours: { ...p.hours!, low: { value: 4.98, unit: "hours", kind: "business" } } }))).toContain(ASSUMED);
+  });
+
+  test("(b) the money and a plan line's hours too: every hours and money end reads as an assumption", () => {
+    expect(auditFactsCheck(withPart(on, { money: { ...p.money!, high: { value: 28505, unit: "money", kind: "computed", formula: "a" } } }))).toContain(ASSUMED);
+    const line = lines(p).find((l) => l.hours)!;
+    const windows = p.windows.map((w) => ({ ...w, lines: w.lines.map((l) => (l === line ? { ...l, hours: { ...l.hours!, low: { value: 1, unit: "hours" as const, kind: "business" as const } } } : l)) }));
+    expect(auditFactsCheck(withPart(on, { windows }))).toContain(ASSUMED);
+  });
+
+  test("(b) shown hours or money must carry both labelled ends", () => {
+    const both = "Page 2 prints hours or money without both labelled ends.";
+    expect(auditFactsCheck(withPart(on, { windows: eachLine(p, { whole: [2, 6], text: "about 2-6 hours a month (Assumption)" }) }))).toContain(both);
+    expect(auditFactsCheck(withPart(on, { money: { ...p.money!, low: undefined } as unknown as ReadinessPart["money"] }))).toContain(both);
+  });
+
+  test("(c) a rate is the owner's wage or a published median, and a computed rate's source must be on page 2's list", () => {
+    const bls = frozen(NO_WAGE);
+    const b = bls.readiness!;
+    const rate = (change: Partial<Labelled>) => ({ ...b.money!, rates: b.money!.rates.map((x) => (x.job === "Billing and posting clerks" ? { ...x, rate: { ...x.rate, ...change } } : x)) });
+    expect(auditFactsCheck(withPart(bls, { money: rate({ source: 1 }) }))).toContain("A page 2 figure cites a source page 2 does not list."); // the computed one
+    expect(auditFactsCheck(withPart(bls, { money: rate({ kind: "assumption", source: undefined }) }))).toContain("A page 2 rate is neither the owner's wage nor a published median.");
+  });
+
+  test("(c) a sourced or computed figure anywhere but a rate is refused", () => {
+    const stray = { ...p.tile, fee: { value: 100, unit: "money", kind: "sourced", source: p.sources[0] } } as unknown as ReadinessPart["tile"];
+    expect(auditFactsCheck(withPart(on, { tile: stray }))).toContain("A page 2 figure is where no figure goes (tile.fee).");
+  });
+
+  test("(d) the owner's own figures are exempt at the top level only, never by their key name elsewhere", () => {
+    const own: Labelled = { value: 130, unit: "hours", kind: "business" };
+    const windows = q.windows.map((w, i) => (i === 0 ? { ...w, lines: w.lines.map((l) => ({ ...l, staff_hours_month: own })) } : w)) as ReadinessPart["windows"];
+    expect(auditFactsCheck(withPart(off, { windows })).join(" ")).toMatch(/A page 2 figure is where no figure goes \(windows\.0\.lines\.0\.staff_hours_month\)/);
+  });
+
+  test("plain numbers by place too: a count anywhere but the tile and the dated tasks is refused", () => {
+    expect(auditFactsCheck(withPart(on, { groundwork: { ...p.groundwork, count: 3 } as ReadinessPart["groundwork"] }))).toContain("A number on page 2 has no label (groundwork.count).");
   });
 });
