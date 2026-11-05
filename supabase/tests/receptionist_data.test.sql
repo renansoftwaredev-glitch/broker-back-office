@@ -335,7 +335,7 @@ create function pg_temp.claim(p_client bigint, p_begun jsonb, p_key text, p_sid 
 $$;
 grant select on s1 to service_role;
 grant execute on function pg_temp.claim(bigint, jsonb, text, text, text) to service_role;
-select is(pg_temp.claim((select a from fx), r, 'f' || substr(r ->> 'key', 2), 'CAS1', (select acct from fx)), null, 'a wrong key opens no socket') from s1;
+select is(pg_temp.claim((select a from fx), r, case when left(r ->> 'key', 1) = 'f' then 'e' else 'f' end || substr(r ->> 'key', 2), 'CAS1', (select acct from fx)), null, 'a wrong key opens no socket') from s1;
 select is(pg_temp.claim((select a from fx), r, r ->> 'key', 'CAB1', (select acct from fx)), null, 'nor another call''s CallSid') from s1;
 select is(pg_temp.claim((select a from fx), r, r ->> 'key', 'CAS1', 'AC' || md5('x')), null, 'nor another Twilio account') from s1;
 select is(pg_temp.claim((select c from fx), r, r ->> 'key', 'CAS1', (select acct from fx)), null, 'nor another client''s session') from s1;
