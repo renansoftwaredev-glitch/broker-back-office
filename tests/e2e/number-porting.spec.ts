@@ -7,7 +7,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } fro
 // Task RXd-4 (spec rx-receptionist-spec.md §2 row F2, §17): Settings, Phone numbers, "Bring your own number". At 375 with the keyboard only
 // and axe at each step: a checklist started for a number, steps marked with who and when, a note with a pasted PIN stored and shown masked,
 // the cancel step locked until test calls pass, then open and marked; nothing scrolls sideways at 390 either (fix round 1, N2). At 1440:
-// the checklist under way. Staff read it with no buttons.
+// the checklist under way, and a step marked done from a page loaded before another admin's note keeps that note (fix round 1, M2). Staff
+// read it with no buttons.
 // Every word passes claimProblems, nothing scrolls sideways; screenshots go to the design record.
 const CLIENT = "E2E Number Porting";
 const ownerEmail = "e2e-porting-owner@example.com";
@@ -134,6 +135,15 @@ test.describe.serial("bring your own number", () => {
     await expect(porting.getByText("1 of 10 done")).toBeVisible();
     await checks(page, "the checklist at 1440", porting);
     await shot(page, "porting-1440");
+
+    // fix round 1, M2 (EN553): another admin saves a note after this page loaded; marking the step done here keeps that note
+    sql(`update number_port_steps set note = 'The bill is with Ana' where client_id = ${clientId} and step = 'bill' returning step`);
+    await tabTo(page, porting.getByRole("button", { name: "Mark done: A recent bill" }));
+    await page.keyboard.press("Enter");
+    await expect(porting.getByRole("status").filter({ hasText: "Marked done: A recent bill." })).toBeVisible();
+    expect(sql<{ note: string; done: boolean }>(`select note, done_at is not null as done from number_port_steps where client_id = ${clientId} and step = 'bill'`)).toEqual([
+      { note: "The bill is with Ana", done: true },
+    ]);
 
     await page.context().clearCookies();
     await loginWithMfa(page, staff);
