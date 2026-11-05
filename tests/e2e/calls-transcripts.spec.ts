@@ -6,7 +6,7 @@ import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/ant
 import { type MockAccount, type MockSentence, startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
 import { ANTHROPIC_MOCK_PORT, APP_URL, TWILIO_MOCK_PORT } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { conversationOf, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedCallingClient, seedRecordingNumber } from "./users";
+import { conversationOf, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedCallingClient, seedRecordingNumber, transcriptIdSaved } from "./users";
 
 // Task R4b-3: a recorded call's transcript and AI summary. Twilio's signed requests (to the app, from the Twilio mock's account) record a
 // call in; the app asks the mock to write it out, and the thread says it is writing; Twilio's signed transcript callback brings the
@@ -54,6 +54,9 @@ async function recordedCall(account: MockAccount, number: string) {
   await expect.poll(() => account.transcripts.some((t) => t.source_sid === recording), { timeout: 10_000 }).toBe(true);
   const transcript = account.transcripts.find((t) => t.source_sid === recording);
   expect(transcript, "the app asked Twilio to write the recording out").toBeTruthy();
+  // C354: the mock has the request before the app has saved the id it answers with; a ready callback sent before then finds no call (it
+  // is dropped and only the engine tick's sweep would fetch the text), so it waits for the saved id
+  await expect.poll(() => transcriptIdSaved(transcript!.sid), { timeout: 10_000 }).toBe(true);
   return transcript!;
 }
 // Twilio's signed callback: the transcript is ready

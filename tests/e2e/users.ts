@@ -1981,6 +1981,14 @@ export async function seedRecordingNumber(clientId: number, ai: boolean): Promis
   if (ai) must(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "give the AI add-on");
 }
 
+// C354: whether the app has saved the transcript id Twilio answered with (requestTranscript, after Twilio's answer): Twilio's ready
+// callback finds its call by that id only
+export async function transcriptIdSaved(transcriptSid: string): Promise<boolean> {
+  const { data, error } = await adminClient().from("call_transcripts").select("call_id").eq("transcript_sid", transcriptSid).maybeSingle();
+  if (error) throw new Error(`could not read the transcript: ${error.code}`);
+  return data !== null;
+}
+
 // Task R4c-1: Ann (seedCallingClient) agreed to texts and asked something; the client's texting is A2P approved and `ai` gives it Stripe's
 // AI add-on, so Suggest reply shows; `service`: the Messaging Service (in the Twilio mock's account) a text goes through. Returns the
 // conversation's id.
