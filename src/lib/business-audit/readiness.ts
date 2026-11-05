@@ -81,7 +81,7 @@ export const NOT_KNOWN: Readonly<Record<RuleKey, string>> = {
 
 /**
  * The fixed sentences of page 2 (§7, §9.2-§9.4, §10.1, §11), word-tested here. The builder places the first group; AR-4b prints the rest:
- * `label` under the areas, `sheets` and `we_build` under the plan, and `closing` when the hours are shown (it names our assumed share),
+ * `label` after How we worked it out (§10.1), `sheets` and `we_build` under the plan, and `closing` when the hours are shown (it names our assumed share),
  * else `not_a_promise`. The formula line names no study (I1).
  */
 export const READINESS_WORDS = {

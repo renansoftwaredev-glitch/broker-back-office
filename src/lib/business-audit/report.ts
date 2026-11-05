@@ -52,7 +52,7 @@ export type AuditReport = {
   more: number;
   sources: SourceRef[];
   method: string;
-  // the gaps past the page's 6, on a second page, only when the reviewer ticked "Include the evidence page"
+  // the gaps past the page's 6, on a page of their own after the report (after page 2 when there is one), only when the reviewer ticked "Include the evidence page"
   evidence_page: { sentence: string; source: number }[] | null;
   // page 2, from a finished owner interview (AR-4a); absent from reports frozen before it, which read as before (`v` stays 1)
   readiness?: ReadinessPart | null;
@@ -155,11 +155,12 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
     const verified = isProposalSource(lowest);
     const source = verified ? cite({ name: `${lowest.tool} ${lowest.plan}, list price`, url: lowest.url, date: dayWords(lowest.checked), kind: "catalog price" }) : null;
     const price: Labelled = source === null ? { value: lowest.price_cents!, unit: "money", kind: "assumption" } : { value: lowest.price_cents!, unit: "money", kind: "sourced", source };
-    const planned = lowest.modules.filter((m) => modules[m].status !== "live");
+    // AR-4b fix round 1 (C379): a module still to come is named by no word here; its roadmap words ("the AI receptionist") are the proposal's
+    // and fail the report's own word check, which refused the freeze
     const reason = lowest.fit !== "replace" ? "kept: we connect to it"
       : !verified ? "not checked on the vendor's page"
       : source === null ? "price not verified"
-      : !isLive(modules, lowest.modules) ? `Replaced when ${planned.map((m) => modules[m].roadmap).join(" and ")} ship`
+      : !isLive(modules, lowest.modules) ? "replaced once ours is ready"
       : null;
     save.push({
       tool: t.name, seen_on: seenOn, price, unit: lowest.unit, per_user: lowest.per_user,

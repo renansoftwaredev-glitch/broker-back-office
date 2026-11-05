@@ -74,17 +74,14 @@ export function ReadinessPage({ part: p, business, preparedBy, sources, at, leve
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(8rem,100%),1fr))] gap-x-3 gap-y-1">
-          {p.areas.map((a) => (
-            <li key={a.key} className="flex items-start gap-1.5">
-              <Shape level={a.level} />
-              <span><b className="block font-semibold">{a.name}</b>{a.word}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="text-[0.8125rem] text-muted-foreground">{W.label(p.told_on)}</p>
-      </div>
+      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(8rem,100%),1fr))] gap-x-3 gap-y-1">
+        {p.areas.map((a) => (
+          <li key={a.key} className="flex items-start gap-1.5">
+            <Shape level={a.level} />
+            <span><b className="block font-semibold">{a.name}</b>{a.word}</span>
+          </li>
+        ))}
+      </ul>
 
       <section aria-labelledby={`${at}-plan-steps`} className="flex flex-col gap-2 border-t pt-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4">
@@ -125,6 +122,8 @@ export function ReadinessPage({ part: p, business, preparedBy, sources, at, leve
         <Part className="font-heading text-[0.9375rem] font-semibold">{W.method_heading}</Part>
         <p>{W.method}</p>
         {p.formula && <p className="text-muted-foreground">{p.formula}</p>}
+        {/* §10.1's order: after How we worked it out, before Not a promise and the sources (fix round 1, M1) */}
+        <p className="text-muted-foreground">{W.label(p.told_on)}</p>
         <p className="font-medium">{p.hours ? W.closing : W.not_a_promise}</p>
         <Part className="font-heading text-[0.9375rem] font-semibold">{W.sources}</Part>
         <ol className="list-decimal pl-5">

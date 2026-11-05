@@ -124,6 +124,7 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
   // the headline is one of the gains shown; it says so when that gain rests on an assumption (fix round 1, I3)
   const headline = largest ? r.gains.find((g) => g.estimate.conservative.value === largest.conservative.value && g.estimate.base.value === largest.base.value) : undefined;
   const pageTwo = new Set(r.readiness?.sources ?? []);
+  const pageOne = r.sources.flatMap((s, i) => (pageTwo.has(i + 1) ? [] : [{ s, n: i + 1 }]));
   return (
     <article data-sheet lang="en" className="flex min-w-0 flex-col rounded-xl border bg-card p-4 text-sm shadow-xs sm:p-8">
       {actions && <div data-print-hide className="mb-4 flex justify-end gap-2">{actions}</div>}
@@ -229,13 +230,16 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
       <footer className="mt-4 flex flex-col gap-1.5 text-[0.8125rem]">
         <p>{r.method}</p>
         {r.not_checked.length > 0 && <p className="text-muted-foreground">{`Not checked: ${r.not_checked.join("; ")}.`}</p>}
-        <Sub className="font-heading text-[0.9375rem] font-semibold">Sources</Sub>
-        {/* page 1's own sources and the evidence page's, each by its own number: page 2 lists its own (AR-4b, C373) */}
-        <ol className="list-decimal pl-5 sm:columns-2 sm:gap-8">
-          {r.sources.map((s, i) => (pageTwo.has(i + 1) ? null : (
-            <li key={i} value={i + 1} className="break-inside-avoid [overflow-wrap:anywhere]">{sourceLine(s)}</li>
-          )))}
-        </ol>
+        {/* page 1's own sources and the evidence page's, each by its own number: page 2 lists its own (AR-4b, C373); no heading when none
+            is page 1's (fix round 1, M3) */}
+        {pageOne.length > 0 && (
+          <>
+            <Sub className="font-heading text-[0.9375rem] font-semibold">Sources</Sub>
+            <ol className="list-decimal pl-5 sm:columns-2 sm:gap-8">
+              {pageOne.map(({ s, n }) => <li key={n} value={n} className="break-inside-avoid [overflow-wrap:anywhere]">{sourceLine(s)}</li>)}
+            </ol>
+          </>
+        )}
       </footer>
 
       {r.readiness && <ReadinessPage part={r.readiness} business={r.business} preparedBy={r.prepared_by} sources={r.sources} at={at} level={headingLevel} />}

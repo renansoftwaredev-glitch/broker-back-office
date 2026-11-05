@@ -80,7 +80,7 @@ export function FreezeForm({ clientId, auditId, gains, show, evidencePage, readi
       )}
       <label className="flex min-h-6 items-center gap-2 text-sm">
         <input type="checkbox" className="size-4" checked={evidence} onChange={(e) => choose(picked, e.target.checked, figures)} />
-        Include the evidence page (the gaps past the first 6, on a second page)
+        Include the evidence page (the gaps past the first 6, on a page of its own after the report)
       </label>
       <FormError id="freeze-error" message={error} />
       <p role="status" className="text-sm text-success empty:hidden">{frozen ? "The report is frozen." : ""}</p>
