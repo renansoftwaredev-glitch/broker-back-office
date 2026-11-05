@@ -80,6 +80,9 @@ describe("moneyTerms: money and offer terms, shared by every check", () => {
       "Join our club for big savings.", "Our spring sale is on.", "Get 20 off your first visit.", "We'll waive the service call.", "Get a bonus filter with every tune-up.",
       "Get a gift card with every install.", "Ask about cashback on installs.", "Get a great deal with every tune-up.", "Can I get it funded?", "Do you do tax credits?",
       "Do you have any sales?", "Ask about this month's offers.", "Is it on special?", "special financing", "our offers",
+      // each alternative's own case (mutants B1g, B1k, B2c, B2f)
+      "Interest-free for a year.", "What are your interest rates?", "You save when you join.", "Customers save all year.", "Offer valid through May.", "Offers end Friday.",
+      "Get a special price today.", "We have special rates for seniors.",
     ])
       expect(moneyTerms(text), text).toBe(true);
   });
