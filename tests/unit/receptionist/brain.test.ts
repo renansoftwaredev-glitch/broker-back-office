@@ -891,9 +891,9 @@ describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
     expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT, value: "+14155551234", address: "12 Main St, Apt 4" }]);
   });
 
-  it("C334: the address goes into the booking's notes even when it was also saved to the contact, as take_message carries it", () => {
+  it("C334: the address goes into the booking's notes, as take_message carries it; the contact's field is written on the same yes (fix round 5, EN569)", () => {
     const call = run([...address, ...book(3_000), turn("yes", 6_000)]);
-    expect(tools(call.commands).map((t) => t.name)).toEqual(["set_field", "find_times", "book"]);
+    expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book", "set_field"]);
     expect(booked(call.commands)[0]).toMatchObject({ address: "12 Main St, Apt 4" });
     // no address given: none in the booking
     expect(booked(run([...book(0), turn("yes", 3_000)]).commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT }]);

@@ -180,6 +180,7 @@ export function addressTurn(text: string): AddressTurn {
   if (street && !no) return "address";
   if (looking !== plain) return "stall";
   // fix rounds 3 and 4 (EN566 Nit 2, EN568 Minor 1): a refusal after a bare "hold on" or "wait" is a no ("Hold on, no, I don't want to")
-  if (rest !== looking) return REFUSAL.test(rest) ? "no" : "stall";
+  // fix round 5 (EN569 B1): a refusal that names a street is asked once more, never a no ("Wait, no, it's Elm Street")
+  if (rest !== looking) return REFUSAL.test(rest) && !street ? "no" : street ? "unclear" : "stall";
   return no && !street ? "no" : "unclear";
 }

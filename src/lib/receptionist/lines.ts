@@ -55,7 +55,8 @@ export const LINES = {
   // §8.4: times, the read-back and the booking are read by code, never the model
   times: (spoken: string[]) =>
     spoken.length === 1 ? `I have ${spoken[0]}.` : `I have ${spoken.slice(0, -1).join(", ")}${spoken.length > 2 ? "," : ""} or ${spoken.at(-1)}.`,
-  readBack: (when: string, service: string) => `That's ${when} for ${service}. Should I book it?`,
+  // fix round 5 (EN569): with the address the booking carries, so the caller's yes confirms it
+  readBack: (when: string, service: string, address?: string) => `That's ${when} for ${service}${address ? `, at ${address}` : ""}. Should I book it?`,
   booked: (when: string) => `You're booked for ${when}.`,
 } as const;
 

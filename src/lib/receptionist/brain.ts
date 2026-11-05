@@ -112,9 +112,11 @@ export type Event =
   | { type: "tick"; now: number }
   | { type: "hung_up"; now: number };
 
-type Pending = { name: "book"; choice: number; slot: Slot } | { name: "text_link"; input: { kind: "booking" | "reschedule" | "pay" }; serviceId: number | null };
+// fix round 5 (EN569): a booking's read-back holds the address the booking carries (null: none), which only the caller's yes to it confirms
+type Pending = { name: "book"; choice: number; slot: Slot; address: string | null } | { name: "text_link"; input: { kind: "booking" | "reschedule" | "pay" }; serviceId: number | null };
 // `mark`: the press-again prompt of the two-press key 1, whose end opens the second press's window (C2)
-type Line = { text: string; interruptible: boolean; mark?: "press_again" };
+// `stored`: the line as the turns keep it, when it holds the caller's own words (a read-back's address, masked as the caller's turns are, §8.7)
+type Line = { text: string; interruptible: boolean; mark?: "press_again"; stored?: string };
 export type State = {
   phase: "listening" | "thinking" | "ended";
   turns: Turn[];
@@ -201,9 +203,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
   const outcome = (o: ReceptionistOutcome) => {
     if (RANK[o] > RANK[s.outcome]) s.outcome = o;
   };
-  const say = (text: string, interruptible = true, mark?: Line["mark"]) => {
+  const say = (text: string, interruptible = true, mark?: Line["mark"], stored?: string) => {
     out.push({ type: "say", text, interruptible });
-    s.unplayed.push({ text, interruptible, ...(mark ? { mark } : {}) });
+    s.unplayed.push({ text, interruptible, ...(mark ? { mark } : {}), ...(stored !== undefined ? { stored } : {}) });
     s.quietSince = null;
   };
   // the model's answer in flight is dropped: the next answer is a new ask
@@ -222,14 +224,16 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     out.push({ type: "tool", request: r });
   };
   // `quietly`: the line said before it already tells the caller the team will follow up (m7)
-  const message = (quietly = false) => {
+  // `value`: what the message carries instead of the address in memory (fix round 5, EN569 B2: a call back's own words)
+  const message = (quietly = false, value?: string) => {
     // EN543 n3: a booking that waited for the keypad number never resumes after a message; EN544: the quiet price or deposit follow-up keeps it
     if (!quietly) s.bookAfter = null;
     if (s.messages >= LIMITS.messages) return quietly ? undefined : say(LINES.message);
     s.messages += 1;
     s.messageQuiet = quietly;
     // never refused for the action limit: the caller's way out; NI5: the address code took goes into the task's body (RXa-4)
-    request({ name: "take_message", input: {}, ...(s.address ? { value: s.address } : {}) }, false);
+    const carried = value ?? s.address;
+    request({ name: "take_message", input: {}, ...(carried ? { value: carried } : {}) }, false);
   };
   // §10.8, §10.10: a text only to a caller texting is allowed for, never after "that's not me"
   const texting = () => textRefusal({ texting: ctx.texting && !s.notMe, texts: s.texts }) === null;
@@ -306,7 +310,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       break;
 
     case "interrupted":
-      if (event.heard.trim()) s.turns.push({ who: "receptionist", text: event.heard.trim() });
+      // fix round 5 (EN569): a cut-off read-back keeps the caller's address masked, as their own turn is
+      if (event.heard.trim()) s.turns.push({ who: "receptionist", text: s.unplayed[0]?.stored !== undefined ? maskVoice(event.heard.trim()) : event.heard.trim() });
       s.unplayed = [];
       quiet();
       // R1-r: a keypad prompt the caller cut off never plays to its end: its 10 seconds start now
@@ -315,7 +320,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
 
     case "played": {
       const line = s.unplayed.shift();
-      if (line) s.turns.push({ who: "receptionist", text: line.text });
+      if (line) s.turns.push({ who: "receptionist", text: line.stored ?? line.text });
       // C2: the press-again prompt has played: the second press's 6 seconds start now
       if (line?.mark === "press_again" && s.key1Playing) {
         s.key1Playing = false;
@@ -385,8 +390,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         // message (never saved to the field, never booked)
         if (read === "call_back" || read === "call_back_address") {
           s.collecting = null;
-          if (read === "call_back_address") s.address = event.text.trim();
-          message();
+          message(false, read === "call_back_address" ? event.text.trim() : undefined);
           break;
         }
         // C345: a booking at the caller's address waited for it, and the turn is no address: a no is a message (staff call back); anything
@@ -408,11 +412,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           ask();
           break;
         }
-        // RXb-3 (NI5): the address is kept for the message, and saved to the contact's field where set_field's rules allow (code's own
-        // request: the database fills a blank field, notes a filled one for staff); the caller hears "Thanks."
+        // RXb-3 (NI5): the address is kept for the message and the booking's read-back; the caller hears "Thanks." Fix round 5 (EN569): the
+        // contact's field is written only after the caller's yes to a read-back that holds it (in the booking's yes below)
         s.address = event.text.trim();
         say(LINES.thanks);
-        if (fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null) request({ name: "set_field", input: { key: ADDRESS_FIELD, value: s.address } });
         // C345: the booking that waited for it goes on to its read-back
         const choice = s.bookAfter;
         s.bookAfter = null;
@@ -431,10 +434,17 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           // C312: a call with no contact books with the number the caller typed (RXb-1 makes or matches the contact from it); C334: the
           // address the caller gave goes into the visit's notes, as take_message carries it into the message (NI5)
           request({ name: "book", input: { choice: pending.choice }, slot: pending.slot, ...(ctx.contact === null && s.keypad ? { value: s.keypad } : {}),
-            ...(s.address ? { address: s.address } : {}) });
+            ...(pending.address ? { address: pending.address } : {}) });
+          // fix round 5 (EN569): the address the caller just confirmed is written to the contact's field where set_field's rules allow (code's
+          // own request: the database fills a blank field, notes a filled one for staff); never before this yes
+          if (pending.address && fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null)
+            request({ name: "set_field", input: { key: ADDRESS_FIELD, value: pending.address } });
         } else request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskVoice(event.text) });
         break;
       }
+      // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the
+      // next booking asks for it again
+      if (pending?.name === "book" && pending.address !== null) s.address = null;
       const who = identityQuestion(event.text);
       if (who) {
         say(who === "ai" ? LINES.ai(ctx.business) : LINES.person(ctx.business));
@@ -682,8 +692,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     if (slot.fee ?? feeService(ctx.services, slot.serviceId)) say(LINES.fee);
     // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken), else "your visit"
     const name = serviceName(ctx.services, slot.serviceId);
-    say(LINES.readBack(spokenTime(slot.start, ctx.zone, new Date(now)), name !== null && wordProblem(name, ctx.business) === null ? name : "your visit"));
-    s.pending = { name: "book", choice, slot };
+    // fix round 5 (EN569): the read-back holds the address the booking carries, so the caller's yes confirms it (the turns keep it masked)
+    const when = spokenTime(slot.start, ctx.zone, new Date(now));
+    const what = name !== null && wordProblem(name, ctx.business) === null ? name : "your visit";
+    const where = s.address;
+    say(LINES.readBack(when, what, where ?? undefined), true, undefined, where !== null ? LINES.readBack(when, what, maskVoice(where)) : undefined);
+    s.pending = { name: "book", choice, slot, address: where };
   }
 
   // key 1 as the menu's: the on-call team, or on gas templates the two-press flow (§9.2, C2, C4, I2)
