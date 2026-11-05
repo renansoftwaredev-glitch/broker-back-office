@@ -109,6 +109,7 @@ export function sourceWords(sources: unknown, firstName: string | null): string[
     "stage.name": "The deal's stage",
     "business.name": "The business's name",
     "business.hours": "The business hours",
+    "business.knowledge": "The receptionist's knowledge", // Task RXc-4
   };
   return s.keys.flatMap((key) => (typeof key === "string" && Object.hasOwn(words, key) ? [words[key]!] : []));
 }

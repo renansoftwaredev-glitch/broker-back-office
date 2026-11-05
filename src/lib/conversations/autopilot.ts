@@ -16,6 +16,8 @@
 //  * Auto-suggest (the switch on, and Auto-pilot not answering): one "reply" suggestion for the composer, stored with its nonce; nothing sent.
 //  * Task RXc-2 (spec rx-receptionist-spec.md §8.6): a handover for "unsure" also notes the burst's texts as a knowledge gap (masked, by the
 //    receptionist's one gap writer), after the handover and beside it: a note that fails is logged and changes nothing Auto-pilot does or sends.
+//  * Task RXc-4 (spec §8.6): its model call also reads the receptionist's knowledge (loadKnowledge: the facts read live, never a price, the
+//    entries that are on, checked again, within the budget), as data inside the input tags (runAiStep's "business.knowledge").
 // Logs are codes and ids only.
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
@@ -28,6 +30,7 @@ import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import type { Providers } from "@/lib/automation/run";
 import type { Database } from "@/lib/database.types";
 import { noteGap } from "@/lib/receptionist/gaps";
+import { loadKnowledge } from "@/lib/receptionist/knowledge";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem } from "./autopilot-rules";
@@ -187,9 +190,11 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     const requestId = autoRequestId(row.client_id, newest.id);
     if ((must(await db.select("messages", "id").eq("request_id", requestId).limit(1), "check the reply") as unknown[]).length > 0) return "skipped"; // a claim before this one answered
     if (blocked === "AI_CAP_REACHED" || !(await take())) return handover("used_up");
+    // Task RXc-4: the receptionist's knowledge through its own loader (a failed read throws: the claim is tried again, never answered without it)
+    const asked = { ...autoInput, "business.knowledge": await loadKnowledge(db, { business: client.name, timeZone: client.timezone }) };
     let out: Awaited<ReturnType<typeof runAiStep>>;
     try {
-      out = await runAiStep({ kind: "autopilot", input: autoInput, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
+      out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
     } catch (failure) {
       if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
       if (failure.usage) await spent(failure.usage);
@@ -217,7 +222,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         ...(newest.client_number && { from: newest.client_number }), // from the number the contact texted
         aiAssist: "auto",
         replyTo: newest.id, // review I3: a team member's reply since stops it, under the send lock
-        aiSources: { keys: Object.keys(autoInput), messages: threadIds(lines) }, // review m1: the messages the AI read
+        aiSources: { keys: Object.keys(asked), messages: threadIds(lines) }, // review m1: the messages the AI read
       },
       { sms: providers.sms },
     );

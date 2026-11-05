@@ -25,6 +25,8 @@ export type AiInputKey = (typeof AI_INPUT_KEYS)[number];
 // step offers as ticks: a workflow never reads a thread.
 // Task R4c-2: business.hours (open now or when it opens next, and the week), so a reply never promises a time outside them
 export const REPLY_INPUT_KEYS = ["thread.messages", "contact.first_name", "stage.name", "business.name", "business.hours"] as const;
+// Task RXc-4 (spec rx-receptionist-spec.md §8.6): Auto-pilot also reads the receptionist's knowledge (loadKnowledge); a suggested reply does not
+export const AUTOPILOT_INPUT_KEYS = [...REPLY_INPUT_KEYS, "business.knowledge"] as const;
 const AI_SOURCE_WORDS = { "review.comment": "the review", "message.last_inbound": "their last message" } as const;
 export function aiLabels(value: string): string[] | null {
   const labels = value.split(",").map((label) => label.trim().toLowerCase());
