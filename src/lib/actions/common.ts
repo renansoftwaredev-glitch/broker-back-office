@@ -351,6 +351,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task RXb-2 (internal, kept on the session's actions): a text on a call the database refused (the caller then hears it can't be texted now)
   RC027: "Texts go only to a caller whose number is confirmed.",
   RC028: "There is no link to send for that request.",
+  // RXb-2 fix round 1 (EN556 I1, N5; internal)
+  RC029: "Texts on a call go only through the phone account the call came in on.",
+  RC030: "A visit at the caller's address needs the address first.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

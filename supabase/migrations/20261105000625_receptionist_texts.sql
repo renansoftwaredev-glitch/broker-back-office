@@ -9,7 +9,9 @@
 --  * public.receptionist_text_begin (service role): the yes and the link, for the receptionist's live text tool. A live session of this client
 --    at its socket's generation (RC023), never a funding or healthcare client (RC001), the call's own contact (RC021), a caller Twilio
 --    attested exactly (TN-Validation-Passed-A) whose contact's phone is the call's From (RC027), on a number whose texting campaign lists
---    phone-call sign-ups (text_optin_listed, RC019), and a link to send (RC028): the service's booking page, else the default one; the
+--    phone-call sign-ups (text_optin_listed, RC019), a client that texts through that number's own phone account, Twilio (fix round 1,
+--    EN556 I1: GoHighLevel would send it from another number under another campaign; RC029), and a link to send (RC028): the service's
+--    booking page, else the default one; the
 --    caller's next visit that can still move; their visit waiting for its deposit. Answers the number to text from (the one the call came in
 --    on, Nm4), the business and the link's path or visit.
 --  * private.send_gate (10 arguments) re-created from its newest body (20261030180200_health_privacy.sql), gate 3 only: a send carrying
@@ -23,13 +25,16 @@
 --    the gate's send, under the contact's lock (NI3).
 --  * public.receptionist_text_held (service role): on any hold or block, the team task with the request (what was asked for, which link),
 --    once a call and kind, for the contact's owner, else the person who takes the receptionist's messages, else the agency's first owner; no
---    due date (EN545). Nothing is queued to send later (NI3).
+--    due date (EN545). Nothing is queued to send later (NI3). Fix round 1 (EN556 M3): also for a session that ended after its yes was kept
+--    (the caller said yes and hung up before the text could go), at any generation; it makes only the task, never a send.
 --  * public.receptionist_texts_page (service role, for the public page /b/<booking slug>/texts that the texting campaign cites, Nm5, read as
 --    the booking page reads its own: anon executes proposal_view only, Ruling 52): the business's name, and nothing else; null for an unknown
---    slug, a client in Deleted, a funding, credit-repair or healthcare client.
+--    slug, a client in Deleted, a funding, credit-repair or healthcare client, or one with no receptionist set up (fix round 1, EN556 M2: no
+--    settings row).
 --  * Carry C345: public.receptionist_find_times re-made (a new column, so dropped first) with `address`, a time on a customer-address
 --    calendar, so the receptionist asks for the address before the read-back; public.receptionist_book re-created from its newest body
---    (20261104180214_receptionist_booking.sql) refuses such a calendar with no address (BK005, as the booking page). Grants restated.
+--    (20261104180214_receptionist_booking.sql) refuses such a calendar with no address (RC030, fix round 1 EN556 N5: BK005's words name a
+--    contact). Grants restated.
 -- Every refusal raises its code (CODE_MESSAGES) and writes nothing.
 
 -- ---------------------------------------------------------------- the call's yes
@@ -52,8 +57,8 @@ alter table private.receptionist_text_consents enable row level security; -- no 
 revoke all on private.receptionist_text_consents from public, anon, authenticated, service_role;
 
 -- The gate's check of a receptionist's text: the call's yes for this contact and the phone it goes to (a contact with no phone matches none),
--- its session not ended and its call not over, fewer than 3 texts sent (only receptionist_text_begin writes a yes, and only for a live
--- session's own contact).
+-- its session a live call's (never a test's; fix round 1, EN556 N1), not ended and its call not over, fewer than 3 texts sent (only
+-- receptionist_text_begin writes a yes, and only for a live session's own contact).
 create function private.receptionist_text_ok(p_client_id bigint, p_contact_id bigint, p_phone text, p_session uuid) returns boolean
 language sql stable set search_path = ''
 as $$
@@ -62,7 +67,7 @@ as $$
     join public.receptionist_sessions s on s.id = t.session_id and s.client_id = t.client_id
     join public.calls c on c.id = s.call_id and c.client_id = s.client_id
     where t.client_id = p_client_id and t.session_id = p_session and t.contact_id = p_contact_id
-      and s.ended_at is null and c.duration_seconds is null
+      and s.kind = 'live' and s.ended_at is null and c.duration_seconds is null
       and t.phone_sha256 = private.phone_hash(p_phone) and t.texts_sent < 3);
 $$;
 revoke execute on function private.receptionist_text_ok(bigint, bigint, text, uuid) from public, anon, authenticated, service_role;
@@ -663,6 +668,12 @@ begin
   if not coalesce(v_number.text_optin_listed, false) then
     raise exception 'Texts need the texting campaign to list phone-call sign-ups first.' using errcode = 'RC019';
   end if;
+  -- Fix round 1 (EN556 I1, Nm4): the text goes from the number the call came in on, so only through that number's own phone account
+  -- (phone_numbers are Twilio's); a client texting through GoHighLevel would send it from GoHighLevel's number, under a campaign nobody
+  -- checked lists phone-call sign-ups
+  if not exists (select 1 from public.messaging_settings m where m.client_id = p_client_id and m.sms_provider = 'twilio') then
+    raise exception 'Texts on a call go only through the phone account the call came in on.' using errcode = 'RC029';
+  end if;
   if p_kind = 'booking' then
     -- the service's own booking page, else the client's default one, on the app's own address
     select '/b/' || c.booking_slug || '/' || k.slug into v_path
@@ -713,7 +724,18 @@ begin
   if p_client_id is null or p_session is null or p_gen is null or p_kind is null or p_kind not in ('booking', 'reschedule', 'pay') then
     raise exception 'a client, a session and its generation, and a link' using errcode = '22023';
   end if;
-  s := private.receptionist_live(p_client_id, p_session, p_gen);
+  begin
+    s := private.receptionist_live(p_client_id, p_session, p_gen);
+  exception when sqlstate 'RC023' then
+    -- fix round 1 (EN556 M3): the call ended after its yes was kept (the caller said yes and hung up before the text could go): the task is
+    -- still made, at any generation; only the task, never a send (the gate refuses an ended session)
+    select x.* into s from public.receptionist_sessions x join public.clients c on c.id = x.client_id
+    where x.id = p_session and x.client_id = p_client_id and x.kind = 'live' and x.ended_at is not null and c.deleted_at is null
+      and exists (select 1 from private.receptionist_text_consents t where t.client_id = p_client_id and t.session_id = x.id and t.at <= x.ended_at);
+    if not found then
+      raise exception 'This call has ended.' using errcode = 'RC023';
+    end if;
+  end;
   insert into public.tasks (client_id, contact_id, title, due_at, assignee_user_id, engine_key)
   select p_client_id, k.id,
          format('Follow up with %s: on a call, they asked for a text with %s, and it could not be sent.', coalesce(nullif(btrim(k.first_name), ''), 'the caller'),
@@ -744,7 +766,8 @@ as $$
   select jsonb_build_object('business', c.name)
   from public.clients c
   where p_slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and c.booking_slug = p_slug and c.deleted_at is null
-    and not private.status_only_sms(c.id) and not private.pack_hipaa(c.id);
+    and not private.status_only_sms(c.id) and not private.pack_hipaa(c.id)
+    and exists (select 1 from public.receptionist_settings r where r.client_id = c.id);
 $$;
 revoke execute on function public.receptionist_texts_page(text) from public, anon, authenticated;
 grant execute on function public.receptionist_texts_page(text) to service_role;
@@ -806,7 +829,7 @@ $$;
 revoke execute on function public.receptionist_find_times(bigint, uuid, int, bigint, date) from public, anon, authenticated;
 grant execute on function public.receptionist_find_times(bigint, uuid, int, bigint, date) to service_role;
 
--- As in 20261104180214_receptionist_booking.sql (EN548's body), with the address a customer-address calendar needs (BK005, marked).
+-- As in 20261104180214_receptionist_booking.sql (EN548's body), with the address a customer-address calendar needs (RC030, marked).
 create or replace function public.receptionist_book(p_client_id bigint, p_session uuid, p_gen int, p_calendar bigint, p_starts_at timestamptz,
                                          p_service bigint, p_phone text, p_address text) returns bigint
 language plpgsql security definer set search_path = ''
@@ -843,9 +866,9 @@ begin
              and (v.deposit_cents is not null or v.deposit_percent_bp is not null)) then
     raise exception 'A visit with a deposit is booked on the booking page.' using errcode = 'RC025';
   end if;
-  -- Carry C345 (EN550): a visit at the caller's address is booked only with it, as the booking page asks for it (BK005)
+  -- Carry C345 (EN550): a visit at the caller's address is booked only with it, as the booking page asks for it (RC030, fix round 1 EN556 N5)
   if c.location_kind = 'customer_address' and v_address is null then
-    raise exception 'the address for a visit at the caller''s' using errcode = 'BK005';
+    raise exception 'A visit at the caller''s address needs the address first.' using errcode = 'RC030';
   end if;
 
   -- the call's own contact, which is the session's; a call with none takes the number typed (C312)

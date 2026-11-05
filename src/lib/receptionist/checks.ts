@@ -148,3 +148,11 @@ export const saidYes = (text: string) => YES.test(text) && !NO.test(text.replace
 /** Carry C345 [A]: the caller gave no address when asked for one: a no word ("no", "I'd rather not", "I don't know it") in a turn with no
  *  digit (an address holds its number). */
 export const noAddress = (text: string) => !/\d/.test(text) && NO.test(text.replace(/[’]/g, "'"));
+// Fix round 1 (EN556 M1) [A]: the caller is looking the address up ("hold on", "wait, let me check", "one sec"): no digit yet
+const STALL = /\b(?:hold on|hang on|wait|one sec(?:ond)?|just a sec(?:ond)?|one moment|just a moment|give me a (?:sec|second|minute|moment)|let me (?:check|look|find|see))\b/i;
+export const addressStall = (text: string) => !/\d/.test(text) && STALL.test(text);
+// ponytail: a short list of street words (no "way", "drive", "court" or "place": "no way", "I'll drive", "in court", "my place"); a street
+// with none of them and no number is asked for again once
+const STREET = /\b(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|route|rte|highway|hwy|parkway|pkwy|circle|terrace|trail|apartment|apt|suite|farm|ranch)\b/i;
+/** Fix round 1 (EN556 M1): a turn that reads as an address: a digit or a street word, whatever else it says. */
+export const addressLike = (text: string) => /\d/.test(text) || STREET.test(text);

@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, noAddress, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
+import { addressLike, addressStall, asksForPersonVoice, identityQuestion, lifeSafety, moneyQuestion, noAddress, notMe, saidYes, sentenceProblem, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -146,6 +146,7 @@ export type State = {
   keypadRetried: boolean;
   bookAfter: number | null;
   address: string | null;
+  addressAskedAgain: boolean; // fix round 1 (EN556 M1): the address for a booking was asked for a second time
   notMe: boolean; // §10.10: the caller said the record caller ID found is not theirs: no name, no writes to it, no texts
   dropped: boolean; // R2: this ask's sentence came while the caller was speaking and was not said
   pending: Pending | null; // a read-back or a text offer waiting for the caller's yes
@@ -166,7 +167,7 @@ export type State = {
 export const initialState = (): State => ({
   phase: "listening", turns: [], unplayed: [], callerSpeaking: false, callerTurns: 0, ask: 0, askedAt: 0, answered: false, sentences: 0, chars: 0,
   momentSaid: false, quietSince: null, stillThere: false, cardRun: "", dangerSaid: false, lifeSafety: false, key1Playing: false, key1At: null, collecting: null,
-  letGo: false, lastDigitAt: null, heldKey1At: null, keypad: null, keypadRetried: false, bookAfter: null, address: null, notMe: false, pending: null, dropped: false, waiting: [], slots: [],
+  letGo: false, lastDigitAt: null, heldKey1At: null, keypad: null, keypadRetried: false, bookAfter: null, address: null, addressAskedAgain: false, notMe: false, pending: null, dropped: false, waiting: [], slots: [],
   booking: null, actions: 0, booked: 0, messages: 0, messageQuiet: false, texts: 0, gaps: [], quietGaps: 0, wrapped: false, outcome: "answered",
 });
 
@@ -373,12 +374,21 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // EN543 n2: before the address, so a denial in the address turn is never saved as the address
       if (notMe(event.text, ctx.caller.firstName)) s.notMe = true;
       if (address) {
-        s.collecting = null;
-        // C345: a booking at the caller's address waited for it, and the caller gave none: no booking; staff call back (a message)
-        if (s.bookAfter !== null && noAddress(event.text)) {
+        // fix round 1 (EN556 M1): the caller is looking it up: the address stays open, and nothing is said over them
+        if (addressStall(event.text)) break;
+        // C345: a booking at the caller's address waited for it, and the turn is no address: a no is a message (staff call back); anything
+        // else is asked for once more, then a message. No booking either way
+        if (s.bookAfter !== null && !addressLike(event.text)) {
+          if (!noAddress(event.text) && !s.addressAskedAgain) {
+            s.addressAskedAgain = true;
+            say(LINES.address);
+            break;
+          }
+          s.collecting = null;
           message();
           break;
         }
+        s.collecting = null;
         // RXb-3 (NI5): the address is kept for the message, and saved to the contact's field where set_field's rules allow (code's own
         // request: the database fills a blank field, notes a filled one for staff); the caller hears "Thanks." either way
         s.address = event.text.trim();
@@ -642,6 +652,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     if (slot.address && s.address === null) {
       s.bookAfter = choice;
       s.collecting = { kind: "address" };
+      s.addressAskedAgain = false;
       return say(LINES.address);
     }
     // EN547 m2: the fee the database read with the time; a dry run's time has none, so the call's services decide

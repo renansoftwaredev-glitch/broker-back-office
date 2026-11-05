@@ -1005,8 +1005,11 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(tools(twice.commands).map((t) => t.name)).toEqual(["find_times", "take_message"]);
     expect(twice.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.message]);
     expect(twice.state.address).toBeNull();
-    // a new booking's address gets its own second ask
-    expect(run([...homeTimes(), turn("Why?", 4_000), turn("12 Main Street", 5_000)]).state.address).toBe("12 Main Street");
+    // the time asked for again on the same call: its address gets its own second ask
+    const retry = run([...homeTimes(), turn("Why?", 4_000), turn("no", 4_500), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(4_600) },
+      turn("Fine, book Tuesday at 9 after all", 5_000), modelTool("book", { choice: 1 }, 5_500), turn("What for?", 6_000)]);
+    expect(retry.said.slice(-2)).toEqual([LINES.address, LINES.address]);
+    expect(retry.state.collecting).toEqual({ kind: "address" });
   });
 
   it("a street word makes an address even with no digit or with a no word in it", () => {
