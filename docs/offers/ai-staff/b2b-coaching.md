@@ -18,7 +18,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | FD-3 | New-lead reply and application forms | A lead from your website, your ad forms or the application forms we build for you gets a text and an email reply, your team gets an alert and a call task, and the follow-ups stop once they reply or book. | H | | |
 | FD-4 | Call booking and reminders | Leads book a call on your booking page, get a confirmation and reminders 3 days, 1 day and 2 hours before, with links to reschedule or cancel. | S | | |
 | FD-5 | No-show recovery | A lead who misses a booked call gets a friendly text an hour later, then an email and a rebook link over the next days, with call tasks for your team. | S | | |
-| FD-6 | AI receptionist, day and night | Answers every call by voice, books calls, takes messages and puts urgent calls through to the person on call. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
+| FD-6 | AI receptionist, day and night | Answers your calls by voice, day and night: books calls, takes messages and puts urgent calls through to the person on call. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
 | | **Front Desk total** | 6 workflows | | **$1,997** | **$497** |
 | **SA** | **SALES ASSISTANT** | **Moves every lead from first call to signed client.** | | | |
 | SA-1 | Sales board and stalled-deal tasks | Your board from lead to call booked, proposal and won, and a task for your team when a deal stalls. | H | | |
@@ -37,7 +37,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | BC-6 | Receipt when paid | Every payment gets an emailed receipt. | S | | |
 | | **Billing Clerk total** | 6 workflows | | **$1,497** | **$197** |
 | **OM** | **OFFICE MANAGER** | **Keeps the team on track and your reviews coming in.** | | | |
-| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the right person, and owners get one email each morning with what happened. | S | | |
+| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the person you choose, and owners get one email each morning with what happened. | S | | |
 | OM-2 | Onboarding to-dos | When a client reaches an onboarding step, that step's to-do list is added for your team, with due dates. | H | | |
 | OM-3 | Renewal and contract-end reminders | Before a contract or yearly plan renews or ends, the client gets a notice and your team gets a renewal task. | H | | |
 | OM-4 | Review and testimonial requests | When a project or program is marked complete, the client is asked for a review by text, then by email if they have not left one. | S | | |

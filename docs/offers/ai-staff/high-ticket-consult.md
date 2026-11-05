@@ -18,7 +18,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | FD-3 | New-inquiry reply and intake forms | An inquiry from your website, your ad forms or the intake forms we build for you gets a text and an email reply, your team gets an alert and a call task, and the follow-ups stop once they reply or book. | H | | |
 | FD-4 | Consult booking and reminders | Prospects book a consult on your booking page, get a confirmation and reminders 3 days, 1 day and 2 hours before, with links to reschedule or cancel. | S | | |
 | FD-5 | Consult no-show rebook | A prospect who misses a consult gets a friendly text an hour later, then an email and a rebook link over the next days, with call tasks for your team. | S | | |
-| FD-6 | AI receptionist, day and night | Answers every call by voice, books consults, takes messages and puts urgent calls through to the person on call. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
+| FD-6 | AI receptionist, day and night | Answers your calls by voice, day and night: books consults, takes messages and puts urgent calls through to the person on call. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
 | | **Front Desk total** | 6 workflows | | **$1,997** | **$497** |
 | **SA** | **SALES ASSISTANT** | **Moves every inquiry from first call to signed.** | | | |
 | SA-1 | Intake board and stalled-inquiry tasks | Your board from inquiry to signed, with a conflict-check step for law firms, and a task for your team when an inquiry stalls. | H | | |
@@ -37,7 +37,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | BC-6 | Receipt when paid | Every payment gets an emailed receipt. | S | | |
 | | **Billing Clerk total** | 6 workflows | | **$1,497** | **$197** |
 | **OM** | **OFFICE MANAGER** | **Keeps the team on track and your reviews coming in.** | | | |
-| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the right person, and owners get one email each morning with what happened. | S | | |
+| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the person you choose, and owners get one email each morning with what happened. | S | | |
 | OM-2 | File checklists | When a matter or file reaches a stage, that stage's to-do list is added for your team, with due dates. | H | | |
 | OM-3 | Key dates and renewals | Policy renewals, closing anniversaries, yearly check-ins and the deadlines you enter on a file each get reminders to the client or your team. | H | | |
 | OM-4 | Review requests | When you move a past client to the review step, they are asked for a review by text, then by email if they have not left one. | S | | |

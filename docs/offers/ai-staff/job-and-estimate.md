@@ -18,7 +18,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | FD-3 | New-lead reply and forms | A lead from your website, your ad forms or the quote and service request forms we build for you gets a text and an email reply, your team gets an alert and a call task, and the follow-ups stop once they reply or book. | H | | |
 | FD-4 | Online booking and reminders | Customers book an estimate or service visit on your booking page, get a confirmation and reminders 3 days, 1 day and 2 hours before, with links to reschedule or cancel. | S | | |
 | FD-5 | Missed-visit rebook | When nobody was home, the customer gets a text an hour later, then an email and a rebook link over the next days, with call tasks for your team. | S | | |
-| FD-6 | AI receptionist, day and night | Answers every call by voice, books visits, takes messages and puts emergency calls through to your on-call tech. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
+| FD-6 | AI receptionist, day and night | Answers your calls by voice, day and night: books visits, takes messages and puts emergency calls through to your on-call tech. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
 | | **Front Desk total** | 6 workflows | | **$1,997** | **$497** |
 | **SA** | **SALES ASSISTANT** | **Keeps every job moving from lead to sold.** | | | |
 | SA-1 | Job board and stalled-job tasks | Your board set to your stages, from new lead to paid, synced with your field-service software if you use one, and a task for your team when a job sits too long in one stage. | H | | |
@@ -33,11 +33,11 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | BC-2 | Due-date reminders | An email 3 days before an invoice is due and on the day it is due. | S | | |
 | BC-3 | Past-due chaser | Past-due invoices get texts on day 0, 6 and 13, then a call task and an alert at 30 days. Invoices of $500 or more alert your team at once. | S | | |
 | BC-4 | Payment plans and maintenance plans | Split a big job into up to 24 payments with an optional deposit, and bill maintenance plans to the card on file, with a reminder before each charge. | H | | |
-| BC-5 | Pay link when the job is done | When a job is marked done, the customer gets the invoice and a pay link, with reminders until it is paid. | S | | |
+| BC-5 | Pay link when the job is done | When a job is marked done, the customer gets the invoice and a pay link, then reminders. | S | | |
 | BC-6 | Receipt when paid | Every payment gets an emailed receipt. | S | | |
 | | **Billing Clerk total** | 6 workflows | | **$1,497** | **$197** |
 | **OM** | **OFFICE MANAGER** | **Keeps the team on track and your reviews coming in.** | | | |
-| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the right person, and owners get one email each morning with what happened. | S | | |
+| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the person you choose, and owners get one email each morning with what happened. | S | | |
 | OM-2 | Job checklists | When a job reaches a stage, that stage's to-do list is added for your team, with due dates. | H | | |
 | OM-3 | Tune-up, renewal and warranty reminders | Maintenance-plan customers get a text when their next tune-up is due, with a call task if they do not book. Yearly plans get a renewal notice 30 days ahead, and any date you keep, such as a warranty end, gets its reminder. | H | | |
 | OM-4 | Review requests | After a job is paid, the customer is asked for a review by text, then by email if they have not left one. | S | | |

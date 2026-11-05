@@ -26,7 +26,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | FD-3 | Rental inquiry reply and applications | An inquiry from your website or listing gets a text and an email reply with your online application form, and your team gets an alert and a call task. Screening and approval decisions stay with you. | H | | |
 | FD-4 | Showing booking and reminders | Prospects book a showing on your booking page, get a confirmation and reminders 3 days, 1 day and 2 hours before, with links to reschedule or cancel. | S | | |
 | FD-5 | Showing no-show rebook | A prospect who misses a showing gets a friendly text an hour later, then an email and a rebook link over the next days, with call tasks for your team. | S | | |
-| FD-6 | AI receptionist, day and night | Answers every call by voice, books showings, takes messages and puts emergency repair calls through to the person on call. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
+| FD-6 | AI receptionist, day and night | Answers your calls by voice, day and night: books showings, takes messages and puts emergency repair calls through to the person on call. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
 | | **Front Desk total** | 6 workflows | | **$1,997** | **$497** |
 | **BC** | **BILLING CLERK** | **Bills rent, chases it and says thank you.** | | | |
 | BC-1 | Rent invoices every month | Each lease gets its rent invoice every month with a pay link, paid online. | S | | |

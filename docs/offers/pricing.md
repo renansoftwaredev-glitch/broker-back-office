@@ -48,7 +48,7 @@ Everything Trifecta sells. Our cost includes people time at $50 an hour and card
 | Rush build | — | +25% of the setup or build fee (half the time); +50% (under 72 hours) | same hours | 52–68% (setup or build) | [A] §5.2 |
 | Extra work beyond included hours | $125 an hour | — | $50 an hour | 60% | Approved (decision 8) |
 
-Terms for all of it: month-to-month, 30 days' notice; annual prepay 2 months free on monthly fees (approved); setup and build fees are not discounted.
+Terms for all of it: month-to-month, 30 days' notice; annual prepay 2 months free on monthly fees (approved); setup and build fees are not discounted, with one named exception: the AI readiness audit's $497, when sold alone, is credited in full toward a role build signed within 60 days (Renan 2026-11-05, EN561) [A, re-check after the first 5–10 clients].
 
 ---
 

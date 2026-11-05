@@ -18,7 +18,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | FD-3 | Trial and tour inquiry reply, with forms | An inquiry from your website, your ad forms or the trial and waiver forms we build for you gets a text and an email reply, your team gets an alert and a call task, and the follow-ups stop once they reply or book. | H | | |
 | FD-4 | Class, tour and trial booking with reminders | Members book classes up to the seats you set, and leads book tours, trials or intro sessions; each gets a confirmation and reminders, with links to reschedule or cancel. | S | | |
 | FD-5 | No-show rebook | A lead who misses a tour or trial gets a friendly text an hour later, then an email and a rebook link over the next days, with call tasks for your team. | S | | |
-| FD-6 | AI receptionist, day and night | Answers every call by voice, books tours and trials, takes messages and puts urgent calls through to the person on duty. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
+| FD-6 | AI receptionist, day and night | Answers your calls by voice, day and night: books tours and trials, takes messages and puts urgent calls through to the person on duty. Voicemails are written out with a short summary, and AI answers texts after you close. | H | | |
 | | **Front Desk total** | 6 workflows | | **$1,997** | **$497** |
 | **SA** | **SALES ASSISTANT** | **Turns leads into members and keeps them.** | | | |
 | SA-1 | Membership board and stalled-lead tasks | Your board from lead to tour or trial to joined, and a task for your team when a lead stalls. | H | | |
@@ -37,7 +37,7 @@ Office work, done by job title. Add one role or several to your Trifecta CRM. We
 | BC-6 | Receipt when paid | Every payment gets an emailed receipt. | S | | |
 | | **Billing Clerk total** | 6 workflows | | **$1,497** | **$197** |
 | **OM** | **OFFICE MANAGER** | **Keeps the team on track and your reviews coming in.** | | | |
-| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the right person, and owners get one email each morning with what happened. | S | | |
+| OM-1 | Task list and daily summary | Every follow-up lands as a task with a due time for the person you choose, and owners get one email each morning with what happened. | S | | |
 | OM-2 | New-member onboarding to-dos | When a member joins, your team gets the onboarding to-do list for each step, with due dates. | H | | |
 | OM-3 | Check-ins when a member stops coming | With your gym software connected, a member who has not visited for the days you choose gets a check-in, and your team gets a call task. | H | | |
 | OM-4 | Review requests | When your team marks a new member's milestone, the member is asked for a review by text, then by email if they have not left one. | S | | |
