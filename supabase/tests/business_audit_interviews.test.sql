@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(108);
+select plan(111);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -110,6 +110,17 @@ $$;
 -- n keys spelled in letters only (aa, ab, ... the shape allows no digit in a key), each holding the value given
 create function pg_temp.keys(p_n int, p_value jsonb) returns jsonb language sql as $$
   select jsonb_object_agg(chr(97 + i / 26) || chr(97 + i % 26), p_value) from generate_series(0, p_n - 1) i
+$$;
+-- Task AR-2 (C359): the interview's answer keys, as AR-3a's registry lists them (ANSWER_KEYS); the save refuses any other key
+create function pg_temp.answer_keys() returns text[] language sql as $$
+  select array['office_hours_week', 'wage', 'tasks', 'hours_answering', 'hours_call_backs', 'hours_messages', 'hours_new_leads', 'hours_scheduling',
+               'hours_quotes', 'hours_billing', 'hours_reviews', 'hours_repeat', 'hours_admin', 'hours_bookkeeping', 'hours_money_reports',
+               'hours_residents', 'first_task', 'message_channels', 'business_line', 'customer_records', 'card_payments', 'accounting', 'list_export',
+               'marketing_consent', 'price_list', 'review_link', 'handover_person', 'approver', 'accountant', 'kickoff', 'goal']
+$$;
+-- the first n of those keys, each holding the value given
+create function pg_temp.listed(p_n int, p_value jsonb) returns jsonb language sql as $$
+  select jsonb_object_agg(k, p_value) from unnest((pg_temp.answer_keys())[1:p_n]) k
 $$;
 -- an array of n tokens of 40 letters
 create function pg_temp.tokens(p_n int) returns jsonb language sql as $$
@@ -225,7 +236,7 @@ select is(pg_temp.refusal('bakery', '{"office_hours_week": 40, "wage": 22.5, "go
 select is(pg_temp.refusal(null, '{"office_hours_week": 40, "wage": 22.5, "goal": "time"}', 'fax'),
           '22023|The answers are numbers and choices only (business_audit_interviews_how_check).|detail: |hint: ',
   '... nor does a refused how''s');
-select is(pg_temp.refusal(null, pg_temp.keys(7, pg_temp.tokens(14)), 'phone'),
+select is(pg_temp.refusal(null, pg_temp.listed(7, pg_temp.tokens(14)), 'phone'),
           '22023|The answers are numbers and choices only (business_audit_interviews_answers_check).|detail: |hint: ',
   '... nor do answers over the size cap');
 
@@ -256,13 +267,19 @@ select is(pg_temp.shape(null), '22023', '... and so are no answers at all');
 select is(pg_temp.shape('{"wage": 0}'), 'kept', '0 is kept');
 select is(pg_temp.shape('{"wage": 0.5}'), 'kept', '0.5 is kept');
 select is(pg_temp.shape('{"wage": 500}'), 'kept', '500 is kept');
-select is(pg_temp.shape(jsonb_build_object('tasks', pg_temp.tokens(14), 'goal', repeat('z', 40), 'none', '[]'::jsonb, 'office_hours_week', 37.5)), 'kept',
+select is(pg_temp.shape(jsonb_build_object('tasks', pg_temp.tokens(14), 'goal', repeat('z', 40), 'message_channels', '[]'::jsonb, 'office_hours_week', 37.5)), 'kept',
   'a token of 40 letters, an array of 14 tokens, an empty array and a half hour are kept');
-select is(pg_temp.shape(pg_temp.keys(60, '1')), 'kept', '60 keys are kept');
--- the size cap: six arrays of 14 tokens of 40 letters are 3,744 bytes, seven are 4,368
-select is(pg_temp.shape(pg_temp.keys(6, pg_temp.tokens(14))), 'kept', 'answers under 4,000 bytes are kept');
-select is((select octet_length(answers::text) from business_audit_interviews where audit_id = (select one from fx)), 3744, '... (3,744 bytes)');
-select is(pg_temp.shape(pg_temp.keys(7, pg_temp.tokens(14))), '22023', 'answers over 4,000 bytes are refused');
+-- Task AR-2 (C359): only the keys the interview asks; every one of them is kept, any other key refused in the same words style as a check
+select is(pg_temp.shape(pg_temp.listed(31, '1')), 'kept', 'every key the interview asks is kept');
+select is((select array_agg(k order by k) from business_audit_interviews, jsonb_object_keys(answers) k where audit_id = (select one from fx)),
+          (select array_agg(k order by k) from unnest(pg_temp.answer_keys()) k), '... all 31 of them');
+select is(pg_temp.refusal(null, '{"goal": "time", "owner_name": "sam"}', 'phone'),
+          '22023|The answers are numbers and choices only (answer_keys).|detail: |hint: ', 'a key the interview does not ask is refused, naming the rule only');
+select is(pg_temp.shape('{"hours_typing": 2}'), '22023', '... so is an hours key for a task it does not list');
+-- the size cap: six arrays of 14 tokens of 40 letters under the first six keys are 3,803 bytes, seven are 4,440
+select is(pg_temp.shape(pg_temp.listed(6, pg_temp.tokens(14))), 'kept', 'answers under 4,000 bytes are kept');
+select is((select octet_length(answers::text) from business_audit_interviews where audit_id = (select one from fx)), 3803, '... (3,803 bytes)');
+select is(pg_temp.shape(pg_temp.listed(7, pg_temp.tokens(14))), '22023', 'answers over 4,000 bytes are refused');
 select is(pg_temp.shape('{"office_hours_week": 40, "tasks": ["answering", "billing"], "hours_answering": 6.5, "goal": "time"}'), 'kept', 'a real draft is kept');
 select is((select answers from business_audit_interviews where audit_id = (select one from fx)),
           '{"office_hours_week": 40, "tasks": ["answering", "billing"], "hours_answering": 6.5, "goal": "time"}'::jsonb, '... as given');
