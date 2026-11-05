@@ -4,6 +4,7 @@
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
+import { DIGIT_RUN } from "./numbers";
 import { PERSON_PHRASES, replyProblem, touchesTopic } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 
@@ -192,8 +193,12 @@ export const correctsAddress = (text: string) => CORRECTION.test(text.replace(/[
  *  (cardScan, before this). linkLike gives "phone" only when the text holds no link, email or domain. */
 export function addressProblem(text: string, business = ""): WordProblem | null {
   const problem = wordProblem(text, business);
-  return problem === "link" && linkLike(text) === "phone" ? null : problem;
+  return problem === "link" && linkLike(text) === "phone" && phoneRuns(text) ? null : problem;
 }
+// fix round 7 (EN576 point 2): the phone exemption holds only for runs a phone number can be: no joined run (spaces, dashes, dots) of more than
+// 11 digits, and none in a social security number's 3-2-4 shape ("123-45-6789")
+const SSN = /^\p{Nd}{3}[\s.-]+\p{Nd}{2}[\s.-]+\p{Nd}{4}$/u;
+const phoneRuns = (text: string) => (text.match(DIGIT_RUN) ?? []).every((run) => run.replace(/\P{Nd}/gu, "").length <= 11 && !SSN.test(run));
 // fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street")
 const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is)\b[\s,.!]*)+/i;
 /** The address as held and read back: the caller's turn without its leading yes, correction or filler words. */

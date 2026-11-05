@@ -4,12 +4,13 @@
 //   separator). It sits beside the transcripts' own `mask` (src/lib/calls/transcript-text.ts), which keeps runs of up to 7. Every script's
 //   decimal digits are digits (C119; RXc-2 fix round 1, EN542 I1: the gap writer masks texts with it too).
 // - cardScan: a card candidate is one run of digits, spoken in one turn or in back-to-back caller turns with nothing but digits between the
-//   groups; any other word ends the run. The run is judged when it ends (at that word, or at the end of the turn); it counts as a card only
-//   when its length and first digits fit a card (15 digits starting 34 or 37; 16 starting 4, 51-55, 2221-2720, 6011 or 65; 13 or 19
-//   starting 4), and then Luhn, checked last, passes. The run lives in memory only (the brain's state), never in a stored turn. Keypad digits
-//   and the turn `collect(address)` takes never enter a run (the brain does not scan them).
-// ponytail: a card read straight on into more digits with no word between ("4242 4242 4242 4242 12 27") is one run of 20 and is not caught;
-// the spec judges whole runs to keep ordinary calls (two phone numbers, a phone and a zip) from tripping it. maskVoice still hides the digits.
+//   groups; any other word ends the run. The run is judged when it ends (at that word, or at the end of the turn); it holds a card when any
+//   13- to 19-digit stretch of it fits a card's length and first digits (15 digits starting 34 or 37; 16 starting 4, 51-55, 2221-2720, 6011
+//   or 65; 13 or 19 starting 4), and then Luhn, checked last, passes (RXb-2 fix round 7, EN576: so a card read straight on into more digits,
+//   "4242 4242 4242 4242 12 27", is caught). The run lives in memory only (the brain's state), never in a stored turn. Keypad digits never
+//   enter a run; the turn `collect(address)` takes is scanned on its own (RXb-2 fix round 6, EN571 S1).
+// ponytail: two numbers read as one run with no word between (two phone numbers, a phone and a zip) can, rarely, hold a stretch that fits a
+// card and passes Luhn: the card line is said and the recording is hidden, the safe side. A run of up to 19 digits is judged as before.
 import { luhn } from "@/lib/funding/sensitive";
 
 const WORD_DIGITS: Readonly<Record<string, string>> = {
@@ -17,7 +18,7 @@ const WORD_DIGITS: Readonly<Record<string, string>> = {
 };
 const WORD = `(?:${Object.keys(WORD_DIGITS).join("|")})`;
 const SPOKEN_RUN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){2,}\\b`, "gi");
-const DIGIT_RUN = /\p{Nd}(?:[\s.-]*\p{Nd}){2,}/gu;
+export const DIGIT_RUN = /\p{Nd}(?:[\s.-]*\p{Nd}){2,}/gu;
 
 /** A caller's turn as the model reads it and as it is stored: runs of 3 or more digits or number words are "[number]". */
 export const maskVoice = (text: string) => text.replace(SPOKEN_RUN, "[number]").replace(DIGIT_RUN, "[number]");
@@ -31,6 +32,13 @@ const CARD_SHAPE: Readonly<Record<number, RegExp>> = {
 
 /** Whether one whole run of digits is a card number: its length and first digits fit a card, then Luhn. */
 export const isCardRun = (digits: string) => CARD_SHAPE[digits.length]?.test(digits) === true && luhn(digits);
+
+/** Whether a run of digits holds a card number: any 13- to 19-digit stretch of it that isCardRun accepts (RXb-2 fix round 7, EN576). */
+export function holdsCard(digits: string): boolean {
+  for (let length = 13; length <= 19; length++)
+    for (let start = 0; start + length <= digits.length; start++) if (isCardRun(digits.slice(start, start + length))) return true;
+  return false;
+}
 
 /**
  * One caller turn read for a card: `run` is the digits carried from the caller's last turn (it ended on digits), "" otherwise. Answers whether
@@ -46,9 +54,9 @@ export function cardScan(run: string, turn: string): { card: boolean; run: strin
       current += digits;
       continue;
     }
-    if (isCardRun(current)) card = true;
+    if (holdsCard(current)) card = true;
     current = "";
   }
-  if (isCardRun(current)) return { card: true, run: "" };
+  if (holdsCard(current)) return { card: true, run: "" };
   return { card, run: card ? "" : current };
 }

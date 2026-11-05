@@ -328,7 +328,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       const line = s.unplayed.shift();
       if (line) s.turns.push({ who: "receptionist", text: line.stored ?? line.text });
       // fix round 6 (EN571 BL1): the read-back played to its end: the caller's next yes confirms it
-      if (line?.mark === "read_back" && s.pending?.name === "book") s.pending.heard = true;
+      // fix round 7 (EN576 N-b): and only with no other line left to play after it
+      if (line?.mark === "read_back" && s.pending?.name === "book") s.pending.heard = s.unplayed.length === 0;
       // C2: the press-again prompt has played: the second press's 6 seconds start now
       if (line?.mark === "press_again" && s.key1Playing) {
         s.key1Playing = false;
