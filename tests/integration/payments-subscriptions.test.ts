@@ -274,6 +274,11 @@ test("Stripe's retry pays the open invoice with the step's idempotency key once 
 // Task 100b: the template tells the customer at once (its own email, "Hi Ana,"); the retry step's message is the one that starts "Hello,".
 const notices = (email: ReturnType<typeof fakeEmail>) => email.sent.filter((m) => m.to === "ana@example.test" && m.body.startsWith("Hi Ana,"));
 const fromRetry = (email: ReturnType<typeof fakeEmail>) => email.sent.filter((m) => m.to === "ana@example.test" && !m.body.startsWith("Hi Ana,"));
+// C319: the invoice's $49 in any form a message could print it ("$49.00" as formatMoney writes it, $49, $ 49, 49.00, the cents 4900 or
+// 4,900), looked for outside the links: a link's random token can hold "49", as can the client's random name suffix (one hex word, so
+// \b49\b never matches inside it).
+const AMOUNT_49 = /\$|\b49(?:\.00)?\b|\b4,?900\b/;
+const outsideLinks = (text: string) => text.replace(/https?:\/\/\S+/g, " ");
 
 // EN230 (fix round 1, I-1): a renewal Stripe will still retry itself (next_payment_attempt set) is never charged by the workflow too: the
 // customer gets the hosted page through the send gate instead; one Stripe already says is paid is done, with no call.
@@ -453,7 +458,7 @@ test("failed payment: tag, the customer told at once, retries on days 1 and 7, a
   expect(alerts.some((t) => /payment failed/i.test(t))).toBe(true);
   expect(alerts.join(" ")).not.toMatch(/\$|49/);
   expect(notices(email).map((m) => m.subject)).toEqual([expect.stringMatching(/did not go through$/)]);
-  expect(notices(email)[0]!.body).not.toMatch(/\$|49/);
+  expect(outsideLinks(notices(email)[0]!.body)).not.toMatch(AMOUNT_49);
   // day 1: the first retry, declined
   expect(await waitDays(run!.id)).toBe(1);
   const declined = { status: 402, body: { error: { type: "card_error", code: "card_declined", message: "declined" } } };
