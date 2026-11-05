@@ -41,9 +41,10 @@ export function wordProblem(text: string, business = "", money = false): WordPro
 
 /** §8.5 (I1): the voice topic test: Auto-pilot's touchesTopic once the words of the client's own active service names are taken out, so "I
  *  need a roof estimate" and "the free consultation" book normally where those are services. Fix round 2 (Ruling EN588 R1): `business`, the
- *  client's own name, is never a money term (touchesTopic). */
+ *  client's own name, is never a money term (touchesTopic). Ruling EN591: only words of 3 or more letters are taken out, so a short word of
+ *  a service name ("up" in "tune-up", "on", "no") never hides a money phrase ("up to 60 months", "on special", "no interest"). */
 export function voiceTopic(serviceNames: readonly string[], business = ""): (text: string) => boolean {
-  const own = new Set(serviceNames.flatMap((name) => name.toLowerCase().match(/\p{L}+/gu) ?? []));
+  const own = new Set(serviceNames.flatMap((name) => name.toLowerCase().match(/\p{L}+/gu) ?? []).filter((w) => w.length > 2));
   return (text) => touchesTopic(text.replace(/\p{L}+/gu, (word) => (own.has(word.toLowerCase()) ? " " : word)), business);
 }
 
