@@ -1000,7 +1000,10 @@ async function seedAudit(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
     today: localDate(now, plan.timezone), include_evidence_page: false, zone: plan.timezone,
   });
   if (!built.report) throw new Error(`The demo audit's report does not pass its check: ${built.blockers.join("; ")}`);
-  done(await db.rpc("business_audit_review", { p_client_id: clientId, p_audit_id: audit.id, p_report: built.report as unknown as Json, p_user_id: owner.userId }), "freeze the demo audit's report");
+  // p_interview_updated_at: this audit has no owner interview (the med-spa prospect cannot take one, BA009), so none was read (C358)
+  done(await db.rpc("business_audit_review", {
+    p_client_id: clientId, p_audit_id: audit.id, p_report: built.report as unknown as Json, p_user_id: owner.userId, p_interview_updated_at: null as unknown as string,
+  }), "freeze the demo audit's report");
 
   // the deal's proposal draft, as "Use audit findings" leaves it once saved (Audit Task 14): read back through the owner's own session
   const feed = (await loadAuditForProposal(owner.session, clientId, deal.id, CATALOG)) ?? missing("the reviewed audit, read for the proposal");

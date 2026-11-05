@@ -331,11 +331,15 @@ const freezeSchema = z.object({
   auditId: recordId(),
   showEstimates: z.record(z.string().regex(/^[a-z0-9_]{1,60}$/), z.boolean()).default({}),
   includeEvidencePage: z.boolean().default(false),
+  // Task AR-4a (AI readiness spec §5 item 4, PG5b): Show hours and money back (Assumption) on page 2, off unless the reviewer turns it on
+  showReadinessFigures: z.boolean().default(false),
 });
 
 /**
  * Builds the report on the server from what the member's session reads (row-level security), checks it (auditFactsCheck), and freezes it
- * once with the service role for this client (carry C186: the browser sends only the reviewer's choices, never a report).
+ * once with the service role for this client (carry C186: the browser sends only the reviewer's choices, never a report). Carry C358: it
+ * sends the owner interview's saved time as it read it (none: null), and the freeze refuses the report when the interview changed since
+ * (BA013), so an edit racing the freeze is never lost or half-frozen.
  */
 export async function freezeAuditReport(input: z.input<typeof freezeSchema>): Promise<ActionResult<true>> {
   return attempt(async () => {
@@ -343,10 +347,11 @@ export async function freezeAuditReport(input: z.input<typeof freezeSchema>): Pr
     const audit = await getAudit(supabase, data.clientId, data.auditId);
     if (!audit) throw fail("Audit not found.");
     if (audit.status !== "review") throw fail(audit.status === "done" ? "This audit is reviewed; start a new one." : "A check is still running. Freeze the report once every check has finished.");
-    const built = buildAuditReport(await reportInput(supabase, data.clientId, audit, { show: data.showEstimates, evidencePage: data.includeEvidencePage }));
+    const read = await reportInput(supabase, data.clientId, audit, { show: data.showEstimates, evidencePage: data.includeEvidencePage, readinessFigures: data.showReadinessFigures });
+    const built = buildAuditReport(read);
     if (!built.report) throw fail(`The report cannot be frozen yet. ${built.blockers.join(" ")}`.slice(0, 600));
     const { error } = await scopedDb(createAdminSupabase(), data.clientId).rpc("business_audit_review", {
-      p_audit_id: data.auditId, p_report: built.report as unknown as Json, p_user_id: userId,
+      p_audit_id: data.auditId, p_report: built.report as unknown as Json, p_user_id: userId, p_interview_updated_at: orNull(read.interview?.savedAt),
     });
     if (error) throw dbFailure(error, "freeze the report");
     return done(true as const);

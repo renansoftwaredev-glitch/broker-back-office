@@ -94,6 +94,8 @@ export const READINESS_WORDS = {
   texting: `* ${TEXTING_WAIT}`,
   books: "A person approves every payment and every entry in your books. We give no accounting or tax advice; your accountant checks the setup.",
   formula: `Your hours a week × 52 ÷ 12 × our assumed share of ${pct(LOW)} to ${pct(HIGH)}, × your wage (or the national median wage for the closest job, BLS, May 2025); by day 90, once texting is approved; our build estimates.`,
+  // AR-4a, R1-N1 (C364): the hours shown with no money line (its low end under $10, M3) name no wage
+  formula_hours: `Your hours a week × 52 ÷ 12 × our assumed share of ${pct(LOW)} to ${pct(HIGH)}; by day 90, once texting is approved; our build estimates.`,
   label: (date: string) => `A Trifecta checklist of your answers and what we saw on ${date}. It is not a score of your business and not a prediction of results.`,
   sheets: "Some workflows are built for your business after you sign; your proposal states the build time for each.",
   we_build: "We build and run the work this plan names. This page is how we would start.",
@@ -338,7 +340,8 @@ export function buildReadiness(input: ReadinessInput): ReadinessPart {
   const dated = ticked.filter((t) => place(t) !== "after_90" && place(t) !== "groundwork");
   const datedWeekly = dated.reduce((sum, t) => sum + weekly(a, t), 0);
 
-  const sources = [cite({ name: `What you told us on our call, ${input.told_on}`, url: null, date: input.told_on, kind: "what you told us" })];
+  // the day goes in `date` alone, so the source line prints "What you told us on our call, {date}" as every source prints its day (AR-4a, C364)
+  const sources = [cite({ name: "What you told us on our call", url: null, date: input.told_on, kind: "what you told us" })];
   const wage = a.wage === undefined ? null : Math.round(a.wage * 100);
   let hours: ReadinessPart["hours"] = null;
   let money: ReadinessPart["money"] = null;
@@ -438,7 +441,7 @@ export function buildReadiness(input: ReadinessInput): ReadinessPart {
     dated: { count: dated.length, text: `${plural(dated.length, "task")} dated in your first 90 days` },
     hours,
     money,
-    formula: hours !== null ? READINESS_WORDS.formula : null,
+    formula: hours === null ? null : money === null ? READINESS_WORDS.formula_hours : READINESS_WORDS.formula,
     staff_hours_month: office === undefined ? null : { value: round2((office * 52) / 12), unit: "hours", kind: "business" },
     wage_cents: wage === null ? null : { value: wage, unit: "money", kind: "business" },
     sources,

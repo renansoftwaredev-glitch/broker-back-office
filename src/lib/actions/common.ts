@@ -246,6 +246,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   BA010: "Confirm the owner agreed to these questions first.",
   BA011: "Confirm this business is not a health provider first.",
   BA012: "The owner interview isn't offered in this account.",
+  // Task AR-4a (carry C358): the freeze (business_audit_review) found the owner interview changed or cleared since the review read it
+  BA013: "The owner interview changed while the report was being frozen. Check the preview and freeze it again.",
   // Task R6a-1 (lead engine spec rev 8): prospecting (OB001) and open map data (OB018) in Trifecta's own account only (EN434); the run
   // moves (OB002-OB005, worded under EN429); Texas off until registration or counsel (OB017, EN416).
   // OB006-OB009 are reserved (EN428 C30): never assigned, so do not use them.

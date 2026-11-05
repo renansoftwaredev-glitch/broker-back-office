@@ -11,6 +11,9 @@
 //    its own tools are never checked for those words (review I-2; EN405's exemption).
 // auditFactsCheck refuses a report with an unlabelled number, a sourced number without its source, a gap without a source, a sentence the
 // claims check refuses, a gain without both ends, a headline gain that is not one shown, or a rate made from test calls.
+//  * Your time-back plan (Task AR-4a, ai-readiness-spec.md revision 2.1 §10.1): page 2, `readiness`, built by AR-3b's buildReadiness from a
+//    finished owner interview only (a draft is a review warning, never a blocker, §5 item 3), its hours and money only when the reviewer
+//    switched them on (PG5b, off by default). auditFactsCheck walks it too (readinessProblems below).
 import { dayIn, dayWords } from "@/lib/format";
 import { claimProblems, outsideSourceNamesTool } from "@/lib/funding/claims";
 import { BASIS_WORDS, type CatalogRow, isProposalSource, priceLabel } from "@/lib/proposals/catalog";
@@ -20,7 +23,10 @@ import { isLive, type ModuleRegistry } from "@/lib/proposals/modules";
 import { localDate } from "@/lib/time";
 import { CHECK_KEYS, CHECK_LABELS, FINDINGS, isFindingKey } from "./checks";
 import type { AuditBlock } from "./industries";
+import type { SavedInterview } from "./interview";
 import type { AuditDetail, AuditEvidence, AuditFinding } from "./load";
+import { buildReadiness, type ReadinessPart } from "./readiness";
+import { PACK_BUSINESS_TYPES, readinessWordProblems } from "./readiness-registry";
 
 export const REPORT_CAPS = { lacks: 6, needs: 6, save: 4, gain: 3, nearby: 3, sources: 10 } as const;
 
@@ -48,6 +54,8 @@ export type AuditReport = {
   method: string;
   // the gaps past the page's 6, on a second page, only when the reviewer ticked "Include the evidence page"
   evidence_page: { sentence: string; source: number }[] | null;
+  // page 2, from a finished owner interview (AR-4a); absent from reports frozen before it, which read as before (`v` stays 1)
+  readiness?: ReadinessPart | null;
 };
 
 export type ReportInput = {
@@ -61,7 +69,11 @@ export type ReportInput = {
   today: string;
   include_evidence_page?: boolean;
   zone: string; // the account's time zone: the report's day and its sources' dates are its day (fix round 1, I1)
+  interview?: SavedInterview | null; // the audit's owner interview as the review read it (AR-4a)
+  show_readiness_figures?: boolean; // the switch Show hours and money back (Assumption); off unless true (PG5b)
 };
+
+export const DRAFT_INTERVIEW = "The owner interview is not finished, so the report goes without its second page.";
 
 const OBSERVED = "what we observed";
 const SOURCED = "sourced"; // a pack's outside source, the only kind the EN405 check reads
@@ -208,11 +220,29 @@ export function buildAuditReport(input: ReportInput): { report: AuditReport | nu
   if (sources.length > REPORT_CAPS.sources) warnings.push(`The report lists ${sources.length} sources; the page has room for ${REPORT_CAPS.sources}.`);
   if (!pack || !block) warnings.push("No industry is set, so no gains are estimated.");
 
+  // page 2 (AR-4a), after page 1's sources are counted, so its own two never count against page 1's room. The audit's industry sets the
+  // business type (as AR-2's save reads it); with none, the interview's answer does. A source naming AI, a tool or a vendor is not cited
+  // (cite gives null), and its number 0 is then refused below.
+  const interview = input.interview ?? null;
+  let readiness: ReadinessPart | null = null;
+  if (interview?.status === "done" && interview.finishedAt) {
+    readiness = buildReadiness({
+      answers: interview.answers,
+      business_type: audit.packKey ? (PACK_BUSINESS_TYPES[audit.packKey] ?? null) : interview.businessType,
+      told_on: dayIn(interview.finishedAt, input.zone),
+      shown: input.show_readiness_figures === true,
+      open_gaps: allLacks.map((f) => f.key),
+      modules,
+      cite: (ref) => cite(ref) ?? 0,
+    });
+  } else if (interview) warnings.push(DRAFT_INTERVIEW);
+
   const report: AuditReport = {
     v: 1, business: audit.company || shortUrl(audit.url), url: audit.url, city: audit.city, checked_on: checkedOn, prepared_by: input.prepared_by,
     glance: { gaps: allLacks.length, save: save_total, largest_gain: largest?.estimate ?? null },
     lacks, needs, save: saveShown, save_total, save_total_unit: save_total !== null && perUnit(counted[0]!) ? counted[0]!.unit : null, gains, not_checked, more: Math.max(0, allLacks.length - shown.length), sources, method,
     evidence_page: input.include_evidence_page ? allLacks.slice(REPORT_CAPS.lacks).map((f) => ({ sentence: f.sentence, source: sourceOf(f) })) : null,
+    readiness,
   };
   blockers.push(...auditFactsCheck(report));
   return { report: blockers.length > 0 ? null : report, warnings, blockers };
@@ -271,5 +301,59 @@ export function auditFactsCheck(report: AuditReport): string[] {
   for (const text of words) for (const p of claimProblems(text)) problems.push(`${p}: ${text}`);
   // EN374, EN405: an outside source names no AI, tool or vendor; what we observed and the catalog prices of the business's own tools are exempt
   for (const s of report.sources) if (s.kind === SOURCED && outsideSourceNamesTool(s)) problems.push(`A source names a tool or a vendor: ${s.name} ${s.url ?? ""}`);
+  if (report.readiness) problems.push(...readinessProblems(report.readiness, report.sources, inRange, labelled));
+  return problems;
+}
+
+// Page 2's plain numbers: the tile's and the dated tasks' counts, the build weeks (labelled by "Build times are our estimates."), the whole
+// hours printed beside their labelled values (R1-N6) and the source numbers. Every other number is a labelled figure.
+const PLAIN = new Set(["ready", "after_setup", "groundwork", "count", "weeks", "whole", "sources"]);
+// C364: the owner's own figures, kept for the proposal's prefill (AR-5) whether or not the switch was on; never printed when it is off
+const PREFILL = new Set(["staff_hours_month", "wage_cents"]);
+const TOLD = "what you told us";
+
+/**
+ * AR-4a (§10.1, §19 "Unit (AR-4a)"): page 2's own reasons not to freeze. Every number is a labelled figure or one of PLAIN; an assumption
+ * keeps its formula and cites no source (PG5); with the switch off, no hours or money and no formula line (the owner's own figures exempt,
+ * as their own); every sentence and formula passes readinessWordProblems (claimProblems, vendorProblem, the money stems, the owner's choice
+ * labels); the tile counts the areas' levels; the part cites only listed sources, each what you told us or a published one (the outside-
+ * source check above refuses a published one naming AI, a tool or a vendor, so neither share study can be cited, I1). Money is never
+ * recomputed from the frozen two-decimal hours: AR-3b's values are the truth (C364).
+ */
+function readinessProblems(part: ReadinessPart, sources: readonly SourceRef[], inRange: (n: number | undefined) => boolean, labelled: (l: Labelled | null, what: string) => void): string[] {
+  const problems: string[] = [];
+  const words: string[] = [];
+  let hidden = !part.shown && part.formula !== null;
+  const figure = (l: Labelled, key: string) => {
+    labelled(l, "A page 2 figure");
+    if (l.kind === "assumption" && !l.formula) problems.push("An assumption on page 2 has no formula.");
+    if (l.kind === "assumption" && l.source !== undefined) problems.push("An assumption on page 2 cites a source.");
+    if (l.kind === "sourced" && !part.sources.includes(l.source!)) problems.push("A page 2 figure cites a source page 2 does not list.");
+    if (!part.shown && !(PREFILL.has(key) && l.kind === "business")) hidden = true;
+    if (l.formula) words.push(l.formula);
+  };
+  const walk = (v: unknown, key: string): void => {
+    if (typeof v === "string") words.push(v);
+    else if (typeof v === "number") {
+      if (!PLAIN.has(key)) problems.push(`A number on page 2 has no label (${key}).`);
+    } else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+    else if (v !== null && typeof v === "object") {
+      if ("value" in v) figure(v as Labelled, key);
+      else for (const [k, x] of Object.entries(v)) walk(x, k);
+    }
+  };
+  walk(part, "");
+  if (hidden) problems.push("Page 2 shows hours or money, but the switch to show them is off.");
+  for (const text of words) for (const p of readinessWordProblems(text)) problems.push(`${p}: ${text}`);
+  const count = (level: string) => part.areas.filter((a) => a.level === level).length;
+  const { ready, after_setup, groundwork, text: tile } = part.tile;
+  if (ready !== count("ready") || after_setup !== count("after_setup") || groundwork !== count("groundwork")
+      || tile !== `${ready} ready · ${after_setup} after setup · ${groundwork} groundwork first`) {
+    problems.push("Page 2's tile does not count the areas' levels.");
+  }
+  for (const n of part.sources) {
+    if (!inRange(n)) problems.push("Page 2 cites a source that is not listed.");
+    else if (sources[n - 1]!.kind !== TOLD && sources[n - 1]!.kind !== SOURCED) problems.push("Page 2 cites a source that is neither what you told us nor a published source.");
+  }
   return problems;
 }
