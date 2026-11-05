@@ -288,6 +288,8 @@ describe("build weeks, after chains and the windows (§9.2)", () => {
   test("a part this business needs, at its weeks plus 2, never below 4", () => {
     expect(time("messages", { message_channels: ["email"] })).toEqual({ weeks: [4, 4], outside_approval: false }); // 2 + 2
     expect(time("messages", { message_channels: ["web_chat"] })).toEqual({ weeks: [4, 5], outside_approval: false });
+    // the longest by its upper weeks: B4 (2–3) over B3 (2)
+    expect(time("messages", { message_channels: ["email", "web_chat"] })).toEqual({ weeks: [4, 5], outside_approval: false });
     expect(time("messages", { message_channels: ["email", "web_chat", "social"] })).toEqual({ weeks: [5, 7], outside_approval: true });
     expect(time("new_leads").weeks).toEqual([5, 6]); // B6 (3–4)
     expect(time("scheduling", {}, "appointment").weeks).toEqual([4, 5]); // B7 (2–3)
@@ -563,6 +565,11 @@ describe("quick wins: Start here (§9.4)", () => {
     expect(order(part, "first_30")).toEqual(["answering", "messages"]);
     expect(starred(part)).toEqual([]);
     expect(part.no_quick_win).toBe("No quick win yet: start with the setup above.");
+  });
+
+  test("templates only but after the first 30 days is not a quick win", () => {
+    const { part } = build({ ...SHOP, tasks: ["scheduling"] }, { business_type: "appointment" }); // B7: about 4–5 weeks
+    expect([placeOf(part, "scheduling"), starred(part), part.no_quick_win]).toEqual(["days_31_60", [], "No quick win yet: start with the setup above."]);
   });
 
   test("none qualifies: the plan's first line says so", () => {
