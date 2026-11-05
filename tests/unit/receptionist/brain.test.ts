@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callerName, type Command, GIVE_UP_MS, initialState, KEY1_AGAIN_MS, LIMIT_MS, MOMENT_MS, SILENCE_MS, WRAP_MS } from "@/lib/receptionist/brain";
+import { ADDRESS_IDLE_MS, callerName, type Command, GIVE_UP_MS, initialState, KEY1_AGAIN_MS, LIMIT_MS, MOMENT_MS, SILENCE_MS, WRAP_MS } from "@/lib/receptionist/brain";
 import { LINES } from "@/lib/receptionist/lines";
 import type { Slot } from "@/lib/receptionist/tools";
 import { at, context, done, key, modelTool, played, run, sentence, T0, tick, turn } from "./fixtures";
@@ -988,11 +988,79 @@ describe("C345: the address before the read-back on a customer-address calendar"
   it("a stall (hold on, wait, one sec, let me check) keeps the address open: the address said next books", () => {
     for (const stall of ["Hold on, let me check", "Wait, it's on my lease", "one sec", "hang on a moment"]) {
       const call = run([...homeTimes(), turn(stall, 4_000), turn("12 Main Street", 6_000)]);
-      expect(call.said.slice(1), stall).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+      expect(call.said.slice(1), stall).toEqual([LINES.address, LINES.takeYourTime, LINES.thanks, LINES.fee, READ_BACK]);
       expect(call.state.address, stall).toBe("12 Main Street");
     }
     // a turn with a number in it is the address, a stall word or not
     expect(run([...homeTimes(), turn("Wait, it's 12 Main Street", 4_000)]).state.address).toBe("Wait, it's 12 Main Street");
+  });
+
+  // Fix round 2 (EN559 R1): every turn of the re-review's table. A stall only when the turn is no address; a time amount is a stall phrase,
+  // set aside before the number test; a number in words counts as a number; a no word with a street word and no number is asked once more;
+  // "St." before a name is a saint (a city), not a street
+  const READ = (where: string) => {
+    const call = run([...homeTimes(), turn(where, 4_000)]);
+    const said = call.said.slice(2);
+    if (call.state.address !== null) return "address";
+    if (tools(call.commands).some((t) => t.name === "take_message")) return "message";
+    return said[0] === LINES.takeYourTime ? "stall" : said[0] === LINES.address ? "ask again" : `said ${JSON.stringify(said)}`;
+  };
+  it.each([
+    ["Hold on, it's on Elm Street", "address"],
+    ["Wait, it's the farm on Route Nine", "address"],
+    ["Give me 2 minutes", "stall"],
+    ["Hold on 1 second", "stall"],
+    ["1 sec", "stall"],
+    ["Can you call me back in 5 minutes?", "stall"],
+    ["I'd rather not give my street address", "ask again"],
+    ["I don't want to give out my street", "ask again"],
+    ["Not my apartment, I'm at my mom's", "ask again"],
+    ["I live in St. Louis", "ask again"],
+    ["one twenty three Oak Drive", "address"],
+    ["It's on Maple Drive", "ask again"],
+    ["Sunset Way", "ask again"],
+    ["Oak Court", "ask again"],
+    ["twelve Main Street", "address"],
+    ["Let me see, it's 44 Elm", "address"],
+    ["the yellow house on Elm St", "address"],
+    ["no", "message"],
+    ["I'd rather not say", "message"],
+  ])("R1: %j reads as %s", (where, read) => {
+    expect(READ(where)).toBe(read);
+  });
+
+  it("R1: a refusal that names a street is asked once more; the farm on Route Nine said then books", () => {
+    const call = run([...homeTimes(), turn("I'd rather not give my street address", 4_000), turn("OK, the farm on Route Nine", 5_000)]);
+    expect(call.said.slice(1)).toEqual([LINES.address, LINES.address, LINES.thanks, LINES.fee, READ_BACK]);
+    expect(call.state.address).toBe("OK, the farm on Route Nine");
+  });
+
+  // Fix round 2 (EN559 R2): after a stall, one short line; the open address question waits longer before "Are you still there?"; if silence
+  // still ends the call, the message is taken before the goodbye
+  it("R2: a stall hears one short line, and the open address question waits longer in silence", () => {
+    expect(LINES.takeYourTime).toBe("Sure, take your time.");
+    const stalled = [...homeTimes(), turn("Hold on, let me check", 4_000), played(4_500), played(4_600), played(4_700)];
+    expect(run(stalled).said.at(-1)).toBe(LINES.takeYourTime);
+    const early = run([...stalled, tick(4_700 + SILENCE_MS + 100)]);
+    expect(early.said.at(-1)).toBe(LINES.takeYourTime); // not yet "Are you still there?"
+    const asked = run([...stalled, tick(4_700 + ADDRESS_IDLE_MS + 100)]);
+    expect(asked.said.at(-1)).toBe(LINES.stillThere);
+    expect(asked.state.collecting).toEqual({ kind: "address" });
+  });
+
+  it("R2: silence that ends the call while a booking waits for its address takes the message before the goodbye", () => {
+    const t = 4_700 + ADDRESS_IDLE_MS + 100;
+    const call = run([...homeTimes(), turn("Hold on, let me check", 4_000), played(4_500), played(4_600), played(4_700), tick(t), played(t + 100),
+      tick(t + 100 + ADDRESS_IDLE_MS + 100)]);
+    expect(call.said.slice(-2)).toEqual([LINES.stillThere, LINES.silenceGoodbye]);
+    const order = call.commands.flatMap((c) => (c.type === "tool" ? [c.request.name] : c.type === "end" ? ["end"] : []));
+    expect(order).toEqual(["find_times", "take_message", "end"]);
+    expect(tools(call.commands).filter((r) => r.name === "book")).toEqual([]);
+    // a call with no booking waiting ends as before, with no message
+    const plain = run([turn("hello", 0), modelTool("collect", { kind: "address" }), played(1_000), played(1_100), tick(1_100 + ADDRESS_IDLE_MS + 100), played(40_000),
+      tick(40_000 + ADDRESS_IDLE_MS + 100)]);
+    expect(plain.said.slice(-2)).toEqual([LINES.stillThere, LINES.silenceGoodbye]);
+    expect(tools(plain.commands)).toEqual([]);
   });
 
   it("a turn with no digit and no street word is not an address: asked once more, then a message and no booking", () => {

@@ -30,7 +30,7 @@ const BEGUN = { contact_id: 21, from: "+13125550100", business: "Harbor Air", ti
 type Answer = { data: unknown; error: { code: string } | null };
 
 // the session's scopedDb: what each definer answers, every rpc recorded
-function fakeDb(o: { begin?: Answer; gate?: Record<string, unknown>; held?: Answer } = {}) {
+function fakeDb(o: { begin?: Answer; gate?: Record<string, unknown>; held?: Answer; settings?: Record<string, unknown> | null } = {}) {
   const rpcs: { name: string; args: Record<string, unknown> }[] = [];
   const reads: string[] = [];
   const db = {
@@ -44,7 +44,7 @@ function fakeDb(o: { begin?: Answer; gate?: Record<string, unknown>; held?: Answ
     },
     select: (table: string) => {
       reads.push(table);
-      return { maybeSingle: async () => ({ data: { client_id: 1, sms_provider: "twilio" }, error: null }) };
+      return { maybeSingle: async () => ({ data: o.settings === undefined ? { client_id: 1, sms_provider: "twilio" } : o.settings, error: null }) };
     },
     update: () => ({ eq: async () => ({ error: null }) }),
   };
@@ -144,6 +144,15 @@ describe("any hold or block: the team task, never a text later (NI3)", () => {
       const { db, rpcs } = fakeDb({ begin: { data: { ...BEGUN, path: null, appointment_id: null }, error: null } });
       await expect(runTool(ask(kind), live(db)), kind).resolves.toEqual({ ok: true, sent: false });
       expect(names(rpcs), kind).toEqual(["receptionist_text_begin", "receptionist_text_held"]);
+    }
+    expect(sms.sent).toEqual([]);
+  });
+
+  it("K1 (EN559): texting switched off Twilio after the yes, or no sending rules at all: the team task, nothing sent through another account", async () => {
+    for (const settings of [{ client_id: 1, sms_provider: "ghl" }, { client_id: 1, sms_provider: "telnyx" }, null]) {
+      const { db, rpcs } = fakeDb({ settings });
+      await expect(runTool(ask(), live(db)), JSON.stringify(settings)).resolves.toEqual({ ok: true, sent: false });
+      expect(names(rpcs), JSON.stringify(settings)).toEqual(["receptionist_text_begin", "receptionist_text_held"]);
     }
     expect(sms.sent).toEqual([]);
   });
