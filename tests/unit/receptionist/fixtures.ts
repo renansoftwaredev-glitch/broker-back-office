@@ -76,14 +76,16 @@ export function context(over: Partial<Context> = {}): Context {
 }
 
 /** Runs events through the turn function from `state`; every command, and the state at the end. */
-export function run(events: (Event | ((s: State) => Event))[], ctx = context(), state = initialState()) {
+export function run(events: (Event | ((s: State) => Event | Event[]))[], ctx = context(), state = initialState()) {
   const commands: Command[] = [];
   let s = state;
   for (const item of events) {
-    const event = typeof item === "function" ? item(s) : item;
-    const next = step(s, event, ctx);
-    commands.push(...next.commands);
-    s = next.state;
+    const made = typeof item === "function" ? item(s) : item;
+    for (const event of Array.isArray(made) ? made : [made]) {
+      const next = step(s, event, ctx);
+      commands.push(...next.commands);
+      s = next.state;
+    }
   }
   return { state: s, commands, said: commands.flatMap((c) => (c.type === "say" ? [c.text] : [])) };
 }
@@ -94,6 +96,8 @@ export const turn = (text: string, ms = 1_000): Event => ({ type: "caller_turn",
 export const key = (digit: string, ms = 1_000): Event => ({ type: "key", digit, now: at(ms) });
 export const tick = (ms: number): Event => ({ type: "tick", now: at(ms) });
 export const played = (ms = 500): Event => ({ type: "played", now: at(ms) });
+/** Fix round 6 (EN571 BL1): every line said so far plays to its end (a read-back is confirmed only by a yes after it played). */
+export const heard = (ms = 500) => (s: State): Event[] => s.unplayed.map((_, i) => ({ type: "played", now: at(ms + i) }));
 /** The model's answer to the newest ask. */
 export const sentence = (text: string, ms = 1_500) => (s: State): Event => ({ type: "model_sentence", ask: s.ask, text, now: at(ms) });
 export const modelTool = (name: string, input: unknown, ms = 1_500) => (s: State): Event => ({ type: "model_tool", ask: s.ask, name, input, now: at(ms) });

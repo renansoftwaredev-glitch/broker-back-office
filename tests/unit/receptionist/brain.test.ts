@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ADDRESS_IDLE_MS, callerName, type Command, GIVE_UP_MS, initialState, KEY1_AGAIN_MS, LIMIT_MS, MOMENT_MS, SILENCE_MS, WRAP_MS } from "@/lib/receptionist/brain";
 import { LINES } from "@/lib/receptionist/lines";
 import type { Slot } from "@/lib/receptionist/tools";
-import { at, context, done, key, modelTool, played, run, sentence, T0, tick, turn } from "./fixtures";
+import { at, context, done, heard, key, modelTool, played, run, sentence, T0, tick, turn } from "./fixtures";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §6 steps 5-8, §7.5, §7.6, §8, §9.2, §9.4, §10, §19): the receptionist's turn function.
 
@@ -474,12 +474,15 @@ describe("card numbers (§8.7, NI4)", () => {
     // m7 (EN541): at most 15 digits are kept while typing (RXa-2's cap)
     const sixteen = run([turn("hello", 0), modelTool("collect", { kind: "phone" }), ..."4242424242424242".split("").map((d, i) => key(d, 2_000 + i))]);
     expect(sixteen.state.collecting).toMatchObject({ kind: "phone", digits: "424242424242424" });
+    // fix round 6 (EN571 S1): a card read out as the address: the card line and its command, asked again; never held, spoken or stored
     const address = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("4242 4242 4242 4242 Main Street", 3_000)]);
-    expect(address.said).toEqual([LINES.address, LINES.thanks]);
-    expect(address.state.address).toBe("4242 4242 4242 4242 Main Street"); // kept in memory; no field before a yes (fix round 5, EN569)
+    expect(address.said).toEqual([LINES.address, LINES.card(false), LINES.address]);
+    expect(address.commands.filter((c) => c.type === "card")).toHaveLength(1);
+    expect(address.state.address).toBeNull();
+    expect(address.state.collecting).toEqual({ kind: "address" });
     expect(tools(address.commands)).toEqual([]);
-    expect(address.commands.some((c) => c.type === "card")).toBe(false);
     expect(address.state.turns.at(-1)).toEqual({ who: "caller", text: "[number] Main Street" });
+    expect(address.state.cardRun).toBe(""); // the address turn still never enters the run across turns
   });
 });
 
@@ -518,7 +521,7 @@ describe("the model's tools: code decides (§8.4)", () => {
   });
 
   it("book: the fee line (never the amount) and the read-back by code, then a clear yes books it", () => {
-    const call = run([...offered(), turn("Tuesday at 9 works", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes please", 4_000),
+    const call = run([...offered(), turn("Tuesday at 9 works", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes please", 4_000),
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(call.said.slice(1)).toEqual([LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?", "You're booked for Tuesday at 9 AM."]);
     expect(tools(call.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 } });
@@ -541,20 +544,20 @@ describe("the model's tools: code decides (§8.4)", () => {
     const noTimes = run([turn("Friday then", 0), modelTool("book", { choice: 1 })], context({ open: false }));
     expect(noTimes.said.at(-1)).toBe(LINES.getSomeone);
     expect(tools(noTimes.commands).map((t) => t.name)).toEqual(["take_message"]);
-    const twice = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000),
+    const twice = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000),
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and another at 2", 6_000), modelTool("book", { choice: 2 }, 6_500)],
       context({ open: false }));
     expect(tools(twice.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(twice.said.at(-1)).toBe(LINES.getSomeone);
     // m2: a booking still in flight counts too
-    const inFlight = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000), turn("and at 2", 4_500),
+    const inFlight = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), turn("and at 2", 4_500),
       modelTool("book", { choice: 2 }, 4_600)], context({ open: false }));
     expect(tools(inFlight.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(inFlight.said.at(-1)).toBe(LINES.getSomeone);
   });
 
   it("a booking's result counts even when the caller spoke again before it came, so nothing is booked twice", () => {
-    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000), turn("thanks so much", 4_500),
+    const call = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), turn("thanks so much", 4_500),
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }, turn("and Tuesday at 2 too", 6_000), modelTool("book", { choice: 2 }, 6_500)],
       context({ open: false }));
     expect(call.state.booked).toBe(1);
@@ -562,7 +565,7 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(tools(call.commands).filter((t) => t.name === "book")).toHaveLength(1);
     expect(run([{ type: "tool_result", name: "book", result: { ok: true }, now: at(1_000) }]).state.booked).toBe(0); // a result nothing asked for
     // and when another tool was asked for in between
-    const between = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000),
+    const between = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000),
       turn("do you fix boilers?", 4_500), modelTool("note_gap", { question: "Do you fix boilers?" }, 4_600), { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(between.state.booked).toBe(1);
     expect(between.said.at(-1)).toBe("You're booked for Tuesday at 9 AM.");
@@ -573,7 +576,7 @@ describe("the model's tools: code decides (§8.4)", () => {
       context({ open: false }));
     expect(message.state.outcome).toBe("message_taken");
     expect(message.said).toEqual([]);
-    const booked = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), turn("yes", 4_000), { type: "hung_up", now: at(4_500) },
+    const booked = run([...offered(), turn("Tuesday at 9", 3_000), modelTool("book", { choice: 1 }, 3_500), heard(4_000 - 100), turn("yes", 4_000), { type: "hung_up", now: at(4_500) },
       { type: "tool_result", name: "book", result: { ok: true }, now: at(5_000) }]);
     expect(booked.state.booked).toBe(1);
     expect(booked.state.outcome).toBe("booked");
@@ -591,7 +594,7 @@ describe("the model's tools: code decides (§8.4)", () => {
     expect(unverified.said).toEqual([]);
     expect(tools(unverified.commands)).toEqual([{ name: "take_message", input: {} }]);
     const allowed = context({ texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
-    const yes = run([turn("text me the link", 0), modelTool("text_link", { kind: "booking" }), turn("yes", 3_000), { type: "tool_result", name: "text_link", result: { ok: true, sent: false }, now: at(4_000) }], allowed);
+    const yes = run([turn("text me the link", 0), modelTool("text_link", { kind: "booking" }), heard(3_000 - 100), turn("yes", 3_000), { type: "tool_result", name: "text_link", result: { ok: true, sent: false }, now: at(4_000) }], allowed);
     expect(yes.said).toEqual([LINES.textConsent, LINES.textHeld]);
     expect(tools(yes.commands)).toEqual([{ name: "text_link", input: { kind: "booking" }, serviceId: null, value: "yes" }]);
     const no = run([turn("text me the link", 0), modelTool("text_link", { kind: "booking" }), turn("no thanks", 3_000)], allowed);
@@ -607,9 +610,9 @@ describe("the model's tools: code decides (§8.4)", () => {
 
   it("text_link carries the client's service by id, never the model's words (C3)", () => {
     const allowed = context({ texting: true, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
-    const named = run([turn("text me the tune-up page", 0), modelTool("text_link", { kind: "booking", service: "furnace tune up" }), turn("yes", 3_000)], allowed);
+    const named = run([turn("text me the tune-up page", 0), modelTool("text_link", { kind: "booking", service: "furnace tune up" }), heard(3_000 - 100), turn("yes", 3_000)], allowed);
     expect(tools(named.commands)).toEqual([{ name: "text_link", input: { kind: "booking" }, serviceId: 1, value: "yes" }]);
-    const unknown = run([turn("text me the page", 0), modelTool("text_link", { kind: "booking", service: "Tune-up for $89" }), turn("yes", 3_000)], allowed);
+    const unknown = run([turn("text me the page", 0), modelTool("text_link", { kind: "booking", service: "Tune-up for $89" }), heard(3_000 - 100), turn("yes", 3_000)], allowed);
     expect(tools(unknown.commands)).toEqual([{ name: "text_link", input: { kind: "booking" }, serviceId: null, value: "yes" }]);
   });
 
@@ -682,21 +685,21 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
   const toKeypad = [turn("a tune-up", 0), modelTool("find_times", {}, 500), SLOT, turn("the first", 2_000), modelTool("book", { choice: 1 }, 2_500)];
 
   it("C312: a caller with no number is asked to type it; once typed, the booking goes on and carries that number, in memory only", () => {
-    const call = run([...toKeypad, ...typed("4155551234#", 3_000), turn("yes", 7_000)], withheld);
+    const call = run([...toKeypad, ...typed("4155551234#", 3_000), heard(7_000 - 100), turn("yes", 7_000)], withheld);
     expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.thanks, LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?"]);
     // RXb-1's book makes or matches the contact from the typed number, only for a caller with no caller ID (§8.4)
     expect(tools(call.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 }, value: "+14155551234" });
     expect(JSON.stringify(call.state.turns)).not.toContain("555");
     // a caller with a contact never hands a typed number on: it is never a destination (§8.4)
     const own = run([turn("hi", 0), modelTool("collect", { kind: "phone" }), ...typed("4155551234#", 2_000), turn("book Tuesday", 6_000), modelTool("find_times", {}, 6_500),
-      { ...SLOT, now: at(7_000) }, turn("the first", 8_000), modelTool("book", { choice: 1 }, 8_500), turn("yes", 9_000)]);
+      { ...SLOT, now: at(7_000) }, turn("the first", 8_000), modelTool("book", { choice: 1 }, 8_500), heard(9_000 - 100), turn("yes", 9_000)]);
     expect(tools(own.commands).at(-1)).toEqual({ name: "book", input: { choice: 1 }, slot: { start: "2026-11-03T15:00:00.000Z", serviceId: 1 } });
   });
 
   it("n3 (EN543): a message asked for while the number is typed drops the waiting booking: the typed number gets only 'Thanks.'", () => {
     const call = run([...toKeypad, played(3_000), turn("actually just take a message", 3_500), modelTool("take_message", {}, 4_000), ...typed("4155551234#", 4_500)], withheld);
     expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.keypad, LINES.thanks]);
-    expect(run([turn("yes", 9_000)], withheld, call.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
+    expect(run([heard(9_000 - 100), turn("yes", 9_000)], withheld, call.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
   });
 
   it("EN544: a price question while the number is typed keeps the waiting booking: the quiet follow-up message does not drop it", () => {
@@ -737,7 +740,7 @@ describe("RXb-3: fields, workflows, the keypad number and returning callers (spe
     expect(tools(twice.commands).at(-1)).toEqual({ name: "take_message", input: {} });
     expect(twice.state.keypad).toBeNull();
     // the booking waiting for the number is dropped with it
-    expect(run([turn("yes", 9_000)], closed, twice.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
+    expect(run([heard(9_000 - 100), turn("yes", 9_000)], closed, twice.state).commands.some((c) => c.type === "tool" && c.request.name === "book")).toBe(false);
   });
 
   it("the address: Thanks, kept in memory for the message and a later read-back; no field is written before a yes (NI5; fix round 5, EN569)", () => {
@@ -881,28 +884,29 @@ describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
   const booked = (commands: Command[]) => tools(commands).filter((t) => t.name === "book");
 
   it("C334: an unverified caller's address on a contact that existed before is never written to it, so it goes into the booking's notes", () => {
-    const call = run([...address, ...book(3_000), turn("yes", 6_000)], context({ contact: { existed: true } }));
+    const call = run([...address, ...book(3_000), heard(6_000 - 100), turn("yes", 6_000)], context({ contact: { existed: true } }));
     expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book"]); // no set_field
     expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT, address: "12 Main St, Apt 4" }]);
   });
 
   it("C334: a withheld caller's address (no contact to write it to) goes with the typed number into the booking", () => {
-    const call = run([...address, ...book(3_000), ...typed("4155551234#", 6_000), turn("yes", 10_000)], context({ contact: null }));
+    const call = run([...address, ...book(3_000), ...typed("4155551234#", 6_000), heard(10_000 - 100), turn("yes", 10_000)], context({ contact: null }));
     expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT, value: "+14155551234", address: "12 Main St, Apt 4" }]);
   });
 
-  it("C334: the address goes into the booking's notes, as take_message carries it; the contact's field is written on the same yes (fix round 5, EN569)", () => {
-    const call = run([...address, ...book(3_000), turn("yes", 6_000)]);
-    expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book", "set_field"]);
+  it("C334: the address goes into the booking's notes, as take_message carries it; a visit at the business's own place never reads it back, so no field (EN571 M1)", () => {
+    const call = run([...address, ...book(3_000), heard(6_000 - 100), turn("yes", 6_000)]);
+    expect(call.said).toContain("That's Tuesday at 9 AM for Furnace tune-up. Should I book it?");
+    expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book"]);
     expect(booked(call.commands)[0]).toMatchObject({ address: "12 Main St, Apt 4" });
     // no address given: none in the booking
-    expect(booked(run([...book(0), turn("yes", 3_000)]).commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT }]);
+    expect(booked(run([...book(0), heard(3_000 - 100), turn("yes", 3_000)]).commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: SLOT }]);
   });
 
   it("a booking takes a time from the last find_times only: new times replace the old ones", () => {
     const later = { start: "2026-11-05T21:00:00.000Z", serviceId: 1, calendarId: 5 };
     const call = run([...book(0).slice(0, 3), turn("anything Thursday?", 2_000), modelTool("find_times", { from_day: "2026-11-05" }, 2_500),
-      { type: "tool_result", name: "find_times", result: { ok: true, slots: [later] }, now: at(3_000) }, turn("the first", 4_000), modelTool("book", { choice: 1 }, 4_500), turn("yes", 5_000)]);
+      { type: "tool_result", name: "find_times", result: { ok: true, slots: [later] }, now: at(3_000) }, turn("the first", 4_000), modelTool("book", { choice: 1 }, 4_500), heard(5_000 - 100), turn("yes", 5_000)]);
     expect(call.said.slice(-2)).toEqual([LINES.fee, "That's Thursday at 3 PM for Furnace tune-up. Should I book it?"]);
     expect(booked(call.commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: later }]);
   });
@@ -910,7 +914,7 @@ describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
   it("I2 (EN547): the read-back says the service's name only when it passes the word checks; a name with an amount or a link is 'your visit'", () => {
     for (const name of ["$49 Tune-Up Special", "Tune-up, forty nine dollars", "Tune-up at acmehvac.com"]) {
       const ctx = context({ services: [{ id: 1, name, priceCents: 4_900, deposit: false }] });
-      const call = run([...book(0), turn("yes", 3_000)], ctx);
+      const call = run([...book(0), heard(3_000 - 100), turn("yes", 3_000)], ctx);
       expect(call.said.slice(-2), name).toEqual([LINES.fee, "That's Tuesday at 9 AM for your visit. Should I book it?"]);
       expect(booked(call.commands)[0]?.slot?.serviceId, name).toBe(1); // the service is still the one booked
     }
@@ -935,7 +939,7 @@ describe("RXb-1: booking by voice (spec §8.4; C334, EN514 Q2)", () => {
   });
 
   it("a refused or failed booking hands over to a message; 'You're booked' is said only after the database says booked", () => {
-    const call = run([...book(0), turn("yes", 3_000), { type: "tool_result", name: "book", result: { ok: false, code: "BK001" }, now: at(4_000) }], context({ open: false }));
+    const call = run([...book(0), heard(3_000 - 100), turn("yes", 3_000), { type: "tool_result", name: "book", result: { ok: false, code: "BK001" }, now: at(4_000) }], context({ open: false }));
     expect(call.said).toEqual(["I have Tuesday at 9 AM.", LINES.fee, "That's Tuesday at 9 AM for Furnace tune-up. Should I book it?", LINES.getSomeone]);
     expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book", "take_message"]);
     expect(call.state.booked).toBe(0);
@@ -959,7 +963,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(asked.said.slice(1)).toEqual([LINES.address]);
     expect(asked.state.collecting).toEqual({ kind: "address" });
     expect(asked.state.pending).toBeNull(); // no read-back yet, so no yes can book
-    const call = run([...homeTimes(), turn("12 Main Street", 4_000), turn("yes", 5_000)]);
+    const call = run([...homeTimes(), turn("12 Main Street", 4_000), heard(5_000 - 100), turn("yes", 5_000)]);
     expect(call.said.slice(1)).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT("12 Main Street")]);
     expect(tools(call.commands).filter((t) => t.name === "book")).toEqual([{ name: "book", input: { choice: 1 }, slot: HOME, address: "12 Main Street" }]);
     // the address is saved to the contact's field once the caller said yes to its read-back (RXb-3; fix round 5, EN569)
@@ -974,7 +978,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
 
   it("with no address given, no booking: a message for staff to call back", () => {
     for (const none of ["I'd rather not say", "no", "I don't know it"]) {
-      const call = run([...homeTimes(), turn(none, 4_000), turn("yes", 5_000), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(6_000) }]);
+      const call = run([...homeTimes(), turn(none, 4_000), heard(5_000 - 100), turn("yes", 5_000), { type: "tool_result", name: "take_message", result: { ok: true }, now: at(6_000) }]);
       expect(tools(call.commands).map((t) => t.name), none).toEqual(["find_times", "take_message"]);
       expect(call.said.slice(1), none).toEqual([LINES.address, LINES.message]);
       expect(call.state.address, none).toBeNull();
@@ -1108,28 +1112,99 @@ describe("C345: the address before the read-back on a customer-address calendar"
   });
 
   it("the field: a yes writes exactly the confirmed text, where the rules allow", () => {
-    const yes = run([...homeTimes(), turn("12 Main Street, Apt 4", 4_000), turn("yes", 5_000)]);
+    const yes = run([...homeTimes(), turn("12 Main Street, Apt 4", 4_000), heard(5_000 - 100), turn("yes", 5_000)]);
     expect(tools(yes.commands).filter((t) => t.name !== "find_times")).toEqual([
       { name: "book", input: { choice: 1 }, slot: HOME, address: "12 Main Street, Apt 4" },
       { name: "set_field", input: { key: "contact.service_address", value: "12 Main Street, Apt 4" } },
     ]);
     // never where the owner did not list the field, or on a contact that existed before for an unverified caller; a verified caller's is
     for (const ctx of [context({ fields: ["contact.first_name"] }), context({ contact: { existed: true } })]) {
-      const call = run([...homeTimes(), turn("12 Main Street", 4_000), turn("yes", 5_000)], ctx);
+      const call = run([...homeTimes(), turn("12 Main Street", 4_000), heard(5_000 - 100), turn("yes", 5_000)], ctx);
       expect(tools(call.commands).map((t) => t.name)).toEqual(["find_times", "book"]);
     }
     const verified = context({ contact: { existed: true }, caller: { verified: true, firstName: "Ana", nameGreeting: true } });
-    expect(tools(run([...homeTimes(), turn("12 Main Street", 4_000), turn("yes", 5_000)], verified).commands).map((t) => t.name)).toEqual(["find_times", "book", "set_field"]);
+    expect(tools(run([...homeTimes(), turn("12 Main Street", 4_000), heard(5_000 - 100), turn("yes", 5_000)], verified).commands).map((t) => t.name)).toEqual(["find_times", "book", "set_field"]);
   });
 
   it("the field: the model's own address question writes no field; a later booking reads the address back first, and its yes writes it", () => {
     const asked = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 1_000)]);
     expect(tools(asked.commands)).toEqual([]);
     expect(asked.state.address).toBe("12 Main Street");
-    const later = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 1_000), ...homeTimes(), turn("yes", 6_000)]);
+    const later = run([turn("hello", 0), modelTool("collect", { kind: "address" }), turn("12 Main Street", 1_000), ...homeTimes(), heard(6_000 - 100), turn("yes", 6_000)]);
     expect(later.said).toContain(READ_BACK_AT("12 Main Street"));
     expect(later.said.filter((line) => line === LINES.address)).toHaveLength(1);
     expect(tools(later.commands).filter((t) => t.name === "set_field")).toEqual([{ name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+  });
+
+  // fix round 6 (EN571 BL1, N1): a yes confirms a booking only as the caller's next turn after a read-back that played to its end, with no
+  // other line between; else the booking is read back again, never booked on that yes
+  it("BL1: a read-back cut off before the address: the yes reads it back again, and books nothing", () => {
+    const call = run([...homeTimes(), turn("I'll be home after five", 4_000), played(4_500), played(4_600),
+      { type: "interrupted", heard: "That's Tuesday at 9 AM for Furnace tune-up", now: at(4_700) }, turn("yes", 5_000)]);
+    expect(tools(call.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(call.said.at(-1)).toBe(READ_BACK_AT("I'll be home after five"));
+    expect(call.state.pending).toMatchObject({ name: "book" });
+    // heard to its end this time, the next yes books
+    const then = run([heard(5_500), turn("yes", 6_000)], context(), call.state);
+    expect(tools(then.commands).map((t) => t.name)).toEqual(["book", "set_field"]);
+  });
+
+  it("BL1: a barge-in during the fee line: the yes reads the booking back again, and books nothing", () => {
+    const call = run([...homeTimes(), turn("12 Main Street", 4_000), played(4_500), { type: "interrupted", heard: "There is a fee", now: at(4_600) }, turn("yes", 5_000)]);
+    expect(tools(call.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(call.said.slice(-2)).toEqual([LINES.fee, READ_BACK_AT("12 Main Street")]);
+  });
+
+  it("N1: a danger line between the read-back and the yes: read back again, never booked on that yes", () => {
+    const call = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("someone is hurt", 5_000), turn("yes", 7_000)]);
+    expect(tools(call.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(call.said.slice(-3)).toEqual([LINES.danger, LINES.fee, READ_BACK_AT("12 Main Street")]);
+    // any other line between them too ("Are you still there?")
+    const quiet = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), tick(4_600 + ADDRESS_IDLE_MS), turn("yes", 40_000)]);
+    expect(quiet.said).toContain(LINES.stillThere);
+    expect(tools(quiet.commands).some((t) => t.name === "book")).toBe(false);
+  });
+
+  // fix round 6 (EN571 BL2): a yes to a read-back that holds the address counts only with no new address and no correction word in it
+  it("BL2: a yes with a new address reads the new one back; a yes that disputes the address asks for it; neither books the old one", () => {
+    const fixed = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Yes, actually it's 14 Main Street", 6_000)]);
+    expect(tools(fixed.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(fixed.said.at(-1)).toContain("14 Main Street");
+    expect(fixed.said.at(-1)).not.toContain("12 Main Street");
+    expect(fixed.state.pending).toMatchObject({ name: "book", address: "Yes, actually it's 14 Main Street" });
+    const wrong = run([...homeTimes(), turn("12 Main Street", 4_000), heard(4_500), turn("Sounds good, but that's the wrong address", 6_000)]);
+    expect(tools(wrong.commands).some((t) => t.name === "book" || t.name === "set_field")).toBe(false);
+    expect(wrong.said.at(-1)).toBe(LINES.address);
+    expect(wrong.state.collecting).toEqual({ kind: "address" });
+    expect(wrong.state.address).toBeNull();
+  });
+
+  // fix round 6 (EN571 S1): a card read out as the address is the card line and its command, and asked again; never spoken back or stored
+  it("S1: a card as the address mid-booking: the card line, asked again; the card is in no spoken line and no field", () => {
+    const call = run([...homeTimes(), turn("4111 1111 1111 1111", 4_000), heard(4_500), turn("yes", 6_000)]);
+    expect(call.commands.filter((c) => c.type === "card")).toHaveLength(1);
+    expect(call.said.slice(1, 4)).toEqual([LINES.address, LINES.card(false), LINES.address]);
+    expect(call.said.some((line) => /4111|1111/.test(line))).toBe(false);
+    expect(JSON.stringify(tools(call.commands))).not.toMatch(/4111|1111/);
+    expect(call.state.address).toBeNull();
+  });
+
+  // fix round 6 (EN571 S2): code speaks the address back only when it passes the word checks the service name passes; else asked again
+  it.each(["12 Main Street, it's $200 right?", "12 Main Street, see www.example.com", "12 Main Street near the Twilio office"])(
+    "S2: %j is never spoken back: asked again", (where) => {
+      const call = run([...homeTimes(), turn(where, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.said.some((line) => line.includes(where))).toBe(false);
+      expect(call.state.address).toBeNull();
+    });
+
+  // fix round 6 (EN571 M1): a visit at the business's own place is never read back at the caller's address, and writes no field
+  it("M1: an earlier address is not read back for a visit at the business's own place", () => {
+    const OFFICE: Slot = { ...HOME, calendarId: 8, address: false };
+    const call = run([turn("hello", 0), modelTool("collect", { kind: "address" }, 500), turn("12 Main Street", 1_000), ...homeTimes([OFFICE]), heard(5_000), turn("yes", 6_000)]);
+    expect(call.said).toContain(READ_BACK);
+    expect(call.said.some((line) => line.includes(", at 12 Main Street"))).toBe(false);
+    expect(tools(call.commands).filter((t) => t.name === "set_field")).toEqual([]);
   });
 
   it("Nit 3: a call back with an address is a message carrying the address", () => {
