@@ -78,6 +78,9 @@ test.describe.serial("auto-pilot", () => {
     await hydrated(page);
     const pilot = page.getByRole("switch", { name: "Auto-pilot for texts" });
     await expect(pilot).toBeDisabled();
+    // Ruling EN584 (RXc-4 review M2, C1): what it answers from, and money and offers among what it hands over
+    await expect(page.getByText("It answers from the conversation, your business details and your receptionist knowledge.")).toBeVisible();
+    await expect(page.getByText("money, prices, discounts, offers, dates or funding come up")).toBeVisible();
     await expect(page.getByText("14 of 20 suggested replies sent. Auto-pilot unlocks at 20")).toBeVisible();
     await axe(page);
     await noSidewaysScroll(page, "AI replies, locked");

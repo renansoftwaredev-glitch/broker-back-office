@@ -69,6 +69,11 @@ test("refuses, field by field and before the database, a price, a link, a promis
   expect((await refused({ body: "We use Jobber." })).fieldErrors).toEqual({ body: "Answers can't name other companies' software." });
   expect((await refused({ body: "A bot replies." })).fieldErrors).toEqual({ body: 'Answers can\'t say "bot" or "robot".' });
   expect((await refused({ kind: "note", question: undefined, title: "Our $5 deal", body: "Fine." })).fieldErrors).toEqual({ title: "Answers can't hold prices or amounts of money." });
+  // Ruling EN584 (RXc-4 review C1): a discount, a special, an offer, a percentage or financing, on a question and on a note
+  const money = "Answers can't hold discounts, specials, offers, percentages or financing.";
+  expect((await refused({ body: "Seniors get 10% off every visit." })).fieldErrors).toEqual({ body: money });
+  expect((await refused({ question: "Do you have any specials?" })).fieldErrors).toEqual({ question: money });
+  expect((await refused({ kind: "note", question: undefined, title: "Financing", body: "Ask about our payment plans." })).fieldErrors).toEqual({ title: money, body: money });
   expect(fake.calls.map((c) => c.key)).not.toContain("rpc.receptionist_knowledge_save");
 });
 

@@ -84,6 +84,7 @@ test.describe.serial("receptionist knowledge", () => {
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Add a question" });
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("checkbox", { name: "Used on calls and in automatic texts" })).toBeChecked(); // Ruling EN584 (M2)
     await tabTo(page, dialog.getByLabel("Question"));
     await page.keyboard.type("Do you serve Brandon?");
     await tabTo(page, dialog.getByLabel("Answer"));

@@ -64,6 +64,16 @@ describe("sentenceProblem: every model sentence before it is spoken (§8.3)", ()
     expect(sentenceProblem("The free estimate takes an hour.", { ...p, services: [] })).toBe("topic");
     expect(sentenceProblem("You can pay at the visit.", p)).toBe("topic");
   });
+  // Ruling EN584 (RXc-4 review C1): the shared money and offer terms are a topic too; only the words of the client's own active service names
+  // are taken out (§8.5), no other exemption
+  it("an offer, a percentage, APR, a discount or financing is a topic; a service named with one passes only as that service", () => {
+    for (const text of ["We have a spring special on duct cleaning.", "Seniors get 10% off.", "We offer 0% APR on new systems.", "We work with lenders.", "It's complimentary.", "Ask about our discounts."])
+      expect([text, sentenceProblem(text, p)]).toEqual([text, "topic"]);
+    const own = { ...p, services: [...p.services, "Complimentary consult"] };
+    expect(sentenceProblem("I can book your complimentary consult.", own)).toBeNull();
+    expect(sentenceProblem("I can book your complimentary consult.", p)).toBe("topic");
+    expect(sentenceProblem("We offer furnace tune-ups.", p)).toBeNull();
+  });
   it("the word checks come first", () => {
     expect(sentenceProblem("I'm a bot.", p)).toBe("bot");
     // m4: markup, a masked number or a tool written out is never spoken
@@ -106,6 +116,10 @@ describe("what the caller says, read by code first", () => {
     for (const text of ["do you offer financing?", "can I get a loan for it", "can I pay by card?", "I want a refund", "how much credit do I need?"])
       expect(moneyQuestion(text, services), text).toBe("topic");
     expect(moneyQuestion("I'd like to book an install estimate", services)).toBeNull();
+    // Ruling EN584 (C1): offers, discounts and financing terms hand over too; a service named with one books as that service
+    for (const text of ["Do you have any specials right now?", "Are there discounts for seniors?", "Do you work with lenders?", "is there a payment plan?"])
+      expect(moneyQuestion(text, services), text).toBe("topic");
+    expect(moneyQuestion("I'd like the complimentary consult", ["Complimentary consult"])).toBeNull();
     expect(moneyQuestion("my furnace is loud", services)).toBeNull();
   });
   it("saidYes: a yes word and no negation", () => {

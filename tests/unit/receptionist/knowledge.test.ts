@@ -63,6 +63,15 @@ describe("entryProblem: the checks every stored fact passes (RC009)", () => {
     expect(entryProblem(["AI Plumbing has served Tampa since 1990."], "AI Plumbing")).toBeNull();
     expect(entryProblem(["AI Plumbing has served Tampa since 1990."], "")).toBe("claims");
   });
+  // Ruling EN584 (RXc-4 review C1): the shared money and offer terms never enter the knowledge (an amount is still "amount", checked first)
+  it("refuses a discount, a special, an offer, a deal, a percentage, APR, complimentary or financing", () => {
+    for (const text of ["Seniors get 10% off every visit.", "0% APR for 18 months.", "We offer senior and military discounts.", "Spring special on duct cleaning.",
+      "Ask about this month's offers.", "Great deals all spring.", "Your first inspection is complimentary.", "Financing available through our lending partners.", "Ask about payment plans."])
+      expect(entryProblem([text], ""), text).toBe("money");
+    expect(entryProblem(["Our $5 deal"], "")).toBe("amount");
+    expect(entryProblem(["We offer boiler repair.", "We deal with every brand."], "")).toBeNull();
+    expect(entryProblem(["Discount Plumbing has served Tampa since 1990."], "Discount Plumbing")).toBeNull(); // the business's own name, as every check
+  });
 });
 
 describe("keptPage: what is kept of a page", () => {
@@ -80,6 +89,13 @@ describe("keptPage: what is kept of a page", () => {
   it("drops each sentence that fails a check and keeps the rest of its line", () => {
     const html = page("<main><p>We serve Tampa. A tune-up is $89. Call 813-555-0142 today. Visit joes.example. We guarantee it. We open at 8:00 AM.</p></main>");
     expect(keptPage(html, "").body).toBe("We serve Tampa. We open at 8:00 AM.");
+  });
+  // Ruling EN584 (RXc-4 review C1): a page's offers, percentages, APR, discounts and financing are dropped, sentence by sentence
+  it("drops each sentence with a money or offer term and keeps the rest", () => {
+    const html = page(`<main><h1>Specials</h1><p>Spring special: 15% off duct cleaning through the end of May. Seniors and veterans get 10% off every visit.</p>
+      <p>Financing available: 0% APR for 18 months on new systems through our lending partners.</p>
+      <p>Your first inspection is complimentary. We offer senior and military discounts. We offer boiler repair.</p><p>We service gas and oil boilers.</p></main>`);
+    expect(keptPage(html, "").body).toBe("We offer boiler repair.\nWe service gas and oil boilers.");
   });
   it("keeps a line seen already once", () => {
     expect(keptPage(page("<main><p>Same line.</p><p>Same line.</p><p>Other line.</p></main>"), "").body).toBe("Same line.\nOther line.");
@@ -214,6 +230,9 @@ describe("keptFacts (fix round 1, m7)", () => {
       calendars: [{ name: "Our bot line", location_kind: "phone" }, { name: "Visits", location_kind: "in_person" }],
     };
     expect(keptFacts(facts)).toEqual({ ...facts, services: [{ name: "Repair", duration_min: 45 }], calendars: [{ name: "Visits", location_kind: "in_person" }] });
+    // Ruling EN584 (C1): a name with a money or offer term too
+    const offers: BusinessFacts = { ...facts, services: [{ name: "Complimentary consult", duration_min: 30 }, { name: "Repair", duration_min: 45 }], calendars: [{ name: "Spring specials", location_kind: "phone" }] };
+    expect(keptFacts(offers)).toEqual({ ...offers, services: [{ name: "Repair", duration_min: 45 }], calendars: [] });
   });
   it("the remove dialog says when it stops being used", () => {
     expect(REMOVE_WORDS).toBe("The receptionist stops using it from its next call; a call already going on keeps it until it ends. This can't be undone.");
@@ -282,6 +301,11 @@ describe("knowledgeText: what the brain reads", () => {
     ]);
     expect(text).not.toMatch(/\$|joes\.example|guarantee/);
     expect(text).toContain("Repair (45 minutes)");
+    // Ruling EN584 (C1): offers and financing saved around the app never reach the model either
+    const offers = knowledgeText(FACTS, [faq("Any deals?", "Seniors get 10% off."), { kind: "note", title: null, question: null, body: "Ask about our payment plans." },
+      { kind: "page", title: "Specials", question: null, body: "0% APR for 18 months." }, faq("Open Sunday?", "No.")]);
+    expect(offers).not.toMatch(/deals|10%|payment plans|APR/);
+    expect(offers).toContain("Q: Open Sunday?\nA: No.");
     expect(text).toContain("Q: Open Sunday?\nA: No.");
   });
   it("keeps at most 60,000 characters of entries, in order, whatever was stored", () => {

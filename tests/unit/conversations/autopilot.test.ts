@@ -4,6 +4,7 @@ import {
   asksForPerson,
   beforeCall,
   HANDOVER_WORDS,
+  moneyTerms,
   pauseOf,
   pausedWords,
   replyProblem,
@@ -57,6 +58,40 @@ describe("touchesTopic", () => {
   });
 });
 
+// Ruling EN584 (RXc-4 review C1): the one money and offer test every check shares (Auto-pilot's burst and replies, the receptionist's
+// sentences and caller turns through voiceTopic, what the knowledge keeps)
+describe("moneyTerms: money and offer terms, shared by every check", () => {
+  it("percent and % off, APR, discounts, specials, offers, deals, complimentary, bucks, cents, financing, lenders, payment plans, in their usual forms", () => {
+    for (const text of [
+      "15% off duct cleaning", "0% for a year", "Save 10 percent", "a percentage of the bill", "ten per cent", "0% APR for 18 months", "what's the apr?",
+      "Half off your second unit", "half-off Fridays", "senior discounts", "Any discount?", "discounted visits", "Spring special", "Any specials going on?",
+      "a limited-time offer", "Any offers this month?", "The offer ends soon.", "great deals", "Is there a deal?", "Your first inspection is complimentary.",
+      "That's about ninety bucks.", "a buck", "50 cents", "Can the job be financed?", "We finance new systems.", "financial help", "our lending partners",
+      "Do you work with lenders?", "a lender", "Ask about payment plans.", "a payment plan", "Use the coupon.", "a promo code", "our spring promotion", "mail-in rebates",
+    ])
+      expect(moneyTerms(text), text).toBe(true);
+  });
+  it("not the verb offer after its subject or helper, deal with, or other words", () => {
+    for (const text of [
+      "We offer boiler repair.", "Do you offer gutter cleaning?", "We also offer duct cleaning.", "They offered to come back.", "We are proud to offer same-day visits.",
+      "We deal with every brand.", "Should I clear space around the unit?", "Our specialist will call.", "We specialize in boilers.", "April showers", "The apron is in the van.",
+      "Vincent will be there.", "a decent unit", "Thanks so much",
+    ])
+      expect(moneyTerms(text), text).toBe(false);
+  });
+  it("accepted on the safe side: special anywhere, Apr as April, Bucks County", () => {
+    for (const text of ["a special request", "Open Apr 5", "We serve Bucks County."]) expect(moneyTerms(text), text).toBe(true);
+  });
+  it("touchesTopic holds them: a customer's text hands over before any AI call, and a reply that holds one is a topic", () => {
+    for (const text of ["Do you have any specials going on?", "Do you give senior discounts?", "Do you work with lenders?", "Can the job be financed?", "Is the first inspection complimentary?"])
+      expect([text, beforeCall({ burst: [text], autoToday: 0 })]).toEqual([text, "topic"]);
+    for (const reply of ["Yes! 15% off duct cleaning through the end of May.", "Yes, we offer senior and military discounts.", "We work with several lenders, so most jobs can be financed.",
+      "Your first inspection is complimentary.", "Half off your second unit this spring.", "We offer 0% APR for 18 months on new systems.", "That's about ninety bucks."])
+      expect([reply, replyProblem(reply, "Contact: Hi")]).toEqual([reply, "topic"]);
+    expect(beforeCall({ burst: ["Do you offer gutter cleaning?"], autoToday: 0 })).toBeNull();
+  });
+});
+
 describe("beforeCall", () => {
   it("a person first, then a topic, then the day's limit; else none", () => {
     expect(beforeCall({ burst: ["How much?", "Can I talk to a person"], autoToday: 0 })).toBe("person");
@@ -78,6 +113,15 @@ describe("replyProblem", () => {
   });
   it("money or funding in the reply hands over", () => {
     expect(replyProblem("The price depends on the unit.", thread)).toBe("topic");
+  });
+  // Ruling EN584 (RXc-4 review M1): a day name in the plural is a day too, never taken from the hours
+  it("a plural day name the thread does not hold is unsure", () => {
+    const hours = "Open now, until 5:00 PM today. Hours (America/Chicago): Monday 8:00 AM to 5:00 PM; Saturday closed; Sunday closed.";
+    for (const reply of ["We're closed on Sundays.", "We're closed on Saturdays and Sundays.", "A technician can come out on Saturdays."]) {
+      expect([reply, replyProblem(reply, thread)]).toEqual([reply, "unsure"]);
+      expect([reply, replyProblem(reply, thread, hours)]).toEqual([reply, "unsure"]);
+    }
+    expect(replyProblem("Yes, Thursdays work.", "Contact: Do Thursdays work?")).toBeNull();
   });
   // review m3: relative times count too; the business's own hours are held for times, never for days
   it("a relative time the thread does not hold is unsure", () => {
