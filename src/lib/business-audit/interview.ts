@@ -4,7 +4,8 @@
 import "server-only";
 import { getOwnAccount } from "@/lib/data/load";
 import { answersReadSchema, type BusinessType, HOW, type InterviewAnswers } from "@/lib/business-audit/readiness-registry";
-import { formatDateTime } from "@/lib/format";
+import { dayIn } from "@/lib/format";
+import { isRecord } from "@/lib/record";
 import type { Supabase } from "@/lib/actions/common";
 
 /** §12 (M3): Trifecta's own account (private.is_trifecta_account) or a demo agency's; anywhere else the interview is hidden (BA012). */
@@ -45,20 +46,33 @@ export async function getInterview(supabase: Supabase, clientId: number, auditId
     .maybeSingle();
   if (error) throw new Error(`could not load the owner interview (database error ${error.code})`);
   if (!data) return null;
-  const answers = answersReadSchema.safeParse(data.answers);
   return {
     status: data.status === "done" ? "done" : "draft",
     businessType: data.business_type as BusinessType | null,
     how: data.how as SavedInterview["how"],
     ownerAgreed: data.owner_agreed_at !== null,
     notHealth: data.not_health_at !== null,
-    // ponytail: a stored row that fails the read schema reads as no answers (the definer's shape and key checks make that unreachable)
-    answers: answers.success ? answers.data : {},
+    answers: readAnswers(data.answers),
     savedAt: data.updated_at,
     finishedAt: data.finished_at,
   };
 }
 
-/** §10.2: the deal's line. */
+/**
+ * The stored answers through AR-3a's read schema, key by key (fix round 1, M2). The definer keeps any number from 0 to 500 in halves and any
+ * short token for a listed key, while the read schema also holds each question's own bound and choices (office hours 1 to 400, the wage
+ * 1 to 500, a choice's own tokens). So a value can be stored that the read refuses: a member calling the definer directly, or a bound or
+ * choice tightened in the registry later. Each such value drops only itself; every valid answer is kept for the summary and the form, so a
+ * later Save draft keeps them too.
+ */
+export function readAnswers(stored: unknown): InterviewAnswers {
+  if (!isRecord(stored)) return {};
+  return Object.assign({}, ...Object.entries(stored).map(([key, value]) => {
+    const one = answersReadSchema.safeParse({ [key]: value });
+    return one.success ? one.data : {};
+  })) as InterviewAnswers;
+}
+
+/** §10.2: the deal's line, the date only (fix round 1, N2), with a full stop as the section's other lines. */
 export const interviewLine = (row: { status: string; finished_at: string | null } | null, zone: string) =>
-  `Owner interview: ${row === null ? "not taken" : row.status === "done" && row.finished_at ? `finished ${formatDateTime(row.finished_at, zone)}` : "in progress"}`;
+  `Owner interview: ${row === null ? "not taken" : row.status === "done" && row.finished_at ? `finished ${dayIn(row.finished_at, zone)}` : "in progress"}.`;

@@ -49,10 +49,11 @@ export function TextAreaField({ label, id, errorId, error, hint, ...props }: Fie
   );
 }
 
-export function FormError({ id, message }: { id: string; message: string | null }) {
+// `live={false}`: a field's error that a form's own list of problems already announces (it stays linked by aria-describedby).
+export function FormError({ id, message, live = true }: { id: string; message: string | null; live?: boolean }) {
   if (!message) return null;
   return (
-    <p id={id} role="alert" className="flex items-start gap-1.5 text-sm text-destructive">
+    <p id={id} role={live ? "alert" : undefined} className="flex items-start gap-1.5 text-sm text-destructive">
       <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       {message}
     </p>

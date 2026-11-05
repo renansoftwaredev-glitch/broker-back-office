@@ -20,8 +20,6 @@ type Choice = keyof typeof CHOICES;
 const question = (key: string) => QUESTIONS.find((q) => q.key === key)!;
 const hoursWords = (n: number) => `${n} ${n === 1 ? "hour" : "hours"} a week`;
 const fieldId = (key: string) => `interview-field-${key}`;
-// the problems in the form's own order; any other field the server names goes last
-const ORDER = ["how", "ownerAgreed", "notHealth", "businessType", ...ANSWER_KEYS.map((k) => `answers.${k}`), "answers"];
 const TARGETS: Record<string, string> = { how: fieldId("how"), ownerAgreed: fieldId("ownerAgreed"), notHealth: fieldId("notHealth"), businessType: fieldId("business_type") };
 const target = (field: string) => TARGETS[field] ?? (field.startsWith("answers.") ? fieldId(field.slice("answers.".length)) : null);
 
@@ -48,7 +46,7 @@ export function InterviewCard({ clientId, auditId, industry, industryType, saved
   };
   const how = saved?.how === "in_person" ? "in person" : saved?.how ? `by ${CHOICES.how[saved.how].toLowerCase()}` : null;
   const line = !saved ? null : saved.status === "done" && finishedWords
-    ? <><Chip tone="success" dot>Finished</Chip>{`Finished ${finishedWords}${how ? `, ${how}` : ""}.`}</>
+    ? <><Chip tone="success" dot>Finished</Chip>{`${finishedWords}${how ? `, ${how}` : ""}.`}</>
     : <><Chip tone="info" dot>In progress</Chip>{`Saved ${savedWords}.`}</>;
 
   if (editing) {
@@ -143,7 +141,7 @@ function Choices({ name, legend, options, checked, error, multiple = false, hint
           </label>
         ))}
       </div>
-      <FormError id={`interview-${name}-error`} message={error ?? null} />
+      <FormError id={`interview-${name}-error`} message={error ?? null} live={false} />
     </fieldset>
   );
 }
@@ -171,7 +169,7 @@ function NumberField({ name, label, task, unit, money, hint, value, error }: {
         {unit && <span aria-hidden="true" className="text-sm text-muted-foreground">{unit}</span>}
       </div>
       {hint && <p id={`${id}-hint`} className="text-sm text-muted-foreground">{hint}</p>}
-      <FormError id={`${id}-error`} message={error ?? null} />
+      <FormError id={`${id}-error`} message={error ?? null} live={false} />
     </div>
   );
 }
@@ -208,6 +206,12 @@ const SECTIONS: { legend: string; keys: readonly string[] }[] = [
   { legend: "Your customer records", keys: ["customer_records", "list_export", "marketing_consent"] },
   { legend: "Your team and goal", keys: ["approver", "accountant", "kickoff", "goal"] },
 ];
+// the problems in the form's own order (fix round 1, M1: SECTIONS, each task's hours right after the tasks); any other field goes last
+const FIELDS: Record<string, readonly string[]> = {
+  how: ["how"], confirmations: ["ownerAgreed", "notHealth"], business_type: ["businessType"],
+  tasks: ["answers.tasks", ...TASK_KEYS.map((t) => `answers.hours_${t}`)],
+};
+const ORDER = [...SECTIONS.flatMap((s) => s.keys.flatMap((k) => FIELDS[k] ?? [`answers.${k}`])), "answers"];
 
 /** The form, filled from the saved interview (answers persist across saves, 3.3.7). */
 export function InterviewForm({ clientId, auditId, industry, industryType, saved, onDone, onCancel }: {
@@ -232,6 +236,10 @@ export function InterviewForm({ clientId, auditId, industry, industryType, saved
   // no formRef: a failed save's focus goes to the list of problems, not to the first field
   const { busy, error, fieldErrors, submit } = useSubmit();
   const [note, setNote] = useState("");
+  // fix round 1 (M5): anything typed or ticked since the form opened or last saved; Cancel asks before throwing it away
+  const [dirty, setDirty] = useState(false);
+  const leave = useRef<HTMLDialogElement>(null);
+  const leaveTitle = useId();
   const summary = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (error) summary.current?.focus();
@@ -251,10 +259,15 @@ export function InterviewForm({ clientId, auditId, industry, industryType, saved
       ownerAgreed: form.get("owner_agreed") === "yes", notHealth: form.get("not_health") === "yes", answers: answersFrom(form, ticked, asked),
     };
     setNote("");
+    const wasDone = saved?.status === "done";
     const done = await submit(() => (finishing ? finishInterview(input) : saveInterviewDraft(input)));
     if (done === null) return;
+    setDirty(false);
     if (finishing) onDone();
-    else setNote("Saved. Keep going, or choose Save and finish once every answer is in.");
+    // fix round 1 (M6): the definer stores a draft as a draft, so a finished interview saved as a draft is not finished any more
+    else setNote(wasDone
+      ? "Saved as a draft: the interview is not finished any more. Choose Save and finish to finish it again."
+      : "Saved. Keep going, or choose Save and finish once every answer is in.");
   }
 
   const err = (key: string) => fieldErrors[`answers.${key}`];
@@ -277,7 +290,7 @@ export function InterviewForm({ clientId, auditId, industry, industryType, saved
                   className="mt-0.5 size-4 shrink-0" aria-invalid={message ? true : undefined} aria-describedby={message ? `interview-${field}-error` : undefined} />
                 {CONFIRMATIONS[c]}
               </label>
-              <FormError id={`interview-${field}-error`} message={message ?? null} />
+              <FormError id={`interview-${field}-error`} message={message ?? null} live={false} />
             </div>
           );
         });
@@ -305,7 +318,7 @@ export function InterviewForm({ clientId, auditId, industry, industryType, saved
                 )}
               </div>
             ))}
-            <FormError id="interview-tasks-error" message={err("tasks") ?? null} />
+            <FormError id="interview-tasks-error" message={err("tasks") ?? null} live={false} />
           </fieldset>
         );
       case "office_hours_week":
@@ -326,7 +339,8 @@ export function InterviewForm({ clientId, auditId, industry, industryType, saved
 
   const problems = Object.entries(fieldErrors).sort(([x], [y]) => (ORDER.indexOf(x) + 1 || 999) - (ORDER.indexOf(y) + 1 || 999));
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex min-w-0 flex-col gap-5" aria-label="The owner's answers">
+    <>
+    <form ref={formRef} method="post" onSubmit={onSubmit} onChange={() => setDirty(true)} noValidate className="flex min-w-0 flex-col gap-5" aria-label="The owner's answers">
       {error && (
         <div ref={summary} tabIndex={-1} role="alert" className="flex flex-col gap-1.5 rounded-md border border-destructive bg-destructive-soft px-4 py-3 text-sm">
           <p className="font-medium text-destructive">{problems.length > 0 ? "Fix these to save:" : error}</p>
@@ -365,10 +379,27 @@ export function InterviewForm({ clientId, auditId, industry, industryType, saved
         );
       })}
       <p role="status" className="text-sm text-success empty:hidden">{note}</p>
-      <div className="flex flex-wrap gap-2 border-t pt-4">
+      {/* on a phone Cancel gets its own line, apart from Save and finish (fix round 1, M5) */}
+      <div className="flex flex-wrap items-center gap-2 border-t pt-4">
         <Button type="submit" variant="outline" value="draft" disabled={busy}>Save draft</Button><Button type="submit" value="finish" disabled={busy}>Save and finish</Button>
-        <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button type="button" variant="ghost" className="mt-2 w-full sm:mt-0 sm:ml-auto sm:w-auto" onClick={() => (dirty ? leave.current?.showModal() : onCancel())}>Cancel</Button>
       </div>
     </form>
+    <dialog
+      ref={leave}
+      aria-labelledby={leaveTitle}
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-popover p-6 text-left text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+    >
+      <h2 id={leaveTitle} className="section-title">Leave without saving?</h2>
+      <p className="mt-2 text-sm">What was typed since the last save goes. Save draft keeps it.</p>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={() => leave.current?.close()}>Keep editing</Button>
+        <Button type="button" variant="destructive" onClick={() => {
+          leave.current?.close();
+          onCancel();
+        }}>Leave without saving</Button>
+      </div>
+    </dialog>
+    </>
   );
 }
