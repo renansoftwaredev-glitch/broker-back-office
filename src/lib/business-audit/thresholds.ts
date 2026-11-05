@@ -53,3 +53,24 @@ export const FINDING_RECHECK_DAYS = 30;
 // the client purge at 03:41), up to 200 a call, as the vault's daily run does.
 export const RETENTION_HOUR_UTC = 3;
 export const REMOVE_BATCH = 200;
+
+// [A] ai-readiness-spec §8.2 (EN564, Renan "I dont actually know", so the cautious band): the share of an owner's weekly hours on a task
+// that we assume can run without them. No source measures a done-for-you workflow's share of a small business's office hours, so the band
+// stays at the two published figures nearest to it. Low: the St. Louis Fed, "Generative AI, Productivity and the Future of Work"
+// (2025-10-08): users reported saving 5.4% of their work hours (self-reported; rounded down). High: Brynjolfsson, Li and Raymond,
+// "Generative AI at Work", QJE 140(2), 2025: 15% more issues resolved per hour, so the same work takes 1 - 1 / 1.15 = 13.0% less time
+// [computed]. Both measure help to a person, not work that runs on its own, so 5% is a floor. Page 2 cites neither (I1: both names hold
+// "AI", and an assumption is never cited, PG5); it reads "our assumed share of 5% to 13%". Carry C353: measured shares from the first 5-10
+// clients' Results pages replace these.
+export const READINESS_SHARE_LOW = 0.05;
+export const READINESS_SHARE_HIGH = 0.13;
+// [A] spec §9.2: a task's build time is 2 weeks when its workflows all come from templates and need no unbuilt part, 4 with any custom
+// build; otherwise its longest chain of unbuilt parts plus 2 weeks of this business's setup, never below 4. A window holds the tasks whose
+// upper build weeks are at most 4.3, 8.6 or 12.9 [computed: 30, 60 and 90 days / 7, to one decimal]; more is after 90 days.
+export const READINESS_BUILD_WEEKS = { template: 2, custom: 4, setup: 2, least_with_parts: 4 } as const;
+export const READINESS_WINDOW_WEEKS = [4.3, 8.6, 12.9] as const;
+// [A] spec §9.3, §9.4 (I8, so page 2 fits one Letter page): Before we start prints up to 6 fix sentences, the plan up to 8 task lines in all
+// windows together, and up to 3 lines are marked Start here.
+export const READINESS_SETUP_CAP = 6;
+export const READINESS_PLAN_CAP = 8;
+export const READINESS_QUICK_WINS = 3;
