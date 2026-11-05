@@ -309,17 +309,19 @@ export function auditFactsCheck(report: AuditReport): string[] {
 // a value with list positions as "#".
 // The plain numbers: the tile's counts, the dated tasks' count, the source numbers, the build weeks (labelled by "Build times are our
 // estimates.") and the whole hours printed beside their labelled ends (R1-N6).
+// A groundwork line has no hours (§8.2; C376), so its places are not listed.
 const PLAIN = new Set(["tile.ready", "tile.after_setup", "tile.groundwork", "dated.count", "sources.#", "hours.whole.#", "windows.#.lines.#.weeks.#",
-  "groundwork.lines.#.weeks.#", "windows.#.lines.#.hours.whole.#", "groundwork.lines.#.hours.whole.#"]);
+  "groundwork.lines.#.weeks.#", "windows.#.lines.#.hours.whole.#"]);
 // §8.2, §8.4: the hours and money ends, each an assumption that keeps its formula and cites no source (PG5)
-const ASSUMED = new Set(["hours.low", "hours.high", "money.low", "money.high", "windows.#.lines.#.hours.low", "windows.#.lines.#.hours.high",
-  "groundwork.lines.#.hours.low", "groundwork.lines.#.hours.high"]);
+const ASSUMED = new Set(["hours.low", "hours.high", "money.low", "money.high", "windows.#.lines.#.hours.low", "windows.#.lines.#.hours.high"]);
 // a rate: the owner's wage (business), or a BLS median (sourced, or computed from the yearly one, C364) citing a source page 2 lists
 const RATE = "money.rates.#.rate";
 // C364: the owner's own figures, at the top level only, kept for the proposal's prefill (AR-5) whether or not the switch was on
 const OWN = new Set(["staff_hours_month", "wage_cents"]);
 const TOLD = "what you told us";
 const isFigure = (v: unknown): boolean => v !== null && typeof v === "object" && "value" in v;
+// C376: page 2's one published source is BLS's entry (the medians, §8.4), so a study under any name cannot stand in its place
+const isBls = (s: SourceRef): boolean => s.url !== null && URL.canParse(s.url) && new URL(s.url).host === "www.bls.gov";
 
 /**
  * AR-4a (§8.2, §8.4, §10.1, §19 "Unit (AR-4a)"): page 2's own reasons not to freeze.
@@ -344,10 +346,16 @@ function readinessProblems(part: ReadinessPart, sources: readonly SourceRef[], i
   for (const h of [part.hours, part.money, ...lines.map((l) => l.hours)]) {
     if (h != null && (!isFigure(h.low) || !isFigure(h.high))) problems.push("Page 2 prints hours or money without both labelled ends.");
   }
+  // C376 (§8.2): a task after 90 days or behind the groundwork shows its line with no hours
+  if ([...part.groundwork.lines, ...part.windows.filter((w) => w.key === "after_90").flatMap((w) => w.lines)].some((l) => l.hours != null)) {
+    problems.push("Page 2 prints hours on a line not dated in the first 90 days.");
+  }
   const figure = (l: Labelled, at: string, place: string) => {
     labelled(l, "A page 2 figure");
     if (l.formula) words.push(l.formula);
     if (l.source !== undefined) cited.add(l.source);
+    // C376: the owner's own figure is theirs, so it cites nothing (a source there would list a study as theirs)
+    if (l.kind === "business" && l.source !== undefined) problems.push("The owner's own figures on page 2 cite no source.");
     if (OWN.has(place)) {
       if (l.kind !== "business") problems.push("The owner's own figures on page 2 must be labelled as theirs.");
     } else if (ASSUMED.has(place)) {
@@ -381,6 +389,7 @@ function readinessProblems(part: ReadinessPart, sources: readonly SourceRef[], i
     if (!inRange(n)) problems.push("Page 2 cites a source that is not listed.");
     else if (sources[n - 1]!.kind !== TOLD && sources[n - 1]!.kind !== SOURCED) problems.push("Page 2 cites a source that is neither what you told us nor a published source.");
     else if (sources[n - 1]!.kind === SOURCED && !cited.has(n)) problems.push("Page 2 lists a published source none of its figures cites.");
+    if (inRange(n) && sources[n - 1]!.kind === SOURCED && !isBls(sources[n - 1]!)) problems.push("Page 2's published source is the BLS entry only.");
   }
   return problems;
 }

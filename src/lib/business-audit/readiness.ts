@@ -67,14 +67,14 @@ export const NOT_KNOWN: Readonly<Record<RuleKey, string>> = {
   C1: "whether customers call a business number",
   C3: "whether your site has a privacy policy",
   K1: "where your customer details live",
-  K2: "which card processor you use",
+  K2: "whether you have a card processor, and which one", // AR-4b, C370 (R1-N5): K2, M1, M2 and R2 presume no answer
   K3: "where your books are kept",
   R1: "whether you can export your customer list",
-  R2: "which customers agreed to marketing",
+  R2: "whether you know which customers agreed to marketing",
   R3: "whether your services and prices are written down",
   R4: "whether you have your Google review link",
-  M1: "who takes a call or message handed over during open hours",
-  M2: "who approves payments and entries in your books",
+  M1: "whether someone can take a call or message handed over during open hours",
+  M2: "whether a named person approves payments and entries in your books",
   M3: "whether an accountant or bookkeeper can check the setup",
   M4: "whether you or a manager can give us two hours to set up and test",
 };
@@ -101,6 +101,20 @@ export const READINESS_WORDS = {
   we_build: "We build and run the work this plan names. This page is how we would start.",
   not_a_promise: "Not a promise.",
   closing: "Not a promise. Your own numbers, with our assumed share of what can run without you.",
+  // AR-4b (§10.1, §11): the rest of what page 2 prints, so the page retypes no word. The lead line comes first, under the header (N1, I5);
+  // `groundwork_not_known` heads the section when every blocker there is not known yet, so it is not called groundwork beside a tile
+  // reading "0 groundwork first" (C370, R1-N4); the method and "Your 30/60/90-day plan" are ours [A] (the spec gives no words)
+  title: "Your time-back plan",
+  from_call: (date: string) => `From our call on ${date}`,
+  prepared_by: (name: string) => `Prepared by ${name}`,
+  lead: "Make you more money: calls, leads and estimates that wait today get a reply from you, in your words.",
+  plan: "Your 30/60/90-day plan",
+  before_we_start: "Before we start",
+  start_here: "Start here",
+  groundwork_not_known: "Once we have these answers",
+  method_heading: "How we worked it out",
+  method: "We matched each task you named to one of our roles, checked your answers and what we saw against what each role needs to run, and dated each task by its build time.",
+  sources: "Sources",
 } as const;
 
 const AREAS: Readonly<Record<AreaKey, string>> = {
@@ -400,7 +414,8 @@ export function buildReadiness(input: ReadinessInput): ReadinessPart {
   const lineHours = (t: TaskKey): PlanLine["hours"] => {
     const w = wholes.get(t);
     if (w === undefined) return null;
-    const text = w[1] === 0 ? null : w[0] === 0 ? `up to ${plural(w[1], "hour")} a month (Assumption)` : `about ${span(w, "–")} a month (Assumption)`;
+    // AR-4b, C370 (R1-N3): a low end of 0 reads "at most about", since "up to" reads as a typical result
+    const text = w[1] === 0 ? null : w[0] === 0 ? `at most about ${plural(w[1], "hour")} a month (Assumption)` : `about ${span(w, "–")} a month (Assumption)`;
     return { low: back(weekly(a, t), LOW), high: back(weekly(a, t), HIGH), whole: w, text };
   };
   const line = (t: TaskKey): PlanLine => {
@@ -431,7 +446,11 @@ export function buildReadiness(input: ReadinessInput): ReadinessPart {
       more: setup.length > READINESS_SETUP_CAP ? `and ${plural(setup.length - READINESS_SETUP_CAP, "more setup step")} we go through with you` : null,
     },
     windows: (["first_30", "days_31_60", "days_61_90", "after_90"] as const).map((key) => ({ key, heading: READINESS_WORDS.windows[key], lines: linesIn(key) })),
-    groundwork: { heading: READINESS_WORDS.groundwork, fixes: blockers.map(said), lines: linesIn("groundwork") },
+    groundwork: {
+      heading: blockers.length > 0 && blockers.every((r) => r.outcome === "not_known") ? READINESS_WORDS.groundwork_not_known : READINESS_WORDS.groundwork,
+      fixes: blockers.map(said),
+      lines: linesIn("groundwork"),
+    },
     build_label: printed.length > 0 ? READINESS_WORDS.build_label : null,
     more_tasks: plan.length > READINESS_PLAN_CAP ? `and ${plural(plan.length - READINESS_PLAN_CAP, "more task")} we plan with you` : null,
     // M2: "start with the setup above" only when Before we start prints a line

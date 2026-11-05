@@ -5,11 +5,13 @@ import type { AuditReport as Report } from "@/lib/business-audit/report";
 import { formatDateTime } from "@/lib/format";
 import { showValue, usd } from "@/lib/proposals/figure";
 import type { Labelled } from "@/lib/proposals/figures";
+import { ReadinessPage, sourceLine } from "./readiness-page";
 
 // The one-page report (Audit Task 13; spec §8; mock LEDGER design/mocks/audit/report.html): one component for the audit page's preview and the
 // printed page. A header band, three glance tiles, the 2 x 2 grid (what you lack, need, could save, could gain), the live Google strip
 // (passed in at render, never stored), how we checked and the sources. Status is words plus a shape. On paper, a long sentence is cut at a
-// word with "…" (the screen shows it whole), and the evidence page prints only when the reviewer asked for it.
+// word with "…" (the screen shows it whole), and the evidence page prints only when the reviewer asked for it. Task AR-4b: page 2, "Your
+// time-back plan", follows page 1 on a page of its own when the frozen report holds `readiness` (readiness-page.tsx), before the evidence page.
 
 export const PRINT_CUT = 110; // [A] characters of a sentence on paper before it is cut at a word
 export const AUDIT_PRINT_CSS = [
@@ -17,6 +19,8 @@ export const AUDIT_PRINT_CSS = [
   "@media print { html { font-size: 10.5px; } body { display: block; background: #fff; } [data-proposal] { background: #fff; }",
   "  [data-print-hide] { display: none !important; }",
   "  [data-sheet] { border: 0 !important; box-shadow: none !important; padding: 0 !important; } [data-paper] { max-width: none !important; padding: 0.45in 0.5in !important; }",
+  // page 2 (AR-4b) on a Letter page of its own after page 1; the evidence page, when ticked, after it
+  "  [data-readiness-page] { break-before: page; border-top: 0 !important; margin-top: 0 !important; padding-top: 0 !important; }",
   "  [data-evidence-page] { break-before: page; } }",
 ].join("\n");
 
@@ -118,6 +122,7 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
   const largest = r.glance.largest_gain;
   // the headline is one of the gains shown; it says so when that gain rests on an assumption (fix round 1, I3)
   const headline = largest ? r.gains.find((g) => g.estimate.conservative.value === largest.conservative.value && g.estimate.base.value === largest.base.value) : undefined;
+  const pageTwo = new Set(r.readiness?.sources ?? []);
   return (
     <article data-sheet lang="en" className="flex min-w-0 flex-col rounded-xl border bg-card p-4 text-sm shadow-xs sm:p-8">
       {actions && <div data-print-hide className="mb-4 flex justify-end gap-2">{actions}</div>}
@@ -224,12 +229,15 @@ export function AuditReport({ report: r, live, actions, headingLevel = 1 }: { re
         <p>{r.method}</p>
         {r.not_checked.length > 0 && <p className="text-muted-foreground">{`Not checked: ${r.not_checked.join("; ")}.`}</p>}
         <Sub className="font-heading text-[0.9375rem] font-semibold">Sources</Sub>
+        {/* page 1's own sources and the evidence page's, each by its own number: page 2 lists its own (AR-4b, C373) */}
         <ol className="list-decimal pl-5 sm:columns-2 sm:gap-8">
-          {r.sources.map((s, i) => (
-            <li key={i} className="break-inside-avoid [overflow-wrap:anywhere]">{`${s.name}${s.date ? `, ${s.date}` : ""}${s.url ? `, ${s.url}` : ""}${s.kind ? ` (${s.kind})` : ""}`}</li>
-          ))}
+          {r.sources.map((s, i) => (pageTwo.has(i + 1) ? null : (
+            <li key={i} value={i + 1} className="break-inside-avoid [overflow-wrap:anywhere]">{sourceLine(s)}</li>
+          )))}
         </ol>
       </footer>
+
+      {r.readiness && <ReadinessPage part={r.readiness} business={r.business} preparedBy={r.prepared_by} sources={r.sources} at={at} level={headingLevel} />}
 
       {r.evidence_page && r.evidence_page.length > 0 && (
         <section data-evidence-page aria-labelledby={`${at}-all`} className="mt-6 flex flex-col gap-2 border-t pt-4">

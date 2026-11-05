@@ -85,7 +85,8 @@ function Finding({ finding, clientId, zone, frozen }: { finding: AuditFinding; c
 // with their proof, Dismiss with a reason, the dismissed ones, and Delete for owners and admins. While a check waits or runs the page reads
 // again every 10 seconds (only the audit's own rows: nothing billable, refresh §T8; Google's live data only on a click, C187). Task 13: once
 // nothing automated is left, Review and freeze with the report's preview (?show=<gain keys>&evidence=1 are the reviewer's choices); once
-// frozen, the report and its printed page. Task AR-2: the Owner interview card under Person checks, until the report is frozen.
+// frozen, the report and its printed page. Task AR-2: the Owner interview card under Person checks, until the report is frozen. Task AR-4b:
+// the preview and the frozen report show page 2 after page 1 (?hours=1 is the reviewer's switch for its hours and money).
 export default async function AuditPage({ params, searchParams }: PageProps<"/clients/[clientId]/business-audits/[auditId]">) {
   const raw = await params;
   const query = await searchParams;
@@ -107,7 +108,9 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/cl
   const reviewing = audit.status === "review" && !waiting;
   const show = (param(query.show) ?? "").split(",").filter((k) => /^[a-z0-9_]{1,60}$/.test(k));
   const evidencePage = param(query.evidence) === "1";
-  const input = reviewing ? await reportInput(supabase, clientId, audit, { show: Object.fromEntries(show.map((k) => [k, true])), evidencePage }) : null;
+  // Task AR-4b (PG5b): page 2's hours and money only when the reviewer turned them on (?hours=1)
+  const hours = param(query.hours) === "1";
+  const input = reviewing ? await reportInput(supabase, clientId, audit, { show: Object.fromEntries(show.map((k) => [k, true])), evidencePage, readinessFigures: hours }) : null;
   const preview = input ? buildAuditReport(input) : null;
 
   return (
@@ -199,7 +202,8 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/cl
             </div>
           )}
           {preview.warnings.length > 0 && <ul className="list-disc pl-5 text-sm text-muted-foreground">{preview.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
-          <FreezeForm clientId={clientId} auditId={audit.id} gains={assumptionGains(input)} show={show} evidencePage={evidencePage} blocked={preview.report === null} />
+          <FreezeForm clientId={clientId} auditId={audit.id} gains={assumptionGains(input)} show={show} evidencePage={evidencePage}
+            readiness={input.interview?.status === "done"} hours={hours} blocked={preview.report === null} />
           {preview.report && (
             <div className="flex min-w-0 flex-col gap-2">
               <h3 className="text-sm font-semibold">Preview</h3>

@@ -10,7 +10,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export const metadata = { title: "Business check" };
 
 // The printed report (Audit Task 13; spec §7, §8): the frozen report, and Google's live strip read now (billed and counted, never stored),
-// on one Letter page; "Download PDF" is the browser's print. A 404 unless the audit is reviewed and the member reaches the agency's own
+// on one Letter page, and page 2 (Your time-back plan, Task AR-4b) on a second when the report holds one; "Download PDF" is the browser's print. A 404 unless the audit is reviewed and the member reaches the agency's own
 // account (auditClient, row-level security). The live strip counts toward the member's 10 live Google reads a minute (liveLookups).
 export default async function AuditReportPage({ params }: { params: Promise<{ clientId: string; auditId: string }> }) {
   const raw = await params;

@@ -154,7 +154,7 @@ describe("hours and money only when switched on (PG5b, §8.4)", () => {
   test("off: no hours, no money, no formula and no Assumption anywhere on page 2; the owner's own figures never print", () => {
     for (const r of [OFF, frozen(SHOP)]) {
       const text = page2(render(r));
-      expect(text).not.toMatch(/hours? a month|\$|Assumption|× 52|per hour|an hour/);
+      expect(text).not.toMatch(/hours? a month|\$|Assumption|× 52/); // ("a text an hour later" is FD-5's approved line)
       expect(text).not.toContain(READINESS_WORDS.closing);
       expect(text).toContain(READINESS_WORDS.not_a_promise);
       expect(text).not.toMatch(/\b130\b|\b22\b/); // the office hours a month and the wage, kept for the proposal (C364)
