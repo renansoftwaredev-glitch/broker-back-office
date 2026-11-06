@@ -1728,6 +1728,12 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(call.said.at(-1)).not.toBe(READ_BACK_AT(where));
   });
 
+  it("fix 1 C1: the held unit after a correction word is no plain yes: the address is read back again, the unit said once", () => {
+    const call = afterYes("12 Main Street, Apt 4", "Yes, but apartment 4");
+    expect(sent(call)).toEqual([]);
+    expect(call.said.filter((line) => line === READ_BACK_AT("12 Main Street, Apt 4"))).toHaveLength(2);
+  });
+
   it("fix 1 C1: the unit with Drive, Way, Court, Place or Square is a new address, read back as said", () => {
     for (const yes of ["Yes, apartment 4 at 14 Oak Drive", "Yes, apartment 4, 9 Elm Way", "Yes, apartment 4, 3 Oak Court", "Yes, apartment 4, 5 Kent Place", "Yes, apartment 4, 1 Town Square"])
       expect(afterYes("12 Main Street, Apt 4", yes).said.at(-1), yes).toBe(READ_BACK_AT(yes.replace(/^Yes, /, "")));
