@@ -382,8 +382,9 @@ export function sensitiveSaid(said: string): boolean {
 /** Fix round 2b (EN615, K1 under bar (c)): a caller's turn as the model reads it and as it is stored: maskVoice, after every spoken number in
  *  it (teens, tens and a spoken dash read too) is masked when its labelled SSN check refuses it, so no digit or number word of the SSN is
  *  left ("social one twenty three forty five ..." is "social [number]"). Any other turn, phone numbers and ZIP+4 in words among them, is
- *  masked as before. */
-export const maskTurn = (said: string) => maskVoice(labelledSsn(said) ? maskSaid(said) : said);
+ *  masked as before. Fix round 2c (EN616): the masks of one SSN read in digits and words with spoken dashes are one ("[number]"). */
+export const maskTurn = (said: string) =>
+  labelledSsn(said) ? maskVoice(maskSaid(said)).replace(/\[number\](?:[\s,.-]*\[number\])+/g, "[number]") : maskVoice(said);
 // fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
 // (the way a card is read). ponytail: an unspaced "42424242" still reads back, as a phone number would. Fix round 2 (EN605 R1-1): a card
 // word only before its digits, with no road word between ("100 Credit Union Way, Apt 5" is a street); two 4-digit groups not before a road

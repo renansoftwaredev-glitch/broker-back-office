@@ -55,11 +55,14 @@ function saidGroup(group: string): string {
   }
   return digits;
 }
+// fix round 2c (EN616): a "dash" or "hyphen" said next to a group in digits is a dash too ("123 dash 45 dash 6789", "one two three dash 45");
+// between two groups in words SAID_RUN reads it
+const DIGIT_DASH = new RegExp(`(?<=\\p{Nd})\\s+(?:dash|hyphen)\\s+(?=\\p{Nd}|${SAID}\\b)|(?<=\\b${SAID})\\s+(?:dash|hyphen)\\s+(?=\\p{Nd})`, "giu");
 /** A caller's turn with its spoken numbers as digits, teens, tens and a spoken "dash" read too. */
 export const saidDigits = (text: string) =>
-  text.replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"));
+  text.replace(DIGIT_DASH, "-").replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"));
 /** Fix round 2b (EN615): every spoken number in a turn, read as saidDigits reads it, is "[number]" (checks.ts maskTurn). */
-export const maskSaid = (text: string) => text.replace(SAID_RUN, "[number]");
+export const maskSaid = (text: string) => text.replace(DIGIT_DASH, "-").replace(SAID_RUN, "[number]");
 
 const CARD_SHAPE: Readonly<Record<number, RegExp>> = {
   13: /^4/,
