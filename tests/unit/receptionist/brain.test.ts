@@ -2001,8 +2001,10 @@ describe("C345: the address before the read-back on a customer-address calendar"
 
   it("C392 K9: 'later than I hoped but fine' books at the held address; 'Yes, but it's 14 Elm' still asks for the address", () => {
     expect(tools(run([turn("Yes, that's later than I hoped but fine", 6_000)], context(), readBack(HOME).state).commands)).toEqual(BOOKED("12 Main Street"));
-    const elm = afterYes("12 Main Street", "Yes, but it's 14 Elm");
-    expect(sent(elm)).toEqual([]);
-    expect(elm.said.at(-1)).toBe(LINES.address);
+    for (const yes of ["Yes, but it's 14 Elm", "Yes, that's later than I hoped but fine, I moved"]) {
+      const asked = afterYes("12 Main Street", yes);
+      expect(sent(asked), yes).toEqual([]);
+      expect(asked.said.at(-1), yes).toBe(LINES.address);
+    }
   });
 });
