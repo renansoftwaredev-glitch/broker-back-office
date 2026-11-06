@@ -21,13 +21,15 @@ const DRAFT = "The owner interview is not finished, so the report goes without i
 const ev = { id: 1, kind: "pages_read", url: "https://cool.example/", pages: [], capturedAt: "2026-11-02T15:00:00Z", quote: null, note: null, file: false };
 const lack = (key: string, check: AuditFinding["check"], id = 2): AuditFinding => ({
   id, check, key, kind: "lack", severity: 2, sentence: `Sentence for ${key}.`, measuredAt: "2026-11-02T15:00:00Z", reason: null, evidence: [ev], tool: null,
+  origin: "automatic", metBy: null,
 });
 function audit(over: Partial<AuditDetail> = {}): AuditDetail {
   return {
     id: 9, url: "https://cool.example/", status: "review", packKey: null, placeId: null, city: "Tampa, FL", startedAt: "2026-11-02T15:00:00Z", reviewedAt: null,
     requestedBy: null, company: "Cool Air", domain: "cool.example", deal: null, checks: [], automated: { done: 9, total: 9 },
     parts: [{ key: "search", label: "search", findings: [lack("no_title", "search")] }], dismissed: [],
-    people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 3 }, report: null, ...over,
+    people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 3 }, report: null,
+    found: [], unsure: [], picture: null, walkReady: false, builder: null, requestPages: [], items: { packKey: null, place: null, texting: false, profiles: 0, checks: [], findings: [], tests: [] }, ...over,
   };
 }
 // §8.2's fictional shop: 23 hours a week on five tasks dated inside 90 days, 30 in total, and bookkeeping behind K3 (no accounting software)

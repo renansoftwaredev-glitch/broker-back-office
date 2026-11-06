@@ -121,8 +121,9 @@ test("a business named in an answer, or its domain cited, is no gap", async () =
   const id = await audit();
   await runAuditWorker({ admin, services: auditServices() });
   expect((await check(id)).result).toMatchObject({ named: [true, true, true] });
-  const keys = ok(await admin.from("business_audit_findings").select("key").eq("audit_id", id), "read the findings").map((f) => f.key);
-  expect(keys).not.toContain("not_named_in_answers");
+  const found = ok(await admin.from("business_audit_findings").select("key, kind, evidence_ids").eq("audit_id", id).eq("key", "not_named_in_answers"), "read the findings");
+  // Task AU-1: no gap; the item's Found instead, with the answers that named it as its proof
+  expect(found.map((f) => [f.kind, f.evidence_ids.length])).toEqual([["ok", 3]]);
 });
 
 test("Haiku refusing the tool moves the sample to the mid model", async () => {

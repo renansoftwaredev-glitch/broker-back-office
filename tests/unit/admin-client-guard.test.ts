@@ -575,6 +575,7 @@ test("sender_domain_checked and a mailbox's token and connection are called only
 const AUDIT_ACTION_DIRECT_CALLS = [
   "src/lib/actions/business-audits.ts: storage (not a literal name)", // beginEvidenceUpload: <client>/<audit>/<uuid>.<ext>, after openAudit
   "src/lib/actions/business-audits.ts: storage (not a literal name)", // evidenceFileUrl: the evidence row's own path, read through RLS first
+  "src/lib/actions/business-audits.ts: storage (not a literal name)", // Task AU-1 auditPictures: the screenshot rows' own paths, read through RLS first
 ];
 
 test("the audit actions call the service role only for the evidence bucket, each after a row-level security read", () => {
@@ -595,6 +596,9 @@ test("the audit actions call the service role only for the evidence bucket, each
   before("evidenceFileUrl", 'supabase.from("business_audit_evidence")');
   before("rebuild", 'supabase.from("business_audit_tests")');
   before("freezeAuditReport", "await getAudit(supabase"); // Task 13: the report is built from the RLS read, then frozen through scopedDb
+  // Task AU-1: the pictures are signed after the screenshot rows' RLS read; an answer is saved through scopedDb after the finding's
+  before("auditPictures", 'supabase.from("business_audit_evidence")');
+  before("confirmAuditCheck", 'supabase.from("business_audit_findings")');
   // each person-check action logs its row with the member's session (the definer checks access) before rebuilding with the service role
   for (const [name, rpc] of [["logAuditTest", "business_audit_test_log"], ["followUpAuditTest", "business_audit_test_follow_up"], ["recordAuditObservation", "business_audit_observe"]] as const) {
     const b = body(name);

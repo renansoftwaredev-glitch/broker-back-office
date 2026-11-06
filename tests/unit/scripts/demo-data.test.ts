@@ -951,6 +951,7 @@ function auditDetail(a: DemoAuditPlan): AuditDetail {
   const findings: AuditFinding[] = a.findings.map((f, i) => ({
     id: i + 1, check: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: null,
     evidence: f.evidence.map(ev), tool: f.tool ? { name: (f.tool as { name: string }).name, catalog: (f.tool as { catalog: string | null }).catalog } : null,
+    origin: f.origin, metBy: null,
   }));
   return {
     id: 1, url: a.audit.url, status: "review", packKey: a.audit.packKey, placeId: a.audit.placeId, city: a.audit.city, startedAt: a.audit.startedAt, reviewedAt: null,
@@ -961,6 +962,7 @@ function auditDetail(a: DemoAuditPlan): AuditDetail {
     dismissed: [],
     people: { tests: [], observations: {}, phones: [a.contact.phone], texting: false, profiles: [], pagesRead: 3 },
     report: null,
+    found: [], unsure: [], picture: null, walkReady: false, builder: null, requestPages: [], items: { packKey: a.audit.packKey, place: null, texting: false, profiles: 0, checks: [], findings: [], tests: [] },
   };
 }
 const roiOf = (key: string) => {
@@ -1013,8 +1015,9 @@ describe("demoAudit", () => {
       for (const i of f.evidence) expect(a.evidence[i], `${f.key} evidence ${i}`).toBeDefined();
     }
     for (const t of a.tests) expect(a.evidence[t.evidence]!.kind).toBe("person");
-    const keys = a.findings.filter((f) => f.key !== "tool_seen").map((f) => f.key);
-    expect(new Set(keys).size).toBe(keys.length); // one finding of each kind, but a tool_seen per tool
+    // one finding per key and kind (Task AU-1: an answered call's Found sits beside a missed call's gap), but a tool_seen per tool
+    const keys = a.findings.filter((f) => f.key !== "tool_seen").map((f) => `${f.key}:${f.kind}`);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   test("the demo audit names no real business: every domain ends in .example, the email is example.com and the phone is fictional", () => {

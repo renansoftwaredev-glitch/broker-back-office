@@ -112,19 +112,29 @@ export type DraftEvidence =
   // an assistant's answer (Task 11), internal only: the question, an excerpt and the pages it cited
   | { kind: "quote"; question: string; excerpt: string; cited: string[]; captured_at: string };
 // `tool` only on tool_seen: the tool's name stays here, out of the sentence (the claims check refuses some tool names, spec Decision 3).
+// Task AU-1 (spec §8.1): an item's three states on its lack key: `ok` (Found), `lack` (Gap) and `unsure` (the reader could not answer, "Still
+// to check"); each carries evidence (BA014, BA005). `met_by: "booking"` on a twin signal whose state comes from book online (§5.6).
 export type DraftFinding = {
   check_key: CheckKey;
   key: string;
-  kind: "lack" | "ok" | "info";
+  kind: "lack" | "ok" | "info" | "unsure";
   severity: number;
   sentence: string;
   values: AuditValue[];
   evidence: DraftEvidence[];
   tool?: { name: string; catalog: string | null; kind: Fingerprint["kind"]; host_or_link: string };
+  met_by?: "booking";
 };
 
 // A generic finding as its registry entry says, with its sentence, values and evidence.
 export const draft = (key: FindingKey, sentence: string, evidence: DraftEvidence[], values: AuditValue[] = []): DraftFinding => {
   const def: FindingDef = FINDINGS[key];
   return { check_key: def.check, key, kind: def.kind, severity: def.severity, sentence, values, evidence };
+};
+
+/** A lack key's Found (`ok`, ranked 1) or still-to-check (`unsure`, ranked as its lack, so a person's No ranks like the gap) form (§8.1). */
+export const draftAs = (kind: "ok" | "unsure", key: FindingKey, sentence: string, evidence: DraftEvidence[], values: AuditValue[] = []): DraftFinding => {
+  const def: FindingDef = FINDINGS[key];
+  if (def.kind !== "lack") throw new Error(`${key} is not a lack, so it has no ${kind} form`);
+  return { check_key: def.check, key, kind, severity: kind === "ok" ? 1 : def.severity, sentence, values, evidence };
 };

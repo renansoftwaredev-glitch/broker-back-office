@@ -10,7 +10,7 @@ import { live, roiPack } from "../../fixtures/proposal";
 let nextId = 1;
 const evidence = (kind = "pages_read") => ({ id: nextId++, kind, url: "https://lumen.example/", pages: ["https://lumen.example/"], capturedAt: "2026-10-10T15:00:00Z", quote: null, note: null, file: false });
 const finding = (key: string, check: AuditFinding["check"], severity: number, sentence = `Sentence for ${key}.`, over: Partial<AuditFinding> = {}): AuditFinding => ({
-  id: nextId++, check, key, kind: "lack", severity, sentence, measuredAt: "2026-10-10T15:00:00Z", reason: null, evidence: [evidence()], tool: null, ...over,
+  id: nextId++, check, key, kind: "lack", severity, sentence, measuredAt: "2026-10-10T15:00:00Z", reason: null, evidence: [evidence()], tool: null, origin: "automatic", metBy: null, ...over,
 });
 const tool = (name: string, catalog: string | null) =>
   finding("tool_seen", "tools", 1, "We saw a booking tool on your home page on Oct 10, 2026.", { kind: "info", tool: { name, catalog }, evidence: [evidence("page")] });
@@ -24,6 +24,7 @@ function audit(findings: AuditFinding[], over: Partial<AuditDetail> = {}): Audit
     requestedBy: null, company: "Lumen Aesthetics", domain: "lumen.example", deal: null, checks: checks(), automated: { done: 9, total: 9 },
     parts: [{ key: "booking", label: "booking", findings }], dismissed: [],
     people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 9 }, report: null,
+    found: [], unsure: [], picture: null, walkReady: false, builder: null, requestPages: [], items: { packKey: "med-spa", place: null, texting: false, profiles: 0, checks: [], findings: [], tests: [] },
     ...over,
   };
 }

@@ -18,11 +18,12 @@ export type TestRow = {
   evidence_id: number | null;
 };
 export type ObservationRow = { check_key: string; field: string; value: unknown; seen_at: string; evidence_id: number | null };
-// The row business_audit_findings_replace takes (its evidence ids are the person evidence already stored).
+// The row business_audit_findings_replace takes (its evidence ids are the person evidence already stored). Task AU-1: a check that passes
+// is its lack key's Found (`ok`), so every answered item has a row.
 export type PersonFinding = {
   key: FindingKey;
   check_key: CheckKey;
-  kind: "lack" | "info";
+  kind: "lack" | "info" | "ok";
   severity: number;
   sentence: string;
   values: AuditValue[];
@@ -75,12 +76,14 @@ function lengthWords(ms: number): string {
   return [h > 0 ? unit(h, "hour") : null, m > 0 || h === 0 ? unit(m, "minute") : null].filter(Boolean).join(" ");
 }
 
-const finding = (key: FindingKey, sentence: string, evidence: (number | null)[], at: string): PersonFinding | null => {
+// `ok` makes the lack key's Found, ranked 1 (spec §8.1)
+const finding = (key: FindingKey, sentence: string, evidence: (number | null)[], at: string, ok = false): PersonFinding | null => {
   const def = FINDINGS[key];
   const evidence_ids = evidence.filter((id): id is number => id !== null);
-  if (def.kind === "lack" && evidence_ids.length === 0) return null; // a gap needs its proof (BA005)
-  return { key, check_key: def.check, kind: def.kind as "lack" | "info", severity: def.severity, sentence, values: [], evidence_ids, measured_at: at };
+  if ((ok || def.kind === "lack") && evidence_ids.length === 0) return null; // a gap needs its proof (BA005), and so does a Found (BA014)
+  return { key, check_key: def.check, kind: ok ? "ok" : (def.kind as "lack" | "info"), severity: ok ? 1 : def.severity, sentence, values: [], evidence_ids, measured_at: at };
 };
+const found = (key: FindingKey, sentence: string, evidence: (number | null)[], at: string) => finding(key, sentence, evidence, at, true);
 
 function responseFindings(tests: TestRow[], zone: string): (PersonFinding | null)[] {
   const out: (PersonFinding | null)[] = [];
@@ -89,19 +92,27 @@ function responseFindings(tests: TestRow[], zone: string): (PersonFinding | null
     const at = whenWords(t.placed_at, zone);
     const placed = Date.parse(t.placed_at);
     const lookedLongEnough = t.checked_until !== null && Date.parse(t.checked_until) >= placed + window;
+    if (t.channel === "call" && t.outcome === "answered_live") {
+      out.push(t.outside_hours === true
+        ? found("after_hours_not_answered", `Our call after business hours on ${at} was answered.`, [t.evidence_id], t.placed_at)
+        : found("call_not_answered", `Our call on ${at} was answered.`, [t.evidence_id], t.placed_at));
+    }
     if (t.channel === "call" && MISSED.has(t.outcome)) {
       out.push(t.outside_hours === true
         ? finding("after_hours_not_answered", `Our call after business hours on ${at} ${OUTCOME_WORDS[t.outcome]}.`, [t.evidence_id], t.placed_at)
         : finding("call_not_answered", `Our call on ${at} ${OUTCOME_WORDS[t.outcome]}.`, [t.evidence_id], t.placed_at));
       const calledBack = t.reply_at !== null && Date.parse(t.reply_at) <= placed + window;
-      if (!calledBack && lookedLongEnough) {
+      if (calledBack) {
+        out.push(found("no_callback", `Someone called back ${lengthWords(Date.parse(t.reply_at!) - placed)} after our call on ${at}.`, [t.evidence_id], t.reply_at!));
+      } else if (lookedLongEnough) {
         out.push(finding("no_callback", `No one called back within ${CALLBACK_WINDOW_HOURS} hours of our call on ${at}.`, [t.evidence_id], t.checked_until!));
       }
     }
     if (t.channel === "text") {
       if (t.reply_at !== null && (t.outcome === "replied" || t.outcome === "auto_reply")) {
         const took = Date.parse(t.reply_at) - placed;
-        if (took > TEXT_SLOW_MINUTES * 60_000) out.push(finding("text_slow_reply", `Our text on ${at} got its first reply ${lengthWords(took)} later.`, [t.evidence_id], t.reply_at));
+        const sentence = `Our text on ${at} got its first reply ${lengthWords(took)} later.`;
+        out.push(took > TEXT_SLOW_MINUTES * 60_000 ? finding("text_slow_reply", sentence, [t.evidence_id], t.reply_at) : found("text_no_reply", sentence, [t.evidence_id], t.reply_at));
       } else if ((t.outcome === "no_reply" || t.outcome === "waiting") && lookedLongEnough) {
         out.push(finding("text_no_reply", `Our text on ${at} had no reply within ${CALLBACK_WINDOW_HOURS} hours.`, [t.evidence_id], t.checked_until!));
       }
@@ -123,15 +134,18 @@ export function personFindings(check: PersonCheck, rows: { tests: TestRow[]; obs
     if (replies && replied !== null) {
       const newest = total !== null && total < 10 ? total : 10;
       const day = dayOf(replies.seen_at, zone);
-      if (newest > 0 && replied <= newest && replied < newest * REVIEWS_REPLY_SHARE_MIN) {
+      if (newest > 0 && replied <= newest) {
         const which = newest === 10 ? "10 newest reviews" : `${newest} ${newest === 1 ? "review" : "reviews"}`;
-        out.push(finding("reviews_unreplied", `Seen on your Google listing on ${day}: ${replied} of your ${which} ${replied === 1 ? "has" : "have"} a reply.`, [replies.evidence_id], replies.seen_at));
+        const sentence = `Seen on your Google listing on ${day}: ${replied} of your ${which} ${replied === 1 ? "has" : "have"} a reply.`;
+        out.push((replied < newest * REVIEWS_REPLY_SHARE_MIN ? finding : found)("reviews_unreplied", sentence, [replies.evidence_id], replies.seen_at));
       }
     }
     const newest = seen.get("newest_review_on");
     const on = plainDate(newest?.value);
-    if (newest && on && Date.parse(newest.seen_at) - Date.parse(`${on}T00:00:00Z`) > REVIEWS_STALE_DAYS * DAY_MS) {
-      out.push(finding("reviews_stale", `The newest review on your Google listing was from ${dayWords(on)} when we looked on ${dayOf(newest.seen_at, zone)}.`, [newest.evidence_id], newest.seen_at));
+    if (newest && on) {
+      const stale = Date.parse(newest.seen_at) - Date.parse(`${on}T00:00:00Z`) > REVIEWS_STALE_DAYS * DAY_MS;
+      out.push((stale ? finding : found)("reviews_stale", `The newest review on your Google listing was from ${dayWords(on)} when we looked on ${dayOf(newest.seen_at, zone)}.`,
+        [newest.evidence_id], newest.seen_at));
     }
   }
 
@@ -161,9 +175,10 @@ export function personFindings(check: PersonCheck, rows: { tests: TestRow[]; obs
     for (const network of Object.keys(SOCIAL_NETWORKS) as SocialNetwork[]) {
       const post = seen.get(`newest_post_on:${network}`);
       const on = plainDate(post?.value);
-      if (post && on && Date.parse(post.seen_at) - Date.parse(`${on}T00:00:00Z`) > SOCIAL_INACTIVE_DAYS * DAY_MS) {
-        out.push(finding("social_inactive", `The newest post on your ${SOCIAL_NETWORKS[network]} profile was from ${dayWords(on)} when we looked on ${dayOf(post.seen_at, zone)}.`,
-          [post.evidence_id], post.seen_at));
+      if (post && on) {
+        const inactive = Date.parse(post.seen_at) - Date.parse(`${on}T00:00:00Z`) > SOCIAL_INACTIVE_DAYS * DAY_MS;
+        out.push((inactive ? finding : found)("social_inactive",
+          `The newest post on your ${SOCIAL_NETWORKS[network]} profile was from ${dayWords(on)} when we looked on ${dayOf(post.seen_at, zone)}.`, [post.evidence_id], post.seen_at));
       }
     }
   }

@@ -14,7 +14,8 @@ let nextId = 1;
 const evidence = (kind: string, url: string | null = "https://lumen.example/") =>
   ({ id: nextId++, kind, url, pages: ["https://lumen.example/"], capturedAt: "2026-10-10T15:00:00Z", quote: null, note: null, file: false });
 const lack = (key: string, check: AuditFinding["check"], severity: number, sentence: string, kind = "pages_read"): AuditFinding =>
-  ({ id: nextId++, check, key, kind: "lack", severity, sentence, measuredAt: "2026-10-10T15:00:00Z", reason: null, evidence: [evidence(kind, kind === "person" ? null : "https://lumen.example/")], tool: null });
+  ({ id: nextId++, check, key, kind: "lack", severity, sentence, measuredAt: "2026-10-10T15:00:00Z", reason: null, evidence: [evidence(kind, kind === "person" ? null : "https://lumen.example/")], tool: null,
+    origin: "automatic", metBy: null });
 const tool = (name: string, catalog: string | null): AuditFinding =>
   ({ ...lack("tool_seen", "tools", 1, "We saw a booking tool on your home page on Oct 10, 2026.", "page"), kind: "info", tool: { name, catalog } });
 const checks: AuditCheck[] = ["speed", "search", "answers", "booking", "response", "reviews", "profile", "ads", "social", "competitors", "tools", "offers", "basics", "industry"]
@@ -30,6 +31,7 @@ function frozen(findings: AuditFinding[]): AuditReport {
     id: 9, url: "https://lumen.example/", status: "review", packKey: "med-spa", placeId: null, city: "Austin, TX", startedAt: "2026-10-10T15:00:00Z", reviewedAt: null,
     requestedBy: null, company: "Lumen Aesthetics", domain: "lumen.example", deal: null, checks, automated: { done: 9, total: 9 },
     parts: [{ key: "booking", label: "booking", findings }], dismissed: [], people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 9 }, report: null,
+    found: [], unsure: [], picture: null, walkReady: false, builder: null, requestPages: [], items: { packKey: "med-spa", place: null, texting: false, profiles: 0, checks: [], findings: [], tests: [] },
   };
   const built = buildAuditReport({ audit, pack: roiPack("med-spa"), audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: live("crm"), prepared_by: "Dana",
     show_estimates: {}, today: "2026-10-12", zone: "America/Chicago" });

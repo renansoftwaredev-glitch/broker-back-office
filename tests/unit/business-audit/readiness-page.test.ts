@@ -19,6 +19,7 @@ const ev = (id: number, kind: AuditEvidence["kind"] = "pages_read", at = "2026-1
   ({ id, kind, url: kind === "pages_read" ? "https://sunrise.example/" : null, pages: [], capturedAt: at, quote: null, note: null, file: false });
 const lack = (key: string, check: AuditFinding["check"], id: number, evidence = ev(id)): AuditFinding => ({
   id, check, key, kind: "lack", severity: 3, sentence: `Sentence for ${key}.`, measuredAt: "2026-11-02T15:00:00Z", reason: null, evidence: [evidence], tool: null,
+  origin: "automatic", metBy: null,
 });
 const GAPS = [lack("no_privacy_policy", "basics", 1), lack("profile_not_found", "profile", 2)];
 function audit(findings: AuditFinding[] = GAPS): AuditDetail {
@@ -27,6 +28,7 @@ function audit(findings: AuditFinding[] = GAPS): AuditDetail {
     requestedBy: null, company: "Sunrise Coast Property Management and Maintenance Services (Demo)", domain: "sunrise.example", deal: null, checks: [],
     automated: { done: 9, total: 9 }, parts: [{ key: "basics", label: "basics", findings }], dismissed: [],
     people: { tests: [], observations: {}, phones: [], texting: false, profiles: [], pagesRead: 3 }, report: null,
+    found: [], unsure: [], picture: null, walkReady: false, builder: null, requestPages: [], items: { packKey: null, place: null, texting: false, profiles: 0, checks: [], findings: [], tests: [] },
   };
 }
 // §10.1's full caps: every task ticked (property), every setup rule failing, all three blockers, no wage

@@ -16,6 +16,10 @@ export const AUDIT_OFFERS = ["prices", "financing", "membership"] as const;
 // so `why_source` and `why_url` are shown as a citation; "assumption": no link.
 const signalSchema = z.strictObject({
   key,
+  // Task AU-1 (spec §9.2): the walk-through's item name and its stop (1 to 5): how to reach the business is 4, what a visitor weighs before
+  // booking 5
+  name: text,
+  stop: z.literal([1, 2, 3, 4, 5]),
   words: z.array(text).min(1).max(20),
   lack: text,
   need: text,
@@ -32,6 +36,8 @@ export const auditSchema = z
   .strictObject({
     // Google's text search for nearby places of the same kind (§5.10)
     search_term: text,
+    // Task AU-1 (spec §9.1): what a visitor books at the walk-through's stop 5 ("They try to {book_what}")
+    book_what: text,
     // the genuine question a tester asks when a person answers (§5.5)
     test_question: text,
     // the assistant-answer sample (§5.3); {city} is filled in
@@ -65,12 +71,17 @@ export const auditSchema = z
 
 export type AuditBlock = z.infer<typeof auditSchema>;
 
+// [A] spec §9.1: with no industry (the generic checks), stop 5 reads "book an appointment"
+export const BOOK_WHAT_DEFAULT = "book an appointment";
+
 const CALL_LACKS = ["call_not_answered", "no_callback", "after_hours_not_answered"] as const;
 const callGains = (estimate: string) => CALL_LACKS.map((finding) => ({ finding, estimates: [estimate] }));
 
 const AFTER_HOURS_WORDS = ["24/7", "24 hours", "24-hour", "24 hour", "after hours", "after-hours", "nights and weekends", "evenings and weekends"];
 const EMERGENCY = {
   key: "no_emergency_service",
+  name: "Emergency service",
+  stop: 4 as const,
   words: [...AFTER_HOURS_WORDS, "emergency service", "emergency services", "emergency repair", "emergency repairs"],
   lack: "emergency or after-hours service",
   need: "Emergency and after-hours service, stated on the site with how to reach it",
@@ -79,6 +90,8 @@ const EMERGENCY = {
 };
 const MAINTENANCE_PLAN = {
   key: "no_maintenance_plan",
+  name: "Maintenance plan",
+  stop: 5 as const,
   words: ["maintenance plan", "maintenance plans", "maintenance agreement", "maintenance program", "maintenance membership", "service plan", "service agreement",
     "comfort club", "comfort plan", "protection plan", "membership", "memberships"],
   lack: "a maintenance plan",
@@ -93,6 +106,7 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
   z.record(z.string(), auditSchema).parse({
     "med-spa": {
       search_term: "med spa",
+      book_what: "book a consult",
       test_question: "Do you have consult openings this week?",
       questions: [
         "Which med spas in {city} offer Botox consultations?",
@@ -103,6 +117,8 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
       signals: [
         {
           key: "no_before_after_gallery",
+          name: "Before-and-after gallery",
+          stop: 5,
           words: ["before and after", "before & after", "before-and-after", "before/after", "results gallery", "gallery", "our results"],
           lack: "a before-and-after gallery",
           need: "A gallery of real results, with written photo consent", // MS §10: identifiable photos need the client's authorization
@@ -111,6 +127,8 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
         },
         {
           key: "no_provider_credentials",
+          name: "Provider names and credentials",
+          stop: 5,
           // ponytail: "MD" also matches a Maryland address, so such a site may read as showing credentials (a missed lack, never a false one).
           // "DO" is left out: as a word it is everywhere. A reader of provider bios is the upgrade.
           words: ["registered nurse", "nurse practitioner", "nurse injector", "physician assistant", "medical director", "board-certified", "board certified",
@@ -122,6 +140,8 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
         },
         {
           key: "no_consult_booking",
+          name: "Book a consultation",
+          stop: 5,
           words: ["book a consultation", "book a consult", "book your consultation", "book your consult", "book a free consultation", "schedule a consultation",
             "schedule a consult", "schedule your consultation", "request a consultation", "request a consult", "free consultation", "virtual consultation"],
           lack: "a way to book a consultation online",
@@ -140,6 +160,7 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
     },
     hvac: {
       search_term: "HVAC contractor",
+      book_what: "book a visit",
       test_question: "Can someone come out this week to look at my air conditioning?",
       questions: [
         "Who does same-day air conditioning repair in {city}?",
@@ -153,6 +174,7 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
     },
     plumbing: {
       search_term: "plumber",
+      book_what: "book a visit",
       test_question: "Can someone come out this week to look at a leak?",
       questions: [
         "Who is a good emergency plumber in {city}?",
@@ -166,6 +188,7 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
     },
     roofing: {
       search_term: "roofing contractor",
+      book_what: "book an inspection",
       test_question: "Can someone come out this week to look at my roof?",
       questions: [
         "Who are the best roofers in {city} for storm damage?",
@@ -176,6 +199,8 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
       signals: [
         {
           key: "no_insurance_claim_help",
+          name: "Storm and claim help",
+          stop: 5,
           words: ["insurance claim", "insurance claims", "insurance company", "insurance adjuster", "adjuster", "storm damage", "hail damage", "wind damage",
             "claims process", "claim process"],
           lack: "help with storm damage and insurance claims",
@@ -189,6 +214,7 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
     },
     "law-firm": {
       search_term: "law firm",
+      book_what: "book a consultation",
       test_question: "Can I set up a consultation about a new matter this week?",
       questions: [
         "Which law firms in {city} offer a free consultation?",
@@ -199,6 +225,8 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
       signals: [
         {
           key: "no_free_consultation_path",
+          name: "Request a consultation",
+          stop: 5,
           words: ["free consultation", "free case evaluation", "free case review", "case evaluation", "schedule a consultation", "book a consultation",
             "request a consultation", "schedule your consultation", "contact us for a consultation"],
           lack: "a way to request a consultation",
@@ -209,6 +237,8 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
         },
         {
           key: "no_practice_areas",
+          name: "Practice areas",
+          stop: 5,
           words: ["practice areas", "practice area", "areas of practice", "areas of law", "cases we handle", "what we handle", "legal services"],
           lack: "a list of the firm's practice areas",
           need: "A page for each practice area the firm takes on",
@@ -217,6 +247,8 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
         },
         {
           key: "no_after_hours_intake",
+          name: "After-hours contact",
+          stop: 4,
           words: [...AFTER_HOURS_WORDS, "available anytime", "call anytime", "day or night"],
           lack: "a way to reach the firm after hours",
           need: "New inquiries taken after hours, by phone or online",
@@ -229,3 +261,9 @@ export const INDUSTRY_AUDITS: Readonly<Record<string, AuditBlock>> = Object.free
     },
   }),
 );
+
+// Task AU-1 (spec §5.6, §13): the signals any booking the site shows meets (met_by "booking"), the twins of book online, in pack order. The
+// SQL copy is private.business_audit_booking_twins(); both equal tests/fixtures/business-audit/booking-twins.json.
+export const BOOKING_TWINS: readonly string[] = Object.freeze([
+  ...new Set(Object.values(INDUSTRY_AUDITS).flatMap((b) => b.signals.filter((sig) => sig.met_by === "booking").map((sig) => sig.key))),
+]);

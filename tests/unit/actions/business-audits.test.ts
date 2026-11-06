@@ -32,8 +32,8 @@ vi.mock("@/lib/business-audit/review", async () => {
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 
 import {
-  beginEvidenceUpload, deleteBusinessAudit, dismissAuditFinding, evidenceFileUrl, findBusinessPlaces, followUpAuditTest, freezeAuditReport, logAuditTest,
-  recordAuditObservation, setSiteOptOut, showGoogleData, startBusinessAudit,
+  auditPictures, beginEvidenceUpload, confirmAuditCheck, deleteBusinessAudit, dismissAuditFinding, evidenceFileUrl, findBusinessPlaces, followUpAuditTest,
+  freezeAuditReport, logAuditTest, recordAuditObservation, setSiteOptOut, showGoogleData, startBusinessAudit,
 } from "@/lib/actions/business-audits";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { FakeSupabase, failure, fake } from "./fake-supabase";
@@ -164,9 +164,12 @@ test("a test with no number, a time that is not one, or another audit's screensh
 const storage = () => {
   const createSignedUploadUrl = vi.fn(async (path: string) => ({ data: { path, token: "upload-token", signedUrl: "https://storage.example/u" }, error: null }));
   const createSignedUrl = vi.fn(async (path: string, seconds: number) => ({ data: { signedUrl: `https://storage.example/${path}?e=${seconds}` }, error: null }));
-  const bucket = vi.fn(() => ({ createSignedUploadUrl, createSignedUrl }));
+  const createSignedUrls = vi.fn(async (paths: string[], seconds: number) => ({
+    data: paths.map((path) => ({ path, signedUrl: `https://storage.example/${path}?e=${seconds}`, error: null })), error: null,
+  }));
+  const bucket = vi.fn(() => ({ createSignedUploadUrl, createSignedUrl, createSignedUrls }));
   admin.client = { storage: { from: bucket } };
-  return { bucket, createSignedUploadUrl, createSignedUrl };
+  return { bucket, createSignedUploadUrl, createSignedUrl, createSignedUrls };
 };
 
 test("an upload is signed only for an open audit the member reads, into that audit's own folder", async () => {
@@ -385,4 +388,121 @@ test("delete and the opt-out list call their functions; staff get the owners-and
   expect(await setSiteOptOut({ agencyId: 2, domain: "nowhere", on: true, reason: "" })).toMatchObject({
     ok: false, fieldErrors: { domain: "Enter a site address, like example.com" },
   });
+});
+
+// ---------------------------------------------------------------- Task AU-1 (spec §8.2, §13, §14): the 1-minute check and the pictures
+
+test("BA014 follows BA013 and reads in words", async () => {
+  const codes = Object.keys(CODE_MESSAGES);
+  expect(codes[codes.indexOf("BA013") + 1]).toBe("BA014");
+  expect(CODE_MESSAGES.BA014).toBe("Every check needs its proof.");
+});
+
+const NOV_4 = new Date("2026-11-05T03:30:00Z"); // Nov 4 in Chicago
+const unsure = { id: 3, audit_id: 41, check_key: "booking", key: "no_web_form", kind: "unsure", status: "open", origin: "automatic", evidence_ids: [11, 12] };
+const walkAudit = { id: 41, status: "review", mode: "full", reader: 2, url: "https://lumen.example/", pack_key: "med-spa" };
+function confirmRows(finding: Record<string, unknown> = unsure, audit: Record<string, unknown> = walkAudit) {
+  fake.ok("business_audit_findings.select", finding);
+  fake.ok("business_audits.select", audit);
+  fake.ok("business_audit_evidence.select", [{ id: 11, kind: "pages_read", url: null }, { id: 12, kind: "page", url: "https://lumen.example/contact?x=1" }]);
+  fake.ok("clients.select", { timezone: "America/Chicago" });
+  service.ok("rpc.business_audit_finding_confirm", null);
+}
+async function onNov4<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ now: NOV_4, toFake: ["Date"] });
+  try {
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+test("Confirm reads the finding and its audit with the member's session, builds the answer on the server and saves it with the service role", async () => {
+  confirmRows();
+  expect(await onNov4(() => confirmAuditCheck({ clientId: 7, findingId: 3, found: true, note: " In the footer " }))).toEqual({ ok: true, data: true });
+  expect(service.one("rpc.business_audit_finding_confirm").payload).toEqual({
+    p_client_id: 7, p_audit_id: 41, p_finding_id: 3, p_found: true, p_sentence: "We found a contact form on your page /contact when we looked on Nov 4, 2026.", p_twins: [],
+    p_user_id: "user-1", p_note: "In the footer", p_storage_path: null,
+  });
+  for (const table of ["business_audit_findings", "business_audits", "business_audit_evidence"]) {
+    expect(fake.one(`${table}.select`).filters, table).toEqual(expect.arrayContaining([["eq", "client_id", 7]]));
+  }
+  expect(fake.one("business_audit_findings.select").filters).toEqual(expect.arrayContaining([["eq", "id", 3]]));
+  expect(fake.one("business_audits.select").filters).toEqual(expect.arrayContaining([["eq", "id", 41]]));
+  expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]); // nothing through the member's session writes
+  expect(refresh).toHaveBeenCalled();
+});
+
+test("an answer on book online carries its twins' sentences; It is not there on a Found visitor item is a No", async () => {
+  confirmRows({ ...unsure, key: "no_online_booking", kind: "ok", evidence_ids: [12] });
+  await onNov4(() => confirmAuditCheck({ clientId: 7, findingId: 3, found: false, storagePath: "7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.png" }));
+  expect(service.one("rpc.business_audit_finding_confirm").payload).toMatchObject({
+    p_found: false, p_storage_path: "7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.png",
+    p_sentence: "When we looked at your page /contact on Nov 4, 2026, we did not find a way to book online.",
+    p_twins: [{ key: "no_consult_booking", sentence: "When we looked at your page /contact on Nov 4, 2026, we did not find a way to book a consultation online." }],
+  });
+});
+
+test("with no page named, the answer names the home page", async () => {
+  confirmRows();
+  fake.ok("business_audit_evidence.select", [{ id: 11, kind: "pages_read", url: null }]);
+  await onNov4(() => confirmAuditCheck({ clientId: 7, findingId: 3, found: false }));
+  expect(service.one("rpc.business_audit_finding_confirm").payload).toMatchObject({ p_sentence: "When we looked at your home page on Nov 4, 2026, we did not find a contact form." });
+});
+
+test("Confirm refuses before any service-role call: reader 1, light, reviewed, answered, a code item and another audit's screenshot", async () => {
+  const refused = async (finding: Record<string, unknown>, audit: Record<string, unknown>, input: Partial<Parameters<typeof confirmAuditCheck>[0]> = {}) => {
+    fake.reset();
+    confirmRows(finding, audit);
+    return confirmAuditCheck({ clientId: 7, findingId: 3, found: true, ...input });
+  };
+  expect(await refused(unsure, { ...walkAudit, reader: 1 })).toEqual({ ok: false, error: "Run this audit again to use this check." });
+  expect(await refused(unsure, { ...walkAudit, mode: "light", status: "running" })).toEqual({ ok: false, error: "A light check takes no additions; run a full check." });
+  expect(await refused(unsure, { ...walkAudit, status: "done" })).toEqual({ ok: false, error: "This audit is reviewed; start a new one." });
+  expect(await refused({ ...unsure, origin: "person", kind: "ok" }, walkAudit, { found: false })).toEqual({ ok: false, error: "This check is answered already." });
+  expect(await refused({ ...unsure, kind: "ok" }, walkAudit)).toEqual({ ok: false, error: "This check is answered already." }); // a Found takes only No
+  expect(await refused({ ...unsure, kind: "lack" }, walkAudit, { found: false })).toEqual({ ok: false, error: "This check is answered already." });
+  expect(await refused({ ...unsure, status: "dismissed" }, walkAudit)).toEqual({ ok: false, error: "This check is answered already." });
+  // "It is not there" is for a visitor item only, as the definer says; a still-to-check item with no 1-minute question cannot be answered
+  expect(await refused({ ...unsure, check_key: "search", key: "no_title", kind: "ok" }, walkAudit, { found: false })).toEqual({ ok: false, error: "This check is answered already." });
+  expect(await refused({ ...unsure, check_key: "search", key: "no_local_data" }, walkAudit)).toEqual({ ok: false, error: "This check cannot be answered here." });
+  expect(await refused(unsure, walkAudit, { storagePath: "7/99/0f8e7d6c-5b4a-4321-8fed-cba987654321.png" })).toEqual({ ok: false, error: "The screenshot is not this audit's" });
+  fake.reset();
+  fake.ok("business_audit_findings.select", null);
+  expect(await confirmAuditCheck({ clientId: 7, findingId: 3, found: true })).toEqual({ ok: false, error: "Finding not found." });
+  expect(service.calls).toEqual([]);
+});
+
+test("Confirm's input is checked first: no call on a bad id, a missing answer or a long note", async () => {
+  expect(await confirmAuditCheck({ clientId: 7, findingId: 0, found: true })).toMatchObject({ ok: false, fieldErrors: { findingId: "Invalid id" } });
+  expect(await confirmAuditCheck({ clientId: 7, findingId: 3 } as never)).toMatchObject({ ok: false, fieldErrors: { found: expect.any(String) } });
+  expect(await confirmAuditCheck({ clientId: 7, findingId: 3, found: true, note: "x".repeat(301) })).toMatchObject({ ok: false, fieldErrors: { note: "Use 300 characters or fewer" } });
+  expect(fake.calls).toEqual([]);
+});
+
+test("the pictures are signed for 600 s in one Storage call, only for screenshots the member's session reads in the client's own folder", async () => {
+  const s = storage();
+  fake.ok("business_audit_evidence.select", [
+    { id: 16, audit_id: 41, storage_path: "7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.jpg", captured_at: "2026-10-23T19:16:00Z" },
+    { id: 15, audit_id: 41, storage_path: "7/41/0f8e7d6c-5b4a-4321-8fed-cba987654320.jpg", captured_at: "2026-10-22T19:16:00Z" },
+    { id: 18, audit_id: 42, storage_path: "8/42/0f8e7d6c-5b4a-4321-8fed-cba987654321.jpg", captured_at: "2026-10-23T19:16:00Z" },
+    { id: 19, audit_id: 43, storage_path: null, captured_at: "2026-10-23T19:16:00Z" },
+  ]);
+  expect(await auditPictures({ clientId: 7, auditIds: [41, 42, 43] })).toEqual({
+    ok: true, data: [{ auditId: 41, evidenceId: 16, capturedAt: "2026-10-23T19:16:00Z", url: "https://storage.example/7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.jpg?e=600" }],
+  });
+  expect(s.createSignedUrls).toHaveBeenCalledExactlyOnceWith(["7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.jpg"], 600);
+  expect(fake.one("business_audit_evidence.select").filters).toEqual(expect.arrayContaining([
+    ["eq", "client_id", 7], ["in", "audit_id", [41, 42, 43]], ["eq", "kind", "screenshot"], ["eq", "check_key", "speed"],
+  ]));
+});
+
+test("pictures: at most 100 audits, none asks nothing, and a Storage failure reads in words", async () => {
+  const s = storage();
+  expect(await auditPictures({ clientId: 7, auditIds: Array.from({ length: 101 }, (_, i) => i + 1) })).toMatchObject({ ok: false, fieldErrors: { auditIds: "At most 100 audits" } });
+  expect(await auditPictures({ clientId: 7, auditIds: [] })).toEqual({ ok: true, data: [] });
+  expect(fake.calls).toEqual([]);
+  fake.ok("business_audit_evidence.select", [{ id: 16, audit_id: 41, storage_path: "7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.jpg", captured_at: "2026-10-23T19:16:00Z" }]);
+  s.createSignedUrls.mockResolvedValueOnce({ data: null as never, error: { message: "down" } as never });
+  expect(await auditPictures({ clientId: 7, auditIds: [41] })).toEqual({ ok: false, error: "Could not reach the file store. Please try again." });
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { CHECK_KEYS, CHECK_LABELS, FINDINGS, isFindingKey } from "@/lib/business-audit/checks";
+import { CHECK_KEYS, CHECK_LABELS, draftAs, FINDINGS, isFindingKey } from "@/lib/business-audit/checks";
 import { claimProblems } from "@/lib/funding/claims";
 
 const entries = Object.entries(FINDINGS);
@@ -88,4 +88,13 @@ const CONTRACT_V1: Record<string, string> = {
 test("the finding contract's keys are stable: every version 1 key is still in the registry, under the same check", () => {
   expect(Object.fromEntries(Object.keys(CONTRACT_V1).map((k) => [k, isFindingKey(k) ? FINDINGS[k].check : null]))).toEqual(CONTRACT_V1);
   expect(Object.keys(FINDINGS).filter((k) => !(k in CONTRACT_V1)), "a new key: add it to CONTRACT_V1").toEqual([]);
+});
+
+// Task AU-1 (spec §8.1): a lack key's other two states. A Found (ok) ranks 1; a still-to-check (unsure) keeps the lack's severity, so a
+// person's No ranks like the gap it becomes. Information has no other state.
+test("draftAs makes a lack key's Found and still-to-check forms", () => {
+  const page = [{ kind: "page" as const, url: "https://lumen.example/", captured_at: "2026-11-04T16:00:00Z" }];
+  expect(draftAs("ok", "no_online_booking", "Found.", page)).toEqual({ check_key: "booking", key: "no_online_booking", kind: "ok", severity: 1, sentence: "Found.", values: [], evidence: page });
+  expect(draftAs("unsure", "no_online_booking", "Unsure.", page)).toMatchObject({ kind: "unsure", severity: 3 });
+  expect(() => draftAs("ok", "tool_seen", "x", page)).toThrow(/not a lack/);
 });

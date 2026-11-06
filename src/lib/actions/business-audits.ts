@@ -6,7 +6,8 @@
 // code (BA001-BA007, CR007), shown in words (CODE_MESSAGES).
 // The service role (Ruling EN367, refresh §T10; pinned in tests/unit/admin-client-guard.test.ts) is used here only after the member's own
 // session has read the audit through row-level security: to sign a screenshot's upload or download in the private audit-evidence bucket,
-// and to write a person check's findings, rebuilt here from the stored rows (carry C186: no member sends a finding sentence).
+// to write a person check's findings, rebuilt here from the stored rows (carry C186: no member sends a finding sentence), and (Task AU-1)
+// to save a person's 1-minute answer with the sentence built here, and to sign the audits' site pictures.
 import { randomUUID } from "node:crypto";
 import { refresh } from "next/cache";
 import { z } from "zod";
@@ -15,6 +16,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import type { Json } from "@/lib/database.types";
 import { findPlaces, type LiveGoogle, liveGoogle, liveLookups, type PlaceCandidate } from "@/lib/business-audit/google";
+import { confirmSentences } from "@/lib/business-audit/confirm";
 import { getAudit } from "@/lib/business-audit/load";
 import { buildAuditReport } from "@/lib/business-audit/report";
 import { reportInput } from "@/lib/business-audit/review";
@@ -152,11 +154,12 @@ const evidencePath = (clientId: number, auditId: number, path: string | null | u
 // The audit as the member's session reads it (row-level security), still open to people (a full one, running or in review): a light audit
 // (the lead engine's) takes nothing from people, as business_audit_open says (Task R6a-3 fix round 1, review m5).
 async function openAudit(supabase: Supabase, clientId: number, auditId: number) {
-  const { data, error } = await supabase.from("business_audits").select("id, status, mode").eq("client_id", clientId).eq("id", auditId).maybeSingle();
+  const { data, error } = await supabase.from("business_audits").select("id, status, mode, reader, url, pack_key").eq("client_id", clientId).eq("id", auditId).maybeSingle();
   if (error) throw dbFailure(error, "load the audit");
   if (!data) throw fail("Audit not found.");
   if (data.mode === "light") throw fail("A light check takes no additions; run a full check.");
   if (data.status !== "running" && data.status !== "review") throw fail("This audit is reviewed; start a new one.");
+  return data;
 }
 
 // A person check's findings, rebuilt from the rows the member's session reads, then written with the service role for this client only
@@ -321,6 +324,95 @@ export async function evidenceFileUrl(input: z.input<typeof fileSchema>): Promis
     const signed = await admin.storage.from("audit-evidence").createSignedUrl(row.storage_path, EVIDENCE_URL_SECONDS);
     if (signed.error) throw fail("Could not reach the file store. Please try again.");
     return { ok: true, data: { url: signed.data.signedUrl } };
+  });
+}
+
+// ---------------------------------------------------------------- the 1-minute check and the pictures (Task AU-1)
+
+const confirmSchema = z.object({
+  clientId: recordId(),
+  findingId: recordId(),
+  found: z.boolean({ error: "Choose Yes or No" }),
+  note: blankText(300).nullish(),
+  storagePath: z.string().max(200).nullish(),
+});
+// the visitor items a person can judge by looking, which "It is not there" may answer on a Found (spec §8.2, R-M3; the definer says the same)
+const VISITOR_CHECKS = new Set(["booking", "offers", "industry"]);
+const VISITOR_KEYS = new Set(["phone_not_on_site", "no_privacy_policy"]);
+
+/**
+ * A person's answer on a still-to-check item (Yes it is there, or No), or "It is not there" on an automatic Found visitor item (spec §8.2).
+ * The member's session reads the finding and its audit (row-level security) and must find an open item of a full walk-through audit (reader
+ * 2) in running or review; the sentence and its twins' are built here (carry C186), then the service role saves it through scopedDb, as the
+ * freeze does, and the definer checks the person, the audit and the finding again.
+ */
+export async function confirmAuditCheck(input: z.input<typeof confirmSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(confirmSchema, input);
+    const { data: finding, error } = await supabase.from("business_audit_findings").select("id, audit_id, check_key, key, kind, status, origin, evidence_ids")
+      .eq("client_id", data.clientId).eq("id", data.findingId).maybeSingle();
+    if (error) throw dbFailure(error, "load the finding");
+    if (!finding) throw fail("Finding not found.");
+    const audit = await openAudit(supabase, data.clientId, finding.audit_id);
+    if (audit.reader !== 2) throw fail("Run this audit again to use this check.");
+    const answerable = finding.status === "open" && (finding.kind === "unsure"
+      || (finding.kind === "ok" && finding.origin === "automatic" && !data.found && (VISITOR_CHECKS.has(finding.check_key) || VISITOR_KEYS.has(finding.key))));
+    if (!answerable) throw fail("This check is answered already.");
+    if (!evidencePath(data.clientId, finding.audit_id, data.storagePath)) throw fail("The screenshot is not this audit's");
+    const [evidence, client] = await Promise.all([
+      supabase.from("business_audit_evidence").select("id, kind, url").eq("client_id", data.clientId).in("id", finding.evidence_ids),
+      supabase.from("clients").select("timezone").eq("id", data.clientId).maybeSingle(),
+    ]);
+    for (const read of [evidence, client]) if (read.error) throw dbFailure(read.error, "load the finding");
+    // the page the finding names (its first page evidence), else the home page
+    const named = new Map((evidence.data ?? []).map((e) => [e.id, e]));
+    const page = finding.evidence_ids.map((id) => named.get(id)).find((e) => e?.kind === "page" && e.url)?.url ?? audit.url;
+    const words = confirmSentences({
+      key: finding.key, found: data.found, page, at: new Date().toISOString(), zone: client.data?.timezone || "UTC", pack: INDUSTRY_AUDITS[audit.pack_key ?? ""] ?? null,
+    });
+    if (!words) throw fail("This check cannot be answered here.");
+    const { error: saveError } = await scopedDb(createAdminSupabase(), data.clientId).rpc("business_audit_finding_confirm", {
+      p_audit_id: finding.audit_id, p_finding_id: finding.id, p_found: data.found, p_sentence: words.sentence, p_twins: words.twins as unknown as Json,
+      p_user_id: userId, p_note: orNull(data.note), p_storage_path: orNull(data.storagePath),
+    });
+    if (saveError) throw dbFailure(saveError, "save the answer");
+    return done(true as const);
+  });
+}
+
+const PICTURES_MAX = 100; // the list's newest audits (load.ts LIST_MAX)
+const PICTURE_URL_SECONDS = 600; // [A] spec §13: long enough for a lazy-loaded list and a screen share's first paint
+const picturesSchema = z.object({ clientId: recordId(), auditIds: z.array(recordId()).max(PICTURES_MAX, "At most 100 audits") });
+export type AuditPicture = { auditId: number; evidenceId: number; capturedAt: string; url: string };
+
+/**
+ * Each audit's site picture (the speed check's newest screenshot), signed for 10 minutes in one Storage call: only the evidence rows the
+ * member's session reads (row-level security), and only files in the client's own audit folders. An audit with no picture is left out.
+ */
+export async function auditPictures(input: z.input<typeof picturesSchema>): Promise<ActionResult<AuditPicture[]>> {
+  return attempt<AuditPicture[]>(async () => {
+    const { data, supabase } = await begin(picturesSchema, input);
+    if (data.auditIds.length === 0) return { ok: true, data: [] };
+    const { data: rows, error } = await supabase.from("business_audit_evidence").select("id, audit_id, storage_path, captured_at")
+      .eq("client_id", data.clientId).in("audit_id", data.auditIds).eq("kind", "screenshot").eq("check_key", "speed").order("captured_at", { ascending: false });
+    if (error) throw dbFailure(error, "load the pictures");
+    const newest = new Map<number, { id: number; audit_id: number; storage_path: string; captured_at: string }>();
+    for (const r of rows ?? []) {
+      if (r.storage_path !== null && r.storage_path.startsWith(`${data.clientId}/${r.audit_id}/`) && !newest.has(r.audit_id)) newest.set(r.audit_id, { ...r, storage_path: r.storage_path });
+    }
+    if (newest.size === 0) return { ok: true, data: [] };
+    const admin = createAdminSupabase();
+    const signed = await admin.storage.from("audit-evidence").createSignedUrls([...newest.values()].map((r) => r.storage_path), PICTURE_URL_SECONDS);
+    if (signed.error) {
+      console.error("audit pictures not signed", { client: data.clientId });
+      throw fail("Could not reach the file store. Please try again.");
+    }
+    const urls = new Map(signed.data.flatMap((u) => (u.path && u.signedUrl && !u.error ? [[u.path, u.signedUrl] as const] : [])));
+    return {
+      ok: true,
+      data: [...newest.values()].flatMap((r) => (urls.has(r.storage_path)
+        ? [{ auditId: r.audit_id, evidenceId: r.id, capturedAt: r.captured_at, url: urls.get(r.storage_path)! }] : [])),
+    };
   });
 }
 

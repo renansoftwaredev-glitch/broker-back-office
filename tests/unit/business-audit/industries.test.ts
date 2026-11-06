@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { FINDINGS } from "@/lib/business-audit/checks";
-import { auditSchema, INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import { auditSchema, BOOK_WHAT_DEFAULT, BOOKING_TWINS, INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { claimProblems } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
 
@@ -11,10 +11,12 @@ const blocks = Object.entries(INDUSTRY_AUDITS);
 // A block that passes, to break one rule at a time.
 const good = {
   search_term: "plumber",
+  book_what: "book a visit",
   test_question: "Can someone come out this week?",
   questions: ["Who is a good plumber in {city}?"],
   offers: ["financing"],
-  signals: [{ key: "no_emergency_service", words: ["24/7"], lack: "emergency service", need: "Emergency service, stated on the site", why_basis: "assumption", severity: 2 }],
+  signals: [{ key: "no_emergency_service", name: "Emergency service", stop: 4, words: ["24/7"], lack: "emergency service", need: "Emergency service, stated on the site",
+    why_basis: "assumption", severity: 2 }],
   needs: { no_online_booking: "A way to book a visit online" },
   gains: [{ finding: "call_not_answered", estimates: ["missed_calls_recovered"] }, { finding: "no_emergency_service", estimates: ["missed_calls_recovered"] }],
 };
@@ -143,4 +145,29 @@ test("the audit content lives in TypeScript, not in pack JSON (EN367)", () => {
     expect(JSON.parse(readFileSync(`packs/overlays/${key}.json`, "utf8")), key).not.toHaveProperty("audit");
   }
   for (const key of Object.keys(FINDINGS)) expect(INDUSTRY_AUDITS["med-spa"]!.signals.some((s) => s.key === key), key).toBe(false);
+});
+
+// Task AU-1 (spec §9.1, §9.2): the walk-through's pack words. Each pack says what a visitor books; each signal has its item name and its stop
+// (how to reach the business is stop 4, what a visitor weighs before booking stop 5).
+test("each pack says what a visitor books, and the generic checks book an appointment", () => {
+  expect(Object.fromEntries(blocks.map(([key, b]) => [key, b.book_what]))).toEqual({
+    "med-spa": "book a consult", hvac: "book a visit", plumbing: "book a visit", roofing: "book an inspection", "law-firm": "book a consultation",
+  });
+  expect(BOOK_WHAT_DEFAULT).toBe("book an appointment");
+  expect(messages({ ...good, book_what: undefined })).not.toEqual([]);
+});
+
+test("every signal has its item name and its stop, as the spec's table", () => {
+  expect(Object.fromEntries(blocks.flatMap(([, b]) => b.signals.map((s) => [s.key, `${s.name} · ${s.stop}`])))).toEqual({
+    no_before_after_gallery: "Before-and-after gallery · 5", no_provider_credentials: "Provider names and credentials · 5", no_consult_booking: "Book a consultation · 5",
+    no_maintenance_plan: "Maintenance plan · 5", no_emergency_service: "Emergency service · 4", no_insurance_claim_help: "Storm and claim help · 5",
+    no_free_consultation_path: "Request a consultation · 5", no_practice_areas: "Practice areas · 5", no_after_hours_intake: "After-hours contact · 4",
+  });
+  for (const [, b] of blocks) for (const s of [...b.signals.map((x) => x.name), b.book_what]) expect(claimProblems(s), s).toEqual([]);
+  expect(messages({ ...good, signals: [{ ...good.signals[0]!, stop: 6 }] })).not.toEqual([]);
+  expect(messages({ ...good, signals: [{ ...good.signals[0]!, name: undefined }] })).not.toEqual([]);
+});
+
+test("BOOKING_TWINS are the signals met by booking, in pack order", () => {
+  expect(BOOKING_TWINS).toEqual(["no_consult_booking", "no_free_consultation_path"]);
 });

@@ -1774,7 +1774,7 @@ export type DemoAuditEvidence = {
   captured_at: string; screenshot: boolean; // a person's screenshot: the seed stores the demo's placeholder picture for it
 };
 export type DemoAuditFinding = {
-  check_key: CheckKey; key: string; kind: "lack" | "ok" | "info"; severity: number; sentence: string; values: Json; tool: Json | null;
+  check_key: CheckKey; key: string; kind: DraftFinding["kind"]; severity: number; sentence: string; values: Json; tool: Json | null;
   evidence: number[]; // indexes into `evidence`
   measured_at: string;
   origin: "automatic" | "person"; // the worker's or a person's (contract v2, Task R6a-3)
