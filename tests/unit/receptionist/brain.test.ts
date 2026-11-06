@@ -2065,7 +2065,8 @@ describe("C345: the address before the read-back on a customer-address calendar"
   // C392 fix round 1b (EN627; review I3): an SSN in words with an "oh" filler at its edge
   it.each([["my social is one two three four five six seven eight nine, oh", "my social is [number]"],
     ["my social is, oh, one two three four five six seven eight nine", "my social is, [number]"],
-    ["my social is one twenty three dash forty five dash sixty seven eighty nine, oh", "my social is [number]"]])(
+    ["my social is one twenty three dash forty five dash sixty seven eighty nine, oh", "my social is [number]"],
+    ["my social is, oh, one twenty three dash forty five dash sixty seven eighty nine", "my social is, [number]"]])(
     "C392 fix 1b I3: %j (an SSN in words with an 'oh' filler) is refused, never held, booked or written, and stored masked", (ssn, stored) => {
       const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
       expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
