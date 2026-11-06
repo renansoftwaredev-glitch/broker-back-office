@@ -58,12 +58,19 @@ function saidGroup(group: string): string {
 // fix round 2c (EN616): a "dash" or "hyphen" said next to a group in digits is a dash too ("123 dash 45 dash 6789", "one two three dash 45");
 // between two groups in words SAID_RUN reads it
 const DIGIT_DASH = new RegExp(`(?<=\\p{Nd})\\s+(?:dash|hyphen)\\s+(?=\\p{Nd}|${SAID}\\b)|(?<=\\b${SAID})\\s+(?:dash|hyphen)\\s+(?=\\p{Nd})`, "giu");
+// C392 (EN625 K2): "oh" or the letter O next to a digit is a zero too, joined to the digits it is said with: right before a digit, at the
+// start of a run or inside one ("my social is O 7 8 0 ...", "oh 78-05-1120", "7 8 0 oh 5 1 1 2 0", "O78051120"), or "oh" right after one
+// ("078 05 112 oh"); next to a number word SAID_RUN reads it. "oh okay" and "O'Hare" stay as said
+const OH_BEFORE = /\b(?:oh[\s,.-]+|o[\s,.-]*)(?=\p{Nd})/giu;
+const OH_AFTER = /(?<=\p{Nd})[\s,.-]+oh\b/giu;
 /** A caller's turn with its spoken numbers as digits, teens, tens and a spoken "dash" read too. */
 export const saidDigits = (text: string) =>
-  text.replace(DIGIT_DASH, "-").replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"));
+  text.replace(DIGIT_DASH, "-").replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"))
+    .replace(OH_BEFORE, "0").replace(OH_AFTER, "0");
 // fix round 3 (EN617 S4): each run of numbers in a turn (digits and number words, with spaces, commas, dots, dashes or a spoken dash between),
-// read as saidDigits reads it, and where it sits in the turn and in that reading, so checks.ts maskTurn masks only the runs an SSN covers
-const NUMBER_PART = `(?:\\p{Nd}+|\\b${SAID}\\b)`;
+// read as saidDigits reads it, and where it sits in the turn and in that reading, so checks.ts maskTurn masks only the runs an SSN covers;
+// C392 (K2): the letter O starts or joins a run too, so an SSN said with it is masked whole
+const NUMBER_PART = `(?:(?:\\bo)?\\p{Nd}+|\\b(?:${SAID}|o)\\b)`;
 const NUMBER_RUN = new RegExp(`${NUMBER_PART}(?:(?:\\s+(?:dash|hyphen)\\s+|[\\s,.-]+)${NUMBER_PART})*`, "giu");
 export type NumberRun = { from: number; to: number; readFrom: number; readTo: number };
 /** The turn as saidDigits reads it (`read`), and each run of numbers: its place in the turn (from, to) and in `read`. */

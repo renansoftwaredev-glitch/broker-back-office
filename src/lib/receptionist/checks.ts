@@ -257,7 +257,12 @@ const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|differ
 // me" or "send us", so "...send the tech to my office?", "...text me and move it to Wednesday?" and "...text me first, I need to check"
 // still ask for the address
 const REQUEST_BUT = /\bbut\s+(?:can|could|would|will)\s+you\s+(?:also\s+|please\s+)?(?:text|email|send)\s+(?:me|us)\b(?:\s+(?:the|a)\s+(?:link|details|confirmation|info(?:rmation)?))?(?:\s+(?:too|as well|please))?\s*[.?!]*\s*$/i;
-export const correctsAddress = (text: string) => CORRECTION.test(text.replace(/[’]/g, "'").replace(REQUEST_BUT, ""));
+// fix round 3 (EN617 S3): the time read back said to be later or earlier than the caller hoped is no change ("than I expected")
+const THAN_HOPED = "than\\s+(?:i|we)(?:'d)?\\s+(?:hoped|expected|thought|wanted|planned)";
+// C392 (EN625 K9): a "but" that then accepts that time disputes nothing ("Yes, that's later than I hoped but fine"); only when it ends the
+// turn, so "...but fine, I moved" and "Yes, but it's 14 Elm" still ask for the address
+const BUT_FINE = new RegExp(`\\b(?:later|earlier|sooner)\\s+${THAN_HOPED}\\s*,?\\s*but\\s+(?:that's\\s+|it's\\s+)?(?:fine|ok|okay|good|great|alright)\\s*[.!]*\\s*$`, "i");
+export const correctsAddress = (text: string) => CORRECTION.test(text.replace(/[’]/g, "'").replace(REQUEST_BUT, "").replace(BUT_FINE, ""));
 // fix round 1 (EN600 I3): the numbers in a yes to a read-back, a time aside, that the address read back does not hold ("Yes, 14", "Yeah,
 // it's one forty", a card's second half): a correction, so the address is asked for again and the number is never read back
 const NUMBERS = new RegExp(`\\d+|${NUMBER_RUN}`, "gi");
@@ -282,11 +287,12 @@ const MONTHS = "january|february|march|april|may|june|july|august|september|octo
 // sooner the better"); "make it", "how about", "rather" and "prefer" only before a time (MENTION's lead-ins, below: "I can make it at 9"
 // to a 9 AM read-back is a yes); "unless" is no change ("unless something comes up")
 const CHANGE = new RegExp(
-  "\\b(?:move|reschedule|push|change|instead|following|weekends?|lunch|lunchtime|week after|day after|next (?:day|week|month|year)|" +
+  "\\b(?:move|reschedule|push|change|instead|following|week after|day after|next (?:day|week|month|year)|" +
     "end of (?:the|this|next) (?:week|month)|(?:days?|weeks?|months?) from|in (?:a|an|one|two|three|four|five|six|a couple of|a few|\\d+) (?:days?|weeks?|months?)|" +
     "half past|quarter (?:past|to|after|till)|(?:another|different|other)\\s+(?:day|time|date|week|month))\\b" +
-    // fix round 3 (EN617 S3): "than" only as "than I expected" and the like ("later than that?" is a change)
-    "|(?<!\\byou\\s)\\b(?:later|earlier|sooner)\\b(?!\\s+(?:than\\s+(?:i|we)(?:'d)?\\s+(?:hoped|expected|thought|wanted|planned)|the\\s+better)\\b)",
+    // fix round 3 (EN617 S3): "than" only as "than I expected" and the like ("later than that?" is a change); C392 (EN625 S5): never after
+    // "ya" either ("see ya later")
+    `|(?<!\\b(?:you|ya)\\s)\\b(?:later|earlier|sooner)\\b(?!\\s+(?:${THAN_HOPED}|the\\s+better)\\b)`,
   "i",
 );
 const MERIDIEM = "\\s*(?:[ap]\\.?m\\b\\.?|o'?clock\\b)";
@@ -295,8 +301,18 @@ const AT = "(?:at|after|before|until|till|by|around)\\s+";
 // fix round 2 (EN614 R3): a time after "make it", "how about", "could it be", "rather", "prefer" or "do" is a time named ("Yes, make it
 // 10", "Yes, I can make it at 9"); noon and midday are 12 PM, midnight 12 AM (R2)
 const LEAD_IN = "(?:make it|how about|what about|(?:can|could) (?:we|you) do|(?:can|could|would) it be|rather|prefer|try|do)\\s+(?:at\\s+|for\\s+)?";
+// C392 (EN625 S5): the weekend and lunch words ask for a change only after a lead-in ("can we do this weekend"), as a clause of their own
+// with time words alone before them ("Yes, but after lunch", "Yes, next weekend", "at lunchtime"), or in a question ("is anything open this
+// weekend?"); "have a nice weekend" and "I'll be home after lunch" are a yes. Noon after "until" is the caller's own day ("I'm at work
+// until noon"), no time asked for
+const WHEN_WORDS = "(?:(?:at|after|before|around|by|over|during|on|for|in|this|next|the|following|coming|sometime)\\s+)*";
+const WEEKEND = "(?:weekends?|lunch(?:time)?)\\b";
+const WEEKEND_ASKED = new RegExp(
+  `(?:\\b${LEAD_IN}|(?:^|[,.;:!?–—-]|\\b(?:yes|yeah|yep|sure|okay|ok|but|or|and|maybe|actually))\\s*)${WHEN_WORDS}${WEEKEND}|\\b${WEEKEND}[^.!?]*\\?`,
+  "i",
+);
 const MENTION = new RegExp(
-  `(?:\\b${LEAD_IN}(?!one\\b)${HOUR}(?:${MERIDIEM})?\\b|\\b(?:${AT})?(?:noon|midday|midnight)\\b|\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
+  `(?:\\b${LEAD_IN}(?!one\\b)${HOUR}(?:${MERIDIEM})?\\b|\\b(?:${AT})?(?<!\\b(?:until|till|til)\\s+)(?:noon|midday|midnight)\\b|\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
     `|\\b(?:${DAYS})\\b(?:\\s+at\\s+${HOUR}(?:${MERIDIEM})?)?|\\b(?:mornings?|afternoons?|evenings?)\\b|\\b\\d{1,2}:\\d{2}\\b(?:${MERIDIEM})?` +
     `|\\b(?:${AT})?${HOUR}${MERIDIEM}|\\b(?:${AT})?(?!one\\b)${HOUR}(?=\\s+(?:${ACCEPT})\\b)|\\b${AT}${HOUR}(?=\\s*(?:[.,!?;]|$)))` +
     `(?:\\s+(?:${ACCEPT})\\b)?`,
@@ -338,7 +354,7 @@ export function yesTo(text: string, start: string, zone: string, address: string
   const plain = text.replace(/[’]/g, "'");
   const when = readBackTime(start, zone);
   const rest = plain.replace(MENTION, " ");
-  const change = CHANGE.test(plain) || (plain.match(MENTION) ?? []).some((mention) => !readBackOwn(mention, when)) ||
+  const change = CHANGE.test(plain) || WEEKEND_ASKED.test(plain) || (plain.match(MENTION) ?? []).some((mention) => !readBackOwn(mention, when)) ||
     (address === null && /\b\d{1,2}\b/.test(rest) && !namesPlace(rest));
   return { change, rest };
 }
