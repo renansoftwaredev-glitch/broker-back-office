@@ -1844,6 +1844,20 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(run([turn("Can you come at eleven forty five?", 0)]).state.turns.at(-1)!.text).toBe("Can you come at eleven forty five?");
   });
 
+  it.each(["my social is 123 dash 45 dash 6789", "ssn 123 hyphen 45 hyphen 6789", "social one two three dash 45 dash 6789"])(
+    "fix 2c (EN616): %j (a spoken dash between digit groups) is refused, never held, and stored masked", (ssn) => {
+      const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address).toBeNull();
+      expect(call.state.turns.findLast((t) => t.who === "caller")!.text).toBe(`12 Main Street, ${ssn.split(/ (?=\d|one)/)[0]} [number]`);
+      expect(sent(afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`))).toEqual([]);
+    });
+
+  it("fix 2c (EN616): a ZIP+4 or a phone number with a spoken dash and no SSN label is read back", () => {
+    for (const where of ["12 Main Street, Chicago 60601 dash 1234", "12 Main Street, call 312 dash 555 dash 0100", "12 Main Street, my number is 312 dash 555 dash 0100"])
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1), where).toBe(READ_BACK_AT(where));
+  });
+
   it("fix 2 K1: a phone number or a ZIP+4 said in words, with dash or tens words, is still read back", () => {
     for (const where of ["12 Main Street, my number is four one five, five five five, twelve thirty four", "12 Main Street, my number is three one two dash five five five dash zero one zero zero",
       "12 Main Street, Chicago, six oh six oh one dash one two three four", "12 Main Street, my number is three one two five five five zero one zero zero"])
