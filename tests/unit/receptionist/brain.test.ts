@@ -1956,7 +1956,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
   });
 
   // Task C392 (EN625; task-c392-brief.md): the C384 leftovers K2, S5 and K9
-  it.each(["my social is O 7 8 0 5 1 1 2 0", "my social is oh 78051120", "my social is 7 8 0 oh 5 1 1 2 0"])(
+  it.each(["my social is O 7 8 0 5 1 1 2 0", "my social is oh 78051120", "my social is 7 8 0 oh 5 1 1 2 0", "my social is O78051120"])(
     "C392 K2: %j ('oh' or the letter O as a zero in an SSN) is refused, never held, and stored masked", (ssn) => {
       const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
       expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
@@ -1965,6 +1965,14 @@ describe("C345: the address before the read-back on a customer-address calendar"
       const yes = afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`);
       expect(sent(yes)).toEqual([]);
       expect(yes.state.address).toBeNull();
+    });
+
+  it.each([["oh 78-05-1120", "[number]"], ["078 05 112 oh", "[number]"], ["my social is 0 7 8 0 5 1 1 2 oh", "my social is [number]"]])(
+    "C392 K2: %j (an SSN with no label, or 'oh' ending it) is refused, never held, and stored masked", (ssn, stored) => {
+      const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address).toBeNull();
+      expect(call.state.turns.findLast((t) => t.who === "caller")!.text).toBe(`12 Main Street, ${stored}`);
     });
 
   it("C392 K2: 'oh' or O with no digits after it, a name such as O'Hare, and a phone number said with 'oh' are as before", () => {
@@ -1982,12 +1990,13 @@ describe("C345: the address before the read-back on a customer-address calendar"
     expect(tools(run([turn(yes, 6_000)], context(), readBack(shop).state).commands)).toEqual([{ name: "book", input: { choice: 1 }, slot: shop }]);
   });
 
-  it("C392 S5: 'Yes, but can we do this weekend instead?' still goes to the model on either calendar", () => {
-    for (const slot of [HOME, SHOP]) {
-      const call = run([turn("Yes, but can we do this weekend instead?", 6_000)], context(), readBack(slot).state);
-      expect(tools(call.commands), `address ${slot.address}`).toEqual([]);
-      expect(asks(call.commands), `address ${slot.address}`).toHaveLength(1);
-    }
+  it("C392 S5: 'Yes, but can we do this weekend instead?' and the weekend or lunch in a question still go to the model on either calendar", () => {
+    for (const yes of ["Yes, but can we do this weekend instead?", "Yes, is anything open this weekend?", "Yes, anything after lunch?"])
+      for (const slot of [HOME, SHOP]) {
+        const call = run([turn(yes, 6_000)], context(), readBack(slot).state);
+        expect(tools(call.commands), `${yes} (address ${slot.address})`).toEqual([]);
+        expect(asks(call.commands), `${yes} (address ${slot.address})`).toHaveLength(1);
+      }
   });
 
   it("C392 K9: 'later than I hoped but fine' books at the held address; 'Yes, but it's 14 Elm' still asks for the address", () => {
