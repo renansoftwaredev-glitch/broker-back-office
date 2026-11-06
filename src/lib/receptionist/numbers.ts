@@ -25,6 +25,13 @@ export const DIGIT_RUN = /\p{Nd}(?:[\s.-]*\p{Nd}){2,}/gu;
 /** A caller's turn as the model reads it and as it is stored: runs of 3 or more digits or number words are "[number]". */
 export const maskVoice = (text: string) => text.replace(SPOKEN_RUN, "[number]").replace(DIGIT_RUN, "[number]");
 
+// C384 item 2 (review M4): each run of digit words as one number, for the sensitive checks ("my social is one two three four five six seven
+// eight nine" reads "my social is 123456789"); "oh" is a zero only after another digit word (m6)
+const DIGIT_WORDS = new RegExp(`\\b(?!oh\\b)${WORD}(?:[\\s,.-]+${WORD})*\\b`, "gi");
+/** A caller's turn with its spoken digits as digits. */
+export const spokenDigits = (text: string) =>
+  text.replace(DIGIT_WORDS, (run) => run.toLowerCase().split(/[\s,.-]+/).map((word) => WORD_DIGITS[word]).join(""));
+
 const CARD_SHAPE: Readonly<Record<number, RegExp>> = {
   13: /^4/,
   15: /^3[47]/,

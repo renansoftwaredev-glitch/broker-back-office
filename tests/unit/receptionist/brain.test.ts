@@ -1706,7 +1706,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
   });
 
   it("C384 R1-4: a yes repeating the unit read back is a plain yes; a bare unit such as 4B joins the held address", () => {
-    for (const [where, yes] of [["12 Main Street, Apt 4", "Yes, apartment 4"], ["12 Main Street, Suite 4", "Yes, suite 4"]])
+    for (const [where, yes] of [["12 Main Street, Apt 4", "Yes, apartment 4"], ["12 Main Street, Suite 4", "Yes, suite 4"]] as const)
       expect(sent(afterYes(where, yes)), yes).toEqual(BOOKED(where));
     const unit = afterYes("12 Main Street", "Yes, 4B");
     expect(sent(unit)).toEqual([]);
