@@ -1904,4 +1904,54 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(call.state.address, only).toBeNull();
     }
   });
+  // C384 fix round 3 (EN617; review task-c384-review.md, re-check 2): the re-check's probe turns
+  it.each(["123 dash 45 dash 6789", "one two three dash four five dash six seven eight nine", "123 hyphen 45 hyphen 6789"])(
+    "fix 3 S1: %j (an SSN with no label, said with dashes) is refused, never held, booked or written, and stored masked", (ssn) => {
+      const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address).toBeNull();
+      expect(call.state.turns.findLast((t) => t.who === "caller")!.text).toBe("12 Main Street, [number]");
+      expect(sent(afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`))).toEqual([]);
+      expect(sent(run([...homeTimes(), turn(`call me back at 12 Main Street, ${ssn}`, 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
+    });
+
+  it("fix 3 S1: a phone number or a ZIP+4 with spoken dashes and no label, in digits or words, is still read back", () => {
+    for (const where of ["12 Main Street, call 312 dash 555 dash 0100", "12 Main Street, call three one two dash five five five dash zero one zero zero",
+      "12 Main Street, Chicago 60601 dash 1234", "12 Main Street, Chicago, six oh six oh one dash one two three four"])
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1), where).toBe(READ_BACK_AT(where));
+  });
+
+  it("fix 3 S2: a ZIP+4 after the state ID is read back; an id label still refuses nine digits", () => {
+    for (const where of ["12 Main Street, Boise, ID 83702-1234", "12 Main Street, Boise ID 837021234", "12 Main Street, Moscow ID 83843 1234"])
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1), where).toBe(READ_BACK_AT(where));
+    for (const where of ["12 Main Street, my id is 123 45 6789", "12 Main Street, My member ID is 123456789", "12 Main Street, id number 123456789"]) {
+      const call = run([...homeTimes(), turn(where, 4_000)]);
+      expect(call.said.slice(1), where).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address, where).toBeNull();
+    }
+  });
+
+  it.each(["Yes, can you do it later than that?", "Yes, anything earlier than that?", "Yes, is there anything sooner than Tuesday?", "Yes, sooner than that would be better",
+    "Yes, later than that", "Yes, can we do a bit later than that?"])("fix 3 S3: %j books nothing on either calendar; the model answers it", (yes) => {
+    for (const slot of [HOME, SHOP]) {
+      const call = run([turn(yes, 6_000)], context(), readBack(slot).state);
+      expect(tools(call.commands), `address ${slot.address}`).toEqual([]);
+      expect(asks(call.commands), `address ${slot.address}`).toHaveLength(1);
+    }
+  });
+
+  it("fix 3 S3: 'than I expected' and the like are a yes", () => {
+    for (const yes of ["Yes, sooner than I expected, great", "Yes, that's earlier than I thought, perfect", "Yes, that's earlier than I expected, great"]) {
+      expect(tools(run([turn(yes, 6_000)], context(), readBack(HOME).state).commands), yes).toEqual(BOOKED("12 Main Street"));
+      expect(tools(run([turn(yes, 6_000)], context(), readBack(SHOP).state).commands), yes).toEqual([{ name: "book", input: { choice: 1 }, slot: SHOP }]);
+    }
+  });
+
+  it("fix 3 S4: in a refused turn only the SSN is masked; the time the caller gave reaches the model", () => {
+    const model = (said: string) => run([turn(said, 0)]).state.turns.at(-1)!.text;
+    expect(model("my social is one two three four five six seven eight nine, and Tuesday at nine thirty works")).toBe("my social is [number], and Tuesday at nine thirty works");
+    expect(model("My member ID is 123456789, can you come at two?")).toBe("My member ID is [number], can you come at two?");
+    expect(model("social one twenty three forty five sixty seven eighty nine, and can you come at eleven forty five?")).toBe("social [number], and can you come at eleven forty five?");
+    expect(model("12 Main Street, 123 dash 45 dash 6789, and can you come at eleven forty five?")).toBe("12 Main Street, [number], and can you come at eleven forty five?");
+  });
 });
