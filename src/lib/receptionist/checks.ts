@@ -167,11 +167,16 @@ const REFUSAL = /\b(?:no|nope|never|cancel|stop|don't have one|do not have one)\
 const STRONG = /\b(?:(?:rather not|(?:don'?t|do not) want(?:\s+to)?)(?:\s+(?:say|share|give|tell)(?:\s+(?:it|that|you))?)?|(?:don'?t|do not) book(?:\s+(?:it|that|anything))?)\s*(?=[.!;]|$)/i;
 // - C357 item 6 (re-check 6 N-h): an address the caller calls wrong is never read back ("No, 12 Main Street is wrong"): asked once more
 const WRONG = /\b(?:wrong|incorrect)\b/i;
-/** C384 item 3: the turn without its clauses (up to a comma or a sentence's end) that call an address wrong; the turn itself when none does. */
+/** C384 item 3: the turn without the address it calls wrong (clauses end at a comma or a sentence's end): what follows the last clause
+ *  holding "wrong" when that is an address (fix round 1, EN613 M3: "12 Main Street, sorry that's wrong, 14 Main Street" is 14 Main Street),
+ *  else what comes before the first ("12 Main Street, the GPS gets it wrong"); the turn itself when no clause says it. */
 export function withoutWrong(text: string): string {
   const clauses = text.split(/(?<=[,.;!?])/);
-  const right = clauses.filter((clause) => !WRONG.test(clause));
-  return right.length === clauses.length ? text : right.join("").replace(/[\s,;]+$/, "").trim();
+  const first = clauses.findIndex((clause) => WRONG.test(clause));
+  if (first < 0) return text;
+  const tidy = (part: string[]) => part.join("").replace(/[\s,;.!?]+$/, "").trim();
+  const after = tidy(clauses.slice(clauses.findLastIndex((clause) => WRONG.test(clause)) + 1));
+  return addressTurn(after) === "address" ? after : tidy(clauses.slice(0, first));
 }
 // - A number: a digit, or a number in words (§8.7: caller turns hold them, "one twenty three Oak Drive", "one oh five"): a run of two or more
 //   words, "and" between them too ("a hundred and five"; fix round 3, EN566: "I don't have one", "No one is home", "Which one?" hold no house
@@ -198,10 +203,12 @@ export const endsOnPhoneOrZip = (text: string) => PHONE_OR_ZIP_END.test(text);
 //   with none of them and no number is asked for again once; "St." before a name is a saint, a city ("St. Louis"), not a street
 const ROADS = "street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|route|rte|highway|hwy|parkway|pkwy|circle|terrace|trail|farm|ranch";
 const STREET = new RegExp(`\\b(?:${ROADS}|apartment|apt|suite)\\b`, "i");
-const ROAD = new RegExp(`\\b(?:${ROADS})\\b`, "i");
 // fix round 1 (EN600 I4): a lone number word is a house number before a road word with at most one word between ("twelve Oak Drive", "Seven
-// Oaks Drive", "Nine Elms Way"); after a number, drive, way, court and place count too. No capitals needed
-const ROAD_AFTER = `${ROADS}|drive|way|court|place|loop|path|square|plaza|walk`;
+// Oaks Drive", "Nine Elms Way"); after a number, drive, way, court and place count too. No capitals needed. C384 fix round 1 (EN613 C1):
+// their short forms and the other common road words too
+const ROAD_AFTER = `${ROADS}|drive|dr|way|court|ct|place|pl|loop|path|square|sq|plaza|walk|cir|ter|trl|pike|turnpike|alley|expressway|freeway|crescent|crossing`;
+// C384 fix round 1 (EN613 C1): the road words a unit turn names ("apartment 4 at 14 Oak Drive" is a new address, not a unit)
+const ROAD = new RegExp(`\\b(?:${ROAD_AFTER})\\b`, "i");
 const LONE_HOUSE = new RegExp(`\\b(?!one\\b)${DIGIT_WORD}\\s+(?:[\\p{L}']+\\s+)?(?:${ROAD_AFTER})\\b`, "iu");
 const SAINT = /\b[Ss][Tt]\.?\s+(?=[A-Z])/g;
 // - A call back asked for: a message, whatever else the turn holds (fix round 3, EN566: "Can you call me back in 5 minutes?"); one that also
@@ -223,8 +230,8 @@ export function addressTurn(text: string): AddressTurn {
   const looking = plain.replace(LOOKUP, " ");
   const bare = looking.replace(HOLD, " ");
   const rest = bare.replace(TIME, " ");
-  // C384 item 3 (review M3): only the clauses calling an address wrong are dropped, and the rest is read ("No, 12 Main Street is wrong, it's
-  // 14 Main Street"); with no address left, it is asked once more (a stall while looking it up), never a no
+  // C384 item 3 (review M3): the address called wrong is dropped, and the rest is read ("No, 12 Main Street is wrong, it's 14 Main Street");
+  // with no address left, it is asked once more (a stall while looking it up), never a no
   if (WRONG.test(rest)) return addressTurn(withoutWrong(plain)) === "address" ? "address" : looking !== plain ? "stall" : "unclear";
   const street = STREET.test(rest.replace(SAINT, " "));
   const lone = LONE.test(rest);
@@ -260,42 +267,64 @@ export function numberBeyond(text: string, address: string): boolean {
 // move it to Wednesday?", "Yes, 2 PM works", "...make it the afternoon?"). Nit N1: the read-back's own day and time are set aside before the
 // address checks read the yes ("Yes, Tuesday at 9 is fine", "Yes, 9 works"). ponytail: the read-back names a weekday, so "today", "tomorrow"
 // and "tonight" always go to the model (it can read the booking back again); a bare number is a time only with AM, PM, o'clock, "at" ending
-// its clause or an "it works" phrase after it, so "Yes, 14" stays a house number (EN600 I3)
-const CHANGE = /\b(?:move|reschedule|push|change|(?:another|different|other)\s+(?:day|time))\b/i;
+// its clause or an "it works" phrase after it, so "Yes, 14" stays a house number (EN600 I3).
+// Fix round 1 (EN613 M1, M2, nits): the time-change words send a yes to the model too (later, earlier, sooner, next week, instead, "make it
+// 10", how about, half past...), and so does a number left in a yes to a read-back with no address in it ("Yes, but could it be 10?"); the
+// read-back's own date is its own ("Yes, the 14th", "Yes, Saturday, November 14 at 9 AM"); an "it works" phrase is set aside with its time
 const DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight";
+const MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december";
+const CHANGE = new RegExp(
+  "\\b(?:move|reschedule|push|change|instead|later|earlier|sooner|next week|week after|how about|what about|rather|prefer|unless|half past|" +
+    `quarter (?:past|to|after|till)|(?:another|different|other)\\s+(?:day|time|date))\\b|\\bmake it\\s+(?=\\d|(?:a|an|the|at|on|for|in|${DIGIT_WORD}|${DAYS})\\b)`,
+  "i",
+);
 const MERIDIEM = "\\s*(?:[ap]\\.?m\\b\\.?|o'?clock\\b)";
-const ACCEPT = "works?|is (?:fine|good|great|perfect|ok|okay|better)|sounds good";
+const ACCEPT = "works?(?:\\s+for\\s+(?:me|us))?|is\\s+(?:fine|good|great|perfect|ok|okay|better)|sounds\\s+good|would\\s+(?:be\\s+)?(?:work|fine|good|great|better|perfect)";
 const AT = "(?:at|after|before|until|till|by|around)\\s+";
 const MENTION = new RegExp(
-  `\\b(?:${DAYS})\\b(?:\\s+at\\s+${HOUR}(?:${MERIDIEM})?)?|\\b(?:morning|afternoon|evening)\\b|\\b\\d{1,2}:\\d{2}\\b(?:${MERIDIEM})?` +
-    `|\\b(?:${AT})?${HOUR}${MERIDIEM}|\\b(?:${AT})?(?!one\\b)${HOUR}(?=\\s+(?:${ACCEPT})\\b)|\\b${AT}${HOUR}(?=\\s*(?:[.,!?;]|$))`,
+  `(?:\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
+    `|\\b(?:${DAYS})\\b(?:\\s+at\\s+${HOUR}(?:${MERIDIEM})?)?|\\b(?:morning|afternoon|evening)\\b|\\b\\d{1,2}:\\d{2}\\b(?:${MERIDIEM})?` +
+    `|\\b(?:${AT})?${HOUR}${MERIDIEM}|\\b(?:${AT})?(?!one\\b)${HOUR}(?=\\s+(?:${ACCEPT})\\b)|\\b${AT}${HOUR}(?=\\s*(?:[.,!?;]|$)))` +
+    `(?:\\s+(?:${ACCEPT})\\b)?`,
   "gi",
 );
+const DATE_SAID = new RegExp(`\\b(?:(${MONTHS})\\s+(?:the\\s+)?|the\\s+)(\\d{1,2})`);
+const DAY_SAID = new RegExp(`\\b(?:${DAYS})\\b`);
 const CLOCK = new RegExp(`(\\d{1,2})(?::(\\d{2}))?|\\b(${DIGIT_WORD})(?:[\\s-]+(${DIGIT_WORD}))?\\b`);
 const VALUES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TENS: Readonly<Record<string, number>> = { twenty: 20, thirty: 30, forty: 40, fifty: 50 };
 const valueOf = (word = "zero") => (VALUES.includes(word) ? VALUES.indexOf(word) : (TENS[word] ?? -1));
-// spokenTime's "Tuesday at 9 AM", "Tuesday, November 10 at 9:30 AM"
-const READ_BACK_TIME = /^(\p{L}+).*\bat (\d{1,2})(?::(\d{2}))? ([AP])M$/u;
-function readBackOwn(mention: string, [, day, hour, minute = "0", half]: RegExpExecArray): boolean {
+type ReadBackTime = { weekday: string; month: string; day: number; hour: number; minute: number; half: string };
+/** The slot's weekday, date and time where the caller is, as the read-back says them (spokenTime). */
+function readBackTime(start: string, zone: string): ReadBackTime {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })
+    .formatToParts(new Date(start));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value.toLowerCase() ?? "";
+  return { weekday: part("weekday"), month: part("month"), day: Number(part("day")), hour: Number(part("hour")), minute: Number(part("minute")), half: part("dayPeriod").charAt(0) };
+}
+function readBackOwn(mention: string, when: ReadBackTime): boolean {
   const said = mention.toLowerCase();
-  const named = new RegExp(`\\b(?:${DAYS})\\b`).exec(said)?.[0];
-  if (named !== undefined && named !== day!.toLowerCase()) return false;
+  const date = DATE_SAID.exec(said);
+  if (date !== null) return (date[1] === undefined || date[1] === when.month) && Number(date[2]) === when.day;
+  const named = DAY_SAID.exec(said)?.[0];
+  if (named !== undefined && named !== when.weekday) return false;
   const part = /\b(?:morning|afternoon|evening)\b/.exec(said)?.[0];
-  if (part !== undefined && (part === "morning") !== (half === "A")) return false;
+  if (part !== undefined && (part === "morning") !== (when.half === "a")) return false;
   const clock = CLOCK.exec(said);
   if (clock === null) return true;
   const saidHalf = /\b([ap])\.?m\b/.exec(said)?.[1];
-  return Number(clock[1] ?? valueOf(clock[3])) === Number(hour) && Number(clock[2] ?? valueOf(clock[4])) === Number(minute) &&
-    (saidHalf === undefined || saidHalf.toUpperCase() === half);
+  return Number(clock[1] ?? valueOf(clock[3])) === when.hour && Number(clock[2] ?? valueOf(clock[4])) === when.minute &&
+    (saidHalf === undefined || saidHalf === when.half);
 }
-/** C384 item 1 and N1: `change` when a yes to the read-back of `when` (spokenTime's words) asks for a change; `rest`: the yes without the
- *  read-back's own day and time, which the address checks read. */
-export function yesTo(text: string, when: string): { change: boolean; rest: string } {
+/** C384 item 1 and N1: `change` when a yes to the read-back of the slot starting at `start` asks for a change (`address`: the address read
+ *  back, if any); `rest`: the yes without the read-back's own date and time, which the address checks read. */
+export function yesTo(text: string, start: string, zone: string, address: string | null): { change: boolean; rest: string } {
   const plain = text.replace(/[’]/g, "'");
-  const read = READ_BACK_TIME.exec(when);
-  const change = CHANGE.test(plain) || (plain.match(MENTION) ?? []).some((mention) => read === null || !readBackOwn(mention, read));
-  return { change, rest: plain.replace(MENTION, " ") };
+  const when = readBackTime(start, zone);
+  const rest = plain.replace(MENTION, " ");
+  const change = CHANGE.test(plain) || (plain.match(MENTION) ?? []).some((mention) => !readBackOwn(mention, when)) ||
+    (address === null && /\b\d{1,2}\b/.test(rest) && !namesPlace(rest));
+  return { change, rest };
 }
 // C357 item 5 (re-check 6 N-e): a unit with no road ("the apartment is 4B", "unit 2"), which joins the address already held
 const UNIT = /\b(?:apartment|apt|suite|unit)\b/i;
@@ -303,22 +332,33 @@ const UNIT = /\b(?:apartment|apt|suite|unit)\b/i;
 // address already holds repeats it ("Yes, apartment 4" to "12 Main Street, Apt 4"), so it is a plain yes, never "Apt 4, apartment 4"
 const UNIT_MARK = /^#?\d{1,5}[a-z]\.?$/i;
 const UNIT_NAMED = /\b(?:apartment|apt|suite|unit)\b\.?\s*(?:is\s+|number\s+)?#?\s*([\p{L}\p{N}-]+)/iu;
+// fix round 1 (EN613 C1): a repeat only when the yes's words are the unit alone, so "Yes, apartment 4 at 14 Oak Drive" is a new address
+const UNIT_ALONE = /^(?:the\s+)?(?:apartment|apt|suite|unit)\b\.?\s*(?:is\s+|number\s+)?#?\s*[\p{L}\p{N}-]+\.?$/iu;
 const unitIn = (text: string) => (UNIT_NAMED.exec(text)?.[1] ?? (UNIT_MARK.test(text.trim()) ? text.trim().replace(/^#|\.$/g, "") : "")).toLowerCase();
 export const unitOnly = (text: string) => (UNIT.test(text) && !ROAD.test(text.replace(SAINT, " "))) || UNIT_MARK.test(text.trim());
-export const sameUnit = (said: string, address: string) => unitIn(said) !== "" && unitIn(said) === unitIn(address);
+export const sameUnit = (said: string, address: string) =>
+  (UNIT_ALONE.test(said.trim()) || UNIT_MARK.test(said.trim())) && unitIn(said) !== "" && unitIn(said) === unitIn(address);
+// fix round 1 (EN613 M1): a place named (a road or a unit word, or a bare unit mark): a yes's words with none ("could it be 10?") are never
+// read back as an address
+export const namesPlace = (text: string) => ROAD.test(text.replace(SAINT, " ")) || UNIT.test(text) || /\b\d{1,5}[a-z]\b/i.test(text);
 // C357 item 4 (re-check 6 N-c): the same address, case, punctuation and spaces aside
 const addressKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 export const sameAddress = (a: string, b: string) => addressKey(a) === addressKey(b);
 // C357 item 7 (re-check 7 N-i, bar (c)): an SSN or card number in what the caller said: the platform's own detector (findSensitive: an SSN
 // joined to a house number, "12 123-45-6789"; "SSN 123456789"), and nine digits a few words after an SSN label, which its label rule (FR8:
 // the digits right after the label) misses ("my social security number is 123456789")
-// C384 (review M4, N5): read with its spoken digits as digits (spokenDigits: "my social is one two three ..."); nine digits in a row are an
-// SSN's shape whatever the label ("my number is 123456789"; a phone number has 10); a street named Social is no label ("123 Social Street")
-const SSN_SAID = new RegExp(`\\b(?:ssn|social(?: security)?|soc\\.? ?sec)\\b(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?\\d{3}[\\s.-]?\\d{2}[\\s.-]?\\d{4}(?!\\d)`, "i");
-const NINE = /(?<!\p{Nd})\p{Nd}{9}(?!\p{Nd})/u;
+// C384 (review M4, N5): read with its spoken digits as digits (spokenDigits: "my social is one two three ..."); a street named Social is no
+// label ("123 Social Street"). Fix round 1 (EN613 I1, I2): nine digits are refused only after a label (FR8's rule: "my number is 123456789";
+// "Chicago 606011234", a ZIP+4, is read back), and in any grouping of digits, words or both ("123 456 789", "1-2-3-4-5-6-7-8-9", "oh seven
+// eight ..."), never run on into a tenth (a phone number). ponytail: "dash" said as a word and tens words ("one twenty three") are not read
+const SSN_LABEL = "\\b(?:ssn|ss#|social(?:\\s+security)?|soc\\.?\\s?sec\\.?|number|num|id|itin)\\b|\\bno\\.|#";
+const SSN_SAID = new RegExp(
+  `(?:${SSN_LABEL})(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?(?:\\d{3}[\\s.-]?\\d{2}[\\s.-]?\\d{4}(?!\\d)|(?:\\d[\\s.,-]*){8}\\d(?![.-]?\\s?\\d))`,
+  "i",
+);
 export function sensitiveSaid(said: string): boolean {
   const text = spokenDigits(said);
-  return findSensitive(text) !== null || SSN_SAID.test(text) || NINE.test(text);
+  return findSensitive(text) !== null || SSN_SAID.test(text);
 }
 // fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
 // (the way a card is read). ponytail: an unspaced "42424242" still reads back, as a phone number would. Fix round 2 (EN605 R1-1): a card
@@ -355,4 +395,4 @@ const phoneRuns = (text: string) => (text.match(DIGIT_RUN) ?? []).every(phoneRun
 // fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street")
 const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is)\b[\s,.!]*)+/i;
 /** The address as held and read back: the caller's turn without its leading yes, correction or filler words, or a clause calling it wrong. */
-export const addressWords = (text: string) => withoutWrong(text.replace(/[’]/g, "'")).replace(LEAD, "").trim();
+export const addressWords = (text: string) => withoutWrong(text.replace(/[’]/g, "'")).replace(LEAD, "").replace(/[\s,;]+$/, "").trim();

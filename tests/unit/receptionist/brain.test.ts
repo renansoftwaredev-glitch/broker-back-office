@@ -1791,7 +1791,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
     for (const cards of [["4242 4242 4242 4242", "4242 4242 4242 4242"], ["4242 4242", "4242 4242 12 27", "4242 4242 4242 4242"]]) {
       const call = run([...homeTimes(), ...cards.map((card, i) => turn(card, 4_000 + i * 1_000))]);
       expect(call.commands.filter((c) => c.type === "card"), cards[0]).toHaveLength(2);
-      expect(call.said.at(-1), cards[0]).toBe(LINES.message);
+      expect(call.said.at(-1), cards[0]).toBe(LINES.card(false)); // the message line plays on take_message's result
       expect(sent(call), cards[0]).toEqual([{ name: "take_message", input: {} }]);
       expect(call.state.collecting, cards[0]).toBeNull();
       expect(JSON.stringify([call.state, tools(call.commands)]), cards[0]).not.toMatch(/4242/);

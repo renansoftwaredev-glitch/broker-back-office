@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, moneyQuestion, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -395,20 +395,17 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       if (address) {
         // fix round 6 (EN571 S1; §8.7, NI4): a card read out as the address: the card line and its command (the recording stopped and
         // hidden, above); it is never held, spoken back or stored, and the address is asked for again
-        // C384 N3 (review N3): a card, read in one turn or two, never spends the caller's one re-ask (its first part, numbers alone, may have
-        // spent it), so the address is asked for again and a card never ends a booking in a message
-        if (scanned.card) {
-          say(LINES.card(ctx.payLinks), false);
-          s.addressAskedAgain = false;
-          say(LINES.address);
-          break;
-        }
-        const read = addressTurn(event.text);
+        const card = scanned.card;
+        if (card) say(LINES.card(ctx.payLinks), false);
+        // C384 N3 (review N3), fix round 1 (EN613 M4): a card read in two parts counts as one card: its first part (numbers alone, carried
+        // on) spent the re-ask, which is given back for the card to spend, so a second card ends a booking in a message (no loop)
+        if (card && carried && numbersOnly(event.text)) s.addressAskedAgain = false;
+        const read = card ? "unclear" : addressTurn(event.text);
         // fix round 6 (EN571 S2; §10.7, EN514 Q2): code speaks the address back, so it must pass the word checks the service name passes (no
         // amount, link or vendor; fix round 6b, EN574: a long house number is no phone number); one that fails is asked for again. Fix round
         // 6b (EN574 point 2): what is held and spoken is the address alone, without the caller's leading yes, correction or filler words
         const held = addressWords(event.text);
-        const unspeakable = read === "address" && addressProblem(held, ctx.business) !== null;
+        const unspeakable = card || (read === "address" && addressProblem(held, ctx.business) !== null);
         // fix rounds 1 and 2 (EN556 M1, EN559 R1, R2): the caller is looking it up: the address stays open, with one short line
         if (read === "stall") {
           say(LINES.takeYourTime);
@@ -477,7 +474,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       s.pending = null;
       // C384 item 1 (review M5): a yes asking for a change (another day or time, move, reschedule) is no yes, so the model answers it; N1:
       // the read-back's own day and time are set aside before the address in the yes is read
-      const yes = pending?.name === "book" ? yesTo(event.text, spokenTime(pending.slot.start, ctx.zone, new Date(now))) : { change: false, rest: event.text };
+      const yes = pending?.name === "book" ? yesTo(event.text, pending.slot.start, ctx.zone, pending.address) : { change: false, rest: event.text };
       if (pending && saidYes(event.text) && !yes.change) {
         if (pending.name === "book") {
           // fix round 6 (EN571 BL1, N1): only a yes right after a read-back heard to its end books; else the booking is read back again
@@ -491,13 +488,16 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           // correction ("Yes, 14", a card's second half): the address is asked for again
           const read = addressTurn(yes.rest);
           const held = addressWords(yes.rest);
-          // C384 R1-4: a yes naming the unit the address read back already holds repeats it
-          const repeated = pending.address !== null && (sameAddress(held, pending.address) || (unitOnly(held) && sameUnit(held, pending.address)));
-          if (pending.address !== null && !repeated && (correctsAddress(yes.rest) || read === "address" || numberBeyond(yes.rest, pending.address))) {
+          // C384 R1-4: a yes naming the unit the address read back already holds repeats it; fix round 1 (EN613 C1): only the unit alone, and
+          // never with a correction word ("Yes, but it's apartment 4 at 14 Oak Drive")
+          const corrects = correctsAddress(yes.rest);
+          const repeated = pending.address !== null && (sameAddress(held, pending.address) || (!corrects && sameUnit(held, pending.address)));
+          if (pending.address !== null && !repeated && (corrects || read === "address" || numberBeyond(yes.rest, pending.address))) {
             s.address = null;
             // C357 item 5 (N-e): a unit said with the yes ("Yes, but the apartment is 4B") joins the address, and the joined one is read back
-            const next = read === "address" && unitOnly(held) ? `${pending.address}, ${held}` : held;
-            if (read === "address" && addressProblem(next, ctx.business) === null) {
+            // (the unit the address holds is never said twice); fix round 1 (EN613 M1): only words that name a place are read back as one
+            const next = read === "address" && unitOnly(held) ? (sameUnit(held, pending.address) ? pending.address : `${pending.address}, ${held}`) : held;
+            if (read === "address" && namesPlace(next) && addressProblem(next, ctx.business) === null) {
               s.address = next;
               bookChoice(pending.choice);
             } else {
