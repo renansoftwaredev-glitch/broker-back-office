@@ -8,8 +8,9 @@
 //   13- to 19-digit stretch of it fits a card's length and first digits (15 digits starting 34 or 37; 16 starting 4, 51-55, 2221-2720, 6011
 //   or 65; 13 or 19 starting 4), and then Luhn, checked last, passes (RXb-2 fix round 7, EN576: so a card read straight on into more digits,
 //   "4242 4242 4242 4242 12 27", is caught). The run lives in memory only (the brain's state), never in a stored turn. Keypad digits never
-//   enter a run; the turn `collect(address)` takes is scanned with the run carried into it, and carries its own on (C357 item 8, EN578 N-j:
-//   a card read in parts across the address answer, "4242 4242" then "4242 4242 12 27", is caught).
+//   enter a run; the turn `collect(address)` takes carries its own run on, and takes the run carried into it only when it is numbers alone
+//   (C357 item 8, EN578 N-j, fix round 1 EN600 I5: a card read in parts across the address answer, "4242 4242" then "4242 4242 12 27", is
+//   caught; a phone number said before "105 Main Street" never joins it).
 // ponytail: two numbers read as one run with no word between (two phone numbers, a phone and a zip) can, rarely, hold a stretch that fits a
 // card and passes Luhn: the card line is said and the recording is hidden, the safe side. A run of up to 19 digits is judged as before.
 import { luhn } from "@/lib/funding/sensitive";

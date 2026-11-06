@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, identityQuestion, lifeSafety, moneyQuestion, notMe, saidYes, sameAddress, sensitiveSaid, sentenceProblem, unitOnly, wordProblem } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, identityQuestion, lifeSafety, moneyQuestion, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sensitiveSaid, sentenceProblem, unitOnly, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -362,11 +362,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       // C1 (§9.4, §7.5 rule 8): life safety first, on every turn, before the address, the card and everything else
       const danger = lifeSafety(event.text, ctx.template);
       const urgent = danger === "end_call" || (danger === "danger" && !s.dangerSaid);
-      // NI5: the address turn is the field's, raw, in memory only. C357 item 8 (EN578 N-j): it is scanned with the run carried from the
-      // caller's last turn and carries its own on, so a card read in parts across it is caught (n1: the address's words still end any run)
+      // NI5: the address turn is the field's, raw, in memory only. C357 item 8 (EN578 N-j): it carries its own run on, and takes the run
+      // carried from the caller's last turn only when it is numbers alone, the one form a card's second half takes (fix round 1, EN600 I5: a
+      // phone number said before the address never joins its house number), so a card read in parts across it is caught
       const address = s.collecting?.kind === "address" && !urgent;
       const carried = s.cardRun !== "";
-      const scanned = cardScan(s.cardRun, event.text);
+      const scanned = cardScan(address && !numbersOnly(event.text) ? "" : s.cardRun, event.text);
       s.cardRun = scanned.run;
       s.turns.push({ who: "caller", text: maskVoice(event.text) });
       if (scanned.card) out.push({ type: "card" }); // the recording is stopped and hidden whatever else this turn holds
@@ -476,11 +477,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           }
           // fix round 6 (EN571 BL2): a yes to a read-back that held the address counts only with no new address and no correction in it: a new
           // address is read back again, a correction with none asks for it; the old address is never booked or written. C357 item 4 (N-c): a
-          // yes that repeats the address read back is a plain yes
+          // yes that repeats the address read back is a plain yes. Fix round 1 (EN600 I3): a number the address does not hold, a time aside, is a
+          // correction ("Yes, 14", a card's second half): the address is asked for again
           const read = addressTurn(event.text);
           const held = addressWords(event.text);
           const repeated = pending.address !== null && sameAddress(held, pending.address);
-          if (pending.address !== null && !repeated && (correctsAddress(event.text) || read === "address")) {
+          if (pending.address !== null && !repeated && (correctsAddress(event.text) || read === "address" || numberBeyond(event.text, pending.address))) {
             s.address = null;
             // C357 item 5 (N-e): a unit said with the yes ("Yes, but the apartment is 4B") joins the address, and the joined one is read back
             const next = read === "address" && unitOnly(held) ? `${pending.address}, ${held}` : held;
