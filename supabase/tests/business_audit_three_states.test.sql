@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(90);
+select plan(103);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -120,6 +120,12 @@ select is(private.business_audit_booking_twins(),
   'private.business_audit_booking_twins() is booking-twins.json''s list, in order');
 select is((select array_agg(has_function_privilege(r, 'private.business_audit_booking_twins()', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, false], 'the twin list is private');
+select pg_temp.mk('shape2');
+select pg_temp.f('shape2', 'booking', 'no_web_form', 'lack');
+select throws_ok($$insert into business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at)
+  select a, pg_temp.au('shape'), (select company_id from business_audits where id = pg_temp.au('shape')), 'booking', 'no_web_form', 'ok', 2, 'Found.',
+         (select evidence_ids from business_audit_findings where id = pg_temp.fid('shape2', 'no_web_form')), now() from fx$$,
+  'BA014', 'Every check needs its proof.', 'fix round 1, m11: a Found naming another audit''s evidence is refused with BA014''s words');
 
 -- ---------------------------------------------------------------- check_save: the origin-only delete and met_by
 select pg_temp.mk('keep');
@@ -136,6 +142,8 @@ select lives_ok($$select pg_temp.save('keep', 'industry', 'done', '[]',
   'the industry check saves a twin and a Found');
 select is(array[pg_temp.st('keep', 'no_consult_booking'), pg_temp.st('keep', 'no_provider_credentials')], array['lack:automatic:booking:open', 'ok:automatic:-:open'],
   'each saved finding carries its basis (met_by), null when it has none');
+select is((select count(*) from tasks where title like '%(Co keep)'), 0::bigint,
+  'fix round 1, m1: a walk-through audit whose saves leave nothing still to check gets no confirm task');
 select is((select array_agg(p.oid::regprocedure::text) from pg_proc p where p.proname = 'business_audit_check_save'),
   array['business_audit_check_save(bigint,bigint,timestamp with time zone,text,text,jsonb,bigint,jsonb,jsonb,jsonb)'], 'check_save takes p_unsure, with no overload left');
 select is((select array_agg(has_function_privilege(r, 'public.business_audit_check_save(bigint, bigint, timestamptz, text, text, jsonb, bigint, jsonb, jsonb, jsonb)', 'execute') order by r)
@@ -210,6 +218,13 @@ select lives_ok($$select pg_temp.save('kept', 'speed', 'done', pg_temp.unsure(ar
 select is(array[pg_temp.st('kept', 'no_web_form'), pg_temp.st('kept', 'no_online_booking'), pg_temp.st('kept', 'no_chat_or_text'), pg_temp.st('kept', 'no_consult_booking')],
   array['ok:automatic:-:open', 'lack:person:-:open', 'lack:automatic:-:dismissed', 'lack:automatic:booking:open'],
   'only open automatic gaps change, and a twin moves only when book online does');
+select pg_temp.mk('u2');
+select pg_temp.f('u2', 'booking', 'no_online_booking', 'lack', p_severity => 3);
+select pg_temp.f('u2', 'industry', 'no_consult_booking', 'lack', 'automatic', 'booking', 'dismissed', 3);
+select lives_ok($$select pg_temp.save('u2', 'speed', 'done', pg_temp.unsure(array['no_online_booking', 'no_consult_booking']))$$,
+  'a speed save that moves book online beside a dismissed twin');
+select is(array[pg_temp.st('u2', 'no_online_booking'), pg_temp.st('u2', 'no_consult_booking')], array['unsure:automatic:-:open', 'lack:automatic:booking:dismissed'],
+  'fix round 1, m2: a dismissed twin is never moved');
 
 -- ---------------------------------------------------------------- the claim gate: the speed check waits for the booking check
 create function pg_temp.gated(p_k text, p_booking text) returns void language plpgsql as $$
@@ -237,8 +252,8 @@ insert into started select 'listed', business_audit_start((select a from fx), 'h
 insert into started select 'unlisted', business_audit_start((select a from fx), 'https://unlisted.example/', null, 'Unlisted', null, null, null, null, false);
 reset role;
 select is((select array[kind, origin, severity::text, sentence, values::text] from business_audit_findings where audit_id = pg_temp.au('listed')),
-  array['ok', 'person', '1', format('We found your business''s Google listing when we searched on %s.', to_char((now() at time zone 'America/Chicago')::date, 'Mon FMDD, YYYY')), '[]'],
-  'a chosen listing gives one Found for the profile, the person''s choice');
+  array['ok', 'person', '2', format('We found your business''s Google listing when we searched on %s.', to_char((now() at time zone 'America/Chicago')::date, 'Mon FMDD, YYYY')), '[]'],
+  'a chosen listing gives one Found for the profile, the person''s choice, ranked as its gap (fix round 1, I2)');
 select is((select array[e.kind, e.check_key, e.note, e.recorded_by::text, coalesce(e.url, '-'), coalesce(e.quote, '-')]
            from business_audit_evidence e join business_audit_findings f on e.id = any (f.evidence_ids) where f.audit_id = pg_temp.au('listed')),
   array['person', 'profile', 'Chose the business''s listing from Google''s search results', '11111111-1111-1111-1111-111111111111', '-', '-'],
@@ -258,8 +273,8 @@ select pg_temp.f('k', 'booking', 'no_web_form', 'unsure');
 select pg_temp.f('k', 'search', 'no_title', 'ok', p_severity => 1);
 select pg_temp.f('k', 'search', 'phone_not_on_site', 'ok', p_severity => 1);
 select pg_temp.f('k', 'booking', 'no_chat_or_text', 'ok', 'person', p_severity => 1);
-select pg_temp.f('k', 'booking', 'no_online_booking', 'ok', p_severity => 1);
-select pg_temp.f('k', 'industry', 'no_consult_booking', 'ok', 'automatic', 'booking', p_severity => 1);
+select pg_temp.f('k', 'booking', 'no_online_booking', 'ok', p_severity => 3);
+select pg_temp.f('k', 'industry', 'no_consult_booking', 'ok', 'automatic', 'booking', p_severity => 3);
 select pg_temp.f('k', 'industry', 'no_free_consultation_path', 'ok', p_severity => 1);
 select pg_temp.f('k', 'offers', 'no_financing_shown', 'unsure', 'automatic', null, 'dismissed');
 select pg_temp.mk('closed', 2, 'done');
@@ -289,13 +304,19 @@ select throws_ok($$select pg_temp.confirm('k', 'no_web_form', true, p_path => (s
 select throws_ok($$select pg_temp.confirm('k', 'no_online_booking', false, '[{"key": "no_title", "sentence": "x"}]')$$, '22023', null, 'p_twins takes twin keys only');
 select throws_ok($$select pg_temp.confirm('k', 'no_web_form', true, '[{"key": "no_consult_booking", "sentence": "x"}]')$$, '22023', null,
   'and only for an answer on book online');
+select throws_ok($$select pg_temp.confirm('k', 'no_online_booking', false, jsonb_build_array(jsonb_build_object('key', 'no_consult_booking', 'sentence', '')))$$,
+  '22023', null, 'fix round 1, m3: a twin''s sentence is at least 1 character');
+select throws_ok($$select pg_temp.confirm('k', 'no_online_booking', false, jsonb_build_array(jsonb_build_object('key', 'no_consult_booking', 'sentence', repeat('x', 301))))$$,
+  '22023', null, 'and at most 300');
+select throws_ok($$select pg_temp.confirm('k', 'no_web_form', true, p_note => repeat('x', 269))$$, '22023', 'Keep the note to 268 characters.',
+  'fix round 1, m4: the note fits beside the answer words in the proof''s 300 characters');
 
 select lives_ok($$select pg_temp.confirm('k', 'no_web_form', true, p_note => 'Saw it in the footer.', p_sentence => 'We found a contact form on your home page when we looked on Nov 4, 2026.')$$,
   'Yes on a still-to-check item');
 select is((select array[kind, origin, coalesce(met_by, '-'), severity::text, sentence, cardinality(evidence_ids)::text, (measured_at = now())::text]
            from business_audit_findings where id = pg_temp.fid('k', 'no_web_form')),
-  array['ok', 'person', '-', '1', 'We found a contact form on your home page when we looked on Nov 4, 2026.', '2', 'true'],
-  'turns it into the person''s Found, ranked 1, with the person''s proof added');
+  array['ok', 'person', '-', '2', 'We found a contact form on your home page when we looked on Nov 4, 2026.', '2', 'true'],
+  'turns it into the person''s Found, ranked as its gap (fix round 1, I2), with the person''s proof added');
 select is((select array[e.kind, e.check_key, e.recorded_by::text, e.note] from business_audit_evidence e
            where e.id = (select evidence_ids[2] from business_audit_findings where id = pg_temp.fid('k', 'no_web_form'))),
   array['person', 'booking', '77777777-7777-7777-7777-777777777777', 'A person checked the page: yes. Saw it in the footer.'], 'the proof names who looked and what they saw');
@@ -309,6 +330,8 @@ select is((select array[sentence, (evidence_ids[2] = (select evidence_ids[2] fro
            from business_audit_findings where id = pg_temp.fid('k', 'no_consult_booking')),
   array['When we looked at your home page on Nov 4, 2026, we did not find a way to book a consultation online.', 'true'], 'with its own sentence and the same proof');
 select is(pg_temp.st('k', 'no_free_consultation_path'), 'ok:automatic:-:open', 'a twin found by its own words stays Found');
+select is((select array_agg(severity order by key) from business_audit_findings where id in (pg_temp.fid('k', 'no_online_booking'), pg_temp.fid('k', 'no_consult_booking'))),
+  array[3, 3]::smallint[], 'fix round 1, I2: a Found turned into a gap ranks like that gap, its twin too');
 
 -- Review Focus 2: the audit's checks run again after a person answered
 select lives_ok($$select pg_temp.save('k', 'speed', 'done', pg_temp.unsure(array['no_web_form', 'no_online_booking', 'no_consult_booking']))$$, 'a retry of the speed check');
@@ -326,7 +349,8 @@ reset role;
 select pg_temp.mk('k2');
 select pg_temp.f('k2', 'booking', 'no_online_booking', 'unsure', p_severity => 3);
 select pg_temp.f('k2', 'industry', 'no_consult_booking', 'unsure', 'automatic', 'booking', p_severity => 3);
-select pg_temp.f('k2', 'industry', 'no_free_consultation_path', 'ok', p_severity => 1);
+select pg_temp.f('k2', 'industry', 'no_free_consultation_path', 'ok', p_severity => 2);
+select pg_temp.f('k2', 'industry', 'no_consult_booking', 'unsure', 'automatic', 'booking', 'dismissed', 3);
 set local role service_role;
 select lives_ok($$select pg_temp.confirm('k2', 'no_online_booking', false, '[{"key": "no_consult_booking", "sentence": "No consult."}, {"key": "no_free_consultation_path", "sentence": "No path."}]')$$,
   'No on book online still to check');
@@ -334,6 +358,29 @@ select is(array[pg_temp.st('k2', 'no_online_booking'), (select severity::text fr
   array['lack:person:-:open', '3'], 'becomes the person''s gap, ranked like the gap it is');
 select is(array[pg_temp.st('k2', 'no_consult_booking'), pg_temp.st('k2', 'no_free_consultation_path')], array['lack:person:booking:open', 'ok:automatic:-:open'],
   'the twin based on book online moves with it; the one found by its words stays');
+select is((select string_agg(kind || ':' || origin || ':' || status, ',') from business_audit_findings
+           where audit_id = pg_temp.au('k2') and key = 'no_consult_booking' and status = 'dismissed'), 'unsure:automatic:dismissed',
+  'fix round 1, m2: a dismissed twin is never moved');
+reset role;
+
+-- fix round 1, I1: Yes on book online still to check moves its twins whose basis is book online, and leaves the one found by its words
+select pg_temp.mk('k4');
+select pg_temp.f('k4', 'booking', 'no_online_booking', 'unsure', p_severity => 3);
+select pg_temp.f('k4', 'industry', 'no_consult_booking', 'unsure', 'automatic', 'booking', p_severity => 3);
+select pg_temp.f('k4', 'industry', 'no_free_consultation_path', 'ok', p_severity => 2);
+set local role service_role;
+select lives_ok($$select pg_temp.confirm('k4', 'no_online_booking', true,
+  '[{"key": "no_consult_booking", "sentence": "We found a way to book online on your page /book when we looked on Nov 4, 2026."}, {"key": "no_free_consultation_path", "sentence": "Yes path."}]',
+  p_sentence => 'We found a way to book online on your page /book when we looked on Nov 4, 2026.')$$, 'Yes on book online still to check');
+select is(array[pg_temp.st('k4', 'no_online_booking'), (select severity::text from business_audit_findings where id = pg_temp.fid('k4', 'no_online_booking'))],
+  array['ok:person:-:open', '3'], 'becomes the person''s Found, ranked as its gap');
+select is((select array[kind || ':' || origin || ':' || met_by || ':' || status, severity::text, sentence,
+                        (evidence_ids[2] = (select evidence_ids[2] from business_audit_findings where id = pg_temp.fid('k4', 'no_online_booking')))::text]
+           from business_audit_findings where id = pg_temp.fid('k4', 'no_consult_booking')),
+  array['ok:person:booking:open', '3', 'We found a way to book online on your page /book when we looked on Nov 4, 2026.', 'true'],
+  'the twin based on book online moves with it to Found, keeping its basis, with the same proof');
+select is((select array[pg_temp.st('k4', 'no_free_consultation_path'), sentence] from business_audit_findings where id = pg_temp.fid('k4', 'no_free_consultation_path')),
+  array['ok:automatic:-:open', 'Sentence for no_free_consultation_path.'], 'the twin found by its own words stays as it was');
 reset role;
 
 -- revision 4, R2-I2: a twin answered on its own is the person's, and book online no longer moves it

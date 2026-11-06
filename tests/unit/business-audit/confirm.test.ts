@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { confirmSentences } from "@/lib/business-audit/confirm";
+import { readFileSync } from "node:fs";
+import { confirmSentences, isVisitorItem, VISITOR_CHECKS, VISITOR_KEYS } from "@/lib/business-audit/confirm";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import { claimProblems } from "@/lib/funding/claims";
 
@@ -59,4 +60,19 @@ test("a very long page path is cut so the sentence fits its 300 characters", () 
   const out = ask("no_privacy_policy", false, `https://lumen.example/${"x".repeat(400)}`)!;
   expect(out.sentence.length).toBeLessThanOrEqual(300);
   expect(out.sentence).toMatch(/^When we looked at your page \/x+… on Nov 4, 2026, we did not find a privacy policy\.$/);
+});
+
+// fix round 1, m11: "It is not there" is offered only on a visitor item. The list is written once in TS, and business_audit_finding_confirm
+// holds the same two lists (the migration's literal), so the action and the definer never disagree.
+test("the visitor items are the definer's: the booking, offers and industry checks, the phone number and the privacy policy", () => {
+  expect([...VISITOR_CHECKS]).toEqual(["booking", "offers", "industry"]);
+  expect([...VISITOR_KEYS]).toEqual(["phone_not_on_site", "no_privacy_policy"]);
+  const sql = readFileSync("supabase/migrations/20261106200535_business_audit_three_states.sql", "utf8");
+  const found = sql.match(/v_f\.check_key in \(([^)]*)\) or v_f\.key in \(([^)]*)\)/);
+  expect(found, "the definer's visitor rule").not.toBeNull();
+  const list = (text: string) => text.split(",").map((t) => t.trim().replace(/^'|'$/g, ""));
+  expect(list(found![1]!)).toEqual([...VISITOR_CHECKS]);
+  expect(list(found![2]!)).toEqual([...VISITOR_KEYS]);
+  expect([isVisitorItem("booking", "no_web_form"), isVisitorItem("search", "phone_not_on_site"), isVisitorItem("search", "no_title"), isVisitorItem("basics", "no_https")])
+    .toEqual([true, true, false, false]);
 });

@@ -132,9 +132,12 @@ export const draft = (key: FindingKey, sentence: string, evidence: DraftEvidence
   return { check_key: def.check, key, kind: def.kind, severity: def.severity, sentence, values, evidence };
 };
 
-/** A lack key's Found (`ok`, ranked 1) or still-to-check (`unsure`, ranked as its lack, so a person's No ranks like the gap) form (§8.1). */
+/**
+ * A lack key's Found (`ok`) or still-to-check (`unsure`) form (§8.1), with the lack's severity (fix round 1, I2, EN628): severity is how much
+ * the item matters, whatever its state, so a person's No or "It is not there" ranks like the gap it becomes.
+ */
 export const draftAs = (kind: "ok" | "unsure", key: FindingKey, sentence: string, evidence: DraftEvidence[], values: AuditValue[] = []): DraftFinding => {
   const def: FindingDef = FINDINGS[key];
   if (def.kind !== "lack") throw new Error(`${key} is not a lack, so it has no ${kind} form`);
-  return { check_key: def.check, key, kind, severity: kind === "ok" ? 1 : def.severity, sentence, values, evidence };
+  return { check_key: def.check, key, kind, severity: def.severity, sentence, values, evidence };
 };

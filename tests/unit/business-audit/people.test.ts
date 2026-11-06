@@ -104,8 +104,8 @@ test("every person sentence passes the claims check, keeps its registry entry, a
   for (const f of all) {
     expect(claimProblems(f.sentence), f.sentence).toEqual([]);
     const def = FINDINGS[f.key as keyof typeof FINDINGS];
-    // a Found is the lack key's ok form, ranked 1 (Task AU-1)
-    expect({ kind: f.kind, severity: f.severity }).toEqual(f.kind === "ok" ? { kind: "ok", severity: 1 } : { kind: def.kind, severity: def.severity });
+    // a Found is the lack key's ok form, with the lack's severity (Task AU-1; fix round 1, I2)
+    expect({ kind: f.kind, severity: f.severity }).toEqual(f.kind === "ok" ? { kind: "ok", severity: def.severity } : { kind: def.kind, severity: def.severity });
     if (f.kind === "ok") expect(def.kind, f.key).toBe("lack");
     if (f.kind === "lack" || f.kind === "ok") expect(f.evidence_ids.length, f.key).toBeGreaterThan(0);
   }
@@ -122,7 +122,7 @@ test("the observation fields are typed, and social has one per network the site 
 // rule as a gap (BA014). Each sentence says what was seen.
 test("a call answered live is a Found, in hours and after hours", () => {
   expect(personFindings("response", rows([call({ outcome: "answered_live", answer_seconds: 4 })]), NOW, ZONE))
-    .toEqual([{ key: "call_not_answered", check_key: "response", kind: "ok", severity: 1, sentence: "Our call on Tue Oct 6 at 2:14 PM was answered.", values: [], evidence_ids: [11],
+    .toEqual([{ key: "call_not_answered", check_key: "response", kind: "ok", severity: 4, sentence: "Our call on Tue Oct 6 at 2:14 PM was answered.", values: [], evidence_ids: [11],
       measured_at: "2026-10-06T19:14:00Z" }]);
   expect(personFindings("response", rows([call({ outside_hours: true, outcome: "answered_live", placed_at: "2026-10-07T01:05:00Z" })]), NOW, ZONE))
     .toMatchObject([{ key: "after_hours_not_answered", check_key: "booking", kind: "ok", sentence: "Our call after business hours on Tue Oct 6 at 8:05 PM was answered." }]);
@@ -133,7 +133,7 @@ test("a call answered live is a Found, in hours and after hours", () => {
 
 test("a call back within 48 hours is a Found; at 48 hours still, after it a gap", () => {
   const back = (reply_at: string) => personFindings("response", rows([call({ reply_at, checked_until: "2026-10-09T00:00:00Z" })]), NOW, ZONE).find((f) => f.key === "no_callback");
-  expect(back("2026-10-07T15:00:00Z")).toEqual({ key: "no_callback", check_key: "response", kind: "ok", severity: 1, values: [], evidence_ids: [11], measured_at: "2026-10-07T15:00:00Z",
+  expect(back("2026-10-07T15:00:00Z")).toEqual({ key: "no_callback", check_key: "response", kind: "ok", severity: 4, values: [], evidence_ids: [11], measured_at: "2026-10-07T15:00:00Z",
     sentence: "Someone called back 19 hours 46 minutes after our call on Tue Oct 6 at 2:14 PM." });
   expect(back("2026-10-08T19:14:00Z")).toMatchObject({ kind: "ok", sentence: "Someone called back 48 hours after our call on Tue Oct 6 at 2:14 PM." });
   expect(back("2026-10-08T19:15:00Z")).toMatchObject({ kind: "lack" });
@@ -141,7 +141,7 @@ test("a call back within 48 hours is a Found; at 48 hours still, after it a gap"
 
 test("a text's first reply within 60 minutes is a Found; at 61 a slow reply", () => {
   const text = (reply_at: string, outcome = "replied") => personFindings("response", rows([call({ channel: "text", outcome, reply_at })]), NOW, ZONE);
-  expect(text("2026-10-06T19:50:00Z")).toEqual([{ key: "text_no_reply", check_key: "response", kind: "ok", severity: 1, values: [], evidence_ids: [11],
+  expect(text("2026-10-06T19:50:00Z")).toEqual([{ key: "text_no_reply", check_key: "response", kind: "ok", severity: 4, values: [], evidence_ids: [11],
     measured_at: "2026-10-06T19:50:00Z", sentence: "Our text on Tue Oct 6 at 2:14 PM got its first reply 36 minutes later." }]);
   expect(states(text("2026-10-06T20:14:00Z"))).toEqual(["ok:text_no_reply"]);
   expect(states(text("2026-10-06T20:15:00Z"))).toEqual(["lack:text_slow_reply"]);
@@ -150,7 +150,7 @@ test("a text's first reply within 60 minutes is a Found; at 61 a slow reply", ()
 
 test("replies on half the newest reviews, a newest review within 90 days and a post within 30 days are Founds", () => {
   const reviews = (replied: number, total = 40) => personFindings("reviews", rows([], [seen("replies_in_newest_10", replied), seen("review_count", total)]), NOW, ZONE);
-  expect(reviews(5)).toEqual([{ key: "reviews_unreplied", check_key: "reviews", kind: "ok", severity: 1, values: [], evidence_ids: [21], measured_at: "2026-10-10T15:00:00Z",
+  expect(reviews(5)).toEqual([{ key: "reviews_unreplied", check_key: "reviews", kind: "ok", severity: 4, values: [], evidence_ids: [21], measured_at: "2026-10-10T15:00:00Z",
     sentence: "Seen on your Google listing on Oct 10, 2026: 5 of your 10 newest reviews have a reply." }]);
   expect(states(reviews(4))).toEqual(["lack:reviews_unreplied"]);
   expect(states(reviews(2, 4))).toEqual(["ok:reviews_unreplied"]); // 2 of 4 is half

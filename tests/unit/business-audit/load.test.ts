@@ -184,6 +184,22 @@ test("getAudit and listAudits fill the same AuditItemInput from the same rows (o
   expect(row).toMatchObject({ city: "Austin, TX", walkReady: true, walk: null });
 });
 
+// fix round 1, m7: two tests logged with the same placed_at come out in id order from both readers, whatever order the rows arrive in
+test("tests placed at the same moment are ordered by id in both readers", async () => {
+  const tied = [
+    { id: 4, channel: "call", to_number: null, placed_at: "2026-10-23T15:00:00Z", outside_hours: true, outcome: "voicemail", answer_seconds: null, reply_at: null, checked_until: null, evidence_id: 13 },
+    { id: 3, channel: "text", to_number: null, placed_at: "2026-10-23T15:00:00Z", outside_hours: false, outcome: "waiting", answer_seconds: null, reply_at: null, checked_until: null, evidence_id: 14 },
+  ];
+  detailRows();
+  fake.ok("business_audit_tests.select", tied);
+  const detail = (await getAudit(supabase(), 7, 41))!;
+  expect(detail.items.tests.map((t) => t.channel)).toEqual(["text", "call"]);
+  fake.reset();
+  fake.ok("business_audits.select", [{ ...WALK_AUDIT, business_audit_checks: [], business_audit_findings: [],
+    business_audit_tests: [...tied].reverse().map(({ id, placed_at, channel, outside_hours, outcome, reply_at, checked_until }) => ({ id, placed_at, channel, outside_hours, outcome, reply_at, checked_until })) }]);
+  expect((await listAudits(supabase(), 7))[0]!.items.tests).toEqual(detail.items.tests);
+});
+
 test("a chosen listing reads as chosen; with none and the profile check skipped there is no place answer", async () => {
   fake.ok("business_audits.select", [{ ...WALK_AUDIT, place_id: "ChIJ_x", business_audit_checks: [], business_audit_findings: [], business_audit_tests: [] },
     { ...WALK_AUDIT, id: 42, business_audit_checks: [{ check_key: "profile", status: "skipped", reason_code: "NO_PLACE", texting: null, profiles: null }], business_audit_findings: [], business_audit_tests: [] }]);

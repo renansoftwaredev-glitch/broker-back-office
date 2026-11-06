@@ -3,6 +3,8 @@
 --    'lack' as before, each on the item's lack key, so every reader that filters kind = 'lack' (the finding contract v1 and v2, the proposal,
 --    the deal timeline) is unchanged.
 --  * BA014: an ok or unsure row needs evidence of its own audit, as a lack does (BA005, kept); the evidence trigger says which.
+--  * Fix round 1 (EN628, I2): every ok row keeps the severity of the lack it stands for, as an unsure row does, so a Found a person turns into
+--    a gap ("It is not there") ranks like that gap in the report and in contract v2; no answer changes a finding's severity.
 --  * business_audits.reader: 1 (today's page and report) or 2 (the walk-through), default 1 for every audit, old and new, until AU-7's own
 --    migration switches the default (R-I1). Only reader 2 audits get the speed save's still-to-check step, the confirm task and the person's
 --    answer.
@@ -31,19 +33,21 @@ alter table public.business_audits add column reader smallint not null default 1
 
 -- ---------------------------------------------------------------- BA014
 
--- BA014: a Found or a still-to-check item names at least one evidence row; BA005 as before: a lack names one, and every id a finding names is
--- evidence of its own audit. Definer: it reads the evidence whoever writes the finding.
+-- BA014: a Found or a still-to-check item names at least one evidence row, each of its own audit; BA005 as before for a lack and for
+-- information: a lack names one, and every id a finding names is evidence of its own audit (fix round 1, m11: an ok or unsure row with
+-- foreign proof reads BA014's words). Definer: it reads the evidence whoever writes the finding.
 create or replace function private.business_audit_finding_evidence() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
+declare
+  v_foreign boolean := exists (select 1 from unnest(new.evidence_ids) i
+                               where i is null or not exists (select 1 from public.business_audit_evidence e
+                                                              where e.id = i and e.client_id = new.client_id and e.audit_id = new.audit_id));
 begin
-  if new.kind in ('ok', 'unsure') and cardinality(new.evidence_ids) = 0 then
+  if new.kind in ('ok', 'unsure') and (cardinality(new.evidence_ids) = 0 or v_foreign) then
     raise exception 'Every check needs its proof.' using errcode = 'BA014';
   end if;
-  if (new.kind = 'lack' and cardinality(new.evidence_ids) = 0)
-     or exists (select 1 from unnest(new.evidence_ids) i
-                where i is null or not exists (select 1 from public.business_audit_evidence e
-                                               where e.id = i and e.client_id = new.client_id and e.audit_id = new.audit_id)) then
+  if (new.kind = 'lack' and cardinality(new.evidence_ids) = 0) or v_foreign then
     raise exception 'Every gap needs its evidence.' using errcode = 'BA005';
   end if;
   return new;
@@ -427,7 +431,7 @@ begin
     values (p_client_id, v_id, 'profile', 'person', now(), 'Chose the business''s listing from Google''s search results', p_user_id)
     returning id into v_evidence;
     insert into public.business_audit_findings (client_id, audit_id, company_id, check_key, key, kind, severity, sentence, evidence_ids, measured_at, origin)
-    values (p_client_id, v_id, v_company_id, 'profile', 'profile_not_found', 'ok', 1,
+    values (p_client_id, v_id, v_company_id, 'profile', 'profile_not_found', 'ok', 2,
             format('We found your business''s Google listing when we searched on %s.', to_char((now() at time zone v_tz)::date, 'Mon FMDD, YYYY')),
             array[v_evidence], now(), 'person');
   end if;
@@ -465,8 +469,9 @@ revoke execute on function private.business_audit_start_impl(bigint, text, bigin
 -- left it, C358's pattern), then it must be open to people (running or review, never light) and a walk-through (reader 2). The finding, of
 -- this audit and open, is either still to check, or an automatic Found on a visitor item (the booking, offers and industry checks, the
 -- phone number and the privacy policy) answered "It is not there" (p_found false); anything else is answered already. One person evidence
--- row is added (who, the answer, the note, the screenshot of this audit's folder), and the finding becomes the person's: Found (ranked 1)
--- or Gap (its severity kept), with the server's sentence, its basis cleared (a twin answered directly is the person's own, R2-I2). Any answer
+-- row is added (who, the answer, the note, the screenshot of this audit's folder), and the finding becomes the person's: Found or Gap,
+-- its severity kept (the lack's, fix round 1, I2), with the server's sentence, its basis cleared (a twin answered directly is the person's
+-- own, R2-I2). Any answer
 -- on book online moves its open twins whose basis is book online (met_by booking) to the same state, each with its sentence from p_twins
 -- and the same evidence; a twin found by its own words (met_by null) stays.
 create function public.business_audit_finding_confirm(p_client_id bigint, p_audit_id bigint, p_finding_id bigint, p_found boolean, p_sentence text,
@@ -503,8 +508,9 @@ begin
   if p_sentence is null or char_length(p_sentence) not between 1 and 300 then
     raise exception 'The answer needs its sentence, in 300 characters or fewer.' using errcode = '22023';
   end if;
-  if char_length(v_note) > 300 then
-    raise exception 'Keep the note to 300 characters.' using errcode = '22023';
+  -- fix round 1, m4: "A person checked the page: yes. " is 32 characters, so the note's 268 fit the evidence note's 300 whole
+  if char_length(v_note) > 268 then
+    raise exception 'Keep the note to 268 characters.' using errcode = '22023';
   end if;
   if p_storage_path is not null and p_storage_path not like (p_client_id || '/' || p_audit_id || '/%') then
     raise exception 'The screenshot is not this audit''s.' using errcode = '22023';
@@ -516,20 +522,16 @@ begin
     raise exception 'Only book online''s twins move with it, each with its sentence.' using errcode = '22023';
   end if;
 
-  -- ponytail: the fixed answer words and the person's note share the evidence row's 300 characters, so a note near 300 is cut at the end;
-  -- give the note its own column if a whole long note ever matters
   insert into public.business_audit_evidence (client_id, audit_id, check_key, kind, captured_at, note, storage_path, recorded_by)
   values (p_client_id, p_audit_id, v_f.check_key, 'person', now(),
-          left(format('A person checked the page: %s.', case when p_found then 'yes' else 'no' end) || coalesce(' ' || v_note, ''), 300), p_storage_path, p_user_id)
+          format('A person checked the page: %s.', case when p_found then 'yes' else 'no' end) || coalesce(' ' || v_note, ''), p_storage_path, p_user_id)
   returning id into v_ev;
   update public.business_audit_findings f
-  set kind = v_kind, severity = case when p_found then 1 else f.severity end, sentence = p_sentence, origin = 'person', measured_at = now(), met_by = null,
-      evidence_ids = f.evidence_ids || v_ev
+  set kind = v_kind, sentence = p_sentence, origin = 'person', measured_at = now(), met_by = null, evidence_ids = f.evidence_ids || v_ev
   where f.id = v_f.id;
   if v_f.key = 'no_online_booking' then
     update public.business_audit_findings f
-    set kind = v_kind, severity = case when p_found then 1 else f.severity end, sentence = t.sentence, origin = 'person', measured_at = now(),
-        evidence_ids = f.evidence_ids || v_ev
+    set kind = v_kind, sentence = t.sentence, origin = 'person', measured_at = now(), evidence_ids = f.evidence_ids || v_ev
     from (select distinct on (x ->> 'key') x ->> 'key' as key, x ->> 'sentence' as sentence from jsonb_array_elements(v_list) x order by x ->> 'key') t
     where f.client_id = p_client_id and f.audit_id = p_audit_id and f.check_key = 'industry' and f.status = 'open' and f.met_by = 'booking' and f.key = t.key;
   end if;

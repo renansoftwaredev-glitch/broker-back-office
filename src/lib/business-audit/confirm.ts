@@ -18,6 +18,12 @@ const LOOKED_FOR: Record<string, string> = {
 };
 const PATH_MAX = 100; // [A] so the longest sentence stays inside its 300 characters
 
+// The visitor items "It is not there" may answer on an automatic Found (spec §8.2, R-M3): the booking, offers and industry checks, the phone
+// number and the privacy policy. business_audit_finding_confirm holds the same two lists (a unit test reads them from its migration).
+export const VISITOR_CHECKS: readonly string[] = ["booking", "offers", "industry"];
+export const VISITOR_KEYS: readonly string[] = ["phone_not_on_site", "no_privacy_policy"];
+export const isVisitorItem = (check: string, key: string) => VISITOR_CHECKS.includes(check) || VISITOR_KEYS.includes(key);
+
 export type ConfirmInput = { key: string; found: boolean; page: string; at: string; zone: string; pack: AuditBlock | null };
 export type ConfirmSentences = { sentence: string; twins: { key: string; sentence: string }[] };
 

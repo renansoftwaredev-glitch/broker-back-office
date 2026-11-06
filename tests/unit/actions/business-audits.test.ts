@@ -433,6 +433,12 @@ test("Confirm reads the finding and its audit with the member's session, builds 
   expect(refresh).toHaveBeenCalled();
 });
 
+test("a note of 268 characters is kept whole", async () => {
+  confirmRows();
+  await onNov4(() => confirmAuditCheck({ clientId: 7, findingId: 3, found: true, note: "x".repeat(268) }));
+  expect(service.one("rpc.business_audit_finding_confirm").payload).toMatchObject({ p_note: "x".repeat(268) });
+});
+
 test("an answer on book online carries its twins' sentences; It is not there on a Found visitor item is a No", async () => {
   confirmRows({ ...unsure, key: "no_online_booking", kind: "ok", evidence_ids: [12] });
   await onNov4(() => confirmAuditCheck({ clientId: 7, findingId: 3, found: false, storagePath: "7/41/0f8e7d6c-5b4a-4321-8fed-cba987654321.png" }));
@@ -476,7 +482,8 @@ test("Confirm refuses before any service-role call: reader 1, light, reviewed, a
 test("Confirm's input is checked first: no call on a bad id, a missing answer or a long note", async () => {
   expect(await confirmAuditCheck({ clientId: 7, findingId: 0, found: true })).toMatchObject({ ok: false, fieldErrors: { findingId: "Invalid id" } });
   expect(await confirmAuditCheck({ clientId: 7, findingId: 3 } as never)).toMatchObject({ ok: false, fieldErrors: { found: expect.any(String) } });
-  expect(await confirmAuditCheck({ clientId: 7, findingId: 3, found: true, note: "x".repeat(301) })).toMatchObject({ ok: false, fieldErrors: { note: "Use 300 characters or fewer" } });
+  // fix round 1, m4: the proof's note holds "A person checked the page: yes. " (32 characters) and the person's note, in 300
+  expect(await confirmAuditCheck({ clientId: 7, findingId: 3, found: true, note: "x".repeat(269) })).toMatchObject({ ok: false, fieldErrors: { note: "Use 268 characters or fewer" } });
   expect(fake.calls).toEqual([]);
 });
 

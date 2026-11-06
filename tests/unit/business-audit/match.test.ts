@@ -53,7 +53,7 @@ test("named in at least one answer is no gap; an excerpt is at most 200 characte
 // (no item) is no answer at all.
 test("named in an answer is a Found, with the naming answers as its proof", () => {
   const out = answerFindings(facts([false, true, true]), { category: "med spa", city: "Austin", zone: "America/Chicago" });
-  expect(out.map((f) => [f.key, f.kind, f.severity])).toEqual([["not_named_in_answers", "ok", 1]]);
+  expect(out.map((f) => [f.key, f.kind, f.severity])).toEqual([["not_named_in_answers", "ok", 2]]); // the lack's severity (fix round 1, I2)
   expect(out[0]!.sentence).toBe("When we asked 3 questions people ask about med spa in Austin on Oct 24, 2026, your business was named in at least one answer.");
   expect(claimProblems(out[0]!.sentence)).toEqual([]);
   expect(out[0]!.evidence.map((e) => (e.kind === "quote" ? e.question : ""))).toEqual(["Which med spas in Austin offer service 1?", "Which med spas in Austin offer service 2?"]);
@@ -63,7 +63,7 @@ test("named in an answer is a Found, with the naming answers as its proof", () =
 test("a home page with frequently asked questions is the FAQ item's Found, its proof the home page", () => {
   const home = parsePage("https://lumen.example/", "<html><body><h1>Lumen</h1><a href=\"/faq\">FAQ</a></body></html>");
   const out = faqFinding(home, "2026-10-24T15:00:00Z", "America/Chicago");
-  expect(out).toEqual([{ check_key: "answers", key: "no_faq", kind: "ok", severity: 1, values: [], evidence: [{ kind: "page", url: "https://lumen.example/", captured_at: "2026-10-24T15:00:00Z" }],
+  expect(out).toEqual([{ check_key: "answers", key: "no_faq", kind: "ok", severity: 2, values: [], evidence: [{ kind: "page", url: "https://lumen.example/", captured_at: "2026-10-24T15:00:00Z" }],
     sentence: "Your home page shows frequently asked questions or links to them (read Oct 24, 2026)." }]);
   expect(claimProblems(out[0]!.sentence)).toEqual([]);
   expect(faqFinding(parsePage("https://lumen.example/", "<html><body><h1>Lumen</h1></body></html>"), "2026-10-24T15:00:00Z")[0]!.kind).toBe("lack");

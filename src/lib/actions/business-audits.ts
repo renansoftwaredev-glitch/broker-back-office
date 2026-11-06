@@ -16,7 +16,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import type { Json } from "@/lib/database.types";
 import { findPlaces, type LiveGoogle, liveGoogle, liveLookups, type PlaceCandidate } from "@/lib/business-audit/google";
-import { confirmSentences } from "@/lib/business-audit/confirm";
+import { confirmSentences, isVisitorItem } from "@/lib/business-audit/confirm";
 import { getAudit } from "@/lib/business-audit/load";
 import { buildAuditReport } from "@/lib/business-audit/report";
 import { reportInput } from "@/lib/business-audit/review";
@@ -333,12 +333,10 @@ const confirmSchema = z.object({
   clientId: recordId(),
   findingId: recordId(),
   found: z.boolean({ error: "Choose Yes or No" }),
-  note: blankText(300).nullish(),
+  // fix round 1, m4: the proof's note holds "A person checked the page: yes. " (32 characters) and this note within its 300
+  note: blankText(268).nullish(),
   storagePath: z.string().max(200).nullish(),
 });
-// the visitor items a person can judge by looking, which "It is not there" may answer on a Found (spec §8.2, R-M3; the definer says the same)
-const VISITOR_CHECKS = new Set(["booking", "offers", "industry"]);
-const VISITOR_KEYS = new Set(["phone_not_on_site", "no_privacy_policy"]);
 
 /**
  * A person's answer on a still-to-check item (Yes it is there, or No), or "It is not there" on an automatic Found visitor item (spec §8.2).
@@ -356,7 +354,7 @@ export async function confirmAuditCheck(input: z.input<typeof confirmSchema>): P
     const audit = await openAudit(supabase, data.clientId, finding.audit_id);
     if (audit.reader !== 2) throw fail("Run this audit again to use this check.");
     const answerable = finding.status === "open" && (finding.kind === "unsure"
-      || (finding.kind === "ok" && finding.origin === "automatic" && !data.found && (VISITOR_CHECKS.has(finding.check_key) || VISITOR_KEYS.has(finding.key))));
+      || (finding.kind === "ok" && finding.origin === "automatic" && !data.found && isVisitorItem(finding.check_key, finding.key)));
     if (!answerable) throw fail("This check is answered already.");
     if (!evidencePath(data.clientId, finding.audit_id, data.storagePath)) throw fail("The screenshot is not this audit's");
     const [evidence, client] = await Promise.all([

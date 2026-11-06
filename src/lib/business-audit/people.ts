@@ -76,12 +76,12 @@ function lengthWords(ms: number): string {
   return [h > 0 ? unit(h, "hour") : null, m > 0 || h === 0 ? unit(m, "minute") : null].filter(Boolean).join(" ");
 }
 
-// `ok` makes the lack key's Found, ranked 1 (spec §8.1)
+// `ok` makes the lack key's Found, with the lack's severity (spec §8.1; fix round 1, I2)
 const finding = (key: FindingKey, sentence: string, evidence: (number | null)[], at: string, ok = false): PersonFinding | null => {
   const def = FINDINGS[key];
   const evidence_ids = evidence.filter((id): id is number => id !== null);
   if ((ok || def.kind === "lack") && evidence_ids.length === 0) return null; // a gap needs its proof (BA005), and so does a Found (BA014)
-  return { key, check_key: def.check, kind: ok ? "ok" : (def.kind as "lack" | "info"), severity: ok ? 1 : def.severity, sentence, values: [], evidence_ids, measured_at: at };
+  return { key, check_key: def.check, kind: ok ? "ok" : (def.kind as "lack" | "info"), severity: def.severity, sentence, values: [], evidence_ids, measured_at: at };
 };
 const found = (key: FindingKey, sentence: string, evidence: (number | null)[], at: string) => finding(key, sentence, evidence, at, true);
 

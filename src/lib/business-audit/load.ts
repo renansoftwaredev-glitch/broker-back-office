@@ -13,7 +13,7 @@ const finished = (status: string) => status !== "queued" && status !== "running"
 export type AuditStatus = "running" | "review" | "done" | "failed";
 
 // Task AU-1 (spec §8.1, R-I4): exactly what the item states need (lane 2's itemStates), filled from the same columns by getAudit and
-// listAudits, so a list row's counts always equal the work view's. Findings in id order, tests in the order they were placed.
+// listAudits, so a list row's counts always equal the work view's. Findings in id order, tests in the order they were placed (then id).
 export type AuditItemInput = {
   packKey: string | null;
   place: "chosen" | "not_on_google" | null; // a listing chosen at the start, the person's "Not on Google", or neither
@@ -40,7 +40,7 @@ export type AuditListRow = {
 
 type CheckRow = { check_key: string; status: CheckStatus; reason_code: string | null; texting?: unknown; profiles?: unknown };
 type FindingRow = { id: number; key: string; kind: AuditFinding["kind"]; status: string; origin: AuditFinding["origin"]; met_by: AuditFinding["metBy"] };
-type TestRow = { placed_at: string; channel: AuditTest["channel"]; outside_hours: boolean | null; outcome: string; reply_at: string | null; checked_until: string | null };
+type TestRow = { id: number; placed_at: string; channel: AuditTest["channel"]; outside_hours: boolean | null; outcome: string; reply_at: string | null; checked_until: string | null };
 
 // the social profiles a check row's result names: https links with a network, as the person checks read them
 const profilesOf = (raw: unknown) => (Array.isArray(raw) ? raw : []).flatMap((p) => {
@@ -63,7 +63,7 @@ function itemInput(audit: { pack_key: string | null; place_id: string | null }, 
     checks: checksOf(checks),
     findings: [...findings].sort((a, b) => a.id - b.id)
       .map((f) => ({ key: f.key, kind: f.kind, status: f.status === "open" ? "open" : "dismissed", origin: f.origin, metBy: f.met_by ?? null })),
-    tests: [...tests].sort((a, b) => a.placed_at.localeCompare(b.placed_at))
+    tests: [...tests].sort((a, b) => a.placed_at.localeCompare(b.placed_at) || a.id - b.id)
       .map((t) => ({ channel: t.channel, outsideHours: t.outside_hours, outcome: t.outcome, replyAt: t.reply_at, checkedUntil: t.checked_until })),
   };
 }
@@ -82,7 +82,7 @@ export async function listAudits(supabase: Supabase, clientId: number): Promise<
     .from("business_audits")
     .select("id, status, started_at, reviewed_at, pack_key, place_id, city, reader, walk:report->walk, companies!business_audits_client_id_company_id_fkey(name, domain), "
       + "business_audit_checks(check_key, status, reason_code, texting:result->texting, profiles:result->profiles), business_audit_findings(id, key, kind, status, origin, met_by), "
-      + "business_audit_tests(placed_at, channel, outside_hours, outcome, reply_at, checked_until)")
+      + "business_audit_tests(id, placed_at, channel, outside_hours, outcome, reply_at, checked_until)")
     .eq("client_id", clientId)
     .eq("mode", "full") // a light audit is the lead engine's (Ruling EN414): never on the audit screens
     .order("started_at", { ascending: false })
@@ -229,7 +229,7 @@ export async function getAudit(supabase: Supabase, clientId: number, auditId: nu
   const byCheck = (kinds: AuditFinding["kind"][]) => CHECK_KEYS
     .map((key) => ({ key, label: CHECK_LABELS[key], findings: shaped.filter((f) => f.open && f.check === key && kinds.includes(f.finding.kind)).map((f) => f.finding) }))
     .filter((p) => p.findings.length > 0);
-  const testRows = (tests.data ?? []) as (TestRow & { id: number; to_number: string | null; answer_seconds: number | null; evidence_id: number | null })[];
+  const testRows = (tests.data ?? []) as (TestRow & { to_number: string | null; answer_seconds: number | null; evidence_id: number | null })[];
   const shot = evidenceRows.filter((e) => e.check_key === "speed" && e.kind === "screenshot").sort((a, b) => b.captured_at.localeCompare(a.captured_at))[0];
   const built = resultOf("booking").builder as { key?: unknown; label?: unknown; url?: unknown } | null | undefined;
 
