@@ -11,7 +11,7 @@ import { addMemberToAgency, deleteUserByEmail, enrollTotp } from "./users";
 // it afterwards; nothing of the demo is changed. The printed report is two Letter pages, page 2 one page with the switch's hours; axe on it.
 // The PDF and page 2 as printed go to the design record (never staged).
 const email = "e2e-demo-readiness@example.com";
-const PROSPECT = "Sandpiper Cooling & Heat (Demo)";
+const PROSPECT = "Quillwhistle Air & Heat (Demo)";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/ar-6";
 let admin: Credentials;
 let clientId = 0;

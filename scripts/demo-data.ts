@@ -1805,7 +1805,7 @@ export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
 }
 
 /**
- * Task AR-6 (ai-readiness-spec.md revision 2.1, §16, §18): Trifecta (Demo)'s fictional Florida HVAC prospect "Sandpiper Cooling & Heat
+ * Task AR-6 (ai-readiness-spec.md revision 2.1, §16, §18): Trifecta (Demo)'s fictional Florida HVAC prospect "Quillwhistle Air & Heat
  * (Demo)" (scripts/demo-audit-hvac.json), its audit built as demoAudit's is, and the owner interview a person finished on a call. The seed
  * saves the interview through the save definer as the demo owner and freezes the report with Show hours and money back on and no evidence
  * page. The answers give page 2 every section (tests/unit/scripts/demo-data.test.ts):

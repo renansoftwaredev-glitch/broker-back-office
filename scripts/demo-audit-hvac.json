@@ -1,24 +1,24 @@
 {
   "note": "The demo readiness prospect's audit (Task AR-6): a fictional Florida HVAC company's site and what a person logged. Read by scripts/demo-data.ts demoReadiness only; no service is called.",
-  "company": { "name": "Sandpiper Cooling & Heat (Demo)", "domain": "sandpiper-cooling.example" },
+  "company": { "name": "Quillwhistle Air & Heat (Demo)", "domain": "quillwhistle-air.example" },
   "contact": { "firstName": "Renee", "lastName": "Castillo", "email": "renee.castillo@example.com", "phone": "+12395550147" },
-  "deal": { "name": "Sandpiper Cooling & Heat (Demo): Growth plan", "pipeline": "sales", "stage": "discovery_held" },
-  "url": "https://sandpiper-cooling.example/",
+  "deal": { "name": "Quillwhistle Air & Heat (Demo): Growth plan", "pipeline": "sales", "stage": "discovery_held" },
+  "url": "https://quillwhistle-air.example/",
   "city": "Fort Myers, FL",
-  "placeId": "demo_sandpiper_cooling",
+  "placeId": "demo_quillwhistle_air",
   "daysAgo": 5,
   "pages": [
     {
-      "url": "https://sandpiper-cooling.example/",
-      "html": "<html><head><title>Sandpiper Cooling & Heat (Demo)</title><meta name=\"description\" content=\"A fictional heating and air conditioning company in Fort Myers, made for the demo.\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><h1>Sandpiper Cooling & Heat</h1><p>Sandpiper Cooling & Heat is a fictional heating and air conditioning company made for the demo. We repair, service and replace air conditioners and heat pumps for homes in Fort Myers and Cape Coral.</p><p>Call <a href=\"tel:+12395550147\">(239) 555-0147</a> to book a visit.</p><p><a href=\"/services\">Our services</a> <a href=\"/about\">About us</a></p></body></html>"
+      "url": "https://quillwhistle-air.example/",
+      "html": "<html><head><title>Quillwhistle Air & Heat (Demo)</title><meta name=\"description\" content=\"A fictional heating and air conditioning company in Fort Myers, made for the demo.\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><h1>Quillwhistle Air & Heat</h1><p>Quillwhistle Air & Heat is a fictional heating and air conditioning company made for the demo. We repair, service and replace air conditioners and heat pumps for homes in Fort Myers and Cape Coral.</p><p>Call <a href=\"tel:+12395550147\">(239) 555-0147</a> to book a visit.</p><p><a href=\"/services\">Our services</a> <a href=\"/about\">About us</a></p></body></html>"
     },
     {
-      "url": "https://sandpiper-cooling.example/services",
-      "html": "<html><head><title>Services | Sandpiper Cooling & Heat (Demo)</title></head><body><h1>Our services</h1><p>Air conditioning repair, seasonal tune-ups, heat pump installs, duct cleaning and indoor air quality. We give you a written estimate before any replacement.</p></body></html>"
+      "url": "https://quillwhistle-air.example/services",
+      "html": "<html><head><title>Services | Quillwhistle Air & Heat (Demo)</title></head><body><h1>Our services</h1><p>Air conditioning repair, seasonal tune-ups, heat pump installs, duct cleaning and indoor air quality. We give you a written estimate before any replacement.</p></body></html>"
     },
     {
-      "url": "https://sandpiper-cooling.example/about",
-      "html": "<html><head><title>About | Sandpiper Cooling & Heat (Demo)</title></head><body><h1>About us</h1><p>A small family team of technicians caring for homes across Lee County. We show up when we say we will and explain every repair before we start.</p></body></html>"
+      "url": "https://quillwhistle-air.example/about",
+      "html": "<html><head><title>About | Quillwhistle Air & Heat (Demo)</title></head><body><h1>About us</h1><p>A small family team of technicians caring for homes across Lee County. We show up when we say we will and explain every repair before we start.</p></body></html>"
     }
   ],
   "tests": [
