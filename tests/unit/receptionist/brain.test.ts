@@ -1694,10 +1694,10 @@ describe("C345: the address before the read-back on a customer-address calendar"
     const call = run([...homeTimes(), turn("4242 4242", 4_000), turn("4242 4242 12 27", 5_000)]);
     expect(sent(call)).toEqual([]);
     expect(call.said.slice(-2)).toEqual([LINES.card(false), LINES.address]);
-    // the re-ask is still the caller's: an unclear turn is asked once more, then the address said is read back
-    const then = run([turn("Which one?", 6_000), turn("12 Main Street", 7_000)], context(), call.state);
+    // the two parts count as one card (fix round 1, EN613 M4: a second card ends the booking): the address said next is read back
+    const then = run([turn("12 Main Street", 7_000)], context(), call.state);
     expect(sent(then)).toEqual([]);
-    expect(then.said).toEqual([LINES.address, LINES.thanks, LINES.fee, READ_BACK_AT("12 Main Street")]);
+    expect(then.said).toEqual([LINES.thanks, LINES.fee, READ_BACK_AT("12 Main Street")]);
   });
 
   it("C384 N5: a street named Social is an address; 'my social is' stays sensitive", () => {
@@ -1711,5 +1711,95 @@ describe("C345: the address before the read-back on a customer-address calendar"
     const unit = afterYes("12 Main Street", "Yes, 4B");
     expect(sent(unit)).toEqual([]);
     expect(unit.said.at(-1)).toBe(READ_BACK_AT("12 Main Street, 4B"));
+  });
+
+  // C384 fix round 1 (EN613; review task-c384-review.md): the reviewer's probe turns
+  it.each([
+    ["12 Main Street, Apt 4", "Yes, apartment 4, 14 Oak Drive"],
+    ["12 Main Street, Apt 4", "Yes, apartment 4 at 14 Oak Drive"],
+    ["12 Main Street, Apt 4", "Yes, but it's apartment 4 at 14 Oak Drive"],
+    ["12 Main Street, Apt 4", "Yeah apartment 4, number 14 Pine Way"],
+    ["12 Main Street, Apt 4", "Yes, apartment 4, 14 Elm"],
+    ["12 Main Street, Suite 4", "Yes, suite 4 at 200 Market Square"],
+    ["12 Main Street, Unit 4", "Yes, unit 4 in the Oak Court building"],
+  ])("fix 1 C1: to %j, %j (the held unit and another street) never books the held address", (where, yes) => {
+    const call = afterYes(where, yes);
+    expect(sent(call)).toEqual([]);
+    expect(call.said.at(-1)).not.toBe(READ_BACK_AT(where));
+  });
+
+  it("fix 1 C1: the unit with Drive, Way, Court, Place or Square is a new address, read back as said", () => {
+    for (const yes of ["Yes, apartment 4 at 14 Oak Drive", "Yes, apartment 4, 9 Elm Way", "Yes, apartment 4, 3 Oak Court", "Yes, apartment 4, 5 Kent Place", "Yes, apartment 4, 1 Town Square"])
+      expect(afterYes("12 Main Street, Apt 4", yes).said.at(-1), yes).toBe(READ_BACK_AT(yes.replace(/^Yes, /, "")));
+  });
+
+  it.each(["12 Main Street, Chicago 606011234", "12 Main Street 606011234", "12 Main Street, Chicago, six oh six oh one one two three four",
+    "12 Main Street, Chicago, IL six oh six one four one two three four", "12 Main Street, Chicago, six oh six oh one, one two three four"])(
+    "fix 1 I1: %j (a ZIP+4 as nine digits, with no label) is read back", (where) => {
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1)).toBe(READ_BACK_AT(where));
+    });
+
+  it.each(["my social is oh seven eight oh five one one two oh", "my social is oh seven eight, oh five, one one two oh", "my social is 1 2 3 4 5 6 7 8 9",
+    "my social is 123 456 789", "my social is 123 45 67 89", "my social is 1-2-3-4-5-6-7-8-9", "ssn: one 2 3 4 5 6 7 8 9", "my id is 123 456 789"])(
+    "fix 1 I2: %j after an address, or in a yes, is never read back or held", (ssn) => {
+      const asked = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
+      expect(asked.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(asked.state.address).toBeNull();
+      expect(JSON.stringify([asked.state.turns, asked.state.unplayed])).not.toContain(ssn);
+      const yes = afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`);
+      expect(sent(yes)).toEqual([]);
+      expect(yes.said.some((line) => line.includes(ssn))).toBe(false);
+      expect(yes.state.address).toBeNull();
+    });
+
+  it("fix 1 I2: a phone number and a ZIP+4 after a label word are still read back", () => {
+    for (const where of ["12 Main Street, my number is 312 555 0100", "12 Main Street, my number is 1 312 555 0100", "12 Main Street, my number is three one two, five five five, zero one zero zero",
+      "12 Main Street, Chicago, zip 60601 1234"])
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1), where).toBe(READ_BACK_AT(where));
+  });
+
+  it.each(["Yes, can we do later?", "Yes, next week", "Yes, next week instead", "Yes, half past nine", "Yes but make it 10", "how about 10?", "10 instead",
+    "Yes, but make it ten", "Yes, can someone come sooner?", "Yes, unless you have something earlier", "Yes, quarter past nine", "Yes, but could it be 10?",
+    "Yes, how about 10?", "Yes, at 10 instead", "Yes, but 10 would be better", "Yes, the 15th instead", "Yes, but the week after", "Yes. Actually, can we do 10?",
+    "Yes, 9 PM works"])("fix 1 M1: %j books nothing on either calendar, and nothing in it is read back as the address", (yes) => {
+    for (const slot of [HOME, SHOP]) {
+      const call = run([turn(yes, 6_000)], context(), readBack(slot).state);
+      expect(tools(call.commands), `address ${slot.address}`).toEqual([]);
+      expect(call.said.some((line) => line.includes("Should I book it?")), `address ${slot.address}`).toBe(false);
+    }
+  });
+
+  it("fix 1 M2: a yes repeating the read-back's own date or time books, at the caller's address or not", () => {
+    const FAR: Slot = { ...HOME, start: "2026-11-14T15:00:00.000Z" }; // Saturday, November 14 at 9 AM in Chicago
+    for (const yes of ["Yes, the 14th", "Yes, Saturday, November 14 at 9 AM", "Yes, Saturday the 14th at 9", "Yes, November 14th works", "Yes, on the 14th at 9 AM"]) {
+      expect(tools(run([turn(yes, 6_000)], context(), readBack(FAR).state).commands), yes).toEqual([{ name: "book", input: { choice: 1 }, slot: FAR, address: "12 Main Street" },
+        { name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
+      const shop = { ...FAR, address: false };
+      expect(tools(run([turn(yes, 6_000)], context(), readBack(shop).state).commands), yes).toEqual([{ name: "book", input: { choice: 1 }, slot: shop }]);
+    }
+    expect(tools(run([turn("Yes, the 3rd", 6_000)], context(), readBack(HOME).state).commands)).toEqual(BOOKED("12 Main Street"));
+    expect(tools(run([turn("Yes, the 15th", 6_000)], context(), readBack(FAR).state).commands)).toEqual([]);
+  });
+
+  it("fix 1 M3: after a 'wrong' clause, only what follows the last one is read back", () => {
+    for (const [said, where] of [["12 Main Street, sorry that's wrong, 14 Main Street", "14 Main Street"], ["12 Main Street. Wait, that's wrong. It's 14 Main Street.", "14 Main Street"],
+      ["14 Main Street, no wait, 12 is wrong, 16 Main Street", "16 Main Street"]] as const)
+      expect(run([...homeTimes(), turn(said, 4_000)]).said.at(-1), said).toBe(READ_BACK_AT(where));
+  });
+
+  it("fix 1 M4: a second card at the address question ends the booking in a message; nothing is stored, no loop", () => {
+    for (const cards of [["4242 4242 4242 4242", "4242 4242 4242 4242"], ["4242 4242", "4242 4242 12 27", "4242 4242 4242 4242"]]) {
+      const call = run([...homeTimes(), ...cards.map((card, i) => turn(card, 4_000 + i * 1_000))]);
+      expect(call.commands.filter((c) => c.type === "card"), cards[0]).toHaveLength(2);
+      expect(call.said.at(-1), cards[0]).toBe(LINES.message);
+      expect(sent(call), cards[0]).toEqual([{ name: "take_message", input: {} }]);
+      expect(call.state.collecting, cards[0]).toBeNull();
+      expect(JSON.stringify([call.state, tools(call.commands)]), cards[0]).not.toMatch(/4242/);
+    }
+  });
+
+  it("fix 1 nits: no stray words in a joined read-back", () => {
+    expect(afterYes("12 Main Street", "Yes, 9 works, apartment 4").said.at(-1)).toBe(READ_BACK_AT("12 Main Street, apartment 4"));
+    expect(afterYes("12 Main Street", "Yes, Tuesday at 9 is fine, but it's 14 Main Street").said.at(-1)).toBe(READ_BACK_AT("14 Main Street"));
   });
 });
