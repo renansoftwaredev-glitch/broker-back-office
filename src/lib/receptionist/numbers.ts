@@ -61,8 +61,25 @@ const DIGIT_DASH = new RegExp(`(?<=\\p{Nd})\\s+(?:dash|hyphen)\\s+(?=\\p{Nd}|${S
 /** A caller's turn with its spoken numbers as digits, teens, tens and a spoken "dash" read too. */
 export const saidDigits = (text: string) =>
   text.replace(DIGIT_DASH, "-").replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"));
-/** Fix round 2b (EN615): every spoken number in a turn, read as saidDigits reads it, is "[number]" (checks.ts maskTurn). */
-export const maskSaid = (text: string) => text.replace(DIGIT_DASH, "-").replace(SAID_RUN, "[number]");
+// fix round 3 (EN617 S4): each run of numbers in a turn (digits and number words, with spaces, commas, dots, dashes or a spoken dash between),
+// read as saidDigits reads it, and where it sits in the turn and in that reading, so checks.ts maskTurn masks only the runs an SSN covers
+const NUMBER_PART = `(?:\\p{Nd}+|\\b${SAID}\\b)`;
+const NUMBER_RUN = new RegExp(`${NUMBER_PART}(?:(?:\\s+(?:dash|hyphen)\\s+|[\\s,.-]+)${NUMBER_PART})*`, "giu");
+export type NumberRun = { from: number; to: number; readFrom: number; readTo: number };
+/** The turn as saidDigits reads it (`read`), and each run of numbers: its place in the turn (from, to) and in `read`. */
+export function readNumbers(text: string): { read: string; runs: NumberRun[] } {
+  let read = "";
+  let last = 0;
+  const runs: NumberRun[] = [];
+  for (const found of text.matchAll(NUMBER_RUN)) {
+    read += text.slice(last, found.index);
+    const digits = saidDigits(found[0]);
+    runs.push({ from: found.index, to: found.index + found[0].length, readFrom: read.length, readTo: read.length + digits.length });
+    read += digits;
+    last = found.index + found[0].length;
+  }
+  return { read: read + text.slice(last), runs };
+}
 
 const CARD_SHAPE: Readonly<Record<number, RegExp>> = {
   13: /^4/,

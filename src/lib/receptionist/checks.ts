@@ -4,7 +4,7 @@
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
-import { cardShaped, DIGIT_RUN, maskSaid, maskVoice, saidDigits, spokenDigits } from "./numbers";
+import { cardShaped, DIGIT_RUN, maskVoice, readNumbers, saidDigits, spokenDigits } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
@@ -285,7 +285,8 @@ const CHANGE = new RegExp(
   "\\b(?:move|reschedule|push|change|instead|following|weekends?|lunch|lunchtime|week after|day after|next (?:day|week|month|year)|" +
     "end of (?:the|this|next) (?:week|month)|(?:days?|weeks?|months?) from|in (?:a|an|one|two|three|four|five|six|a couple of|a few|\\d+) (?:days?|weeks?|months?)|" +
     "half past|quarter (?:past|to|after|till)|(?:another|different|other)\\s+(?:day|time|date|week|month))\\b" +
-    "|(?<!\\byou\\s)\\b(?:later|earlier|sooner)\\b(?!\\s+(?:than|the\\s+better)\\b)",
+    // fix round 3 (EN617 S3): "than" only as "than I expected" and the like ("later than that?" is a change)
+    "|(?<!\\byou\\s)\\b(?:later|earlier|sooner)\\b(?!\\s+(?:than\\s+(?:i|we)(?:'d)?\\s+(?:hoped|expected|thought|wanted|planned)|the\\s+better)\\b)",
   "i",
 );
 const MERIDIEM = "\\s*(?:[ap]\\.?m\\b\\.?|o'?clock\\b)";
@@ -370,21 +371,33 @@ export const sameAddress = (a: string, b: string) => addressKey(a) === addressKe
 // does, so "unit number C, 60601-1234" and "#B, Chicago, IL 60601-1234" are read back; and the label rule reads "dash" said as a word and
 // teens and tens words (numbers.ts saidDigits: "one twenty three dash forty five dash sixty seven eighty nine")
 const SSN_LABEL = "(?:\\b(?:ssn|social(?:\\s+security)?|soc\\.?\\s?sec\\.?|itin)\\b|\\bss#)";
-const ID_LABEL = "(?:\\b(?:number|num|id)\\b|\\bno\\.|#)(?:'s|\\s+is)?[\\s:#.=-]{0,3}";
+// fix round 3 (EN617 S2): no bare "id" (the state, "Boise, ID 83702-1234"): "my id", "member id" and the like, or "id" before "is",
+// "number" or "#"
+const ID_LABEL =
+  "(?:\\b(?:number|num|(?:my|your|the|tax|member|customer|account|patient)\\s+id|id(?=\\s+(?:is|number)\\b|\\s*#))\\b|\\bno\\.|#)(?:'s|\\s+is)?[\\s:#.=-]{0,3}";
 const NINE_DIGITS = "(?:\\d{3}[\\s.-]?\\d{2}[\\s.-]?\\d{4}(?!\\d)|(?:\\d[\\s.,-]*){8}\\d(?![.-]?\\s?\\d))";
 // after a generic label a comma parts two numbers ("suite number 1234, 60601"), unless the groups are an SSN's 3-2-4
 const ID_DIGITS = "(?:\\d{3}[\\s.,-]{0,2}\\d{2}[\\s.,-]{0,2}\\d{4}(?!\\d)|(?:\\d[\\s.-]*){8}\\d(?![.-]?\\s?\\d))";
-const SSN_SAID = new RegExp(`${SSN_LABEL}(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?${NINE_DIGITS}|${ID_LABEL}${ID_DIGITS}`, "i");
-const labelledSsn = (said: string) => SSN_SAID.test(saidDigits(said));
+// the nine digits are captured (group 1 or 2) so maskTurn masks only them
+const SSN_SAID = new RegExp(`${SSN_LABEL}(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?(${NINE_DIGITS})|${ID_LABEL}(${ID_DIGITS})`, "di");
+// fix round 3 (EN617 S1): the platform's own rule reads the turn as saidDigits reads it too, so an unlabelled SSN said with dashes ("123 dash
+// 45 dash 6789", in digits or words) is its 3-2-4 shape
 export function sensitiveSaid(said: string): boolean {
-  return findSensitive(spokenDigits(said)) !== null || labelledSsn(said);
+  const read = saidDigits(said);
+  return findSensitive(spokenDigits(said)) !== null || findSensitive(read) !== null || SSN_SAID.test(read);
 }
-/** Fix round 2b (EN615, K1 under bar (c)): a caller's turn as the model reads it and as it is stored: maskVoice, after every spoken number in
- *  it (teens, tens and a spoken dash read too) is masked when its labelled SSN check refuses it, so no digit or number word of the SSN is
- *  left ("social one twenty three forty five ..." is "social [number]"). Any other turn, phone numbers and ZIP+4 in words among them, is
- *  masked as before. Fix round 2c (EN616): the masks of one SSN read in digits and words with spoken dashes are one ("[number]"). */
-export const maskTurn = (said: string) =>
-  labelledSsn(said) ? maskVoice(maskSaid(said)).replace(/\[number\](?:[\s,.-]*\[number\])+/g, "[number]") : maskVoice(said);
+/** Fix round 2b (EN615, K1 under bar (c)): a caller's turn as the model reads it and as it is stored: maskVoice, after the SSN in it, read
+ *  as saidDigits reads it (teens, tens and a spoken dash too), is "[number]", so no digit or number word of it is left ("social one twenty
+ *  three forty five ..." is "social [number]"). Fix round 3 (EN617 S4): only the runs of numbers the SSN covers, the nine digits after its
+ *  label or an unlabelled SSN's own 3-2-4, so a time said in the same turn reaches the model ("..., and Tuesday at nine thirty works").
+ *  Any other turn, phone numbers and ZIP+4 in words among them, is masked as before. */
+export function maskTurn(said: string): string {
+  const { read, runs } = readNumbers(said);
+  const label = SSN_SAID.exec(read)?.indices;
+  const [start, end] = label?.[1] ?? label?.[2] ?? [-1, -1];
+  const ssn = runs.filter((run) => (run.readFrom < end && run.readTo > start) || findSensitive(read.slice(run.readFrom, run.readTo)) === "ssn");
+  return maskVoice(ssn.reduceRight((text, run) => `${text.slice(0, run.from)}[number]${text.slice(run.to)}`, said));
+}
 // fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
 // (the way a card is read). ponytail: an unspaced "42424242" still reads back, as a phone number would. Fix round 2 (EN605 R1-1): a card
 // word only before its digits, with no road word between ("100 Credit Union Way, Apt 5" is a street); two 4-digit groups not before a road
