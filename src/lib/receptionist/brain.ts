@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesPlace, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -370,7 +370,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       const carried = s.cardRun !== "";
       const scanned = cardScan(address && !numbersOnly(event.text) ? "" : s.cardRun, event.text);
       s.cardRun = address && endsOnPhoneOrZip(event.text) ? "" : scanned.run;
-      s.turns.push({ who: "caller", text: maskVoice(event.text) });
+      s.turns.push({ who: "caller", text: maskTurn(event.text) }); // C384 fix round 2b (EN615): a labelled SSN in words masked whole
       if (scanned.card) out.push({ type: "card" }); // the recording is stopped and hidden whatever else this turn holds
       if (danger === "end_call") {
         s.collecting = null; // no address is saved
@@ -519,7 +519,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           // own request: the database fills a blank field, notes a filled one for staff); never before this yes
           if (pending.address && fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null)
             request({ name: "set_field", input: { key: ADDRESS_FIELD, value: pending.address } });
-        } else request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskVoice(event.text) });
+        } else request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskTurn(event.text) });
         break;
       }
       // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the

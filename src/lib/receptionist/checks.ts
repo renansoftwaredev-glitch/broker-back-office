@@ -4,7 +4,7 @@
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
-import { cardShaped, DIGIT_RUN, saidDigits, spokenDigits } from "./numbers";
+import { cardShaped, DIGIT_RUN, maskSaid, maskVoice, saidDigits, spokenDigits } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
@@ -375,9 +375,15 @@ const NINE_DIGITS = "(?:\\d{3}[\\s.-]?\\d{2}[\\s.-]?\\d{4}(?!\\d)|(?:\\d[\\s.,-]
 // after a generic label a comma parts two numbers ("suite number 1234, 60601"), unless the groups are an SSN's 3-2-4
 const ID_DIGITS = "(?:\\d{3}[\\s.,-]{0,2}\\d{2}[\\s.,-]{0,2}\\d{4}(?!\\d)|(?:\\d[\\s.-]*){8}\\d(?![.-]?\\s?\\d))";
 const SSN_SAID = new RegExp(`${SSN_LABEL}(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?${NINE_DIGITS}|${ID_LABEL}${ID_DIGITS}`, "i");
+const labelledSsn = (said: string) => SSN_SAID.test(saidDigits(said));
 export function sensitiveSaid(said: string): boolean {
-  return findSensitive(spokenDigits(said)) !== null || SSN_SAID.test(saidDigits(said));
+  return findSensitive(spokenDigits(said)) !== null || labelledSsn(said);
 }
+/** Fix round 2b (EN615, K1 under bar (c)): a caller's turn as the model reads it and as it is stored: maskVoice, after every spoken number in
+ *  it (teens, tens and a spoken dash read too) is masked when its labelled SSN check refuses it, so no digit or number word of the SSN is
+ *  left ("social one twenty three forty five ..." is "social [number]"). Any other turn, phone numbers and ZIP+4 in words among them, is
+ *  masked as before. */
+export const maskTurn = (said: string) => maskVoice(labelledSsn(said) ? maskSaid(said) : said);
 // fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
 // (the way a card is read). ponytail: an unspaced "42424242" still reads back, as a phone number would. Fix round 2 (EN605 R1-1): a card
 // word only before its digits, with no road word between ("100 Credit Union Way, Apt 5" is a street); two 4-digit groups not before a road
