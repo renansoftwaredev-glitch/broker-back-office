@@ -1615,4 +1615,26 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
       expect(call.state.address).toBeNull();
     });
+
+  // C357 fix round 2 (EN605; review task-c357-review.md, re-check 1): the re-check's probe turns
+  it.each(["1234 1500 Road", "2210 1800 Rd", "1234 Credit River Road", "100 Credit Union Way", "100 Credit Union Way, Apt 5"])(
+    "fix 2 R1-1: %j (a road number, a street named Credit) is read back", (where) => {
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1)).toBe(READ_BACK_AT(where));
+    });
+
+  it.each(["Let me check, what happens if I don't book it?", "One sec, so you don't book it?"])("fix 2 R1-2: %j (a question) is a stall", (said) => {
+    expect(READ(said)).toBe("stall");
+  });
+
+  it("fix 2 R1-3: an address read back ending on a phone number or a ZIP code carries no run into the next turn", () => {
+    for (const where of ["my cell is 415 555 1234", "12 Main Street, call 415 555 1234", "12 Main Street, (415) 555-1234", "12 Main Street, Chicago 60601",
+      "12 Main Street 1 415 555 1234", "12 Main Street, 4155551234", "12 Main Street, Chicago 60601-1234"]) {
+      expect(run([...homeTimes(), turn(where, 4_000)]).state.cardRun, where).toBe("");
+      const call = run([...homeTimes(), turn(where, 4_000), heard(4_500), turn("105 Main Street", 6_000)]);
+      expect(call.commands.some((c) => c.type === "card"), where).toBe(false);
+    }
+    // a card's first part still carries (N-j, the let-go rule)
+    expect(run([...homeTimes(), turn("12 Main Street 4242", 4_000)]).state.cardRun).toBe("4242");
+    expect(run([...homeTimes(), turn("4242 4242", 4_000)]).state.cardRun).toMatch(/42424242$/); // after the "9" carried in from "Tuesday at 9"
+  });
 });

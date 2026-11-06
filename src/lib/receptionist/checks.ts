@@ -162,8 +162,9 @@ const REFUSAL = /\b(?:no|nope|never|cancel|stop|don't have one|do not have one)\
 //   rather not", "Wait, don't book it"); "don't know", "remember" or "have it handy" stay a stall (EN568 Minor 1). Fix round 1 (EN600 I1):
 //   only a refusal that ends its sentence or the turn, alone or with a short object ("I don't want to give it"), so a caller looking the
 //   address up whose words go on is never cut to a message (bar (b): "don't book it till I find it", "...my old one", "don't book it yet";
-//   a comma is no end: "One sec, don't book it, I'm getting the address")
-const STRONG = /\b(?:(?:rather not|(?:don'?t|do not) want(?:\s+to)?)(?:\s+(?:say|share|give|tell)(?:\s+(?:it|that|you))?)?|(?:don'?t|do not) book(?:\s+(?:it|that|anything))?)\s*(?=[.!?;]|$)/i;
+//   a comma is no end: "One sec, don't book it, I'm getting the address"). Fix round 2 (EN605 R1-2): a refusal is a statement, so a question
+//   is no end either ("Let me check, what happens if I don't book it?")
+const STRONG = /\b(?:(?:rather not|(?:don'?t|do not) want(?:\s+to)?)(?:\s+(?:say|share|give|tell)(?:\s+(?:it|that|you))?)?|(?:don'?t|do not) book(?:\s+(?:it|that|anything))?)\s*(?=[.!;]|$)/i;
 // - C357 item 6 (re-check 6 N-h): an address the caller calls wrong is never read back ("No, 12 Main Street is wrong"): asked once more
 const WRONG = /\b(?:wrong|incorrect)\b/i;
 // - A number: a digit, or a number in words (§8.7: caller turns hold them, "one twenty three Oak Drive", "one oh five"): a run of two or more
@@ -181,6 +182,10 @@ const TIME = new RegExp(`\\b${HOUR}\\s*(?:[ap]\\.?m\\b\\.?|o'?clock\\b)|\\b\\d{1
 // - C357 item 8 (re-check 7 N-j): numbers alone hold no street, and may be the first part of a card read in parts ("4242 4242"): no address
 const NUMBER_WORDS = new RegExp(`\\b(?:${DIGIT_WORD}|oh|and)\\b`, "gi");
 export const numbersOnly = (text: string) => !/\p{L}/u.test(text.replace(/[’]/g, "'").replace(LEAD, "").replace(NUMBER_WORDS, ""));
+// fix round 2 (EN605 R1-3): a turn that ends on a phone number (3-3-4, 1-3-3-4, 10 or 11 straight) or a ZIP code (5, 5-4); a card's first part
+// is read in 4-digit groups (or 4-6), so the address turn carries no such run into the next ("my cell is 415 555 1234", then "105 Main Street")
+const PHONE_OR_ZIP_END = /(?:\(?\b\d{3}\)?[\s.-]*\d{3}[\s.-]\d{4}|\b1?\d{10}|\b\d{5}(?:-\d{4})?)\s*[.!?]*\s*$/;
+export const endsOnPhoneOrZip = (text: string) => PHONE_OR_ZIP_END.test(text);
 // - A street word. ponytail: a short list (no "way", "drive", "court" or "place": "no way", "I'll drive", "in court", "my place"), so a street
 //   with none of them and no number is asked for again once; "St." before a name is a saint, a city ("St. Louis"), not a street
 const ROADS = "street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|route|rte|highway|hwy|parkway|pkwy|circle|terrace|trail|farm|ranch";
@@ -188,7 +193,8 @@ const STREET = new RegExp(`\\b(?:${ROADS}|apartment|apt|suite)\\b`, "i");
 const ROAD = new RegExp(`\\b(?:${ROADS})\\b`, "i");
 // fix round 1 (EN600 I4): a lone number word is a house number before a road word with at most one word between ("twelve Oak Drive", "Seven
 // Oaks Drive", "Nine Elms Way"); after a number, drive, way, court and place count too. No capitals needed
-const LONE_HOUSE = new RegExp(`\\b(?!one\\b)${DIGIT_WORD}\\s+(?:[\\p{L}']+\\s+)?(?:${ROADS}|drive|way|court|place|loop|path|square|plaza|walk)\\b`, "iu");
+const ROAD_AFTER = `${ROADS}|drive|way|court|place|loop|path|square|plaza|walk`;
+const LONE_HOUSE = new RegExp(`\\b(?!one\\b)${DIGIT_WORD}\\s+(?:[\\p{L}']+\\s+)?(?:${ROAD_AFTER})\\b`, "iu");
 const SAINT = /\b[Ss][Tt]\.?\s+(?=[A-Z])/g;
 // - A call back asked for: a message, whatever else the turn holds (fix round 3, EN566: "Can you call me back in 5 minutes?"); one that also
 //   holds an address carries it (fix round 4, EN568 Nit 3: "call me back at 123 Main Street"). C357 item 3 (re-check 4 N-c): "call back"
@@ -247,16 +253,18 @@ export const sameAddress = (a: string, b: string) => addressKey(a) === addressKe
 // the digits right after the label) misses ("my social security number is 123456789")
 const SSN_SAID = /\b(?:ssn|social(?: security)?|soc\.? ?sec)\b\D{0,30}?\d{3}[\s.-]?\d{2}[\s.-]?\d{4}(?!\d)/i;
 export const sensitiveSaid = (text: string) => findSensitive(text) !== null || SSN_SAID.test(text);
+// fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
+// (the way a card is read). ponytail: an unspaced "42424242" still reads back, as a phone number would. Fix round 2 (EN605 R1-1): a card
+// word only before its digits, with no road word between ("100 Credit Union Way, Apt 5" is a street); two 4-digit groups not before a road
+// word ("1234 1500 Road" is a house and a road number)
+const CARD_WORD = new RegExp(`\\b(?:card|visa|mastercard|amex|credit|debit)\\b(?:(?!\\b(?:${ROAD_AFTER})\\b)\\D){0,20}\\d`, "i");
+const FOUR_FOUR = new RegExp(`\\b\\d{4}[\\s.-]+\\d{4}\\b(?!\\s*(?:${ROAD_AFTER})\\b)`, "i");
 /** Fix round 6b (EN574 point 1): the word checks an address passes before code speaks it back: wordProblem without its phone rule (a house
  *  and street number, "12345 67th Ave", reads as 7 digits). Amounts, links, emails, domains and vendor names still fail; a card is S1's
  *  (cardScan, before this). linkLike gives "phone" only when the text holds no link, email or domain. C357 item 7: first, no SSN or card
- *  number (sensitiveSaid). */
-// fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
-// (the way a card is read). ponytail: an unspaced "42424242" still reads back, as a phone number would
-const CARD_WORD = /\b(?:card|visa|mastercard|amex|credit|debit)\b/i;
-const FOUR_FOUR = /\b\d{4}[\s.-]+\d{4}\b/;
+ *  number (sensitiveSaid), and no part of a card (M1). */
 export function addressProblem(text: string, business = ""): WordProblem | "sensitive" | null {
-  if (sensitiveSaid(text) || (CARD_WORD.test(text) && /\d/.test(text)) || FOUR_FOUR.test(text)) return "sensitive";
+  if (sensitiveSaid(text) || CARD_WORD.test(text) || FOUR_FOUR.test(text)) return "sensitive";
   const problem = wordProblem(text, business);
   return problem === "link" && linkLike(text) === "phone" && phoneRuns(text) ? null : problem;
 }

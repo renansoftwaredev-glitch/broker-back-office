@@ -9,7 +9,7 @@
 //   driver), never on the latency path.
 // - Task RXc-2 (§8.6): a turn the model gave no answer to is a knowledge gap as well as a handover: the caller's last turn (masked) goes to
 //   note_gap, once per question a call, uncounted and unspoken (the handover speaks; a gap that cannot be written changes nothing).
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, identityQuestion, lifeSafety, moneyQuestion, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sensitiveSaid, sentenceProblem, unitOnly, wordProblem } from "./checks";
+import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, moneyQuestion, notMe, numberBeyond, numbersOnly, saidYes, sameAddress, sensitiveSaid, sentenceProblem, unitOnly, wordProblem } from "./checks";
 import { LINES, spokenTime } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -364,11 +364,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       const urgent = danger === "end_call" || (danger === "danger" && !s.dangerSaid);
       // NI5: the address turn is the field's, raw, in memory only. C357 item 8 (EN578 N-j): it carries its own run on, and takes the run
       // carried from the caller's last turn only when it is numbers alone, the one form a card's second half takes (fix round 1, EN600 I5: a
-      // phone number said before the address never joins its house number), so a card read in parts across it is caught
+      // phone number said before the address never joins its house number), so a card read in parts across it is caught. Fix round 2 (EN605
+      // R1-3): it carries none on when it ends on a phone number or a ZIP code, which no card's first part is
       const address = s.collecting?.kind === "address" && !urgent;
       const carried = s.cardRun !== "";
       const scanned = cardScan(address && !numbersOnly(event.text) ? "" : s.cardRun, event.text);
-      s.cardRun = scanned.run;
+      s.cardRun = address && endsOnPhoneOrZip(event.text) ? "" : scanned.run;
       s.turns.push({ who: "caller", text: maskVoice(event.text) });
       if (scanned.card) out.push({ type: "card" }); // the recording is stopped and hidden whatever else this turn holds
       if (danger === "end_call") {
