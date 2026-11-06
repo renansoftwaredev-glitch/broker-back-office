@@ -1772,6 +1772,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
       const call = run([turn(yes, 6_000)], context(), readBack(slot).state);
       expect(tools(call.commands), `address ${slot.address}`).toEqual([]);
       expect(call.said.some((line) => line.includes("Should I book it?")), `address ${slot.address}`).toBe(false);
+      expect(asks(call.commands), `address ${slot.address}`).toHaveLength(1); // fix round 2 (EN614 R3): the model answers every one
     }
   });
 
@@ -1807,5 +1808,77 @@ describe("C345: the address before the read-back on a customer-address calendar"
   it("fix 1 nits: no stray words in a joined read-back", () => {
     expect(afterYes("12 Main Street", "Yes, 9 works, apartment 4").said.at(-1)).toBe(READ_BACK_AT("12 Main Street, apartment 4"));
     expect(afterYes("12 Main Street", "Yes, Tuesday at 9 is fine, but it's 14 Main Street").said.at(-1)).toBe(READ_BACK_AT("14 Main Street"));
+  });
+
+  // C384 fix round 2 (EN614; review task-c384-review.md, re-check 1): the re-check's probe turns
+  it.each(["12 Main Street #B, Chicago, IL 60601-1234", "12 Main Street, Apt #B, Chicago 60601 1234", "12 Main Street, unit number C, 60601-1234",
+    "12 Main Street, Apt. No. B, Chicago, IL 60601-1234", "12 Main Street, # B, 60601-1234", "12 Main Street, suite number twelve, Chicago 60601-1234",
+    "12 Main Street, apt number, uh, B, Chicago 60601 1234"])("fix 2 R1: %j (a ZIP+4 after a unit label) is read back", (where) => {
+    expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1)).toBe(READ_BACK_AT(where));
+  });
+
+  it("fix 2 R1: in a yes too; nine digits right after a label are still refused", () => {
+    expect(afterYes("12 Main Street", "Yes, but it's 12 Main Street #B, Chicago 60601-1234").said.at(-1)).toBe(READ_BACK_AT("12 Main Street #B, Chicago 60601-1234"));
+    for (const where of ["12 Main Street, suite number 123456789", "12 Main Street, unit # 123456789", "number 123456789 Main Street", "12 Main Street, my number's 123 45 6789"]) {
+      const call = run([...homeTimes(), turn(where, 4_000)]);
+      expect(call.said.slice(1), where).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address, where).toBeNull();
+    }
+  });
+
+  it.each(["my social security number is one two three dash four five dash six seven eight nine", "social one twenty three forty five sixty seven eighty nine",
+    "my social is one twenty three, forty five, sixty seven eighty nine", "ssn one two three hyphen four five hyphen six seven eight nine"])(
+    "fix 2 K1: %j (dash said as a word, or tens words) is refused and never held", (ssn) => {
+      const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address).toBeNull();
+      expect(sent(afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`))).toEqual([]);
+    });
+
+  it("fix 2 K1: a phone number or a ZIP+4 said in words, with dash or tens words, is still read back", () => {
+    for (const where of ["12 Main Street, my number is four one five, five five five, twelve thirty four", "12 Main Street, my number is three one two dash five five five dash zero one zero zero",
+      "12 Main Street, Chicago, six oh six oh one dash one two three four", "12 Main Street, my number is three one two five five five zero one zero zero"])
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1), where).toBe(READ_BACK_AT(where));
+  });
+
+  it.each(["Yes, but can we do the following week?", "Yes, but can we do this weekend?", "Yes, but can you come at noon?", "Yes, but closer to noon", "Yes, but after lunch",
+    "Yes, but a different week", "Yes, but in two weeks", "Yes, but a week from now", "Yes, but can we do the next day?", "Yes, but next month", "Yes, or the end of the week",
+    "Yes, the week after next", "Yes, next weekend", "Yes, around midday", "Yes, two weeks from now", "Yes, in a couple of weeks", "Yes, the day after tomorrow",
+    "Yes, the following Tuesday", "Yes, at lunchtime", "Yes, a different month"])(
+    "fix 2 R2: %j books nothing on either calendar; the model answers it", (yes) => {
+      for (const slot of [HOME, SHOP]) {
+        const call = run([turn(yes, 6_000)], context(), readBack(slot).state);
+        expect(tools(call.commands), `address ${slot.address}`).toEqual([]);
+        expect(asks(call.commands), `address ${slot.address}`).toHaveLength(1);
+      }
+    });
+
+  it("fix 2 R3: genuine yeses book on either calendar", () => {
+    for (const yes of ["Yes, see you later", "Sure, talk to you later", "Yes, I'll call you later if anything changes", "Yes, I'd prefer that", "Yes, the sooner the better",
+      "Yes, how about that", "Yes, I can make it at 9", "Yes, I'll make it on Tuesday", "Yes, I'd rather that time", "Yes, I prefer mornings", "Yes, unless something comes up",
+      "Yes, that's earlier than I expected, great", "Yes, I can make it", "Yes, I'll make it work"]) {
+      expect(tools(run([turn(yes, 6_000)], context(), readBack(HOME).state).commands), yes).toEqual(BOOKED("12 Main Street"));
+      expect(tools(run([turn(yes, 6_000)], context(), readBack(SHOP).state).commands), yes).toEqual([{ name: "book", input: { choice: 1 }, slot: SHOP }]);
+    }
+    const NOON: Slot = { ...SHOP, start: "2026-11-03T18:00:00.000Z" }; // Tuesday at 12 PM in Chicago
+    for (const yes of ["Yes, noon works", "Yes, at noon"])
+      expect(tools(run([turn(yes, 6_000)], context(), readBack(NOON).state).commands), yes).toEqual([{ name: "book", input: { choice: 1 }, slot: NOON }]);
+    for (const yes of ["Yes, can we do later?", "Yes, make it 10", "Yes, I'd prefer the afternoon", "Yes, I'd rather do 10"]) {
+      for (const slot of [HOME, SHOP]) {
+        const call = run([turn(yes, 6_000)], context(), readBack(slot).state);
+        expect(tools(call.commands), `${yes} (address ${slot.address})`).toEqual([]);
+        expect(asks(call.commands), `${yes} (address ${slot.address})`).toHaveLength(1);
+      }
+    }
+  });
+
+  it("fix 2 R4: after a 'wrong' clause, a part with no road word is never read back alone", () => {
+    expect(run([...homeTimes(), turn("14 Main Street, wrong number, my number is 312 555 0100", 4_000)]).said.at(-1)).toBe(READ_BACK_AT("14 Main Street"));
+    expect(run([...homeTimes(), turn("14 Main Street, the 12 is wrong, apartment 4", 4_000)]).said.at(-1)).toBe(READ_BACK_AT("14 Main Street, apartment 4"));
+    for (const only of ["the 12 is wrong, apartment 4", "wrong number, my number is 312 555 0100"]) {
+      const call = run([...homeTimes(), turn(only, 4_000)]);
+      expect(call.said.slice(1), only).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address, only).toBeNull();
+    }
   });
 });
