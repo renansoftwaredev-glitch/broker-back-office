@@ -10,6 +10,7 @@ import {
   type A2pDraft,
   a2pFormSchema,
   codeInfo,
+  CONTACT,
   feeLine,
   prefillFrom,
   reopenFields,
@@ -373,5 +374,54 @@ describe("fix round 1 (review I1, M5, M6)", () => {
       expect(bar.find((p) => p.code === "30955"), drink).toMatchObject({ rule: "content_class", warning: false });
       expect(bar.find((p) => p.code === "30955")!.words, drink).toMatch(/change the wording/);
     }
+  });
+});
+
+// Flakes-2 round 2 (C386, EN610): the help reply's contact check (CONTACT, 30890) read its email shape once per character of an unbroken
+// run (quadratic). Its email now starts only where a run starts; CONTACT is only ever tested, so its first match is all that counts.
+describe("CONTACT is linear and finds what it found before", () => {
+  const START = String.raw`(?<![^\s@])`;
+  const OLD = new RegExp(CONTACT.source.replace(START, ""), CONTACT.flags); // the pattern before C386
+  const first = (pattern: RegExp, text: string) => {
+    const m = pattern.exec(text);
+    return m && [m.index, m[0]];
+  };
+  const every = (pattern: RegExp, text: string) => [...text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))].map((m) => [m.index, m[0]]);
+
+  test("checks a 200,000-character run with no space and no @ in well under a second", () => {
+    const run = "y".repeat(200_000);
+    const started = performance.now();
+    expect(CONTACT.test(run)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+  test("is the old pattern with its email started at a run's start, with the same flags", () => {
+    expect(CONTACT.source.startsWith(START)).toBe(true);
+    expect(OLD.source.startsWith(String.raw`[^\s@]+@[^\s@]+\.[^\s@]+|`)).toBe(true);
+    expect(CONTACT.flags).toBe("i");
+  });
+  test.each([
+    ["plain", "ana@acme.com"],
+    ["dotted", "ana.b.cruz@acme.com"],
+    ["plus-tagged", "ana+leads@acme.com"],
+    ["subdomain", "ana@mail.acme.co.uk"],
+    ["at the start of a line", "ana@acme.com for help"],
+    ["in the middle of a line", "Acme: email ana@acme.com for help."],
+    ["at the end of a line", "Acme: for help, email ana@acme.com"],
+    ["inside <>", "Acme <help@acme.com>"],
+    ["inside ()", "Acme (help@acme.com)"],
+    ["after another @", "a@b@c.com"],
+    ["two in one line", "ana@acme.com or bob@x.io"],
+    ["glued to punctuation", "Email:ana@acme.com, thanks."],
+    ["no top-level label", "user@host"],
+    ["a one-letter top-level label", "ab@cd.e"],
+    ["a long run, then a real email", `${"y".repeat(5_000)} help@acme.com`],
+    ["a long run glued to a real email", `${"y".repeat(5_000)}help@acme.com`],
+    ["two @ first", "@@ana@acme.com"],
+    ["a phone, no email", "Acme: for help, call +13125550100."],
+    ["a phone with brackets", "Acme: call (312) 555-0100 for help."],
+    ["neither", "Acme Heating LLC: reply to this text for help."],
+  ])("%s: the same first match and every match as the old pattern", (_shape, text) => {
+    expect(first(CONTACT, text)).toEqual(first(OLD, text));
+    expect(every(CONTACT, text)).toEqual(every(OLD, text));
   });
 });

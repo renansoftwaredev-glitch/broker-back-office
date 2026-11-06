@@ -9,7 +9,11 @@ import { fold } from "@/lib/proposals/modules";
 export const SCHEME_LINK = /https?:\/\/|\bwww\./i;
 // Fix round 1 of R4c-1 (review I1): an email address, and a phone-like number (7 or more digits with + ( ) . - or single spaces between them).
 // Global, for replace(); linkLike tests copies without the flag.
-export const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi;
+// Flakes-2 round 2 (C386, EN610): a match starts only where a run of address characters starts (the lookbehind), so a long run with no "@"
+// is read once, not once per character (60,000 characters took 1.5 s). The repeat takes in an address glued right after another
+// ("a@x.com,b@y.io"), which the old pattern found as a second match where the first ended: a replace masks the same characters.
+const EMAIL_SHAPE = String.raw`[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}`;
+export const EMAIL = new RegExp(String.raw`(?<![^\s@<>()])${EMAIL_SHAPE}(?:${EMAIL_SHAPE})*`, "gi");
 // separators include the dash family (U+2010–U+2015) that Word, Outlook and pasted signatures write (R4c-1 re-review f1)
 export const PHONE = /\+?\(?\d(?:[().+\-‐-―]*\s?[().+\-‐-―]*\d){6,}\)?/g;
 // Labels joined by dots, ending in a top-level label of 2 or more letters: "acmehvac.com", "help.acme.co.uk/pay". "a.m.", "e.g.", "Dr." and

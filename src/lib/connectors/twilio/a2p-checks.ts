@@ -323,7 +323,9 @@ const SHORTENERS = /(^|[\s("'])(https?:\/\/)?(www\.)?(bit\.ly|tinyurl\.com|t\.co
 const LINK = /\bhttps?:\/\/\S+|\b(www\.)?[a-z0-9-]+\.(com|net|org|io|co|us|biz|info|ly|gl|at|cc|gy)\/\S*/i;
 const PHONE_IN_TEXT = /\+1\d{10}\b|\(?\b\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/;
 const STOP = /\bstop\b/i;
-const CONTACT = new RegExp(`${EMAIL.source.slice(1, -1)}|${PHONE_IN_TEXT.source}`, "i");
+// Flakes-2 round 2 (C386, EN610): the email starts only where a run starts, so a long run with no "@" is read once, not once per character.
+// Only ever tested, so its first match, the only one that counts, is the old pattern's.
+export const CONTACT = new RegExp(`(?<![^\\s@])${EMAIL.source.slice(1, -1)}|${PHONE_IN_TEXT.source}`, "i");
 const NEGATION = /\b(not|never|no|don't|won't|will not)\b/i;
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+/);
 const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
