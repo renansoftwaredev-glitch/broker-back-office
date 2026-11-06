@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(40);
+select plan(41);
 
 -- Self-contained: every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -96,7 +96,22 @@ reset role;
 
 -- ---------------------------------------------------------------- the worker finishes it
 create temp table claimed as select * from business_audit_claim(array['speed', 'search', 'answers', 'booking', 'tools', 'offers', 'basics', 'industry', 'social'], 5);
-select is((select count(*) from claimed where audit_id = pg_temp.audit('light')), 7::bigint, 'the worker claims its 7 checks');
+-- AU-1 (spec §7.1): the speed check waits for the booking check, so the worker takes it on its next claim (a save of a check no longer
+-- running does nothing, so the loop saves each claimed check once)
+select is((select count(*) from claimed where audit_id = pg_temp.audit('light')), 6::bigint, 'the worker claims its 6 site checks; its speed check waits for the booking check');
+do $$
+declare c record;
+begin
+  for c in select * from claimed order by id loop
+    perform public.business_audit_check_save(c.client_id, c.id, c.locked_until, 'done', null,
+      case when c.check_key = 'booking' then '{"texting": true}' else '{}' end::jsonb, 0,
+      case when c.check_key = 'search' then jsonb_build_array(jsonb_build_object('kind', 'page', 'url', 'https://lumen.example/', 'captured_at', now())) else '[]' end,
+      case when c.check_key = 'search' then jsonb_build_array(jsonb_build_object('key', 'no_title', 'kind', 'lack', 'severity', 2, 'sentence', 'Your home page has no title.',
+                                                                                   'evidence', jsonb_build_array(0), 'measured_at', now())) else '[]' end);
+  end loop;
+end $$;
+insert into claimed select * from business_audit_claim(array['speed'], 5);
+select is((select count(*) from claimed where audit_id = pg_temp.audit('light')), 7::bigint, 'then its speed check: the worker claims its 7 checks');
 do $$
 declare c record;
 begin

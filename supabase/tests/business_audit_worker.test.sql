@@ -49,13 +49,14 @@ select is((select count(*) from business_audit_claim(array['search', 'booking', 
   'a leased check is not claimed again: the next claim takes the other audit''s');
 select is((select count(*) from business_audit_claim(array['search'], 5)), 0::bigint, 'and then nothing is left of those keys');
 
--- fix round 1, M1: a site opted out after its audit started is not read: its due checks of the claimed keys are skipped at claim time
+-- fix round 1, M1: a site opted out after its audit started is not read: its due checks of the claimed keys are skipped at claim time (AU-1:
+-- the answer check here, since the speed check waits for the booking check the claims above hold)
 insert into business_audit_optouts (agency_id, domain) select id, 'harbor.example' from agencies where name = 'agency-1';
-select is((select array_agg(audit_id) from business_audit_claim(array['speed'], 5)), (select array[au1] from fx),
+select is((select array_agg(audit_id) from business_audit_claim(array['answers'], 5)), (select array[au1] from fx),
   'the claim never hands the worker a site opted out after its audit started');
 select is((select array_agg(check_key || ':' || status || ':' || coalesce(reason_code, '') order by check_key) from business_audit_checks
            where audit_id = (select au2 from fx) and check_key in ('speed', 'answers')),
-  array['answers:queued:', 'speed:skipped:OPTED_OUT'], 'its due checks of the claimed keys are skipped as opted out');
+  array['answers:skipped:OPTED_OUT', 'speed:queued:'], 'its due checks of the claimed keys are skipped as opted out');
 delete from business_audit_optouts where domain = 'harbor.example';
 
 -- a stale lease writes nothing (R44)
@@ -111,7 +112,7 @@ select is((select status from business_audits where id = (select au1 from fx)), 
 
 -- privileges, the cron call and Health
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-           from unnest(array['public.business_audit_claim(text[], integer)', 'public.business_audit_check_save(bigint, bigint, timestamptz, text, text, jsonb, bigint, jsonb, jsonb)',
+           from unnest(array['public.business_audit_claim(text[], integer)', 'public.business_audit_check_save(bigint, bigint, timestamptz, text, text, jsonb, bigint, jsonb, jsonb, jsonb)',
                              'private.call_audit_worker()']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, false, false, false, true, false, false, true], 'only the service role claims and saves; no API role calls the worker''s cron function');

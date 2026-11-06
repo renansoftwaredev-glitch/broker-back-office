@@ -258,7 +258,9 @@ select is((select count(*) from pg_proc p where p.pronamespace = 'public'::regna
                                  -- R6a-3: the lead engine's (business_audit_light.test.sql pins them)
                                  'business_audit_light_start', 'business_audit_reply_start', 'business_audit_findings_v2_for_worker',
                                  -- R6a-5: the pipeline's claim of a light audit's site checks (outbound_pipeline.test.sql pins it)
-                                 'business_audit_light_claim')
+                                 'business_audit_light_claim',
+                                 -- AU-1: the person's 1-minute answer, saved by the server (business_audit_three_states.test.sql pins it)
+                                 'business_audit_finding_confirm')
            and (has_function_privilege('anon', p.oid, 'execute') or not has_function_privilege('authenticated', p.oid, 'execute')
                 or not p.prosecdef or not p.proconfig @> array['search_path=""'])), 0::bigint,
   'the people functions are definers with an empty search path, for members only');

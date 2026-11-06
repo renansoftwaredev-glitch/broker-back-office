@@ -22,6 +22,8 @@ import { type SiteMock, startSiteMock } from "./mocks/site";
 
 // Audit Task 7 (spec §4.2, §14): the worker claims an audit's automated checks, reads the site once through the reader (the site mock, behind
 // AUDIT_SITE_BASE_URL), runs the speed test, and saves each check through scopedDb; POST /api/audit-worker is its cron entry.
+// Task AU-1 (audit upgrade spec §7.1): the speed check is claimed only once the audit's booking check is finished, so it runs on the worker's
+// next run (the cron's next minute); the tests run the worker again for it.
 
 const SECRET = "audit-worker-secret-for-tests-0123456789";
 const admin = localAdmin();
@@ -83,8 +85,10 @@ test("the worker runs every automated check of an audit, reads the site once, an
   lumen();
   const id = await audit("https://lumen.example/");
   const speed = vi.fn(async () => parseSpeed(PSI));
-  const result = await runAuditWorker({ admin, services: { ...auditServices(), speed } });
-  expect(result).toEqual({ claimed: 9, saved: 9 });
+  const services = { ...auditServices(), speed };
+  expect(await runAuditWorker({ admin, services })).toEqual({ claimed: 8, saved: 8 }); // the site checks and the answer check
+  expect(speed).not.toHaveBeenCalled(); // the speed check waits for the booking check (AU-1)
+  expect(await runAuditWorker({ admin, services })).toEqual({ claimed: 1, saved: 1 });
   expect(await checks(id)).toEqual({
     speed: "done", search: "done", answers: "skipped:NOT_SET_UP", booking: "done", tools: "done", offers: "done", basics: "done", industry: "done",
     social: "person", response: "person",
@@ -169,7 +173,8 @@ test("a robots-closed home page gets no page fetch and no speed call", { timeout
   site.pages.set("https://lumen.example/robots.txt", { status: 200, headers: { "content-type": "text/plain" }, body: "User-agent: TrifectaAuditBot\nDisallow: /\n" });
   const id = await audit("https://lumen.example/");
   const speed = vi.fn(async () => parseSpeed(PSI));
-  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  const services = { ...auditServices(), speed };
+  for (let run = 0; run < 2; run++) await runAuditWorker({ admin, services }); // the site checks, then the speed check (AU-1)
   expect(site.asked.map((a) => a.url)).toEqual(["https://lumen.example/robots.txt"]);
   expect(speed).not.toHaveBeenCalled();
   const states = await checks(id);
@@ -182,10 +187,13 @@ test("a home page that sends readers to another site gets no speed call", { time
   site.pages.set("https://lumen.example/", { status: 301, headers: { location: "https://elsewhere.example/" } });
   const id = await audit("https://lumen.example/");
   const speed = vi.fn(async () => parseSpeed(PSI));
-  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  const services = { ...auditServices(), speed };
+  // AU-1: the site checks fail twice (tried once more), then the speed check is claimed, and the reader refuses its page too
+  for (let run = 0; run < 3; run++) await runAuditWorker({ admin, services });
   expect(speed).not.toHaveBeenCalled();
   const states = await checks(id);
-  for (const key of ["speed", "search", "booking", "basics"]) expect(states[key], key).toBe("queued:READER_REDIRECT_REFUSED"); // failed once, tried again
+  for (const key of ["search", "booking", "basics"]) expect(states[key], key).toBe("failed:READER_REDIRECT_REFUSED");
+  expect(states.speed).toBe("queued:READER_REDIRECT_REFUSED"); // failed once, tried again
   expect(site.asked.map((a) => a.url)).not.toContain("https://elsewhere.example/");
 });
 
@@ -195,11 +203,14 @@ test("a robots.txt that answers 503 gets no page fetch and no speed call, and sa
   site.pages.set("https://lumen.example/robots.txt", { status: 503, headers: { "content-type": "text/plain" }, body: "" });
   const id = await audit("https://lumen.example/");
   const speed = vi.fn(async () => parseSpeed(PSI));
-  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
-  expect(site.asked.map((a) => a.url)).toEqual(["https://lumen.example/robots.txt"]);
+  const services = { ...auditServices(), speed };
+  // AU-1: the site checks fail twice (tried once more), then the speed check is claimed and reads robots.txt as unreadable too
+  for (let run = 0; run < 3; run++) await runAuditWorker({ admin, services });
+  expect(new Set(site.asked.map((a) => a.url))).toEqual(new Set(["https://lumen.example/robots.txt"])); // no page is fetched
   expect(speed).not.toHaveBeenCalled();
   const states = await checks(id);
-  for (const key of ["speed", "search", "booking", "basics"]) expect(states[key], key).toBe("queued:ROBOTS_UNREADABLE"); // failed once, tried again
+  for (const key of ["search", "booking", "basics"]) expect(states[key], key).toBe("failed:ROBOTS_UNREADABLE");
+  expect(states.speed).toBe("queued:ROBOTS_UNREADABLE"); // failed once, tried again
 });
 
 test("an internal address is refused before connecting: the checks fail with READER_ADDRESS_REFUSED, after one more try", { timeout: 60_000 }, async () => {
@@ -208,6 +219,7 @@ test("an internal address is refused before connecting: the checks fail with REA
   await runAuditWorker({ admin, services });
   expect((await checks(id)).booking).toBe("queued:READER_ADDRESS_REFUSED");
   await runAuditWorker({ admin, services: { reader: createReader(), speed: null, answers: null } });
+  await runAuditWorker({ admin, services: { reader: createReader(), speed: null, answers: null } }); // the speed check, once booking failed (AU-1)
   const states = await checks(id);
   for (const key of ["search", "booking", "tools", "offers", "basics", "industry", "social"]) expect(states[key], key).toBe("failed:READER_ADDRESS_REFUSED");
   expect(states.speed).toBe("skipped:NOT_SET_UP");
@@ -240,7 +252,8 @@ test("no log line carries a page's text, an address or a key", { timeout: 60_000
   const speed = vi.fn(async () => {
     throw new ProviderError("SPEED_HTTP_400", 400, false, null);
   });
-  await runAuditWorker({ admin, services: { ...auditServices(), speed } });
+  const services = { ...auditServices(), speed };
+  for (let run = 0; run < 2; run++) await runAuditWorker({ admin, services }); // the site checks, then the speed check (AU-1)
   const logged = JSON.stringify(lines);
   expect(lines.length).toBeGreaterThan(0);
   for (const secret of ["lumen.example", "visitor", "secret-page-words", "Lumen Aesthetics", "https://"]) expect(logged, secret).not.toContain(secret);
@@ -268,7 +281,8 @@ test("POST /api/audit-worker: 500 unconfigured, 401 without the secret, 405 on G
   const id = await audit("https://lumen.example/");
   const response = await call(`Bearer ${SECRET}`);
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ claimed: 9, saved: 9 });
+  expect(await response.json()).toEqual({ claimed: 8, saved: 8 });
+  expect(await (await call(`Bearer ${SECRET}`)).json()).toEqual({ claimed: 1, saved: 1 }); // the speed check, on the next run (AU-1)
   expect((await checks(id)).speed).toBe("skipped:NOT_SET_UP");
 });
 
@@ -344,7 +358,9 @@ test("a light audit runs exactly its 7 checks, ends auto_done with no task, and 
   lumen(); // its pages show texting: a full audit would make the test-text task
   const id = await startLightAudit(db, { companyId: company, url: "https://lumen.example/", packKey: "med-spa" });
   const speed = vi.fn(async () => parseSpeed(PSI));
-  expect(await runAuditWorker({ admin, services: { ...auditServices(), speed } })).toEqual({ claimed: 7, saved: 7 });
+  const services = { ...auditServices(), speed };
+  expect(await runAuditWorker({ admin, services })).toEqual({ claimed: 6, saved: 6 });
+  expect(await runAuditWorker({ admin, services })).toEqual({ claimed: 1, saved: 1 }); // the speed check waits for the booking check (AU-1)
   expect(await checks(id)).toEqual({ speed: "done", search: "done", booking: "done", tools: "done", offers: "done", basics: "done", industry: "done" });
   expect(ok(await admin.from("business_audits").select("mode, status").eq("id", id).single(), "read the audit")).toEqual({ mode: "light", status: "auto_done" });
   expect(ok(await admin.from("tasks").select("title").eq("client_id", own), "read the tasks")).toEqual([]);
