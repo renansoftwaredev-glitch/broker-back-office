@@ -62,6 +62,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   await fx.resetClients();
 });
 
@@ -424,13 +425,16 @@ test("a GoHighLevel that never answers: the batch ends within the budget plus 25
 test("a record whose call always hangs: the third batch in a row fails it and the job goes on", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const { client, id } = await jobFor(3);
+  // C386: the run's clock (the worker's budget, the batch's deadline checks: Date.now) stands still, so only the hanging call uses up the
+  // 300 ms budget, never a slow database or CPU; the fourth run, with no hanging call, sends both other contacts however long they take.
+  vi.useFakeTimers({ toFake: ["Date"] });
   const hangingEmail = `pat1.${client.name.toLowerCase()}@example.com`; // the first contact
   const fake = ghlFor(client);
   const upsert = fake.upsertContact;
   let deadline = 0;
   fake.upsertContact = async (input) => {
     if (input.email !== hangingEmail) return upsert(input);
-    while (Date.now() < deadline) await sleep(20); // never answers
+    vi.setSystemTime(deadline); // never answers: the call lasts until the deadline
     throw new GhlRequestError(0, "could not reach GoHighLevel", undefined, true); // an upsert gives the same result when repeated
   };
   const createGhl: WorkerDeps["createGhl"] = (_token, _locationId, batch) => {
