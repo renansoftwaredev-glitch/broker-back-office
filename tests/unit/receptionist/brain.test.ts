@@ -2061,4 +2061,24 @@ describe("C345: the address before the read-back on a customer-address calendar"
         expect(asks(call.commands), `${yes} (address ${s.address})`).toHaveLength(1);
       }
   });
+
+  // C392 fix round 1b (EN627; review I3): an SSN in words with an "oh" filler at its edge
+  it.each([["my social is one two three four five six seven eight nine, oh", "my social is [number]"],
+    ["my social is, oh, one two three four five six seven eight nine", "my social is, [number]"],
+    ["my social is one twenty three dash forty five dash sixty seven eighty nine, oh", "my social is [number]"]])(
+    "C392 fix 1b I3: %j (an SSN in words with an 'oh' filler) is refused, never held, booked or written, and stored masked", (ssn, stored) => {
+      const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address).toBeNull();
+      expect(call.state.turns.findLast((t) => t.who === "caller")!.text).toBe(`12 Main Street, ${stored}`);
+      const yes = afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`);
+      expect(sent(yes)).toEqual([]);
+      expect(yes.state.address).toBeNull();
+      expect(sent(run([...homeTimes(), turn(`call me back at 12 Main Street, ${ssn}`, 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
+    });
+
+  it("C392 fix 1b I3: a phone number with a pause before its last 'oh', after a generic label, is still read back", () => {
+    for (const where of ["12 Main Street, my number is three one two five five five one two three, oh", "12 Main Street, my cell is 312 555 0100, oh, and the gate code is 1234"])
+      expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1), where).toBe(READ_BACK_AT(where));
+  });
 });
