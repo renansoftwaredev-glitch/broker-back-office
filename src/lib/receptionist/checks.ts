@@ -251,8 +251,9 @@ export function addressTurn(text: string): AddressTurn {
   return no && !street && !lone ? "no" : "unclear";
 }
 // fix round 6 (EN571 BL2) [A]: a word that disputes the address just read back ("Sounds good, but that's the wrong address", "yes, actually...")
-// C392 fix round 1 (EN626 I2): a move said with the yes too ("Yes, I moved, that's later than I hoped but fine", "it's my new place now")
-const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|different|moved|new\s+(?:address|place|house|home))\b/i;
+// C392 fix round 1 (EN626 I2): a move said with the yes too ("Yes, I moved, that's later than I hoped but fine", "it's my new place now");
+// fix round 2 (EN629 R3): an old address, a relocation, or living somewhere else ("Yes, that's my old address", "we relocated")
+const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|different|moved|relocated|elsewhere|somewhere\s+else|(?:new|old)\s+(?:address|place|house|home))\b/i;
 // C357 item 5 (re-check 6 N-d): a "but" that opens a request to text or email the caller ("Yes, but can you text me the link too?")
 // disputes nothing; "Yes, but I moved" still does. Fix round 1 (EN600 I2): only such a request that ends the turn, and "send" only as "send
 // me" or "send us", so "...send the tech to my office?", "...text me and move it to Wednesday?" and "...text me first, I need to check"
@@ -304,28 +305,13 @@ const AT = "(?:at|after|before|until|till|by|around)\\s+";
 // fix round 2 (EN614 R3): a time after "make it", "how about", "could it be", "rather", "prefer" or "do" is a time named ("Yes, make it
 // 10", "Yes, I can make it at 9"); noon and midday are 12 PM, midnight 12 AM (R2)
 const LEAD_IN = "(?:make it|how about|what about|(?:can|could) (?:we|you) do|(?:can|could|would) it be|rather|prefer|try|do)\\s+(?:at\\s+|for\\s+)?";
-// C392 (EN625 S5): the weekend and lunch words ask for a change only after a lead-in ("can we do this weekend"), as a clause of their own
-// with time words alone before them ("Yes, but after lunch", "Yes, next weekend", "at lunchtime"), or in a question ("is anything open this
-// weekend?"); "have a nice weekend" and "I'll be home after lunch" are a yes. Noon after "until" is the caller's own day ("I'm at work
-// until noon"), no time asked for
-const WHEN_WORDS = "(?:(?:at|after|before|around|by|over|during|on|for|in|this|next|the|following|coming|sometime)\\s+)*";
-const WEEKEND = "(?:weekends?|lunch(?:time)?)\\b";
-const WEEKEND_ASKED = new RegExp(
-  `(?:\\b${LEAD_IN}|(?:^|[,.;:!?–—-]|\\b(?:yes|yeah|yep|sure|okay|ok|but|or|and|maybe|actually))\\s*)${WHEN_WORDS}${WEEKEND}|\\b${WEEKEND}[^.!?]*\\?`,
-  "i",
-);
-// C392 fix round 1 (EN626 I1): the caller's own day. A lunch or noon word agrees only with the read-back's side of noon: "after lunch" and
-// "at work until noon" with an afternoon, "before lunch" and "home until noon" with a morning ("until noon" needs its verb: the two point
-// opposite ways); a weekend word is a yes only in a goodbye ("have a nice weekend"). Any other weekend, lunch or "until noon" is a change
-const NOON_WORD = "(?:lunch(?:time)?|noon|midday)\\b";
-const PM_DAY = new RegExp(`\\b(?:after|past)\\s+${NOON_WORD}|\\b(?:work|working|busy|out|away|school|class|meeting|shift)\\b[^.!?,;]*?\\b(?:until|till|til)\\s+${NOON_WORD}`, "gi");
-const AM_DAY = new RegExp(`\\bbefore\\s+${NOON_WORD}|\\b(?:home|free|available|around)\\b[^.!?,;]*?\\b(?:until|till|til)\\s+${NOON_WORD}`, "gi");
-const GOODBYE = /\b(?:have|enjoy)\s+(?:a|your|the)\s+(?:\w+\s+)?weekend\b/gi;
-const DAY_LEFT = /\b(?:weekends?|lunch(?:time)?)\b|\b(?:until|till|til)\s+(?:noon|midday)\b/i;
-const dayDisagrees = (plain: string, pm: boolean) => (plain.match(PM_DAY) !== null && !pm) || (plain.match(AM_DAY) !== null && pm) ||
-  DAY_LEFT.test(plain.replace(PM_DAY, " ").replace(AM_DAY, " ").replace(GOODBYE, " "));
+// C392 (EN625 S5; fix round 2, EN629 R1): a weekend or lunch word asks for a change, as on 8a7536ee (the model answers: "Yes, I'll be home
+// after lunch", "I'm at work until noon"), except in a goodbye that ends its clause ("have a nice weekend", "enjoy your weekend"); noon is
+// a time named (MENTION); a clause-end "see you later" or "see ya later" is CHANGE's own
+const GOODBYE = /\b(?:have\s+a\s+(?:nice|good|great|lovely|wonderful)|enjoy\s+(?:your|the))\s+weekend\b(?=\s*(?:[.,!;]|$))/gi;
+const DAY_WORD = /\b(?:weekends?|lunch(?:time)?)\b/i;
 const MENTION = new RegExp(
-  `(?:\\b${LEAD_IN}(?!one\\b)${HOUR}(?:${MERIDIEM})?\\b|\\b(?:${AT})?(?<!\\b(?:until|till|til)\\s+)(?:noon|midday|midnight)\\b|\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
+  `(?:\\b${LEAD_IN}(?!one\\b)${HOUR}(?:${MERIDIEM})?\\b|\\b(?:${AT})?(?:noon|midday|midnight)\\b|\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
     `|\\b(?:${DAYS})\\b(?:\\s+at\\s+${HOUR}(?:${MERIDIEM})?)?|\\b(?:mornings?|afternoons?|evenings?)\\b|\\b\\d{1,2}:\\d{2}\\b(?:${MERIDIEM})?` +
     `|\\b(?:${AT})?${HOUR}${MERIDIEM}|\\b(?:${AT})?(?!one\\b)${HOUR}(?=\\s+(?:${ACCEPT})\\b)|\\b${AT}${HOUR}(?=\\s*(?:[.,!?;]|$)))` +
     `(?:\\s+(?:${ACCEPT})\\b)?`,
@@ -367,7 +353,7 @@ export function yesTo(text: string, start: string, zone: string, address: string
   const plain = text.replace(/[’]/g, "'");
   const when = readBackTime(start, zone);
   const rest = plain.replace(MENTION, " ");
-  const change = CHANGE.test(plain) || WEEKEND_ASKED.test(plain) || dayDisagrees(plain, when.half === "p") ||
+  const change = CHANGE.test(plain) || DAY_WORD.test(plain.replace(GOODBYE, " ")) ||
     (plain.match(MENTION) ?? []).some((mention) => !readBackOwn(mention, when)) ||
     (address === null && /\b\d{1,2}\b/.test(rest) && !namesPlace(rest));
   return { change, rest };
@@ -415,8 +401,9 @@ const SSN_SAID = new RegExp(`${SSN_LABEL}(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?(
 // without, and refused when either reading is sensitive ("my social is O 7 8 0 ...", and the filler in "my social is 123456789, oh").
 // Fix round 1b (EN627 I3): a third reading with a stand-alone "oh" filler as no digit (numbers.ts fillerless: "my social is one two ...
 // nine, oh"), where only an SSN's own label and the platform's rule count, never the generic labels ("my number is three one two five five
-// five one two three, oh" is a phone number with a pause)
-const READINGS = [{ oh: true, filler: false }, { oh: false, filler: false }, { oh: false, filler: true }] as const;
+// five one two three, oh" is a phone number with a pause). Fix round 2 (EN629 R2): a fourth, the fillers dropped and an "oh" or O next to
+// a digit as a zero ("my social is O 7 8 0 5 1 1 2 0, oh")
+const READINGS = [{ oh: true, filler: false }, { oh: false, filler: false }, { oh: false, filler: true }, { oh: true, filler: true }] as const;
 /** The place of the nine digits after an SSN label in a reading (the generic labels' too unless `filler`). */
 function ssnLabel(read: string, filler: boolean): [number, number] | undefined {
   const at = SSN_SAID.exec(read)?.indices;
@@ -429,7 +416,7 @@ export function sensitiveSaid(said: string): boolean {
   });
 }
 /** The runs of numbers an SSN covers in one reading of the turn: the nine digits after its label, or a run the platform's rule calls an
- *  SSN. The filler reading keeps every place in the turn ("uh" for "oh"). */
+ *  SSN. The filler readings keep every place in the turn (spaces for the filler). */
 function ssnRuns(said: string, oh: boolean, filler: boolean): NumberRun[] {
   const { read, runs } = readNumbers(filler ? fillerless(said) : said, oh);
   const [start, end] = ssnLabel(read, filler) ?? [-1, -1];

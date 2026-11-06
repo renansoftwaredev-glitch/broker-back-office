@@ -2027,7 +2027,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(sent(run([...homeTimes(), turn(`call me back at 12 Main Street, ${ssn}`, 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
     });
 
-  // fix round 1 (EN626 I1): the review's 24; fix round 2 (EN629 R1): re-check 1's 17 and a busy weekend, at every read-back (9 AM, 2 PM,
+  // fix round 1 (EN626 I1): the review's 24; fix round 2 (EN629 R1): re-check 1's 17, a busy weekend and a weekend shift, at every read-back (9 AM, 2 PM,
   // Saturday 9 AM)
   it.each(["Yes, I'll be home after lunch", "Yes, I'm busy until noon", "Yes, I'm at work until noon", "Yes, I work till noon", "Yes, I'm out until noon",
     "Yes, I'm out till lunch", "Yes, anytime after lunch", "Yes, as long as it's after lunch", "Yes, preferably after lunch", "Yes, if it's after lunch",
@@ -2038,7 +2038,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
     "Yes, I won't be available until lunch", "Yes, I'm busy before lunch", "Yes, I'm at work before lunch", "Yes, I have class before lunch",
     "Yes, I won't be free until noon", "Yes, I'm busy after lunch", "Yes, I have a meeting after lunch", "Yes, I'm out after lunch", "Yes, I work after lunch",
     "Yes, I leave after lunch", "Yes, I'm gone after lunch", "Yes, I'm picking up the kids after lunch", "Yes, I won't be at work until noon",
-    "Yes, I have a busy weekend"])(
+    "Yes, I have a busy weekend", "Yes, I have a good weekend shift"])(
     "C392 fix 1 I1, fix 2 R1: %j (a lunch, noon or weekend word) books nothing on either calendar at any read-back; the model answers it", (yes) => {
       for (const s of [HOME, TWO, SAT].flatMap((slot) => [slot, { ...slot, address: false }])) {
         const call = run([turn(yes, 6_000)], context(), readBack(s).state);
