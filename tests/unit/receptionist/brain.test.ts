@@ -1813,7 +1813,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
   // C384 fix round 2 (EN614; review task-c384-review.md, re-check 1): the re-check's probe turns
   it.each(["12 Main Street #B, Chicago, IL 60601-1234", "12 Main Street, Apt #B, Chicago 60601 1234", "12 Main Street, unit number C, 60601-1234",
     "12 Main Street, Apt. No. B, Chicago, IL 60601-1234", "12 Main Street, # B, 60601-1234", "12 Main Street, suite number twelve, Chicago 60601-1234",
-    "12 Main Street, apt number, uh, B, Chicago 60601 1234"])("fix 2 R1: %j (a ZIP+4 after a unit label) is read back", (where) => {
+    "12 Main Street, apt number, uh, B, Chicago 60601 1234", "12 Main Street, suite number 1234, 60601"])("fix 2 R1: %j (a ZIP+4 after a unit label) is read back", (where) => {
     expect(run([...homeTimes(), turn(where, 4_000)]).said.at(-1)).toBe(READ_BACK_AT(where));
   });
 

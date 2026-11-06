@@ -33,6 +33,32 @@ const DIGIT_WORDS = new RegExp(`\\b(?:(?!oh\\b)${WORD}|oh(?=[\\s,.-]+${WORD}\\b)
 export const spokenDigits = (text: string) =>
   text.replace(DIGIT_WORDS, (run) => run.toLowerCase().split(/[\s,.-]+/).map((word) => WORD_DIGITS[word]).join(""));
 
+// fix round 2 (EN614 K1), for the labelled SSN check only: teens and tens words are digits too ("one twenty three forty five" reads
+// "12345"; a tens word takes the ones word after it), and "dash" or "hyphen" said between spoken digits is a dash ("one two three dash four
+// five" reads "123-45")
+const TEENS: Readonly<Record<string, string>> = {
+  ten: "10", eleven: "11", twelve: "12", thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19",
+};
+const TENS: Readonly<Record<string, string>> = { twenty: "2", thirty: "3", forty: "4", fifty: "5", sixty: "6", seventy: "7", eighty: "8", ninety: "9" };
+const SAID = `(?:${[...Object.keys(WORD_DIGITS), ...Object.keys(TEENS), ...Object.keys(TENS)].join("|")})`;
+const SAID_RUN = new RegExp(`\\b(?:(?!oh\\b)${SAID}|oh(?=[\\s,.-]+${SAID}\\b))(?:(?:\\s+(?:dash|hyphen)\\s+|[\\s,.-]+)${SAID})*\\b`, "gi");
+function saidGroup(group: string): string {
+  const words = group.split(/[\s,.-]+/);
+  let digits = "";
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    const ones = WORD_DIGITS[words[i + 1] ?? ""];
+    if (TENS[word] !== undefined && ones !== undefined && ones !== "0") {
+      digits += TENS[word] + ones;
+      i++;
+    } else digits += TENS[word] !== undefined ? `${TENS[word]}0` : (TEENS[word] ?? WORD_DIGITS[word] ?? "");
+  }
+  return digits;
+}
+/** A caller's turn with its spoken numbers as digits, teens, tens and a spoken "dash" read too. */
+export const saidDigits = (text: string) =>
+  text.replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"));
+
 const CARD_SHAPE: Readonly<Record<number, RegExp>> = {
   13: /^4/,
   15: /^3[47]/,

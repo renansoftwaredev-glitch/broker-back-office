@@ -4,7 +4,7 @@
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
-import { cardShaped, DIGIT_RUN, spokenDigits } from "./numbers";
+import { cardShaped, DIGIT_RUN, saidDigits, spokenDigits } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
@@ -169,14 +169,18 @@ const STRONG = /\b(?:(?:rather not|(?:don'?t|do not) want(?:\s+to)?)(?:\s+(?:say
 const WRONG = /\b(?:wrong|incorrect)\b/i;
 /** C384 item 3: the turn without the address it calls wrong (clauses end at a comma or a sentence's end): what follows the last clause
  *  holding "wrong" when that is an address (fix round 1, EN613 M3: "12 Main Street, sorry that's wrong, 14 Main Street" is 14 Main Street),
- *  else what comes before the first ("12 Main Street, the GPS gets it wrong"); the turn itself when no clause says it. */
+ *  else what comes before the first ("12 Main Street, the GPS gets it wrong"); the turn itself when no clause says it. Fix round 2 (EN614
+ *  R4): what follows counts only when it names a road; a unit alone joins what comes before ("14 Main Street, the 12 is wrong, apartment
+ *  4"), and anything else, a phone number among them, is never read back as the address. */
 export function withoutWrong(text: string): string {
   const clauses = text.split(/(?<=[,.;!?])/);
   const first = clauses.findIndex((clause) => WRONG.test(clause));
   if (first < 0) return text;
   const tidy = (part: string[]) => part.join("").replace(/[\s,;.!?]+$/, "").trim();
   const after = tidy(clauses.slice(clauses.findLastIndex((clause) => WRONG.test(clause)) + 1));
-  return addressTurn(after) === "address" ? after : tidy(clauses.slice(0, first));
+  const before = tidy(clauses.slice(0, first));
+  if (ROAD.test(after.replace(SAINT, " ")) && addressTurn(after) === "address") return after;
+  return unitOnly(after) && before !== "" ? `${before}, ${after}` : before;
 }
 // - A number: a digit, or a number in words (§8.7: caller turns hold them, "one twenty three Oak Drive", "one oh five"): a run of two or more
 //   words, "and" between them too ("a hundred and five"; fix round 3, EN566: "I don't have one", "No one is home", "Which one?" hold no house
@@ -273,17 +277,26 @@ export function numberBeyond(text: string, address: string): boolean {
 // read-back's own date is its own ("Yes, the 14th", "Yes, Saturday, November 14 at 9 AM"); an "it works" phrase is set aside with its time
 const DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight";
 const MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december";
+// Fix round 2 (EN614 R2, R3): the week, month and lunch words too ("the following week", "this weekend", "after lunch", "in two weeks", "the
+// next day", "the end of the week"); later, earlier and sooner never after "you" or before "than" or "the better" ("see you later", "the
+// sooner the better"); "make it", "how about", "rather" and "prefer" only before a time (MENTION's lead-ins, below: "I can make it at 9"
+// to a 9 AM read-back is a yes); "unless" is no change ("unless something comes up")
 const CHANGE = new RegExp(
-  "\\b(?:move|reschedule|push|change|instead|later|earlier|sooner|next week|week after|how about|what about|rather|prefer|unless|half past|" +
-    `quarter (?:past|to|after|till)|(?:another|different|other)\\s+(?:day|time|date))\\b|\\bmake it\\s+(?=\\d|(?:a|an|the|at|on|for|in|${DIGIT_WORD}|${DAYS})\\b)`,
+  "\\b(?:move|reschedule|push|change|instead|following|weekends?|lunch|lunchtime|week after|day after|next (?:day|week|month|year)|" +
+    "end of (?:the|this|next) (?:week|month)|(?:days?|weeks?|months?) from|in (?:a|an|one|two|three|four|five|six|a couple of|a few|\\d+) (?:days?|weeks?|months?)|" +
+    "half past|quarter (?:past|to|after|till)|(?:another|different|other)\\s+(?:day|time|date|week|month))\\b" +
+    "|(?<!\\byou\\s)\\b(?:later|earlier|sooner)\\b(?!\\s+(?:than|the\\s+better)\\b)",
   "i",
 );
 const MERIDIEM = "\\s*(?:[ap]\\.?m\\b\\.?|o'?clock\\b)";
 const ACCEPT = "works?(?:\\s+for\\s+(?:me|us))?|is\\s+(?:fine|good|great|perfect|ok|okay|better)|sounds\\s+good|would\\s+(?:be\\s+)?(?:work|fine|good|great|better|perfect)";
 const AT = "(?:at|after|before|until|till|by|around)\\s+";
+// fix round 2 (EN614 R3): a time after "make it", "how about", "could it be", "rather", "prefer" or "do" is a time named ("Yes, make it
+// 10", "Yes, I can make it at 9"); noon and midday are 12 PM, midnight 12 AM (R2)
+const LEAD_IN = "(?:make it|how about|what about|(?:can|could) (?:we|you) do|(?:can|could|would) it be|rather|prefer|try|do)\\s+(?:at\\s+|for\\s+)?";
 const MENTION = new RegExp(
-  `(?:\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
-    `|\\b(?:${DAYS})\\b(?:\\s+at\\s+${HOUR}(?:${MERIDIEM})?)?|\\b(?:morning|afternoon|evening)\\b|\\b\\d{1,2}:\\d{2}\\b(?:${MERIDIEM})?` +
+  `(?:\\b${LEAD_IN}(?!one\\b)${HOUR}(?:${MERIDIEM})?\\b|\\b(?:${AT})?(?:noon|midday|midnight)\\b|\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
+    `|\\b(?:${DAYS})\\b(?:\\s+at\\s+${HOUR}(?:${MERIDIEM})?)?|\\b(?:mornings?|afternoons?|evenings?)\\b|\\b\\d{1,2}:\\d{2}\\b(?:${MERIDIEM})?` +
     `|\\b(?:${AT})?${HOUR}${MERIDIEM}|\\b(?:${AT})?(?!one\\b)${HOUR}(?=\\s+(?:${ACCEPT})\\b)|\\b${AT}${HOUR}(?=\\s*(?:[.,!?;]|$)))` +
     `(?:\\s+(?:${ACCEPT})\\b)?`,
   "gi",
@@ -308,8 +321,10 @@ function readBackOwn(mention: string, when: ReadBackTime): boolean {
   if (date !== null) return (date[1] === undefined || date[1] === when.month) && Number(date[2]) === when.day;
   const named = DAY_SAID.exec(said)?.[0];
   if (named !== undefined && named !== when.weekday) return false;
-  const part = /\b(?:morning|afternoon|evening)\b/.exec(said)?.[0];
+  const part = /\b(morning|afternoon|evening)s?\b/.exec(said)?.[1];
   if (part !== undefined && (part === "morning") !== (when.half === "a")) return false;
+  const noon = /\b(noon|midday|midnight)\b/.exec(said)?.[1];
+  if (noon !== undefined) return when.hour === 12 && when.minute === 0 && when.half === (noon === "midnight" ? "a" : "p");
   const clock = CLOCK.exec(said);
   if (clock === null) return true;
   const saidHalf = /\b([ap])\.?m\b/.exec(said)?.[1];
@@ -350,15 +365,18 @@ export const sameAddress = (a: string, b: string) => addressKey(a) === addressKe
 // C384 (review M4, N5): read with its spoken digits as digits (spokenDigits: "my social is one two three ..."); a street named Social is no
 // label ("123 Social Street"). Fix round 1 (EN613 I1, I2): nine digits are refused only after a label (FR8's rule: "my number is 123456789";
 // "Chicago 606011234", a ZIP+4, is read back), and in any grouping of digits, words or both ("123 456 789", "1-2-3-4-5-6-7-8-9", "oh seven
-// eight ..."), never run on into a tenth (a phone number). ponytail: "dash" said as a word and tens words ("one twenty three") are not read
-const SSN_LABEL = "\\b(?:ssn|ss#|social(?:\\s+security)?|soc\\.?\\s?sec\\.?|number|num|id|itin)\\b|\\bno\\.|#";
-const SSN_SAID = new RegExp(
-  `(?:${SSN_LABEL})(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?(?:\\d{3}[\\s.-]?\\d{2}[\\s.-]?\\d{4}(?!\\d)|(?:\\d[\\s.,-]*){8}\\d(?![.-]?\\s?\\d))`,
-  "i",
-);
+// eight ..."), never run on into a tenth (a phone number). Fix round 2 (EN614 R1, K1): only an SSN's own label (ssn, social, soc sec, itin)
+// reaches its digits across a few words; the generic ones (number, id, no., #) take only the digits right after them, as FR8's label rule
+// does, so "unit number C, 60601-1234" and "#B, Chicago, IL 60601-1234" are read back; and the label rule reads "dash" said as a word and
+// teens and tens words (numbers.ts saidDigits: "one twenty three dash forty five dash sixty seven eighty nine")
+const SSN_LABEL = "(?:\\b(?:ssn|social(?:\\s+security)?|soc\\.?\\s?sec\\.?|itin)\\b|\\bss#)";
+const ID_LABEL = "(?:\\b(?:number|num|id)\\b|\\bno\\.|#)(?:'s|\\s+is)?[\\s:#.=-]{0,3}";
+const NINE_DIGITS = "(?:\\d{3}[\\s.-]?\\d{2}[\\s.-]?\\d{4}(?!\\d)|(?:\\d[\\s.,-]*){8}\\d(?![.-]?\\s?\\d))";
+// after a generic label a comma parts two numbers ("suite number 1234, 60601"), unless the groups are an SSN's 3-2-4
+const ID_DIGITS = "(?:\\d{3}[\\s.,-]{0,2}\\d{2}[\\s.,-]{0,2}\\d{4}(?!\\d)|(?:\\d[\\s.-]*){8}\\d(?![.-]?\\s?\\d))";
+const SSN_SAID = new RegExp(`${SSN_LABEL}(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?${NINE_DIGITS}|${ID_LABEL}${ID_DIGITS}`, "i");
 export function sensitiveSaid(said: string): boolean {
-  const text = spokenDigits(said);
-  return findSensitive(text) !== null || SSN_SAID.test(text);
+  return findSensitive(spokenDigits(said)) !== null || SSN_SAID.test(saidDigits(said));
 }
 // fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
 // (the way a card is read). ponytail: an unspaced "42424242" still reads back, as a phone number would. Fix round 2 (EN605 R1-1): a card
