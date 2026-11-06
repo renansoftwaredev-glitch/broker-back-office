@@ -1835,6 +1835,15 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(sent(afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`))).toEqual([]);
     });
 
+  it("fix 2b K1 (EN615): an SSN said with tens words or a spoken dash is stored masked; a phone number or a time in words is stored as before", () => {
+    const stored = (said: string) => run([...homeTimes(), turn(said, 4_000)]).state.turns.findLast((t) => t.who === "caller")!.text;
+    expect(stored("12 Main Street, social one twenty three forty five sixty seven eighty nine")).toBe("12 Main Street, social [number]");
+    expect(stored("12 Main Street, my social is one two three dash four five dash six seven eight nine")).toBe("12 Main Street, my social is [number]");
+    expect(stored("12 Main Street, my number is four one five, five five five, twelve thirty four")).toBe("12 Main Street, my number is [number], twelve thirty four");
+    expect(stored("12 Main Street, Chicago, six oh six oh one dash one two three four")).toBe("12 Main Street, Chicago, [number] dash [number]");
+    expect(run([turn("Can you come at eleven forty five?", 0)]).state.turns.at(-1)!.text).toBe("Can you come at eleven forty five?");
+  });
+
   it("fix 2 K1: a phone number or a ZIP+4 said in words, with dash or tens words, is still read back", () => {
     for (const where of ["12 Main Street, my number is four one five, five five five, twelve thirty four", "12 Main Street, my number is three one two dash five five five dash zero one zero zero",
       "12 Main Street, Chicago, six oh six oh one dash one two three four", "12 Main Street, my number is three one two five five five zero one zero zero"])
