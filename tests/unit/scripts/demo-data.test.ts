@@ -5,6 +5,9 @@ import { CHECK_KEYS, CHECK_LABELS } from "@/lib/business-audit/checks";
 import { applyAuditToDraft, auditForProposal } from "@/lib/business-audit/for-proposal";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
 import type { AuditDetail, AuditEvidence, AuditFinding } from "@/lib/business-audit/load";
+import type { SavedInterview } from "@/lib/business-audit/interview";
+import { READINESS_WORDS } from "@/lib/business-audit/readiness";
+import { answersFinishSchema, answersReadSchema, answersSaveSchema, PACK_BUSINESS_TYPES } from "@/lib/business-audit/readiness-registry";
 import { auditFactsCheck, buildAuditReport } from "@/lib/business-audit/report";
 import { type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
@@ -32,10 +35,12 @@ import {
   DEMO_SOURCE,
   DEMO_STAFF,
   DEMO_WEEK,
+  type DemoAuditPlan,
   type DemoClient,
   type DemoRunStep,
   type DemoRunTask,
   demoAudit,
+  demoReadiness,
   demoCalendars,
   demoConversations,
   demoFolders,
@@ -937,37 +942,40 @@ describe("demoCalendars", () => {
 // Audit Task 16 (refresh G6): Trifecta (Demo)'s prospect Lumen Aesthetics (Demo), a fictional med spa, with an audit built from the JSON
 // fixture by the real rules and no service; the seed freezes its report and saves a proposal draft that uses it. Here the plan is read as
 // the review reads the stored rows (an AuditDetail), so the report and the draft are the ones the seed makes.
+// A demo audit plan's rows as getAudit shapes them: the evidence by its index as its id
+function auditDetail(a: DemoAuditPlan): AuditDetail {
+  const ev = (i: number): AuditEvidence => {
+    const e = a.evidence[i]!;
+    return { id: i + 1, kind: e.kind, url: e.url, pages: e.pages ?? [], capturedAt: e.captured_at, quote: e.quote, note: e.note, file: e.screenshot };
+  };
+  const findings: AuditFinding[] = a.findings.map((f, i) => ({
+    id: i + 1, check: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: null,
+    evidence: f.evidence.map(ev), tool: f.tool ? { name: (f.tool as { name: string }).name, catalog: (f.tool as { catalog: string | null }).catalog } : null,
+  }));
+  return {
+    id: 1, url: a.audit.url, status: "review", packKey: a.audit.packKey, placeId: a.audit.placeId, city: a.audit.city, startedAt: a.audit.startedAt, reviewedAt: null,
+    requestedBy: null, company: a.company.name, domain: a.company.domain, deal: { id: 1, name: a.deal.name },
+    checks: a.checks.map((c) => ({ key: c.key, label: CHECK_LABELS[c.key], status: c.status, reason: null, reasonCode: c.reason })),
+    automated: { done: 9, total: 9 },
+    parts: CHECK_KEYS.map((key) => ({ key, label: CHECK_LABELS[key], findings: findings.filter((f) => f.check === key) })).filter((p) => p.findings.length > 0),
+    dismissed: [],
+    people: { tests: [], observations: {}, phones: [a.contact.phone], texting: false, profiles: [], pagesRead: 3 },
+    report: null,
+  };
+}
+const roiOf = (key: string) => {
+  const p = packs.find((x) => x.key === key)!;
+  return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
+};
+
 describe("demoAudit", () => {
   const now = new Date("2026-10-24T16:00:00Z");
   const clients = generateDemo({ seed: 2026, now, packs });
   const trifecta = client(clients, "trifecta");
   const a = demoAudit(trifecta, now)!;
   const zone = trifecta.timezone;
-  // the rows as getAudit shapes them: the evidence by its index as its id
-  const detail = (): AuditDetail => {
-    const ev = (i: number): AuditEvidence => {
-      const e = a.evidence[i]!;
-      return { id: i + 1, kind: e.kind, url: e.url, pages: e.pages ?? [], capturedAt: e.captured_at, quote: e.quote, note: e.note, file: e.screenshot };
-    };
-    const findings: AuditFinding[] = a.findings.map((f, i) => ({
-      id: i + 1, check: f.check_key, key: f.key, kind: f.kind, severity: f.severity, sentence: f.sentence, measuredAt: f.measured_at, reason: null,
-      evidence: f.evidence.map(ev), tool: f.tool ? { name: (f.tool as { name: string }).name, catalog: (f.tool as { catalog: string | null }).catalog } : null,
-    }));
-    return {
-      id: 1, url: a.audit.url, status: "review", packKey: a.audit.packKey, placeId: a.audit.placeId, city: a.audit.city, startedAt: a.audit.startedAt, reviewedAt: null,
-      requestedBy: null, company: a.company.name, domain: a.company.domain, deal: { id: 1, name: a.deal.name },
-      checks: a.checks.map((c) => ({ key: c.key, label: CHECK_LABELS[c.key], status: c.status, reason: null, reasonCode: c.reason })),
-      automated: { done: 9, total: 9 },
-      parts: CHECK_KEYS.map((key) => ({ key, label: CHECK_LABELS[key], findings: findings.filter((f) => f.check === key) })).filter((p) => p.findings.length > 0),
-      dismissed: [],
-      people: { tests: [], observations: {}, phones: [a.contact.phone], texting: false, profiles: [], pagesRead: 3 },
-      report: null,
-    };
-  };
-  const roi = (() => {
-    const p = packs.find((x) => x.key === "med-spa")!;
-    return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
-  })();
+  const detail = () => auditDetail(a);
+  const roi = roiOf("med-spa");
   const built = buildAuditReport({
     audit: detail(), pack: roi, audit_block: INDUSTRY_AUDITS["med-spa"] ?? null, catalog: CATALOG, modules: MODULES, prepared_by: "Trifecta Demo", show_estimates: {},
     today: localDate(now, zone), zone,
@@ -1036,5 +1044,86 @@ describe("demoAudit", () => {
     for (const check of person) expect(["response", "reviews", "booking"]).toContain(check);
     for (const f of a.findings.filter((x) => x.origin === "automatic")) expect(["response", "reviews"], f.key).not.toContain(f.check_key);
     expect(a.findings.every((f) => f.origin === "automatic" || f.origin === "person")).toBe(true);
+  });
+});
+
+// Task AR-6 (ai-readiness-spec.md revision 2.1, §16, §18, §19): Trifecta (Demo)'s fictional Florida HVAC prospect, whose audit is built as
+// demoAudit's is and whose owner interview is finished (the med-spa prospect cannot take one, BA009). The seed saves the interview through
+// the save definer as the demo owner and freezes the report with the switch on and no evidence page; here the same report is built from the
+// plan, as the review reads the stored rows and the interview.
+describe("demoReadiness", () => {
+  const now = new Date("2026-10-24T16:00:00Z");
+  const clients = generateDemo({ seed: 2026, now, packs });
+  const trifecta = client(clients, "trifecta");
+  const r = demoReadiness(trifecta, now)!;
+  const zone = trifecta.timezone;
+  // the interview as getInterview reads the row the definer leaves: finished, both ticks, the answers through the read schema
+  const interview: SavedInterview = {
+    status: "done", businessType: null, how: r.interview.how, ownerAgreed: true, notHealth: true, answers: answersReadSchema.parse(r.interview.answers),
+    savedAt: now.toISOString(), finishedAt: now.toISOString(),
+  };
+  const build = (modules = MODULES) => buildAuditReport({
+    audit: auditDetail(r), pack: roiOf("hvac"), audit_block: INDUSTRY_AUDITS.hvac ?? null, catalog: CATALOG, modules, prepared_by: "Trifecta Demo", show_estimates: {},
+    today: localDate(now, zone), zone, include_evidence_page: false, interview, show_readiness_figures: true,
+  });
+
+  test("the demo Trifecta account has one fictional Florida HVAC prospect at Discovery held, with a finished interview the save would take", () => {
+    expect(clients.filter((c) => c.key !== "trifecta").map((c) => demoReadiness(c, now))).toEqual(clients.filter((c) => c.key !== "trifecta").map(() => null));
+    expect([r.deal.stage, r.deal.custom.industry, r.audit.packKey, r.interview.how]).toEqual(["discovery_held", "HVAC", "hvac", "phone"]);
+    expect(r.company.name).toMatch(/ \(Demo\)$/);
+    expect(r.company.name).not.toBe(demoAudit(trifecta, now)!.company.name);
+    expect(r.audit.city).toMatch(/, FL$/);
+    // made up: a .example site, an example.com email, a phone in the fictional 555-0100 to 555-0199 range under a Florida area code
+    const urls = [r.audit.url, ...r.evidence.flatMap((e) => [e.url, ...(e.pages ?? [])]).filter((u): u is string => u !== null)];
+    for (const url of urls) expect(new URL(url).hostname, url).toMatch(/\.example$/);
+    expect(r.company.domain).toMatch(/\.example$/);
+    expect(r.contact.email).toMatch(/@example\.com$/);
+    expect(r.contact.phone).toMatch(/^\+1(239|305|321|352|386|407|561|727|754|772|786|813|850|863|904|941|954)5550(1\d\d)$/);
+    for (const t of r.tests) expect(t.toNumber).toBe(r.contact.phone);
+    for (const f of r.findings) expect(claimProblems(f.sentence), f.sentence).toEqual([]);
+    // what Save and finish checks before the definer: the save schema (no key the interview does not ask) and the finish rules for HVAC
+    expect(answersSaveSchema.safeParse(r.interview.answers).success).toBe(true);
+    expect(answersFinishSchema(PACK_BUSINESS_TYPES.hvac!).safeParse(r.interview.answers).error?.issues ?? []).toEqual([]);
+  });
+
+  test("its report, with the switch on and no evidence page, passes its check and page 2 prints every section and the hours", () => {
+    const built = build();
+    expect(built.blockers).toEqual([]);
+    const report = built.report!;
+    expect(auditFactsCheck(report)).toEqual([]);
+    expect(report.lacks.length).toBeGreaterThanOrEqual(3);
+    expect(report.evidence_page).toBeNull();
+    const p = report.readiness!;
+    expect(p.shown).toBe(true);
+    // Before we start at its cap with its overflow line; a line in each of the three windows; the groundwork with its fix and a line
+    expect(p.before_we_start.fixes).toHaveLength(4);
+    expect(p.before_we_start.more).toMatch(/^and \d+ more setup steps? we go through with you$/);
+    for (const key of ["first_30", "days_31_60", "days_61_90"] as const) expect(p.windows.find((w) => w.key === key)!.lines.length, key).toBeGreaterThan(0);
+    expect(p.windows.find((w) => w.key === "after_90")!.lines).toEqual([]);
+    expect(p.groundwork.heading).toBe(READINESS_WORDS.groundwork);
+    expect(p.groundwork.fixes.length).toBeGreaterThan(0);
+    expect(p.groundwork.lines.length).toBeGreaterThan(0);
+    expect(p.more_tasks).toBeNull(); // every task prints, so the groundwork's line is not cut
+    // the switch's hours and money, each labelled Assumption
+    expect(p.hours?.tile).toMatch(/^By day 90: about \d+–\d+ hours a month back \(Assumption\)$/);
+    expect(p.money?.text).toMatch(/^That time is worth about \$\d+ to \$\d+ a month at your \$\d+(\.\d\d)? an hour \(Assumption\)\.$/);
+    expect(p.tile.groundwork).toBe(1);
+  });
+
+  // lane 1's receptionist may ship first (MODULES.ai_agents live builds B1): the three windows each still hold a line
+  test("with the receptionist built, page 2 still has a line in each of the three windows and the groundwork", () => {
+    const p = build({ ...MODULES, ai_agents: { ...MODULES.ai_agents, status: "live", delivered_on: "trifecta", evidence: "src/lib/receptionist" } }).report!.readiness!;
+    for (const key of ["first_30", "days_31_60", "days_61_90"] as const) expect(p.windows.find((w) => w.key === key)!.lines.length, key).toBeGreaterThan(0);
+    expect(p.groundwork.lines.length).toBeGreaterThan(0);
+  });
+
+  test("every date is relative to now, in the account's zone: the start before the calls, the calls before now", () => {
+    for (const iso of NOWS) {
+      const later = demoReadiness(client(generateDemo({ seed: 2026, now: iso, packs }), "trifecta"), iso)!;
+      expect(Date.parse(later.audit.startedAt)).toBeLessThan(Math.min(...later.tests.map((t) => Date.parse(t.placedAt))));
+      for (const t of later.tests) expect(Date.parse(t.placedAt)).toBeLessThan(iso.getTime());
+      for (const t of later.tests) if (t.checkedUntil) expect(Date.parse(t.checkedUntil)).toBeLessThanOrEqual(iso.getTime());
+      for (const o of later.observations) expect(Date.parse(o.seen_at)).toBeLessThan(iso.getTime());
+    }
   });
 });
