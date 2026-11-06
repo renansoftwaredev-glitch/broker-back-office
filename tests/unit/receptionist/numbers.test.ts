@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardScan, isCardRun, maskVoice } from "@/lib/receptionist/numbers";
+import { cardScan, isCardRun, maskVoice, saidDigits } from "@/lib/receptionist/numbers";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §8.7, NI4): masking a caller's numbers, and card runs (length, first digits, Luhn last).
 
@@ -24,6 +24,14 @@ describe("maskVoice", () => {
     expect(maskVoice("can you come at 2:30 or 10:30?")).toBe("can you come at 2:30 or 10:30?");
     expect(maskVoice("two or three units, 12 years old")).toBe("two or three units, 12 years old");
     expect(maskVoice("one two")).toBe("one two");
+  });
+});
+
+// C392 (EN625 K2; fix round 1, EN626 m1): "oh" or O is a zero only as a word of its own, never the end of a word ("studio 5", "Ohio 43215")
+describe("saidDigits: 'oh' or O as a zero", () => {
+  it("reads oh or O next to a digit as a zero, and leaves a word that ends in o", () => {
+    expect(saidDigits("my social is O 7 8 0 5 1 1 2 0")).toBe("my social is 07 8 0 5 1 1 2 0");
+    expect(saidDigits("studio 5, Ohio 43215, Toledo 1")).toBe("studio 5, Ohio 43215, Toledo 1");
   });
 });
 
