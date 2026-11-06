@@ -122,7 +122,8 @@ describe("what the caller says, read by code first", () => {
   // C392 (EN625 K9; fix round 1, EN626 m1): only a "but" that accepts the time after "later than I hoped" and ends the turn disputes nothing
   it("correctsAddress: 'later than I hoped but fine' is no correction; any other 'but', or a move, is one", () => {
     expect(correctsAddress("Yes, that's later than I hoped but fine")).toBe(false);
-    for (const text of ["Yes, that's later but fine", "Yes, but it's 14 Elm", "Yes, I moved, that's later than I hoped but fine", "Yes, it's my new place now"])
+    for (const text of ["Yes, that's later but fine", "Yes, but it's 14 Elm", "Yes, I moved, that's later than I hoped but fine", "Yes, it's my new place now",
+      "Yes, that's my old address", "Yes, we relocated", "Yes, I live somewhere else now"])
       expect(correctsAddress(text), text).toBe(true);
   });
   it("the voice topic test passes the words of active service names (I1)", () => {

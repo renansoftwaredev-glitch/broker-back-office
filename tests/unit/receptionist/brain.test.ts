@@ -1983,10 +1983,10 @@ describe("C345: the address before the read-back on a customer-address calendar"
 
   const TWO: Slot = { ...HOME, start: "2026-11-03T20:00:00.000Z" }; // Tuesday at 2 PM in Chicago
   const SAT: Slot = { ...HOME, start: "2026-11-07T15:00:00.000Z" }; // Saturday, November 7 at 9 AM in Chicago
-  // C392 fix round 1 (EN626 I1): "at work until noon" books a read-back at noon or later and goes to the model at 9 AM (below)
-  it.each([["Yes, have a nice weekend", HOME], ["Yes, thanks, have a good weekend", HOME], ["Yes, I'll be home after lunch", TWO], ["Yes, see ya later", HOME],
-    ["Yes, I'll be there, I'm at work until noon", TWO], ["Yes, enjoy your weekend", SAT], ["Yes, anytime after lunch", TWO], ["Yes, I'll be home until noon", HOME],
-    ["Yes, ideally before lunch", HOME]] as const)("C392 S5: %j (a genuine yes) books the time read back on either calendar", (yes, slot) => {
+  // C392 fix round 2 (EN629 R1): only the goodbyes book; every lunch or noon word goes to the model, as on 8a7536ee (below), the brief's
+  // "Yes, I'll be home after lunch" and "Yes, I'll be there, I'm at work until noon" among them
+  it.each([["Yes, have a nice weekend", HOME], ["Yes, have a nice weekend", SAT], ["Yes, thanks, have a good weekend", HOME], ["Yes, see ya later", HOME],
+    ["Yes, enjoy your weekend", SAT]] as const)("C392 S5: %j (a goodbye) books the time read back on either calendar", (yes, slot) => {
     expect(tools(run([turn(yes, 6_000)], context(), readBack(slot).state).commands)).toEqual([{ name: "book", input: { choice: 1 }, slot, address: "12 Main Street" },
       { name: "set_field", input: { key: "contact.service_address", value: "12 Main Street" } }]);
     const shop = { ...slot, address: false };
@@ -2027,20 +2027,25 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(sent(run([...homeTimes(), turn(`call me back at 12 Main Street, ${ssn}`, 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
     });
 
-  it.each([["Yes, I'll be home after lunch", HOME], ["Yes, I'm busy until noon", HOME], ["Yes, I'm at work until noon", HOME], ["Yes, I work till noon", HOME],
-    ["Yes, I'm out until noon", HOME], ["Yes, I'm out till lunch", HOME], ["Yes, anytime after lunch", HOME], ["Yes, as long as it's after lunch", HOME],
-    ["Yes, preferably after lunch", HOME], ["Yes, if it's after lunch", HOME], ["Yes, I'm free after lunch", HOME], ["Yes, I get home at lunch", HOME],
-    ["Yes, I'm free this weekend", HOME], ["Yes, I'm only free on weekends", HOME], ["Yes, I'm only home on the weekend", HOME],
-    ["Yes, I'll be there, I'm at work until noon", HOME], ["Yes, but I'm busy until noon", HOME], ["Yes, but only after lunch", HOME],
-    ["Yes, ideally before lunch", TWO], ["Yes, I'll be home before lunch", TWO], ["Yes, I'll be home until noon", TWO], ["Yes, I'm home till noon", TWO],
-    ["Yes, I'm away this weekend", SAT], ["Yes, see you after the weekend", SAT]] as const)(
-    "C392 fix 1 I1: %j (the caller's day rules the time out) books nothing on either calendar; the model answers it", (yes, slot) => {
-      for (const s of [slot, { ...slot, address: false }]) {
+  // fix round 1 (EN626 I1): the review's 24; fix round 2 (EN629 R1): re-check 1's 17 and a busy weekend, at every read-back (9 AM, 2 PM,
+  // Saturday 9 AM)
+  it.each(["Yes, I'll be home after lunch", "Yes, I'm busy until noon", "Yes, I'm at work until noon", "Yes, I work till noon", "Yes, I'm out until noon",
+    "Yes, I'm out till lunch", "Yes, anytime after lunch", "Yes, as long as it's after lunch", "Yes, preferably after lunch", "Yes, if it's after lunch",
+    "Yes, I'm free after lunch", "Yes, I get home at lunch", "Yes, I'm free this weekend", "Yes, I'm only free on weekends", "Yes, I'm only home on the weekend",
+    "Yes, I'll be there, I'm at work until noon", "Yes, but I'm busy until noon", "Yes, but only after lunch", "Yes, ideally before lunch",
+    "Yes, I'll be home before lunch", "Yes, I'll be home until noon", "Yes, I'm home till noon", "Yes, I'm away this weekend", "Yes, see you after the weekend",
+    "Yes, I won't be home until noon", "Yes, I can't be home till noon", "Yes, nobody's home until noon", "Yes, my wife won't be home until noon",
+    "Yes, I won't be available until lunch", "Yes, I'm busy before lunch", "Yes, I'm at work before lunch", "Yes, I have class before lunch",
+    "Yes, I won't be free until noon", "Yes, I'm busy after lunch", "Yes, I have a meeting after lunch", "Yes, I'm out after lunch", "Yes, I work after lunch",
+    "Yes, I leave after lunch", "Yes, I'm gone after lunch", "Yes, I'm picking up the kids after lunch", "Yes, I won't be at work until noon",
+    "Yes, I have a busy weekend"])(
+    "C392 fix 1 I1, fix 2 R1: %j (a lunch, noon or weekend word) books nothing on either calendar at any read-back; the model answers it", (yes) => {
+      for (const s of [HOME, TWO, SAT].flatMap((slot) => [slot, { ...slot, address: false }])) {
         const call = run([turn(yes, 6_000)], context(), readBack(s).state);
-        expect(tools(call.commands), `address ${s.address}`).toEqual([]);
+        expect(tools(call.commands), `${s.start} address ${s.address}`).toEqual([]);
         // "free" is a price to the money rule (moneyQuestion), as on 8a7536ee: code passes the call to a person, never the model
-        if (/\bfree\b/.test(yes)) expect(call.said.at(-1), `address ${s.address}`).toBe(LINES.transfer);
-        else expect(asks(call.commands), `address ${s.address}`).toHaveLength(1);
+        if (/\bfree\b/.test(yes)) expect(call.said.at(-1), `${s.start} address ${s.address}`).toBe(LINES.transfer);
+        else expect(asks(call.commands), `${s.start} address ${s.address}`).toHaveLength(1);
       }
     });
 
@@ -2077,6 +2082,28 @@ describe("C345: the address before the read-back on a customer-address calendar"
       expect(yes.state.address).toBeNull();
       expect(sent(run([...homeTimes(), turn(`call me back at 12 Main Street, ${ssn}`, 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
     });
+
+  // C392 fix round 2 (EN629 R2; re-check 1): "oh" filler shapes the filler reading missed, and a zero said before a filler
+  it.each(["my social is oh, one two three four five six seven eight nine", "my social is one two three, oh, four five, six seven eight nine",
+    "my social is 123, oh, 45 6789", "my social is O 7 8 0 5 1 1 2 0, oh", "my social is oh seven eight oh five one one two oh, oh"])(
+    "C392 fix 2 R2: %j (an SSN with an 'oh' filler) is refused, never held, booked or written, and stored masked", (ssn) => {
+      const call = run([...homeTimes(), turn(`12 Main Street, ${ssn}`, 4_000)]);
+      expect(call.said.slice(1)).toEqual([LINES.address, LINES.address]);
+      expect(call.state.address).toBeNull();
+      expect(call.state.turns.findLast((t) => t.who === "caller")!.text).toBe("12 Main Street, my social is [number]");
+      const yes = afterYes("12 Main Street", `Yes, but it's 14 Main Street, ${ssn}`);
+      expect(sent(yes)).toEqual([]);
+      expect(yes.state.address).toBeNull();
+      expect(sent(run([...homeTimes(), turn(`call me back at 12 Main Street, ${ssn}`, 4_000)]))).toEqual([{ name: "take_message", input: {} }]);
+    });
+
+  it("C392 fix 2 R3: a yes that calls the address old, or says the caller relocated or lives somewhere else, asks for the address", () => {
+    for (const yes of ["Yes, that's my old address", "Yes, we relocated", "Yes, I live somewhere else now", "Yes, I live elsewhere now"]) {
+      const asked = afterYes("12 Main Street", yes);
+      expect(sent(asked), yes).toEqual([]);
+      expect(asked.said.at(-1), yes).toBe(LINES.address);
+    }
+  });
 
   it("C392 fix 1b I3: a phone number with a pause before its last 'oh', after a generic label, is still read back", () => {
     for (const where of ["12 Main Street, my number is three one two five five five one two three, oh", "12 Main Street, my cell is 312 555 0100, oh, and the gate code is 1234"])
