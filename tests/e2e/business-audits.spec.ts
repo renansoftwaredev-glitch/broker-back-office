@@ -4,7 +4,7 @@ import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/ant
 import { MARKER, type PlacesMock, startPlacesMock } from "../integration/mocks/places";
 import { type SiteMock, startSiteMock } from "../integration/mocks/site";
 import { ANTHROPIC_MOCK_PORT, AUDIT_SITE_MOCK_PORT, PLACES_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa, menuAction } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, menuAction, PAGE_LOAD_MS } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, putOnPlan } from "./users";
 
 // The audit screens (Audit Task 8). This spec's own owner, a staff member assigned to the agency's own ai-agency account and one assigned to
@@ -135,22 +135,25 @@ test.describe.serial("audits", () => {
   });
 
   test("a dismissed finding needs a reason, leaves the list and can be opened again", async ({ page }) => {
+    test.setTimeout(60_000); // C380: a sign-in and three waits on the server, each a page load's time; 25 s to over 30 s at 3x CPU load
     await loginWithMfa(page, owner);
     await open(page, auditPath);
     const found = page.getByRole("region", { name: "What we found" });
     await found.getByRole("button", { name: `Dismiss: ${BOOKING}` }).click();
     await expect(page.getByLabel("Why is this wrong?")).toBeFocused();
+    // C380: the reason's error waits on a server action; the dismissed list and the reopened finding on a server action and then the whole
+    // audit page read again (router.refresh): a page's data after a click, which under load in `next dev` went past the 5 s a UI change gets.
     await found.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await expect(found.getByText("Say why, in 3 to 300 characters")).toBeVisible();
+    await expect(found.getByText("Say why, in 3 to 300 characters")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await page.getByLabel("Why is this wrong?").fill("The booking page is linked in the footer");
     await found.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await expect(found.getByText("Dismissed (1)")).toBeVisible();
+    await expect(found.getByText("Dismissed (1)")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(page.getByRole("region", { name: "Online booking and after-hours" }).getByText(BOOKING)).toHaveCount(0);
     await found.getByText("Dismissed (1)").click();
     await expect(found).toContainText("Why: The booking page is linked in the footer");
     await axe(page);
     await found.getByRole("button", { name: `Open again: ${BOOKING}` }).click();
-    await expect(page.getByRole("region", { name: "Online booking and after-hours" }).getByText(BOOKING)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Online booking and after-hours" }).getByText(BOOKING)).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(found.getByText(/Dismissed \(/)).toHaveCount(0);
   });
 
@@ -321,7 +324,7 @@ test.describe.serial("audits", () => {
     await found.getByRole("button", { name: `Dismiss: ${GLOW_BOOKING}` }).click();
     await page.getByLabel("Why is this wrong?").fill("They book by phone on purpose");
     await found.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await expect(found.getByText("Dismissed (1)")).toBeVisible();
+    await expect(found.getByText("Dismissed (1)")).toBeVisible({ timeout: PAGE_LOAD_MS }); // C380: a server action, then the page read again
     const review = page.getByRole("region", { name: "Review and freeze the report" });
     await expect(review.getByRole("heading", { name: /^Business check: Glow Med Spa/ })).toBeVisible();
     await expect(review).not.toContainText("a month at stake"); // the assumption-based gain stays hidden until shown
