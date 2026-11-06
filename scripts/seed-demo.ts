@@ -14,6 +14,8 @@
 // Workflows (seedWorkflows): the templates each client's pack installed are switched on by the demo owner as the Workflows page does, and
 // their sample runs (demoWorkflows) are written with the service role, every message as "Demo: not sent". Last, the seed reads Agency HQ as
 // the demo owner and stops unless "Workflow failing" is on exactly the client with the failed sample run.
+// Audits (seedAudit, seedReadiness): Trifecta (Demo)'s two prospects, each frozen as Freeze report does; the HVAC prospect's owner interview
+// is saved through the save definer as the demo owner, and its report shows page 2 with Show hours and money back on (docs/demo.md "Audit").
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +26,9 @@ import { addLenderDirectory } from "@/lib/data/lenders";
 import { parseDefinition, type WorkflowNode } from "@/lib/automation/definition";
 import { applyAuditToDraft, loadAuditForProposal } from "@/lib/business-audit/for-proposal";
 import { INDUSTRY_AUDITS } from "@/lib/business-audit/industries";
+import type { SavedInterview } from "@/lib/business-audit/interview";
 import { getAudit } from "@/lib/business-audit/load";
+import { answersFinishSchema, answersReadSchema, type BusinessType, PACK_BUSINESS_TYPES } from "@/lib/business-audit/readiness-registry";
 import { buildAuditReport } from "@/lib/business-audit/report";
 import { connectionProviders, neededConnectors, type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
@@ -55,11 +59,13 @@ import {
   DEMO_SOURCE,
   DEMO_STAFF,
   DEMO_WEEK,
+  type DemoAuditPlan,
   type DemoClient,
   type DemoRunStep,
   type DemoWorkflowPlan,
   demoAudit,
   demoCalendars,
+  demoReadiness,
   demoProspecting,
   demoConversations,
   demoSendingRules,
@@ -920,6 +926,60 @@ async function seedAudit(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
   const a = demoAudit(plan, now);
   if (!a) return "none";
   const clientId = ids.clientId;
+  const { auditId, dealId } = await seedAuditRows(db, owner, ids, a);
+  // p_interview_updated_at: this audit has no owner interview (the med-spa prospect cannot take one, BA009), so none was read (C358)
+  const { report, roi } = await freezeAudit(db, owner, plan, { clientId, auditId, packKey: a.audit.packKey }, now, null);
+
+  // the deal's proposal draft, as "Use audit findings" leaves it once saved (Audit Task 14): read back through the owner's own session
+  const feed = (await loadAuditForProposal(owner.session, clientId, dealId, CATALOG)) ?? missing("the reviewed audit, read for the proposal");
+  const prefill = prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, roi ? [roi] : []);
+  const { draft } = applyAuditToDraft(prefill, feed, CATALOG);
+  must(
+    await owner.session.from("proposals").insert({ client_id: clientId, opportunity_id: dealId, draft: draft as unknown as NonNullable<Json>, created_by: owner.userId }).select("id").single(),
+    "save the proposal draft that uses the audit",
+  );
+  return `${a.company.name}: a reviewed audit (${report.lacks.length} gaps on the page, ${a.tests.length} test calls, ${plural(feed.tools.length, "tool")} seen) and a proposal draft that uses it`;
+}
+
+// Task AR-6 (docs/demo.md "The owner interview and page 2"): Trifecta (Demo)'s Florida HVAC prospect (demoReadiness). Its audit's rows as
+// seedAudit writes them; then the owner interview through AR-1's save definer, called as the signed-in demo owner (AR-1's decision: never a
+// direct insert), after the checks Save and finish runs first (AR-3a's save schema and finish rules); then the report frozen with Show hours
+// and money back on, passing the interview's updated_at as it was read back (C374, the C358 race check), as freezeAuditReport does.
+async function seedReadiness(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, now: Date): Promise<string> {
+  const r = demoReadiness(plan, now);
+  if (!r) return "none";
+  const clientId = ids.clientId;
+  const { auditId } = await seedAuditRows(db, owner, ids, r);
+  const type = PACK_BUSINESS_TYPES[r.audit.packKey] ?? null;
+  const answers = answersFinishSchema(type).safeParse(r.interview.answers);
+  if (!answers.success) throw new Error(`The demo interview's answers do not pass Save and finish: ${answers.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  must(
+    await owner.session.rpc("business_audit_interview_save", {
+      p_client_id: clientId, p_audit_id: auditId, p_business_type: null as unknown as string, p_answers: answers.data as Json, p_how: r.interview.how,
+      p_owner_agreed: true, p_not_health: true, p_done: true,
+    }),
+    "save the demo owner interview",
+  );
+  // the interview as getInterview reads it with the member's session (interview.ts is server-only, so its mapping is repeated here)
+  const row = must(
+    await owner.session.from("business_audit_interviews").select("status, business_type, answers, how, owner_agreed_at, not_health_at, finished_at, updated_at")
+      .eq("client_id", clientId).eq("audit_id", auditId).single(),
+    "read the demo owner interview back",
+  );
+  const interview: SavedInterview = {
+    status: row.status === "done" ? "done" : "draft", businessType: row.business_type as BusinessType | null, how: row.how as SavedInterview["how"],
+    ownerAgreed: row.owner_agreed_at !== null, notHealth: row.not_health_at !== null, answers: answersReadSchema.parse(row.answers), savedAt: row.updated_at,
+    finishedAt: row.finished_at,
+  };
+  const { report } = await freezeAudit(db, owner, plan, { clientId, auditId, packKey: r.audit.packKey }, now, interview);
+  const part = report.readiness ?? missing("page 2 in the frozen report");
+  return `${r.company.name}: a finished owner interview and a reviewed audit (${report.lacks.length} gaps on page 1; page 2 with ${part.dated.text} and "${part.hours?.tile ?? "no hours"}")`;
+}
+
+// The company, a contact, the deal and the audit's rows as the worker and a person would have left them (demoAudit, demoReadiness), written
+// with the service role as sample records are (a demo agency's audits are never claimed, so no worker or service runs).
+async function seedAuditRows(db: Db, owner: DemoUser, ids: Seeded, a: DemoAuditPlan): Promise<{ auditId: number; dealId: number }> {
+  const clientId = ids.clientId;
   const company = must(await db.from("companies").insert({ client_id: clientId, name: a.company.name, domain: a.company.domain }).select("id").single(), "add the audit's company");
   const { id: locationId } = must(await db.from("locations").select("id").eq("client_id", clientId).order("id").limit(1).single(), "read the location");
   const contact = must(
@@ -990,30 +1050,27 @@ async function seedAudit(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
     }))).select("id"),
     "add the audit's Google reviews check",
   );
+  return { auditId: audit.id, dealId: deal.id };
+}
 
-  // Freeze report, as the review does (freezeAuditReport): built from the rows read back with the owner's own session, refused on any problem
-  const detail = (await getAudit(owner.session, clientId, audit.id)) ?? missing("the audit, read as the owner");
-  const pack = loadAllPacks().find((p) => p.key === a.audit.packKey);
+// Freeze report, as the review does (freezeAuditReport): built from the rows and the interview read back with the owner's own session,
+// refused on any problem. With an interview, page 2 shows its hours and money (Show hours and money back on) and the freeze passes the
+// interview's updated_at as read (C374); with none, null (C358). No evidence page.
+async function freezeAudit(db: Db, owner: DemoUser, plan: DemoClient, audit: { clientId: number; auditId: number; packKey: string }, now: Date, interview: SavedInterview | null) {
+  const { clientId, auditId, packKey } = audit;
+  const detail = (await getAudit(owner.session, clientId, auditId)) ?? missing("the audit, read as the owner");
+  const pack = loadAllPacks().find((p) => p.key === packKey);
   const roi: RoiPack | null = pack?.roi ? { key: pack.key, name: pack.name, version: pack.version, roi: pack.roi } : null;
   const built = buildAuditReport({
-    audit: detail, pack: roi, audit_block: INDUSTRY_AUDITS[a.audit.packKey] ?? null, catalog: CATALOG, modules: MODULES, prepared_by: AGENCY_NAME, show_estimates: {},
-    today: localDate(now, plan.timezone), include_evidence_page: false, zone: plan.timezone,
+    audit: detail, pack: roi, audit_block: INDUSTRY_AUDITS[packKey] ?? null, catalog: CATALOG, modules: MODULES, prepared_by: AGENCY_NAME, show_estimates: {},
+    today: localDate(now, plan.timezone), include_evidence_page: false, zone: plan.timezone, interview, show_readiness_figures: interview !== null,
   });
   if (!built.report) throw new Error(`The demo audit's report does not pass its check: ${built.blockers.join("; ")}`);
-  // p_interview_updated_at: this audit has no owner interview (the med-spa prospect cannot take one, BA009), so none was read (C358)
   done(await db.rpc("business_audit_review", {
-    p_client_id: clientId, p_audit_id: audit.id, p_report: built.report as unknown as Json, p_user_id: owner.userId, p_interview_updated_at: null as unknown as string,
+    p_client_id: clientId, p_audit_id: auditId, p_report: built.report as unknown as Json, p_user_id: owner.userId,
+    p_interview_updated_at: (interview?.savedAt ?? null) as unknown as string,
   }), "freeze the demo audit's report");
-
-  // the deal's proposal draft, as "Use audit findings" leaves it once saved (Audit Task 14): read back through the owner's own session
-  const feed = (await loadAuditForProposal(owner.session, clientId, deal.id, CATALOG)) ?? missing("the reviewed audit, read for the proposal");
-  const prefill = prefillDraft({ business: a.company.name, person: `${a.contact.firstName} ${a.contact.lastName}`, custom: a.deal.custom }, roi ? [roi] : []);
-  const { draft } = applyAuditToDraft(prefill, feed, CATALOG);
-  must(
-    await owner.session.from("proposals").insert({ client_id: clientId, opportunity_id: deal.id, draft: draft as unknown as NonNullable<Json>, created_by: owner.userId }).select("id").single(),
-    "save the proposal draft that uses the audit",
-  );
-  return `${a.company.name}: a reviewed audit (${built.report.lacks.length} gaps on the page, ${a.tests.length} test calls, ${plural(feed.tools.length, "tool")} seen) and a proposal draft that uses it`;
+  return { report: built.report, roi };
 }
 
 async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
@@ -1427,6 +1484,7 @@ async function main() {
     console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
     console.log(`  Calendars: ${await seedCalendars(db, owner, agency.id, plan, counts.ids, now)}`);
     console.log(`  Audit: ${await seedAudit(db, owner, plan, counts.ids, now)}`);
+    console.log(`  Owner interview: ${await seedReadiness(db, owner, plan, counts.ids, now)}`);
     console.log(`  Prospecting: ${await seedProspecting(db, owner, plan, counts.ids, now)}`);
     console.log(`  Conversations: ${await seedConversations(db, owner, plan, counts.ids, now)}`);
     // Ruling EN284: texting approved (demoSendingRules), set last, so the pack's workflows were published as before; nothing is connected

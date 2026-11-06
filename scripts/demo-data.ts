@@ -29,7 +29,9 @@ import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
 import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
+import type { HOW, InterviewAnswers } from "@/lib/business-audit/readiness-registry";
 import AUDIT_FIXTURE from "./demo-audit.json" with { type: "json" }; // the attribute lets Node load it too
+import HVAC_AUDIT_FIXTURE from "./demo-audit-hvac.json" with { type: "json" };
 
 // ---------------------------------------------------------------- the plan
 
@@ -1799,8 +1801,48 @@ export type DemoAuditPlan = {
  * uses it. Other clients have none (null).
  */
 export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
-  if (client.key !== "trifecta") return null;
-  const f = AUDIT_FIXTURE;
+  return client.key === "trifecta" ? auditPlan(AUDIT_FIXTURE, "med-spa", "Med spa", client, now) : null;
+}
+
+/**
+ * Task AR-6 (ai-readiness-spec.md revision 2.1, §16, §18): Trifecta (Demo)'s fictional Florida HVAC prospect "Sandpiper Cooling & Heat
+ * (Demo)" (scripts/demo-audit-hvac.json), its audit built as demoAudit's is, and the owner interview a person finished on a call. The seed
+ * saves the interview through the save definer as the demo owner and freezes the report with Show hours and money back on and no evidence
+ * page. The answers give page 2 every section (tests/unit/scripts/demo-data.test.ts):
+ *  * Before we start: six setup fixes (a personal cell, the privacy policy page 1 found missing, paper records, no list export, no written
+ *    prices, no one to hand calls to), so four print with the overflow line;
+ *  * the three windows: call backs and quotes from templates (first 30 days), new leads with its forms (days 31-60), the cash numbers after
+ *    the accounting connection and, while the receptionist is not built, answering calls (days 61-90);
+ *  * the groundwork: bookkeeping waits for a named approver (M2), so it is the plan's last line, inside the cap of 6.
+ * The hours add up to less than the total office hours (W1 passes), and the wage gives the money line its own rate. Other clients have none.
+ */
+export type DemoReadinessPlan = DemoAuditPlan & { interview: { how: (typeof HOW)[number]; answers: InterviewAnswers } };
+const DEMO_INTERVIEW: DemoReadinessPlan["interview"] = {
+  how: "phone",
+  answers: {
+    office_hours_week: 30,
+    wage: 22,
+    tasks: ["answering", "call_backs", "new_leads", "quotes", "bookkeeping", "money_reports"],
+    hours_answering: 8, hours_call_backs: 3, hours_new_leads: 3, hours_quotes: 4, hours_bookkeeping: 5, hours_money_reports: 2,
+    first_task: "call_backs",
+    business_line: "personal_cell",
+    customer_records: "paper",
+    accounting: "quickbooks_online",
+    list_export: "no",
+    price_list: "no",
+    handover_person: "no",
+    approver: "nobody_yet",
+    accountant: "yes",
+    kickoff: "yes",
+    goal: "money",
+  },
+};
+export function demoReadiness(client: DemoClient, now: Date): DemoReadinessPlan | null {
+  return client.key === "trifecta" ? { ...auditPlan(HVAC_AUDIT_FIXTURE, "hvac", "HVAC", client, now), interview: DEMO_INTERVIEW } : null;
+}
+
+// A demo audit from its fixture, for the client's account: see demoAudit.
+function auditPlan(f: typeof AUDIT_FIXTURE, packKey: string, industry: string, client: DemoClient, now: Date): DemoAuditPlan {
   const zone = client.timezone;
   const today = localDate(now, zone);
   const at = (daysAgo: number, time: string) => wallClockToIso(`${addDays(today, -daysAgo)}T${time}`, zone) ?? fail(`no ${time} ${daysAgo} days ago`);
@@ -1808,7 +1850,7 @@ export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
   const read = new Date(Date.parse(startedAt) + 60_000).toISOString(); // the site read, a minute after the start
   const pages = f.pages.map((p) => parsePage(p.url, p.html));
   const site = siteFindings({
-    pages, partial: [], capturedAt: read, detections: detect(pages, []), pack: INDUSTRY_AUDITS["med-spa"] ?? null,
+    pages, partial: [], capturedAt: read, detections: detect(pages, []), pack: INDUSTRY_AUDITS[packKey] ?? null,
     https: { used: true, certificate_ok: true, redirects_to_https: true, hsts: true }, googlebotBlocked: false, zone,
   });
 
@@ -1869,8 +1911,8 @@ export function demoAudit(client: DemoClient, now: Date): DemoAuditPlan | null {
   return {
     company: f.company,
     contact: f.contact,
-    deal: { name: f.deal.name, pipeline: f.deal.pipeline, stage: f.deal.stage, valueCents: Math.round(GROWTH * 100), custom: { industry: "Med spa" }, createdAt: at(f.daysAgo + 2, "11:00") },
-    audit: { url: f.url, city: f.city, placeId: f.placeId, packKey: "med-spa", startedAt },
+    deal: { name: f.deal.name, pipeline: f.deal.pipeline, stage: f.deal.stage, valueCents: Math.round(GROWTH * 100), custom: { industry }, createdAt: at(f.daysAgo + 2, "11:00") },
+    audit: { url: f.url, city: f.city, placeId: f.placeId, packKey, startedAt },
     checks: CHECK_KEYS.map(check),
     evidence,
     findings,

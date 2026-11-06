@@ -52,7 +52,7 @@ All six have 24 to 31 contacts (some created this week by hand, some imported ea
 | Clearflow Plumbing (Demo) | Plumbing, Chicago | **A payment problem and a failing workflow.** Billing past due and a task six days overdue, so HQ shows "Payment problem" and "Overdue work"; Speed to lead is on, the owner set its first message to stop the run when it cannot go out, and one run stopped that way, so HQ also shows "Workflow failing". 25 contacts (one a web lead who came in through its lead webhook with only a phone number), 25 deals across Service calls (one made by that run), Large-ticket jobs (camera inspection, repipe, financing), Job delivery and Maintenance memberships. |
 | Summit Roofing (Demo) | Roofing, Denver | **A custom build on top of the pack: "we build your CRM around you".** An extra pipeline "Insurance supplements" (Supplement needed, Photos and measurements sent, Adjuster reviewing, Approved, Denied) with eight deals, three extra fields (Supplement claim number, Carrier as a dropdown, Approved supplement amount in dollars) and two extra tags (supplement in progress, supplement approved), next to the pack's own Retail sales, Production and Insurance claim pipelines. Also **a renewal coming up**: the billing term ends in 20 days, so HQ shows "Renewal due". 30 contacts, 32 deals. |
 | Hartley & Cole Law (Demo) | Law firm, New York | **A client still onboarding.** Billing started 15 business days ago and there is no go-live date, so HQ shows "Onboarding slow". 24 contacts, 22 deals: all nine open stages of Intake (conflict check, consultation, engagement letter), plus Long-cycle nurture, Past client / referral and Referral partners. Practice area, fee type, conflict status and statute-of-limitations dates. |
-| Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists on four deals (Discovery held, Proposal sent and Contract out in Sales, and Hartley & Cole's onboarding in Build), added by its two stage-checklist workflows, which are on, when each deal entered its stage. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. Plus **an audited prospect**, Lumen Aesthetics (Demo) (a contact and a deal at Discovery held, with a reviewed audit and a proposal draft that uses it; see "Audit"). |
+| Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists on four deals (Discovery held, Proposal sent and Contract out in Sales, and Hartley & Cole's onboarding in Build), added by its two stage-checklist workflows, which are on, when each deal entered its stage. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. Plus **two audited prospects**: Lumen Aesthetics (Demo) (a contact and a deal at Discovery held, with a reviewed audit and a proposal draft that uses it) and Sandpiper Cooling & Heat (Demo) (a contact and a deal at Discovery held, with a finished owner interview and a two-page report, page 2 "Your time-back plan"); see "Audit". |
 | Trifecta Funding (Demo) | Funding, New York | **The funding brokerage, end to end.** See "The funding client" below. 26 contacts, 24 deals. No billing record (Trifecta's own business), so HQ shows "No billing record" and one flag: "Funding files stuck". |
 
 On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, one workflow failing (Clearflow), four clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
@@ -121,7 +121,10 @@ behind one link, `/b/northside-heating-air-demo/g/book` (Settings → Calendars 
 
 ## Audit
 
-Trifecta (Demo), the agency's own account, has one audited prospect (Audit Task 16): **Lumen Aesthetics (Demo)**, a fictional med spa in
+Trifecta (Demo), the agency's own account, has two audited prospects: Lumen Aesthetics (Demo) below, and Sandpiper Cooling & Heat (Demo)
+with its owner interview (see "The owner interview and page 2").
+
+The first (Audit Task 16) is **Lumen Aesthetics (Demo)**, a fictional med spa in
 Austin at `lumen-aesthetics.example`, with its contact Maya Lin and the deal "Lumen Aesthetics (Demo): Growth plan" at Discovery held
 (industry Med spa). The business, its site, its people, its reviews and every figure are made up; no outside service is called to build it.
 
@@ -140,6 +143,32 @@ Austin at `lumen-aesthetics.example`, with its contact Maya Lin and the deal "Lu
   figure, as any catalog tool without a price we can cite does. Nothing is sent.
 - The audits list shows the owner this month's **costs** (audits against the 200 limit, the answer sample's cost, Google calls against the
   free amounts); the demo spends nothing on Google or the AI, so those read zero.
+
+### The owner interview and page 2
+
+**Sandpiper Cooling & Heat (Demo)** (Task AR-6) is a fictional heating and air conditioning company in Fort Myers, Florida, at
+`sandpiper-cooling.example`, with its contact Renee Castillo and the deal "Sandpiper Cooling & Heat (Demo): Growth plan" at Discovery held
+(industry HVAC). The business, its site, its people, its phone (239 555 0147) and every figure are made up. Its audit is built the same way as
+Lumen's, from its own fixture (`scripts/demo-audit-hvac.json`), so page 1 shows its gaps (an after-hours call that rang out and was not
+called back, few review replies, no online booking, no contact form and more). Lumen cannot take the interview because it is a health
+business, so this prospect shows it.
+
+- **The owner interview** was finished on a phone call. The seed saves it as the demo owner through the app's own save, after the same
+  checks Save and finish runs, so the deal page reads "Owner interview: finished {date}". The answers were picked so page 2 shows every part.
+- **The report** is reviewed and frozen, with **Show hours and money back (Assumption)** switched on and the evidence page off. The seed
+  freezes it the way Freeze report does, including the check that the interview did not change while the report was frozen.
+- **Page 2, "Your time-back plan"**, prints after page 1: the lead line, the tiles (1 ready, 3 after setup, 1 groundwork first) and "By day
+  90: about 4–11 hours a month back (Assumption)" with the money at the owner's $22 an hour, the five areas, Before we start (four setup
+  steps and "and 2 more setup steps we go through with you"), the three windows (First 30 days, with two Start here lines; Days 31–60;
+  Days 61–90), "Once the groundwork is done" (bookkeeping waits for someone named to approve payments), the texting note and the books line,
+  How we worked it out with the formula, and the sources. The hours and dollars come from the owner's own answers and our assumed share,
+  and are labelled Assumption.
+
+To show it: sign in as the demo owner, open **Trifecta (Demo)**, then **Deals**, the Sales pipeline, and the deal "Sandpiper Cooling & Heat
+(Demo): Growth plan" in Discovery held.
+Its **Audit** section says the interview is finished. Click **Print report**: page 1 and then page 2 open on screen. Click **Download PDF**
+to print it or save it as a PDF; it prints on two Letter pages, page 2 on one. (Or open **Audits**, then the prospect, then **Open the
+printed report**.)
 
 ## Prospecting
 

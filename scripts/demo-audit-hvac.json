@@ -1,0 +1,29 @@
+{
+  "note": "The demo readiness prospect's audit (Task AR-6): a fictional Florida HVAC company's site and what a person logged. Read by scripts/demo-data.ts demoReadiness only; no service is called.",
+  "company": { "name": "Sandpiper Cooling & Heat (Demo)", "domain": "sandpiper-cooling.example" },
+  "contact": { "firstName": "Renee", "lastName": "Castillo", "email": "renee.castillo@example.com", "phone": "+12395550147" },
+  "deal": { "name": "Sandpiper Cooling & Heat (Demo): Growth plan", "pipeline": "sales", "stage": "discovery_held" },
+  "url": "https://sandpiper-cooling.example/",
+  "city": "Fort Myers, FL",
+  "placeId": "demo_sandpiper_cooling",
+  "daysAgo": 5,
+  "pages": [
+    {
+      "url": "https://sandpiper-cooling.example/",
+      "html": "<html><head><title>Sandpiper Cooling & Heat (Demo)</title><meta name=\"description\" content=\"A fictional heating and air conditioning company in Fort Myers, made for the demo.\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body><h1>Sandpiper Cooling & Heat</h1><p>Sandpiper Cooling & Heat is a fictional heating and air conditioning company made for the demo. We repair, service and replace air conditioners and heat pumps for homes in Fort Myers and Cape Coral.</p><p>Call <a href=\"tel:+12395550147\">(239) 555-0147</a> to book a visit.</p><p><a href=\"/services\">Our services</a> <a href=\"/about\">About us</a></p></body></html>"
+    },
+    {
+      "url": "https://sandpiper-cooling.example/services",
+      "html": "<html><head><title>Services | Sandpiper Cooling & Heat (Demo)</title></head><body><h1>Our services</h1><p>Air conditioning repair, seasonal tune-ups, heat pump installs, duct cleaning and indoor air quality. We give you a written estimate before any replacement.</p></body></html>"
+    },
+    {
+      "url": "https://sandpiper-cooling.example/about",
+      "html": "<html><head><title>About | Sandpiper Cooling & Heat (Demo)</title></head><body><h1>About us</h1><p>A small family team of technicians caring for homes across Lee County. We show up when we say we will and explain every repair before we start.</p></body></html>"
+    }
+  ],
+  "tests": [
+    { "channel": "call", "daysAgo": 5, "time": "18:40", "outsideHours": true, "outcome": "rang_out", "answerSeconds": null, "screenshot": false, "note": "Rang about 30 seconds after hours, then ended. No voicemail." },
+    { "channel": "call", "daysAgo": 2, "time": "09:20", "outsideHours": false, "outcome": "answered_live", "answerSeconds": 18, "screenshot": false, "note": "Answered by the owner." }
+  ],
+  "reviews": { "daysAgo": 2, "rating": 4.4, "review_count": 52, "replies_in_newest_10": 1, "newestReviewDaysAgo": 6 }
+}
