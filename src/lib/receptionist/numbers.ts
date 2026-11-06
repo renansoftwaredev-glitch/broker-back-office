@@ -63,24 +63,26 @@ const DIGIT_DASH = new RegExp(`(?<=\\p{Nd})\\s+(?:dash|hyphen)\\s+(?=\\p{Nd}|${S
 // ("078 05 112 oh"); next to a number word SAID_RUN reads it. "oh okay" and "O'Hare" stay as said
 const OH_BEFORE = /\b(?:oh[\s,.-]+|o[\s,.-]*)(?=\p{Nd})/giu;
 const OH_AFTER = /(?<=\p{Nd})[\s,.-]+oh\b/giu;
-/** A caller's turn with its spoken numbers as digits, teens, tens and a spoken "dash" read too. */
-export const saidDigits = (text: string) =>
-  text.replace(DIGIT_DASH, "-").replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"))
-    .replace(OH_BEFORE, "0").replace(OH_AFTER, "0");
+/** A caller's turn with its spoken numbers as digits, teens, tens and a spoken "dash" read too; `oh` false: an "oh" or O next to a digit is
+ *  left as said (C392 fix round 1, EN626 C1: "oh" may be a filler, "my social is 123456789, oh", so checks.ts reads the turn both ways). */
+export function saidDigits(text: string, oh = true): string {
+  const read = text.replace(DIGIT_DASH, "-").replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"));
+  return oh ? read.replace(OH_BEFORE, "0").replace(OH_AFTER, "0") : read;
+}
 // fix round 3 (EN617 S4): each run of numbers in a turn (digits and number words, with spaces, commas, dots, dashes or a spoken dash between),
 // read as saidDigits reads it, and where it sits in the turn and in that reading, so checks.ts maskTurn masks only the runs an SSN covers;
 // C392 (K2): the letter O starts or joins a run too, so an SSN said with it is masked whole
 const NUMBER_PART = `(?:(?:\\bo)?\\p{Nd}+|\\b(?:${SAID}|o)\\b)`;
 const NUMBER_RUN = new RegExp(`${NUMBER_PART}(?:(?:\\s+(?:dash|hyphen)\\s+|[\\s,.-]+)${NUMBER_PART})*`, "giu");
 export type NumberRun = { from: number; to: number; readFrom: number; readTo: number };
-/** The turn as saidDigits reads it (`read`), and each run of numbers: its place in the turn (from, to) and in `read`. */
-export function readNumbers(text: string): { read: string; runs: NumberRun[] } {
+/** The turn as saidDigits reads it (`read`, with `oh` passed on), and each run of numbers: its place in the turn (from, to) and in `read`. */
+export function readNumbers(text: string, oh = true): { read: string; runs: NumberRun[] } {
   let read = "";
   let last = 0;
   const runs: NumberRun[] = [];
   for (const found of text.matchAll(NUMBER_RUN)) {
     read += text.slice(last, found.index);
-    const digits = saidDigits(found[0]);
+    const digits = saidDigits(found[0], oh);
     runs.push({ from: found.index, to: found.index + found[0].length, readFrom: read.length, readTo: read.length + digits.length });
     read += digits;
     last = found.index + found[0].length;

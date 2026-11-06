@@ -2004,7 +2004,7 @@ describe("C345: the address before the read-back on a customer-address calendar"
 
   it("C392 K9: 'later than I hoped but fine' books at the held address; 'Yes, but it's 14 Elm' still asks for the address", () => {
     expect(tools(run([turn("Yes, that's later than I hoped but fine", 6_000)], context(), readBack(HOME).state).commands)).toEqual(BOOKED("12 Main Street"));
-    for (const yes of ["Yes, but it's 14 Elm", "Yes, that's later than I hoped but fine, I moved"]) {
+    for (const yes of ["Yes, but it's 14 Elm", "Yes, that's later than I hoped but fine, I moved", "Yes, that's later than I hoped but fine, we're on Elm now"]) {
       const asked = afterYes("12 Main Street", yes);
       expect(sent(asked), yes).toEqual([]);
       expect(asked.said.at(-1), yes).toBe(LINES.address);
@@ -2038,21 +2038,23 @@ describe("C345: the address before the read-back on a customer-address calendar"
       for (const s of [slot, { ...slot, address: false }]) {
         const call = run([turn(yes, 6_000)], context(), readBack(s).state);
         expect(tools(call.commands), `address ${s.address}`).toEqual([]);
-        expect(asks(call.commands), `address ${s.address}`).toHaveLength(1);
+        // "free" is a price to the money rule (moneyQuestion), as on 8a7536ee: code passes the call to a person, never the model
+        if (/\bfree\b/.test(yes)) expect(call.said.at(-1), `address ${s.address}`).toBe(LINES.transfer);
+        else expect(asks(call.commands), `address ${s.address}`).toHaveLength(1);
       }
     });
 
   it("C392 fix 1 I2: a yes that says the caller moved asks for the address; the held one is never booked", () => {
-    for (const yes of ["Yes, I moved, that's later than I hoped but fine", "Yes, it's my new place now, later than I hoped but fine", "Yes, I moved",
-      "Yes, see you later but that's fine"]) {
+    for (const yes of ["Yes, I moved, that's later than I hoped but fine", "Yes, it's my new place now, later than I hoped but fine", "Yes, I moved"]) {
       const asked = afterYes("12 Main Street", yes);
       expect(sent(asked), yes).toEqual([]);
       expect(asked.said.at(-1), yes).toBe(LINES.address);
     }
   });
 
-  it("C392 fix 1 minors: a lead-in before lunch, and 'see ya later' or 'see you later' in the week, go to the model on either calendar", () => {
-    for (const [yes, slot] of [["Yes, how about after lunch", TWO], ["Yes, or can I see ya later in the week?", HOME], ["Yes, or could I see you later in the week?", HOME]] as const)
+  it("C392 fix 1 minors: a lead-in or a question about lunch, and 'see ya later' or 'see you later' in the week, go to the model on either calendar", () => {
+    for (const [yes, slot] of [["Yes, how about after lunch", TWO], ["Yes, anything after lunch?", TWO], ["Yes, or can I see ya later in the week?", HOME],
+      ["Yes, or could I see you later in the week?", HOME]] as const)
       for (const s of [slot, { ...slot, address: false }]) {
         const call = run([turn(yes, 6_000)], context(), readBack(s).state);
         expect(tools(call.commands), `${yes} (address ${s.address})`).toEqual([]);

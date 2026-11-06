@@ -4,7 +4,7 @@
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
-import { cardShaped, DIGIT_RUN, maskVoice, readNumbers, saidDigits, spokenDigits } from "./numbers";
+import { cardShaped, DIGIT_RUN, maskVoice, type NumberRun, readNumbers, saidDigits, spokenDigits } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
@@ -251,7 +251,8 @@ export function addressTurn(text: string): AddressTurn {
   return no && !street && !lone ? "no" : "unclear";
 }
 // fix round 6 (EN571 BL2) [A]: a word that disputes the address just read back ("Sounds good, but that's the wrong address", "yes, actually...")
-const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|different)\b/i;
+// C392 fix round 1 (EN626 I2): a move said with the yes too ("Yes, I moved, that's later than I hoped but fine", "it's my new place now")
+const CORRECTION = /\b(?:actually|but|wrong|not|no|change|changed|instead|different|moved|new\s+(?:address|place|house|home))\b/i;
 // C357 item 5 (re-check 6 N-d): a "but" that opens a request to text or email the caller ("Yes, but can you text me the link too?")
 // disputes nothing; "Yes, but I moved" still does. Fix round 1 (EN600 I2): only such a request that ends the turn, and "send" only as "send
 // me" or "send us", so "...send the tech to my office?", "...text me and move it to Wednesday?" and "...text me first, I need to check"
@@ -291,8 +292,10 @@ const CHANGE = new RegExp(
     "end of (?:the|this|next) (?:week|month)|(?:days?|weeks?|months?) from|in (?:a|an|one|two|three|four|five|six|a couple of|a few|\\d+) (?:days?|weeks?|months?)|" +
     "half past|quarter (?:past|to|after|till)|(?:another|different|other)\\s+(?:day|time|date|week|month))\\b" +
     // fix round 3 (EN617 S3): "than" only as "than I expected" and the like ("later than that?" is a change); C392 (EN625 S5): never after
-    // "ya" either ("see ya later")
-    `|(?<!\\b(?:you|ya)\\s)\\b(?:later|earlier|sooner)\\b(?!\\s+(?:${THAN_HOPED}|the\\s+better)\\b)`,
+    // "ya" either ("see ya later"); fix round 1 (EN626 m3): after "you" or "ya" only where the clause ends or "if", "when" or "then" follows,
+    // so "can I see ya later in the week?" is a change
+    `|(?:(?<!\\b(?:you|ya)\\s)\\b(?:later|earlier|sooner)\\b|\\b(?:later|earlier|sooner)\\b(?!\\s*(?:[.,!;]|$)|\\s+(?:if|when|then)\\b))` +
+    `(?!\\s+(?:${THAN_HOPED}|the\\s+better)\\b)`,
   "i",
 );
 const MERIDIEM = "\\s*(?:[ap]\\.?m\\b\\.?|o'?clock\\b)";
@@ -311,6 +314,16 @@ const WEEKEND_ASKED = new RegExp(
   `(?:\\b${LEAD_IN}|(?:^|[,.;:!?–—-]|\\b(?:yes|yeah|yep|sure|okay|ok|but|or|and|maybe|actually))\\s*)${WHEN_WORDS}${WEEKEND}|\\b${WEEKEND}[^.!?]*\\?`,
   "i",
 );
+// C392 fix round 1 (EN626 I1): the caller's own day. A lunch or noon word agrees only with the read-back's side of noon: "after lunch" and
+// "at work until noon" with an afternoon, "before lunch" and "home until noon" with a morning ("until noon" needs its verb: the two point
+// opposite ways); a weekend word is a yes only in a goodbye ("have a nice weekend"). Any other weekend, lunch or "until noon" is a change
+const NOON_WORD = "(?:lunch(?:time)?|noon|midday)\\b";
+const PM_DAY = new RegExp(`\\b(?:after|past)\\s+${NOON_WORD}|\\b(?:work|working|busy|out|away|school|class|meeting|shift)\\b[^.!?,;]*?\\b(?:until|till|til)\\s+${NOON_WORD}`, "gi");
+const AM_DAY = new RegExp(`\\bbefore\\s+${NOON_WORD}|\\b(?:home|free|available|around)\\b[^.!?,;]*?\\b(?:until|till|til)\\s+${NOON_WORD}`, "gi");
+const GOODBYE = /\b(?:have|enjoy)\s+(?:a|your|the)\s+(?:\w+\s+)?weekend\b/gi;
+const DAY_LEFT = /\b(?:weekends?|lunch(?:time)?)\b|\b(?:until|till|til)\s+(?:noon|midday)\b/i;
+const dayDisagrees = (plain: string, pm: boolean) => (plain.match(PM_DAY) !== null && !pm) || (plain.match(AM_DAY) !== null && pm) ||
+  DAY_LEFT.test(plain.replace(PM_DAY, " ").replace(AM_DAY, " ").replace(GOODBYE, " "));
 const MENTION = new RegExp(
   `(?:\\b${LEAD_IN}(?!one\\b)${HOUR}(?:${MERIDIEM})?\\b|\\b(?:${AT})?(?<!\\b(?:until|till|til)\\s+)(?:noon|midday|midnight)\\b|\\b(?:${MONTHS})\\s+(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:on\\s+)?the\\s+\\d{1,2}(?:st|nd|rd|th)\\b` +
     `|\\b(?:${DAYS})\\b(?:\\s+at\\s+${HOUR}(?:${MERIDIEM})?)?|\\b(?:mornings?|afternoons?|evenings?)\\b|\\b\\d{1,2}:\\d{2}\\b(?:${MERIDIEM})?` +
@@ -354,7 +367,8 @@ export function yesTo(text: string, start: string, zone: string, address: string
   const plain = text.replace(/[’]/g, "'");
   const when = readBackTime(start, zone);
   const rest = plain.replace(MENTION, " ");
-  const change = CHANGE.test(plain) || WEEKEND_ASKED.test(plain) || (plain.match(MENTION) ?? []).some((mention) => !readBackOwn(mention, when)) ||
+  const change = CHANGE.test(plain) || WEEKEND_ASKED.test(plain) || dayDisagrees(plain, when.half === "p") ||
+    (plain.match(MENTION) ?? []).some((mention) => !readBackOwn(mention, when)) ||
     (address === null && /\b\d{1,2}\b/.test(rest) && !namesPlace(rest));
   return { change, rest };
 }
@@ -397,21 +411,31 @@ const ID_DIGITS = "(?:\\d{3}[\\s.,-]{0,2}\\d{2}[\\s.,-]{0,2}\\d{4}(?!\\d)|(?:\\d
 // the nine digits are captured (group 1 or 2) so maskTurn masks only them
 const SSN_SAID = new RegExp(`${SSN_LABEL}(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?(${NINE_DIGITS})|${ID_LABEL}(${ID_DIGITS})`, "di");
 // fix round 3 (EN617 S1): the platform's own rule reads the turn as saidDigits reads it too, so an unlabelled SSN said with dashes ("123 dash
-// 45 dash 6789", in digits or words) is its 3-2-4 shape
+// 45 dash 6789", in digits or words) is its 3-2-4 shape. C392 fix round 1 (EN626 C1): read with an "oh" or O next to a digit as a zero and
+// without, and refused when either reading is sensitive ("my social is O 7 8 0 ...", and the filler in "my social is 123456789, oh")
 export function sensitiveSaid(said: string): boolean {
-  const read = saidDigits(said);
-  return findSensitive(spokenDigits(said)) !== null || findSensitive(read) !== null || SSN_SAID.test(read);
+  return findSensitive(spokenDigits(said)) !== null || [true, false].some((oh) => {
+    const read = saidDigits(said, oh);
+    return findSensitive(read) !== null || SSN_SAID.test(read);
+  });
+}
+/** The runs of numbers an SSN covers in one reading of the turn (`oh`, as saidDigits): the nine digits after its label, or a run the
+ *  platform's rule calls an SSN. */
+function ssnRuns(said: string, oh: boolean): NumberRun[] {
+  const { read, runs } = readNumbers(said, oh);
+  const label = SSN_SAID.exec(read)?.indices;
+  const [start, end] = label?.[1] ?? label?.[2] ?? [-1, -1];
+  return runs.filter((run) => (run.readFrom < end && run.readTo > start) || findSensitive(read.slice(run.readFrom, run.readTo)) === "ssn");
 }
 /** Fix round 2b (EN615, K1 under bar (c)): a caller's turn as the model reads it and as it is stored: maskVoice, after the SSN in it, read
  *  as saidDigits reads it (teens, tens and a spoken dash too), is "[number]", so no digit or number word of it is left ("social one twenty
  *  three forty five ..." is "social [number]"). Fix round 3 (EN617 S4): only the runs of numbers the SSN covers, the nine digits after its
  *  label or an unlabelled SSN's own 3-2-4, so a time said in the same turn reaches the model ("..., and Tuesday at nine thirty works").
- *  Any other turn, phone numbers and ZIP+4 in words among them, is masked as before. */
+ *  Any other turn, phone numbers and ZIP+4 in words among them, is masked as before. C392 fix round 1 (EN626 C1): the runs either reading
+ *  finds (sensitiveSaid's two; a run sits at the same place in both). */
 export function maskTurn(said: string): string {
-  const { read, runs } = readNumbers(said);
-  const label = SSN_SAID.exec(read)?.indices;
-  const [start, end] = label?.[1] ?? label?.[2] ?? [-1, -1];
-  const ssn = runs.filter((run) => (run.readFrom < end && run.readTo > start) || findSensitive(read.slice(run.readFrom, run.readTo)) === "ssn");
+  const covered = new Set([...ssnRuns(said, true), ...ssnRuns(said, false)].map((run) => run.from));
+  const ssn = readNumbers(said).runs.filter((run) => covered.has(run.from));
   return maskVoice(ssn.reduceRight((text, run) => `${text.slice(0, run.from)}[number]${text.slice(run.to)}`, said));
 }
 // fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
