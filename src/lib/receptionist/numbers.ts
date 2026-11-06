@@ -65,6 +65,11 @@ const OH_BEFORE = /\b(?:oh[\s,.-]+|o[\s,.-]*)(?=\p{Nd})/giu;
 const OH_AFTER = /(?<=\p{Nd})[\s,.-]+oh\b/giu;
 /** A caller's turn with its spoken numbers as digits, teens, tens and a spoken "dash" read too; `oh` false: an "oh" or O next to a digit is
  *  left as said (C392 fix round 1, EN626 C1: "oh" may be a filler, "my social is 123456789, oh", so checks.ts reads the turn both ways). */
+// C392 fix round 1b (EN627 I3): a stand-alone "oh", between punctuation or a turn's edges ("..., oh", ", oh,", ". Oh,"), is a filler: in
+// this reading it is no digit ("uh", the same length), so "my social is one two ... nine, oh" holds nine digits
+const FILLER_OH = /(^|[,.;!?]\s*)oh(?=\s*(?:[,.;!?]|$))/gi;
+/** A caller's turn with each stand-alone "oh" filler read as no digit. */
+export const fillerless = (text: string) => text.replace(FILLER_OH, "$1uh");
 export function saidDigits(text: string, oh = true): string {
   const read = text.replace(DIGIT_DASH, "-").replace(SAID_RUN, (run) => run.toLowerCase().split(/\s+(?:dash|hyphen)\s+/).map(saidGroup).join("-"));
   return oh ? read.replace(OH_BEFORE, "0").replace(OH_AFTER, "0") : read;

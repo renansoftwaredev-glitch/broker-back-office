@@ -4,7 +4,7 @@
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
 import { AMOUNT } from "@/lib/ai/step";
 import { linkLike } from "@/lib/ai/link-like";
-import { cardShaped, DIGIT_RUN, maskVoice, type NumberRun, readNumbers, saidDigits, spokenDigits } from "./numbers";
+import { cardShaped, DIGIT_RUN, fillerless, maskVoice, type NumberRun, readNumbers, saidDigits, spokenDigits } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
@@ -412,19 +412,27 @@ const ID_DIGITS = "(?:\\d{3}[\\s.,-]{0,2}\\d{2}[\\s.,-]{0,2}\\d{4}(?!\\d)|(?:\\d
 const SSN_SAID = new RegExp(`${SSN_LABEL}(?!\\s+(?:${ROAD_AFTER})\\b)\\D{0,30}?(${NINE_DIGITS})|${ID_LABEL}(${ID_DIGITS})`, "di");
 // fix round 3 (EN617 S1): the platform's own rule reads the turn as saidDigits reads it too, so an unlabelled SSN said with dashes ("123 dash
 // 45 dash 6789", in digits or words) is its 3-2-4 shape. C392 fix round 1 (EN626 C1): read with an "oh" or O next to a digit as a zero and
-// without, and refused when either reading is sensitive ("my social is O 7 8 0 ...", and the filler in "my social is 123456789, oh")
+// without, and refused when either reading is sensitive ("my social is O 7 8 0 ...", and the filler in "my social is 123456789, oh").
+// Fix round 1b (EN627 I3): a third reading with a stand-alone "oh" filler as no digit (numbers.ts fillerless: "my social is one two ...
+// nine, oh"), where only an SSN's own label and the platform's rule count, never the generic labels ("my number is three one two five five
+// five one two three, oh" is a phone number with a pause)
+const READINGS = [{ oh: true, filler: false }, { oh: false, filler: false }, { oh: false, filler: true }] as const;
+/** The place of the nine digits after an SSN label in a reading (the generic labels' too unless `filler`). */
+function ssnLabel(read: string, filler: boolean): [number, number] | undefined {
+  const at = SSN_SAID.exec(read)?.indices;
+  return at?.[1] ?? (filler ? undefined : at?.[2]);
+}
 export function sensitiveSaid(said: string): boolean {
-  return findSensitive(spokenDigits(said)) !== null || [true, false].some((oh) => {
-    const read = saidDigits(said, oh);
-    return findSensitive(read) !== null || SSN_SAID.test(read);
+  return findSensitive(spokenDigits(said)) !== null || READINGS.some(({ oh, filler }) => {
+    const read = saidDigits(filler ? fillerless(said) : said, oh);
+    return findSensitive(read) !== null || ssnLabel(read, filler) !== undefined;
   });
 }
-/** The runs of numbers an SSN covers in one reading of the turn (`oh`, as saidDigits): the nine digits after its label, or a run the
- *  platform's rule calls an SSN. */
-function ssnRuns(said: string, oh: boolean): NumberRun[] {
-  const { read, runs } = readNumbers(said, oh);
-  const label = SSN_SAID.exec(read)?.indices;
-  const [start, end] = label?.[1] ?? label?.[2] ?? [-1, -1];
+/** The runs of numbers an SSN covers in one reading of the turn: the nine digits after its label, or a run the platform's rule calls an
+ *  SSN. The filler reading keeps every place in the turn ("uh" for "oh"). */
+function ssnRuns(said: string, oh: boolean, filler: boolean): NumberRun[] {
+  const { read, runs } = readNumbers(filler ? fillerless(said) : said, oh);
+  const [start, end] = ssnLabel(read, filler) ?? [-1, -1];
   return runs.filter((run) => (run.readFrom < end && run.readTo > start) || findSensitive(read.slice(run.readFrom, run.readTo)) === "ssn");
 }
 /** Fix round 2b (EN615, K1 under bar (c)): a caller's turn as the model reads it and as it is stored: maskVoice, after the SSN in it, read
@@ -432,10 +440,11 @@ function ssnRuns(said: string, oh: boolean): NumberRun[] {
  *  three forty five ..." is "social [number]"). Fix round 3 (EN617 S4): only the runs of numbers the SSN covers, the nine digits after its
  *  label or an unlabelled SSN's own 3-2-4, so a time said in the same turn reaches the model ("..., and Tuesday at nine thirty works").
  *  Any other turn, phone numbers and ZIP+4 in words among them, is masked as before. C392 fix round 1 (EN626 C1): the runs either reading
- *  finds (sensitiveSaid's two; a run sits at the same place in both). */
+ *  finds (sensitiveSaid's readings; fix round 1b, EN627 I3: each run of the turn that a found run overlaps, as the filler reading's runs
+ *  stop short of the filler). */
 export function maskTurn(said: string): string {
-  const covered = new Set([...ssnRuns(said, true), ...ssnRuns(said, false)].map((run) => run.from));
-  const ssn = readNumbers(said).runs.filter((run) => covered.has(run.from));
+  const covered = READINGS.flatMap(({ oh, filler }) => ssnRuns(said, oh, filler));
+  const ssn = readNumbers(said).runs.filter((run) => covered.some((found) => found.from < run.to && found.to > run.from));
   return maskVoice(ssn.reduceRight((text, run) => `${text.slice(0, run.from)}[number]${text.slice(run.to)}`, said));
 }
 // fix round 1 (EN600 M1): half a card is never read back: a card word with a digit ("my card is 4242 4242"), or two 4-digit groups in a row
