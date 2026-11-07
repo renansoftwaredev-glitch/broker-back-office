@@ -12,6 +12,7 @@ import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, FUNDING_
 import { renderTemplate } from "@/lib/funding/templates";
 import { LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { dollarsText, toCents } from "@/lib/money";
+import { cleanFigure } from "@/lib/proposals/figure";
 import { checklistRequests, LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
 
 export type LinkRequestRow = { id: number; kind: string; title: string | null; status: string; reason: string | null };
@@ -228,10 +229,11 @@ function RequestForm({
         return { ...named(), ...(issuer ? { issuer } : {}), product: text("link_product"), ...(Object.keys(attested).length > 0 ? { attested } : {}) };
       }
       case "fee_terms": {
-        // FX-0: an amount in dollars, or a percent (basis points) and what it is of; a typed value that is not a figure goes as null,
-        // which the action names
-        if (text("link_fee_kind") === "amount") return { fee_cents: centsOf(text("link_fee_amount")) };
-        return { fee_bp: centsOf(text("link_fee_percent")), fee_basis: text("link_fee_basis") || undefined };
+        // FX-0: an amount in dollars as typed ("$1,500"), or a percent ("2.5" or "2.5%", to basis points) and what it is of; blank is
+        // no figure, and a typed value that is not a figure goes as null, which the action names
+        const typed = (name: string, kind: "money" | "share") => (text(name).trim() === "" ? undefined : toCents(cleanFigure(text(name), kind)));
+        if (text("link_fee_kind") === "amount") return { fee_cents: typed("link_fee_amount", "money") };
+        return { fee_bp: typed("link_fee_percent", "share"), fee_basis: text("link_fee_basis") || undefined };
       }
       case "share_summary": {
         const target = targets.find((t) => String(t.id) === text("link_target"));
