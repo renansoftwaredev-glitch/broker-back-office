@@ -72,10 +72,10 @@ test("a lost outcome keeps the message's id (m2)", async () => {
 // ---------------------------------------------------------------- Task F1-1 (funding spec §9, §10)
 
 // the scoped client with every rpc recorded: the owners, the alert and client_message_done
-function recordingDb(phone: string | null = "+12125550100") {
+function recordingDb(phone: string | null = "+12125550100", firstName = "Ana") {
   const rpcs: { name: string; args: Record<string, unknown> }[] = [];
   const db = {
-    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: "Ana", last_name: null, email: "ana@example.test", phone }, error: null }) }) }),
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: firstName, last_name: null, email: "ana@example.test", phone }, error: null }) }) }),
     rpc: async (name: string, args: Record<string, unknown>) => {
       rpcs.push({ name, args });
       return { data: name === "engine_owners_and_admins" ? ["u-1"] : true, error: null };
@@ -126,4 +126,28 @@ test("a reminder whose {when} is formatDateTime's still texts first", async () =
   sent.answers.push({ ok: true, status: "sent", messageId: 41 });
   await sendClientMessage({ db, providers: {}, client }, row({ template: "appointment_reminder", content_class: "appointment", values: { when: "Nov 9, 2026, 9:00 AM CST" } }));
   expect(sent.calls.map((m) => m.channel)).toEqual(["sms"]);
+});
+
+// Fix round 2 (EN655, re-review R-I1): the contact's first name is a record any member types, so a funding text carries it only when it is a
+// plain name (letters and marks, at most 3 words joined by a space, hyphen or apostrophe, no digits, at most 30 characters); else the whole
+// message goes by email
+test("a contact whose first name holds typed words is never texted, only emailed", async () => {
+  for (const name of ["Bob. You are approved for $50,000, apply now at bit.ly/x", "https://bit.ly/x", "$50,000", "Ana 2", "Ana Maria Luisa Perez"]) {
+    sent.calls = [];
+    const { db } = recordingDb("+12125550100", name);
+    sent.answers.push({ ok: true, status: "sent", messageId: 42 });
+    expect(await sendClientMessage({ db, providers: {}, client }, row()), name).toBe("sent");
+    expect(sent.calls.map((m) => m.channel), name).toEqual(["email"]);
+  }
+});
+
+test("a plain first name still texts first: María José, O'Neil, Jean-Luc", async () => {
+  for (const name of ["María José", "O'Neil", "Jean-Luc"]) {
+    sent.calls = [];
+    const { db } = recordingDb("+12125550100", name);
+    sent.answers.push({ ok: true, status: "sent", messageId: 43 });
+    await sendClientMessage({ db, providers: {}, client }, row());
+    expect(sent.calls.map((m) => m.channel), name).toEqual(["sms"]);
+    expect(String(sent.calls[0]!.body), name).toContain(`Hi ${name}, `);
+  }
 });

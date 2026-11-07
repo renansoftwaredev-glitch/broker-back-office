@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { attempt } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
-import { CLIENT_TEMPLATES, isFormattedWhen, LINK_COPY, messageProblems, queueClientMessage, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
+import { CLIENT_TEMPLATES, isFormattedWhen, isPlainName, LINK_COPY, messageProblems, queueClientMessage, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
 import { formatDateTime } from "@/lib/format";
 import { FakeSupabase } from "../actions/fake-supabase";
 
@@ -160,14 +160,15 @@ test("the two texted templates hold no link, amount or offer word", () => {
   }
 });
 
-// Fix round 1 (EN652, review I1): the texted templates take no typed words. status_update's two placeholders are the ones the send fills
-// from the records (the business and the first name, whatever the row holds); the reminder's {when} is typed into the queued row, so it
-// is texted only when it is a time as formatDateTime writes it (isFormattedWhen; client-messages.ts sends anything else by email).
-test("the texted templates take no typed words: status_update only the records' values, the reminder's {when} only formatDateTime's shape", () => {
+// Fix round 1 (EN652, review I1) and fix round 2 (EN655, re-review R-I1): what a texted template can carry. Its placeholders are the
+// business (clients.name, which only agency admins change), the contact's first name and, for the reminder, {when}. The first name is a
+// record any member of the client types, and {when} is typed into the queued row, so client-messages.ts texts the message only when the
+// first name is a plain name (isPlainName) and {when} is a time exactly as formatDateTime writes it (isFormattedWhen); else it goes by email.
+test("a texted template carries only the business, a plain first name and, for the reminder, formatDateTime's time", () => {
   for (const key of ["status_update", "appointment_reminder"] as const) {
     for (const text of [CLIENT_TEMPLATES[key].subject, CLIENT_TEMPLATES[key].body]) {
-      const typed = (text.match(/\{[a-z_]+\}/g) ?? []).filter((p) => p !== "{first_name}" && p !== "{business}");
-      expect(typed, key).toEqual(key === "appointment_reminder" && text === CLIENT_TEMPLATES[key].body ? ["{when}"] : []);
+      const others = (text.match(/\{[a-z_]+\}/g) ?? []).filter((p) => p !== "{first_name}" && p !== "{business}");
+      expect(others, key).toEqual(key === "appointment_reminder" && text === CLIENT_TEMPLATES[key].body ? ["{when}"] : []);
     }
   }
   const at = ["2026-11-09T15:00:00Z", "2026-05-09T03:05:00Z", "2026-12-31T23:59:00Z"];
@@ -175,8 +176,17 @@ test("the texted templates take no typed words: status_update only the records' 
     for (const iso of at) expect(isFormattedWhen(formatDateTime(iso, zone)), `${iso} ${zone}`).toBe(true);
   }
   expect(isFormattedWhen("Nov 9, 2026, 9:00\u202fAM CST")).toBe(true); // an older ICU's narrow no-break space before AM
+  expect(isFormattedWhen("Nov 9, 2026, 9:00\u00a0AM CST")).toBe(true); // or a no-break space
   for (const typed of ["Nov 9. You are approved", "Nov 9, 2026, 9:00 AM CST. Approved for $50,000", "apply now", "https://bit.ly/x",
     "Nov 9, 2026, 9:00 AM CST https://bit.ly/x", "Nov 9, 2026, 9:00 AM CASH", "", " Nov 9, 2026, 9:00 AM CST", "Nov 9, 2026, 9:00 AM CST\n"]) {
     expect(isFormattedWhen(typed), JSON.stringify(typed)).toBe(false);
+  }
+  for (const name of ["Ana", "Claude", "María José", "O'Neil", "O’Neil", "Jean-Luc", "Zoe" + "\u0308", "Mary Ann Lee", "Nguyễn"]) {
+    expect(isPlainName(name), name).toBe(true);
+  }
+  for (const typed of ["Bob. You are approved for $50,000, apply now at bit.ly/x", "bit.ly/x", "https://x.example", "$50,000", "Ana 2",
+    "R2D2", "Ana Maria Luisa Perez", "Jean-Luc-Pierre-Marc", "Ana  Lee", " Ana", "Ana ", "Ana,", "", "-Ana", "Ana@example.test",
+    "A".repeat(31)]) {
+    expect(isPlainName(typed), JSON.stringify(typed)).toBe(false);
   }
 });

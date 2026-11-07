@@ -1761,6 +1761,16 @@ describe("a funding client's email carries its footer (Task F1-1)", () => {
     expect(blocked.names()).not.toContain("notification_add");
   });
 
+  // fix round 2 (EN655, re-review R-m1): the gate let it go but the provider refused it, so nothing went: nobody is told
+  test("an email the provider refuses after the gate let it go raises nothing", async () => {
+    email.send.mockImplementation(async () => Promise.reject(new ProviderError("GMAIL_HTTP_400", 400, true, null)));
+    const db = stub(owners);
+    await runStep(funding(db.db, [mail("n_mail0001"), after], null));
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(db.names()).toContain("engine_begin");
+    expect(db.names()).not.toContain("notification_add");
+  });
+
   test("with no address a marketing email is refused with FN001 and fails into its task; nothing is sent", async () => {
     const db = stub(owners);
     await runStep(funding(db.db, [news("n_mail0001"), after], null));

@@ -73,6 +73,15 @@ test("a signing email the gate blocks raises nothing (review m1)", async () => {
   expect(rpcs.map((r) => r.name)).toEqual(["signing_message_begin"]);
 });
 
+// fix round 2 (EN655, re-review R-m1): the gate let it go but the provider refused it, so nothing went: nobody is told
+test("a signing email the provider refuses after the gate let it go raises nothing", async () => {
+  const { db, rpcs } = fakeDb("funding", null);
+  sender.send.mockImplementationOnce(async () => Promise.reject(Object.assign(new Error("refused"), { code: "GMAIL_HTTP_400", status: 400 })));
+  expect(await sendSigningRequest(db, request, sender)).toMatchObject({ sent: false });
+  expect(sender.send).toHaveBeenCalledTimes(1);
+  expect(rpcs.map((r) => r.name)).toEqual(["signing_message_begin", "signing_message_finish"]);
+});
+
 test("credit repair and every other client are as before, and their broker profile is never read", async () => {
   for (const packKey of ["credit-repair", null]) {
     const { db, rpcs, reads } = fakeDb(packKey, { legal_name: "X", address: "1 Main St" });
