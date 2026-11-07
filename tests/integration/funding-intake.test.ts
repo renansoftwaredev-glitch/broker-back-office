@@ -1,9 +1,10 @@
 // The online application and the portal's routes end to end against the local Supabase (Task F1-2a, funding spec §11, §13, §15.5, §21):
-// step 1's send route for a new person (into the portal), an email already on file (C1: Check your email, the continue email to the address
-// on file, no token to the browser), the honeypot and the limit; the two system emails sent by the engine's tick through a fake email
-// sender, each with its own token that opens the portal, and never a staff task (R4, I2); the browser's first token ends once the address
-// on file is emailed (EN661 C-1: only the inbox proves who applied); Email me a new link from an expired token; the secure details sealed
-// server-side and never logged (G4); and step 2's answers.
+// step 1's send route, which answers "Check your email" for everyone (EN662, I-1 option B: a new email, an email on file, Save and finish
+// later and the honeypot alike, and no token to the browser that submitted): a new person's continue email goes to the typed address, an
+// email on file gets it at the address on file (C1); the honeypot and the limit (by /64 for IPv6, EN661 m-5); the two system emails sent by
+// the engine's tick through a fake email sender, each with its own token that opens the portal while the earlier emailed one still works,
+// and never a staff task (R4, I2); Email me a new link from an expired token; the secure details sealed server-side and never logged (G4);
+// and step 2's answers.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
@@ -71,20 +72,23 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
-test("a new person is sent straight into the portal, whose first token opens it, and no email is queued", async () => {
+test("EN662: a new person is told to check their email; the continue email goes to the typed address, and its token opens the portal", async () => {
   const response = await step1(PERSON);
-  expect(response.status).toBe(303);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  const path = response.headers.get("location")!;
-  expect(path).toMatch(/^\/d\/[A-Za-z0-9_-]{43}$/);
-  firstToken = path.slice(3);
+  expect([response.status, response.headers.get("location"), response.headers.get("cache-control")]).toEqual([303, `/apply/${slug}?sent=1`, "no-store"]);
+  const [person] = await contacts();
+  expect(await contacts()).toEqual([{ id: person!.id, first_name: "Nina", last_name: "Novak", email: "nina.novak@example.test", phone: "+12125550142" }]);
+  expect(await messages()).toEqual([expect.objectContaining({ template: "application_continue", approval: "system", status: "queued" })]);
+  // the browser that submitted holds no token: the file's link has none until its email is sent
+  expect(superuserQuery(`select count(*)::int as n from private.document_link_tokens t join public.document_links l on l.id = t.link_id where l.contact_id = ${person!.id}`)).toEqual([{ n: 0 }]);
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["nina.novak@example.test", `Continue your application with Intake-${stamp}`]]);
+  firstToken = email.sent[0]!.body.match(TOKEN_IN)![1]!;
   const link = await resolveDocumentLink(admin, firstToken);
-  expect(link).toMatchObject({ clientId, business: `Intake-${stamp}` });
+  expect(link).toMatchObject({ clientId, contactId: person!.id, business: `Intake-${stamp}` });
   portalLink = link!.linkId;
-  expect(await contacts()).toEqual([{ id: link!.contactId, first_name: "Nina", last_name: "Novak", email: "nina.novak@example.test", phone: "+12125550142" }]);
-  expect(await messages()).toEqual([]);
   // EN153: the database holds only the token's hash
-  expect(superuserQuery(`select reason from private.document_link_tokens where token_hash = '\\x${sha(firstToken)}'::bytea`)).toEqual([{ reason: "intake" }]);
+  expect(superuserQuery(`select reason from private.document_link_tokens where token_hash = '\\x${sha(firstToken)}'::bytea`)).toEqual([{ reason: "continue" }]);
 });
 
 test("C1: an email already on file gets Check your email, no token, nothing written on the contact; the tick emails the address on file", async () => {
@@ -92,7 +96,7 @@ test("C1: an email already on file gets Check your email, no token, nothing writ
   const response = await step1({ ...PERSON, first_name: "Mallory", email: "NINA.NOVAK@example.test", phone: "(212) 555-0666" }, { ip: "198.51.100.2" });
   expect([response.status, response.headers.get("location")]).toEqual([303, `/apply/${slug}?sent=1`]);
   expect(await contacts()).toEqual(before); // no second contact, and the one on file unchanged
-  expect(await messages()).toEqual([expect.objectContaining({ template: "application_continue", approval: "system", status: "queued" })]);
+  expect((await messages()).filter((m) => m.status === "queued")).toEqual([expect.objectContaining({ template: "application_continue", approval: "system" })]);
 
   const email = fakeEmail();
   await tick({ providers: { email: email.sender } });
@@ -105,14 +109,13 @@ test("C1: an email already on file gets Check your email, no token, nothing writ
 ${FOOTER}`)).toBe(true); // §9: the footer, once
   expect(token).not.toBe(firstToken);
   // R4: sent, never a staff task; the stored copy never holds the token
-  expect(await messages()).toEqual([expect.objectContaining({ template: "application_continue", status: "sent", task_id: null })]);
-  const [message] = await messages();
+  expect(await messages()).toEqual(Array(2).fill(expect.objectContaining({ template: "application_continue", status: "sent", task_id: null })));
+  const message = (await messages()).at(-1);
   const stored = ok(await admin.from("messages").select("body").eq("id", message!.message_id!).single(), "read the stored copy").body;
   expect(stored).toContain("[your link]");
   expect(stored).not.toContain(token!);
-  // EN661 C-1: the browser's first token ended when the address on file was asked for (whoever typed it first may not own that inbox);
-  // the emailed token opens the same portal (I2)
-  expect(await resolveDocumentLink(admin, firstToken)).toBeNull();
+  // I2: the emailed token opens the same portal, and the earlier emailed one still does (both reached only the inbox, EN662)
+  expect((await resolveDocumentLink(admin, firstToken))?.linkId).toBe(portalLink);
   expect((await resolveDocumentLink(admin, token!))?.linkId).toBe(portalLink);
   expect(superuserQuery(`select reason from private.document_link_tokens where token_hash = '\\x${sha(token!)}'::bytea`)).toEqual([{ reason: "continue" }]);
 });
@@ -130,7 +133,7 @@ test("the sixth try in an hour from one IP is Too many tries; another origin is 
   const answers: string[] = [];
   for (let i = 0; i < 6; i++) answers.push((await step1({ ...PERSON, email: `try${i}@example.test` }, { ip: "198.51.100.4" })).headers.get("location")!);
   expect(answers.at(-1)).toBe(`/apply/${slug}?busy=1`);
-  expect(answers.slice(0, 5).every((a) => a.startsWith("/d/"))).toBe(true);
+  expect(answers.slice(0, 5)).toEqual(Array(5).fill(`/apply/${slug}?sent=1`));
   const elsewhere = await step1({ ...PERSON, email: "elsewhere@example.test" }, { ip: "198.51.100.5", origin: "https://evil.example" });
   expect(elsewhere.status).toBe(404);
   expect((await contacts()).some((c) => c.email === "elsewhere@example.test")).toBe(false);
@@ -139,13 +142,28 @@ test("the sixth try in an hour from one IP is Too many tries; another origin is 
 test("EN661 m-5: an IPv6 caller is counted by its /64, so new addresses in one block do not reset the limit; the evidence keeps the address", async () => {
   const answers: string[] = [];
   for (let i = 1; i <= 6; i++) answers.push((await step1({ ...PERSON, email: `v6-${i}@example.test` }, { ip: `2001:db8:1:2::${i}` })).headers.get("location")!);
-  expect(answers.slice(0, 5).every((a) => a.startsWith("/d/"))).toBe(true);
+  expect(answers.slice(0, 5)).toEqual(Array(5).fill(`/apply/${slug}?sent=1`));
   expect(answers.at(-1)).toBe(`/apply/${slug}?busy=1`);
-  expect((await step1({ ...PERSON, email: "v6-other@example.test" }, { ip: "2001:db8:1:3::1" })).headers.get("location")).toMatch(/^\/d\//); // another /64
+  expect((await step1({ ...PERSON, email: "v6-other@example.test" }, { ip: "2001:db8:1:3::1" })).headers.get("location")).toBe(`/apply/${slug}?sent=1`); // another /64
   const [evidence] = superuserQuery(
     `select c.evidence from public.consents c join public.contacts k on k.id = c.contact_id where k.client_id = ${clientId} and k.email = 'v6-1@example.test' limit 1`,
   ) as { evidence: string }[];
   expect(evidence!.evidence).toContain("ip 2001:db8:1:2::1,");
+});
+
+test("EN662 (I-1 option B): one answer, to the byte, for a new email, an email on file, Save and finish later and the honeypot", async () => {
+  const cases = [
+    { ...PERSON, email: "brand-new@example.test" },
+    { ...PERSON, email: "try0@example.test" }, // on file since the limit test
+    { ...PERSON, email: "saver@example.test", save: "on" },
+    { ...PERSON, email: "bot2@example.test", trap: "http://spam.example" },
+  ];
+  const answers: unknown[] = [];
+  for (const [i, fields] of cases.entries()) {
+    const r = await step1(fields, { ip: `198.51.100.${20 + i}` });
+    answers.push({ status: r.status, location: r.headers.get("location"), cache: r.headers.get("cache-control"), type: r.headers.get("content-type"), body: await r.text() });
+  }
+  expect(answers).toEqual(Array(4).fill({ status: 303, location: `/apply/${slug}?sent=1`, cache: "no-store", type: null, body: "" }));
 });
 
 test("Email me a new link from an expired token: the new-link email to the address on file, with a token that opens the portal", async () => {
@@ -157,12 +175,14 @@ test("Email me a new link from an expired token: the new-link email to the addre
   expect([unknown.status, await unknown.json()]).toEqual([200, { ok: true }]); // the same answer either way
 
   const email = fakeEmail();
-  await tick({ providers: { email: email.sender } });
-  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["nina.novak@example.test", `Your new link from Intake-${stamp}`]]);
-  expect(email.sent[0]!.body.endsWith(`
+  const nina = () => email.sent.filter((m) => m.to === "nina.novak@example.test");
+  // the limit tests above queued the continue emails of their own new people: a tick sends 10 at most
+  for (let i = 0; i < 5 && nina().length === 0; i++) await tick({ providers: { email: email.sender } });
+  expect(nina().map((m) => [m.to, m.subject])).toEqual([["nina.novak@example.test", `Your new link from Intake-${stamp}`]]);
+  expect(nina()[0]!.body.endsWith(`
 
 ${FOOTER}`)).toBe(true);
-  firstToken = email.sent[0]!.body.match(TOKEN_IN)![1]!;
+  firstToken = nina()[0]!.body.match(TOKEN_IN)![1]!;
   expect(await resolveDocumentLink(admin, firstToken)).not.toBeNull();
 });
 

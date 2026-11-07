@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(150);
+select plan(152);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -68,8 +68,10 @@ create function pg_temp.answers(p_email text, p_change jsonb default '{}') retur
   select jsonb_build_object('first_name', 'Typed', 'last_name', 'Person', 'email', p_email, 'phone', '+12125550199', 'ownership_percent', 60,
                             'texts', true, 'marketing', true, 'utm_source', 'google', 'utm_medium', 'cpc', 'utm_campaign', 'spring', 'save', false) || p_change
 $$;
+-- EN662: the submit takes no token hash, so no browser that submits is ever handed one; p_token names the token a caller might hope to
+-- hold (the tests check it opens nothing), and it never reaches the database
 create function pg_temp.submit(p_email text, p_token text, p_change jsonb default '{}') returns text language sql as $$
-  select public.funding_intake_submit('trifecta-funding', pg_temp.answers(p_email, p_change), '203.0.113.9', 'pgTAP browser', 1, sha256('form v1'::bytea), pg_temp.h(p_token))
+  select public.funding_intake_submit('trifecta-funding', pg_temp.answers(p_email, p_change), '203.0.113.9', 'pgTAP browser', 1, sha256('form v1'::bytea))
 $$;
 -- a member's session: aal2 claims whose amr says TOTP was verified p_mfa_age seconds ago
 create function pg_temp.as(p_user uuid, p_mfa_age int) returns void language plpgsql as $$
@@ -90,7 +92,7 @@ grant execute on all functions in schema pg_temp to authenticated, service_role;
 
 select is((select string_agg(f || ':' || r || ':' || has_function_privilege(r, f, 'execute'), ',' order by f, r)
            from unnest(array['public.document_link_resolve(bytea)', 'public.link_token_add(bigint, bigint, bytea, text)', 'public.funding_intake_view(text)',
-                             'public.funding_intake_take(text, text)', 'public.funding_intake_submit(text, jsonb, text, text, integer, bytea, bytea)',
+                             'public.funding_intake_take(text, text)', 'public.funding_intake_submit(text, jsonb, text, text, integer, bytea)',
                              'public.link_application_answers(bigint, bytea, integer, jsonb)', 'public.link_vault_value_set(bigint, bytea, jsonb)',
                              'public.link_close_file(bigint, bytea)', 'public.link_new_link_request(bytea)', 'public.link_preferences_set(bigint, bytea, boolean, boolean)',
                              'public.link_document_begin(bigint, bytea, bigint, text, integer, bytea, text)', 'public.link_document_complete(bigint, bytea, bigint)',
@@ -108,6 +110,8 @@ select is((select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::reg
                                'link_preferences_set', 'link_document_begin', 'link_document_complete', 'link_authorize', 'link_disclosure_key', 'link_offer_choice')
              and not (p.prosecdef and p.proconfig = array['search_path=""'])),
   null, 'each is a definer with an empty search_path');
+select is((select string_agg(p.oid::regprocedure::text, ',') from pg_proc p where p.proname = 'funding_intake_submit'),
+  'funding_intake_submit(text,jsonb,text,text,integer,bytea)', 'EN662: the one submit takes no token hash: the browser that submits is never handed one');
 select is((select string_agg(p.oid::regprocedure::text || ':' || r, ', ') from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
            where p.pronamespace = 'private'::regnamespace and has_function_privilege(r, p.oid, 'execute')
              and p.proname in ('document_link_by_token', 'document_link_take', 'link_token_insert', 'funding_abandoned_sweep', 'funding_intake_trim', 'funding_intake_client')),
@@ -182,7 +186,7 @@ select is((select count(*)::int from private.funding_intake_hits where at < now(
 -- ---------------------------------------------------------------- a new person: the portal at once (§11.4)
 
 set local role service_role;
-select is(pg_temp.submit('nina@example.test', 'tok-nina', '{"first_name": "Nina", "last_name": "New"}'), 'portal', 'a new person goes straight into the portal');
+select is(pg_temp.submit('nina@example.test', 'tok-nina', '{"first_name": "Nina", "last_name": "New"}'), 'email', 'EN662: a new person is told to check their email, as everyone is');
 reset role;
 create temp table nina as
 select k.id as contact, o.id as deal, l.id as link from contacts k join opportunities o on o.contact_id = k.id join document_links l on l.opportunity_id = o.id
@@ -195,9 +199,8 @@ select is((select concat_ws(':', p.key, s.key, o.status, o.name) from opportunit
   'business_funding:new_application:open:Nina New', 'a business funding deal at New Application, named after the person');
 select is((select concat_ws(':', l.source, l.contact_id = nina.contact, l.created_by is null, l.expires_at > now() + interval '13 days') from document_links l, nina where l.id = nina.link),
   'online_application:t:t:t', 'the portal link: from the online application, 14 days');
-select is((select string_agg(t.reason || ':' || (t.token_hash = pg_temp.h('tok-nina')) || ':' || (t.expires_at between now() + interval '13 days' and now() + interval '15 days'), ',')
-           from private.document_link_tokens t, nina where t.link_id = nina.link),
-  'intake:true:true', 'its first token is the hash the route made, as an intake token row');
+select is((select count(*)::int from private.document_link_tokens t, nina where t.link_id = nina.link), 0,
+  'EN662: the browser that submitted holds no token: the link has none until its email is sent');
 select is((select string_agg(concat_ws(':', r.kind, r.item_key, r.class, r.authorization_kind, r.scope ->> 'pull_type'), ',' order by r.position) from document_requests r, nina where r.link_id = nina.link),
   'details:details,document:bank_statements:bank_statement,document:owner_id:identity,authorization:data_sharing,authorization:credit_pull:soft,application',
   'the portal''s first requests (§14.4): the secure details, statements, an ID, the two permissions and the application');
@@ -208,8 +211,13 @@ select is((select bool_and(c.evidence = 'online application form v1, text sha256
            from consents c, nina where c.contact_id = nina.contact), true, 'each with its evidence: the form, its text''s SHA-256, the IP and the browser');
 select is((select string_agg(concat_ws(':', a.action, a.object_type, a.object_id = nina.deal::text, a.actor_user_id is null, a.after ->> 'source'), ',') from audit_log a, nina where a.action = 'funding.intake'),
   'funding.intake:opportunity:t:t:form', 'one audit row, no actor, source form');
-select is(pg_temp.link_of('tok-nina'), (select link from nina), 'the token the browser got opens the portal');
-select is((select count(*)::int from client_messages m, nina where m.contact_id = nina.contact), 0, 'and no email is sent: the browser is already in the portal');
+select is((select pg_temp.queued(nina.link) || ':' || (select count(*) from client_messages m where m.contact_id = nina.contact) from nina),
+  'application_continue:system:' || (select contact from nina) || ':1', 'EN662: exactly one continue email, to the typed address');
+-- the send adds the emailed token (src/lib/connectors/client-messages.ts), which is how Nina gets in
+set local role service_role;
+select lives_ok($q$select public.link_token_add(f, (select link from nina), pg_temp.h('tok-nina'), 'continue') from fx$q$, 'the continue email''s send adds its token');
+select is(pg_temp.link_of('tok-nina'), (select link from nina), 'the emailed token opens the portal');
+reset role;
 
 set local role service_role;
 select is(pg_temp.submit('sol@example.test', 'tok-sol', '{"first_name": "Sol", "save": true, "texts": false, "marketing": false}'), 'email',
@@ -224,7 +232,7 @@ set local role service_role;
 select throws_ok($$select pg_temp.submit('not-an-email', 'tok-x')$$, '22023', null, 'the definer re-checks the email');
 select throws_ok($$select pg_temp.submit('ssn@example.test', 'tok-x', '{"last_name": "123-45-6789"}')$$, '22023', null, 'and keeps identity numbers out of every text');
 select throws_ok($$select pg_temp.submit('share@example.test', 'tok-x', '{"ownership_percent": 0}')$$, '22023', null, 'and the share''s bounds');
-select is(public.funding_intake_submit('hvac-co', pg_temp.answers('h@example.test'), '1.2.3.4', 'ua', 1, sha256('x'::bytea), pg_temp.h('tok-h')), 'gone',
+select is(public.funding_intake_submit('hvac-co', pg_temp.answers('h@example.test'), '1.2.3.4', 'ua', 1, sha256('x'::bytea)), 'gone',
   'another pack''s slug gets nothing');
 reset role;
 
@@ -273,30 +281,29 @@ select is((select string_agg(pg_temp.submit('dealt@example.test', 'tok-again-' |
 reset role;
 select is((select count(*)::int from client_messages m, fx where m.link_id = fx.dee_link), 3, 'the fourth continue or new-link email in 24 hours is not queued');
 
--- ---------------------------------------------------------------- EN661 C-1: a stranger who typed an email first loses the portal once the address is emailed
+-- ---------------------------------------------------------------- EN661 C-1, EN662: a stranger who types an email first gets nothing; only the inbox opens the file
 
 -- m-2: the submit takes an advisory lock on (client, email) before it looks the email up, so two first submits of one new email run in turn
 create temp table locks_before as select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid();
 set local role service_role;
-select is(pg_temp.submit('victim@example.test', 'tok-mallory', '{"first_name": "Mallory"}'), 'portal', 'C-1: a stranger types an email not on file first, and holds a portal token');
+select is(pg_temp.submit('victim@example.test', 'tok-mallory', '{"first_name": "Mallory"}'), 'email', 'C-1: a stranger types an email not on file first: Check your email');
 reset role;
 select is((select count(*)::int from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()) - (select n from locks_before), 1,
   'm-2: the submit held an advisory lock on the client and the email');
-select isnt(pg_temp.link_of('tok-mallory'), null, 'C-1: her token opens the new file');
+select is((select count(*)::int from private.document_link_tokens t join document_links l on l.id = t.link_id join contacts k on k.id = l.contact_id
+           where k.email = 'victim@example.test'), 0, 'C-1: her browser holds no token: the new file has none until its email is sent');
+select is(pg_temp.link_of('tok-mallory'), null, 'C-1: whatever she holds opens nothing');
 set local role service_role;
 select is(pg_temp.submit('victim@example.test', 'tok-victim', '{"first_name": "Vera"}'), 'email', 'C-1: the owner of the address applies: Check your email');
 reset role;
-select is(array[pg_temp.link_of('tok-mallory'), pg_temp.link_of('tok-victim')], array[null, null]::bigint[],
-  'C-1: the stranger''s token opens nothing once the address on file is emailed, and the second browser gets none');
+select is(array[pg_temp.link_of('tok-mallory'), pg_temp.link_of('tok-victim')], array[null, null]::bigint[], 'C-1: neither browser holds a way in');
 select is((select pg_temp.queued(l.id) from document_links l join contacts k on k.id = l.contact_id where k.email = 'victim@example.test'),
-  'application_continue:system:' || (select id from contacts where email = 'victim@example.test'), 'C-1: the continue email goes to the address on file');
--- a token of any other reason ends the link's live intake token too (Copy link, an approved message, a continue or a new link)
+  (select 'application_continue:system:' || id || ',application_continue:system:' || id from contacts where email = 'victim@example.test'),
+  'C-1: both continue emails go to the address, one per submit, and to no one else');
 set local role service_role;
-select is(pg_temp.submit('early@example.test', 'tok-early'), 'portal', 'C-1: another first submit holds an intake token');
-select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-continue'), 'continue') from document_links l join contacts k on k.id = l.contact_id
-  where k.email = 'early@example.test'$q$, 'C-1: its continue email adds a token');
-select is(array[pg_temp.link_of('tok-early') is null, pg_temp.link_of('tok-continue') is not null], array[true, true],
-  'C-1: the intake token ends, the emailed one opens the file');
+select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-inbox'), 'continue') from document_links l join contacts k on k.id = l.contact_id
+  where k.email = 'victim@example.test'$q$, 'the send adds the emailed token');
+select isnt(pg_temp.link_of('tok-inbox'), null, 'C-1: the token in the inbox is the only way in');
 reset role;
 
 -- ---------------------------------------------------------------- EN661 I-2: a file whose link staff turned off stays off
