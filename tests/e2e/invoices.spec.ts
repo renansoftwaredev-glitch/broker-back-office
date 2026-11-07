@@ -274,7 +274,7 @@ test.describe.serial("invoices", () => {
     const { dealId } = await seedFeeDeal(fundingId, 2_500_000);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${fundingId}/opportunities/${dealId}`);
-    const money = page.getByRole("region", { name: "Money" });
+    const money = page.getByRole("region", { name: "Money", exact: true });
     await money.getByRole("button", { name: "Invoice this fee" }).click();
     await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
     await expect(money).toContainText("Invoiced");
