@@ -1,0 +1,8 @@
+{
+  "about": "A dense running balance statement in 5-point type. Its read is mocked as a 413 (request too large): the card gives the plain words, and nothing is sent.",
+  "file": "dense.pdf",
+  "expect": "mock_413",
+  "pages": 10,
+  "flags": [],
+  "answer": null
+}

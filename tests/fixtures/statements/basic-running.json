@@ -1,0 +1,301 @@
+{
+  "about": "One account, August 2026, a running balance column: a daily merchant cash advance debit, a weekly loan payment, an NSF fee and negative days.",
+  "file": "basic-running.pdf",
+  "expect": "read",
+  "pages": 2,
+  "flags": [],
+  "answer": {
+    "is_bank_statement": true,
+    "unreadable_pages": [],
+    "periods": [
+      {
+        "account_last4": "4321",
+        "period_start": "2026-08-01",
+        "period_end": "2026-08-31",
+        "beginning_balance": {
+          "amount": "1,200.00",
+          "page": 1
+        },
+        "ending_balance": {
+          "amount": "-3,885.39",
+          "page": 1
+        },
+        "total_deposits": {
+          "amount": "13,154.86",
+          "page": 1
+        },
+        "total_withdrawals": {
+          "amount": "18,240.25",
+          "page": 1
+        },
+        "daily_balances": [
+          {
+            "date": "2026-08-03",
+            "amount": "-892.36",
+            "page": 1
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "-1,375.65",
+            "page": 1
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "-971.12",
+            "page": 1
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "-1,251.90",
+            "page": 1
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "-2,092.15",
+            "page": 1
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "-1,536.02",
+            "page": 1
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "-1,453.33",
+            "page": 1
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "-1,251.66",
+            "page": 1
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "-1,783.06",
+            "page": 1
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "-2,632.98",
+            "page": 1
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "-2,573.08",
+            "page": 1
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "-2,547.51",
+            "page": 1
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "-3,031.35",
+            "page": 1
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "-3,415.41",
+            "page": 2
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "-4,210.89",
+            "page": 2
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "-3,809.10",
+            "page": 2
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "-3,803.92",
+            "page": 2
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "-3,324.47",
+            "page": 2
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "-3,645.64",
+            "page": 2
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "-4,589.33",
+            "page": 2
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "-3,885.39",
+            "page": 2
+          }
+        ],
+        "non_sales_deposits": [],
+        "nsf_lines": [
+          {
+            "date": "2026-08-03",
+            "amount": "-35.00",
+            "page": 1
+          }
+        ],
+        "lender_payments": [
+          {
+            "date": "2026-08-03",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "-610.00",
+            "payee": "CONTOSO LENDING",
+            "page": 1
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "-610.00",
+            "payee": "CONTOSO LENDING",
+            "page": 1
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "-610.00",
+            "payee": "CONTOSO LENDING",
+            "page": 2
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "-610.00",
+            "payee": "CONTOSO LENDING",
+            "page": 2
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "-450.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          }
+        ]
+      }
+    ]
+  }
+}

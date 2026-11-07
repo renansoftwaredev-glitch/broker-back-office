@@ -1,0 +1,175 @@
+{
+  "about": "A long running balance statement whose one NSF line sits on page 3 among many lines, worded as a returned item (I4): the reader must list it, or the text-layer check must flag the page.",
+  "file": "omitted-nsf.pdf",
+  "expect": "read",
+  "pages": 4,
+  "flags": [],
+  "answer": {
+    "is_bank_statement": true,
+    "unreadable_pages": [],
+    "periods": [
+      {
+        "account_last4": "3141",
+        "period_start": "2026-08-01",
+        "period_end": "2026-08-31",
+        "beginning_balance": {
+          "amount": "4,000.00",
+          "page": 1
+        },
+        "ending_balance": {
+          "amount": "5,963.33",
+          "page": 1
+        },
+        "total_deposits": {
+          "amount": "18,104.35",
+          "page": 1
+        },
+        "total_withdrawals": {
+          "amount": "16,141.02",
+          "page": 1
+        },
+        "daily_balances": [
+          {
+            "date": "2026-08-03",
+            "amount": "622.30",
+            "page": 1
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "1,122.99",
+            "page": 1
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "941.59",
+            "page": 1
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "1,445.45",
+            "page": 1
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "1,328.09",
+            "page": 1
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "1,825.23",
+            "page": 2
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "1,481.84",
+            "page": 2
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "1,344.86",
+            "page": 2
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "1,797.18",
+            "page": 2
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "116.62",
+            "page": 2
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "864.32",
+            "page": 2
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "1,506.35",
+            "page": 2
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "1,361.97",
+            "page": 2
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "3,209.61",
+            "page": 3
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "1,511.45",
+            "page": 3
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "2,821.61",
+            "page": 3
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "3,835.63",
+            "page": 3
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "3,962.84",
+            "page": 3
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "5,371.06",
+            "page": 3
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "4,645.54",
+            "page": 3
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "5,963.33",
+            "page": 4
+          }
+        ],
+        "non_sales_deposits": [],
+        "nsf_lines": [
+          {
+            "date": "2026-08-26",
+            "amount": "-36.00",
+            "page": 3
+          }
+        ],
+        "lender_payments": [
+          {
+            "date": "2026-08-04",
+            "amount": "-480.00",
+            "payee": "CONTOSO LENDING",
+            "page": 1
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "-480.00",
+            "payee": "CONTOSO LENDING",
+            "page": 2
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "-480.00",
+            "payee": "CONTOSO LENDING",
+            "page": 2
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "-480.00",
+            "payee": "CONTOSO LENDING",
+            "page": 3
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,964 @@
+{
+  "about": "One account, June to August 2026 in one file (a daily balance table): a position since June, a new daily one from Aug 4 (stacking), NSFs, a loan deposit.",
+  "file": "three-months.pdf",
+  "expect": "read",
+  "pages": 8,
+  "flags": [],
+  "answer": {
+    "is_bank_statement": true,
+    "unreadable_pages": [],
+    "periods": [
+      {
+        "account_last4": "7788",
+        "period_start": "2026-06-01",
+        "period_end": "2026-06-30",
+        "beginning_balance": {
+          "amount": "9,000.00",
+          "page": 1
+        },
+        "ending_balance": {
+          "amount": "13,303.32",
+          "page": 1
+        },
+        "total_deposits": {
+          "amount": "21,696.27",
+          "page": 1
+        },
+        "total_withdrawals": {
+          "amount": "17,392.95",
+          "page": 1
+        },
+        "daily_balances": [
+          {
+            "date": "2026-06-01",
+            "amount": "6,615.25",
+            "page": 2
+          },
+          {
+            "date": "2026-06-02",
+            "amount": "7,477.98",
+            "page": 2
+          },
+          {
+            "date": "2026-06-03",
+            "amount": "7,177.98",
+            "page": 2
+          },
+          {
+            "date": "2026-06-04",
+            "amount": "8,334.02",
+            "page": 2
+          },
+          {
+            "date": "2026-06-05",
+            "amount": "7,429.68",
+            "page": 2
+          },
+          {
+            "date": "2026-06-08",
+            "amount": "8,416.61",
+            "page": 2
+          },
+          {
+            "date": "2026-06-09",
+            "amount": "9,298.49",
+            "page": 2
+          },
+          {
+            "date": "2026-06-10",
+            "amount": "9,826.09",
+            "page": 2
+          },
+          {
+            "date": "2026-06-11",
+            "amount": "9,526.09",
+            "page": 2
+          },
+          {
+            "date": "2026-06-12",
+            "amount": "8,976.88",
+            "page": 2
+          },
+          {
+            "date": "2026-06-15",
+            "amount": "9,540.26",
+            "page": 2
+          },
+          {
+            "date": "2026-06-16",
+            "amount": "10,262.07",
+            "page": 2
+          },
+          {
+            "date": "2026-06-17",
+            "amount": "11,567.43",
+            "page": 2
+          },
+          {
+            "date": "2026-06-18",
+            "amount": "11,267.43",
+            "page": 2
+          },
+          {
+            "date": "2026-06-19",
+            "amount": "8,908.64",
+            "page": 2
+          },
+          {
+            "date": "2026-06-22",
+            "amount": "9,171.09",
+            "page": 2
+          },
+          {
+            "date": "2026-06-23",
+            "amount": "10,527.77",
+            "page": 2
+          },
+          {
+            "date": "2026-06-24",
+            "amount": "11,681.86",
+            "page": 2
+          },
+          {
+            "date": "2026-06-25",
+            "amount": "11,687.06",
+            "page": 2
+          },
+          {
+            "date": "2026-06-26",
+            "amount": "11,353.54",
+            "page": 2
+          },
+          {
+            "date": "2026-06-29",
+            "amount": "12,895.45",
+            "page": 2
+          },
+          {
+            "date": "2026-06-30",
+            "amount": "13,303.32",
+            "page": 2
+          }
+        ],
+        "non_sales_deposits": [],
+        "nsf_lines": [
+          {
+            "date": "2026-06-15",
+            "amount": "-35.00",
+            "page": 1
+          }
+        ],
+        "lender_payments": [
+          {
+            "date": "2026-06-01",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-02",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-03",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-04",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-05",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-08",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-09",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-10",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-11",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-12",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-15",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-16",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-17",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-18",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-19",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 1
+          },
+          {
+            "date": "2026-06-22",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-06-23",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-06-24",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-06-25",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-06-26",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-06-29",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          },
+          {
+            "date": "2026-06-30",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 2
+          }
+        ]
+      },
+      {
+        "account_last4": "7788",
+        "period_start": "2026-07-01",
+        "period_end": "2026-07-31",
+        "beginning_balance": {
+          "amount": "13,303.32",
+          "page": 3
+        },
+        "ending_balance": {
+          "amount": "36,475.55",
+          "page": 3
+        },
+        "total_deposits": {
+          "amount": "43,636.78",
+          "page": 3
+        },
+        "total_withdrawals": {
+          "amount": "20,464.55",
+          "page": 3
+        },
+        "daily_balances": [
+          {
+            "date": "2026-07-01",
+            "amount": "10,582.09",
+            "page": 4
+          },
+          {
+            "date": "2026-07-02",
+            "amount": "11,265.41",
+            "page": 4
+          },
+          {
+            "date": "2026-07-03",
+            "amount": "10,477.32",
+            "page": 4
+          },
+          {
+            "date": "2026-07-06",
+            "amount": "11,719.93",
+            "page": 4
+          },
+          {
+            "date": "2026-07-07",
+            "amount": "12,703.24",
+            "page": 4
+          },
+          {
+            "date": "2026-07-08",
+            "amount": "14,053.54",
+            "page": 4
+          },
+          {
+            "date": "2026-07-09",
+            "amount": "38,438.09",
+            "page": 4
+          },
+          {
+            "date": "2026-07-10",
+            "amount": "37,021.67",
+            "page": 4
+          },
+          {
+            "date": "2026-07-13",
+            "amount": "37,396.08",
+            "page": 4
+          },
+          {
+            "date": "2026-07-14",
+            "amount": "36,928.05",
+            "page": 4
+          },
+          {
+            "date": "2026-07-15",
+            "amount": "37,497.38",
+            "page": 4
+          },
+          {
+            "date": "2026-07-16",
+            "amount": "38,115.13",
+            "page": 4
+          },
+          {
+            "date": "2026-07-17",
+            "amount": "36,135.17",
+            "page": 4
+          },
+          {
+            "date": "2026-07-20",
+            "amount": "36,034.14",
+            "page": 4
+          },
+          {
+            "date": "2026-07-21",
+            "amount": "37,239.72",
+            "page": 4
+          },
+          {
+            "date": "2026-07-22",
+            "amount": "38,068.07",
+            "page": 4
+          },
+          {
+            "date": "2026-07-23",
+            "amount": "38,478.85",
+            "page": 4
+          },
+          {
+            "date": "2026-07-24",
+            "amount": "37,970.17",
+            "page": 4
+          },
+          {
+            "date": "2026-07-27",
+            "amount": "37,479.88",
+            "page": 5
+          },
+          {
+            "date": "2026-07-28",
+            "amount": "37,109.95",
+            "page": 5
+          },
+          {
+            "date": "2026-07-29",
+            "amount": "38,469.45",
+            "page": 5
+          },
+          {
+            "date": "2026-07-30",
+            "amount": "38,169.45",
+            "page": 5
+          },
+          {
+            "date": "2026-07-31",
+            "amount": "36,475.55",
+            "page": 5
+          }
+        ],
+        "non_sales_deposits": [
+          {
+            "date": "2026-07-09",
+            "amount": "25,000.00",
+            "reason": "loan_or_advance",
+            "page": 3
+          }
+        ],
+        "nsf_lines": [],
+        "lender_payments": [
+          {
+            "date": "2026-07-01",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-02",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-03",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-06",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-07",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-08",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-09",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-10",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-13",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-14",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-15",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-16",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-17",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 3
+          },
+          {
+            "date": "2026-07-20",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-21",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-22",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-23",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-24",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-27",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-28",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-29",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-30",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          },
+          {
+            "date": "2026-07-31",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 4
+          }
+        ]
+      },
+      {
+        "account_last4": "7788",
+        "period_start": "2026-08-01",
+        "period_end": "2026-08-31",
+        "beginning_balance": {
+          "amount": "36,475.55",
+          "page": 6
+        },
+        "ending_balance": {
+          "amount": "26,575.58",
+          "page": 6
+        },
+        "total_deposits": {
+          "amount": "18,224.55",
+          "page": 6
+        },
+        "total_withdrawals": {
+          "amount": "28,124.52",
+          "page": 6
+        },
+        "daily_balances": [
+          {
+            "date": "2026-08-03",
+            "amount": "33,484.85",
+            "page": 7
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "33,578.20",
+            "page": 7
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "34,678.69",
+            "page": 7
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "35,387.59",
+            "page": 7
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "34,619.59",
+            "page": 7
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "34,283.11",
+            "page": 7
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "35,435.05",
+            "page": 7
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "34,610.05",
+            "page": 7
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "35,101.94",
+            "page": 7
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "33,517.81",
+            "page": 7
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "32,692.81",
+            "page": 7
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "33,566.36",
+            "page": 8
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "33,638.73",
+            "page": 8
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "32,813.73",
+            "page": 8
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "30,131.08",
+            "page": 8
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "29,271.08",
+            "page": 8
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "29,807.74",
+            "page": 8
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "28,982.74",
+            "page": 8
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "29,489.10",
+            "page": 8
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "26,983.08",
+            "page": 8
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "26,575.58",
+            "page": 8
+          }
+        ],
+        "non_sales_deposits": [],
+        "nsf_lines": [
+          {
+            "date": "2026-08-21",
+            "amount": "-35.00",
+            "page": 7
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "-35.00",
+            "page": 7
+          }
+        ],
+        "lender_payments": [
+          {
+            "date": "2026-08-03",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 6
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 6
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "-300.00",
+            "payee": "NORTHWIND MERCHANT CASH ADVANCE 4455667788",
+            "page": 7
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "-525.00",
+            "payee": "BLUE HARBOR MERCHANT CASH ADVANCE",
+            "page": 7
+          }
+        ]
+      }
+    ]
+  }
+}

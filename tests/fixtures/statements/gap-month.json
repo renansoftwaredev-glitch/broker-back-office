@@ -1,0 +1,262 @@
+{
+  "about": "June and August 2026 for one account in one file: July is missing.",
+  "file": "gap-month.pdf",
+  "expect": "read",
+  "pages": 2,
+  "flags": [
+    "months_gap"
+  ],
+  "answer": {
+    "is_bank_statement": true,
+    "unreadable_pages": [],
+    "periods": [
+      {
+        "account_last4": "9753",
+        "period_start": "2026-06-01",
+        "period_end": "2026-06-30",
+        "beginning_balance": {
+          "amount": "7,000.00",
+          "page": 1
+        },
+        "ending_balance": {
+          "amount": "20,888.70",
+          "page": 1
+        },
+        "total_deposits": {
+          "amount": "24,899.76",
+          "page": 1
+        },
+        "total_withdrawals": {
+          "amount": "11,011.06",
+          "page": 1
+        },
+        "daily_balances": [
+          {
+            "date": "2026-06-01",
+            "amount": "5,333.26",
+            "page": 1
+          },
+          {
+            "date": "2026-06-02",
+            "amount": "5,803.48",
+            "page": 1
+          },
+          {
+            "date": "2026-06-03",
+            "amount": "6,877.39",
+            "page": 1
+          },
+          {
+            "date": "2026-06-04",
+            "amount": "8,539.69",
+            "page": 1
+          },
+          {
+            "date": "2026-06-05",
+            "amount": "7,707.60",
+            "page": 1
+          },
+          {
+            "date": "2026-06-09",
+            "amount": "9,459.94",
+            "page": 1
+          },
+          {
+            "date": "2026-06-10",
+            "amount": "11,407.50",
+            "page": 1
+          },
+          {
+            "date": "2026-06-11",
+            "amount": "12,033.05",
+            "page": 1
+          },
+          {
+            "date": "2026-06-12",
+            "amount": "10,197.37",
+            "page": 1
+          },
+          {
+            "date": "2026-06-15",
+            "amount": "11,982.39",
+            "page": 1
+          },
+          {
+            "date": "2026-06-16",
+            "amount": "13,714.31",
+            "page": 1
+          },
+          {
+            "date": "2026-06-17",
+            "amount": "15,001.75",
+            "page": 1
+          },
+          {
+            "date": "2026-06-18",
+            "amount": "15,747.55",
+            "page": 1
+          },
+          {
+            "date": "2026-06-19",
+            "amount": "14,340.52",
+            "page": 1
+          },
+          {
+            "date": "2026-06-22",
+            "amount": "15,708.94",
+            "page": 1
+          },
+          {
+            "date": "2026-06-23",
+            "amount": "17,481.68",
+            "page": 1
+          },
+          {
+            "date": "2026-06-25",
+            "amount": "19,082.99",
+            "page": 1
+          },
+          {
+            "date": "2026-06-26",
+            "amount": "18,912.86",
+            "page": 1
+          },
+          {
+            "date": "2026-06-29",
+            "amount": "20,483.92",
+            "page": 1
+          },
+          {
+            "date": "2026-06-30",
+            "amount": "20,888.70",
+            "page": 1
+          }
+        ],
+        "non_sales_deposits": [],
+        "nsf_lines": [],
+        "lender_payments": []
+      },
+      {
+        "account_last4": "9753",
+        "period_start": "2026-08-01",
+        "period_end": "2026-08-31",
+        "beginning_balance": {
+          "amount": "6,500.00",
+          "page": 2
+        },
+        "ending_balance": {
+          "amount": "13,405.83",
+          "page": 2
+        },
+        "total_deposits": {
+          "amount": "19,182.26",
+          "page": 2
+        },
+        "total_withdrawals": {
+          "amount": "12,276.43",
+          "page": 2
+        },
+        "daily_balances": [
+          {
+            "date": "2026-08-03",
+            "amount": "3,796.99",
+            "page": 2
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "4,641.97",
+            "page": 2
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "6,026.12",
+            "page": 2
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "5,001.47",
+            "page": 2
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "6,730.98",
+            "page": 2
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "7,472.05",
+            "page": 2
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "7,122.77",
+            "page": 2
+          },
+          {
+            "date": "2026-08-13",
+            "amount": "8,368.20",
+            "page": 2
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "7,736.60",
+            "page": 2
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "7,958.50",
+            "page": 2
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "9,694.08",
+            "page": 2
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "11,485.41",
+            "page": 2
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "10,594.58",
+            "page": 2
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "11,448.53",
+            "page": 2
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "12,411.83",
+            "page": 2
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "14,091.56",
+            "page": 2
+          },
+          {
+            "date": "2026-08-27",
+            "amount": "15,382.59",
+            "page": 2
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "13,587.67",
+            "page": 2
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "13,405.83",
+            "page": 2
+          }
+        ],
+        "non_sales_deposits": [],
+        "nsf_lines": [],
+        "lender_payments": []
+      }
+    ]
+  }
+}

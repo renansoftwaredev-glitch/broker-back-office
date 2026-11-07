@@ -1,0 +1,142 @@
+{
+  "about": "One account, August 2026, a daily balance table; a transfer from the business's own savings and a refund are not sales. Clean.",
+  "file": "basic-table.pdf",
+  "expect": "read",
+  "pages": 2,
+  "flags": [],
+  "answer": {
+    "is_bank_statement": true,
+    "unreadable_pages": [],
+    "periods": [
+      {
+        "account_last4": "1234",
+        "period_start": "2026-08-01",
+        "period_end": "2026-08-31",
+        "beginning_balance": {
+          "amount": "12,500.00",
+          "page": 1
+        },
+        "ending_balance": {
+          "amount": "30,592.87",
+          "page": 1
+        },
+        "total_deposits": {
+          "amount": "28,597.38",
+          "page": 1
+        },
+        "total_withdrawals": {
+          "amount": "10,504.51",
+          "page": 1
+        },
+        "daily_balances": [
+          {
+            "date": "2026-08-03",
+            "amount": "10,547.91",
+            "page": 1
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "12,309.15",
+            "page": 1
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "13,557.96",
+            "page": 1
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "15,576.03",
+            "page": 1
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "15,086.19",
+            "page": 2
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "16,119.66",
+            "page": 2
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "16,723.63",
+            "page": 2
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "22,793.10",
+            "page": 2
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "22,217.87",
+            "page": 2
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "23,807.55",
+            "page": 2
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "25,130.22",
+            "page": 2
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "27,014.75",
+            "page": 2
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "25,917.06",
+            "page": 2
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "27,158.84",
+            "page": 2
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "28,425.95",
+            "page": 2
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "29,537.21",
+            "page": 2
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "28,977.73",
+            "page": 2
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "30,592.87",
+            "page": 2
+          }
+        ],
+        "non_sales_deposits": [
+          {
+            "date": "2026-08-12",
+            "amount": "5,000.00",
+            "reason": "own_account_transfer",
+            "page": 1
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "125.00",
+            "reason": "refund_or_reversal",
+            "page": 1
+          }
+        ],
+        "nsf_lines": [],
+        "lender_payments": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "about": "A supplier's invoice, not a bank statement: no numbers are proposed.",
+  "file": "not-statement.pdf",
+  "expect": "read",
+  "pages": 1,
+  "flags": [
+    "not_statement"
+  ],
+  "answer": {
+    "is_bank_statement": false,
+    "unreadable_pages": [],
+    "periods": []
+  }
+}

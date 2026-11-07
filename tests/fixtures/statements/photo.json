@@ -1,0 +1,8 @@
+{
+  "about": "A photo (PNG) of a statement, not a PDF: refused before any call.",
+  "file": "photo.png",
+  "expect": "refused:photo",
+  "pages": 0,
+  "flags": [],
+  "answer": null
+}

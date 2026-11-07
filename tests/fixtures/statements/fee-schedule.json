@@ -1,0 +1,134 @@
+{
+  "about": "A clean daily balance table whose last page prints the fee schedule (\"NSF fee $35\", no date): no NSF flag (m4).",
+  "file": "fee-schedule.pdf",
+  "expect": "read",
+  "pages": 2,
+  "flags": [],
+  "answer": {
+    "is_bank_statement": true,
+    "unreadable_pages": [],
+    "periods": [
+      {
+        "account_last4": "6060",
+        "period_start": "2026-08-01",
+        "period_end": "2026-08-31",
+        "beginning_balance": {
+          "amount": "5,000.00",
+          "page": 1
+        },
+        "ending_balance": {
+          "amount": "17,250.91",
+          "page": 1
+        },
+        "total_deposits": {
+          "amount": "24,492.62",
+          "page": 1
+        },
+        "total_withdrawals": {
+          "amount": "12,241.71",
+          "page": 1
+        },
+        "daily_balances": [
+          {
+            "date": "2026-08-03",
+            "amount": "3,423.68",
+            "page": 2
+          },
+          {
+            "date": "2026-08-04",
+            "amount": "4,438.21",
+            "page": 2
+          },
+          {
+            "date": "2026-08-05",
+            "amount": "6,379.54",
+            "page": 2
+          },
+          {
+            "date": "2026-08-06",
+            "amount": "8,246.71",
+            "page": 2
+          },
+          {
+            "date": "2026-08-07",
+            "amount": "8,234.84",
+            "page": 2
+          },
+          {
+            "date": "2026-08-10",
+            "amount": "8,327.66",
+            "page": 2
+          },
+          {
+            "date": "2026-08-11",
+            "amount": "8,818.28",
+            "page": 2
+          },
+          {
+            "date": "2026-08-12",
+            "amount": "9,938.55",
+            "page": 2
+          },
+          {
+            "date": "2026-08-14",
+            "amount": "9,884.27",
+            "page": 2
+          },
+          {
+            "date": "2026-08-17",
+            "amount": "10,802.66",
+            "page": 2
+          },
+          {
+            "date": "2026-08-18",
+            "amount": "11,047.16",
+            "page": 2
+          },
+          {
+            "date": "2026-08-19",
+            "amount": "11,681.08",
+            "page": 2
+          },
+          {
+            "date": "2026-08-20",
+            "amount": "13,285.30",
+            "page": 2
+          },
+          {
+            "date": "2026-08-21",
+            "amount": "13,600.65",
+            "page": 2
+          },
+          {
+            "date": "2026-08-24",
+            "amount": "15,520.29",
+            "page": 2
+          },
+          {
+            "date": "2026-08-25",
+            "amount": "16,757.07",
+            "page": 2
+          },
+          {
+            "date": "2026-08-26",
+            "amount": "18,075.82",
+            "page": 2
+          },
+          {
+            "date": "2026-08-28",
+            "amount": "17,063.28",
+            "page": 2
+          },
+          {
+            "date": "2026-08-31",
+            "amount": "17,250.91",
+            "page": 2
+          }
+        ],
+        "non_sales_deposits": [],
+        "nsf_lines": [],
+        "lender_payments": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "about": "A password-locked PDF: refused before any call.",
+  "file": "locked.pdf",
+  "expect": "refused:locked",
+  "pages": 1,
+  "flags": [],
+  "answer": null
+}
