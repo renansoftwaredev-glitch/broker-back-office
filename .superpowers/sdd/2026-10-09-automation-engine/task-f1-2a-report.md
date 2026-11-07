@@ -369,3 +369,63 @@ TypeScript (one source edit, its test file run, the file restored with `git chec
 1. The funding-hq disclosure step waits 5 s (the default expect) right after the first compile of a route, so it can flake on a loaded
    machine.
 2. Held boxes are deleted, not kept, once step 2 confirms them or the 30-day trim runs. Only the written consent rows keep the evidence.
+
+## Fix round 3 (EN667)
+
+From `task-f1-2a-rereview-2.md` and ruling EN667. One new migration, `20261107211425_funding_f1_intake_fix_3.sql`; the three earlier F1-2a
+migrations are untouched. Head 5707063b; backup origin/feat/lane1-f1-2a fast-forwarded 337b03c1..5707063b (it carries the controller's
+ledger commits 52a321e6 and e3b052a5 below the round's two commits). Package: `task-f1-2a-package-fix-3.diff` (337b03c1..5707063b,
+2 files, +200 -1).
+
+### Commits
+
+| Commit | What |
+|---|---|
+| 1c1a3bb2 | test: failing first (pgTAP plan 172 -> 195) |
+| 5707063b | fix: the migration |
+
+### Each item and where it lives
+
+| Item | What was done | Where |
+|---|---|---|
+| R2-I1 | The on-file path of `funding_intake_submit` drops this contact's held boxes that the newest submit did not tick, so a box stays held only while every submit of the email ticked it. A stranger's ticks never become the real person's consent when she applies herself; a person who submits again with fewer boxes keeps only those. | migration (`funding_intake_submit`, re-created from `20261107193227_funding_f1_intake_fix_2.sql`, every guard kept, `search_path = ''`, service role only) |
+| R2-m1 | Tests only: step 3 posted before step 2 confirms nothing (the boxes stay held); a link whose contact is changed confirms neither contact's boxes. | `funding_f1_intake.test.sql` |
+| R2-m2 | The new-person path writes one deal note when a box was ticked: "Ticked on the online application, waiting for the applicant to continue from the emailed link: other funding options by email and phone; texts." (only the boxes ticked); no note when none was. | migration |
+| R2-m3 | Skipped (EN667). | — |
+
+gen:types: no change.
+
+### Failing first
+
+At 337b03c1, `funding_f1_intake.test.sql` (plan 195): 4 of 195 fail.
+- R2-I1 (3): a stranger ticks both boxes for Rue's email, Rue applies herself with neither, and her step 2 confirms the stranger's three
+  boxes, which stay held until then; Tess ticks both, submits again with texts unticked, and her step 2 still confirms texts.
+- R2-m2 (1): the new-person path writes no deal note naming the held boxes.
+
+New guards that already pass at 337b03c1, kept for the mutants: no note when no box was ticked; step 3 before step 2 confirms nothing; a
+link pointed at another contact (the guard trigger disabled for the move, rolled back) confirms neither contact's boxes.
+
+After 5707063b: 195/195.
+
+### Mutants (each killed, inside the pgTAP file's own transaction)
+
+1. a later submit drops no held box: "R2-I1: nothing she left unticked stays held"
+2. a later submit drops every held box, ticked or not: "R2-I1: only the box every submit ticked is confirmed"
+3. step 3 confirms the held boxes too: "R2-m1: step 3 confirms nothing"
+4. step 2 confirms the link's held boxes whatever its contact now is (`h.contact_id = v_link.contact_id` dropped): "R2-m1: neither Max's nor
+   Yon's boxes are confirmed"
+5. no note for the held boxes: "EN667 R2-m2: one deal note names the boxes held, so staff can see them"
+6. a held-box note even when no box was ticked: "EN667 R2-m2: and no note when no box was ticked"
+
+### Gate (lock 21:30:03Z-21:43:56Z, holder "lane1 F1-2a fix round 3 gate EN667")
+
+| Run | Result |
+|---|---|
+| test:db, the same 21 files as rounds 1 and 2 | 21 files, 1,844 tests, all pass (run before the e2e, and again after a second `db reset` at the end, since this session's record of the first reset was lost in a restart) |
+| whole unit suite, once | 405 files, 9,649 tests, all pass |
+| integration (NODE_OPTIONS=--max-old-space-size=4096), the 11 files of rounds 1 and 2 | 11 files, 66 tests, all pass |
+| e2e document-link, authorizations, funding-money, submissions, client-messages, funding-hq | 36/36 (9, 2, 8, 12, 1, 4) |
+| typecheck (fresh .next) | clean |
+| lint | 0 errors (the same 2 warnings in `.superpowers` design mock files) |
+| gen:types | no diff; nothing changed since 337b03c1 |
+| demo:seed | after the closing reset (it leaves the demo data as demo:reset would) |
