@@ -1,0 +1,135 @@
+// The route (spec §17.0, F1-6a): six phases over the stages of both funding pipelines, the phase a file is in from its records first
+// (§13.3), the client's five stops and the open-or-folded rule. Pure: the deal page, the portal (F1-5) and the application (F1-4) read
+// it; F1-2c's parity test imports PHASE_STAGES read-only against its SQL twin, private.funding_phase.
+
+export const PHASES = ["apply", "documents", "review", "lenders", "offers", "funded"] as const;
+export type Phase = (typeof PHASES)[number];
+export const PHASE_NAMES: Record<Phase, string> = { apply: "Apply", documents: "Documents", review: "Review", lenders: "Lenders", offers: "Offers", funded: "Funded" };
+
+// Every open or won stage is in exactly one phase; lost stages (three per pipeline, and Did not finish) are in none (M4).
+export const PHASE_STAGES = {
+  business_funding: {
+    apply: ["new_application", "pre_qualified"],
+    documents: ["docs_needed", "docs_complete"],
+    review: ["in_review"],
+    lenders: ["matching", "submitted"],
+    offers: ["decisions_in", "offer_accepted"],
+    funded: ["closing", "funded"],
+  },
+  personal_funding: {
+    apply: ["new_application", "pre_qualified"],
+    documents: ["docs_needed"],
+    review: ["readiness_review"],
+    lenders: ["soft_pull_shopping", "client_confirmed", "applied"],
+    offers: ["decisions_in"],
+    funded: ["funded"],
+  },
+} as const satisfies Record<string, Record<Phase, readonly string[]>>;
+export type RoutePipeline = keyof typeof PHASE_STAGES;
+export const isRoutePipeline = (key: string): key is RoutePipeline => Object.hasOwn(PHASE_STAGES, key);
+
+export function stagePhase(pipeline: string, stage: string): Phase | null {
+  if (!isRoutePipeline(pipeline)) return null;
+  const stages: Record<Phase, readonly string[]> = PHASE_STAGES[pipeline];
+  return PHASES.find((p) => stages[p].includes(stage)) ?? null;
+}
+
+// What a file's records prove (§13.3), from today's data: Mark funded, an accepted offer or submission, an offer published to the client,
+// a submission sent, every item on the link accepted, the application authorization given; `lost` is a lost stage.
+export type FileRecords = {
+  lost: boolean;
+  markedFunded: boolean;
+  accepted: boolean;
+  offerPublished: boolean;
+  submissionSent: boolean;
+  itemsAccepted: boolean;
+  applicationSigned: boolean;
+};
+export type ClientStatus = "lost" | "funded" | "closing" | "offers" | "lenders" | "documents_done" | "apply_done" | "stage";
+
+// The furthest row the records prove wins; none of them, the stage's phase. `done`: that phase's work is complete (Apply signed, every
+// item accepted, funded), which the client's titles say ("We have your application"). A lost stage wins over everything.
+export function clientPhase(r: FileRecords, stage: Phase | null): { status: ClientStatus; phase: Phase | null; done: boolean } {
+  const rows: [boolean, Exclude<ClientStatus, "lost" | "stage">, Phase, boolean][] = [
+    [r.markedFunded, "funded", "funded", true],
+    [r.accepted, "closing", "funded", false],
+    [r.offerPublished, "offers", "offers", false],
+    [r.submissionSent, "lenders", "lenders", false],
+    [r.itemsAccepted, "documents_done", "documents", true],
+    [r.applicationSigned, "apply_done", "apply", true],
+  ];
+  if (r.lost) return { status: "lost", phase: null, done: false };
+  const row = rows.find(([proved]) => proved);
+  if (row) return { status: row[1], phase: row[2], done: row[3] };
+  return stage === null ? { status: "lost", phase: null, done: false } : { status: "stage", phase: stage, done: false };
+}
+
+const at = (p: Phase) => PHASES.indexOf(p);
+
+// The deal page's current phase: the records first, a phase they prove done handing over to the next one; a stage the staff moved further
+// on wins, so a phase they work in is never ahead of the route (the stage rail above still shows the stage itself). null: lost.
+export function dealPhase(r: FileRecords, stage: Phase | null): Phase | null {
+  const { phase, done } = clientPhase(r, stage);
+  if (phase === null) return null;
+  const records = done && phase !== "funded" ? PHASES[at(phase) + 1]! : phase;
+  return stage !== null && at(stage) > at(records) ? stage : records;
+}
+
+// The client's five stops (portal and application): Review is the team's, so the client never sees it.
+export const CLIENT_STOPS: readonly { phases: readonly Phase[] }[] = [
+  { phases: ["apply"] },
+  { phases: ["documents", "review"] },
+  { phases: ["lenders"] },
+  { phases: ["offers"] },
+  { phases: ["funded"] },
+];
+export const clientStop = (phase: Phase): number => CLIENT_STOPS.findIndex((s) => s.phases.includes(phase));
+// `lenders`: the submissions sent; never "With 0 lenders".
+export const clientStopWords = (lenders: number): string[] => [
+  "You applied",
+  "Documents in",
+  lenders > 0 ? `With ${lenders} ${lenders === 1 ? "lender" : "lenders"}` : "With lenders",
+  "Offers",
+  "Funding",
+];
+
+// ---------------------------------------------------------------- open or folded
+
+// A submission still waiting on its lender's answer, or packaged and not yet sent: a person has the next move.
+const NO_ANSWER: readonly string[] = ["packaged", "submitted", "acknowledged", "in_underwriting"];
+const FINAL: readonly string[] = ["declined", "funded", "withdrawn"];
+const OFF_LINK: readonly string[] = ["declined", "withdrawn"]; // offers.ts OFF_LINK_STATUSES
+
+export type Needs = Partial<Record<Phase, boolean>>;
+
+// What still needs a person in each phase, from today's records: a received file not yet accepted (Documents); a submission with no answer
+// or not yet sent, or an open condition (Lenders); an offer recorded but not on the client's link (Offers). Review's numbers to confirm and
+// Funded's conditions to fund come with the reader and the conditions (F1-6b).
+export function phaseNeeds(r: {
+  requests: { status: string }[];
+  submissions: { status: string; stips: { status: string }[]; offers: { published: boolean }[] }[];
+}): Record<Phase, boolean> {
+  return {
+    apply: false,
+    documents: r.requests.some((q) => q.status === "received"),
+    review: false,
+    lenders: r.submissions.some((s) => NO_ANSWER.includes(s.status) || (!FINAL.includes(s.status) && s.stips.some((t) => t.status !== "cleared"))),
+    offers: r.submissions.some((s) => !OFF_LINK.includes(s.status) && s.offers.some((o) => !o.published)),
+    funded: false,
+  };
+}
+
+// done: a tick; current: its number in a brass ring; needs: an amber ring; later: a dashed ring; closed: a lost file's grey stop.
+export type StopState = "done" | "current" | "needs" | "later" | "closed";
+
+// The current phase is open. Any other phase that holds something for a person is open and "needs you": behind it as §17.0 says, and
+// ahead of it too, so no work waits out of reach (an offer recorded while the file is still in Lenders). Otherwise a phase folds to one
+// line. A funded file's Funded stop is done. A lost file has no current stop; every stop is closed and folded.
+export function routeStops(current: Phase | null, needs: Needs, funded: boolean): { phase: Phase; state: StopState; open: boolean }[] {
+  return PHASES.map((phase) => {
+    if (current === null) return { phase, state: "closed", open: false };
+    if (phase === current) return { phase, state: funded && phase === "funded" ? "done" : "current", open: true };
+    if (needs[phase]) return { phase, state: "needs", open: true };
+    return { phase, state: at(phase) < at(current) ? "done" : "later", open: false };
+  });
+}
