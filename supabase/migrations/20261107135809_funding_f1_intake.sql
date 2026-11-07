@@ -3,9 +3,10 @@
 --  * The items catalogue's twin, private.funding_item_keys() (tests/fixtures/funding/item-keys.json); document_requests.item_key, held to it
 --    by a trigger (a member's insert cannot reach schema private from a check); request kinds add `details` and `application`.
 --  * document_links.source: `staff` or `online_application` (I13), set on insert only and never by a member.
---  * public.document_link_tokens: one stored token per send (I2), each valid to its own expiry (14 days); a new token never ends an older
+--  * private.document_link_tokens: one stored token per send (I2), each valid to its own expiry (14 days); a new token never ends an older
 --    one; every token insert pushes the link's own expiry (R3), so the existing finders of "the deal's open link" keep finding it. Turn off
---    (revoked_at) ends every token at once.
+--    (revoked_at) ends every token at once. In schema private, as the booking page's token hashes are (private.booking_confirms): only the
+--    definers read or write it, no API role at all (the spec's "RLS on, no policy, service role only", made stricter).
 --  * private.document_link_by_token: the one check every portal route goes through: a link not turned off whose token is either its own
 --    first hash (valid 14 days from issued_at, however far a token pushed the link's expiry) or a token row not yet expired.
 --    public.document_link_resolve is resolveDocumentLink's door to it; link_document_begin, link_document_complete, link_authorize,
@@ -114,7 +115,7 @@ revoke execute on function private.document_links_guard_update() from public, an
 
 -- ---------------------------------------------------------------- 3. the token rows (I2) and the one check
 
-create table public.document_link_tokens (
+create table private.document_link_tokens (
   id bigint generated always as identity primary key,
   client_id bigint not null references public.clients (id) on delete cascade,
   link_id bigint not null,
@@ -125,11 +126,10 @@ create table public.document_link_tokens (
   created_at timestamptz not null default now(),
   foreign key (client_id, link_id) references public.document_links (client_id, id) on delete cascade
 );
-comment on table public.document_link_tokens is
+comment on table private.document_link_tokens is
   'One stored token hash per send of a /d/ link (funding spec §13.1): each works until its own expiry; Turn off ends all.';
-create index document_link_tokens_link_idx on public.document_link_tokens (client_id, link_id, reason, created_at);
-alter table public.document_link_tokens enable row level security; -- no policy: definers only
-revoke all on public.document_link_tokens from public, anon, authenticated, service_role;
+create index document_link_tokens_link_idx on private.document_link_tokens (client_id, link_id, reason, created_at);
+revoke all on private.document_link_tokens from public, anon, authenticated, service_role; -- definers only
 
 -- The link whose token has this hash, for this client: not turned off, and the hash either the link's own first one (live until its own
 -- expiry and at most 14 days after the server issued it, so a token pushing the link's expiry never lengthens the first token's life) or a
@@ -142,7 +142,7 @@ as $$
     and l.id = coalesce(
       (select x.id from public.document_links x
        where x.token_hash = p_token_hash and x.client_id = p_client_id and x.expires_at > now() and x.issued_at > now() - interval '14 days'),
-      (select t.link_id from public.document_link_tokens t where t.token_hash = p_token_hash and t.client_id = p_client_id and t.expires_at > now()));
+      (select t.link_id from private.document_link_tokens t where t.token_hash = p_token_hash and t.client_id = p_client_id and t.expires_at > now()));
 $$;
 revoke execute on function private.document_link_by_token(bigint, bytea) from public, anon, authenticated, service_role;
 
@@ -175,7 +175,7 @@ begin
   if octet_length(p_token_hash) is distinct from 32 then
     raise exception 'not a token hash' using errcode = '22023';
   end if;
-  insert into public.document_link_tokens (client_id, link_id, token_hash, expires_at, reason) values (p_client_id, p_link_id, p_token_hash, v_expires, p_reason);
+  insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason) values (p_client_id, p_link_id, p_token_hash, v_expires, p_reason);
   update public.document_links l set expires_at = least(greatest(l.expires_at, v_expires), l.created_at + interval '1 year')
   where l.client_id = p_client_id and l.id = p_link_id;
 end;
@@ -190,7 +190,7 @@ language plpgsql stable security definer set search_path = ''
 as $$
 declare
   v_client bigint := coalesce((select l.client_id from public.document_links l where l.token_hash = p_token_hash),
-                              (select t.client_id from public.document_link_tokens t where t.token_hash = p_token_hash));
+                              (select t.client_id from private.document_link_tokens t where t.token_hash = p_token_hash));
   v_link public.document_links;
 begin
   if v_client is null then
@@ -462,8 +462,10 @@ create index vault_value_reviews_link_idx on public.vault_value_reviews (client_
 create trigger set_updated_at before update on public.vault_value_reviews for each row execute function private.set_updated_at();
 alter table public.vault_value_reviews enable row level security;
 revoke all on public.vault_value_reviews from public, anon, authenticated, service_role;
--- metadata only, as vault_values: the sealed parts are no member's, nor the portal's reads' (src/lib/vault/link.ts portalView)
-grant select (id, client_id, contact_id, kind, last4, link_id, received_at, created_at, updated_at) on public.vault_value_reviews to authenticated, service_role;
+-- metadata only for members, as vault_values: every column but the sealed parts (column grants, as receptionist_sessions); the service role
+-- reads (the portal's reads, src/lib/vault/link.ts portalView, select only the kind); only the definers write it
+grant select (id, client_id, contact_id, kind, last4, link_id, received_at, created_at, updated_at) on public.vault_value_reviews to authenticated;
+grant select on public.vault_value_reviews to service_role;
 create policy vault_value_reviews_select on public.vault_value_reviews for select to authenticated
   using (client_id = any (array(select private.vault_client_ids())));
 
@@ -1060,7 +1062,7 @@ declare
 begin
   select l.* into v_link from public.document_links l where l.token_hash = p_token_hash;
   if v_link.id is null then
-    select l.* into v_link from public.document_link_tokens t join public.document_links l on l.client_id = t.client_id and l.id = t.link_id
+    select l.* into v_link from private.document_link_tokens t join public.document_links l on l.client_id = t.client_id and l.id = t.link_id
     where t.token_hash = p_token_hash;
   end if;
   if v_link.id is null or v_link.revoked_at is not null
@@ -1135,7 +1137,7 @@ begin
                    (select max(t.updated_at) from public.tasks t where t.client_id = o.client_id and t.opportunity_id = o.id),
                    (select max(r.updated_at) from public.document_requests r join public.document_links l on l.client_id = r.client_id and l.id = r.link_id
                     where l.client_id = o.client_id and l.opportunity_id = o.id),
-                   (select max(t.created_at) from public.document_link_tokens t join public.document_links l on l.client_id = t.client_id and l.id = t.link_id
+                   (select max(t.created_at) from private.document_link_tokens t join public.document_links l on l.client_id = t.client_id and l.id = t.link_id
                     where l.client_id = o.client_id and l.opportunity_id = o.id),
                    (select max(z.captured_at) from public.authorizations z where z.client_id = o.client_id and z.opportunity_id = o.id)) < now() - interval '60 days'
     order by o.client_id, o.id
@@ -1166,7 +1168,7 @@ select cron.schedule('funding-abandoned-sweep', '29 * * * *', 'select private.fu
 create function private.funding_intake_trim() returns void
 language sql set search_path = ''
 as $$
-  delete from public.document_link_tokens t where t.expires_at < now() - interval '30 days';
+  delete from private.document_link_tokens t where t.expires_at < now() - interval '30 days';
   update public.tasks t set done_at = now()
   from public.vault_value_reviews r
   where r.received_at < now() - interval '30 days' and t.client_id = r.client_id and t.engine_key = 'vault_review:' || r.id and t.done_at is null;

@@ -1677,32 +1677,6 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
-                },"document_link_tokens": {
-                  Row: {
-                    "client_id": number,"created_at": string,"expires_at": string,"id": number,"link_id": number,"reason": string,"token_hash": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "client_id": number,"created_at"?: string,"expires_at": string,"id"?: never,"link_id": number,"reason": string,"token_hash": string
-                  }
-                  Update: {
-                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id"?: never,"link_id"?: number,"reason"?: string,"token_hash"?: string
-                  }
-                  Relationships: [
-                    {
-      foreignKeyName: "document_link_tokens_client_id_fkey"
-      columns: ["client_id"]
-isOneToOne: false
-      referencedRelation: "clients"
-      referencedColumns: ["id"]
-    },{
-      foreignKeyName: "document_link_tokens_client_id_link_id_fkey"
-      columns: ["client_id","link_id"]
-isOneToOne: false
-      referencedRelation: "document_links"
-      referencedColumns: ["client_id","id"]
-    }
-                  ]
                 },"document_links": {
                   Row: {
                     "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"issued_at": string | null,"opportunity_id": number | null,"reminder_task_id": number | null,"revoked_at": string | null,"source": string,"token_hash": string,"updated_at": string,"uploads": number

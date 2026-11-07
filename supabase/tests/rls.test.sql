@@ -76,6 +76,8 @@ insert into audit_log (agency_id, client_id, action) select agency_id, id, 'clie
 insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select id, 'bank_statement', 'bank-statement-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients;
 insert into vault_values (client_id, contact_id, kind, last4) select client_id, id, 'ssn', '6789' from contacts;
+-- Task F1-2a: a number given on the portal, waiting for review (C1)
+insert into vault_value_reviews (client_id, contact_id, kind, last4, ciphertext, wrapped_key, kek_version) select client_id, id, 'ssn', '1234', '', '', 'v1' from contacts;
 insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
 -- consent records (published by owners; authorizations written by definer functions only): a text, then an authorization under it
 insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
@@ -643,6 +645,7 @@ select is(
                                  'receptionist_gaps', -- RXc-2: written by its definers only
                                  'number_port_steps', -- RXd-4: written by its definers only
                                  'business_audit_interviews', -- AR-1: written by its definers only
+                                 'vault_value_reviews', -- F1-2a: written by link_vault_value_set and vault_value_review_decide only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

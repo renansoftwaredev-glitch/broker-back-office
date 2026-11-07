@@ -80,7 +80,7 @@ test("a new person is sent straight into the portal, whose first token opens it,
   expect(await contacts()).toEqual([{ id: link!.contactId, first_name: "Nina", last_name: "Novak", email: "nina.novak@example.test", phone: "+12125550142" }]);
   expect(await messages()).toEqual([]);
   // EN153: the database holds only the token's hash
-  expect(superuserQuery(`select reason from public.document_link_tokens where token_hash = '\\x${sha(firstToken)}'::bytea`)).toEqual([{ reason: "intake" }]);
+  expect(superuserQuery(`select reason from private.document_link_tokens where token_hash = '\\x${sha(firstToken)}'::bytea`)).toEqual([{ reason: "intake" }]);
 });
 
 test("C1: an email already on file gets Check your email, no token, nothing written on the contact; the tick emails the address on file", async () => {
@@ -109,7 +109,7 @@ ${FOOTER}`)).toBe(true); // §9: the footer, once
   // I2: the emailed token opens the same portal, and the applicant's first token still does
   const first = await resolveDocumentLink(admin, firstToken);
   expect((await resolveDocumentLink(admin, token!))?.linkId).toBe(first!.linkId);
-  expect(superuserQuery(`select reason from public.document_link_tokens where token_hash = '\\x${sha(token!)}'::bytea`)).toEqual([{ reason: "continue" }]);
+  expect(superuserQuery(`select reason from private.document_link_tokens where token_hash = '\\x${sha(token!)}'::bytea`)).toEqual([{ reason: "continue" }]);
 });
 
 test("a filled honeypot is answered as Check your email, with nothing saved or counted", async () => {
@@ -132,7 +132,7 @@ test("the sixth try in an hour from one IP is Too many tries; another origin is 
 });
 
 test("Email me a new link from an expired token: the new-link email to the address on file, with a token that opens the portal", async () => {
-  superuserExec(`update public.document_link_tokens set expires_at = now() - interval '1 minute' where token_hash = '\\x${sha(firstToken)}'::bytea`);
+  superuserExec(`update private.document_link_tokens set expires_at = now() - interval '1 minute' where token_hash = '\\x${sha(firstToken)}'::bytea`);
   expect(await resolveDocumentLink(admin, firstToken)).toBeNull();
   const answer = await newLinkRoute(new Request(`${APP}/d/${firstToken}/new-link`, { method: "POST" }), { params: Promise.resolve({ token: firstToken }) });
   expect([answer.status, await answer.json()]).toEqual([200, { ok: true }]);

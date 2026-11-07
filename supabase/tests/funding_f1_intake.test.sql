@@ -117,10 +117,9 @@ select is(private.funding_item_keys(),
   array['bank_statements', 'owner_id', 'details', 'articles', 'ein_letter', 'operating_agreement', 'tax_return', 'pnl_ytd', 'balance_sheet', 'debt_schedule',
         'merchant_statements', 'ar_aging', 'equipment_quote', 'sba_1919', 'sba_413', 'voided_check', 'landlord_letter', 'payoff_letter', 'other'],
   'the item keys equal the fixture (tests/fixtures/funding/item-keys.json)');
-select is((select relrowsecurity::text || ':' || has_table_privilege('authenticated', 'public.document_link_tokens', 'select') || ':'
-                  || has_table_privilege('anon', 'public.document_link_tokens', 'select')
-           from pg_class where oid = 'public.document_link_tokens'::regclass),
-  'true:false:false', 'token rows: RLS on, no member or anon reads them');
+select is((select string_agg(r || ':' || has_table_privilege(r, 'private.document_link_tokens', 'select,insert,update,delete'), ',' order by r)
+           from unnest(array['anon', 'authenticated', 'service_role']) r),
+  'anon:false,authenticated:false,service_role:false', 'token rows are in schema private: no API role reads or writes them, only the definers');
 select is((select has_column_privilege('authenticated', 'public.vault_value_reviews', 'last4', 'select')::text || ':'
                   || has_column_privilege('authenticated', 'public.vault_value_reviews', 'ciphertext', 'select') || ':'
                   || has_column_privilege('authenticated', 'public.vault_value_reviews', 'wrapped_key', 'select')),
@@ -197,7 +196,7 @@ select is((select concat_ws(':', p.key, s.key, o.status, o.name) from opportunit
 select is((select concat_ws(':', l.source, l.contact_id = nina.contact, l.created_by is null, l.expires_at > now() + interval '13 days') from document_links l, nina where l.id = nina.link),
   'online_application:t:t:t', 'the portal link: from the online application, 14 days');
 select is((select string_agg(t.reason || ':' || (t.token_hash = pg_temp.h('tok-nina')) || ':' || (t.expires_at between now() + interval '13 days' and now() + interval '15 days'), ',')
-           from document_link_tokens t, nina where t.link_id = nina.link),
+           from private.document_link_tokens t, nina where t.link_id = nina.link),
   'intake:true:true', 'its first token is the hash the route made, as an intake token row');
 select is((select string_agg(concat_ws(':', r.kind, r.item_key, r.class, r.authorization_kind, r.scope ->> 'pull_type'), ',' order by r.position) from document_requests r, nina where r.link_id = nina.link),
   'details:details,document:bank_statements:bank_statement,document:owner_id:identity,authorization:data_sharing,authorization:credit_pull:soft,application',
@@ -216,7 +215,7 @@ set local role service_role;
 select is(pg_temp.submit('sol@example.test', 'tok-sol', '{"first_name": "Sol", "save": true, "texts": false, "marketing": false}'), 'email',
   'Save and finish later: Check your email');
 reset role;
-select is((select pg_temp.queued(l.id) || ':' || (select count(*) from document_link_tokens t where t.link_id = l.id) from document_links l join contacts k on k.id = l.contact_id where k.email = 'sol@example.test'),
+select is((select pg_temp.queued(l.id) || ':' || (select count(*) from private.document_link_tokens t where t.link_id = l.id) from document_links l join contacts k on k.id = l.contact_id where k.email = 'sol@example.test'),
   'application_continue:system:' || (select id from contacts where email = 'sol@example.test') || ':0', 'the continue email is queued, and the browser''s token is never stored');
 select is((select string_agg(c.channel || ':' || c.purpose, ',' order by c.channel) from consents c join contacts k on k.id = c.contact_id where k.email = 'sol@example.test'),
   'email:transactional,voice:transactional', 'boxes left unticked write no optional consent');
@@ -237,7 +236,7 @@ select is(pg_temp.submit('known@example.test', 'tok-c1-kim', '{"first_name": "Ma
   'C1: a contact with no open deal: Check your email');
 reset role;
 select is(pg_temp.link_of('tok-c1-kim'), null, 'C1: the caller''s token opens nothing');
-select is((select count(*)::int from document_link_tokens where token_hash = pg_temp.h('tok-c1-kim')), 0, 'C1: and is stored nowhere');
+select is((select count(*)::int from private.document_link_tokens where token_hash = pg_temp.h('tok-c1-kim')), 0, 'C1: and is stored nowhere');
 select is((select to_jsonb(k) from contacts k where first_name = 'Kim'), (select row from kim_before), 'C1: nothing on the contact changed');
 select is((select count(*)::int from contacts where email_key = 'known@example.test'), 1, 'C1: no second contact');
 select is((select count(*)::int from consents c, fx where c.contact_id = fx.kim), 0, 'C1: no consent written on that contact');
@@ -271,7 +270,7 @@ select is((select count(*)::int from client_messages m, fx where m.link_id = fx.
 
 -- ---------------------------------------------------------------- tokens (I2, R3)
 
-insert into document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
+insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
   select f, dee_link, pg_temp.h(v.t), v.e, 'email' from fx, (values ('tok-dee-1', now() + interval '3 days'), ('tok-dee-2', now() + interval '9 days'),
                                                                    ('tok-dee-old', now() - interval '1 day')) v (t, e);
 set local role service_role;
@@ -284,7 +283,7 @@ update document_links l set expires_at = now() + interval '1 day' from fx where 
 set local role service_role;
 select lives_ok($$select public.link_token_add(f, dee_link, pg_temp.h('tok-pushed'), 'email') from fx$$, 'the send path adds a token');
 reset role;
-select is((select l.expires_at = t.expires_at and t.expires_at > now() + interval '13 days' from document_links l join document_link_tokens t on t.link_id = l.id, fx
+select is((select l.expires_at = t.expires_at and t.expires_at > now() + interval '13 days' from document_links l join private.document_link_tokens t on t.link_id = l.id, fx
            where l.id = fx.dee_link and t.token_hash = pg_temp.h('tok-pushed')),
   true, 'R3: the token''s expiry is pushed onto the link''s');
 set local role service_role;
@@ -310,7 +309,7 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select o.client_id, o.pipeline_id, o.stage_id, o.contact_id, 'day20' from opportunities o, fx where o.id = fx.dee_deal;
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, created_at, issued_at)
   select client_id, contact_id, id, pg_temp.h('own-day20'), now() + interval '4 days', now() - interval '20 days', now() - interval '20 days' from opportunities where name = 'day20';
-insert into document_link_tokens (client_id, link_id, token_hash, expires_at, reason, created_at)
+insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason, created_at)
   select l.client_id, l.id, pg_temp.h('tok-day10'), now() + interval '4 days', 'email', now() - interval '10 days' from document_links l where l.token_hash = pg_temp.h('own-day20');
 insert into lenders (client_id, name, class, status) select f, 'Example Capital (Demo)', 'term', 'active' from fx;
 insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at)
@@ -377,7 +376,7 @@ select is((select r.status from document_requests r, nina where r.link_id = nina
 
 -- C1: a stored number is never replaced from the portal
 -- kim's link (made by the C1 submit, with the details item) gets a token, as its continue email would
-insert into document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
+insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
   select l.client_id, l.id, pg_temp.h('tok-kim'), now() + interval '14 days', 'continue' from document_links l join opportunities o on o.id = l.opportunity_id, fx where o.contact_id = fx.kim;
 create temp table kim_value as select v.last4, s.ciphertext, s.wrapped_key from vault_values v join private.vault_secrets s on s.value_id = v.id, fx where v.contact_id = fx.kim;
 set local role service_role;
@@ -520,12 +519,12 @@ select is((select count(*)::int from notifications n where n.engine_key like 'fu
 
 -- ---------------------------------------------------------------- the nightly trim
 
-insert into document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
+insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
   select f, dee_link, pg_temp.h(v.t), now() - v.d * interval '1 day', 'email' from fx, (values ('tok-31', 31), ('tok-29', 29)) v (t, d);
 insert into vault_value_reviews (client_id, contact_id, kind, last4, ciphertext, wrapped_key, kek_version, received_at)
   select f, kim, 'ein', '1970', '\x01', '\x01', 'v1', now() - interval '31 days' from fx;
 select lives_ok($$select private.funding_intake_trim()$$, 'the nightly trim');
-select is((select string_agg(t.reason, ',') from document_link_tokens t where t.token_hash in (pg_temp.h('tok-31'), pg_temp.h('tok-29'))) || ':'
+select is((select string_agg(t.reason, ',') from private.document_link_tokens t where t.token_hash in (pg_temp.h('tok-31'), pg_temp.h('tok-29'))) || ':'
           || (select count(*) from vault_value_reviews r, fx where r.contact_id = fx.kim and r.kind = 'ein'),
   'email:0', 'tokens 30 days past their expiry go, and reviews left 30 days');
 
