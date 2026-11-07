@@ -92,13 +92,14 @@ const pdfDate = (value: unknown, parse: (input: string) => Date | null): number 
  * The checks before the call (no model spend when they fail): a PDF at all, not locked, at most 60 pages, readable. Then the file's own
  * record of edits (pdfjs-dist's metadata: the modified date more than 1 day after the created date; more end-of-file markers than one, or
  * two for a linearized or signed file; a producer or creator that is an editing tool), its SHA-256, and the text-layer scan, per page.
- * pdfjs-dist loads no fonts (only the text layer is read); the bytes are copied, so the caller's stay whole for the call.
+ * pdfjs-dist 6 has no eval path left (GHSA-wgrm-67xf-hhpq's isEvalSupported is gone); XFA is off and no fonts load (only the text layer is
+ * read); the bytes are copied, so the caller's stay whole for the call.
  */
 export async function checkPdf(bytes: Uint8Array): Promise<PdfCheck> {
   const refuse = (refusal: ReadRefusal): PdfCheck => ({ ok: false, refusal, words: READ_WORDS[refusal] });
   if (!new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-")) return refuse("photo");
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), disableFontFace: true, useSystemFonts: false, verbosity: 0 });
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), enableXfa: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
   try {
     let doc: Awaited<typeof task.promise>;
     try {
