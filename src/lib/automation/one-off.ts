@@ -13,6 +13,7 @@ import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
 import { type SmsSender, smsSenderFor } from "@/lib/connectors/sms";
 import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables } from "@/lib/database.types";
+import { FUNDING_PACK, footedEmail, loadFundingFooter, tellFooterMissing } from "@/lib/funding/footer";
 import type { ContentClass, TemplateKey } from "@/lib/funding/templates";
 import { formatDateTime } from "@/lib/format";
 import type { createServerSupabase } from "@/lib/supabase/server";
@@ -28,6 +29,7 @@ type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 type Channel = "sms" | "email";
 
 const SMS_MAX = 1_600;
+const PURPOSE = "transactional"; // every one-off message: a member's own, the engine's client messages, invoices and booking emails
 // Texts the gate holds or blocks whose email may go now: the email has no quiet hours and its own consent rules
 const HOLD_EMAIL_OK = new Set(["QUIET_HOURS", "CAP_SMS", "CAP_MARKETING", "ZONE_NEEDED"]);
 
@@ -200,12 +202,31 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   const { channel } = message;
   const ready = prepare(db, to, message, senders);
   if (!ready.ok) return ready;
-  const { out, stored, gate, provider, sms, email, statusOnly } = ready;
+  const { gate, provider, sms, email, statusOnly } = ready;
+  let { out, stored } = ready;
   const { client, settings } = to;
+  // Task F1-1, Ruling EN650 (funding spec §9): every email a funding client sends here (a member's message or reply, Send later, an
+  // invoice, a booking's email, a client message) ends with its footer, in the email and its stored copy, once: no caller adds its own
+  // (the engine's email step and the signing emails, which add theirs, never come here). Warn first, refuse only marketing (FN001; a
+  // one-off is always transactional): with no address it goes without it and the owners and admins are told once a day.
+  if (channel === "email" && client.pack_key === FUNDING_PACK) {
+    let footer: string | null;
+    try {
+      footer = await loadFundingFooter(db, { name: client.name, locationPhone: to.location?.phone ?? null });
+    } catch (error) {
+      throw new DbError("read the broker profile", (error as { code?: string }).code);
+    }
+    const footedOut = footedEmail(out.body, footer, PURPOSE);
+    const footedStored = footedEmail(stored.body, footer, PURPOSE);
+    if (!footedOut.ok || !footedStored.ok) return refused("FN001");
+    if (footedOut.warn) await tellFooterMissing(db, to.clientId, Date.now());
+    out = { ...out, body: footedOut.body };
+    stored = { ...stored, body: footedStored.body };
+  }
 
   const send = {
     channel,
-    purpose: "transactional",
+    purpose: PURPOSE,
     ...(statusOnly && channel === "sms" && { content_class: message.contentClass ?? "status" }),
     provider: provider ?? "demo",
     subject: channel === "email" ? stored.subject : null,

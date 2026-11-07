@@ -160,6 +160,7 @@ test("a funding email ends with the footer from the broker profile, in the email
   expect(email.sent).toHaveLength(1);
   expect(email.sent[0]!.body.endsWith(`go over it.\n\n${footer}`)).toBe(true);
   expect((await messagesOf(c))[0]!.body?.endsWith(footer)).toBe(true);
+  expect(email.sent[0]!.body.split(footer)).toHaveLength(2); // Ruling EN650: once, though sendOneOff adds it (the client message adds none)
   expect(ok(await admin.from("notifications").select("id").eq("client_id", c), "read the alerts")).toEqual([]);
 });
 
