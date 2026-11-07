@@ -1,8 +1,9 @@
 // The online application and the portal's routes end to end against the local Supabase (Task F1-2a, funding spec §11, §13, §15.5, §21):
 // step 1's send route for a new person (into the portal), an email already on file (C1: Check your email, the continue email to the address
 // on file, no token to the browser), the honeypot and the limit; the two system emails sent by the engine's tick through a fake email
-// sender, each with its own token that opens the portal while the applicant's first one still works, and never a staff task (R4, I2); Email
-// me a new link from an expired token; the secure details sealed server-side and never logged (G4); and step 2's answers.
+// sender, each with its own token that opens the portal, and never a staff task (R4, I2); the browser's first token ends once the address
+// on file is emailed (EN661 C-1: only the inbox proves who applied); Email me a new link from an expired token; the secure details sealed
+// server-side and never logged (G4); and step 2's answers.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
@@ -27,6 +28,7 @@ const slug = `intake-${stamp}`;
 let fx: Fixture;
 let clientId = 0;
 let firstToken = "";
+let portalLink = 0;
 
 const sha = (token: string) => createHash("sha256").update(token, "utf8").digest("hex");
 const TOKEN_IN = new RegExp(`${APP.replaceAll(".", "\\.")}/d/([A-Za-z0-9_-]{43})`);
@@ -78,6 +80,7 @@ test("a new person is sent straight into the portal, whose first token opens it,
   firstToken = path.slice(3);
   const link = await resolveDocumentLink(admin, firstToken);
   expect(link).toMatchObject({ clientId, business: `Intake-${stamp}` });
+  portalLink = link!.linkId;
   expect(await contacts()).toEqual([{ id: link!.contactId, first_name: "Nina", last_name: "Novak", email: "nina.novak@example.test", phone: "+12125550142" }]);
   expect(await messages()).toEqual([]);
   // EN153: the database holds only the token's hash
@@ -107,9 +110,10 @@ ${FOOTER}`)).toBe(true); // §9: the footer, once
   const stored = ok(await admin.from("messages").select("body").eq("id", message!.message_id!).single(), "read the stored copy").body;
   expect(stored).toContain("[your link]");
   expect(stored).not.toContain(token!);
-  // I2: the emailed token opens the same portal, and the applicant's first token still does
-  const first = await resolveDocumentLink(admin, firstToken);
-  expect((await resolveDocumentLink(admin, token!))?.linkId).toBe(first!.linkId);
+  // EN661 C-1: the browser's first token ended when the address on file was asked for (whoever typed it first may not own that inbox);
+  // the emailed token opens the same portal (I2)
+  expect(await resolveDocumentLink(admin, firstToken)).toBeNull();
+  expect((await resolveDocumentLink(admin, token!))?.linkId).toBe(portalLink);
   expect(superuserQuery(`select reason from private.document_link_tokens where token_hash = '\\x${sha(token!)}'::bytea`)).toEqual([{ reason: "continue" }]);
 });
 
@@ -132,6 +136,18 @@ test("the sixth try in an hour from one IP is Too many tries; another origin is 
   expect((await contacts()).some((c) => c.email === "elsewhere@example.test")).toBe(false);
 });
 
+test("EN661 m-5: an IPv6 caller is counted by its /64, so new addresses in one block do not reset the limit; the evidence keeps the address", async () => {
+  const answers: string[] = [];
+  for (let i = 1; i <= 6; i++) answers.push((await step1({ ...PERSON, email: `v6-${i}@example.test` }, { ip: `2001:db8:1:2::${i}` })).headers.get("location")!);
+  expect(answers.slice(0, 5).every((a) => a.startsWith("/d/"))).toBe(true);
+  expect(answers.at(-1)).toBe(`/apply/${slug}?busy=1`);
+  expect((await step1({ ...PERSON, email: "v6-other@example.test" }, { ip: "2001:db8:1:3::1" })).headers.get("location")).toMatch(/^\/d\//); // another /64
+  const [evidence] = superuserQuery(
+    `select c.evidence from public.consents c join public.contacts k on k.id = c.contact_id where k.client_id = ${clientId} and k.email = 'v6-1@example.test' limit 1`,
+  ) as { evidence: string }[];
+  expect(evidence!.evidence).toContain("ip 2001:db8:1:2::1,");
+});
+
 test("Email me a new link from an expired token: the new-link email to the address on file, with a token that opens the portal", async () => {
   superuserExec(`update private.document_link_tokens set expires_at = now() - interval '1 minute' where token_hash = '\\x${sha(firstToken)}'::bytea`);
   expect(await resolveDocumentLink(admin, firstToken)).toBeNull();
@@ -151,7 +167,7 @@ ${FOOTER}`)).toBe(true);
 });
 
 test("the secure details are sealed server-side, answered as the last 4, and never logged", async () => {
-  const log = vi.spyOn(console, "error");
+  const logs = (["log", "info", "warn", "error"] as const).map((level) => vi.spyOn(console, level)); // EN661 m-6: every level
   const link = (await resolveDocumentLink(admin, firstToken))!;
   const response = await detailsRoute(json(`/d/${firstToken}/details`, { ssn: "123-45-6789" }), { params: Promise.resolve({ token: firstToken }) });
   expect([response.status, await response.json()]).toEqual([200, { values: [{ kind: "ssn", last4: "6789", onFile: false }] }]);
@@ -165,8 +181,10 @@ test("the secure details are sealed server-side, answered as the last 4, and nev
   expect(await again.json()).toEqual({ values: [{ kind: "ssn", last4: "7890", onFile: true }] }); // C1: on file, so it waits for review
   const bad = await detailsRoute(json(`/d/${firstToken}/details`, { ein: "12" }), { params: Promise.resolve({ token: firstToken }) });
   expect([bad.status, await bad.json()]).toEqual([400, { error: "invalid", fields: ["ein"] }]);
-  expect(JSON.stringify(log.mock.calls)).not.toMatch(/123456789|123-45-6789|234-56-7890/);
-  log.mockRestore();
+  for (const log of logs) {
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/123456789|123-45-6789|234-56-7890/);
+    log.mockRestore();
+  }
 });
 
 test("step 2's answers are saved on the file; an answer the page would refuse is invalid", async () => {

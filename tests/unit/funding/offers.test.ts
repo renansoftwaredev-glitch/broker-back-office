@@ -525,19 +525,20 @@ test("fix round 1, M8: an offer past its expiry date, in the client's time zone,
   vi.useRealTimers();
 });
 
-test("fix round 1, M10: an offer with a disclosure carries no figures in the page until the disclosure is opened (or a choice was made)", async () => {
+test("EN661 m-7 (revision 1.5): an offer with a disclosure carries its figures in the page; choosing never waits on the disclosure", async () => {
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
   adminFake.ok("rpc.client_module_on", true);
   adminFake.ok("offers.select", [row(1, MCA, { disclosure_document_id: 31 }), row(2, MCA, { disclosure_document_id: 31, client_choice: "accepted" }), row(3, MCA)]);
   const view = await linkView(scopedDb(asAdmin(), 7), LINK);
-  expect(view.offers.map((o) => [o.id, o.figures.length > 0])).toEqual([[1, false], [2, true], [3, true]]);
-  expect(JSON.stringify(view.offers[0])).not.toContain("$50,000.00");
+  expect(view.offers.map((o) => [o.id, o.figures.length > 0])).toEqual([[1, true], [2, true], [3, true]]);
+  expect(JSON.stringify(view.offers[0])).toContain("$50,000.00");
 });
 
 describe("the link page's offers", () => {
   const offers = [
-    { ...offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null, expired: false }), figures: [] }, // as linkView gives it
+    // as linkView gives it since EN661 m-7: the figures with the offer; the page still opens the disclosure first until F1-5 (C416)
+    offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null, expired: false }),
     offerView({ ...MCA, id: 10, lender: "Sample Funding (Demo)", disclosure_document_id: null, client_choice: null, expired: false }),
     offerView({ ...MCA, id: 11, lender: "Third Lender (Demo)", disclosure_document_id: null, client_choice: "accepted", expired: false }),
     offerView({ ...MCA, id: 12, lender: "Late Lender (Demo)", disclosure_document_id: 33, client_choice: null, expired: true }),
@@ -669,7 +670,8 @@ describe("POST /d/[token]/offers", () => {
 
     adminFake.fail("rpc.link_offer_choice", failure("22023", "Open the disclosure first."));
     let refused = await posted({ offerId: 9, action: "choose", choice: "declined" });
-    expect([refused.status, await refused.json()]).toEqual([400, { error: LINK_COPY.choiceFirst }]);
+    // EN661 m-7: the database no longer refuses a choice for an unopened disclosure, and the route keeps no words for it
+    expect([refused.status, await refused.json()]).toEqual([404, { error: "Not found" }]);
     adminFake.fail("rpc.link_offer_choice", failure("22023", "This offer's choice is already recorded."));
     refused = await posted({ offerId: 9, action: "choose", choice: "declined" });
     expect([refused.status, await refused.json()]).toEqual([400, { error: LINK_COPY.choiceOnce }]);

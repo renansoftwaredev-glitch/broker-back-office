@@ -971,8 +971,8 @@ select lives_ok($$select link_disclosure_open(d, d_token, d_today) from t$$, 'th
 select throws_ok($$select link_offer_choice(d, d_token, d_expired, 'declined', 'ua') from t$$, '22023', 'offer not found',
   'the expired one is not chosen ...');
 select lives_ok($$select link_offer_choice(d, d_token, d_today, 'declined', 'ua') from t$$, '... and the one expiring on the client''s today is');
-select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'accepted', 'ua') from fx, t$$, '22023', 'Open the disclosure first.',
-  'an offer with a disclosure cannot be chosen until the client opened it through the link; a staff download does not count (FR48)');
+select lives_ok($$select link_offer_choice(a, token, offer_b, 'declined', 'ua') from fx, t$$,
+  'EN661 m-7 (revision 1.5, EN642): an offer whose attached disclosure the client never opened is chosen all the same');
 select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped_key' = 'AQI=' and x ->> 'kek_version' = 'v1'
                   and (x ->> 'document_id')::bigint = (select disclosure from t) and x ->> 'class' = 'lender_disclosure'
            from (select link_disclosure_open(a, token, with_disclosure) as x from fx, t) opened),
@@ -980,8 +980,8 @@ select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped
 select is((select action from vault_access_log order by id desc limit 1), 'download', 'opening the disclosure through the link is logged');
 select is((select coalesce(user_id::text, 'no user') || ':' || item_id from vault_access_log order by id desc limit 1),
   'no user:' || (select disclosure from t), '... with no user, for the disclosure');
-select throws_ok($$select link_offer_choice(a, token, offer_b, 'accepted', 'ua') from fx, t$$, '22023', 'Open the disclosure first.',
-  'fix round 1, M4: opening offer A''s disclosure does not open offer B''s');
+select is((select client_choice from offers where id = (select offer_b from t)), 'declined',
+  '... and its choice is recorded; opening offer A''s disclosure changed nothing for B');
 select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'maybe', 'ua') from fx, t$$, '22023', null, 'a choice is accepted or declined');
 select lives_ok($$select link_offer_choice(a, token, with_disclosure, 'accepted', repeat('u', 400)) from fx, t$$, 'the client chooses a published offer');
 select is((select client_choice || ':' || (chosen_at = now()) || ':' || char_length(chosen_user_agent) from offers where id = (select with_disclosure from t)),

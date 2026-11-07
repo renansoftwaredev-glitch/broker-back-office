@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(128);
+select plan(150);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -230,14 +230,19 @@ reset role;
 
 -- ---------------------------------------------------------------- C1: an email already on file gets the continue email, and no access
 
-create temp table kim_before as select to_jsonb(k) as row from contacts k where first_name = 'Kim';
+-- EN661 m-6: the row version too: xmin, and ctid (inside this one transaction xmin never moves, but any update, even one that changes no
+-- value, puts the row at a new ctid)
+create function pg_temp.row_of(p_first text) returns jsonb language sql as $$
+  select to_jsonb(k) || jsonb_build_object('xmin', k.xmin::text, 'ctid', k.ctid::text) from public.contacts k where k.first_name = p_first
+$$;
+create temp table kim_before as select pg_temp.row_of('Kim') as row;
 set local role service_role;
 select is(pg_temp.submit('known@example.test', 'tok-c1-kim', '{"first_name": "Mallory", "last_name": "Other", "phone": "+12125550666"}'), 'email',
   'C1: a contact with no open deal: Check your email');
 reset role;
 select is(pg_temp.link_of('tok-c1-kim'), null, 'C1: the caller''s token opens nothing');
 select is((select count(*)::int from private.document_link_tokens where token_hash = pg_temp.h('tok-c1-kim')), 0, 'C1: and is stored nowhere');
-select is((select to_jsonb(k) from contacts k where first_name = 'Kim'), (select row from kim_before), 'C1: nothing on the contact changed');
+select is(pg_temp.row_of('Kim'), (select row from kim_before), 'C1: nothing on the contact changed, not even its row version (m-6)');
 select is((select count(*)::int from contacts where email_key = 'known@example.test'), 1, 'C1: no second contact');
 select is((select count(*)::int from consents c, fx where c.contact_id = fx.kim), 0, 'C1: no consent written on that contact');
 select is((select concat_ws(':', p.key, s.key, l.source, pg_temp.queued(l.id)) from opportunities o join pipelines p on p.id = o.pipeline_id join pipeline_stages s on s.id = o.stage_id
@@ -245,15 +250,15 @@ select is((select concat_ws(':', p.key, s.key, l.source, pg_temp.queued(l.id)) f
   'business_funding:new_application:online_application:application_continue:system:' || (select kim from fx),
   'C1: a new business deal and link for that contact, and the continue email to it');
 select is((select a.body ->> 'text' from activities a join opportunities o on o.id = a.opportunity_id, fx where o.contact_id = fx.kim and a.type = 'note'),
-  'Typed on the online application: name Mallory Other, phone +12125550666; texts box ticked; other funding options box ticked.',
+  'Typed on the online application, not verified: name Mallory Other, phone +12125550666; texts box ticked; other funding options box ticked.',
   'C1: what was typed is a deal note for staff');
 
-create temp table dee_before as select to_jsonb(k) as row from contacts k where first_name = 'Dee';
+create temp table dee_before as select pg_temp.row_of('Dee') as row;
 set local role service_role;
 select is(pg_temp.submit('Dealt@Example.TEST', 'tok-c1-dee', '{"phone": "+12125550667"}'), 'email', 'C1: a contact with an open deal, typed in other case: Check your email (m2)');
 reset role;
 select is(pg_temp.link_of('tok-c1-dee'), null, 'C1: the caller''s token opens nothing');
-select is((select to_jsonb(k) from contacts k where first_name = 'Dee'), (select row from dee_before), 'C1: nothing on the contact changed');
+select is(pg_temp.row_of('Dee'), (select row from dee_before), 'C1: nothing on the contact changed, not even its row version (m-6)');
 select is((select count(*)::int || ':' || pg_temp.queued(fx.dee_link) from opportunities o, fx where o.contact_id = fx.dee group by fx.dee_link),
   '1:application_continue:system:' || (select dee from fx), 'C1: no new deal; the continue email goes on the deal''s own link');
 
@@ -267,6 +272,53 @@ set local role service_role;
 select is((select string_agg(pg_temp.submit('dealt@example.test', 'tok-again-' || g), ',') from generate_series(1, 3) g), 'email,email,email', 'the page says the same each time');
 reset role;
 select is((select count(*)::int from client_messages m, fx where m.link_id = fx.dee_link), 3, 'the fourth continue or new-link email in 24 hours is not queued');
+
+-- ---------------------------------------------------------------- EN661 C-1: a stranger who typed an email first loses the portal once the address is emailed
+
+-- m-2: the submit takes an advisory lock on (client, email) before it looks the email up, so two first submits of one new email run in turn
+create temp table locks_before as select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid();
+set local role service_role;
+select is(pg_temp.submit('victim@example.test', 'tok-mallory', '{"first_name": "Mallory"}'), 'portal', 'C-1: a stranger types an email not on file first, and holds a portal token');
+reset role;
+select is((select count(*)::int from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()) - (select n from locks_before), 1,
+  'm-2: the submit held an advisory lock on the client and the email');
+select isnt(pg_temp.link_of('tok-mallory'), null, 'C-1: her token opens the new file');
+set local role service_role;
+select is(pg_temp.submit('victim@example.test', 'tok-victim', '{"first_name": "Vera"}'), 'email', 'C-1: the owner of the address applies: Check your email');
+reset role;
+select is(array[pg_temp.link_of('tok-mallory'), pg_temp.link_of('tok-victim')], array[null, null]::bigint[],
+  'C-1: the stranger''s token opens nothing once the address on file is emailed, and the second browser gets none');
+select is((select pg_temp.queued(l.id) from document_links l join contacts k on k.id = l.contact_id where k.email = 'victim@example.test'),
+  'application_continue:system:' || (select id from contacts where email = 'victim@example.test'), 'C-1: the continue email goes to the address on file');
+-- a token of any other reason ends the link's live intake token too (Copy link, an approved message, a continue or a new link)
+set local role service_role;
+select is(pg_temp.submit('early@example.test', 'tok-early'), 'portal', 'C-1: another first submit holds an intake token');
+select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-continue'), 'continue') from document_links l join contacts k on k.id = l.contact_id
+  where k.email = 'early@example.test'$q$, 'C-1: its continue email adds a token');
+select is(array[pg_temp.link_of('tok-early') is null, pg_temp.link_of('tok-continue') is not null], array[true, true],
+  'C-1: the intake token ends, the emailed one opens the file');
+reset role;
+
+-- ---------------------------------------------------------------- EN661 I-2: a file whose link staff turned off stays off
+
+insert into contacts (client_id, first_name, last_name, email) select fx.f, v.fn, v.ln, v.em from fx, (values ('Tia', 'Off', 'tia@example.test'), ('Uma', 'Bare', 'uma@example.test')) v (fn, ln, em);
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select k.client_id, p.id, s.id, k.id, k.first_name || '-file' from contacts k join pipelines p on p.client_id = k.client_id and p.key = 'business_funding'
+  join pipeline_stages s on s.pipeline_id = p.id and s.key = 'docs_needed' where k.first_name in ('Tia', 'Uma');
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, revoked_at)
+  select o.client_id, o.contact_id, o.id, pg_temp.h('own-Tia-file'), now() + interval '14 days', now() from opportunities o where o.name = 'Tia-file';
+set local role service_role;
+select is(pg_temp.submit('tia@example.test', 'tok-tia'), 'email', 'I-2: a file whose only link is turned off: Check your email, as always');
+select is(pg_temp.submit('uma@example.test', 'tok-uma'), 'email', 'I-2: a file that never had a link: Check your email');
+reset role;
+select is((select string_agg((l.revoked_at is not null)::text, ',') from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Tia-file'), 'true',
+  'I-2: the turned-off file gets no new link');
+select is((select count(*)::int from client_messages m join opportunities o on o.id = m.opportunity_id where o.name = 'Tia-file'), 0, 'I-2: and no email');
+select is((select string_agg(t.title, ',') from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Tia-file'),
+  'Someone asked to continue this file on the online application; its link is turned off', 'I-2: a staff task instead');
+select is((select count(*)::int from activities a join opportunities o on o.id = a.opportunity_id where o.name = 'Tia-file' and a.type = 'note'), 1, 'I-2: and the deal note');
+select is((select concat_ws(':', l.source, l.revoked_at is null, pg_temp.queued(l.id)) from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Uma-file'),
+  'staff:t:application_continue:system:' || (select id from contacts where first_name = 'Uma'), 'a file that never had a link gets one (a staff file stays one), and the continue email');
 
 -- ---------------------------------------------------------------- tokens (I2, R3)
 
@@ -430,7 +482,22 @@ select is((select concat_ws(':', c.name, k.company_id = c.id, o.company_id = c.i
 select is((select string_agg(concat_ws(':', k.first_name, k.last_name, k.custom ->> 'ownership_percent'), ',') from contacts k, nina
            where k.company_id = (select company_id from contacts where id = nina.contact) and k.id <> nina.contact),
   'Sam:Lee:40', 'a new other owner is a contact on the company; an email already on file is left as it is');
-select is((select to_jsonb(k) - 'updated_at' from contacts k where first_name = 'Kim'), (select row - 'updated_at' from kim_before), 'C1: the contact on file is untouched');
+select is((select to_jsonb(k) - 'updated_at' from contacts k where first_name = 'Kim'), (select row - 'updated_at' - 'xmin' - 'ctid' from kim_before), 'C1: the contact on file is untouched');
+-- EN661 I-3 (a): at most 3 other owners made by the online application on a company, however many posts; m-3: the pack's states only
+set local role service_role;
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-nina'), 2, '{"legal_name": "Nina Bakery LLC", "entity_type": "LLC",
+  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 1, "credit_range": "650-699",
+  "owners": [{"name": "Ann One", "email": "ann@example.test", "ownership_percent": 20}, {"name": "Ben Two", "email": "ben@example.test", "ownership_percent": 20},
+             {"name": "Cy Three", "email": "cy@example.test", "ownership_percent": 20}]}') from fx$q$, 'I-3: step 2 posted again with three more owners');
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-nina'), 2, '{"legal_name": "Nina Bakery LLC", "entity_type": "LLC",
+  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 1, "credit_range": "650-699",
+  "owners": [{"name": "Dot Four", "email": "dot@example.test", "ownership_percent": 20}]}') from fx$q$, 'and again with one more');
+select throws_ok($q$select public.link_application_answers(f, pg_temp.h('tok-nina'), 2, '{"legal_name": "Nina Bakery LLC", "entity_type": "LLC",
+  "industry": "Bakery", "state": "ZZ", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 1, "credit_range": "650-699", "owners": []}') from fx$q$,
+  '22023', null, 'm-3: a state outside the pack''s list is refused');
+reset role;
+select is((select string_agg(k.first_name, ',' order by k.id) from contacts k, nina where k.company_id = (select company_id from contacts where id = nina.contact) and k.id <> nina.contact),
+  'Sam,Ann,Ben', 'I-3: at most 3 other owners made by the online application on the company, whatever is posted');
 
 reset role;
 insert into document_requests (client_id, link_id, kind, position, title) select f, dee_link, 'application', 32, 'Review and sign' from fx;
@@ -441,6 +508,13 @@ reset role;
 select is((select c.name from companies c join contacts k on k.company_id = c.id, fx where k.id = fx.dee), 'Dee Bakery LLC', 'C1: an existing company is never edited');
 select is((select string_agg(t.title, ',') from tasks t, fx where t.opportunity_id = fx.dee_deal and t.title like 'Check the business name%'),
   'Check the business name: typed Typed Other Name LLC, on file Dee Bakery LLC', 'a different legal name is a staff task');
+set local role service_role;
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-pushed'), 2, '{"legal_name": "Third Name LLC", "entity_type": "LLC", "industry": "Bakery",
+  "state": "FL", "started": "2020-01", "monthly_sales_cents": 1, "existing_advances": 0, "credit_range": "750 and up", "owners": []}') from fx$q$,
+  'I-3: step 2 posted again with another name');
+reset role;
+select is((select string_agg(t.title || ':' || (t.done_at is null), ',') from tasks t, fx where t.opportunity_id = fx.dee_deal and t.title like 'Check the business name%'),
+  'Check the business name: typed Third Name LLC, on file Dee Bakery LLC:true', 'I-3 (b): one name task per deal, naming the newest typed name');
 
 set local role service_role;
 select lives_ok($$select public.link_application_answers(f, pg_temp.h('tok-nina'), 3, '{"amount_cents": 6000000, "use_of_funds": "A second oven", "needed_by": "2027-01-15",
