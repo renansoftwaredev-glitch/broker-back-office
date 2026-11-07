@@ -1,5 +1,10 @@
 # Audit upgrade: reading sites properly, and the walk-through screens (EN618–EN623) — design, revision 4 (2026-11-06)
 
+## Revision 4.1 note (controller, EN628)
+
+- **`check_save` guard (AU-1 concern 1, accepted by the AU-1 review):** an automatic finding is never inserted beside an open `origin = 'person'` row of the same key in the same check (each key lives under one check); the person's answer stands (§8.1, §13 `check_save` (a)).
+- **Severity of `ok` rows (AU-1 review I2):** every `ok` row stores the severity of the lack it stands for, so a Found that a person turns into a gap ("It is not there") ranks like that gap in the report and in contract v2.
+
 ## Revision 4 note
 
 - **What this is.** Revision 3, revised in place to Ruling EN623, the last small round: re-check 2 (the "Re-check 2" section of `audit-upgrade-spec-critique.md`: 0 Critical, 2 Important, 2 Minor). Code is still cited at `55566c46`. No reading rule changed a verdict: the probe was run once more for R2-M1, and every cell matched revision 3's run (still 0 false gaps and 0 false passes after the two truth corrections; still to check 12, or 13 with the request stand-in).
