@@ -35,7 +35,7 @@ export function PageHeader({
           {meta && <div className="meta">{meta}</div>}
         </div>
         {(actions || menu) && (
-          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+          <div data-slot="page-actions" className="flex flex-wrap items-center gap-2 empty:hidden">
             {actions}
             {menu && <div className="max-md:absolute max-md:top-0 max-md:right-0">{menu}</div>}
           </div>

@@ -31,7 +31,7 @@ import { loadContactRuns } from "@/lib/automation/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
@@ -52,8 +52,10 @@ const TIMELINE_SHOWN = 10; // Task 98-2b: the newest 10 show; the rest open behi
 const SCORE_REASONS = 20;
 const CHANNEL = { sms: "Text message", email: "Email", voice: "Voice call" } as const;
 
-export default async function ContactPage({ params }: PageProps<"/clients/[clientId]/contacts/[contactId]">) {
+export default async function ContactPage({ params, searchParams }: PageProps<"/clients/[clientId]/contacts/[contactId]">) {
   const route = await params;
+  // "?channel=email": Send a message starts on email (the funding deal page's "Email Dana", F1-6a fix round 1, EN654 (c))
+  const startOnEmail = param((await searchParams).channel) === "email";
   const clientId = parseId(route.clientId);
   const contactId = parseId(route.contactId);
   const supabase = await createServerSupabase();
@@ -222,7 +224,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             {vault && <ReferredBy clientId={clientId} contactId={contactId} />}
           </span>
         }
-        message={<SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} />}
+        message={<SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} channel={startOnEmail ? "email" : undefined} />}
         note={<NoteForm clientId={clientId} contactId={contactId} />}
         task={<TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />}
         edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />}

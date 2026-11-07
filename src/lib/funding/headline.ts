@@ -51,7 +51,7 @@ export type Part = { text: string; strong?: true };
 const COUNT_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const opening = (n: number, one: string, many = `${one}s`) => `${COUNT_WORDS[n] ?? n} ${n === 1 ? one : many}`;
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // $60,000 for a whole amount, $12,345.67 otherwise (the deal page's large figures too)
 export const money = (cents: number) => (cents % 100 === 0 ? formatMoney(cents).replace(/\.00$/, "") : formatMoney(cents));
 const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
@@ -65,10 +65,24 @@ const counts = (d: HeadlineFacts["documents"]) => ({
   received: d.received,
   titles: d.items.map((i) => i.title),
 });
+// published offers the client turned down, while still on the link
+const turnedDown = (f: HeadlineFacts) => f.offers.filter((o) => o.published && !o.offLink && o.choice === "declined");
 
-// stub (fix round 1, failing first)
-export const mostCash = (_f: HeadlineFacts): HeadlineOffer | null => null;
-export const consentLine = (_c: { first: string; hasContact: boolean; textsSince: string | null }): string => "";
+// The most cash: the largest net disbursed among the offers in the client's hand (the facts line and the Offers phase's figure).
+export const mostCash = (f: HeadlineFacts): (HeadlineOffer & { netCents: number }) | null =>
+  inHand(f)
+    .filter((o): o is HeadlineOffer & { netCents: number } => o.netCents !== null)
+    .reduce<(HeadlineOffer & { netCents: number }) | null>((best, o) => (best === null || o.netCents > best.netCents ? o : best), null);
+
+// The contact line (§17.1 item 5, M5; fix round 1, EN654 (d)): from the text consent the send gate reads. `textsSince`: the day the
+// contact's text consent in force was given; null: no texts.
+export function consentLine(c: { first: string; hasContact: boolean; textsSince: string | null }): string {
+  if (!c.hasContact) return "No contact on this deal yet.";
+  const who = c.first || "the client";
+  return c.textsSince
+    ? `Status updates may also go by text: ${who} agreed on ${dayWords(c.textsSince)}.`
+    : `Funding updates go by email or a call. ${cap(who)} has not agreed to texts.`;
+}
 
 export function headline(f: HeadlineFacts): { sentence: string[]; facts: Part[][]; actions: HeadlineAction[] } {
   const [sentence, actions] = row(f);
@@ -107,11 +121,19 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     }
     if (f.phase === "offers" && items) return [[`${items.lender} needs ${counted(items.waitingItems, "item")}.`, `${Who} uploads next.`], [{ key: "lenders", label: `Ask ${who}` }]];
     if (waiting.length > 0) return [[`${opening(waiting.length, "offer")} recorded.`, `Publish it to ${who} next.`], [{ key: "offers", label: "Open the offers" }]];
+    const down = turnedDown(f);
+    if (shown.length === 0 && down.length > 0)
+      return [
+        [down.length === 1 ? `${Who} turned down ${down[0]!.lender}'s offer.` : `${Who} turned down ${counted(down.length, "offer")}.`, "Find the next lender."],
+        [{ key: "lenders", label: "See who fits" }],
+      ];
     if (f.open.length > 0) return [[`With ${counted(f.open.length, "lender")}.`, "Record an answer next."], [{ key: "lenders", label: "Record an answer" }]];
     if (f.packaged.length > 0) return [[`Packaged for ${f.packaged[0]}.`, "Mark it submitted next."], [{ key: "lenders", label: "Open the package" }]];
     if (!f.hub) return [["Ready for lenders.", "The lender hub is not on this plan."], []];
     if (f.fits.length > 0)
       return [[`${counted(f.fits.length, "lender")} ${f.fits.length === 1 ? "fits" : "fit"}.`, "Send the file next."], [{ key: "lenders", label: `Package for ${f.fits[0]}` }]];
+    if (f.declined.length > 0)
+      return [[`${counted(f.declined.length, "lender")} declined.`, "Find more lenders next."], [{ key: "programs", label: "See the programs to join" }]];
     return [["No lender fits yet.", "Check the file's fields next."], [{ key: "edit", label: "Edit deal" }]];
   }
 
@@ -137,15 +159,13 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
 const funded = (on: string | null) => (on ? `Funded ${dayWords(on)}.` : "Funded.");
 
 // "Brightline asked for $60,000. The most cash so far is $58,800 from Harbor. Bayview's offer waits on 3 items from Dana." Records only;
-// a part with no data is dropped. The most cash is the largest net disbursed among the offers on the client's link.
+// a part with no data is dropped, and an ask of $0 is no data.
 function factsLine(f: HeadlineFacts): Part[][] {
   const who = f.first || "the client";
-  const most = inHand(f)
-    .filter((o): o is HeadlineOffer & { netCents: number } => o.netCents !== null)
-    .reduce<(HeadlineOffer & { netCents: number }) | null>((best, o) => (best === null || o.netCents > best.netCents ? o : best), null);
+  const most = mostCash(f);
   const items = unpublished(f).find((o) => o.waitingItems > 0);
   return [
-    ...(f.amountCents === null ? [] : [[{ text: `${f.business} asked for ` }, { text: money(f.amountCents), strong: true as const }, { text: "." }]]),
+    ...(f.amountCents === null || f.amountCents <= 0 ? [] : [[{ text: `${f.business} asked for ` }, { text: money(f.amountCents), strong: true as const }, { text: "." }]]),
     ...(most ? [[{ text: "The most cash so far is " }, { text: `${money(most.netCents)} from ${most.lender}`, strong: true as const }, { text: "." }]] : []),
     ...(items ? [[{ text: `${items.lender}'s offer waits on ${counted(items.waitingItems, "item")} from ${who}.` }]] : []),
   ];
@@ -153,11 +173,15 @@ function factsLine(f: HeadlineFacts): Part[][] {
 
 export const factsText = (facts: Part[][]) => facts.map((parts) => parts.map((p) => p.text).join("")).join(" ");
 
-// Each phase's line on the route (`stop`), its one line when folded (`folded`), and, ahead of the current phase, when it opens.
+// Each phase's line on the route (`stop`), its one line when folded (`folded`), ahead of the current phase when it opens (`opens`), and,
+// behind it with no record proving it, how the file passed it (`passed`, fix round 1, EN654 (a)).
 export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; folded: string; opens: string | null; passed: string | null }> {
   const who = f.first || "the client";
   const Who = cap(who);
   const d = counts(f.documents);
+  const done = f.documents.items.filter((i) => i.accepted).map((i) => i.title);
+  const toCome = f.documents.items.filter((i) => !i.accepted).map((i) => i.title);
+  const lost = f.phase === null;
   const shown = f.offers.filter((o) => o.published && !o.offLink).length;
   const waiting = unpublished(f).length;
   const signed = f.grants.map((g, i) => (i === 0 ? g.label.charAt(0).toLowerCase() + g.label.slice(1) : g.label.toLowerCase()));
@@ -166,19 +190,24 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
       stop: f.signedOn ? `Signed ${dayWords(f.signedOn)}` : "Not signed yet",
       folded: f.grants.length > 0 ? `${Who} gave ${list(signed)}, the latest on ${dayWords(f.grants[0]!.on)}.` : "Nothing signed on the link yet.",
       opens: null,
-      passed: null,
+      passed: "Passed without a signed application",
     },
     documents: {
       stop: d.asked === 0 ? "Not asked yet" : `${d.accepted} of ${d.asked} accepted`,
-      folded: d.asked === 0 ? "No documents asked yet." : `${d.accepted} of ${d.asked} accepted: ${d.titles.join(", ")}.`,
+      folded:
+        d.asked === 0
+          ? "No documents asked yet."
+          : toCome.length === 0
+            ? `${d.accepted} of ${d.asked} accepted: ${d.titles.join(", ")}.`
+            : `${d.accepted} of ${d.asked} accepted${done.length > 0 ? ` (${list(done)})` : ""}; ${list(toCome)} to come.`,
       opens: "Opens when the application is signed.",
-      passed: null,
+      passed: d.asked === 0 ? "Passed with nothing asked" : `Passed with ${d.accepted} of ${d.asked} accepted`,
     },
     review: {
       stop: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} numbers typed` : "Readiness checklist",
       folded: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} statement numbers typed.` : "The readiness checklist.",
       opens: "Opens when the documents are in.",
-      passed: null,
+      passed: f.numbers ? `Passed with ${f.numbers.typed} of ${f.numbers.total} numbers typed` : "Passed before the checklist was ready",
     },
     lenders: {
       stop:
@@ -194,7 +223,7 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
             ? `${counted(f.fits.length, "lender")} fit; nothing sent yet.`
             : "Nothing sent yet.",
       opens: "Opens when the file is reviewed.",
-      passed: null,
+      passed: "Passed with nothing sent",
     },
     offers: {
       stop:
@@ -205,13 +234,17 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
             : [...(shown > 0 ? [`${shown} on ${who}'s link`] : []), ...(waiting > 0 ? [`${waiting} waiting`] : [])].join(" · "),
       folded: f.offers.length === 0 ? "No offers yet." : `${counted(f.offers.length, "offer")} recorded, ${shown} on ${who}'s link.`,
       opens: "Opens when a lender answers with an offer.",
-      passed: null,
+      passed: "Passed with no offer on the link",
     },
     funded: {
-      stop: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}` : `After ${who}'s pick and closing`,
-      folded: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}.` : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
-      opens: `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
-      passed: null,
+      stop: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}` : lost ? "Closed before funding" : `After ${who}'s pick and closing`,
+      folded: f.fundedOn
+        ? `Funded ${dayWords(f.fundedOn)}.`
+        : lost
+          ? "Closed before funding."
+          : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
+      opens: lost ? null : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
+      passed: null, // the last phase: never behind another
     },
   };
 }

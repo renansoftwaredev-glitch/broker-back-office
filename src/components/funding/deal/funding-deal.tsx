@@ -22,6 +22,9 @@ export function FundingDeal({ header, rail, headline, hrefs, current, stops, lin
   fileSoFar: ReactNode;
   more: ReactNode;
 }) {
+  // a passed stop says how it was passed; one ahead, folded, says when it opens
+  const lineOf = (phase: Phase, state: StopState, kind: "stop" | "folded") =>
+    state === "passed" ? (lines[phase].passed ?? lines[phase][kind]) : state === "later" && kind === "folded" ? (lines[phase].opens ?? lines[phase].folded) : lines[phase][kind];
   return (
     <div className="flex min-w-0 flex-col">
       <div className="flex min-w-0 flex-col gap-4">
@@ -31,7 +34,7 @@ export function FundingDeal({ header, rail, headline, hrefs, current, stops, lin
       <HeadlineCard
         {...headline}
         hrefs={hrefs}
-        route={<Route stops={stops} current={current} lines={Object.fromEntries(PHASES.map((p) => [p, lines[p].stop])) as Record<Phase, string>} />}
+        route={<Route stops={stops} current={current} lines={Object.fromEntries(stops.map((s) => [s.phase, lineOf(s.phase, s.state, "stop")])) as Record<Phase, string>} />}
       />
       <ol
         aria-label="The file's phases"
@@ -48,7 +51,7 @@ export function FundingDeal({ header, rail, headline, hrefs, current, stops, lin
               title={view.title}
               state={state}
               open={open}
-              line={state === "later" ? (lines[phase].opens ?? lines[phase].folded) : lines[phase].folded}
+              line={lineOf(phase, state, "folded")}
               status={view.status}
               figure={view.figure}
             >

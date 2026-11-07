@@ -107,6 +107,7 @@ describe("fileStagePhase: the phase of a stage the map does not name", () => {
   });
   test("an unknown won stage is Funded; an unknown lost stage has none", () => {
     expect(fileStagePhase("business_funding", "paid_out", "won", withStage("funded", "paid_out", "won"))).toBe("funded");
+    expect(fileStagePhase("business_funding", "won_early", "won", [{ key: "won_early", kind: "won" }, ...order])).toBe("funded"); // wherever it sits
     expect(fileStagePhase("business_funding", "ghosted", "lost", withStage("funded", "ghosted", "lost"))).toBeNull();
   });
 });

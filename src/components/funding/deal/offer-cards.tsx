@@ -12,7 +12,7 @@ import { dayWords } from "@/lib/format";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { comparisonRows, OFFER_WORDS as W } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
-import { formatMoney } from "@/lib/money";
+import { money } from "@/lib/funding/headline";
 
 export type CardSubmission = {
   id: number;
@@ -26,6 +26,10 @@ export type CardSubmission = {
 // The rows under the large number: every figure the lender states and the computed total cost, in the order a client reads an offer. The
 // net (the large number) and the expiry (in the card's head) are not repeated.
 const HIDDEN: readonly string[] = [LINK_COPY.figureNetDisbursed, LINK_COPY.figureExpires];
+// The page's one money style (fix round 1, EN654 (h)): "$60,000" for a whole amount, cents only when there are some. The figures come
+// from offers.ts's rows as text, so its whole dollars lose their ".00" here.
+const whole = (value: string) => value.replace(/(\$\d[\d,]*)\.00(?!\d)/g, "$1");
+const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
 
 // The offers side by side (spec §17.1 phase 5, on today's offer fields, F1-6a): one card per offer, the lender's net to the client as the
 // large number, then each figure as the lender states it ("not stated" when it does not) and Total cost (computed). An offer not on the
@@ -98,7 +102,10 @@ function OfferCard({ label, product, offer, offLink, open, submissionId, who, di
         : offer.choice === "declined"
           ? [W.turnedDown, "neutral"]
           : [`On ${who}'s link`, "success"];
+  // the figures the lender states, then one line for the ones it does not (EN654 (i)); Total cost (computed) stays a row either way
   const rows = comparisonRows([f]).filter((r) => !HIDDEN.includes(r.label));
+  const stated = rows.filter((r) => r.computed || r.values[0] !== LINK_COPY.notStated);
+  const notStated = rows.filter((r) => !r.computed && r.values[0] === LINK_COPY.notStated).map((r) => lower(r.label));
   return (
     <li>
       <article
@@ -118,17 +125,18 @@ function OfferCard({ label, product, offer, offLink, open, submissionId, who, di
           <div className="border-b px-4.5 pt-3 pb-4">
             <dt className="text-[0.8125rem] font-semibold text-success">Net to client</dt>
             <dd className={cn("font-heading text-[2.75rem] leading-[3.125rem] font-semibold tracking-[-0.025em] tabular-nums max-md:text-[2.25rem] max-md:leading-[2.75rem]", waiting ? "text-muted-foreground" : "text-success")}>
-              {f.net_disbursed_cents === null ? LINK_COPY.notStated : formatMoney(f.net_disbursed_cents)}
+              {f.net_disbursed_cents === null ? LINK_COPY.notStated : money(f.net_disbursed_cents)}
             </dd>
           </div>
-          {rows.map((row) => (
+          {stated.map((row) => (
             <div key={row.label} className="flex items-baseline justify-between gap-4 px-4.5 py-1.5 text-sm first-of-type:pt-3 last:pb-3">
               <dt className="min-w-0 text-muted-foreground">{row.label}</dt>
               {/* a figure never breaks inside; a lender's long words wrap within the right part */}
-              <dd className="max-w-[60%] shrink-0 text-right font-medium break-words tabular-nums">{row.values[0] ?? LINK_COPY.notComputed}</dd>
+              <dd className="max-w-[60%] shrink-0 text-right font-medium break-words tabular-nums">{whole(row.values[0] ?? LINK_COPY.notComputed)}</dd>
             </div>
           ))}
         </dl>
+        {notStated.length > 0 && <p className="meta px-4.5 pb-3">{`Not stated by the lender: ${notStated.join(", ")}.`}</p>}
         {(offer.published || (waiting && open)) && (
           <div className="flex flex-col gap-2 border-t px-4.5 pt-3 pb-4 text-[0.8125rem]">
             {offer.published && (

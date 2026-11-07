@@ -169,7 +169,7 @@ const panel = (submissions: { lender_id: number; status: string }[] = [], produc
 };
 
 describe("LenderMatchPanel", () => {
-  test("lists fits, unknowns and exclusions in words, each with the lender's standing; a prospect links to how to join", () => {
+  test("ranks the joined lenders with their reasons in words; the ones not joined, folded, keep their standing; a prospect links to how to join", () => {
     const html = panel();
     const text = textOf(html);
     // F1-6a (look C): the joined lenders ranked, fits first, then the rest as "Out: …"; the lenders not joined yet folded under them
@@ -208,6 +208,26 @@ describe("LenderMatchPanel", () => {
     expect(html).toMatch(/checked="" value="email"/); // Example Capital's own channel is email
     expect(textOf(panel([], null))).toContain(MATCH_WORDS.noProduct);
     expect(panel([], null)).not.toContain(MATCH_WORDS.make);
+  });
+
+  // F1-6a fix round 1 (EN654 (f)): a joined lender's submissions fold into its row, under one disclosure; its chip counts the open
+  // conditions; the submissions of a lender no longer in the list follow it; a lender not joined keeps its "Open submission" line (m11)
+  test("each joined lender's submissions fold into its row; the others follow the list", () => {
+    const matches = matchLenders(facts, LENDERS);
+    const rows = matchRows(matches, extras, [{ lender_id: 1, status: "stips_requested" }, { lender_id: 3, status: "submitted" }]);
+    const html = renderToStaticMarkup(
+      createElement(LenderMatchPanel, {
+        opportunityId: 21, product: "Merchant cash advance", card: false, rows, next: null,
+        answers: { 1: { status: "stips_requested", channel: "portal", clock: null, decline: null, openStips: 2 } },
+        submissions: { 1: { packaged: false, node: createElement("p", null, "THE SUBMISSION") }, 2: { packaged: true, node: createElement("p", null, "THE PACKAGE") } },
+        otherSubmissions: createElement("p", null, "THE OTHERS"),
+      }),
+    );
+    const text = textOf(html);
+    expect(text).toContain(`Example Capital (Demo) Fits, rank 1: 12 months in business (needs 6) needs these documents: Bank statement (not checked here) ${SUBMISSION_STATUS_WORDS.stips_requested} · 2 open Lender portal ${JOINED_WORDS.answer} THE SUBMISSION`);
+    expect(html).toContain(`aria-label="${JOINED_WORDS.send}: Third Lender (Demo)"`);
+    expect(text).toContain(`${JOINED_WORDS.otherSubmissions} ${JOINED_WORDS.otherLead} THE OTHERS`);
+    expect(text).toContain(`Fourth Lender (Demo) Not applied yet — see how to join Missing: credit range ${MATCH_WORDS.open}: ${SUBMISSION_STATUS_WORDS.submitted}`);
   });
 
   test("after a decline, the next lenders that fit are listed, the declined one not among them", () => {

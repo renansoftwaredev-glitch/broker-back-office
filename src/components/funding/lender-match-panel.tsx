@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { LenderStatusText } from "@/components/funding/lender-form";
@@ -15,15 +15,18 @@ import { channelWords, JOINED_WORDS, MATCH_WORDS, type MatchRow, PACKAGE_CHANNEL
 const box = "size-4 shrink-0 accent-primary";
 const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
 
-/// The lenders this funding deal fits, by each lender's stated rules (Funding Task 24, spec §5.4; Task 20's matchLenders), in look C
+// The lenders this funding deal fits, by each lender's stated rules (Funding Task 24, spec §5.4; Task 20's matchLenders), in look C
 // (F1-6a, spec §17.1 phase 4): the lenders you have joined (active, with a signed agreement) ranked, the ones that fit first with the reasons
 // in words, the ones that do not as "Out: …", each with its newest submission's status as a chip and its channel; the rules this page cannot
 // check (FR44) under each. A joined lender this deal may fit gets "Package for …"; a stacking situation shows its sentence and needs
-// "I acknowledge". The lenders not joined yet wait folded under the list with their standing and how to join (FR37(b)). After a decline,
+// "I acknowledge". Each lender's submissions on this deal fold into its row under one disclosure (Send the package while packaged, else
+// Answer, conditions, withdraw: fix round 1, EN654 (f)); the submissions of a lender no longer in the list follow it as "Other
+// submissions". The lenders not joined yet wait folded under the list with their standing and how to join (FR37(b)). After a decline,
 // the next lenders that fit.
-export type LenderAnswer = { status: string; channel: string; clock: string | null; decline: string | null };
+export type LenderAnswer = { status: string; channel: string; clock: string | null; decline: string | null; openStips: number };
+export type LenderSubmissions = { node: ReactNode; packaged: boolean };
 
-export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null }: {
+export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null }: {
   opportunityId: number;
   product: string | null;
   card: boolean;
@@ -31,6 +34,8 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
   next: string[] | null;
   answers?: Record<number, LenderAnswer>; // each lender's newest submission on this deal
   programsHref?: string | null; // the program hub, where the lenders not joined yet are joined
+  submissions?: Record<number, LenderSubmissions>; // each joined lender's submissions on this deal (the deal page's)
+  otherSubmissions?: ReactNode; // the submissions of lenders no longer in the list
 }) {
   const joined = rows.filter((r) => r.canSubmit);
   const others = rows.filter((r) => !r.canSubmit);
@@ -54,12 +59,22 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
               row={row}
               rank={row.result.kind === "fits" ? ++rank : null}
               answer={answers[row.lenderId] ?? null}
+              submissions={submissions[row.lenderId] ?? null}
               opportunityId={opportunityId}
               product={product}
               card={card}
             />
           ))}
         </ol>
+      )}
+      {otherSubmissions && (
+        <section aria-labelledby="other-submissions" className="flex flex-col gap-2">
+          <h4 id="other-submissions" className="text-sm font-medium">
+            {JOINED_WORDS.otherSubmissions}
+          </h4>
+          <p className="meta">{JOINED_WORDS.otherLead}</p>
+          {otherSubmissions}
+        </section>
       )}
       <p className="meta flex flex-wrap gap-x-2">
         <span>{JOINED_WORDS.only}</span>
@@ -95,10 +110,11 @@ const ANSWER_TONE: Record<string, ChipTone> = {
   withdrawn: "neutral",
 };
 
-function MatchItem({ row, rank, answer, opportunityId, product, card }: {
+function MatchItem({ row, rank, answer, submissions, opportunityId, product, card }: {
   row: MatchRow;
   rank: number | null;
   answer: LenderAnswer | null;
+  submissions: LenderSubmissions | null;
   opportunityId: number;
   product: string | null;
   card: boolean;
@@ -126,8 +142,9 @@ function MatchItem({ row, rank, answer, opportunityId, product, card }: {
   const chip = answer
     ? answer.status === "declined" && answer.decline
       ? `${statusWords("declined")}: ${answer.decline}`
-      : statusWords(answer.status)
+      : [statusWords(answer.status), ...(answer.openStips > 0 ? [JOINED_WORDS.openConditions(answer.openStips)] : [])].join(" · ")
     : (row.openStatus ?? (row.declined ? statusWords("declined") : JOINED_WORDS.notSent));
+  const open = submissions?.packaged ? JOINED_WORDS.send : JOINED_WORDS.answer;
   return (
     <li className="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 border-t px-4 py-3 text-sm first:border-t-0 max-md:grid-cols-[1.5rem_minmax(0,1fr)] max-md:gap-x-3">
       <span aria-hidden="true" className={`pt-0.5 text-center font-heading text-xl leading-6 font-semibold ${rank === null ? "text-muted-foreground" : "text-success"}`}>
@@ -158,6 +175,11 @@ function MatchItem({ row, rank, answer, opportunityId, product, card }: {
             {product === null ? <p>{MATCH_WORDS.noProduct}</p> : <PackageForm row={row} opportunityId={opportunityId} product={product} card={card} onPackaged={packaged} />}
           </Collapsible>
         )}
+        {submissions && (
+          <Collapsible flat title={open} label={`${open}: ${row.name}`}>
+            {submissions.node}
+          </Collapsible>
+        )}
         <p ref={statusRef} role="status" tabIndex={-1}>
           {message}
         </p>
@@ -166,7 +188,7 @@ function MatchItem({ row, rank, answer, opportunityId, product, card }: {
   );
 }
 
-// A lender not joined yet: its standing and how to join, why it fits or not; never a package (FR45).
+// A lender not joined yet: its standing and how to join, why it fits or not, and a submission it still has here; never a package (FR45).
 function OtherItem({ row }: { row: MatchRow }) {
   const { result } = row;
   return (
@@ -185,6 +207,8 @@ function OtherItem({ row }: { row: MatchRow }) {
           ))}
         </ul>
       )}
+      {row.declined && <p>{MATCH_WORDS.declined}</p>}
+      {row.openStatus && <p>{`${MATCH_WORDS.open}: ${row.openStatus}`}</p>}
     </li>
   );
 }

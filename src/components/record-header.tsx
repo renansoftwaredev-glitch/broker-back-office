@@ -28,6 +28,7 @@ export function RecordHeader({
   menu = [],
   menuLabel,
   extra,
+  phoneFull = false,
 }: {
   title: string;
   back?: { href: string; label: string }; // a list page (Lenders, Partners: Task 98-3) has none
@@ -39,6 +40,7 @@ export function RecordHeader({
   menu?: HeaderMenuItem[];
   menuLabel: string; // the ⋮ button's name: "More actions for Tasha Pemberton"
   extra?: ReactNode; // a primary action that is not a panel (the deal page's "Move to …")
+  phoneFull?: boolean; // the outline buttons full width and 44 px on a phone (the funding deal page, F1-6a fix round 1, EN654 (j))
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -97,7 +99,11 @@ export function RecordHeader({
         aria-expanded={open === key}
         aria-controls="record-panel"
         onClick={(event) => show(key, event.currentTarget)}
-        {...(isPrimary ? { "data-pinned-bar": true, className: "max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md" } : {})}
+        {...(isPrimary
+          ? { "data-pinned-bar": true, className: "max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md" }
+          : phoneFull
+            ? { className: "max-md:h-11 max-md:w-full" }
+            : {})}
       >
         {p.icon}
         {p.label}
@@ -108,6 +114,7 @@ export function RecordHeader({
   return (
     <>
       <PageHeader
+        className={phoneFull ? "max-md:[&_[data-slot=page-actions]]:w-full" : undefined}
         back={back}
         title={title}
         intro={intro}

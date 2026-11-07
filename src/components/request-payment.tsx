@@ -164,9 +164,11 @@ export function RequestPaymentForm({ contactId, hasPhone, statusOnly, deals = []
   );
 }
 
-export function SendMessageForm({ contactId, hasPhone, statusOnly }: { contactId: number; hasPhone: boolean; statusOnly: boolean }) {
+// `channel`: the one to start on (the funding deal page's "Email Dana" opens it on email, F1-6a fix round 1, EN654 (c)); else a text when
+// the contact has a phone.
+export function SendMessageForm({ contactId, hasPhone, statusOnly, channel: start }: { contactId: number; hasPhone: boolean; statusOnly: boolean; channel?: Channel }) {
   const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
-  const [channel, setChannel] = useState<Channel>(hasPhone ? "sms" : "email");
+  const [channel, setChannel] = useState<Channel>(start ?? (hasPhone ? "sms" : "email"));
   async function go(form: HTMLFormElement, by: Channel) {
     const data = new FormData(form);
     // a text has no subject; the email the form offers after a refused text takes the message's first line as one

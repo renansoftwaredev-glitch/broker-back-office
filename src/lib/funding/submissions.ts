@@ -71,6 +71,12 @@ export const JOINED_WORDS = {
   others: (n: number) => `Lenders you have not joined yet (${n})`,
   notSent: "Not sent",
   out: "Out",
+  // fix round 1 (EN654 (f)): each lender's submissions fold into its row
+  answer: "Answer, conditions, withdraw",
+  send: "Send the package",
+  openConditions: (n: number) => `${n} open`,
+  otherSubmissions: "Other submissions",
+  otherLead: "Submissions to lenders that are no longer in the list above (paused, or not joined).",
 } as const;
 
 export const PACKAGE_WORDS = {

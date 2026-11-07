@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { setSubmissionStatus } from "@/lib/actions/offers";
 import { withdrawSubmission } from "@/lib/actions/submissions";
+import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import { DECISION_STATUSES, DECLINE_CODE_WORDS, DECLINE_CODES, OFF_LINK_STATUSES, OFFER_WORDS } from "@/lib/funding/offers";
 import { channelWords, PACKAGE_WORDS, type PackageAnswer, type PackageDocument, SUBMISSION_STATUS_WORDS, statusWords, WITHDRAWABLE } from "@/lib/funding/submissions";
 
@@ -30,14 +31,12 @@ export type SubmissionRow = {
   offers: OfferRow[];
 };
 
-// The statuses after which the lender's answer is final (FR46): nothing more is recorded on them.
-const FINAL: readonly string[] = ["declined", "funded", "withdrawn"];
-
 // The deal's send log (Funding Tasks 24 and 25, spec §5.4, §5.6): each submission's lender, product, status and channel in words, with when
 // it was packaged and sent. A packaged one opens its package; one whose status allows it can be withdrawn (FR46: final, kept on record).
 // A sent one shows its clocks and records the lender's answer, its conditions (stips) and its offers. `offers` false: the offers show
-// elsewhere (the funding deal page's Offers phase, F1-6a).
-export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures, names, offers = true }: {
+// elsewhere (the funding deal page's Offers phase, F1-6a). `label`: a bare list of that name with no heading, for one lender's row or the
+// other submissions on the funding deal page (fix round 1, EN654 (f)).
+export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures, names, offers = true, label }: {
   business: string;
   answers: PackageAnswer[];
   canOpen: boolean;
@@ -45,7 +44,16 @@ export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures
   disclosures: Disclosure[]; // the deal's stored lender disclosures, for an offer's disclosure gate
   names: MessageNames; // for the messages to the client
   offers?: boolean;
+  label?: string;
 }) {
+  if (label)
+    return (
+      <ul aria-label={label} className="flex flex-col gap-3">
+        {rows.map((row) => (
+          <SubmissionItem key={row.id} row={row} business={business} answers={answers} canOpen={canOpen} disclosures={disclosures} names={names} offers={offers} />
+        ))}
+      </ul>
+    );
   return (
     <div className="flex flex-col gap-3">
       <h3 className="font-medium">{PACKAGE_WORDS.heading}</h3>
@@ -81,7 +89,7 @@ function SubmissionItem({ row, business, answers, canOpen, disclosures, names, o
     router.refresh();
   };
   const line = [statusWords(row.status), channelWords(row.channel), `Package made ${row.packaged}`, ...(row.sent ? [`Sent ${row.sent}`] : [])].join(" · ");
-  const open = row.sent !== null && !FINAL.includes(row.status);
+  const open = row.sent !== null && !CLOSED_STATUSES.includes(row.status); // FR46: a final answer takes nothing more
   return (
     <li className="flex flex-col gap-2 rounded-md border p-3 text-sm">
       <h4 className="font-medium break-words">{`${row.lender}: ${row.product}`}</h4>

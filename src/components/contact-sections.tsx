@@ -15,17 +15,19 @@ import { isRecord } from "@/lib/record";
 
 // Read-only pieces of the contact page (server components).
 
-// `action`: the card's main action, in its header row (Task 98-2, audit S10: "New invoice", "New deal").
-export function Section({ id, title, action, children }: { id: string; title: string; action?: ReactNode; children: ReactNode }) {
+// `action`: the card's main action, in its header row (Task 98-2, audit S10: "New invoice", "New deal"). `level` 3: a section under
+// another h2 (the funding deal page's More, F1-6a fix round 1, review m8).
+export function Section({ id, title, action, level = 2, children }: { id: string; title: string; action?: ReactNode; level?: 2 | 3; children: ReactNode }) {
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <section aria-labelledby={`${id}-heading`} className="card flex min-w-0 scroll-mt-24 flex-col gap-3 p-5 max-md:p-4">
       {action ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id={`${id}-heading`} className="section-title">{title}</h2>
+          <Heading id={`${id}-heading`} className="section-title">{title}</Heading>
           {action}
         </div>
       ) : (
-        <h2 id={`${id}-heading`} className="section-title">{title}</h2>
+        <Heading id={`${id}-heading`} className="section-title">{title}</Heading>
       )}
       {children}
     </section>
