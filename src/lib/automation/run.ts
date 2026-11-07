@@ -37,6 +37,7 @@ import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
 import { type ClientFacts, connectionFailed, failRun, failureCode, runStep } from "./step";
+import { FUNDING_PACK, loadFundingFooter } from "@/lib/funding/footer";
 
 // R46 budget, spec 4.2: the cron tick's budget, the kick's, runs claimed per round, events matched per round (the matcher's own cap,
 // Task 7: a round that reads this many may have left more behind).
@@ -115,6 +116,8 @@ async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientI
     if (result.error) throw dbError(`read ${what}`, result.error);
   }
   const row = client.data!;
+  // Task F1-1 (funding spec §9): a funding client's footer, from its broker profile (the first location's phone when it has none)
+  const footer = row.pack_key === FUNDING_PACK ? await loadFundingFooter(db, { name: row.name, locationPhone: location.data?.phone ?? null }) : null;
   return {
     name: row.name,
     timezone: row.timezone,
@@ -123,6 +126,7 @@ async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientI
     packKey: row.pack_key,
     location: location.data ?? null,
     settings: (settings.data as Tables<"messaging_settings"> | null) ?? null,
+    footer,
     demo: row.agencies?.is_demo === true,
     deleted: row.deleted_at !== null,
     agencyName: row.agencies?.name ?? "",

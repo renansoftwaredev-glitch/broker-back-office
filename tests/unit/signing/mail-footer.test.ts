@@ -34,7 +34,7 @@ function fakeDb(packKey: string | null, profile: Record<string, unknown> | null)
   };
   return { db: db as unknown as ScopedDb, rpcs, reads };
 }
-const sender = { send: vi.fn(async (_m: { body: string }) => ({ providerId: "p-1" })) };
+const sender = { send: vi.fn<(m: { body: string }) => Promise<{ providerId: string }>>(async () => ({ providerId: "p-1" })) };
 const request = { clientId: 7, signerId: 3, token: "t".repeat(43), title: "Application", business: "Trifecta", name: "Ana", expiresAt: "2026-11-20T15:00:00Z", timeZone: "America/Chicago" };
 const begunBody = (rpcs: { name: string; args: Record<string, unknown> }[]) => String(rpcs.find((r) => r.name === "signing_message_begin")!.args.p_body);
 

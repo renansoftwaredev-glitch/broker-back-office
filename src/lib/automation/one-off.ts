@@ -13,7 +13,7 @@ import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
 import { type SmsSender, smsSenderFor } from "@/lib/connectors/sms";
 import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables } from "@/lib/database.types";
-import type { ContentClass } from "@/lib/funding/templates";
+import type { ContentClass, TemplateKey } from "@/lib/funding/templates";
 import { formatDateTime } from "@/lib/format";
 import type { createServerSupabase } from "@/lib/supabase/server";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -116,6 +116,10 @@ export type OneOff = {
   // as a transactional text with none of those, from the number the call came in on (`from`, passed with it), and the gate only under that
   // call's own yes
   receptionistSession?: string;
+  // Task F1-1 (funding spec §10, I1): a queued client message's template, which message_begin hands the send gate (a funding client's text
+  // goes only for status_update and appointment_reminder). Set only by src/lib/connectors/client-messages.ts, from the queued row, never
+  // from a request, a workflow step, Auto-pilot or a person (tests/unit/funding/text-key.test.ts pins it; message_begin refuses it with one)
+  queuedTemplate?: TemplateKey;
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -215,6 +219,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     ...(message.system && { system: message.system }),
     ...(message.system === "booking" && { appointment_id: message.appointmentId }),
     ...(message.receptionistSession && { receptionist_session: message.receptionistSession, from: message.from ?? null }),
+    ...(message.queuedTemplate && { template: message.queuedTemplate }),
   };
   // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
   // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.

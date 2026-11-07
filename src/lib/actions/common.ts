@@ -69,6 +69,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR038: "Choose someone who works on this client.",
   // FX-0 (C397): a fee other than the one the client's fee consent names (deal_mark_funded, fee_update, a fee's invoice)
   CR039: "This is not the fee the client agreed to. Their fee consent names the fee; ask for a new one on their link to change it.",
+  // Task F1-1 (funding spec §18.4): a funding marketing email with no business address on the broker profile (src/lib/funding/footer.ts;
+  // transactional mail still goes), and the send gate's FUNDING_TEXT_NOT_ALLOWED (a funding text that is no status update or reminder)
+  FN001: "Add the business address in Broker profile first: funding marketing emails must show it.",
+  FN002: "Funding texts are status updates and appointment reminders only, to people who agreed to texts. Use email or a call.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
   // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE

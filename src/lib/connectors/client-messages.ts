@@ -5,6 +5,9 @@
 // message_finish and the timeline line). A text first when the contact has a phone (gate 2a: GoHighLevel only, the message's content
 // class, a contact with a deal); a hold waits for the gate's time (quiet hours, closed days, caps); a refused text goes by email; when
 // neither can go the message becomes the same "Send the client: ..." task F gives staff. A lost outcome counts as sent and never goes again.
+// Task F1-1 (funding spec §9, §10): both tries carry the row's template key, which the send gate reads for a funding client (a text only
+// for status_update and appointment_reminder, else the email); a funding client's email ends with its footer, and without one still goes
+// (these are transactional), the owners and admins told once a day.
 import "server-only";
 import { createHash } from "node:crypto";
 import { type OneOff, type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
@@ -13,6 +16,7 @@ import type { Providers } from "@/lib/automation/run";
 import type { ClientFacts } from "@/lib/automation/step";
 import type { Tables } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
+import { FUNDING_PACK, footedEmail, tellFooterMissing } from "@/lib/funding/footer";
 import { CLIENT_TEMPLATES, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
@@ -80,15 +84,16 @@ export async function sendClientMessage(
     location: client.location,
     settings: client.settings,
   };
-  const message = (channel: "sms" | "email"): OneOff => ({
+  const message = (channel: "sms" | "email", body = text.body): OneOff => ({
     channel,
     subject: text.subject,
-    body: text.body,
+    body,
     requestId: requestId(row, channel),
     userId: null,
     contentClass: CLIENT_TEMPLATES[template].content_class, // review m4: the template says what the message is, never the row
     rendered: true,
     sendAnyway: false, // the engine's send waits for a closed day to end
+    queuedTemplate: template, // the gate's funding text rule (§10): only this file sets it, from the queued row
   });
   // the outcome of one try, or null when the next way should be tried
   const outcome = (result: OneOffResult, last: boolean): Promise<ClientMessageOutcome> | null => {
@@ -104,5 +109,7 @@ export async function sendClientMessage(
     const texted = outcome(await sendOneOff(db, to, message("sms"), { sms: providers.sms }), false);
     if (texted) return texted;
   }
-  return outcome(await sendOneOff(db, to, message("email"), { email: providers.email }), true)!;
+  const footed = client.packKey === FUNDING_PACK ? footedEmail(text.body, client.footer ?? null, "transactional") : null;
+  if (footed?.ok && footed.warn) await tellFooterMissing(db, row.client_id, Date.now());
+  return outcome(await sendOneOff(db, to, message("email", footed?.ok ? footed.body : text.body), { email: providers.email }), true)!;
 }

@@ -158,10 +158,8 @@ test("a funding email ends with the footer from the broker profile, in the email
   await tick({ providers: { email: email.sender } });
   const footer = "Trifecta Funding LLC · 100 Example St, Orlando, FL 32801 · (407) 555-0100";
   expect(email.sent).toHaveLength(1);
-  expect(email.sent[0]!.body.endsWith(`go over it.
-
-${footer}`)).toBe(true);
-  expect((await messagesOf(c))[0]!.body.endsWith(footer)).toBe(true);
+  expect(email.sent[0]!.body.endsWith(`go over it.\n\n${footer}`)).toBe(true);
+  expect((await messagesOf(c))[0]!.body?.endsWith(footer)).toBe(true);
   expect(ok(await admin.from("notifications").select("id").eq("client_id", c), "read the alerts")).toEqual([]);
 });
 

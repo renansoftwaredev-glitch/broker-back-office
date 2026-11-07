@@ -3,6 +3,7 @@ import { appUrl } from "@/lib/app-url";
 import { classify } from "@/lib/automation/errors";
 import { connectionProviders } from "@/lib/automation/needs";
 import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
+import { FUNDING_PACK, footedEmail, loadFundingFooter, tellFooterMissing } from "@/lib/funding/footer";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { newLinkToken } from "@/lib/proposals/token";
 import { issueSigningHash, signingLinkPath } from "./link";
@@ -30,12 +31,29 @@ export async function businessEmail(db: ScopedDb): Promise<{ sender: EmailSender
   return { sender: emailSenderFor(db, settings as never), replyTo: row.account_ref };
 }
 
+// Task F1-1 (funding spec §9): a funding client's signing email ends with its footer, in the stored copy and the email alike; with no
+// address on its broker profile it still goes (signing email is transactional), the owners and admins told once a day. Any other client's
+// is as it was, and its broker profile is never read.
+async function footed(db: ScopedDb, clientId: number, signerId: number, body: string): Promise<string> {
+  const { data, error } = await db.select("signing_signers", "clients!inner(name, pack_key)").eq("id", signerId).maybeSingle();
+  if (error) throw failure("read the signer's business", error.code);
+  const client = (data as { clients: { name: string; pack_key: string | null } } | null)?.clients;
+  if (client?.pack_key !== FUNDING_PACK) return body;
+  const location = await db.select("locations", "phone").order("id").limit(1).maybeSingle();
+  if (location.error) throw failure("read the business's phone", location.error.code);
+  const out = footedEmail(body, await loadFundingFooter(db, { name: client.name, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null }), "transactional");
+  if (!out.ok) return body; // never: a transactional email is never refused
+  if (out.warn) await tellFooterMissing(db, clientId, Date.now());
+  return out.body;
+}
+
 // `issue`: makes the email's link the working one, called only once the gate let the email go (a reminder the gate holds leaves the link
 // already sent working, Task 84b); if it fails the email is recorded as not sent (LINK_FAILED) and nothing goes. A provider's refusal that
 // never succeeds on a retry (a refused or suppressed address) is recorded as a block, any other as a hold (Task 84b re-review).
 async function send(db: ScopedDb, clientId: number, signerId: number, kind: Kind, subject: string, body: string, sender?: EmailSender, issue?: Issue): Promise<SigningMail> {
   const from = sender ? { sender, replyTo: "" } : await businessEmail(db);
   if (!from.sender) return { sent: false, code: "NO_EMAIL_SENDER" };
+  body = await footed(db, clientId, signerId, body);
   const { data, error } = await db.rpc("signing_message_begin", { p_signer_id: signerId, p_kind: kind, p_subject: subject, p_body: body });
   if (error) throw failure("start a signing email", error.code);
   const begun = data as { go: boolean; reason?: string; message_id?: number; to?: string };

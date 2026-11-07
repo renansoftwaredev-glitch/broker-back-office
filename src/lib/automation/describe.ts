@@ -43,6 +43,9 @@ export const REASON_TEXT: Record<string, string> = {
   SMS_PROVIDER_NOT_ALLOWED: "this client's texts go only through its GoHighLevel account",
   SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
   SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
+  // Task F1-1 (funding spec §9, §10): FN002's words for the gate's refusal, and FN001 (a funding marketing email with no footer)
+  FUNDING_TEXT_NOT_ALLOWED: "funding texts are status updates and appointment reminders only, to people who agreed to texts",
+  FN001: "the business address is missing from Broker profile, and funding marketing emails must show it",
   GATE_ERROR: "the sending rules could not be checked",
   NO_CONTACT: "the run has no contact to send it to",
   SCHEDULED_BY_GONE: "the person who scheduled it no longer works on this client", // Send later (Task R4a-2)

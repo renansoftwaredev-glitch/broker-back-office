@@ -1739,7 +1739,9 @@ describe("a funding client's email carries its footer (Task F1-1)", () => {
   test("a marketing email keeps its unsubscribe line, and the footer comes last", async () => {
     const db = stub(owners);
     await runStep(funding(db.db, [news("n_mail0001"), after], FOOTER));
-    expect(String(sent()[0]!.body)).toMatch(new RegExp(`^Our office hours changed\.\n\nUnsubscribe: ${APP}/u/\S+\n\n${FOOTER}$`));
+    const [head, unsubscribe, last] = String(sent()[0]!.body).split("\n\n");
+    expect([head, last]).toEqual(["Our office hours changed.", FOOTER]);
+    expect(unsubscribe).toMatch(new RegExp(`^Unsubscribe: ${APP}/u/[A-Za-z0-9_.-]+$`));
   });
 
   test("with no address a transactional email still goes, without the line, and the owners and admins are told once a day", async () => {

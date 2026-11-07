@@ -41,6 +41,7 @@ import { approvedFirstEmail, demoStructure, leadOfRun, OutreachDraftError, type 
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
 import { meetingLink, videoWords } from "@/lib/booking/words";
+import { FUNDING_PACK, footedEmail, tellFooterMissing } from "@/lib/funding/footer";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
 import type { ActionSpec, Delivery, SubjectType } from "./registry";
 import type { SafePost } from "./net";
@@ -56,6 +57,9 @@ export type ClientFacts = {
   packKey: string | null;
   location: { phone: string | null; address: string | null } | null; // the client's first location
   settings: Tables<"messaging_settings"> | null;
+  // Task F1-1 (funding spec §9): a funding client's footer line (src/lib/funding/footer.ts), null when its broker profile has no address;
+  // read for a funding client only
+  footer?: string | null;
 };
 
 export type StepContext = {
@@ -1476,6 +1480,14 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     }
     out.body = `${out.body}\n\nUnsubscribe: ${link}`;
     headers = { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+  }
+  // Task F1-1 (funding spec §9, I7): a funding client's email ends with its footer. With no address on its broker profile a marketing email
+  // fails into its task (FN001) and any other goes without it, the owners and admins told once a day
+  if (channel === "email" && ctx.client.packKey === FUNDING_PACK) {
+    const footed = footedEmail(out.body, ctx.client.footer ?? null, purpose);
+    if (!footed.ok) return fail(ctx, node, spec, footed.code, {}, { task: true, channel });
+    if (footed.warn) await tellFooterMissing(ctx.db, ctx.run.client_id, ctx.now, ctx.log);
+    out.body = footed.body;
   }
 
   // The workflow's sending hours (Task 81, carry 3): a message outside them waits for them before the gate is asked, and the gate then
