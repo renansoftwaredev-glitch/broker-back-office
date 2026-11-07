@@ -6,6 +6,7 @@
   "flags": [
     "accounts_differ"
   ],
+  "open_positions": 0,
   "answer": {
     "is_bank_statement": true,
     "unreadable_pages": [],

@@ -128,12 +128,12 @@ describe("readStatement: the call (§16.3)", () => {
     const first = fake({ text: JSON.stringify(printed()) });
     await read(first.client);
     expect(timed).toHaveBeenCalledWith(240_000);
-    expect(first.stream.mock.calls[0]![1]).toMatchObject({ timeout: 240_000, signal: timed.mock.results[0]!.value });
+    expect((first.stream.mock.calls[0] as unknown[])[1]).toMatchObject({ timeout: 240_000, signal: timed.mock.results[0]!.value });
     timed.mockClear();
     const second = fake({ text: JSON.stringify(printed()) });
     await read(second.client, 3, undefined, 90_000);
     expect(timed).toHaveBeenCalledWith(90_000);
-    expect(second.stream.mock.calls[0]![1]).toMatchObject({ timeout: 90_000 });
+    expect((second.stream.mock.calls[0] as unknown[])[1]).toMatchObject({ timeout: 90_000 });
     timed.mockClear();
     const third = fake({ text: JSON.stringify(printed()) });
     await read(third.client, 3, undefined, 999_000);
@@ -152,7 +152,7 @@ describe("readStatement: the call (§16.3)", () => {
     expect(STATEMENT_SYSTEM).toContain("drop CR, DR and currency words");
     const { client, stream } = fake({ text: JSON.stringify(printed()) });
     await read(client);
-    const schema = JSON.stringify((stream.mock.calls[0]![0] as { output_config: { format: { schema: unknown } } }).output_config.format.schema);
+    const schema = JSON.stringify((stream.mock.calls[0]![0] as unknown as { output_config: { format: { schema: unknown } } }).output_config.format.schema);
     expect(schema).not.toMatch(/9007199254740991|\$schema/);
     expect(schema).toContain("YYYY-MM-DD");
     expect(schema).toContain("counting the file's first page as 1");

@@ -184,13 +184,19 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
   }, 20_000);
 
   it("I1: a page with more text than any statement prints is refused as unreadable", async () => {
-    const checked = await checkPdf(await pdfOf([{ lines: ["x".repeat(120_000)], size: 1 }]));
-    expect(checked).toMatchObject({ ok: false, refusal: "unreadable" });
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    const font = await doc.embedFont(StandardFonts.Courier);
+    const page = doc.addPage([612, 792]);
+    for (let i = 0; i < 1_200; i++) page.drawText("x".repeat(100), { x: 10, y: 780 - i * 0.6, size: 0.5, font });
+    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable" });
   });
 
   it("M5: a PDF with no page is refused as unreadable", async () => {
-    const empty = await (await PDFDocument.create()).save();
-    expect(await checkPdf(empty)).toMatchObject({ ok: false, refusal: "unreadable" });
+    // written by hand: pdf-lib's own empty file is read by pdfjs-dist as one blank page
+    const body = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n";
+    const offset = (n: number) => String(n).padStart(10, "0");
+    const empty = `${body}xref\n0 3\n0000000000 65535 f \n${offset(9)} 00000 n \n${offset(body.indexOf("2 0 obj"))} 00000 n \ntrailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`;
+    expect(await checkPdf(new TextEncoder().encode(empty))).toMatchObject({ ok: false, refusal: "unreadable" });
   });
 
   it("I2: NSF and lender lines are counted per page", async () => {

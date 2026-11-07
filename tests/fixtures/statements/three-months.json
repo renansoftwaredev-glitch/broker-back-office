@@ -4,6 +4,7 @@
   "expect": "read",
   "pages": 8,
   "flags": [],
+  "open_positions": 2,
   "answer": {
     "is_bank_statement": true,
     "unreadable_pages": [],

@@ -6,6 +6,7 @@
   "flags": [
     "not_statement"
   ],
+  "open_positions": 0,
   "answer": {
     "is_bank_statement": false,
     "unreadable_pages": [],

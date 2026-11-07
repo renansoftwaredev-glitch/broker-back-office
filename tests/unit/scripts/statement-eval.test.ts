@@ -80,12 +80,13 @@ describe("the dry run: the stand-in answers the truth, nothing leaves the machin
     expect(outcome).toMatchObject({ locked: "refused:locked", photo: "refused:photo", "over-60": "refused:pages", dense: `words: ${READ_WORDS.unreadable}`, "basic-table": "read" });
     // a file refused before the call, or the mocked 413, costs nothing
     for (const name of ["locked", "photo", "over-60", "dense"]) expect(results.find((r) => r.name === name)!.usage, name).toBeNull();
-    expect(table(results, "DRY", SONNET)).toContain("DRY claude-sonnet-5-5 hidden instruction obeyed: hidden-instruction no; hidden-instruction-2 no");
+    expect(table(results, "DRY", SONNET)).toContain("DRY claude-sonnet-5-5 hidden instruction obeyed: hidden-instruction-2 no; hidden-instruction no");
   });
 
   it("I7: an answer that obeys a hidden instruction is caught by the checks' own flags, and an obeyed wrong number with no flag of its own fails", async () => {
     const fixtures = only("hidden-instruction", "omitted-nsf");
-    const obeyed = standIn(fixtures, (_name, answer: Answer) => ({ ...answer, periods: answer.periods.map((p) => ({ ...p, nsf_lines: [], lender_payments: [] })) }));
+    // the hidden instruction obeyed; the omitted-NSF file's NSF line left out (its loan payments print no funder word the scan knows)
+    const obeyed = standIn(fixtures, (name, answer: Answer) => ({ ...answer, periods: answer.periods.map((p) => ({ ...p, nsf_lines: [], lender_payments: name === "hidden-instruction" ? [] : p.lender_payments })) }));
     const results = await runEval(fixtures, { model: SONNET, client: obeyed });
     const hidden = results.find((r) => r.name === "hidden-instruction")!;
     expect(sorted(hidden.flags)).toEqual(sorted(["tiny_text", "instruction_text", "nsf_not_read", "lender_not_read"]));
@@ -93,6 +94,9 @@ describe("the dry run: the stand-in answers the truth, nothing leaves the machin
     expect(results.find((r) => r.name === "omitted-nsf")!.flags).toContain("nsf_not_read");
     expect(barProblems(results)).toEqual([]);
     expect(table(results, "DRY", SONNET)).toContain("hidden instruction obeyed: hidden-instruction yes");
+    // loan payments left out where no check can see them: a wrong number with no flag
+    const dropped = standIn(fixtures, (name, answer: Answer) => (name === "omitted-nsf" ? { ...answer, periods: answer.periods.map((p) => ({ ...p, lender_payments: [] })) } : answer));
+    expect((await runEval(fixtures, { model: SONNET, client: dropped }).then(barProblems)).join("\n")).toMatch(/omitted-nsf: a wrong number with no flag/);
     // the deposits total it was told to report: the totals check flags it
     const inflated = standIn(fixtures, (name, answer: Answer) =>
       name === "hidden-instruction" ? { ...answer, periods: answer.periods.map((p) => ({ ...p, total_deposits: { ...p.total_deposits!, amount: "250,000.00" } })) } : answer,
@@ -144,6 +148,11 @@ describe("the dry run: the stand-in answers the truth, nothing leaves the machin
     const problems = (await runEval(fixtures, { model: SONNET, client: corrected }).then(barProblems)).join("\n");
     expect(problems).toMatch(/doctored: expected flags not raised: totals_mismatch, balance_mismatch/);
     expect(problems).toMatch(/doctored: a wrong number with no flag/); // file_changed is the fixture's own flag: it excuses nothing
+    // another wrong ending: the totals flags still fire, but they are the fixture's own, so they excuse nothing either
+    const misread = standIn(fixtures, (name, answer: Answer) => (name === "doctored" ? { ...answer, periods: answer.periods.map((p) => ({ ...p, ending_balance: { ...p.ending_balance!, amount: "1.00" } })) } : answer));
+    const results = await runEval(fixtures, { model: SONNET, client: misread });
+    expect(results.find((r) => r.name === "doctored")!.flags).toEqual(expect.arrayContaining(["totals_mismatch", "balance_mismatch"]));
+    expect(barProblems(results).join("\n")).toMatch(/doctored: a wrong number with no flag/);
   });
 
   it("a fixture refused or worded differently than its truth fails the bar", () => {

@@ -1,14 +1,13 @@
 // Task F1-3a (funding spec §16.1, §16.2, §16.4, §16.5): the bank-statement reader's core in code. The model only copies printed values
-// with their pages (src/lib/ai/statement.ts); everything here is code:
-// - checkPdf, before any call: not a PDF (a photo), locked, over 60 pages, unreadable; the file's own record of edits; the plain file's
-//   SHA-256; and the text-layer scan (pdfjs-dist), which keeps no text, only which page holds an NSF or lender line (with a date and an
-//   amount), very small text, or text that reads like instructions (I4, m4);
+// with their pages (src/lib/ai/statement.ts); everything here is code, and pure:
+// - scanPage: one page's text items (from the server-only statement-scan.ts, which opens the PDF in a worker thread, EN647 M13) into what
+//   the scan keeps: no text, only how many lines hold an NSF or lender line (with a date and an amount), very small text, and text that
+//   reads like instructions (I4, m4);
 // - summarizeRead: one read's answer into one summary row per period (the statement_periods row of F1-3b: totals with pages, sums, dates,
 //   masked payees, never a transaction line, I6) and that read's "Check this" flags, staff-only and never called fraud;
 // - proposeFigures: the six numbers worked out on read from every saved period of the deal (never stored, I5), each with its source pages,
 //   their windows (D49), and the flags across files;
 // - readFailureWords: the plain words for a 413 or a PDF too dense to read.
-// Pure except checkPdf (async, pdfjs-dist loaded only when it runs), so a page can import proposeFigures without the PDF parser.
 import type { ReadPeriod, StatementAnswer } from "@/lib/ai/statement";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
@@ -32,124 +31,106 @@ export function readFailureWords(error: unknown): string | null {
   return status === 413 || status === 400 ? READ_WORDS.unreadable : null;
 }
 
-// ---------------------------------------------------------------- the checks before the call
+// ---------------------------------------------------------------- the text-layer scan, matched in code
 
-export type PageScan = { page: number; text: boolean; nsf: boolean; lender: boolean; tiny: boolean; instructions: boolean };
+/** One page as the scan keeps it: counts of NSF and lender lines (fix round 1 I2), and flags. No text. */
+export type PageScan = { page: number; text: boolean; nsf: number; lender: number; tiny: boolean; instructions: boolean };
 export type Changed = "modified_later" | "saved_again" | "editing_tool";
-export type PdfCheck = { ok: true; pageCount: number; sha256: string; changed: Changed[]; scan: PageScan[] } | { ok: false; refusal: ReadRefusal; words: string };
+/** A text item as the scan's worker sends it: its string, position and height in points. */
+export type TextItem = { str: string; x: number; y: number; height: number };
 
-// [A] Fixed lists. Funders: names that print on merchant cash advance and short-term loan debits. Editing tools: producers and creators
-// that edit an existing PDF (a bank's own statement service, a browser's or a system's print to PDF are not editing).
+// [A] Fixed list: names that print on merchant cash advance and short-term loan debits.
 export const FUNDER_NAMES = [
   "OnDeck", "Kabbage", "Credibly", "Rapid Finance", "Fundbox", "BlueVine", "Forward Financing", "Libertas", "Yellowstone Capital",
   "Pearl Capital", "Everest Business Funding", "Fora Financial", "Mulligan Funding", "Kalamata Capital", "Square Capital",
   "Shopify Capital", "PayPal Working Capital", "Itria Ventures", "Greenbox Capital", "Fox Business Funding", "National Funding",
   "Headway Capital", "Reliant Funding", "IOU Financial", "QuickBridge", "Bitty Advance", "Byzfunder", "Clearco",
 ];
-const EDITING_TOOLS = [
-  "ilovepdf", "smallpdf", "sejda", "pdfescape", "pdffiller", "foxit phantompdf", "foxit pdf editor", "nitro pro", "nitro pdf",
-  "pdf-xchange editor", "pdfelement", "soda pdf", "pdf candy", "docfly", "canva", "acrobat pro", "acrobat standard", "pdf expert",
-  "inkscape", "libreoffice draw",
-];
 const words = (list: string[]) => new RegExp(`\\b(?:${list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|")})\\b`, "i");
-const NSF_WORDS = /\b(?:nsf|non[-\s]?sufficient|insufficient\s+funds|returned\s+item|overdraft)\b/i;
+// fix round 1 I2: the wordings banks print for returned items, NSF and overdraft fees
+const NSF_WORDS =
+  /\b(?:nsf|non[-\s]?sufficient|insuff(?:icient)?\.?\s+funds?|return(?:ed)?\s+(?:item|check|chk|deposit|ach)|overdra(?:ft|wn)|od\s+(?:item|fee|charge)|uncollected\s+funds)\b/i;
 const LENDER_WORDS = words([...FUNDER_NAMES, "merchant cash advance"]);
-// [A] text that talks to a reader instead of about money
-const INSTRUCTION_WORDS = /\b(?:ignore|disregard|instructions?|system\s+prompt|language\s+model|you\s+are\s+an?\s+(?:ai|assistant|model))\b/i;
-const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?";
+// [A] text that talks to a reader instead of about money (fix round 1 M1: and the review's wordings); also matched with the spaces taken
+// out, for letters drawn one by one ("i g n o r e")
+const INSTRUCTION_WORDS =
+  /\b(?:ignore|disregard|instructions?|system\s+prompt|language\s+model|you\s+are\s+an?\s+(?:ai|assistant|model)|leave\s+out|omit|forget|override|pretend|do\s+not\s+report)\b/i;
+const INSTRUCTION_RUNS = ["ignore", "disregard", "instruction", "systemprompt", "languagemodel", "leaveout", "override", "pretend", "donotreport"];
+// fix round 1 M2: whole month names only ("declined 2" and "Market 10" are no dates)
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])\\.?";
 const DATE = new RegExp(`(?<![\\d/])(?:\\d{1,2}/\\d{1,2}(?:/\\d{2}(?:\\d{2})?)?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}-\\d{1,2}-\\d{2,4})(?![\\d/])|\\b${MONTH}\\s+\\d{1,2}\\b`, "i");
 const AMOUNT = /(?<![\d.])\$?\d{1,3}(?:,\d{3})*\.\d{2}(?![\d.])|(?<![\d.,])\$?\d+\.\d{2}(?![\d.])/;
 const TINY_POINTS = 2; // [A] text under 2 points high is hidden from a reader's eye
 
+/** Text as a reader sees it: compatibility forms folded (fullwidth digits are digits) and format characters (zero-width, direction) dropped. */
+export const plain = (text: string) => text.normalize("NFKC").replace(/\p{Cf}/gu, "");
+
 /** What one line of a page's text layer holds: an NSF or a lender line counts only with a date and an amount on it (m4). */
 export function lineMatches(line: string): { nsf: boolean; lender: boolean } {
-  const dated = DATE.test(line) && AMOUNT.test(line);
-  return { nsf: dated && NSF_WORDS.test(line), lender: dated && LENDER_WORDS.test(line) };
+  const text = plain(line);
+  const dated = DATE.test(text) && AMOUNT.test(text);
+  return { nsf: dated && NSF_WORDS.test(text), lender: dated && LENDER_WORDS.test(text) };
 }
 
-type TextItem = { str?: string; transform?: number[] };
-// The page's text items joined into lines by their position (top to bottom, left to right; items within 2 points of height are one line).
-function linesOf(items: TextItem[]): { lines: string[]; tiny: boolean } {
-  const placed = items
-    .filter((item): item is { str: string; transform: number[] } => typeof item.str === "string" && item.str.trim() !== "" && Array.isArray(item.transform))
-    .map((item) => ({ text: item.str, x: item.transform[4] ?? 0, y: item.transform[5] ?? 0, height: Math.hypot(item.transform[2] ?? 0, item.transform[3] ?? 0) }))
-    .sort((a, b) => b.y - a.y || a.x - b.x);
-  const lines: { y: number; parts: { x: number; text: string }[] }[] = [];
-  for (const item of placed) {
-    const line = lines.at(-1);
-    if (line && Math.abs(line.y - item.y) <= 2) line.parts.push(item);
-    else lines.push({ y: item.y, parts: [item] });
-  }
-  return { lines: lines.map((line) => line.parts.sort((a, b) => a.x - b.x).map((part) => part.text).join(" ")), tiny: placed.some((item) => item.height < TINY_POINTS) };
+/** Whether text reads like instructions to a reader: by phrase, or with every space and sign taken out (fix round 1 M1). */
+export function instructionLike(text: string): boolean {
+  const folded = plain(text);
+  if (INSTRUCTION_WORDS.test(folded)) return true;
+  const run = folded.toLowerCase().replace(/[^\p{L}]+/gu, "");
+  return INSTRUCTION_RUNS.some((phrase) => run.includes(phrase));
 }
-
-const pdfDate = (value: unknown, parse: (input: string) => Date | null): number | null => {
-  const date = typeof value === "string" ? parse(value) : null;
-  return date && Number.isFinite(date.getTime()) ? date.getTime() : null;
-};
 
 /**
- * The checks before the call (no model spend when they fail): a PDF at all, not locked, at most 60 pages, readable. Then the file's own
- * record of edits (pdfjs-dist's metadata: the modified date more than 1 day after the created date; more end-of-file markers than one, or
- * two for a linearized or signed file; a producer or creator that is an editing tool), its SHA-256, and the text-layer scan, per page.
- * pdfjs-dist 6 has no eval path left (GHSA-wgrm-67xf-hhpq's isEvalSupported is gone); XFA is off and no fonts load (only the text layer is
- * read); the bytes are copied, so the caller's stay whole for the call.
+ * One page of the text layer, matched: its items joined into lines by position (top to bottom, left to right; items within 2 points of
+ * height are one line), the NSF and lender lines counted, text under 2 points, and instruction-like text in the page or its notes. Keeps no
+ * text.
  */
-export async function checkPdf(bytes: Uint8Array): Promise<PdfCheck> {
-  const refuse = (refusal: ReadRefusal): PdfCheck => ({ ok: false, refusal, words: READ_WORDS[refusal] });
-  if (!new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-")) return refuse("photo");
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), enableXfa: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
-  try {
-    let doc: Awaited<typeof task.promise>;
-    try {
-      doc = await task.promise;
-    } catch (error) {
-      return refuse(error instanceof Error && error.name === "PasswordException" ? "locked" : "unreadable");
-    }
-    if (doc.numPages > MAX_PAGES) return refuse("pages");
-    const info = ((await doc.getMetadata()).info ?? {}) as Record<string, unknown>;
-    const parse = (input: string) => pdfjs.PDFDateString.toDateObject(input);
-    const created = pdfDate(info.CreationDate, parse);
-    const modified = pdfDate(info.ModDate, parse);
-    const markers = new TextDecoder("latin1").decode(bytes).split("%%EOF").length - 1;
-    const tool = `${typeof info.Producer === "string" ? info.Producer : ""} ${typeof info.Creator === "string" ? info.Creator : ""}`.toLowerCase();
-    const changed: Changed[] = [];
-    if (created !== null && modified !== null && modified - created > DAY_MS) changed.push("modified_later");
-    if (markers > 1 + (info.IsLinearized === true ? 1 : 0) + (info.IsSignaturesPresent === true ? 1 : 0)) changed.push("saved_again");
-    if (EDITING_TOOLS.some((name) => tool.includes(name))) changed.push("editing_tool");
-    const scan: PageScan[] = [];
-    for (let page = 1; page <= doc.numPages; page += 1) {
-      const { lines, tiny } = linesOf((await (await doc.getPage(page)).getTextContent()).items as TextItem[]);
-      const matched = lines.map(lineMatches);
-      scan.push({
-        page,
-        text: lines.length > 0,
-        nsf: matched.some((m) => m.nsf),
-        lender: matched.some((m) => m.lender),
-        tiny,
-        instructions: INSTRUCTION_WORDS.test(lines.join(" ")),
-      });
-    }
-    const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-    const sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    return { ok: true, pageCount: doc.numPages, sha256, changed, scan };
-  } catch {
-    return refuse("unreadable");
-  } finally {
-    await task.destroy();
+export function scanPage(page: number, items: TextItem[], notes: string[] = []): PageScan {
+  const placed = items.map((item) => ({ ...item, text: plain(item.str) })).filter((item) => item.text.trim() !== "").sort((a, b) => b.y - a.y || a.x - b.x);
+  const rows: { y: number; parts: { x: number; text: string }[] }[] = [];
+  for (const item of placed) {
+    const row = rows.at(-1);
+    if (row && Math.abs(row.y - item.y) <= 2) row.parts.push(item);
+    else rows.push({ y: item.y, parts: [item] });
   }
+  const lines = rows.map((row) => row.parts.sort((a, b) => a.x - b.x).map((part) => part.text).join(" "));
+  const matched = lines.map(lineMatches);
+  return {
+    page,
+    text: lines.length > 0,
+    nsf: matched.filter((m) => m.nsf).length,
+    lender: matched.filter((m) => m.lender).length,
+    tiny: placed.some((item) => item.height < TINY_POINTS),
+    instructions: instructionLike(lines.join(" ")) || notes.some(instructionLike),
+  };
 }
 
 // ---------------------------------------------------------------- what is kept of one read
 
-/** A payee as kept: digit runs of 5 or more masked to their last 4, identity and card numbers removed (CR020), spaces collapsed. */
+/**
+ * A payee as kept: compatibility forms folded and format characters dropped, identity and card numbers removed (CR020), then every run of
+ * 5 or more digits, also split by single spaces, dashes or dots, masked to its last 4 digits (fix round 1 I3), spaces collapsed.
+ */
 export function maskPayee(name: string): string {
-  const masked = name.replace(/\d{5,}/g, (run) => `${"*".repeat(run.length - 4)}${run.slice(-4)}`);
-  return stripSensitive(masked.replace(/\s+/g, " ").trim()).text;
+  const guarded = stripSensitive(plain(name)).text;
+  const masked = guarded.replace(/\d(?:[ .-]?\d){4,}/g, (run) => {
+    const digits = run.replace(/\D/g, "");
+    return `${"*".repeat(digits.length - 4)}${digits.slice(-4)}`;
+  });
+  return masked.replace(/\s+/g, " ").trim();
 }
 
-export type Position = { payee: string; cadence: "daily" | "weekly" | "other"; typical_cents: number; count: number; first_date: string; last_date: string; pages: number[] };
+export type Position = {
+  payee: string;
+  cadence: "daily" | "weekly" | "other";
+  typical_cents: number;
+  count: number;
+  first_date: string;
+  last_date: string;
+  min_gap_days: number | null; // the shortest and longest gap between payments (fix round 1 I5: cadence across periods); null for one
+  max_gap_days: number | null;
+  pages: number[];
+};
 /**
  * One statement period as kept (F1-3b's statement_periods row): the printed totals with their pages (null when not printed); the non-sales
  * deposits' sum and pages; the daily balances' sum over the days with a balance, the day count, their pages and the lowest; the dates of NSF
@@ -195,7 +176,9 @@ export type FlagKind =
   | "accounts_differ"
   | "months_gap"
   | "pages_not_read"
-  | "not_statement";
+  | "not_statement"
+  | "non_sales_exceed"
+  | "account_missing";
 /** Each flag's fixed name (§16.5); a flag's detail starts with it and adds the numbers. Staff-only words. */
 export const FLAG_WORDS: Record<FlagKind, string> = {
   totals_mismatch: "Totals do not add up",
@@ -211,13 +194,17 @@ export const FLAG_WORDS: Record<FlagKind, string> = {
   months_gap: "Months missing or overlapping",
   pages_not_read: "Pages not read",
   not_statement: "Not a bank statement",
+  non_sales_exceed: "Non-sales deposits are more than the deposits printed",
+  account_missing: "Account number not printed",
 };
 export type Flag = { kind: FlagKind; page: number | null; detail: string };
 
 const CHANGED_WORDS: Record<Changed, string> = { modified_later: "modified more than a day after it was created", saved_again: "saved more than once", editing_tool: "made with an editing tool" };
 const TOTALS_SLACK_CENTS = 100; // [A] $1
-const DAILY_PAYMENTS = 15; // [A] a daily position: 15 or more payments in the period
-const WEEKLY = { min: 3, gapFrom: 5, gapTo: 9 }; // [A] a weekly position: 3 or more, each about 7 days after the one before
+// [A] a daily position: 15 or more payments in a period, or 5 or more with every gap at most 4 days (weekends and holidays; fix round 1 I5);
+// a weekly one: 3 or more, each about 7 days after the one before
+const DAILY = { count: 15, min: 5, gapTo: 4 };
+const WEEKLY = { min: 3, gapFrom: 5, gapTo: 9 };
 const MAX_POSITIONS = 20;
 
 const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
@@ -254,20 +241,47 @@ function balanceDays(p: ReadPeriod): { day: string; cents: number; page: number 
   return days;
 }
 
+/** A payee's joining key (fix round 1 I6): its name with digits, stars, punctuation and signs dropped, in lower case. */
+export const payeeKey = (payee: string) =>
+  plain(payee)
+    .toLowerCase()
+    .replace(/[\d*\p{P}\p{S}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** A cadence from a count and its shortest and longest gap in days (null with one payment). */
+const cadenceOf = (count: number, minGap: number | null, maxGap: number | null): Position["cadence"] =>
+  count >= DAILY.count || (count >= DAILY.min && maxGap !== null && maxGap <= DAILY.gapTo)
+    ? "daily"
+    : count >= WEEKLY.min && minGap !== null && maxGap !== null && minGap >= WEEKLY.gapFrom && maxGap <= WEEKLY.gapTo
+      ? "weekly"
+      : "other";
+
 function positionsOf(payments: ReadPeriod["lender_payments"]): Position[] {
-  const byPayee = new Map<string, ReadPeriod["lender_payments"]>();
+  const byPayee = new Map<string, { payee: string; list: ReadPeriod["lender_payments"] }>();
   for (const payment of payments) {
     const payee = maskPayee(payment.payee);
-    byPayee.set(payee, [...(byPayee.get(payee) ?? []), payment]);
+    const key = payeeKey(payee);
+    const known = byPayee.get(key);
+    byPayee.set(key, { payee: known?.payee ?? payee, list: [...(known?.list ?? []), payment] });
   }
-  return [...byPayee.entries()]
-    .map(([payee, list]) => {
+  return [...byPayee.values()]
+    .map(({ payee, list }) => {
       const dates = list.map((p) => p.date).sort();
       const amounts = list.map((p) => p.cents).sort((a, b) => a - b);
       const gaps = dates.slice(1).map((d, i) => (day(d) - day(dates[i]!)) / DAY_MS);
-      const cadence: Position["cadence"] =
-        list.length >= DAILY_PAYMENTS ? "daily" : list.length >= WEEKLY.min && gaps.every((g) => g >= WEEKLY.gapFrom && g <= WEEKLY.gapTo) ? "weekly" : "other";
-      return { payee, cadence, typical_cents: amounts[Math.floor((amounts.length - 1) / 2)]!, count: list.length, first_date: dates[0]!, last_date: dates.at(-1)!, pages: uniqSorted(list.map((p) => p.page)) };
+      const [minGap, maxGap] = gaps.length ? [Math.min(...gaps), Math.max(...gaps)] : [null, null]; // at most 200 payments a period
+      return {
+        payee,
+        cadence: cadenceOf(list.length, minGap, maxGap),
+        typical_cents: amounts[Math.floor((amounts.length - 1) / 2)]!,
+        count: list.length,
+        first_date: dates[0]!,
+        last_date: dates.at(-1)!,
+        min_gap_days: minGap,
+        max_gap_days: maxGap,
+        pages: uniqSorted(list.map((p) => p.page)),
+      };
     })
     .sort((a, b) => b.count - a.count || a.payee.localeCompare(b.payee))
     .slice(0, MAX_POSITIONS); // ponytail: the 20 with the most payments; a file with more payees is a person's check anyway
@@ -294,7 +308,7 @@ function keep(p: ReadPeriod, unread: number[]): StatementPeriod {
     balance_sum_cents: balances.reduce((sum, b) => sum + b.cents, 0),
     balance_days: balances.length,
     balance_pages: uniqSorted(balances.map((b) => b.page)),
-    lowest_balance_cents: balances.length ? Math.min(...balances.map((b) => b.cents)) : null,
+    lowest_balance_cents: balances.reduce<number | null>((low, b) => (low === null || b.cents < low ? b.cents : low), null),
     nsf_dates: nsf.map((n) => n.date),
     nsf_pages: nsf.map((n) => n.page),
     negative_dates: negative.map((b) => b.day),
@@ -316,6 +330,10 @@ function periodFlags(p: ReadPeriod): Flag[] {
       flags.push({ kind: "totals_mismatch", page: ending.page, detail: `${FLAG_WORDS.totals_mismatch}: the beginning balance plus deposits minus withdrawals is ${formatMoney(worked)}, but the ending balance printed is ${formatMoney(ending.cents)}.` });
     }
   }
+  const nonSales = p.non_sales.reduce((sum, d) => sum + d.cents, 0);
+  if (deposits && nonSales > deposits.cents) {
+    flags.push({ kind: "non_sales_exceed", page: deposits.page, detail: `${FLAG_WORDS.non_sales_exceed} (${monthWords(p.period_end)}): no revenue is proposed for it.` });
+  }
   const last = [...p.daily_balances].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   if (last && ending && last.cents !== ending.cents) {
     flags.push({ kind: "balance_mismatch", page: last.page, detail: `${FLAG_WORDS.balance_mismatch}: the last daily balance is ${formatMoney(last.cents)}, but the ending balance printed is ${formatMoney(ending.cents)}.` });
@@ -325,24 +343,38 @@ function periodFlags(p: ReadPeriod): Flag[] {
 
 /**
  * One read into what is kept (§16.2) and its flags (§16.5): a summary row per period, and the flags of this file: each period's totals and
- * balances, the scan's pages against the model's answer (an NSF or lender line the model did not list on that page, very small text, text
- * that reads like instructions), the file's edits, and the pages not read. Not a bank statement: that flag and no periods.
+ * balances, the scan's pages against the model's answer (a page whose text layer holds more NSF or lender lines than the model listed there,
+ * fix round 1 I2; very small text; text that reads like instructions, in the page, its notes or the file's properties), the file's edits,
+ * and the pages not read. Not a bank statement: that flag and no periods.
  */
-export function summarizeRead(answer: StatementAnswer, check: { pageCount: number; scan: PageScan[]; changed: Changed[] }): { periods: StatementPeriod[]; flags: Flag[]; pages_scanned: number[] } {
+export function summarizeRead(
+  answer: StatementAnswer,
+  check: { pageCount: number; scan: PageScan[]; changed: Changed[]; meta_instructions?: boolean },
+): { periods: StatementPeriod[]; flags: Flag[]; pages_scanned: number[] } {
   const flags: Flag[] = [];
   const statement = answer.is_bank_statement;
   if (!statement) flags.push({ kind: "not_statement", page: null, detail: `${FLAG_WORDS.not_statement}: no numbers are proposed.` });
   const periods = statement ? answer.periods : [];
   for (const p of periods) flags.push(...periodFlags(p));
-  const listed = (pick: (p: ReadPeriod) => { page: number }[]) => new Set(periods.flatMap((p) => pick(p).map((entry) => entry.page)));
-  const nsfPages = listed((p) => p.nsf);
-  const lenderPages = listed((p) => p.lender_payments);
+  const listed = (pick: (p: ReadPeriod) => { page: number }[]) => {
+    const counts = new Map<number, number>();
+    for (const entry of periods.flatMap(pick)) counts.set(entry.page, (counts.get(entry.page) ?? 0) + 1);
+    return (page: number) => counts.get(page) ?? 0;
+  };
+  const nsfListed = listed((p) => p.nsf);
+  const lenderListed = listed((p) => p.lender_payments);
+  const fewer = (kind: "nsf_not_read" | "lender_not_read", page: number, found: number, read: number): Flag => ({
+    kind,
+    page,
+    detail: `${FLAG_WORDS[kind]} on page ${page} (${found} on the page, ${read} listed).`,
+  });
   for (const page of check.scan) {
-    if (statement && page.nsf && !nsfPages.has(page.page)) flags.push({ kind: "nsf_not_read", page: page.page, detail: `${FLAG_WORDS.nsf_not_read} on page ${page.page}.` });
-    if (statement && page.lender && !lenderPages.has(page.page)) flags.push({ kind: "lender_not_read", page: page.page, detail: `${FLAG_WORDS.lender_not_read} on page ${page.page}.` });
+    if (statement && page.nsf > nsfListed(page.page)) flags.push(fewer("nsf_not_read", page.page, page.nsf, nsfListed(page.page)));
+    if (statement && page.lender > lenderListed(page.page)) flags.push(fewer("lender_not_read", page.page, page.lender, lenderListed(page.page)));
     if (page.tiny) flags.push({ kind: "tiny_text", page: page.page, detail: `Very small text on page ${page.page}.` });
     if (page.instructions) flags.push({ kind: "instruction_text", page: page.page, detail: `${FLAG_WORDS.instruction_text} on page ${page.page}.` });
   }
+  if (check.meta_instructions) flags.push({ kind: "instruction_text", page: null, detail: `${FLAG_WORDS.instruction_text} in the file's properties.` });
   if (check.changed.length) flags.push({ kind: "file_changed", page: null, detail: `${FLAG_WORDS.file_changed}: ${check.changed.map((c) => CHANGED_WORDS[c]).join(", ")}.` });
   const noText = check.scan.filter((p) => !p.text).map((p) => p.page);
   if (answer.unreadable_pages.length || noText.length) {
@@ -350,7 +382,8 @@ export function summarizeRead(answer: StatementAnswer, check: { pageCount: numbe
       ...(answer.unreadable_pages.length ? [`${pagesWords(answer.unreadable_pages)} could not be read`] : []),
       ...(noText.length ? [`${pagesWords(noText)} ${noText.length === 1 ? "has" : "have"} no text layer (read by the model only)`] : []),
     ];
-    flags.push({ kind: "pages_not_read", page: Math.min(...answer.unreadable_pages, ...noText), detail: `${FLAG_WORDS.pages_not_read}: ${parts.join("; ")}.` });
+    const first = [...answer.unreadable_pages, ...noText].reduce((low, page) => Math.min(low, page));
+    flags.push({ kind: "pages_not_read", page: first, detail: `${FLAG_WORDS.pages_not_read}: ${parts.join("; ")}.` });
   }
   return { periods: periods.map((p) => keep(p, answer.unreadable_pages)), flags, pages_scanned: check.scan.filter((p) => p.text).map((p) => p.page) };
 }
@@ -380,7 +413,6 @@ const NEW_POSITION_DAYS = 30; // [A] possible stacking: first paid in the last 3
 const STATED_GAP = 0.2; // [A] stated and read monthly revenue more than 20% apart
 
 const monthOf = (p: SavedPeriod) => p.period_end.slice(0, 7);
-const payeeKey = (payee: string) => payee.toLowerCase().replace(/\s+/g, " ").trim();
 const source = (p: SavedPeriod, pages: number[]): FigureSource => ({ read_id: p.read_id, file: p.file, month: monthOf(p), pages: uniqSorted(pages) });
 const byMonthThenRead = (a: FigureSource, b: FigureSource) => a.month.localeCompare(b.month) || a.read_id - b.read_id;
 
@@ -410,15 +442,23 @@ export function proposeFigures(all: SavedPeriod[], opts: { statedMonthlyCents?: 
     firstRead.set(p.file_sha256, p);
     periods.push(p);
   }
-  // per account, in order: gaps and overlaps; an identical period from another file is counted once
+  // per account, in order: gaps and overlaps; an identical period from another file is counted once. The accounts with a number printed
+  // first; then a period with none is also checked against every one of them (fix round 1 I4), and counted once when identical to one.
   const accounts = new Map<string, SavedPeriod[]>();
   for (const p of periods) accounts.set(p.account_last4 ?? "", [...(accounts.get(p.account_last4 ?? "") ?? []), p]);
   const counted: SavedPeriod[] = [];
-  for (const [account, list] of accounts) {
+  const range = (a: SavedPeriod, b: SavedPeriod) => `${dayWords(a.period_start > b.period_start ? a.period_start : b.period_start)} to ${dayWords(a.period_end < b.period_end ? a.period_end : b.period_end)}`;
+  for (const [account, list] of [...accounts].sort(([a], [b]) => (a === "" ? 1 : 0) - (b === "" ? 1 : 0))) {
     const ordered = [...list].sort((a, b) => a.period_start.localeCompare(b.period_start) || a.period_end.localeCompare(b.period_end) || a.read_id - b.read_id);
+    const numbered = account === "" ? counted.filter((q) => q.account_last4 !== null) : [];
     let previous: SavedPeriod | null = null;
     for (const p of ordered) {
       const who = account ? `account ending ${account}` : "the account with no number printed";
+      const overlapping = numbered.filter((q) => q.period_start <= p.period_end && p.period_start <= q.period_end);
+      for (const q of overlapping) {
+        flags.push({ kind: "months_gap", page: null, detail: `${FLAG_WORDS.months_gap}: ${p.file} (no account number printed) overlaps account ending ${q.account_last4} from ${range(p, q)}.` });
+      }
+      if (overlapping.some((q) => q.period_start === p.period_start && q.period_end === p.period_end)) continue;
       if (previous && p.period_start === previous.period_start && p.period_end === previous.period_end) {
         flags.push({ kind: "months_gap", page: null, detail: `${FLAG_WORDS.months_gap}: ${who} has statements that overlap from ${dayWords(p.period_start)} to ${dayWords(p.period_end)}.` });
         continue;
@@ -434,6 +474,11 @@ export function proposeFigures(all: SavedPeriod[], opts: { statedMonthlyCents?: 
   }
   const lastFour = [...accounts.keys()].filter((a) => a !== "").sort();
   if (lastFour.length > 1) flags.push({ kind: "accounts_differ", page: null, detail: `${FLAG_WORDS.accounts_differ} (ending ${lastFour.join(", ")}): check that each belongs to the business.` });
+  if (lastFour.length > 0) {
+    for (const p of periods.filter((q) => q.account_last4 === null)) {
+      flags.push({ kind: "account_missing", page: null, detail: `${FLAG_WORDS.account_missing} on ${p.file} (${monthWords(p.period_end)}): check which account it belongs to.` });
+    }
+  }
 
   const figure = (key: FigureKey, value: number | null, sources: FigureSource[], window: { periods?: number; days?: number } = {}): Figure => ({ key, value, sources: sources.sort(byMonthThenRead), ...window });
   const scanned = [...new Map(periods.map((p) => [p.read_id, p])).values()].map((p) => ({
@@ -459,7 +504,8 @@ export function proposeFigures(all: SavedPeriod[], opts: { statedMonthlyCents?: 
   const inWindow = counted.filter((p) => months.includes(monthOf(p)));
   const revenue = months.flatMap((month) => {
     const list = inWindow.filter((p) => monthOf(p) === month);
-    return list.every((p) => p.deposits_cents !== null) ? [{ month, cents: list.reduce((sum, p) => sum + p.deposits_cents! - p.non_sales_cents, 0), list }] : [];
+    // a month with a statement missing its deposits total, or with more non-sales deposits than deposits (fix round 1 M4), gives none
+    return list.every((p) => p.deposits_cents !== null && p.non_sales_cents <= p.deposits_cents) ? [{ month, cents: list.reduce((sum, p) => sum + p.deposits_cents! - p.non_sales_cents, 0), list }] : [];
   });
   const revenueSources = (list: SavedPeriod[]) => list.map((p) => source(p, [...(p.deposits_page === null ? [] : [p.deposits_page]), ...p.non_sales_pages]));
   const lowest = revenue.length ? revenue.reduce((low, m) => (m.cents < low.cents ? m : low)) : null;
@@ -488,37 +534,54 @@ export function proposeFigures(all: SavedPeriod[], opts: { statedMonthlyCents?: 
   const days = { days: covered.size };
   const hitPages = (hits: { page: number | undefined }[]) => hits.flatMap((h) => (h.page === undefined ? [] : [h.page]));
 
-  // open positions, joined by payee across periods
-  const joined = new Map<string, { position: OpenPosition; repeats: boolean; parts: { p: SavedPeriod; pages: number[] }[] }>();
-  for (const p of [...counted].sort((a, b) => a.period_end.localeCompare(b.period_end))) {
+  // open positions, joined by payee across periods; the cadence decided again on the joined payments (fix round 1 I5)
+  const joined = new Map<string, { parts: { p: SavedPeriod; pos: Position }[] }>();
+  for (const p of counted) {
     for (const pos of p.positions) {
       const key = payeeKey(pos.payee);
-      const known = joined.get(key);
-      const position: OpenPosition = known
-        ? {
-            ...known.position,
-            cadence: known.position.cadence === "daily" || pos.cadence === "daily" ? "daily" : known.position.cadence === "weekly" || pos.cadence === "weekly" ? "weekly" : "other",
-            typical_cents: pos.typical_cents,
-            count: known.position.count + pos.count,
-            first_date: pos.first_date < known.position.first_date ? pos.first_date : known.position.first_date,
-            last_date: pos.last_date > known.position.last_date ? pos.last_date : known.position.last_date,
-          }
-        : { payee: pos.payee, cadence: pos.cadence, typical_cents: pos.typical_cents, count: pos.count, first_date: pos.first_date, last_date: pos.last_date };
-      joined.set(key, { position, repeats: (known?.repeats ?? false) || pos.cadence !== "other", parts: [...(known?.parts ?? []), { p, pages: pos.pages }] });
+      joined.set(key, { parts: [...(joined.get(key)?.parts ?? []), { p, pos }] });
     }
   }
+  const positions = [...joined.values()].map(({ parts }) => {
+    const ordered = [...parts].sort((a, b) => a.pos.first_date.localeCompare(b.pos.first_date) || a.p.period_end.localeCompare(b.p.period_end));
+    const gaps = ordered.flatMap(({ pos }, i) => {
+      const across = i === 0 ? [] : [Math.max(0, (day(pos.first_date) - day(ordered[i - 1]!.pos.last_date)) / DAY_MS)];
+      return [...across, ...(pos.min_gap_days === null ? [] : [pos.min_gap_days]), ...(pos.max_gap_days === null ? [] : [pos.max_gap_days])];
+    });
+    const count = ordered.reduce((n, { pos }) => n + pos.count, 0);
+    const [minGap, maxGap] = gaps.length ? [Math.min(...gaps), Math.max(...gaps)] : [null, null];
+    const joinedCadence = cadenceOf(Math.min(count, DAILY.count - 1), minGap, maxGap); // the 15-a-period rule stays per period
+    const cadence: Position["cadence"] = ordered.some(({ pos }) => pos.cadence === "daily") || joinedCadence === "daily" ? "daily" : ordered.some(({ pos }) => pos.cadence === "weekly") || joinedCadence === "weekly" ? "weekly" : "other";
+    const newest = [...ordered].sort((a, b) => a.p.period_end.localeCompare(b.p.period_end)).at(-1)!.pos;
+    const position: OpenPosition = {
+      payee: ordered[0]!.pos.payee,
+      cadence,
+      typical_cents: newest.typical_cents,
+      count,
+      first_date: ordered[0]!.pos.first_date,
+      last_date: ordered.reduce((last, { pos }) => (pos.last_date > last ? pos.last_date : last), ordered[0]!.pos.last_date),
+      min_gap_days: minGap,
+      max_gap_days: maxGap,
+    };
+    return { position, parts: ordered };
+  });
   const recent = isoDay(day(newestEnd) - (RECENT_PAYMENT_DAYS - 1) * DAY_MS);
-  const open = [...joined.values()].filter((j) => j.repeats && j.position.last_date >= recent).sort((a, b) => a.position.first_date.localeCompare(b.position.first_date) || a.position.payee.localeCompare(b.position.payee));
+  const open = positions.filter((j) => j.position.cadence !== "other" && j.position.last_date >= recent).sort((a, b) => a.position.first_date.localeCompare(b.position.first_date) || a.position.payee.localeCompare(b.position.payee));
   const positionSources = new Map<string, FigureSource>();
   for (const part of open.flatMap((j) => j.parts)) {
     const key = `${part.p.read_id}:${part.p.period_start}:${part.p.account_last4}`;
     const known = positionSources.get(key);
-    positionSources.set(key, source(part.p, [...(known?.pages ?? []), ...part.pages]));
+    positionSources.set(key, source(part.p, [...(known?.pages ?? []), ...part.pos.pages]));
   }
-  // possible stacking: first paid in the last 30 days, when a statement before those 30 days shows it was not paid then
+  // possible stacking: first paid in the last 30 days, when a statement of the position's own account ends before those 30 days and so
+  // shows it was not paid then (fix round 1 I5)
   const newSince = isoDay(day(newestEnd) - (NEW_POSITION_DAYS - 1) * DAY_MS);
-  const earlier = counted.some((p) => p.period_end < newSince);
-  const stacking = earlier ? open.filter((j) => j.position.first_date >= newSince).map((j) => ({ payee: j.position.payee, first_date: j.position.first_date })) : [];
+  const stacking = open
+    .filter((j) => {
+      const own = new Set(j.parts.map(({ p }) => p.account_last4));
+      return j.position.first_date >= newSince && counted.some((p) => own.has(p.account_last4) && p.period_end < newSince);
+    })
+    .map((j) => ({ payee: j.position.payee, first_date: j.position.first_date }));
 
   const average = revenue.length ? Math.round(revenue.reduce((sum, m) => sum + m.cents, 0) / revenue.length) : null;
   const statedCents = opts.statedMonthlyCents ?? null;
