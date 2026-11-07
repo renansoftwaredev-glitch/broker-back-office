@@ -224,6 +224,34 @@ function messageText(body: Record<string, unknown>, messages: ReadonlyMap<number
   return `${words}${words ? " · " : ""}${MESSAGE_STATUS[message.status] ?? message.status}`;
 }
 
+// An entry's words, as the timeline shows them (the funding deal page's "The file so far" too, F1-6a): a signing line, a call, a message,
+// the stored text, or a stage change.
+export function activityText(
+  activity: Activity,
+  { stageNames = NO_NAMES, dealNames = NO_NAMES, messages = NO_MESSAGES, calls = NO_CALLS, signings = NO_NAMES, clientId }: {
+    stageNames?: ReadonlyMap<number, string>;
+    dealNames?: ReadonlyMap<number, string>;
+    messages?: ReadonlyMap<number, TimelineMessage>;
+    calls?: ReadonlyMap<number, TimelineCall>;
+    signings?: ReadonlyMap<number, string>;
+    clientId?: number;
+  },
+): string {
+  const body = isRecord(activity.body) ? activity.body : {};
+  const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
+  const call = activity.type === "call" ? callLine(body, calls) : null;
+  const signing = activity.type === "system" ? signingLine(body, signings, clientId) : null;
+  // a deal's owner line (Task 86) is led by the deal's name here, as a stage change is; the stored line never holds the name
+  const deal = activity.type === "system" && activity.opportunity_id ? dealNames.get(activity.opportunity_id) : undefined;
+  const stored = "text" in body && typeof body.text === "string" ? body.text : null;
+  return (
+    signing?.text ??
+    call?.text ??
+    sent ??
+    (stored !== null ? (deal && stored.startsWith("Deal owner") ? `${deal}: ${stored}` : stored) : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "")
+  );
+}
+
 // stageNames and dealNames (by id) turn a stage change into "Furnace replacement: Moved from New Lead to Sold"; messages (by id) are the
 // engine's texts and emails the timeline points at (timelineMessages in src/lib/data/load.ts), calls (by id) its calls (timelineCalls).
 export function Timeline({
@@ -254,19 +282,11 @@ export function Timeline({
     <ol className="flex flex-col divide-y">
       {entries.map((activity) => {
         const body = isRecord(activity.body) ? activity.body : {};
-        const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
         const call = activity.type === "call" ? callLine(body, calls) : null;
         // Task R4b-3: the call's transcript and AI summary (CallNotes), as the thread shows them
         const notes = activity.type === "call" && typeof body.call_id === "number" ? (calls.get(body.call_id)?.notes ?? null) : null;
         const signing = activity.type === "system" ? signingLine(body, signings, clientId) : null;
-        // a deal's owner line (Task 86) is led by the deal's name here, as a stage change is; the stored line never holds the name
-        const deal = activity.type === "system" && activity.opportunity_id ? dealNames.get(activity.opportunity_id) : undefined;
-        const stored = "text" in body && typeof body.text === "string" ? body.text : null;
-        const text =
-          signing?.text ??
-          call?.text ??
-          sent ??
-          (stored !== null ? (deal && stored.startsWith("Deal owner") ? `${deal}: ${stored}` : stored) : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
+        const text = activityText(activity, { stageNames, dealNames, messages, calls, signings, clientId });
         const Icon = signing ? FileText : (ACTIVITY_ICON[activity.type] ?? Workflow);
         return (
           <li key={activity.id} className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">

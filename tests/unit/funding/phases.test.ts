@@ -17,7 +17,7 @@ describe("the map", () => {
     test(`every open or won stage of ${key} is in exactly one phase, every lost stage in none`, () => {
       const stages = pipeline(key);
       for (const stage of stages) {
-        const holding = PHASES.filter((phase) => PHASE_STAGES[key][phase].includes(stage.key));
+        const holding = PHASES.filter((phase) => (PHASE_STAGES[key][phase] as readonly string[]).includes(stage.key));
         expect(holding, stage.key).toHaveLength(stage.kind === "lost" ? 0 : 1);
         expect(stagePhase(key, stage.key), stage.key).toBe(stage.kind === "lost" ? null : holding[0]);
       }

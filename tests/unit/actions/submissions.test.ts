@@ -20,7 +20,7 @@ import { claimProblems } from "@/lib/funding/claims";
 import { type Criteria, type LenderForMatch, matchLenders } from "@/lib/funding/match";
 import { DIRECTORY } from "@/lib/funding/programs";
 import {
-  CARD_PRODUCTS, chosenLender, coverNote, MATCH_WORDS, matchRows, nextLenders, PACKAGE_WORDS, type PackageAnswer, packageAnswers, packageDocuments,
+  CARD_PRODUCTS, chosenLender, coverNote, JOINED_WORDS, MATCH_WORDS, matchRows, nextLenders, PACKAGE_WORDS, type PackageAnswer, packageAnswers, packageDocuments,
   SUBMISSION_STATUS_WORDS, submissionReason,
 } from "@/lib/funding/submissions";
 import { dealFacts } from "@/lib/funding/deal-facts";
@@ -172,7 +172,10 @@ describe("LenderMatchPanel", () => {
   test("lists fits, unknowns and exclusions in words, each with the lender's standing; a prospect links to how to join", () => {
     const html = panel();
     const text = textOf(html);
-    for (const heading of [MATCH_WORDS.fits, MATCH_WORDS.unknown, MATCH_WORDS.excluded]) expect(html).toContain(`>${heading}</h4>`);
+    // F1-6a (look C): the joined lenders ranked, fits first, then the rest as "Out: …"; the lenders not joined yet folded under them
+    expect(html).toContain(`aria-label="${JOINED_WORDS.list}"`);
+    expect(text).toMatch(/1 Example Capital \(Demo\) Fits, rank 1: .* 2 Stacking Lender \(Demo\) Fits, rank 2: .* – Income Lender \(Demo\) .* – Third Lender \(Demo\) Out: /);
+    expect(text).toContain(`${JOINED_WORDS.only} ${JOINED_WORDS.others(1)} Fourth Lender (Demo)`);
     expect(text).toContain("12 months in business (needs 6)");
     expect(text).toContain("needs 24 months in business; this file has 12");
     expect(text).toContain(`${MATCH_WORDS.missing}: credit range`);
@@ -195,7 +198,7 @@ describe("LenderMatchPanel", () => {
     expect(html).not.toContain(`Package for Third Lender (Demo)`); // fix round 1, M3: files can go to it, but its stated rules exclude this deal
     const open = panel([{ lender_id: 1, status: "submitted" }]);
     expect(open).not.toContain(`Package for Example Capital (Demo)`);
-    expect(textOf(open)).toContain(`${MATCH_WORDS.open}: ${SUBMISSION_STATUS_WORDS.submitted}`);
+    expect(textOf(open)).toContain(`needs these documents: Bank statement (not checked here) ${SUBMISSION_STATUS_WORDS.submitted} 2 Stacking Lender`); // its status chip
   });
 
   test("the stacking line shows with an I acknowledge box; a lender's own channel is the default; no product, no package", () => {
@@ -227,6 +230,7 @@ describe("LenderMatchPanel", () => {
       expect(claimProblems(textOf(html), { cardProduct: CARD_PRODUCTS.includes(product) }), product).toEqual([]);
     }
     expect(Object.values(MATCH_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
+    expect(Object.values(JOINED_WORDS).flatMap((w) => claimProblems(typeof w === "string" ? w : w(3)))).toEqual([]);
     expect(Object.values(PACKAGE_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     expect(Object.values(SUBMISSION_STATUS_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
   });

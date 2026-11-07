@@ -49,8 +49,8 @@ const COUNT_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven"
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const opening = (n: number, one: string, many = `${one}s`) => `${COUNT_WORDS[n] ?? n} ${n === 1 ? one : many}`;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-// $60,000 for a whole amount, $12,345.67 otherwise
-const money = (cents: number) => (cents % 100 === 0 ? formatMoney(cents).replace(/\.00$/, "") : formatMoney(cents));
+// $60,000 for a whole amount, $12,345.67 otherwise (the deal page's large figures too)
+export const money = (cents: number) => (cents % 100 === 0 ? formatMoney(cents).replace(/\.00$/, "") : formatMoney(cents));
 const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 // The offers the client has in front of them: on the link, not withdrawn, not turned down.

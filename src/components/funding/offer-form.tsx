@@ -185,7 +185,7 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
 
 // Publishing (spec §5.6, EN642): the lender's disclosure attached when staff have it, or a reason none is needed, or neither (the lender
 // sends its disclosure to the client). The database checks what is given (CR023 shows its message).
-function PublishForm({ offerId, disclosures, onPublished }: {
+export function PublishForm({ offerId, disclosures, onPublished }: {
   offerId: number;
   disclosures: Disclosure[];
   onPublished: (done: { link: string | null; unsent: string | null }) => void;

@@ -1,0 +1,43 @@
+import { cn } from "cn";
+import { Node, STATE_WORDS } from "@/components/funding/deal/node";
+import { type Phase, PHASE_NAMES, PHASES, type StopState } from "@/lib/funding/phases";
+
+// The route inside the headline card (spec §17.0, §17.7): an ordered list of the six phases, each with its state named for a screen reader
+// ("Phase 3 of 6, Review, needs you") and its line. Six across while the card is 42rem wide or more (a container query: a phone, and 200%
+// text, get the vertical list), with a line between the stops.
+// `current`: the current phase (null: a lost file, which marks none).
+export function Route({ stops, current, lines }: { stops: { phase: Phase; state: StopState }[]; current: Phase | null; lines: Record<Phase, string> }) {
+  const label = current === null ? "The file's route: closed" : `The file's route, phase ${PHASES.indexOf(current) + 1} of 6`;
+  return (
+    <ol aria-label={label} className="mt-9 grid grid-cols-6 max-md:mt-5 @max-2xl:grid-cols-1">
+      {stops.map(({ phase, state }, i) => {
+        const n = PHASES.indexOf(phase) + 1;
+        const last = i === stops.length - 1;
+        return (
+          <li
+            key={phase}
+            aria-current={phase === current ? "step" : undefined}
+            className={cn(
+              "relative flex flex-col gap-0.5 pr-4",
+              // the line to the next stop: across from 768 px, down on a phone
+              !last &&
+                "before:absolute before:h-0.5 before:bg-border @2xl:before:top-[1.0625rem] @2xl:before:right-0 @2xl:before:left-9 @max-2xl:before:top-9 @max-2xl:before:bottom-0 @max-2xl:before:left-[1.0625rem] @max-2xl:before:h-auto @max-2xl:before:w-0.5",
+              !last && state === "done" && "before:bg-success",
+              "@max-2xl:grid @max-2xl:grid-cols-[2.25rem_minmax(0,1fr)] @max-2xl:gap-x-3 @max-2xl:pr-0 @max-2xl:pb-3.5",
+            )}
+          >
+            <span className="mb-2.5 @max-2xl:row-span-2 @max-2xl:mb-0">
+              <Node n={n} state={state} size="sm" />
+            </span>
+            <span className={cn("text-[0.9375rem] leading-[1.375rem] font-semibold", state === "current" && "text-brand-strong", state === "closed" && "text-muted-foreground")}>
+              <span className="sr-only">{`Phase ${n} of 6, `}</span>
+              {PHASE_NAMES[phase]}
+              <span className="sr-only">{`, ${STATE_WORDS[state]}: `}</span>
+            </span>
+            <span className="meta">{lines[phase]}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

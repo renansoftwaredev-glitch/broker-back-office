@@ -35,14 +35,16 @@ const FINAL: readonly string[] = ["declined", "funded", "withdrawn"];
 
 // The deal's send log (Funding Tasks 24 and 25, spec §5.4, §5.6): each submission's lender, product, status and channel in words, with when
 // it was packaged and sent. A packaged one opens its package; one whose status allows it can be withdrawn (FR46: final, kept on record).
-// A sent one shows its clocks and records the lender's answer, its conditions (stips) and its offers.
-export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures, names }: {
+// A sent one shows its clocks and records the lender's answer, its conditions (stips) and its offers. `offers` false: the offers show
+// elsewhere (the funding deal page's Offers phase, F1-6a).
+export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures, names, offers = true }: {
   business: string;
   answers: PackageAnswer[];
   canOpen: boolean;
   rows: SubmissionRow[];
   disclosures: Disclosure[]; // the deal's stored lender disclosures, for an offer's disclosure gate
   names: MessageNames; // for the messages to the client
+  offers?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-3">
@@ -52,7 +54,7 @@ export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures
       ) : (
         <ul aria-label={PACKAGE_WORDS.heading} className="flex flex-col gap-3">
           {rows.map((row) => (
-            <SubmissionItem key={row.id} row={row} business={business} answers={answers} canOpen={canOpen} disclosures={disclosures} names={names} />
+            <SubmissionItem key={row.id} row={row} business={business} answers={answers} canOpen={canOpen} disclosures={disclosures} names={names} offers={offers} />
           ))}
         </ul>
       )}
@@ -60,13 +62,14 @@ export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures
   );
 }
 
-function SubmissionItem({ row, business, answers, canOpen, disclosures, names }: {
+function SubmissionItem({ row, business, answers, canOpen, disclosures, names, offers }: {
   row: SubmissionRow;
   business: string;
   answers: PackageAnswer[];
   canOpen: boolean;
   disclosures: Disclosure[];
   names: MessageNames;
+  offers: boolean;
 }) {
   const router = useRouter();
   const [message, setMessage] = useState("");
@@ -114,15 +117,17 @@ function SubmissionItem({ row, business, answers, canOpen, disclosures, names }:
       {row.sent !== null && (
         <div className="flex flex-col gap-4 border-t pt-3">
           <StipsList submissionId={row.id} stips={row.stips} names={names} open={open} />
-          <SubmissionOffers
-            submissionId={row.id}
-            lender={row.lender}
-            offers={row.offers}
-            disclosures={disclosures}
-            names={names}
-            open={open}
-            offLink={OFF_LINK_STATUSES.includes(row.status)}
-          />
+          {offers && (
+            <SubmissionOffers
+              submissionId={row.id}
+              lender={row.lender}
+              offers={row.offers}
+              disclosures={disclosures}
+              names={names}
+              open={open}
+              offLink={OFF_LINK_STATUSES.includes(row.status)}
+            />
+          )}
         </div>
       )}
     </li>

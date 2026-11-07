@@ -62,6 +62,17 @@ export const MATCH_WORDS = {
   packaged: "Packaged. Open it under Submissions to send it.",
 } as const;
 
+// F1-6a: the deal page's ranked list of the lenders you have joined (lender-match-panel.tsx)
+export const JOINED_WORDS = {
+  list: "Lenders you have joined",
+  none: "No lender you have joined is listed for this deal yet.",
+  only: "Only lenders you have joined are listed.",
+  programs: "See the programs to join",
+  others: (n: number) => `Lenders you have not joined yet (${n})`,
+  notSent: "Not sent",
+  out: "Out",
+} as const;
+
 export const PACKAGE_WORDS = {
   heading: "Submissions",
   empty: "No submissions on this deal yet. Package one from the lenders that fit.",

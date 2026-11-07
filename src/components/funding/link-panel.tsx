@@ -49,6 +49,7 @@ export function LinkPanel(props: {
   links: LinkRow[];
   grants: GrantRow[];
   lenders?: Lender[]; // the client's lenders a lender-sharing box may name (Task 24)
+  authorizations?: boolean; // false: the grants show elsewhere (the funding deal page's Apply phase, F1-6a)
 }) {
   const [made, setMade] = useState<{ path: string; documents: number } | null>(null);
   return (
@@ -72,10 +73,12 @@ export function LinkPanel(props: {
         </Collapsible>
       )}
 
-      <div className="flex flex-col gap-3 border-t pt-4">
-        <h3 className="font-medium">Authorizations given</h3>
-        <AuthorizationsGiven grants={props.grants} />
-      </div>
+      {props.authorizations !== false && (
+        <div className="flex flex-col gap-3 border-t pt-4">
+          <h3 className="font-medium">Authorizations given</h3>
+          <AuthorizationsGiven grants={props.grants} />
+        </div>
+      )}
     </div>
   );
 }

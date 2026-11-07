@@ -2,30 +2,41 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { LenderStatusText } from "@/components/funding/lender-form";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { Chip, type ChipTone } from "@/components/ui/chip";
 import { useSubmit } from "@/components/use-submit";
 import { checkPackage, packageSubmission } from "@/lib/actions/submissions";
-import { MATCH_WORDS, type MatchRow, PACKAGE_CHANNEL_LABELS, PACKAGE_CHANNELS, type PackageChannel } from "@/lib/funding/submissions";
+import { channelWords, JOINED_WORDS, MATCH_WORDS, type MatchRow, PACKAGE_CHANNEL_LABELS, PACKAGE_CHANNELS, type PackageChannel, statusWords } from "@/lib/funding/submissions";
 
 const box = "size-4 shrink-0 accent-primary";
 const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
 
-// The lenders this funding deal fits, by each lender's stated rules (Funding Task 24, spec §5.4; Task 20's matchLenders): Fits (the
-// criteria met), Unknown (what is missing) and Excluded (the reason), each in words, with every lender's standing (FR37(b)) and the rules
-// this page cannot check (FR44). A lender files can go to (active, with a signed agreement) gets "Package for …"; a stacking situation
-// shows its sentence and needs "I acknowledge". After a decline, the next lenders that fit.
-export function LenderMatchPanel({ opportunityId, product, card, rows, next }: { opportunityId: number; product: string | null; card: boolean; rows: MatchRow[]; next: string[] | null }) {
-  const groups = [
-    [MATCH_WORDS.fits, rows.filter((r) => r.result.kind === "fits")],
-    [MATCH_WORDS.unknown, rows.filter((r) => r.result.kind === "unknown")],
-    [MATCH_WORDS.excluded, rows.filter((r) => r.result.kind === "excluded")],
-  ] as const;
+/// The lenders this funding deal fits, by each lender's stated rules (Funding Task 24, spec §5.4; Task 20's matchLenders), in look C
+// (F1-6a, spec §17.1 phase 4): the lenders you have joined (active, with a signed agreement) ranked, the ones that fit first with the reasons
+// in words, the ones that do not as "Out: …", each with its newest submission's status as a chip and its channel; the rules this page cannot
+// check (FR44) under each. A joined lender this deal may fit gets "Package for …"; a stacking situation shows its sentence and needs
+// "I acknowledge". The lenders not joined yet wait folded under the list with their standing and how to join (FR37(b)). After a decline,
+// the next lenders that fit.
+export type LenderAnswer = { status: string; channel: string; clock: string | null; decline: string | null };
+
+export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null }: {
+  opportunityId: number;
+  product: string | null;
+  card: boolean;
+  rows: MatchRow[];
+  next: string[] | null;
+  answers?: Record<number, LenderAnswer>; // each lender's newest submission on this deal
+  programsHref?: string | null; // the program hub, where the lenders not joined yet are joined
+}) {
+  const joined = rows.filter((r) => r.canSubmit);
+  const others = rows.filter((r) => !r.canSubmit);
+  let rank = 0;
   return (
-    <div className="flex flex-col gap-4">
-      <h3 className="font-medium">{MATCH_WORDS.heading}</h3>
+    <div className="flex flex-col gap-3">
       <p className="meta">{MATCH_WORDS.lead}</p>
       {next && (
         <div className="flex flex-col gap-1 text-sm">
@@ -33,25 +44,65 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next }: {
           {next.length === 0 ? <p>{MATCH_WORDS.nextNone}</p> : <ul className="list-disc pl-5">{next.map((name) => <li key={name}>{name}</li>)}</ul>}
         </div>
       )}
-      {groups.map(([heading, list]) => (
-        <section key={heading} aria-label={`${heading}: lenders`} className="flex flex-col gap-2">
-          <h4 className="text-sm font-medium">{heading}</h4>
-          {list.length === 0 ? (
-            <p className="meta">{MATCH_WORDS.none}</p>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {list.map((row) => (
-                <MatchItem key={row.lenderId} row={row} opportunityId={opportunityId} product={product} card={card} />
-              ))}
-            </ul>
-          )}
-        </section>
-      ))}
+      {joined.length === 0 ? (
+        <p className="rounded-lg border bg-card px-4 py-3 text-sm">{JOINED_WORDS.none}</p>
+      ) : (
+        <ol aria-label={JOINED_WORDS.list} className="flex flex-col rounded-lg border bg-card shadow-xs">
+          {joined.map((row) => (
+            <MatchItem
+              key={row.lenderId}
+              row={row}
+              rank={row.result.kind === "fits" ? ++rank : null}
+              answer={answers[row.lenderId] ?? null}
+              opportunityId={opportunityId}
+              product={product}
+              card={card}
+            />
+          ))}
+        </ol>
+      )}
+      <p className="meta flex flex-wrap gap-x-2">
+        <span>{JOINED_WORDS.only}</span>
+        {programsHref && (
+          <AppLink href={programsHref} className="text-foreground">
+            {JOINED_WORDS.programs}
+          </AppLink>
+        )}
+      </p>
+      {others.length > 0 && (
+        <Collapsible flat title={JOINED_WORDS.others(others.length)}>
+          <ul aria-label={JOINED_WORDS.others(others.length)} className="flex flex-col gap-3">
+            {others.map((row) => (
+              <OtherItem key={row.lenderId} row={row} />
+            ))}
+          </ul>
+        </Collapsible>
+      )}
     </div>
   );
 }
 
-function MatchItem({ row, opportunityId, product, card }: { row: MatchRow; opportunityId: number; product: string | null; card: boolean }) {
+const ANSWER_TONE: Record<string, ChipTone> = {
+  packaged: "info",
+  submitted: "info",
+  acknowledged: "info",
+  in_underwriting: "info",
+  stips_requested: "warning",
+  offer: "success",
+  accepted: "success",
+  funded: "success",
+  declined: "danger",
+  withdrawn: "neutral",
+};
+
+function MatchItem({ row, rank, answer, opportunityId, product, card }: {
+  row: MatchRow;
+  rank: number | null;
+  answer: LenderAnswer | null;
+  opportunityId: number;
+  product: string | null;
+  card: boolean;
+}) {
   const router = useRouter();
   const { result } = row;
   const [message, setMessage] = useState("");
@@ -64,6 +115,60 @@ function MatchItem({ row, opportunityId, product, card }: { row: MatchRow; oppor
   };
   // a package is offered to a lender files can go to, that this deal may fit, with no open submission and no decline here
   const offer = row.canSubmit && result.kind !== "excluded" && row.openStatus === null && !row.declined;
+  const why =
+    result.kind === "fits"
+      ? result.met.join(" · ")
+      : result.kind === "excluded"
+        ? `${JOINED_WORDS.out}: ${result.reason}`
+        : result.missing.length > 0
+          ? `${MATCH_WORDS.missing}: ${result.missing.join("; ")}`
+          : MATCH_WORDS.onlyUnchecked;
+  const chip = answer
+    ? answer.status === "declined" && answer.decline
+      ? `${statusWords("declined")}: ${answer.decline}`
+      : statusWords(answer.status)
+    : (row.openStatus ?? (row.declined ? statusWords("declined") : JOINED_WORDS.notSent));
+  return (
+    <li className="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 border-t px-4 py-3 text-sm first:border-t-0 max-md:grid-cols-[1.5rem_minmax(0,1fr)] max-md:gap-x-3">
+      <span aria-hidden="true" className={`pt-0.5 text-center font-heading text-xl leading-6 font-semibold ${rank === null ? "text-muted-foreground" : "text-success"}`}>
+        {rank ?? "–"}
+      </span>
+      <div className="min-w-0">
+        <span className="font-semibold break-words">{row.name}</span>
+        <p className="meta">
+          {result.kind === "fits" && <span className="sr-only">{`${MATCH_WORDS.fits}, rank ${rank}: `}</span>}
+          {why}
+        </p>
+        {result.kind !== "excluded" && row.notChecked.length > 0 && (
+          <ul className="meta mt-1 list-disc pl-5">
+            {row.notChecked.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="flex flex-col items-end gap-1 text-right text-xs text-muted-foreground max-md:col-start-2 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:text-left">
+        <Chip tone={answer ? (ANSWER_TONE[answer.status] ?? "neutral") : "neutral"}>{chip}</Chip>
+        {answer && <span>{[channelWords(answer.channel), ...(answer.clock ? [answer.clock] : [])].join(" · ")}</span>}
+      </div>
+      <div className="col-start-2 col-end-4 flex flex-col gap-1 empty:hidden max-md:col-end-3">
+        {row.declined && answer?.status !== "declined" && <p>{MATCH_WORDS.declined}</p>}
+        {offer && (
+          <Collapsible flat title={`Package for ${row.name}`}>
+            {product === null ? <p>{MATCH_WORDS.noProduct}</p> : <PackageForm row={row} opportunityId={opportunityId} product={product} card={card} onPackaged={packaged} />}
+          </Collapsible>
+        )}
+        <p ref={statusRef} role="status" tabIndex={-1}>
+          {message}
+        </p>
+      </div>
+    </li>
+  );
+}
+
+// A lender not joined yet: its standing and how to join, why it fits or not; never a package (FR45).
+function OtherItem({ row }: { row: MatchRow }) {
+  const { result } = row;
   return (
     <li className="flex flex-col gap-1 rounded-md border p-3 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -80,16 +185,6 @@ function MatchItem({ row, opportunityId, product, card }: { row: MatchRow; oppor
           ))}
         </ul>
       )}
-      {row.declined && <p>{MATCH_WORDS.declined}</p>}
-      {row.openStatus && <p>{`${MATCH_WORDS.open}: ${row.openStatus}`}</p>}
-      {offer && (
-        <Collapsible flat title={`Package for ${row.name}`}>
-          {product === null ? <p>{MATCH_WORDS.noProduct}</p> : <PackageForm row={row} opportunityId={opportunityId} product={product} card={card} onPackaged={packaged} />}
-        </Collapsible>
-      )}
-      <p ref={statusRef} role="status" tabIndex={-1} className="min-h-5">
-        {message}
-      </p>
     </li>
   );
 }
