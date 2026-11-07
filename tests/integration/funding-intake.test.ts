@@ -14,7 +14,8 @@ import { POST as detailsRoute } from "@/app/(public)/d/[token]/details/route";
 import { POST as newLinkRoute } from "@/app/(public)/d/[token]/new-link/route";
 import { fromBase64, unseal } from "@/lib/vault/crypto";
 import { valueContext } from "@/lib/vault/files";
-import { resolveDocumentLink } from "@/lib/vault/link";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { portalView, resolveDocumentLink } from "@/lib/vault/link";
 import { openDataKey } from "@/lib/vault/server";
 import { Fixture, localAdmin, ok, superuserExec, superuserQuery } from "./db";
 import { fakeEmail, tick } from "./engine-fixture";
@@ -177,4 +178,23 @@ test("step 2's answers are saved on the file; an answer the page would refuse is
   expect(deal).toMatchObject({ name: "Novak Bakery LLC", custom: { state: "FL", business_started_on: "2023-09-01", monthly_revenue_stated: 4_200_000 } });
   const refused = await answersRoute(json(`/d/${firstToken}/answers`, { step: 2, answers: { ...answers, state: "XX" } }), { params: Promise.resolve({ token: firstToken }) });
   expect([refused.status, (await refused.json()).error]).toEqual([400, "invalid"]);
+});
+
+test("the portal's reads: the application unfinished with its answers so far, which numbers are on file (never them), the footer", async () => {
+  const link = (await resolveDocumentLink(admin, firstToken))!;
+  const view = await portalView(scopedDb(admin, clientId), link);
+  expect(view).toEqual({
+    source: "online_application",
+    application: {
+      asked: true,
+      signed: false,
+      answers: {
+        legal_name: "Novak Bakery LLC", dba: null, entity_type: "LLC", industry: "Bakery", state: "FL", started: "2023-09", monthly_sales_cents: 4_200_000,
+        existing_advances: 0, credit_range: "700-749", amount_cents: null, use_of_funds: null, needed_by: null, product: null,
+      },
+    },
+    details: { asked: true, done: false, onFile: { ssn: true, itin: false, dob: false, ein: false } },
+    footer: FOOTER,
+  });
+  expect(JSON.stringify(view)).not.toMatch(/6789|7890/); // no number, not even its last 4
 });
