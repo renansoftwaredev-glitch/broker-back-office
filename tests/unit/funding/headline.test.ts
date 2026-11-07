@@ -1,0 +1,253 @@
+import { describe, expect, test } from "vitest";
+import { claimProblems } from "@/lib/funding/claims";
+import { factsText, headline, type HeadlineFacts, phaseLines } from "@/lib/funding/headline";
+import { PHASES } from "@/lib/funding/phases";
+
+// F1-6a (spec §17.1 item 2): the headline card's sentence, facts line and actions from today's records, and each phase's line on the route
+// and when folded. Rows that need data a later task brings (Missing items, Read statements, numbers proposed, the new offer figures,
+// conditions to fund) are not here yet.
+
+const base: HeadlineFacts = {
+  phase: "documents",
+  status: "stage",
+  stageName: "Docs Needed",
+  first: "Dana",
+  business: "Brightline Plumbing LLC",
+  amountCents: 6_000_000,
+  phone: "(407) 555-0186",
+  hasEmail: true,
+  signedOn: null,
+  grants: [],
+  documents: { asked: 0, accepted: 0, received: 0, titles: [] },
+  numbers: { typed: 0, total: 6 },
+  hub: true,
+  fits: [],
+  packaged: [],
+  open: [],
+  sent: { names: [], firstOn: null },
+  offers: [],
+  chosen: null,
+  mark: "hidden",
+  fundedOn: null,
+  feeToInvoice: null,
+};
+const f = (over: Partial<HeadlineFacts>): HeadlineFacts => ({ ...base, ...over });
+const offer = (lender: string, over: Partial<HeadlineFacts["offers"][number]> = {}): HeadlineFacts["offers"][number] => ({
+  lender,
+  netCents: null,
+  published: true,
+  offLink: false,
+  choice: null,
+  waitingItems: 0,
+  ...over,
+});
+const said = (facts: HeadlineFacts) => {
+  const h = headline(facts);
+  return { sentence: h.sentence.join(" "), actions: h.actions.map((a) => `${a.key}: ${a.label}`) };
+};
+
+describe("the sentence and its actions, one row at a time", () => {
+  test("Apply, not signed", () =>
+    expect(said(f({ phase: "apply", stageName: "New Application" }))).toEqual({
+      sentence: "Application started. Dana signs next.",
+      actions: ["documents: Request the application"],
+    }));
+
+  test("Documents: none asked, some to go, some in to accept", () => {
+    expect(said(f({}))).toEqual({ sentence: "No documents asked yet. Request them next.", actions: ["documents: Request documents"] });
+    expect(said(f({ documents: { asked: 5, accepted: 1, received: 1, titles: [] } })).sentence).toBe("3 documents to go. Dana uploads next.");
+    expect(said(f({ documents: { asked: 2, accepted: 0, received: 1, titles: [] } })).sentence).toBe("1 document to go. Dana uploads next.");
+    expect(said(f({ documents: { asked: 3, accepted: 1, received: 2, titles: [] } }))).toEqual({
+      sentence: "2 documents in. Accept them next.",
+      actions: ["documents: Check the documents"],
+    });
+  });
+
+  test("Review: numbers to type, all typed, and personal funding's checklist", () => {
+    expect(said(f({ phase: "review", numbers: { typed: 4, total: 6 } }))).toEqual({
+      sentence: "2 numbers to type. Type them from the statements next.",
+      actions: ["edit: Type the numbers"],
+    });
+    expect(said(f({ phase: "review", numbers: { typed: 6, total: 6 } }))).toEqual({ sentence: "The statement numbers are in. Find the lenders next.", actions: ["lenders: See who fits"] });
+    expect(said(f({ phase: "review", numbers: null })).sentence).toBe("Readiness review. Work through the checklist next.");
+  });
+
+  test("Lenders, Matching: how many fit, a package to send, none fit, no lender hub", () => {
+    expect(said(f({ phase: "lenders", fits: ["Harbor Capital", "Pinecrest", "Bayview"] }))).toEqual({
+      sentence: "3 lenders fit. Send the file next.",
+      actions: ["lenders: Package for Harbor Capital"],
+    });
+    expect(said(f({ phase: "lenders", fits: ["Harbor Capital"] })).sentence).toBe("1 lender fits. Send the file next.");
+    expect(said(f({ phase: "lenders", fits: ["Harbor Capital"], packaged: ["Harbor Capital"] }))).toEqual({
+      sentence: "Packaged for Harbor Capital. Mark it submitted next.",
+      actions: ["lenders: Open the package"],
+    });
+    expect(said(f({ phase: "lenders" }))).toEqual({ sentence: "No lender fits yet. Check the file's fields next.", actions: ["edit: Edit deal"] });
+    expect(said(f({ phase: "lenders", hub: false }))).toEqual({ sentence: "Ready for lenders. The lender hub is not on this plan.", actions: [] });
+  });
+
+  test("Lenders, Submitted", () =>
+    expect(said(f({ phase: "lenders", open: ["Harbor", "Pinecrest", "Bayview"], sent: { names: ["Harbor", "Pinecrest", "Bayview"], firstOn: "2026-11-03" } }))).toEqual({
+      sentence: "With 3 lenders. Record an answer next.",
+      actions: ["lenders: Record an answer"],
+    }));
+
+  test("an offer recorded but not on the client's link: publish it next, in Lenders or Offers", () => {
+    for (const phase of ["lenders", "offers"] as const)
+      expect(said(f({ phase, open: ["Harbor"], offers: [offer("Harbor", { published: false })] }))).toEqual({
+        sentence: "One offer recorded. Publish it to Dana next.",
+        actions: ["offers: Open the offers"],
+      });
+  });
+
+  test("Offers, published, none chosen: call or email the client", () => {
+    expect(said(f({ phase: "offers", offers: [offer("Harbor"), offer("Pinecrest"), offer("Bayview", { published: false, waitingItems: 3 })] }))).toEqual({
+      sentence: "Two offers in. Dana chooses next.",
+      actions: ["call: Call Dana · (407) 555-0186", "email: Email Dana"],
+    });
+    // no phone, no email: no button that cannot work
+    expect(said(f({ phase: "offers", phone: null, hasEmail: false, offers: [offer("Harbor")] }))).toEqual({ sentence: "One offer in. Dana chooses next.", actions: [] });
+    // an offer the client turned down, or one off the link, is not "in"
+    expect(said(f({ phase: "offers", offers: [offer("Harbor", { choice: "declined" }), offer("Pinecrest", { offLink: true }), offer("Bayview")] })).sentence).toBe(
+      "One offer in. Dana chooses next.",
+    );
+  });
+
+  test("Offers, stips open, nothing published", () =>
+    expect(said(f({ phase: "offers", offers: [offer("Bayview", { published: false, waitingItems: 3 })] }))).toEqual({
+      sentence: "Bayview needs 3 items. Dana uploads next.",
+      actions: ["lenders: Ask Dana"],
+    }));
+
+  test("the client chose: Mark funded at the marking stage, else move to Closing", () => {
+    expect(said(f({ phase: "funded", status: "closing", chosen: "Harbor", mark: "form" }))).toEqual({
+      sentence: "Dana chose Harbor. Mark funded when the money lands.",
+      actions: ["mark_funded: Mark funded"],
+    });
+    expect(said(f({ phase: "offers", status: "closing", chosen: "Harbor", mark: "hidden" }))).toEqual({
+      sentence: "Dana chose Harbor. Move the file to Closing next.",
+      actions: ["move: Move stage"],
+    });
+  });
+
+  test("Closing with no conditions open, and Closing still waiting for the client's pick", () => {
+    expect(said(f({ phase: "funded", mark: "form" }))).toEqual({ sentence: "Closing. Mark funded when the money lands.", actions: ["mark_funded: Mark funded"] });
+    expect(said(f({ phase: "funded", mark: "waiting" }))).toEqual({ sentence: "Closing. Mark funded opens once Dana picks an offer.", actions: [] });
+  });
+
+  test("Funded: invoice the fee next for a money-grant holder while the fee is to invoice", () => {
+    expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: true }))).toEqual({
+      sentence: "Funded Nov 20, 2026. Invoice the fee next.",
+      actions: ["invoice_fee: Invoice this fee"],
+    });
+    expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: null }))).toEqual({ sentence: "Funded Nov 20, 2026.", actions: [] });
+    expect(said(f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: false })).actions).toEqual([]);
+  });
+
+  test("Lost", () => expect(said(f({ phase: null, status: "lost", stageName: "Changed Mind" }))).toEqual({ sentence: "Closed: Changed Mind.", actions: [] }));
+
+  test("no contact: the client, never an empty name", () => {
+    expect(said(f({ phase: "apply", first: "" })).sentence).toBe("Application started. The client signs next.");
+    expect(said(f({ phase: "offers", first: "", offers: [offer("Harbor")] })).actions).toEqual(["call: Call the client · (407) 555-0186", "email: Email the client"]);
+  });
+});
+
+describe("the facts line, from records only", () => {
+  test("the ask, the most cash so far and an offer waiting on items", () =>
+    expect(
+      factsText(
+        headline(
+          f({
+            phase: "offers",
+            offers: [offer("Harbor", { netCents: 5_880_000 }), offer("Pinecrest", { netCents: 4_900_000 }), offer("Bayview", { netCents: 5_497_500, published: false, waitingItems: 3 })],
+          }),
+        ).facts,
+      ),
+    ).toBe("Brightline Plumbing LLC asked for $60,000. The most cash so far is $58,800 from Harbor. Bayview's offer waits on 3 items from Dana."));
+
+  test("drops each part with no data", () => {
+    expect(factsText(headline(f({ amountCents: null })).facts)).toBe("");
+    expect(factsText(headline(f({ offers: [offer("Harbor", { netCents: null })] })).facts)).toBe("Brightline Plumbing LLC asked for $60,000.");
+    // an unpublished offer's net is not "so far" for the client; cents are kept when there are any
+    expect(factsText(headline(f({ amountCents: 1_234_567, offers: [offer("Harbor", { netCents: 900_000, published: false })] })).facts)).toBe(
+      "Brightline Plumbing LLC asked for $12,345.67.",
+    );
+  });
+
+  test("the amounts are the strong parts", () => {
+    const strong = headline(f({ offers: [offer("Harbor", { netCents: 5_880_000 })] })).facts.flat().filter((p) => p.strong).map((p) => p.text);
+    expect(strong).toEqual(["$60,000", "$58,800 from Harbor"]);
+  });
+});
+
+describe("each phase's line on the route and folded", () => {
+  test("lines from today's records", () => {
+    const lines = phaseLines(
+      f({
+        signedOn: "2026-10-30",
+        grants: [{ label: "Application authorization", on: "2026-10-30" }, { label: "Sharing with lenders", on: "2026-10-29" }],
+        documents: { asked: 7, accepted: 7, received: 0, titles: ["Bank statements", "ID", "Articles"] },
+        numbers: { typed: 4, total: 6 },
+        sent: { names: ["Harbor", "Pinecrest", "Bayview"], firstOn: "2026-11-03" },
+        offers: [offer("Harbor"), offer("Pinecrest"), offer("Bayview", { published: false })],
+      }),
+    );
+    expect(lines.apply).toMatchObject({ stop: "Signed Oct 30, 2026", folded: "Dana gave application authorization and sharing with lenders, the latest on Oct 30, 2026." });
+    expect(lines.documents).toMatchObject({ stop: "7 of 7 accepted", folded: "7 of 7 accepted: Bank statements, ID, Articles." });
+    expect(lines.review).toMatchObject({ stop: "4 of 6 numbers typed", folded: "4 of 6 statement numbers typed." });
+    expect(lines.lenders).toMatchObject({ stop: "Sent to 3 · Nov 3, 2026", folded: "Sent to Harbor, Pinecrest and Bayview." });
+    expect(lines.offers).toMatchObject({ stop: "2 on Dana's link · 1 waiting", folded: "3 offers recorded, 2 on Dana's link." });
+    expect(lines.funded).toMatchObject({ stop: "After Dana's pick and closing", folded: "Opens when Dana picks an offer: the lender's funding confirmation, then Mark funded." });
+  });
+
+  test("lines with nothing on record yet", () => {
+    const lines = phaseLines(f({ numbers: null }));
+    expect(lines.apply).toMatchObject({ stop: "Not signed yet", folded: "Nothing signed on the link yet." });
+    expect(lines.documents).toMatchObject({ stop: "Not asked yet", folded: "No documents asked yet." });
+    expect(lines.review).toMatchObject({ stop: "Readiness checklist", folded: "The readiness checklist." });
+    expect(lines.lenders).toMatchObject({ stop: "Not sent yet", folded: "Nothing sent yet." });
+    expect(lines.offers).toMatchObject({ stop: "None yet", folded: "No offers yet." });
+  });
+
+  test("a fit but nothing sent; a choice; a funded file", () => {
+    expect(phaseLines(f({ fits: ["Harbor", "Pinecrest"] })).lenders).toMatchObject({ stop: "2 fit", folded: "2 lenders fit; nothing sent yet." });
+    expect(phaseLines(f({ chosen: "Harbor", offers: [offer("Harbor", { choice: "accepted" })] })).offers.stop).toBe("Dana chose Harbor");
+    expect(phaseLines(f({ fundedOn: "2026-11-20" })).funded).toMatchObject({ stop: "Funded Nov 20, 2026", folded: "Funded Nov 20, 2026." });
+  });
+
+  test("an ahead phase says when it opens", () => {
+    const lines = phaseLines(base);
+    expect(PHASES.map((p) => lines[p].opens)).toEqual([
+      null,
+      "Opens when the application is signed.",
+      "Opens when the documents are in.",
+      "Opens when the file is reviewed.",
+      "Opens when a lender answers with an offer.",
+      "Opens when Dana picks an offer: the lender's funding confirmation, then Mark funded.",
+    ]);
+  });
+});
+
+test("every sentence, fact, action and line passes the claims check", () => {
+  const cases: HeadlineFacts[] = [
+    f({ phase: "apply" }),
+    f({}),
+    f({ documents: { asked: 3, accepted: 0, received: 3, titles: ["Bank statements"] } }),
+    f({ phase: "review" }),
+    f({ phase: "review", numbers: null }),
+    f({ phase: "lenders", fits: ["Harbor"] }),
+    f({ phase: "lenders", hub: false }),
+    f({ phase: "lenders", open: ["Harbor"] }),
+    f({ phase: "offers", offers: [offer("Harbor", { netCents: 100 }), offer("Bayview", { published: false, waitingItems: 2 })] }),
+    f({ phase: "funded", chosen: "Harbor", mark: "form" }),
+    f({ phase: "funded", mark: "waiting" }),
+    f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: true }),
+    f({ phase: null, status: "lost", stageName: "Not Qualified" }),
+  ];
+  for (const c of cases) {
+    const h = headline(c);
+    const lines = phaseLines(c);
+    const all = [...h.sentence, factsText(h.facts), ...h.actions.map((a) => a.label), ...PHASES.flatMap((p) => [lines[p].stop, lines[p].folded, lines[p].opens ?? ""])];
+    expect(all.flatMap((t) => claimProblems(t)), all.join(" | ")).toEqual([]);
+  }
+});
