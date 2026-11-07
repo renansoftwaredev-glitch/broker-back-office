@@ -66,7 +66,7 @@ insert into proposal_versions (proposal_id, client_id, version, content, valid_u
 -- fix round 1: a second deal (I1), a fee line on Ana's deal (C1), a stored value with its secret and a stored document (C1, M2)
 insert into opportunities (client_id, pipeline_id, stage_id, name, contact_id)
   select s.client_id, s.pipeline_id, s.id, 'Bea deal', (select id from contacts where first_name = 'Bea') from pipeline_stages s;
-insert into deal_fees (client_id, opportunity_id, base_cents) select client_id, id, 100000 from opportunities where name = 'Ana deal';
+insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 100000, 1000 from opportunities where name = 'Ana deal';
 insert into vault_values (client_id, contact_id, kind, last4, received_on) select client_id, id, 'ssn', '6789', '2026-10-01' from contacts where first_name = 'Ana';
 insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version) select client_id, id, '\x00', '\x01', 'v1' from vault_values;
 insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)

@@ -8,14 +8,13 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
-import { FeeDefaultForm } from "@/components/funding/fee-default-form";
 import { MarkFundedForm } from "@/components/funding/mark-funded-form";
 import { type CommissionEvent, type CommissionLine, type FeeLine, MoneySection } from "@/components/funding/money-section";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
-import { markFunded, recordClawback, recordCommission, recordReturned, setClientFeeDefault, updateFee } from "@/lib/actions/money";
+import { markFunded, recordClawback, recordCommission, recordReturned, updateFee } from "@/lib/actions/money";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEE_STATUS_WORDS, feePercent, markFundedState, markFundedWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import { FEE_STATUS_WORDS, feePercent, feeTermsWords, markFundedState, markFundedWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
 import { addDays, localDate } from "@/lib/time";
 import { fake, textOf } from "./fake-supabase";
 
@@ -121,34 +120,33 @@ describe("markFunded", () => {
 // ---------------------------------------------------------------- the four money definers
 
 describe("the fee line and the commission", () => {
-  test("a rate typed as 9.99 becomes 999 basis points", async () => {
+  test("FX-0: the fee line saves its status, invoice and payment; its fee is the agreed one, so no rate is sent", async () => {
     fake.ok("rpc.fee_update", null);
-    const fee = { fee_id: 3, rate: "9.99", status: "invoiced", invoice_ref: " INV-1042 ", invoiced_on: "2026-10-09", paid_on: "", paid: "" };
+    const fee = { fee_id: 3, status: "invoiced", invoice_ref: " INV-1042 ", invoiced_on: "2026-10-09", paid_on: "", paid: "" };
     expect(await updateFee(fee)).toEqual({ ok: true, data: { id: 3 } });
     expect(fake.one("rpc.fee_update").payload).toEqual({
-      p_fee_id: 3, p_rate_bp: 999, p_status: "invoiced", p_invoice_ref: "INV-1042", p_invoiced_on: "2026-10-09", p_paid_on: null, p_paid_cents: null,
+      p_fee_id: 3, p_rate_bp: null, p_status: "invoiced", p_invoice_ref: "INV-1042", p_invoiced_on: "2026-10-09", p_paid_on: null, p_paid_cents: null,
     });
     fake.reset();
     fake.ok("rpc.fee_update", null);
-    await updateFee({ ...fee, rate: "10%", status: "paid", paid_on: "2026-10-10", paid: "5,000" });
-    expect(fake.one("rpc.fee_update").payload).toMatchObject({ p_rate_bp: 1000, p_paid_on: "2026-10-10", p_paid_cents: 500_000 });
+    await updateFee({ ...fee, status: "paid", paid_on: "2026-10-10", paid: "5,000" });
+    expect(fake.one("rpc.fee_update").payload).toMatchObject({ p_rate_bp: null, p_paid_on: "2026-10-10", p_paid_cents: 500_000 });
     fake.reset();
-    for (const rate of ["9.999", "-1", "50.01", "ten", ""]) {
-      expect(await updateFee({ ...fee, rate }), rate).toMatchObject({ ok: false, fieldErrors: { rate: "Enter a rate from 0 to 50 percent, like 10 or 9.99" } });
-    }
     expect(await updateFee({ ...fee, status: "refunded" })).toMatchObject({ ok: false, fieldErrors: { status: expect.any(String) } });
     expect(await updateFee({ ...fee, paid: "0" })).toMatchObject({ ok: false, fieldErrors: { paid: expect.any(String) } });
     expect(fake.calls).toEqual([]);
   });
 
   test("the fee rule's own sentences come back as written; another refusal is plain", async () => {
-    const fee = { fee_id: 3, rate: "10", status: "paid", invoice_ref: "", invoiced_on: "", paid_on: "", paid: "" };
+    const fee = { fee_id: 3, status: "paid", invoice_ref: "", invoiced_on: "", paid_on: "", paid: "" };
     fake.fail("rpc.fee_update", { code: "22023", message: "A fee cannot go from to invoice to paid." });
     expect(await updateFee(fee)).toEqual({ ok: false, error: "A fee cannot go from to invoice to paid." });
     fake.fail("rpc.fee_update", { code: "CR020", message: "raw" });
     expect(await updateFee(fee)).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
     fake.fail("rpc.fee_update", { code: "42501", message: "client not found" });
     expect(await updateFee(fee)).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
+    fake.fail("rpc.fee_update", { code: "CR039", message: "raw" });
+    expect(await updateFee(fee)).toEqual({ ok: false, error: CODE_MESSAGES.CR039 });
   });
 
   test("a payout, a clawback and a return go to their definers in cents", async () => {
@@ -204,6 +202,8 @@ describe("words", () => {
     expect(markFundedWords({ fee: "created", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade}`);
     expect(markFundedWords({ fee: "card_product", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.card_product}`);
     expect(markFundedWords({ fee: "exists", commission: "off" })).toBe(MONEY_WORDS.already);
+    expect(markFundedWords({ fee: "no_fee_agreed", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.no_fee_agreed}`);
+    expect(NO_FEE_TEXT.no_fee_agreed).toBe("No fee line: no fee consent from the client names a fee, so none is charged.");
   });
 
   test("carry 9: a deal delete has its own message; a legal hold keeps its own", () => {
@@ -215,7 +215,10 @@ describe("words", () => {
 
 // ---------------------------------------------------------------- the forms and the section
 
-const fee: FeeLine = { id: 3, base_cents: 5_000_000, rate_bp: 1000, amount_cents: 500_000, status: "to_invoice", invoice_ref: null, invoiced_on: null, paid_on: null, paid_cents: null };
+const fee: FeeLine = {
+  id: 3, base_cents: 5_000_000, rate_bp: 1000, basis: "net_disbursed", fixed_cents: null, amount_cents: 500_000, status: "to_invoice", invoice_ref: null, invoiced_on: null, paid_on: null,
+  paid_cents: null,
+};
 const commission: CommissionLine = {
   id: 8, lender: "Example Capital (Demo)", expected_cents: 150_000, due_on: "2026-11-09", late_on: "2026-11-17", received_cents: 145_000, received_on: "2026-11-10",
   clawback_ends_on: null, clawed_back_cents: 30_000, clawed_back_on: "2026-11-20", clawback_reason: "The rest, in one go", returned_cents: null, returned_on: null, fee_reason: null,
@@ -229,11 +232,23 @@ const html = (props: Partial<{ fee: FeeLine | null; commission: CommissionLine; 
 const section = (props: Parameters<typeof html>[0] = {}) => textOf(html(props));
 
 describe("MoneySection", () => {
-  test("the fee line: rate in percent, base, amount, status in words, invoice reference and paid, with the invoice line", () => {
+  test("the fee line: the agreed fee in words, its base, amount, status in words, invoice reference and paid, with the invoice line", () => {
     const text = section();
-    for (const words of ["Fee rate 10%", "Base (net disbursed) $50,000", "Fee $5,000", "Status To invoice", "Invoice reference not stated", "Paid not stated", MONEY_WORDS.invoiceTool]) {
+    for (const words of ["Agreed fee 10% of the net disbursed", "Base (net disbursed) $50,000", "Fee $5,000", "Status To invoice", "Invoice reference not stated", "Paid not stated", MONEY_WORDS.invoiceTool]) {
       expect(text).toContain(words);
     }
+    const funded = section({ fee: { ...fee, rate_bp: 250, basis: "funded_amount", amount_cents: 125_000 } });
+    for (const words of ["Agreed fee 2.5% of the amount funded", "Base (amount funded) $50,000", "Fee $1,250"]) expect(funded).toContain(words);
+    const fixed = section({ fee: { ...fee, rate_bp: null, fixed_cents: 150_000, amount_cents: 150_000 } });
+    expect(fixed).toContain("Agreed fee $1,500, an amount");
+    expect(fixed).not.toContain("Base");
+  });
+
+  test("FX-0: the agreed fee reads in words, an amount or a percent of its base", () => {
+    expect(feeTermsWords({ rate_bp: 1000, basis: "net_disbursed", fixed_cents: null })).toBe("10% of the net disbursed");
+    expect(feeTermsWords({ rate_bp: 999, basis: "funded_amount", fixed_cents: null })).toBe("9.99% of the amount funded");
+    expect(feeTermsWords({ rate_bp: null, basis: "net_disbursed", fixed_cents: 99_950 })).toBe("$999.50, an amount");
+    expect(feeTermsWords({ rate_bp: null, basis: "net_disbursed", fixed_cents: 0 })).toBe("$0, an amount");
   });
 
   test("the commission: expected, due, payout in words, received, variance, clawback window, clawback and return", () => {
@@ -251,16 +266,17 @@ describe("MoneySection", () => {
   });
 
   test("a deal with no fee line says why, in words", () => {
-    for (const reason of ["never_submitted", "sba", "card_product", "lender_bars_fee"] as NoFeeReason[]) {
+    for (const reason of ["never_submitted", "sba", "card_product", "lender_bars_fee", "no_fee_agreed"] as NoFeeReason[]) {
       const text = section({ fee: null, commission: { ...commission, fee_reason: reason } });
       expect(text).toContain(NO_FEE_TEXT[reason]);
-      expect(text).not.toContain("Fee rate");
+      expect(text).not.toContain("Agreed fee");
     }
   });
 
   test("every label is a word, no code, and all copy passes the claims check", () => {
     const markup = html();
-    for (const field of ["Fee rate (percent)", "Status", "Invoice reference", "Invoiced on", "Paid on", "Amount paid", "Amount received", "Received on"]) {
+    expect(markup).not.toContain("Fee rate"); // FX-0: the fee is the agreed one; nothing here changes it
+    for (const field of ["Status", "Invoice reference", "Invoiced on", "Paid on", "Amount paid", "Amount received", "Received on"]) {
       expect(markup).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${field.replace(/[()]/g, "\\$&")}</label>`));
     }
     const text = textOf(markup);
@@ -357,11 +373,11 @@ describe("MarkFundedForm", () => {
     expect(html).toContain("Sample Funding (Demo)");
   });
 
-  test("PL16: without the lender hub (lenders null) the form has no lender field, only the funding figures and the client fee", () => {
-    const html = form({ lenders: null, fee: "10" });
+  test("PL16: without the lender hub (lenders null) the form has no lender field, only the funding figures", () => {
+    const html = form({ lenders: null });
     expect(html).not.toContain(MONEY_WORDS.lender);
     expect(html).not.toContain("<select");
-    for (const label of [MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net, MONEY_WORDS.feeInput]) {
+    for (const label of [MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net]) {
       expect(html).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${label.replace(/[()]/g, "\\$&")}</label>`));
     }
     expect(claimProblems(textOf(html))).toEqual([]);
@@ -399,66 +415,26 @@ describe("MoveStageForm (carry 2)", () => {
 
 // ---------------------------------------------------------------- Task 36: the client fee percent (FR59) and the pack freeze (FR60)
 
-describe("the client fee percent (FR59)", () => {
-  test("Mark funded sends the rate typed as basis points; left out, it sends none and the database uses the client's default", async () => {
+describe("the client fee (FX-0: C397, C398)", () => {
+  test("Mark funded sends no fee rate: the fee line is the one the client's fee consent names", async () => {
     fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
-    await markFunded({ ...mark, fee: "12.5" });
-    expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 1250 });
-    fake.reset();
-    fake.allModulesOn(4);
-    fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
-    fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
-    await markFunded({ ...mark, fee: "0" });
-    expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 0 });
-    fake.reset();
-    fake.allModulesOn(4);
-    fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
-    fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
-    await markFunded(mark); // staff without the money power: no field, no rate
+    await markFunded(mark);
     expect(fake.one("rpc.deal_mark_funded").payload).not.toHaveProperty("p_fee_bp");
-    fake.reset();
-    for (const fee of ["50.01", "-1", "9.999", "ten", ""]) {
-      expect(await markFunded({ ...mark, fee }), fee).toMatchObject({ ok: false, fieldErrors: { fee: "Enter a rate from 0 to 50 percent, like 10 or 9.99" } });
-    }
-    expect(fake.all("rpc.deal_mark_funded")).toEqual([]);
-  });
-
-  test("the default is set in basis points; the database's own sentence and the staff refusal read as written", async () => {
-    fake.ok("rpc.client_fee_default_set", null);
-    expect(await setClientFeeDefault({ client_id: 4, fee: "12.5%" })).toEqual({ ok: true, data: { fee_bp: 1250 } });
-    expect(fake.one("rpc.client_fee_default_set").payload).toEqual({ p_client_id: 4, p_fee_bp: 1250 });
-    fake.reset();
-    for (const fee of ["50.5", "-2", "abc", ""]) {
-      expect(await setClientFeeDefault({ client_id: 4, fee }), fee).toMatchObject({ ok: false, fieldErrors: { fee: expect.any(String) } });
-    }
-    expect(fake.calls).toEqual([]);
-    fake.fail("rpc.client_fee_default_set", { code: "22023", message: "The default client fee is for funding clients." });
-    expect(await setClientFeeDefault({ client_id: 4, fee: "10" })).toEqual({ ok: false, error: "The default client fee is for funding clients." });
-    fake.fail("rpc.client_fee_default_set", { code: "CR007", message: "raw" });
-    expect(await setClientFeeDefault({ client_id: 4, fee: "10" })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+    fake.fail("rpc.deal_mark_funded", { code: "CR039", message: "raw" });
+    expect(await markFunded(mark)).toEqual({ ok: false, error: CODE_MESSAGES.CR039 });
+    expect(CODE_MESSAGES.CR039).toBe("This is not the fee the client agreed to. Their fee consent names the fee; ask for a new one on their link to change it.");
+    expect(claimProblems(CODE_MESSAGES.CR039!)).toEqual([]);
   });
 
   test("a rate in basis points reads as the percent typed", () => {
     expect([1000, 1250, 999, 0, 5000, 1].map(feePercent)).toEqual(["10", "12.5", "9.99", "0", "50", "0.01"]);
   });
 
-  test("Mark funded asks money holders for the client fee, prefilled; staff without the money power see no field", () => {
+  test("Mark funded asks nobody for a fee: no field, no automatic percent", () => {
     const lenders = [{ id: 5, name: "Example Capital (Demo)" }];
-    const html = renderToStaticMarkup(createElement(MarkFundedForm, { opportunityId: 21, state: "form", lenders, preselected: 5, today: "2026-10-10", fee: "12.5" }));
-    expect(html).toMatch(/<label for="[^"]+"[^>]*>Client fee \(%\)<\/label>/);
-    expect(MONEY_WORDS.feeInput).toBe("Client fee (%)");
-    expect(html).toMatch(/<input[^>]*value="12.5"/);
-    const staff = renderToStaticMarkup(createElement(MarkFundedForm, { opportunityId: 21, state: "form", lenders, preselected: 5, today: "2026-10-10", fee: null }));
-    expect(staff).not.toContain(MONEY_WORDS.feeInput);
-  });
-
-  test("the default's form: one field in percent with its basis in words, posted", () => {
-    const html = renderToStaticMarkup(createElement(FeeDefaultForm, { clientId: 4, fee: "10" }));
-    expect(html).toMatch(/<form[^>]*method="post"/);
-    expect(html).toContain(MONEY_WORDS.feeDefault);
-    expect(html).toMatch(/<input[^>]*value="10"/);
-    expect(textOf(html)).toContain(MONEY_WORDS.feeDefaultHint);
-    expect(claimProblems(textOf(html))).toEqual([]);
+    const html = renderToStaticMarkup(createElement(MarkFundedForm, { opportunityId: 21, state: "form", lenders, preselected: 5, today: "2026-10-10" }));
+    expect(textOf(html)).not.toMatch(/fee|%/i);
+    expect(MONEY_WORDS.netHint).toBe("What the lender paid out to the client.");
   });
 
   test("CR035 says a funding or credit repair client's pack is fixed, in plain words", () => {

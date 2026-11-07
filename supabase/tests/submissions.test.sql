@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(263);
+select plan(262);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -524,7 +524,6 @@ select throws_ok($$update offers set fees_text = 'SSN 123-45-6789'$$, 'CR020', n
 create temp table o as select (select id from offers where basis_amount_cents = 30000000) as offer;
 grant select on o to authenticated;
 
-select throws_ok($$select offer_publish(offer, null, null) from o$$, 'CR023', null, 'an offer needs a disclosure or a reason');
 select throws_ok($$select offer_publish(offer, null, 'over_threshold') from o$$, 'CR023', null, 'a $300,000 CA offer is not over the $500,000 threshold');
 select throws_ok($$select offer_publish(offer, null, 'no_state_rule') from o$$, 'CR023', null, 'CA has a rule for commercial loans: no_state_rule is refused');
 select throws_ok($$select offer_publish(offer, statement, null) from o, fx$$, 'CR023', null, 'a bank statement is not a lender disclosure');
@@ -542,8 +541,8 @@ insert into offers (client_id, submission_id, opportunity_id, amount_cents)
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select throws_ok($$select offer_publish(id, null, 'no_state_rule') from offers where opportunity_id = (select deal_nostate from fx)$$, 'CR023', null,
   'a term loan on a deal with no state: no_state_rule is refused');
-select lives_ok($$select offer_publish(id, null, 'small_provider') from offers where opportunity_id = (select deal_nostate from fx)$$,
-  'a staff statement is recorded as given');
+select lives_ok($$select offer_publish(id, null, null) from offers where opportunity_id = (select deal_nostate from fx)$$,
+  'EN642: an offer with no disclosure and no reason is published (the lender sends its disclosure)');
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, offer_id) select a, link, 'offer', 9, offer from fx, o$$,
   '42501', null, 'a member cannot put an offer on the link');
 
@@ -600,7 +599,7 @@ insert into document_requests (client_id, link_id, kind, position, title, class)
   select l.client_id, l.id, 'document', n, 'Document ' || n, 'business_document'
   from document_links l, generate_series(2, 50) n where l.token_hash = sha256(convert_to('submissions-second', 'UTF8'));
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select throws_ok($$select offer_publish(id, null, 'small_provider') from offers where amount_cents = 1234$$, '22023', null,
+select throws_ok($$select offer_publish(id, null, null) from offers where amount_cents = 1234$$, '22023', null,
   'a link that already asks for 50 items refuses the offer ...');
 select is((select published_at from offers where amount_cents = 1234), null, '... and the offer stays unpublished');
 
@@ -902,16 +901,16 @@ select is((select count(*) || ':' || bool_and(l.created_by = '11111111-1111-1111
   'the new link is the caller''s, for the deal''s contact, with no reminder: it asks for no document');
 select is((select r.kind || ':' || r.position from document_requests r where r.offer_id = (select with_disclosure from t)), 'offer:1',
   'the offer is the new link''s first request');
-select is((select offer_publish(with_reason, null, 'small_provider', now() + interval '14 days') is not null from t), false,
+select is((select offer_publish(with_reason, null, null, now() + interval '14 days') is not null from t), false,
   'with a link open, publishing makes none ...');
 select is((select count(*) from document_links where opportunity_id = (select deal from t)), 1::bigint, '... and the deal keeps its one link');
-select throws_ok($$select offer_publish(no_contact, null, 'small_provider', now() + interval '14 days') from t$$, '22023',
+select throws_ok($$select offer_publish(no_contact, null, null, now() + interval '14 days') from t$$, '22023',
   'Add a contact to this deal first: the client sees the offer on a link.', 'a deal with no contact and no open link cannot get one ...');
 select is((select published_at from offers where id = (select no_contact from t)), null, '... and its offer stays unpublished');
 select is((select offer_publish(offer_b, disclosure2, null, null) is not null from t), false, 'offer B is published with the second disclosure');
-select throws_ok($$select offer_publish(declined_draft, null, 'small_provider', null) from t$$, '22023',
+select throws_ok($$select offer_publish(declined_draft, null, null, null) from t$$, '22023',
   'This submission was declined or withdrawn: nothing more of it goes to the client.', 'fix round 1, I1: an offer of a declined submission is not published ...');
-select throws_ok($$select offer_publish(withdrawn_draft, null, 'small_provider', null) from t$$, '22023',
+select throws_ok($$select offer_publish(withdrawn_draft, null, null, null) from t$$, '22023',
   'This submission was declined or withdrawn: nothing more of it goes to the client.', '... nor one of a withdrawn submission');
 
 -- FR47: the client's choice first
@@ -1073,7 +1072,7 @@ insert into submission_stips (client_id, submission_id, title)
   select u.client_id, u.id, 'Stip D' from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_d';
 update opportunities set contact_id = (select id from contacts where first_name = 'cD2') where name = 'deal_d';
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select is((select pg_temp.issued(offer_publish(o.id, null, 'small_provider', now() + interval '14 days'), sha256(convert_to('t36-offer', 'UTF8'))) from offers o
+select is((select pg_temp.issued(offer_publish(o.id, null, null, now() + interval '14 days'), sha256(convert_to('t36-offer', 'UTF8'))) from offers o
            where o.amount_cents = 4930000), true,
   'item 6: after the deal''s contact changes, publishing an offer makes a new link instead of using the old contact''s ...');
 select is((select (l.contact_id = (select id from contacts where first_name = 'cD2')) || ':' || (l.token_hash = sha256(convert_to('t36-offer', 'UTF8')))

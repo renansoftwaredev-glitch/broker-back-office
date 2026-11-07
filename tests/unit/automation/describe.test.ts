@@ -72,7 +72,8 @@ const NOT_REASONS: Record<string, string> = {
   TWILIO_VOICE_BUSY: "voiceToken's, when another request held the calling key's lease too long (Task R4b-2), worded by MY_CALLS_WORDS.browserFailed; never stored",
   P0002: "number_calls_set's refusal of another client's number; saveNumberCalls reads the number first",
   // Task 84c (EN153) re-creates the funding pack's offer_publish without its token: its disclosure gate, a member's refusal; never on a run
-  CR023: "offer_publish's refusal of an offer with no disclosure and no reason, said by publishOffer; never a run's reason",
+  CR023: "offer_publish's refusal of an attached disclosure or a reason given that does not fit the offer, said by publishOffer; never a run's reason",
+  CR039: "a fee other than the one the client's fee consent names (Mark funded, the fee line, its invoice), said by the money actions; never a run's reason",
   // Task 84c fix round 1 (EN154) re-creates proposal_send without its token: an owner's refusals, said by sendProposal; never on a run
   PR001: "proposal_send's proposal not found, said by sendProposal; never a run's reason",
   PR002: "proposal_send's missing or past valid-until day, said by sendProposal; never a run's reason",

@@ -145,8 +145,8 @@ describe("settings", () => {
     const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(admin).toEqual(["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"]);
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(funding).toEqual(expect.arrayContaining(["registrations", "fees", "authorizations", "vault-log"]));
-    expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("fees");
+    expect(funding).toEqual(expect.arrayContaining(["registrations", "authorizations", "vault-log"]));
+    expect(funding).not.toContain("fees"); // FX-0: no default fee; staff set each client's fee in its fee consent
     // Task R4b-4: Phone numbers is for clients that text through Twilio; funding and credit repair text through GoHighLevel only
     expect(funding).not.toContain("phone-numbers");
     expect(funding).not.toContain("ai-replies"); // Task R4c-2: never for funding and credit repair

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(167);
+select plan(168);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -58,6 +58,14 @@ insert into client_assignments (agency_id, client_id, user_id)
   where name = 'A';
 insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
 insert into contacts (client_id, first_name) select id, 'c' || name from clients;
+-- FX-0: a fee line is the fee the contact agreed to; cA agreed to 10% of the net disbursed (over 5 years ago, so the client delete at the
+-- end is not held by FR26)
+insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+  select id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')), '11111111-1111-1111-1111-111111111111'
+  from clients where name = 'A';
+insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
+  select t.client_id, k.id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 1000, "fee_basis": "net_disbursed"}', now() - interval '6 years'
+  from authorization_texts t join contacts k on k.client_id = t.client_id;
 insert into pipelines (client_id, key, name)
   select cl.id, v.k, v.n from clients cl
   join (values ('A', 'business_funding', 'Business funding'), ('A', 'personal_funding', 'Personal funding'), ('A', 'sales', 'Sales'),
@@ -507,15 +515,16 @@ select throws_ok($$select fee_update(-1, 999, 'to_invoice', null, null, null, nu
 
 select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');
 
-select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'to_invoice', null, null, null, null)$$,
-  'an admin changes the fee rate to 9.99%');
-select is((select amount_cents from deal_fees where opportunity_id = (select deal from fx)), 499500::bigint, 'the amount follows the rate, half up to the cent');
-select is((select action from audit_log order by id desc limit 1), 'money.deal_fees.update', 'a rate change is audited');
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'to_invoice', null, null, null, null)$$, 'CR039', null,
+  'FX-0: the fee line keeps the agreed fee: an admin''s change of the rate to 9.99% is refused ...');
+select is((select amount_cents from deal_fees where opportunity_id = (select deal from fx)), 500000::bigint, '... and the fee is still the agreed 10%');
+select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'to_invoice', 'INV-0', null, null, null)$$, 'an admin saves the fee line''s reference');
+select is((select action from audit_log order by id desc limit 1), 'money.deal_fees.update', 'the change is audited');
 select is((select array[before::text, after::text, client_id::text, object_type, object_id, actor_user_id::text] from audit_log order by id desc limit 1),
-  array['{"rate_bp": 1000}', '{"rate_bp": 999}', (select a from fx)::text, 'deal_fees', (select id from fees_all where opportunity_id = (select deal from fx))::text,
+  array['{"invoice_ref": null}', '{"invoice_ref": "changed"}', (select a from fx)::text, 'deal_fees', (select id from fees_all where opportunity_id = (select deal from fx))::text,
         '55555555-5555-5555-5555-555555555555'],
   'the audit row holds only the changed key, before and after, with the caller');
-select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'to_invoice', null, null, null, null)$$,
+select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'to_invoice', 'INV-0', null, null, null)$$,
   'saving the fee unchanged works');
 select is((select count(*) from audit_log where action = 'money.deal_fees.update'), 1::bigint, 'an unchanged save writes no audit row');
 
@@ -540,33 +549,37 @@ select throws_ok($$update deal_fees set rate_bp = 900 where opportunity_id = (se
   '... nor change a fee line directly');
 select throws_ok($$update commissions set received_cents = 1, received_on = '2026-11-20' where opportunity_id = (select deal from fx)$$, '42501', null,
   '... nor a commission');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'to_invoice', null, null, null, 499500)$$, '22023', null,
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'to_invoice', null, null, null, 500000)$$, '22023', null,
   'a paid amount needs the day it was paid');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'paid', null, null, '2026-10-20', 499500)$$, '22023', null,
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'paid', null, null, '2026-10-20', 500000)$$, '22023', null,
   'a fee is paid only after it was invoiced');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 5001, 'to_invoice', null, null, null, null)$$, '22023', null,
-  'the rate is at most 50%');
-select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'invoiced', 'INV-1001', '2026-10-12', null, null)$$,
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 5001, 'to_invoice', null, null, null, null)$$, 'CR039', null,
+  'a rate other than the agreed one is refused, over 50% too');
+select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'invoiced', 'INV-1001', '2026-10-12', null, null)$$,
   'staff with the money grant invoice the fee');
-select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$,
+select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$,
   'and record it paid');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'invoiced', 'INV-1001', '2026-10-12', null, null)$$, '22023', null,
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'invoiced', 'INV-1001', '2026-10-12', null, null)$$, '22023', null,
   'a fee status never goes back');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 1000, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$,
-  '22023', 'A paid or void fee cannot change. Void it and record a new line if needed.', 'the rate of a paid fee cannot change (m9)');
 reset role;
 set local role service_role;
+select throws_ok($$update deal_fees set rate_bp = 900 where opportunity_id = (select deal from fx)$$,
+  '22023', 'A paid or void fee cannot change. Void it and record a new line if needed.', 'the rate of a paid fee cannot change, whoever writes it (m9)');
 select throws_ok($$update deal_fees set status = 'to_invoice' where opportunity_id = (select deal from fx)$$, '22023', null,
   'even the service role cannot move a fee status back');
 reset role;
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
-select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$,
+select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$,
   'a fee can be voided');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$, '22023', null,
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$, '22023', null,
   'void is final');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 1000, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$,
+reset role;
+set local role service_role;
+select throws_ok($$update deal_fees set rate_bp = 900 where opportunity_id = (select deal from fx)$$,
   '22023', 'A paid or void fee cannot change. Void it and record a new line if needed.', 'the rate of a void fee cannot change');
-select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'void', 'SSN 123-45-6789', '2026-10-12', '2026-10-20', 499500)$$,
+reset role;
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'void', 'SSN 123-45-6789', '2026-10-12', '2026-10-20', 500000)$$,
   'CR020', null, 'an invoice reference refuses a sensitive number');
 select throws_ok($$delete from deal_fees$$, '42501', null, 'nobody deletes a fee line');
 
@@ -644,8 +657,8 @@ select is(
   'payouts, clawbacks, returns and rule changes are audited, changed keys only; a section reference alone is not a money change');
 select is(
   (select array_agg(array[action, after::text] order by id) from audit_log where action = 'money.deal_fees.update'), -- Task 36: fee lines made are audited too
-  array[array['money.deal_fees.update', '{"rate_bp": 999}'], array['money.deal_fees.update', '{"status": "invoiced", "invoice_ref": "changed"}'],
-        array['money.deal_fees.update', '{"status": "paid", "paid_cents": 499500}'], array['money.deal_fees.update', '{"status": "void"}']],
+  array[array['money.deal_fees.update', '{"invoice_ref": "changed"}'], array['money.deal_fees.update', '{"status": "invoiced", "invoice_ref": "changed"}'],
+        array['money.deal_fees.update', '{"status": "paid", "paid_cents": 500000}'], array['money.deal_fees.update', '{"status": "void"}']],
   'every fee status change and the paid amount are audited');
 select is((select count(*) from audit_log where action like 'money.%' and (concat(before, after) like '%Within%' or concat(before, after) like '%INV-1001%')),
   0::bigint, 'free text (a payout timing, an invoice reference) is audited as "changed", never its words (m8)');

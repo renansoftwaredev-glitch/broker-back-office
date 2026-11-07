@@ -61,6 +61,6 @@ test("every problem and follow-up title, rendered for every lender, product and 
 test("CODE_MESSAGES holds CR022 and CR023 with their exact text", () => {
   expect(CODE_MESSAGES).toMatchObject({
     CR022: "The package check did not pass. Open the deal to see what is missing.",
-    CR023: "Attach the lender's disclosure, or choose why none is needed, before the client sees this offer.",
+    CR023: "This disclosure or reason does not fit this offer. Choose another, or leave both blank.", // EN642: no disclosure is required
   });
 });

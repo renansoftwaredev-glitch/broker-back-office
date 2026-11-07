@@ -31,6 +31,8 @@ const pages: Partial<Record<keyof typeof emails, Page>> = {};
 // the five business-track authorizations, in the link's order (spec §7)
 const TEXTS = { e_records: { title: "Electronic records", body: "I agree to get the records of my file electronically." }, ...SUBMISSION_TEXTS };
 const KINDS = ["e_records", "data_sharing", "credit_pull", "application", "fee_terms"] as const;
+// FX-0 (FR59): the fee consent names the fee, which only a money holder sets: S asks for the other four, Dave for the fee terms
+const STAFF_KINDS = KINDS.filter((kind) => kind !== "fee_terms");
 // money a staff member without the grant must never receive, as words or as data (FR49, carry 2)
 const MONEY_MARKERS = [
   "Fees invoiced", FEES_COLLECTED_LABEL, "Fees outstanding", "Commissions expected", "Commissions received", "Commissions late", "$5,000", "fees_outstanding_cents",
@@ -159,12 +161,15 @@ test.describe.serial("Funding HQ", () => {
     await hydrated(page);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("New Application");
 
-    // S asks for the bank statements and the five authorizations, naming Example Capital in each recipient list (carry 1, Consent)
-    const form = await expand(page, "Request documents");
+    // S asks for the bank statements and four authorizations, naming Example Capital in each recipient list (carry 1, Consent); the fee
+    // terms are not S's to set (FX-0, FR59)
+    let form = await expand(page, "Request documents");
     await form.getByRole("button", { name: "Add a document" }).click();
     await form.getByLabel("What the client uploads").fill("Bank statements");
     await form.getByLabel("Type").selectOption("bank_statement");
-    for (const kind of KINDS) await form.getByRole("checkbox", { name: AUTH_KIND_LABELS[kind] }).check();
+    await expect(form.getByRole("checkbox", { name: AUTH_KIND_LABELS.fee_terms })).toHaveCount(0);
+    await expect(form).toContainText("Fee terms are set by owners, admins and staff with money access.");
+    for (const kind of STAFF_KINDS) await form.getByRole("checkbox", { name: AUTH_KIND_LABELS[kind] }).check();
     for (const legend of ["Lenders it may go to", "Lenders that may check (optional)", "Lenders that receive the application"]) {
       await form.getByRole("group", { name: legend }).getByRole("checkbox", { name: EXAMPLE, exact: true }).check();
     }
@@ -172,6 +177,16 @@ test.describe.serial("Funding HQ", () => {
     await form.getByRole("button", { name: "Make the link" }).click();
     await expect(form.getByRole("status")).toHaveText("Link made. Copy it from the box above: it is shown only once.");
     const linkUrl = await page.getByRole("region", { name: "Documents" }).getByLabel("Document link").inputValue();
+
+    // Dave asks for the fee terms on a link of their own, naming this client's fee: 10% of the net disbursed
+    page = await dealPage();
+    form = await expand(page, "Request documents");
+    await form.getByRole("checkbox", { name: AUTH_KIND_LABELS.fee_terms }).check();
+    await form.getByLabel("Fee (%)").fill("10");
+    await form.getByLabel("A percent of").selectOption("net_disbursed");
+    await form.getByRole("button", { name: "Make the link" }).click();
+    await expect(form.getByRole("status")).toHaveText("Link made. Copy it from the box above: it is shown only once.");
+    const feeUrl = await page.getByRole("region", { name: "Documents" }).getByLabel("Document link").inputValue();
 
     // the client, with no login: the lender named before each tick, all five accepted, the statement uploaded
     let client = await (await browser.newContext()).newPage();
@@ -181,14 +196,21 @@ test.describe.serial("Funding HQ", () => {
     await expect(box("data_sharing")).toContainText(`${LINK_COPY.scopeLenderNames}${EXAMPLE}`);
     await expect(box("credit_pull")).toContainText(`${LINK_COPY.scopeLenderNamesPull}${EXAMPLE}`);
     await expect(box("application")).toContainText(`${LINK_COPY.scopeLenderNamesApplication}${EXAMPLE}`);
-    for (const kind of KINDS) await box(kind).getByRole("checkbox").check();
+    for (const kind of STAFF_KINDS) await box(kind).getByRole("checkbox").check();
     await client.getByRole("button", { name: LINK_COPY.confirm }).click(); // one Confirm for every ticked box (Task 36)
     await expect(client.getByRole("region", { name: LINK_COPY.authorizations }).getByRole("status")).toHaveText(LINK_COPY.choicesSaved);
-    for (const kind of KINDS) await expect(box(kind)).toContainText(LINK_COPY.agreed);
+    for (const kind of STAFF_KINDS) await expect(box(kind)).toContainText(LINK_COPY.agreed);
     const statement = client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: "Bank statements" }) });
     await statement.getByLabel(LINK_COPY.uploadLabel).setInputFiles({ name: "March statement.pdf", mimeType: "application/pdf", buffer: PDF });
     await statement.getByRole("button", { name: /^Upload/ }).click();
     await expect(statement.getByRole("status")).toHaveText(LINK_COPY.uploaded);
+    // the fee terms, on Dave's link: the fee in words, billed only after funding
+    await client.goto(feeUrl);
+    await hydrated(client);
+    await expect(box("fee_terms")).toContainText(`${LINK_COPY.scopeFee}10% of the amount paid out to you, ${LINK_COPY.feeAfterFunding}`);
+    await box("fee_terms").getByRole("checkbox").check();
+    await client.getByRole("button", { name: LINK_COPY.confirm }).click();
+    await expect(box("fee_terms")).toContainText(LINK_COPY.agreed);
     await client.context().close();
     expect(localQuery<{ kind: string }>(`select kind from public.authorizations where opportunity_id = ${dealId} order by kind`).map((a) => a.kind)).toEqual(
       [...KINDS].sort(),

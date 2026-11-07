@@ -29,6 +29,12 @@ insert into client_plans (client_id, plan_key, addons, internal)
   select id, case when name = 'K' then null else 'starter' end, case when name = 'L' then '{lender_hub}'::text[] else '{}' end, name = 'K'
   from clients;
 insert into contacts (client_id, first_name) select id, 'c' || name from clients;
+-- FX-0: the fee line is the fee the contact agreed to, here 10% of the net disbursed
+insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+  select id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')), '11111111-1111-1111-1111-111111111111' from clients;
+insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope)
+  select t.client_id, k.id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 1000, "fee_basis": "net_disbursed"}'
+  from authorization_texts t join contacts k on k.client_id = t.client_id;
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, v.k, v.n, v.pos, v.kind
@@ -114,7 +120,7 @@ select is((select o.status || ':' || s.key || ':' || (o.custom ->> 'funded_amoun
            from opportunities o join pipeline_stages s on s.id = o.stage_id where o.id = (select a_fund from fx)),
   'won:funded:5000000:4850000', '... the deal is won at Funded with its figures');
 select is((select base_cents || ':' || rate_bp || ':' || amount_cents || ':' || status from deal_fees where opportunity_id = (select a_fund from fx)),
-  '4850000:1000:485000:to_invoice', '... and its fee line is 10% of the net disbursed, to invoice');
+  '4850000:1000:485000:to_invoice', '... and its fee line is the agreed 10% of the net disbursed, to invoice');
 select is((select deal_mark_funded(a_fund, null, day, 5000000, 4850000) from fx), '{"fee": "exists", "commission": "off"}'::jsonb,
   'marking it again with the same figures says it is already marked');
 select throws_ok($$select deal_mark_funded(a_fund, null, day, 6000000, 4850000) from fx$$, '22023', 'This deal is already marked funded with other figures.',

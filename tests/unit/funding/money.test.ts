@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import { commissionVariance, feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason, payoutState } from "@/lib/funding/money";
-import { DEFAULT_FEE_BP, PAYOUT_LATE_BUSINESS_DAYS } from "@/lib/funding/thresholds";
+import { PAYOUT_LATE_BUSINESS_DAYS } from "@/lib/funding/thresholds";
 
 // Task 26 (spec §9.1, §9.2; plan Review Focus 4): the client fee and the lender's commission, in integer cents.
 
@@ -35,6 +35,7 @@ test("no fee line on SBA, card products, a lender that bars it, or a deal never 
     sba: "No fee line: SBA deals carry no automatic fee.",
     card_product: "No fee line: card products carry no automatic fee until the fee basis is set.",
     lender_bars_fee: "No fee line: the lender's agreement bars an extra client fee.",
+    no_fee_agreed: "No fee line: no fee consent from the client names a fee, so none is charged.", // FX-0
   } satisfies Record<NoFeeReason, string>);
 });
 
@@ -87,7 +88,11 @@ test("the no-fee sentences and the task titles pass the claims check and carry n
 
 test("the database computes with the same expression and thresholds as TypeScript", () => {
   expect(sql).toMatch(/amount_cents bigint generated always as \(\(base_cents \* rate_bp \+ 5000\) \/ 10000\) stored/);
-  expect(sql).toContain(`rate_bp int not null default ${DEFAULT_FEE_BP} check`);
+  // FX-0 (C397, C398): no automatic rate; an agreed amount is the fee itself
+  const fx0 = readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith("_funding_fx0_fixes.sql"))!), "utf8");
+  expect(fx0).toContain("alter column rate_bp drop default");
+  expect(fx0).toContain("alter column amount_cents set expression as (coalesce(fixed_cents, (base_cents * rate_bp + 5000) / 10000))");
+  expect(fx0).not.toMatch(/client_fee_defaults f where|1000\)\) -- DEFAULT_FEE_BP/);
   expect(markFunded).toContain(`v_late := private.add_business_days(v_due, ${PAYOUT_LATE_BUSINESS_DAYS}); -- PAYOUT_LATE_BUSINESS_DAYS`);
   // the commission rounds half up to the cent, as the fee does (review m7)
   expect(markFunded).toContain("* v_rule.rate_bp + 5000) / 10000;");

@@ -6,7 +6,7 @@ import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readines
 import { localDate } from "../../src/lib/time";
 import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMoveForm, openMarkFunded } from "./helpers";
 import {
-  createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFundingLenders, signedUp,
+  createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFeeConsent, seedFundingLenders, signedUp,
   storeFundingConfirmation,
 } from "./users";
 
@@ -15,6 +15,8 @@ import {
 // funding client with the fictional lenders of seedFundingLenders. Example Capital's commission rule (3% of the funded amount) gets a
 // 30-day payout, so marking a deal makes the late-payout task. Submissions are seeded as the superuser with no authorizations, the funding
 // confirmation goes in as the service role, and no step sets a legal hold; authorizations are removed as the superuser anyway (FR22, FR26).
+// FX-0: each fee deal's contact has a fee consent naming the fee (10% of the net disbursed on Bakery expansion, $2,500 on Bakery fee);
+// Bakery no fee has none.
 const CLIENT = "E2E Funding Money";
 const OTHER = "E2E Funding Money Other Pack"; // a client on another pack with a pipeline keyed business_funding (FR60, concern 3)
 const EXAMPLE = "Example Capital (Demo)";
@@ -22,7 +24,7 @@ const emails = { owner: "e2e-money-owner@example.com", staff: "e2e-money-staff@e
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
 let clientId = 0;
-const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, other: 0 };
+const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, none: 0, other: 0 };
 let otherId = 0;
 let today = "";
 
@@ -65,6 +67,10 @@ test.describe.serial("money on the deal", () => {
     await storeFundingConfirmation(clientId, deals.sba);
     deals.fee = await seedClosingDeal(clientId, { name: "Bakery fee", product: "Merchant cash advance", ownerEmail: emails.owner, company: "Acme Bakery Three LLC", lenderId: active });
     await storeFundingConfirmation(clientId, deals.fee);
+    deals.none = await seedClosingDeal(clientId, { name: "Bakery no fee", product: "Merchant cash advance", ownerEmail: emails.owner, company: "Acme Bakery Four LLC", lenderId: active });
+    await storeFundingConfirmation(clientId, deals.none);
+    await seedFeeConsent(clientId, deals.bakery, { fee_bp: 1000, fee_basis: "net_disbursed" });
+    await seedFeeConsent(clientId, deals.fee, { fee_cents: 250_000 });
     otherId = await createPackClient(people.owner, OTHER, "hvac");
     [{ id: deals.other }] = localQuery<{ id: number }>(
       `with p as (insert into public.pipelines (client_id, key, name) values (${otherId}, 'business_funding', 'Business funding') returning id, client_id),
@@ -133,7 +139,7 @@ test.describe.serial("money on the deal", () => {
     await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
 
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
-    for (const words of ["Fee rate10%", "Base (net disbursed)$50,000", "Fee$5,000", "StatusTo invoice", `Lender${EXAMPLE}`, "Expected$1,500", "PayoutNot due yet", MONEY_WORDS.invoiceTool]) {
+    for (const words of ["Agreed fee10% of the net disbursed", "Base (net disbursed)$50,000", "Fee$5,000", "StatusTo invoice", `Lender${EXAMPLE}`, "Expected$1,500", "PayoutNot due yet", MONEY_WORDS.invoiceTool]) {
       await expect(money).toContainText(words);
     }
     expect(claimProblems(await money.innerText())).toEqual([]);
@@ -150,7 +156,7 @@ test.describe.serial("money on the deal", () => {
     await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toContainText(NO_FEE_TEXT.sba);
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
     await expect(money).toContainText(NO_FEE_TEXT.sba);
-    await expect(money).not.toContainText("Fee rate");
+    await expect(money).not.toContainText("Agreed fee");
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.deal_fees where opportunity_id = ${deals.sba}`)).toEqual([{ n: 0 }]);
   });
 
@@ -239,68 +245,55 @@ test.describe.serial("money on the deal", () => {
       { kind: "returned", cents: 10_000 },
     ]);
 
-    // the rate is typed in percent
+    // FX-0: the fee line keeps the agreed fee; its form changes the invoice and payment fields only
     const feeForm = await expand(page, MONEY_WORDS.editFee);
-    await feeForm.getByLabel(MONEY_WORDS.rateInput).fill("9.99");
+    await expect(feeForm.getByLabel(/rate/i)).toHaveCount(0);
     await feeForm.getByLabel(MONEY_WORDS.invoiceRef).fill("INV-1042");
     await feeForm.getByRole("button", { name: MONEY_WORDS.saveFee }).click();
     await expect(status).toHaveText(MONEY_WORDS.feeSaved);
-    await expect(money).toContainText("Fee rate9.99%");
-    await expect(money).toContainText("Fee$4,995");
-    expect(localQuery<{ rate_bp: number; amount_cents: number }>(`select rate_bp, amount_cents from public.deal_fees where opportunity_id = ${deals.bakery}`)).toEqual([
-      { rate_bp: 999, amount_cents: 499_500 },
+    await expect(money).toContainText("Agreed fee10% of the net disbursed");
+    await expect(money).toContainText("Fee$5,000");
+    expect(localQuery<{ rate_bp: number; amount_cents: number; invoice_ref: string }>(`select rate_bp, amount_cents, invoice_ref from public.deal_fees where opportunity_id = ${deals.bakery}`)).toEqual([
+      { rate_bp: 1000, amount_cents: 500_000, invoice_ref: "INV-1042" },
     ]);
     await axe(page);
   });
 
-  // Task 36 (FR59): the client fee percent, a default per funding client, set in Settings by owners and admins with the money power
-  test("an owner sets the client fee in Settings; Mark funded starts from it for money holders only, and the fee line takes it", async () => {
-    // staff without the money grant: no fee field at Mark funded, and no Fees page
+  // FX-0 (C397, C398): no fee field at Mark funded and no default fee page; the fee line is the fee the client's consent names, or none
+  test("Mark funded asks nobody for a fee; the fee line is the amount the client agreed to, and a client with no fee consent gets none", async () => {
     let page = await dealPage("staff", deals.fee);
     let form = await openMarkFunded(page);
     await expect(form.getByLabel(MONEY_WORDS.funded, { exact: true })).toBeVisible();
-    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveCount(0);
+    await expect(form.getByLabel(/fee/i)).toHaveCount(0);
     expect((await page.goto(`/clients/${clientId}/settings/fees`))!.status()).toBe(404);
 
-    // the owner: Settings, Fees; the default reads 10 until one is set, a rate over 50 is refused in words, 12.5 is saved and audited
     page = pages.owner!;
     await page.goto(`/clients/${clientId}/settings/locations`);
-    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Fees", exact: true }).click();
-    await hydrated(page);
-    const field = page.getByLabel(MONEY_WORDS.feeDefault);
-    await expect(field).toHaveValue("10");
-    await field.fill("50.5");
-    await page.getByRole("button", { name: MONEY_WORDS.feeDefaultSave }).click();
-    await expect(page.getByText("Enter a rate from 0 to 50 percent, like 10 or 9.99")).toBeVisible();
-    await field.fill("12.5");
-    await page.getByRole("button", { name: MONEY_WORDS.feeDefaultSave }).click();
-    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.feeDefaultSaved })).toBeVisible();
-    await axe(page);
-    expect(localQuery<{ fee_bp: number }>(`select fee_bp from public.client_fee_defaults where client_id = ${clientId}`)).toEqual([{ fee_bp: 1250 }]);
-    expect(localQuery<{ action: string; after: unknown }>(`select action, after from public.audit_log where client_id = ${clientId} and action like 'money.client_fee_defaults.%'`)).toEqual([
-      { action: "money.client_fee_defaults.insert", after: { fee_bp: 1250 } },
-    ]);
+    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Fees", exact: true })).toHaveCount(0);
 
-    // staff with the money grant get the field, prefilled from the default
-    page = await dealPage("grant", deals.fee);
-    form = await openMarkFunded(page);
-    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("12.5");
-
-    // the owner marks the deal funded at the default: 12.5% of the $40,000 disbursed
+    // the owner marks the deal funded: the fee is the $2,500 the client agreed to, whatever the amounts
     page = await dealPage("owner", deals.fee);
     form = await openMarkFunded(page);
-    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("12.5");
+    await expect(form.getByLabel(/fee/i)).toHaveCount(0);
     await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("40,000");
     await form.getByLabel(MONEY_WORDS.net, { exact: true }).fill("40,000");
     await form.getByRole("button", { name: MONEY_WORDS.mark }).click();
     await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toBeFocused();
-    const money = page.getByRole("region", { name: MONEY_WORDS.section });
-    await expect(money).toContainText("Fee rate12.5%");
-    await expect(money).toContainText("Fee$5,000");
-    expect(localQuery<{ rate_bp: number; amount_cents: number }>(`select rate_bp, amount_cents from public.deal_fees where opportunity_id = ${deals.fee}`)).toEqual([
-      { rate_bp: 1250, amount_cents: 500_000 },
+    let money = page.getByRole("region", { name: MONEY_WORDS.section });
+    await expect(money).toContainText("Agreed fee$2,500, an amount");
+    await expect(money).toContainText("Fee$2,500");
+    expect(localQuery<{ rate_bp: number | null; fixed_cents: number; amount_cents: number }>(`select rate_bp, fixed_cents, amount_cents from public.deal_fees where opportunity_id = ${deals.fee}`)).toEqual([
+      { rate_bp: null, fixed_cents: 250_000, amount_cents: 250_000 },
     ]);
     await axe(page);
+
+    // no fee consent names a fee: no fee line, and the reason in words
+    page = await dealPage("owner", deals.none);
+    await markFunded(page, "30,000", "30,000");
+    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toContainText(NO_FEE_TEXT.no_fee_agreed);
+    money = page.getByRole("region", { name: MONEY_WORDS.section });
+    await expect(money).toContainText(NO_FEE_TEXT.no_fee_agreed);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.deal_fees where opportunity_id = ${deals.none}`)).toEqual([{ n: 0 }]);
   });
 
   // Task 36 (FR60, concern 3): the deal page's won stage and Mark funded follow the client's pack, not the pipeline's key

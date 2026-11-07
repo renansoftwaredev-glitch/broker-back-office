@@ -113,7 +113,7 @@ create temp table made (kind text, link_id bigint);
 grant all on made to authenticated, service_role;
 select lives_ok($$insert into made select 'doc', document_link_create(a, ca, deal, now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$, 'a member makes a document link as before');
-select lives_ok($$insert into made select 'offer', offer_publish(offer, null, 'small_provider', now() + interval '14 days') from fx$$,
+select lives_ok($$insert into made select 'offer', offer_publish(offer, null, null, now() + interval '14 days') from fx$$,
   'a member publishes an offer onto a new link as before');
 select lives_ok($$insert into made select 'stip', stip_ask_client(stip, now() + interval '14 days', now() + interval '2 days') from fx$$,
   'a member asks for a stip onto a new link as before');

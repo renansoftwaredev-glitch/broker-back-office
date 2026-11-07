@@ -30,8 +30,8 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, kind, position) 
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select s.client_id, s.pipeline_id, s.id, (select k.id from contacts k), v.n from pipeline_stages s cross join (values ('d1'), ('d2'), ('d3')) v (n);
 set local engine.bulk = off;
-insert into deal_fees (client_id, opportunity_id, base_cents, status, invoice_ref, invoiced_on)
-  select client_id, id, 1000000, case name when 'd2' then 'invoiced' else 'to_invoice' end, case name when 'd1' then null else 'QB-77' end,
+insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp, status, invoice_ref, invoiced_on)
+  select client_id, id, 1000000, 1000, case name when 'd2' then 'invoiced' else 'to_invoice' end, case name when 'd1' then null else 'QB-77' end,
          case name when 'd2' then current_date end
   from opportunities;
 insert into payment_settings (client_id) select id from clients;

@@ -74,7 +74,7 @@ test("offers published at once on a deal with no open link make one link, and ev
       owner.rpc("offer_publish", {
         p_offer_id: offer.id,
         p_disclosure_document_id: null as unknown as number,
-        p_no_disclosure_reason: "small_provider",
+        p_no_disclosure_reason: null as unknown as string,
         p_expires_at: expires(),
       }),
     ),
@@ -118,7 +118,7 @@ test("a link shows and chooses no offer once its deal belongs to another contact
   const published = await owner.rpc("offer_publish", {
     p_offer_id: offer.id,
     p_disclosure_document_id: null as unknown as number,
-    p_no_disclosure_reason: "small_provider",
+    p_no_disclosure_reason: null as unknown as string,
     p_expires_at: expires(),
   });
   expect(published.error).toBeNull();
@@ -149,7 +149,7 @@ test("without the lender hub the link lists no offer and refuses the choice; the
   const published = await owner.rpc("offer_publish", {
     p_offer_id: offer.id,
     p_disclosure_document_id: null as unknown as number,
-    p_no_disclosure_reason: "small_provider",
+    p_no_disclosure_reason: null as unknown as string,
     p_expires_at: expires(),
   });
   expect(published.error).toBeNull();
@@ -195,7 +195,7 @@ test("a document, offer or stip link resolves only with the token the server iss
       p_items: [{ kind: "document", title: "Bank statements", class: "bank_statement" }],
       p_due_at: expires(),
     }),
-    await owner.rpc("offer_publish", { p_offer_id: offer.id, p_disclosure_document_id: null as unknown as number, p_no_disclosure_reason: "small_provider", p_expires_at: expires() }),
+    await owner.rpc("offer_publish", { p_offer_id: offer.id, p_disclosure_document_id: null as unknown as number, p_no_disclosure_reason: null as unknown as string, p_expires_at: expires() }),
     await owner.rpc("stip_ask_client", { p_stip_id: stip.id, p_expires_at: expires(), p_due_at: expires() }),
   ];
   expect(made.map((r) => r.error)).toEqual([null, null, null]);
@@ -224,7 +224,7 @@ test("an unissued link is never reused, a failed issue turns the link off, and a
     await admin.from("submission_stips").insert([1, 2].map((n) => ({ client_id: clientId, submission_id: submission, title: `Eli condition ${n}` }))).select("id"),
     "record the stips",
   );
-  const published = await owner.rpc("offer_publish", { p_offer_id: offer.id, p_disclosure_document_id: null as unknown as number, p_no_disclosure_reason: "small_provider", p_expires_at: expires() });
+  const published = await owner.rpc("offer_publish", { p_offer_id: offer.id, p_disclosure_document_id: null as unknown as number, p_no_disclosure_reason: null as unknown as string, p_expires_at: expires() });
   expect(published.error).toBeNull();
   const offerLink = published.data!;
   // its maker's minute is over (within it, calls at the same moment share the link: M3); the guard keeps created_at, so triggers off

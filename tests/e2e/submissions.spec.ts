@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
-import { CHOICE_FIRST, DECLINE_CODE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
+import { CHOICE_FIRST, DECLINE_CODE_WORDS, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, PDF, stepUp } from "./helpers";
@@ -27,6 +27,7 @@ let personalId = 0;
 let lenders: { active: number; paused: number };
 let staff: Page | null = null;
 let linkUrl = ""; // the deal's link made in test 2, still open for Task 25's tests
+let offerLinkUrl = ""; // the link the disclosure test's offer made, still open for EN642's
 
 async function dealPage(id = dealId) {
   await staff!.goto(`/clients/${clientId}/opportunities/${id}`);
@@ -118,6 +119,9 @@ test.describe.serial("matching, packaging and submit", () => {
     await form.getByLabel("What the client uploads").fill("Bank statements");
     await form.getByLabel("Type").selectOption("bank_statement");
     for (const kind of ["data_sharing", "credit_pull", "application", "fee_terms"] as const) await form.getByRole("checkbox", { name: AUTH_KIND_LABELS[kind] }).check();
+    // FX-0 (C397): the fee consent names this client's fee, here an amount
+    await form.getByRole("radio", { name: "An amount" }).check();
+    await form.getByLabel("Fee (dollars)").fill("1,500");
     const pick = (legend: string, name: string) => form.getByRole("group", { name: legend }).getByRole("checkbox", { name, exact: true }).check();
     await pick("Lenders it may go to", EXAMPLE);
     await pick("Lenders it may go to", "Sample Funding (Demo)");
@@ -139,6 +143,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(client.getByRole("article", { name: SUBMISSION_TEXTS.credit_pull.title })).toContainText(`${LINK_COPY.scopeLenderNamesPull}${EXAMPLE}`);
     await expect(client.getByRole("article", { name: SUBMISSION_TEXTS.application.title })).toContainText(`${LINK_COPY.scopeLenderNamesApplication}${EXAMPLE}`);
     await expect(client.getByText(LINK_COPY.scopeLenderNames, { exact: true })).toHaveCount(1); // the data-sharing box only
+    await expect(client.getByRole("article", { name: SUBMISSION_TEXTS.fee_terms.title })).toContainText(`${LINK_COPY.scopeFee}$1,500.00, ${LINK_COPY.feeAfterFunding}`);
     const kinds = ["data_sharing", "credit_pull", "application", "fee_terms"] as const;
     for (const kind of kinds) await client.getByRole("article", { name: SUBMISSION_TEXTS[kind].title }).getByRole("checkbox").check();
     await client.getByRole("button", { name: LINK_COPY.confirm }).click(); // one Confirm for every ticked box (Task 36)
@@ -382,7 +387,7 @@ test.describe.serial("matching, packaging and submit", () => {
     expect(await staff!.content()).not.toContain(url.slice(-43));
   });
 
-  test("an offer without its disclosure cannot reach the client; with it, the client sees the disclosure first and chooses", async ({ browser }) => {
+  test("with the lender's disclosure attached, the client sees the disclosure first and chooses", async ({ browser }) => {
     test.setTimeout(120_000);
     localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`); // carry 3
     let section = await dealPage();
@@ -401,13 +406,11 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(offers).toContainText(OFFER_WORDS.draft);
     await expect(offers).toContainText("$11,500.00"); // total cost (computed): $60,000.00 minus $48,500.00
 
-    // no disclosure and no reason: CR023, and the client has no link to see it on
+    // EN642: the disclosure is optional, as is a reason; the lender sends its disclosure to the client itself
     const publish = block(sent, `${OFFER_WORDS.publish}: offer 1`);
     await publish.locator("summary").click();
-    await publish.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
-    await expect(publish.getByRole("alert")).toHaveText("Attach the lender's disclosure, or choose why none is needed, before the client sees this offer.");
-    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.offers where opportunity_id = ${dealId} and published_at is not null`)).toEqual([{ n: 0 }]);
-    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.document_links where opportunity_id = ${dealId} and revoked_at is null`)).toEqual([{ n: 0 }]);
+    await expect(publish).toContainText(OFFER_WORDS.publishHint);
+    await expect(publish.getByLabel(OFFER_WORDS.reason).locator("option")).toHaveText([OFFER_WORDS.noReason, ...NO_DISCLOSURE_CHOICES.map((r) => NO_DISCLOSURE_WORDS[r])]);
 
     // the lender's disclosure goes to the vault, and publishes the offer onto a new link, shown once (carry 3)
     const documents = staff!.getByRole("region", { name: "Documents" });
@@ -424,6 +427,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await gate.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
     await expect(sent.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
     const url = await section.getByLabel("Document link").inputValue();
+    offerLinkUrl = url;
     expect(await section.getByLabel("Message to send from your own email or phone").inputValue()).toContain(`${CLIENT} has an offer for you to review.`);
     await expect(sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` })).toContainText(OFFER_WORDS.published);
 
@@ -499,6 +503,38 @@ test.describe.serial("matching, packaging and submit", () => {
     const next = section.getByRole("heading", { name: MATCH_WORDS.next }).locator("..");
     await expect(next.getByRole("listitem")).toHaveText([EXAMPLE]);
     await axe(staff!);
+  });
+
+  // EN642 (Renan: "lets just leave it out for now since the lender will send it"): no disclosure gate
+  test("an offer with no disclosure and no reason reaches the client's link, figures first, and is chosen there", async ({ browser }) => {
+    localQuery(
+      `with s as (insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) select client_id, ${dealId}, id, 'Merchant cash advance', '{}', 'offer', now() from public.lenders where client_id = ${clientId} and name = 'Sample Funding (Demo)' returning id, client_id)
+       insert into public.offers (client_id, submission_id, opportunity_id, amount_cents, net_disbursed_cents, total_repayment_cents) select client_id, id, ${dealId}, 4000000, 3900000, 4800000 from s returning id`,
+    );
+    const section = await dealPage();
+    const item = section
+      .getByRole("list", { name: PACKAGE_WORDS.heading })
+      .getByRole("listitem")
+      .filter({ has: staff!.getByRole("heading", { name: "Sample Funding (Demo): Merchant cash advance" }) });
+    const publish = block(item, `${OFFER_WORDS.publish}: offer 1`);
+    await publish.locator("summary").click();
+    await publish.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
+    await expect(item.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
+    expect(localQuery<{ published: boolean; disclosure: boolean; reason: boolean }>(
+      `select f.published_at is not null as published, f.disclosure_document_id is not null as disclosure, f.no_disclosure_reason is not null as reason from public.offers f where f.opportunity_id = ${dealId} and f.amount_cents = 4000000`,
+    )).toEqual([{ published: true, disclosure: false, reason: false }]);
+
+    const client = await (await browser.newContext()).newPage();
+    await client.goto(offerLinkUrl);
+    await hydrated(client);
+    const offer = client.getByRole("article", { name: "Sample Funding (Demo)" });
+    await expect(offer).toContainText("$40,000.00"); // no disclosure to open first
+    await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toHaveCount(0);
+    await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) }).click();
+    await expect(offer.getByRole("status")).toHaveText(LINK_COPY.chosen);
+    await axe(client);
+    await client.context().close();
+    expect(localQuery<{ choice: string }>(`select client_choice as choice from public.offers where opportunity_id = ${dealId} and amount_cents = 4000000`)).toEqual([{ choice: "accepted" }]);
   });
 
   test("the Closing stage shows the expected funding date (fix round 1, M11)", async () => {

@@ -30,7 +30,7 @@ import { claimProblems } from "@/lib/funding/claims";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { checklistRequests, classForTitle } from "@/lib/vault/files";
-import { fake } from "./fake-supabase";
+import { fake, textOf } from "./fake-supabase";
 
 // The staff side of the document link (Funding Task 13): make a link with its requested documents and authorizations, review what the
 // client uploads, turn a link off, and record a client's revocation.
@@ -183,10 +183,52 @@ test.each([
   ["the link's own client as the target", summary({ target_client_id: 7 }), "authorizations.0.scope.target_client_id"],
   ["a scope on a kind that takes none", { kind: "texts", scope: { pull_type: "soft" } }, "authorizations.0.scope"],
   ["an unknown kind", { kind: "payday", scope: {} }, "authorizations.0.kind"],
+  // FX-0 (C397): the fee consent names the fee
+  ["a fee consent with no fee", { kind: "fee_terms", scope: {} }, "authorizations.0.scope.fee_cents"],
+  ["a fee percent without what it is of", { kind: "fee_terms", scope: { fee_bp: 300 } }, "authorizations.0.scope.fee_basis"],
+  ["a fee as an amount and a percent", { kind: "fee_terms", scope: { fee_cents: 150000, fee_bp: 300, fee_basis: "net_disbursed" } }, "authorizations.0.scope.fee_cents"],
+  ["a fee over 50 percent", { kind: "fee_terms", scope: { fee_bp: 5001, fee_basis: "net_disbursed" } }, "authorizations.0.scope.fee_bp"],
+  ["a fee percent finer than a basis point", { kind: "fee_terms", scope: { fee_bp: 250.5, fee_basis: "net_disbursed" } }, "authorizations.0.scope.fee_bp"],
+  ["a fee of something else", { kind: "fee_terms", scope: { fee_bp: 300, fee_basis: "requested_amount" } }, "authorizations.0.scope.fee_basis"],
+  ["a negative fee", { kind: "fee_terms", scope: { fee_cents: -1 } }, "authorizations.0.scope.fee_cents"],
 ])("%s is a field error, before any call", async (_, authorization, path) => {
   const result = await link({ authorizations: [authorization as never] });
   expect(result).toMatchObject({ ok: false, fieldErrors: { [path]: expect.any(String) } });
   expect(fake.calls).toEqual([]);
+});
+
+test("FX-0 (C397): the fee consent goes as typed, an amount or a percent of what it is of; a caller without money access is told who sets it", async () => {
+  const fee = (scope: Record<string, unknown>) => ({ kind: "fee_terms" as const, scope });
+  for (const scope of [{ fee_cents: 150000 }, { fee_cents: 0 }, { fee_bp: 300, fee_basis: "net_disbursed" }, { fee_bp: 250, fee_basis: "funded_amount" }]) {
+    fake.reset();
+    fake.user = { id: M };
+    fake.ok("rpc.document_link_create", 41);
+    fake.ok("authorization_texts.select", AUTH_KINDS.map((kind) => ({ kind })));
+    expect(await link({ authorizations: [fee(scope)] }), JSON.stringify(scope)).toMatchObject({ ok: true });
+    expect(fake.one("rpc.document_link_create").payload).toMatchObject({ p_items: expect.arrayContaining([{ kind: "authorization", authorization_kind: "fee_terms", scope }]) });
+  }
+  fake.fail("rpc.document_link_create", { code: "CR007", message: "Only owners, admins and staff with money access set the client's fee." });
+  expect(await link({ authorizations: [fee({ fee_cents: 150000 })] })).toEqual({
+    ok: false,
+    error: "Only owners, admins and staff with money access set the client's fee. Leave Fee terms out, or ask one of them.",
+  });
+});
+
+test("FX-0 (FR59): only someone who may set the client's fee is offered the Fee terms box; anyone else is told who sets it", () => {
+  const panel = (canSetFee: boolean) =>
+    textOf(
+      renderToStaticMarkup(
+        createElement(LinkPanel, {
+          clientId: 7, contactId: 5, opportunityId: 21, business: "Trifecta Funding", firstName: "Robin", checklist: [], publishedKinds: ["fee_terms", "texts"],
+          targets: [], figures: {}, product: null, canReview: true, canSetFee, links: [], grants: [],
+        }),
+      ),
+    );
+  expect(panel(true)).toContain("Fee terms");
+  const staff = panel(false);
+  expect(staff).toContain("Text messages");
+  expect(staff).not.toMatch(/Fee terms(?! are)/);
+  expect(staff).toContain("Fee terms are set by owners, admins and staff with money access.");
 });
 
 test("attested figures need the deal they are for", async () => {
@@ -204,6 +246,7 @@ test("the TypeScript allow-list types every key: a key outside it, or a missing 
     data_sharing: sharing.scope,
     credit_pull: { pull_type: "hard" },
     application: { issuer: "First Street Bank", product: "Term loan" },
+    fee_terms: { fee_cents: 150000 },
     share_summary: summary({}).scope,
   };
   for (const kind of AUTH_KINDS) {
@@ -428,6 +471,7 @@ test("M6: every key of a fully filled scope is on its kind's allow-list, and the
       ...NAMED,
       attested: { monthly_revenue_stated: 4500000, annual_income_stated: 9000000, monthly_debt_stated: 125050 },
     },
+    fee_terms: { fee_bp: 250, fee_basis: "funded_amount" },
     share_summary: summary({ reports: true }).scope,
   };
   for (const kind of AUTH_KINDS) {

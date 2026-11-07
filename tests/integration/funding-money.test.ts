@@ -1,7 +1,7 @@
 // Task 26 (plan Review Focus 4; carry 3): Mark funded called several times at once, as a double click or two tabs would, makes one fee
 // line and one commission; and the funded deal counts in the broker profile's "Funded in the last 30 days" (loadBroker, Task 22) at its
 // dollars. An owner signed in with TOTP calls the function as the app does; the fixtures are written with the service role.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadBroker } from "@/lib/data/lenders";
@@ -83,6 +83,18 @@ test("concurrent Mark funded calls create one fee line", async () => {
       })
       .select("id"),
     "store the funding confirmation",
+  );
+
+  // FX-0: the fee line is the fee the client agreed to, 10% of the net disbursed (a consent as the link records it)
+  const body = "I agree to the fee terms I was given before this page.";
+  const sha = `\\x${createHash("sha256").update(body, "utf8").digest("hex")}`;
+  const text = ok(await admin.from("authorization_texts").insert({ client_id: clientId, kind: "fee_terms", title: "Fee terms", body, body_sha256: sha }).select("id").single(), "publish the fee terms");
+  ok(
+    await admin
+      .from("authorizations")
+      .insert({ client_id: clientId, contact_id: contact.id, kind: "fee_terms", text_id: text.id, text_sha256: sha, status: "granted", scope: { fee_bp: 1000, fee_basis: "net_disbursed" } })
+      .select("id"),
+    "record the fee consent",
   );
 
   const today = localDate(new Date(), timeZone);

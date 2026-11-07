@@ -19,7 +19,6 @@ import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
 import { feeCents, noFeeReason } from "@/lib/funding/money";
 import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
-import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clientFlags, FLAG_LABELS, type FlagInput } from "@/lib/hq/flags";
 import { loadAllPacks } from "@/lib/packs/load";
 import { clientCap, offerSetup, usageNotice, usageState } from "@/lib/plans/setup";
@@ -264,7 +263,9 @@ describe("the plan", () => {
     expect(lender.agreement.terms).not.toHaveProperty("extra_client_fee_allowed");
     expect(lender.agreement.terms).not.toHaveProperty("clawback_days");
     expect(noFeeReason({ submitted: true, sba: f.funded.product === "SBA", card: CARD_PRODUCTS.includes(f.funded.product), lenderBarsFee: null })).toBeNull();
-    expect([f.funded.fundedCents, f.funded.netDisbursedCents, feeCents(f.funded.netDisbursedCents, DEFAULT_FEE_BP)]).toEqual([5_000_000, 5_000_000, 500_000]);
+    // FX-0: the fee is the one the client agrees to in the fee consent, 10% of the net disbursed
+    expect(f.funded.fee).toEqual({ fee_bp: 1000, fee_basis: "net_disbursed" });
+    expect([f.funded.fundedCents, f.funded.netDisbursedCents, feeCents(f.funded.netDisbursedCents, f.funded.fee.fee_bp)]).toEqual([5_000_000, 5_000_000, 500_000]);
     expect(lender.agreement.commission, "an expected commission").toMatchObject({ product: f.funded.product, basis: "funded_amount" });
     expect([f.funded.offer.amount_cents, f.funded.offer.net_disbursed_cents]).toEqual([5_000_000, 5_000_000]);
     expect(f.funded.offer.expires_on > today).toBe(true);

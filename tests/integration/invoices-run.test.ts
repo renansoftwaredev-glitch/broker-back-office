@@ -218,7 +218,7 @@ test("a funding fee line becomes a draft invoice, is sent with no amount in the 
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "business_funding", name: "Business funding" }).select("id").single(), "make the pipeline").id;
   const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline, key: "closing", name: "Closing", kind: "open", position: 1 }).select("id").single(), "make the stage").id;
   const deal = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name: "Funding deal" }).select("id").single(), "make the deal").id;
-  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: deal, base_cents: 1_000_000 }).select("id").single(), "make the fee line").id;
+  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: deal, base_cents: 1_000_000, rate_bp: 1000 }).select("id").single(), "make the fee line").id;
 
   session.client = owner.client;
   const made = await invoiceFee({ fee_id: fee });
@@ -316,8 +316,8 @@ test("a voided fee invoice is billed again and its payment marks the fee paid; d
   const deal = (name: string) => admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name }).select("id").single();
   const d1 = ok(await deal("One"), "make a deal").id;
   const d2 = ok(await deal("Two"), "make a deal").id;
-  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d1, base_cents: 500_000 }).select("id").single(), "make the fee line").id;
-  const typed = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d2, base_cents: 500_000, status: "invoiced", invoice_ref: "QB-12", invoiced_on: today() }).select("id").single(), "a fee billed in another tool").id;
+  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d1, base_cents: 500_000, rate_bp: 1000 }).select("id").single(), "make the fee line").id;
+  const typed = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d2, base_cents: 500_000, rate_bp: 1000, status: "invoiced", invoice_ref: "QB-12", invoiced_on: today() }).select("id").single(), "a fee billed in another tool").id;
   session.client = owner.client;
 
   const first = await invoiceFee({ fee_id: fee });

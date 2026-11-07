@@ -19,6 +19,7 @@ import {
   saveOffer as seedOffer,
   seedDeal,
   seedDealMoney,
+  seedFeeConsent,
   seedFundingLenders,
   seedSentProposal,
   storeFundingConfirmation,
@@ -765,19 +766,20 @@ test.describe.serial("plans and entitlements", () => {
       contactFirst: "Robin", contactLast: "Funded", ownerEmail,
     });
     await storeFundingConfirmation(lenderClient, dealId);
+    await seedFeeConsent(lenderClient, dealId, { fee_bp: 1000, fee_basis: "net_disbursed" }); // FX-0: the fee the client agreed to
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${lenderClient}/opportunities/${dealId}`);
     await hydrated(page);
     const form = await openMarkFunded(page);
     await expect(form.getByLabel(MONEY_WORDS.lender)).toHaveCount(0); // no lender, so no commission
-    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("10"); // the client's fee starts from its default
+    await expect(form.getByLabel(/fee/i)).toHaveCount(0); // FX-0: the fee is the one the client's consent names
     await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("40,000");
     await form.getByLabel(MONEY_WORDS.net, { exact: true }).fill("40000");
     await form.getByRole("button", { name: MONEY_WORDS.mark }).click();
     await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toHaveText(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade}`);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
-    for (const words of ["Fee rate10%", "Base (net disbursed)$40,000", "Fee$4,000", "StatusTo invoice"]) await expect(money).toContainText(words);
+    for (const words of ["Agreed fee10% of the net disbursed", "Base (net disbursed)$40,000", "Fee$4,000", "StatusTo invoice"]) await expect(money).toContainText(words);
     await expect(page.getByRole("heading", { name: "Lender commission", exact: true })).toHaveCount(0);
     await page.goto(`/clients/${lenderClient}/funding`);
     await expect(tile(page, "Fees outstanding")).toHaveAccessibleName(/^Fees outstanding \$8,850\./); // this fee line and the earlier deal's $4,850

@@ -178,8 +178,8 @@ insert into document_requests (client_id, link_id, kind, position, title, class,
 -- money: A's fee on W ($4,850 at 10% = $485,000 cents, invoiced 2 days ago, $1,000 paid yesterday) and its commission (due in 20 days);
 -- B's fees (paid in full, part paid, to invoice) and commissions (received, its clawback window ending today; late; and the offboarded
 -- lender's, due 5 days ago and late only after today), two clawbacks (yesterday, 40 days ago) and a return
-insert into deal_fees (client_id, opportunity_id, base_cents, status, invoiced_on, paid_on, paid_cents)
-  select o.client_id, o.id, v.base, v.st, t.today + v.invoiced, t.today + v.paid, v.paid_cents
+insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp, status, invoiced_on, paid_on, paid_cents)
+  select o.client_id, o.id, v.base, 1000, v.st, t.today + v.invoiced, t.today + v.paid, v.paid_cents
   from (values ('Bakery personal', 4850000, 'invoiced', -2, -1, 100000), ('B funded 29', 3000000, 'paid', -5, -1, null),
                ('B funded 30', 2000000, 'invoiced', -3, -1, 10000), ('B offboarded', 1000000, 'to_invoice', null, null, null)) v (deal, base, st, invoiced, paid, paid_cents)
   join opportunities o on o.name = v.deal

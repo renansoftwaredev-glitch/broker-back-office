@@ -251,7 +251,7 @@ test.describe.serial("find your way", () => {
     ]);
     await axe(page);
     const hvac = ["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"];
-    const funding = ["registrations", "fees", "authorizations", "vault-log"];
+    const funding = ["registrations", "authorizations", "vault-log"]; // FX-0: no Fees page, each client's fee is set in its fee consent
     for (const [id, slugs] of [[clientId, hvac], [fundingId, funding]] as const) {
       for (const slug of slugs) {
         const response = await page.goto(`/clients/${id}/settings/${slug}`);

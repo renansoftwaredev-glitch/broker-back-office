@@ -26,7 +26,7 @@ import { askClientForStip, deleteStip, publishOffer, saveOffer, saveStip, setSub
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import {
-  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, DECLINE_CODE_WORDS, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
+  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, DECLINE_CODE_WORDS, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
   STIP_STATUS_WORDS, stipDeletable,
 } from "@/lib/funding/offers";
 import { LINK_COPY } from "@/lib/funding/templates";
@@ -351,22 +351,48 @@ describe("offers", () => {
   });
 
   const offerRow = (over: Record<string, unknown> = {}) => ({
-    client_id: 7, opportunity_id: 21, ...MCA, submissions: { lenders: { name: "Example Capital (Demo)" }, opportunities: { contact_id: 11, owner_user_id: null } }, ...over,
+    client_id: 7, opportunity_id: 21, ...MCA, submissions: { lenders: { name: "Example Capital (Demo)", class: "term" }, opportunities: { contact_id: 11, owner_user_id: null } }, ...over,
   });
 
   test("publishOffer: CR023 shows its own message, and nothing is queued", async () => {
     fake.ok("offers.select", offerRow());
     funding();
     fake.fail("rpc.offer_publish", failure("CR023"));
-    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR023 });
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "over_threshold" })).toEqual({ ok: false, error: CODE_MESSAGES.CR023 });
+    expect(CODE_MESSAGES.CR023).toBe("This disclosure or reason does not fit this offer. Choose another, or leave both blank.");
     fake.fail("rpc.offer_publish", failure("22023", OFFER_WORDS.closedSubmission)); // fix round 1, I1
-    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "small_provider" })).toEqual({ ok: false, error: OFFER_WORDS.closedSubmission });
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "no_state_rule" })).toEqual({ ok: false, error: OFFER_WORDS.closedSubmission });
     expect(fake.all("tasks.insert")).toEqual([]);
   });
 
+  test("EN642: an offer with no disclosure and no reason is published (the lender sends its disclosure to the client)", async () => {
+    fake.ok("offers.select", offerRow());
+    funding();
+    fake.ok("rpc.offer_publish", null);
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: null })).toEqual({ ok: true, data: { link: null, unsent: null } });
+    expect(fake.one("rpc.offer_publish").payload).toMatchObject({ p_offer_id: 9, p_disclosure_document_id: null, p_no_disclosure_reason: null });
+    expect(OFFER_WORDS.publishHint).toBe("The lender sends its disclosure to the client. If you have it, attach it: the client opens it before choosing.");
+  });
+
+  test("FX-0: the small-provider reason is never offered nor taken; the bank reason only for a lender recorded as a bank", async () => {
+    expect(NO_DISCLOSURE_CHOICES).toEqual(["bank_financer", "over_threshold", "no_state_rule"]);
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "small_provider" as never })).toMatchObject({
+      ok: false, fieldErrors: { no_disclosure_reason: "Choose a reason from the list" },
+    });
+    fake.ok("offers.select", offerRow());
+    funding();
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "bank_financer" })).toMatchObject({
+      ok: false, fieldErrors: { no_disclosure_reason: "Example Capital (Demo) is not recorded as a bank. Leave the reason blank, or change the lender's kind first." },
+    });
+    expect(fake.all("rpc.offer_publish")).toEqual([]);
+    fake.ok("offers.select", offerRow({ submissions: { lenders: { name: "First Street Bank", class: "bank_sba" }, opportunities: { contact_id: 11, owner_user_id: null } } }));
+    fake.ok("rpc.offer_publish", null);
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "bank_financer" })).toMatchObject({ ok: true });
+  });
+
   test("publishOffer: a disclosure and a reason together is a field error; the lender's name and words the client reads pass the claims check", async () => {
-    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: "small_provider" })).toMatchObject({ ok: false, fieldErrors: { no_disclosure_reason: expect.any(String) } });
-    fake.ok("offers.select", offerRow({ submissions: { lenders: { name: "Instant Approval AI Capital" }, opportunities: { contact_id: 11, owner_user_id: null } } }));
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: "over_threshold" })).toMatchObject({ ok: false, fieldErrors: { no_disclosure_reason: expect.any(String) } });
+    fake.ok("offers.select", offerRow({ submissions: { lenders: { name: "Instant Approval AI Capital", class: "term" }, opportunities: { contact_id: 11, owner_user_id: null } } }));
     funding();
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({
       ok: false,
@@ -391,7 +417,7 @@ describe("offers", () => {
     fake.ok("offers.select", offerRow());
     funding();
     fake.ok("rpc.offer_publish", 78);
-    const made = await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "small_provider" });
+    const made = await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: null });
     if (!made.ok || !made.data.link) throw new Error("expected a new link");
     const published = fake.one("rpc.offer_publish").payload as Record<string, unknown>;
     expect(published).not.toHaveProperty("p_token_hash");

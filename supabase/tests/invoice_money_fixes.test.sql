@@ -27,7 +27,7 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, kind, position) 
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select s.client_id, s.pipeline_id, s.id, (select k.id from contacts k where k.client_id = s.client_id), 'Funding deal' from pipeline_stages s;
 set local engine.bulk = off;
-insert into deal_fees (client_id, opportunity_id, base_cents) select client_id, id, 1000000 from opportunities;
+insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 1000000, 1000 from opportunities;
 insert into payment_settings (client_id) select id from clients;
 
 create temp table fx as

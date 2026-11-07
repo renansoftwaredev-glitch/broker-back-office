@@ -46,6 +46,13 @@ insert into client_assignments (agency_id, client_id, user_id)
   where name = 'A';
 insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
 insert into contacts (client_id, first_name) select id, 'c' || name from clients;
+-- FX-0: the fee line is the fee the contact agreed to; cA agreed to 7.5% of the net disbursed (the default below plays no part)
+insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+  select id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')), '11111111-1111-1111-1111-111111111111'
+  from clients where name = 'A';
+insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope)
+  select t.client_id, k.id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 750, "fee_basis": "net_disbursed"}'
+  from authorization_texts t join contacts k on k.client_id = t.client_id;
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name in ('A', 'N');
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, v.k, v.k, v.pos, v.kind
@@ -125,12 +132,12 @@ select is(
    from pg_proc p where p.oid = 'public.vault_access_page(bigint, int, int)'::regprocedure),
   array[false, true, false, true], 'vault_access_page is a member invoker with an empty search_path: it reads only what the caller may read');
 
--- ---------------------------------------------------------------- FR59: Mark funded with no default, then the default
+-- ---------------------------------------------------------------- FR59, FX-0: Mark funded makes the agreed fee, never the default
 
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 select is((deal_mark_funded((select default_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee'), 'created',
   'with no default set, Mark funded makes the fee line ...');
-select is((select rate_bp from fee_rates where opportunity_id = (select default_deal from fx)), 1000, '... at 10% (DEFAULT_FEE_BP)');
+select is((select rate_bp from fee_rates where opportunity_id = (select default_deal from fx)), 750, '... at the agreed 7.5%, never 10% (FX-0)');
 
 select lives_ok($$select client_fee_default_set((select a from fx), 1250)$$, 'an owner sets the client''s default fee to 12.5%');
 select is((select fee_bp from client_fee_defaults where client_id = (select a from fx)), 1250, 'the default is stored in basis points');
@@ -145,22 +152,22 @@ select is((select array[action, before::text, after::text, actor_user_id::text] 
 select lives_ok($$select client_fee_default_set((select a from fx), 1200)$$, 'saving the same rate works ...');
 select is((select count(*) from audit_log where action like 'money.client_fee_defaults.%'), 2::bigint, '... and writes no audit row');
 
--- staff without the money grant: the default applies; no rate of their own, no default, no row read
+-- staff without the money grant: the agreed fee applies; no rate of their own, no default, no row read
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
 select throws_ok($$select deal_mark_funded((select staff_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000, 500)$$, '42501', 'client not found',
   'staff without the money grant cannot pass a fee rate');
 select is((deal_mark_funded((select staff_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee'), 'created',
   'staff without the money grant mark a deal funded ...');
-select is((select rate_bp from fee_rates where opportunity_id = (select staff_deal from fx)), 1200, '... and its fee line takes the client''s default');
+select is((select rate_bp from fee_rates where opportunity_id = (select staff_deal from fx)), 750, '... and its fee line is the agreed fee, not the default');
 select throws_ok($$select client_fee_default_set((select a from fx), 900)$$, 'CR007', null, 'staff without the money grant cannot set the default');
 select is((select count(*) from client_fee_defaults), 0::bigint, 'staff without the money grant read no default (money rule)');
 
--- staff with the money grant: a rate of their own at Mark funded, but the default stays the owners' and admins'
+-- staff with the money grant: the agreed rate typed at Mark funded, but the default stays the owners' and admins'
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
 select is((select fee_bp from client_fee_defaults), 1200, 'staff with the money grant read the default');
 select throws_ok($$select client_fee_default_set((select a from fx), 900)$$, 'CR007', null, 'staff with the money grant cannot set the default either');
 select is((deal_mark_funded((select grant_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000, 750) ->> 'fee'), 'created',
-  'staff with the money grant mark funded at their own rate ...');
+  'staff with the money grant mark funded at the agreed rate ...');
 select is((select rate_bp from fee_rates where opportunity_id = (select grant_deal from fx)), 750, '... and the fee line is made at 7.5%');
 -- fix round 1, I1: the rate chosen at Mark funded is audited when the fee line is made, with the caller
 reset role;
@@ -176,9 +183,9 @@ select throws_ok($$update client_fee_defaults set fee_bp = 100$$, '42501', null,
 
 -- an explicit rate, the range, the pack and the reach
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
-select is((deal_mark_funded((select explicit_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000, 0) ->> 'fee'), 'created',
-  'an owner marks a deal funded at 0% ...');
-select is((select rate_bp from fee_rates where opportunity_id = (select explicit_deal from fx)), 0, '... and the explicit rate wins over the default');
+select throws_ok($$select deal_mark_funded((select explicit_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000, 0)$$, 'CR039', null,
+  'an owner cannot mark a deal funded at a rate the client did not agree to (FX-0) ...');
+select is((select count(*) from fee_rates where opportunity_id = (select explicit_deal from fx)), 0::bigint, '... and no fee line is made');
 select throws_ok($$select deal_mark_funded((select range_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000, 5001)$$, '22023',
   'Enter a client fee from 0 to 50 percent.', 'a rate above 50% is refused at Mark funded ...');
 select throws_ok($$select deal_mark_funded((select range_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000, -1)$$, '22023', null,
