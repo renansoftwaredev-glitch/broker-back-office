@@ -543,8 +543,9 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
                 </div>
               </details>
             )}
-            {/* Task 35 (the 34b carry): the late fee the customer is told of on the invoice's page */}
-            {options?.lateFee && (
+            {/* Task 35 (the 34b carry): the late fee the customer is told of on the invoice's page; never on a funding fee's invoice, which
+                gets no late fee (FX-0 fix round 2, I1) */}
+            {options?.lateFee && !invoice?.fee && (
               <p className="meta">
                 If it is paid late, a late fee is charged: {lateFeeWords(options.lateFee)}. The customer sees this on the invoice.
               </p>

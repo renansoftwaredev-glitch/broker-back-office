@@ -79,12 +79,12 @@ export const LINK_COPY = {
   figureMonthlyRevenue: "Monthly revenue you stated",
   figureAnnualIncome: "Annual income you stated",
   figureMonthlyDebt: "Monthly debt payments you stated",
-  // FX-0 (C397): the fee the client agrees to, on each loan (one consent covers every loan of the client, fix round 1 M2), billed only
-  // after funding (Florida, Georgia and Kansas ban advance fees)
-  scopeFee: "Our fee on each loan",
+  // FX-0 (C397): the fee the client agrees to, for each deal (one consent covers every deal of the client, fix rounds 1 and 2, M2; never
+  // "loan": a cash advance is not one), billed only after funding (Florida, Georgia and Kansas ban advance fees)
+  scopeFee: "Our fee for each deal",
   feeOfFunded: "of the amount funded",
   feeOfNet: "of the amount paid out to you",
-  feeAfterFunding: "billed only after that loan is funded",
+  feeAfterFunding: "billed only after that deal is funded",
   // Task 25: the client's offers. The disclosure comes first (FR48), then the lender's figures, each as the lender states it; total cost is
   // the one figure worked out here, labelled as such. The labels suit a merchant cash advance or revenue-based offer as well as a loan:
   // no figure is called interest or an APR, and holdback and rate are the lender's own words (carry 7).
