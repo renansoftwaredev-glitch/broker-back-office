@@ -142,8 +142,8 @@ select pg_temp.lead('filler');
 
 select is((select array_agg(pg_get_function_identity_arguments(p.oid) order by p.pronargs) from pg_proc p where p.proname = 'send_gate' and p.pronamespace = 'private'::regnamespace),
           array['p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint, p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamp with time zone',
-                'p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint, p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamp with time zone, p_outreach jsonb'],
-          'send_gate keeps its nine arguments for every other caller and gains the outreach email');
+                'p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint, p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamp with time zone, p_outreach jsonb, p_template text'],
+          'send_gate keeps its nine arguments for every other caller and gains the outreach email (and, Task F1-1, the template key last)');
 select is((select bool_or(has_function_privilege(r, p.oid, 'execute')) from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
            where p.pronamespace = 'private'::regnamespace and p.proname in ('send_gate', 'outreach_window_opens', 'outreach_day', 'outreach_name_restricted', 'outbound_start_problems')),
           false, 'the gate and its helpers are no API role''s');

@@ -1706,3 +1706,66 @@ describe("the change links in a message (Task C200 fix round 1)", () => {
     expect(email.send.mock.calls.map((c) => (c as unknown as [{ body: string }])[0].body)).toEqual(["See you soon."]);
   });
 });
+
+// ---------------------------------------------------------------- the funding footer (Task F1-1, funding spec §9)
+
+describe("a funding client's email carries its footer (Task F1-1)", () => {
+  const SECRET = "unit-step-link-secret-0123456789-abcdef";
+  const APP = "https://app.example.test";
+  const FOOTER = "Trifecta Funding LLC · 100 Example St, Orlando, FL 32801 · (407) 555-0100";
+  const news = (id: string): WorkflowNode => ({ id, type: "action", kind: "send_email", params: { subject: "News", body: "Our office hours changed." }, purpose: "marketing" });
+  const sent = () => email.send.mock.calls.map((c) => (c as unknown as [Record<string, unknown>])[0]);
+  const owners = { engine_owners_and_admins: () => ({ data: ["u-1", "u-2"] }) };
+  const funding = (db: ScopedDb, nodes: WorkflowNode[], footer: string | null, packKey = "funding"): StepContext => {
+    const ctx = context(db, nodes);
+    return { ...ctx, statusOnly: true, client: { ...ctx.client, packKey, footer } };
+  };
+  beforeEach(() => {
+    vi.stubEnv("LINK_TOKEN_SECRET", SECRET);
+    vi.stubEnv("APP_URL", APP);
+    email.send.mockReset();
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("a transactional email ends with the footer, in the sent text and the stored copy", async () => {
+    const db = stub(owners);
+    await runStep(funding(db.db, [mail("n_mail0001"), after], FOOTER));
+    expect(sent()[0]!.body).toBe(`Thanks, Ana.\n\n${FOOTER}`);
+    expect(db.call("engine_begin")).toMatchObject({ p_send: { purpose: "transactional", body: `Thanks, Ana.\n\n${FOOTER}` } });
+    expect(db.names()).not.toContain("notification_add");
+  });
+
+  test("a marketing email keeps its unsubscribe line, and the footer comes last", async () => {
+    const db = stub(owners);
+    await runStep(funding(db.db, [news("n_mail0001"), after], FOOTER));
+    expect(String(sent()[0]!.body)).toMatch(new RegExp(`^Our office hours changed\.\n\nUnsubscribe: ${APP}/u/\S+\n\n${FOOTER}$`));
+  });
+
+  test("with no address a transactional email still goes, without the line, and the owners and admins are told once a day", async () => {
+    const db = stub(owners);
+    await runStep(funding(db.db, [mail("n_mail0001"), after], null));
+    expect(sent()[0]!.body).toBe("Thanks, Ana.");
+    expect(db.rpcs.filter((r) => r.name === "notification_add").map((r) => r.args.p_engine_key)).toEqual(["funding-footer:2026-10-12:u-1", "funding-footer:2026-10-12:u-2"]);
+    expect(db.call("engine_finish")).toMatchObject({ p_status: "done" });
+  });
+
+  test("with no address a marketing email is refused with FN001 and fails into its task; nothing is sent", async () => {
+    const db = stub(owners);
+    await runStep(funding(db.db, [news("n_mail0001"), after], null));
+    expect(email.send).not.toHaveBeenCalled();
+    expect(db.names()).not.toContain("engine_begin");
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "step_failed", reason_code: "FN001" })]);
+    expect(db.call("engine_apply")).toMatchObject({ p_effect: { kind: "task_create", title: `Email not sent: ${reasonText("FN001")}. Contact them another way.` } });
+  });
+
+  test("credit repair and every other client are as before: no footer, no alert, no refusal", async () => {
+    for (const packKey of ["credit-repair", "hvac"]) {
+      email.send.mockClear();
+      const db = stub(owners);
+      await runStep(funding(db.db, [news("n_mail0001"), after], null, packKey));
+      expect(String(sent()[0]!.body), packKey).toMatch(/^Our office hours changed\.\n\nUnsubscribe: \S+$/);
+      expect(db.names(), packKey).not.toContain("notification_add");
+    }
+  });
+});

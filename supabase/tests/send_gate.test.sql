@@ -221,7 +221,9 @@ select is(pg_temp.gate((select x from fx), (select xk from fx), 'sms', '2026-10-
   'a client with no sending rules saved cannot text yet');
 
 -- ---------------------------------------------------------------- status-only clients (gate 2a)
-select is(pg_temp.gf((select fk from fx), '2026-10-14 15:00Z', 'transactional', 'status') ->> 'decision', 'send', 'a funding status text through GHL to a contact with a deal sends');
+-- Task F1-1: a funding text goes only from its template, by its key (funding_f1_texts.test.sql has the rule)
+select is(private.send_gate((select f from fx), (select fk from fx), 'sms', 'transactional', null, null, 'status', false, '2026-10-14 15:00Z', null, 'status_update') ->> 'decision', 'send',
+  'a funding status text from its template through GHL to a contact with a deal sends');
 select is(pg_temp.gf((select fk from fx), '2026-10-14 15:00Z', 'marketing', 'status') ->> 'reason', 'SMS_CONTENT_CLASS', 'a funding marketing text is blocked');
 select is(pg_temp.gf((select fk from fx), '2026-10-14 15:00Z', 'transactional', null) ->> 'reason', 'SMS_CONTENT_CLASS', 'a funding text with no message type is blocked');
 select is(pg_temp.gf((select fn from fx), '2026-10-14 15:00Z', 'transactional', 'status') ->> 'reason', 'SMS_NOT_A_CLIENT', 'a funding text to a contact with no deal is blocked');

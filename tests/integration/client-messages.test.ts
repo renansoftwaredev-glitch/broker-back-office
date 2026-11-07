@@ -144,6 +144,43 @@ test("the same message to a contact without SMS consent goes by email", async ()
   expect((await messagesOf(c)).map((m) => [m.channel, m.status])).toEqual([["email", "sent"]]);
 });
 
+// Task F1-1 (funding spec §9): every funding email ends with the broker profile's footer; with no address it still goes, without the line,
+// and the owners get one alert a day
+test("a funding email ends with the footer from the broker profile, in the email and its stored copy", async () => {
+  const c = await fundingClient("Funding footer");
+  ok(
+    await admin.from("broker_profiles").insert({ client_id: c, legal_name: "Trifecta Funding LLC", address: "100 Example St, Orlando, FL 32801", phone: "+14075550100" }).select("id"),
+    "save the broker profile",
+  );
+  const { dealId } = await contactWithDeal(c, { consent: false });
+  const email = fakeEmail();
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
+  await tick({ providers: { email: email.sender } });
+  const footer = "Trifecta Funding LLC · 100 Example St, Orlando, FL 32801 · (407) 555-0100";
+  expect(email.sent).toHaveLength(1);
+  expect(email.sent[0]!.body.endsWith(`go over it.
+
+${footer}`)).toBe(true);
+  expect((await messagesOf(c))[0]!.body.endsWith(footer)).toBe(true);
+  expect(ok(await admin.from("notifications").select("id").eq("client_id", c), "read the alerts")).toEqual([]);
+});
+
+test("with no address on the broker profile the email still goes, and the owners get one alert a day", async () => {
+  const c = await fundingClient("Funding no address");
+  const { dealId } = await contactWithDeal(c, { consent: false });
+  const email = fakeEmail();
+  for (let i = 0; i < 2; i++) {
+    expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
+    await tick({ providers: { email: email.sender } });
+  }
+  expect(email.sent.map((m) => m.body)).toEqual([
+    expect.stringMatching(/go over it\.$/),
+    expect.stringMatching(/go over it\.$/),
+  ]);
+  const alerts = ok(await admin.from("notifications").select("user_id, text, link, repeats").eq("client_id", c), "read the alerts");
+  expect(alerts).toEqual([{ user_id: owner.id, text: "Add the business address in Broker profile: funding emails go without it.", link: `/clients/${c}/funding/profile`, repeats: 1 }]);
+});
+
 test("a credit-repair client set to Twilio texts nothing and emails instead", async () => {
   const c = await fundingClient("Credit text", "credit-repair");
   ok(await admin.from("messaging_settings").update({ sms_provider: "twilio", a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", c).select("client_id"), "text through Twilio");

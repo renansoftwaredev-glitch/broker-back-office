@@ -151,7 +151,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
   'each new or re-made function runs with an empty search_path (send_gate''s 9-argument wrapper too)');
 select is((select array_agg(p.proname::text || ':' || p.pronargs order by p.proname, p.pronargs) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where (n.nspname, p.proname) in (('private', 'send_gate'), ('public', 'message_begin'), ('public', 'receptionist_find_times'), ('public', 'receptionist_book'))),
-  array['message_begin:3', 'receptionist_book:8', 'receptionist_find_times:5', 'send_gate:9', 'send_gate:10'],
+  array['message_begin:3', 'receptionist_book:8', 'receptionist_find_times:5', 'send_gate:9', 'send_gate:11'], -- Task F1-1: the template key, 11th
   'no overloads: send_gate keeps only its 9-argument wrapper');
 select is((select array_agg(has_function_privilege(r, 'public.message_begin(bigint, bigint, jsonb)', 'execute') order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),

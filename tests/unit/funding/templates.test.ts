@@ -147,3 +147,18 @@ test("a second status update while one waits says so (m5)", async () => {
     error: "A status update is already waiting to go.",
   });
 });
+
+// Task F1-1 (funding spec §10, M13): the two templates a funding client may text are fixed, so their words are checked here instead of a
+// word list in content.ts: no link, no amount, no offer word (funding is never offered by text, funding-offer-policy)
+test("the two texted templates hold no link, amount or offer word", () => {
+  for (const key of ["status_update", "appointment_reminder"] as const) {
+    for (const words of [CLIENT_TEMPLATES[key].subject, CLIENT_TEMPLATES[key].body]) {
+      expect(words, key).not.toMatch(/\{link\}|https?:|www\.|\/d\//i);
+      expect(words, key).not.toMatch(/[$%€£\d]|\b(?:dollars?|cents?|percent|thousand|million)\b/i);
+      expect(words, key).not.toMatch(/\b(?:offers?|rates?|apr|interest|approv\w*|pre-?approv\w*|qualif\w*|apply|application|loans?|funding|funded|fund|cash|advance|credit|capital|amount|limit|terms?|guarantee\w*|0%)\b/i);
+    }
+  }
+  // and the placeholders they take are records' and the business's, never a typed value: status_update none, the reminder only {when}
+  expect(CLIENT_TEMPLATES.status_update.body.match(/\{[a-z_]+\}/g)).toEqual(["{first_name}", "{business}"]);
+  expect(CLIENT_TEMPLATES.appointment_reminder.body.match(/\{[a-z_]+\}/g)).toEqual(["{first_name}", "{business}", "{when}"]);
+});

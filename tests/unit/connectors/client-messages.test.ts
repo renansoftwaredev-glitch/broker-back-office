@@ -68,3 +68,57 @@ test("a lost outcome keeps the message's id (m2)", async () => {
   expect(sent.calls).toHaveLength(1); // no email after it
   expect(done).toEqual([expect.objectContaining({ p_status: "sent", p_message_id: 24, p_reason: "SEND_UNKNOWN" })]);
 });
+
+// ---------------------------------------------------------------- Task F1-1 (funding spec §9, §10)
+
+// the scoped client with every rpc recorded: the owners, the alert and client_message_done
+function recordingDb(phone: string | null = "+12125550100") {
+  const rpcs: { name: string; args: Record<string, unknown> }[] = [];
+  const db = {
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: "Ana", last_name: null, email: "ana@example.test", phone }, error: null }) }) }),
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      rpcs.push({ name, args });
+      return { data: name === "engine_owners_and_admins" ? ["u-1"] : true, error: null };
+    },
+  };
+  return { db: db as never, rpcs };
+}
+const FOOTER = "Trifecta Funding LLC · 100 Example St, Orlando, FL 32801 · (407) 555-0100";
+const noText = { ok: false, code: "FUNDING_TEXT_NOT_ALLOWED", emailInstead: true };
+
+test("the send carries the queued row's template key, by text and by email (§10: the gate's funding text rule)", async () => {
+  const { db } = recordingDb();
+  sent.answers.push(noText, { ok: true, status: "sent", messageId: 31 });
+  await sendClientMessage({ db, providers: {}, client: { ...client, footer: FOOTER } }, row({ template: "appointment_reminder", content_class: "appointment", values: { when: "Nov 9 at 10:00 AM" } }));
+  expect(sent.calls.map((m) => [m.channel, m.queuedTemplate])).toEqual([["sms", "appointment_reminder"], ["email", "appointment_reminder"]]);
+});
+
+test("a funding client's email ends with its footer; the text does not carry it", async () => {
+  const { db, rpcs } = recordingDb();
+  sent.answers.push(noText, { ok: true, status: "sent", messageId: 32 });
+  expect(await sendClientMessage({ db, providers: {}, client: { ...client, footer: FOOTER } }, row())).toBe("sent");
+  expect(String(sent.calls[0]!.body)).not.toContain(FOOTER);
+  expect(sent.calls[1]!.body).toBe(`Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.\n\n${FOOTER}`);
+  expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+});
+
+test("with no address the email still goes, without the line, and the owners are told; a text that went tells nobody", async () => {
+  const { db, rpcs } = recordingDb(null);
+  sent.answers.push({ ok: true, status: "sent", messageId: 33 });
+  expect(await sendClientMessage({ db, providers: {}, client: { ...client, footer: null } }, row())).toBe("sent");
+  expect(sent.calls[0]!.body).toBe("Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.");
+  expect(rpcs.map((r) => r.name)).toEqual(["engine_owners_and_admins", "notification_add", "client_message_done"]);
+
+  const texted = recordingDb();
+  sent.answers.push({ ok: true, status: "sent", messageId: 34 });
+  expect(await sendClientMessage({ db: texted.db, providers: {}, client: { ...client, footer: null } }, row())).toBe("sent");
+  expect(texted.rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+});
+
+test("a credit-repair client's email is as before: no footer, no alert", async () => {
+  const { db, rpcs } = recordingDb(null);
+  sent.answers.push({ ok: true, status: "sent", messageId: 35 });
+  await sendClientMessage({ db, providers: {}, client: { ...client, packKey: "credit-repair", footer: null } }, row());
+  expect(sent.calls[0]!.body).toBe("Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.");
+  expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+});

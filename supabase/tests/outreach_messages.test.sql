@@ -250,7 +250,8 @@ select throws_ok($$select message_begin((select a from fx), (select maria from f
 reset role;
 -- R6c-3's branch, stood in for in this transaction only (the rollback puts send_gate back): outreach sends; anything else is refused
 create or replace function private.send_gate(p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint,
-                                             p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamptz, p_outreach jsonb) returns jsonb
+                                             p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamptz, p_outreach jsonb,
+                                             p_template text default null) returns jsonb -- Task F1-1: the gate's 11 arguments
 language sql set search_path = '' as $$
   select case when p_purpose = 'outreach' then '{"decision": "send", "first_sms": false}'::jsonb else '{"decision": "block", "reason": "STUB"}'::jsonb end
 $$;
