@@ -366,7 +366,7 @@ select is((select public.link_vault_value_set(f, pg_temp.h('tok-nina'), jsonb_bu
 reset role;
 select is((select concat_ws(':', v.kind, v.last4, encode(s.ciphertext, 'hex'), s.kek_version) from vault_values v join private.vault_secrets s on s.value_id = v.id, nina where v.contact_id = nina.contact),
   'ssn:6789:0b0c:v1', 'sealed as the vault seals it');
-select is((select string_agg(concat_ws(':', l.item_kind, l.action, l.user_id is null), ',') from vault_access_log l join vault_values v on v.id = l.item_id, nina where v.contact_id = nina.contact),
+select is((select string_agg(concat_ws(':', l.item_kind, l.action, l.user_id is null), ',') from vault_access_log l join vault_values v on v.id = l.item_id and v.client_id = l.client_id and l.item_kind = 'value', nina where v.contact_id = nina.contact),
   'value:upload:t', 'and logged as an upload with the link as the actor');
 select is((select r.status from document_requests r, nina where r.link_id = nina.link and r.kind = 'details'), 'needed', 'the item stays open until every number is in');
 set local role service_role;
@@ -411,7 +411,7 @@ select is((select concat_ws(':', v.last4, encode(s.ciphertext, 'hex'), (select c
            from vault_values v join private.vault_secrets s on s.value_id = v.id, fx where v.contact_id = fx.kim and v.kind = 'ssn'),
   '9999:0b0c:0', 'it replaces the stored value, and the review row goes');
 select is((select string_agg(a.action, ',' order by a.id) from audit_log a where a.action like 'vault.review%') || ':'
-          || (select l.action from vault_access_log l order by l.id desc limit 1), 'vault.review_used:replace', 'audited and vault-logged');
+          || (select l.action from vault_access_log l, fx where l.client_id = fx.f order by l.id desc limit 1), 'vault.review_used:replace', 'audited and vault-logged');
 
 -- ---------------------------------------------------------------- answers (steps 2 and 3)
 
