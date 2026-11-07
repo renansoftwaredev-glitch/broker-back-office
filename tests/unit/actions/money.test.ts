@@ -244,6 +244,11 @@ describe("MoneySection", () => {
     expect(fixed).not.toContain("Base");
   });
 
+  test("EN664: the invoice line links to Invoices on the page, a 24 px target; no fee line, no link", () => {
+    expect(html().match(/<a [^>]*>Go to Invoices<\/a>/g)).toEqual([expect.stringMatching(/href="#invoices".*min-h-6/)]);
+    expect(html({ fee: null })).not.toContain("Go to Invoices");
+  });
+
   test("FX-0: the agreed fee reads in words, an amount or a percent of its base", () => {
     expect(feeTermsWords({ rate_bp: 1000, basis: "net_disbursed", fixed_cents: null })).toBe("10% of the net disbursed");
     expect(feeTermsWords({ rate_bp: 999, basis: "funded_amount", fixed_cents: null })).toBe("9.99% of the amount funded");

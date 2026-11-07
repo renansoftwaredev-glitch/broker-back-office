@@ -107,7 +107,9 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
                 [MONEY_WORDS.paid, on(fee.paid_cents, fee.paid_on)],
               ]}
             />
-            <p className="meta">{MONEY_WORDS.invoiceTool}</p>
+            <p className="meta">
+              {MONEY_WORDS.invoiceTool} <InvoicesLink />
+            </p>
             {/* EN191 (review I1): a line not billed yet, or one whose own invoice was voided; never one billed in another tool */}
             {((fee.status === "to_invoice" && !fee.invoice_ref) || (fee.status === "invoiced" && fee.invoices?.status === "void")) && (
               <InvoiceFeeButton feeId={fee.id} onDone={() => done(MONEY_WORDS.feeInvoiced)} />
@@ -186,7 +188,21 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
       <p ref={statusRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {message}
       </p>
+      {message === MONEY_WORDS.feeInvoiced && (
+        <p className="text-sm">
+          <InvoicesLink />
+        </p>
+      )}
     </div>
+  );
+}
+
+// EN664: Invoices on the deal page; on the funding route they sit under More, folded, and "#invoices" opens it (phase.tsx MORE_PARTS)
+function InvoicesLink() {
+  return (
+    <a href="#invoices" className="inline-flex min-h-6 items-center rounded-sm text-foreground underline underline-offset-4 hover:no-underline">
+      Go to Invoices
+    </a>
   );
 }
 

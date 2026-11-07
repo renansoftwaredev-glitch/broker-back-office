@@ -144,10 +144,10 @@ export function Figure({ value, words }: { value: string; words: string }) {
   );
 }
 
-const MORE_PARTS = ["more", "history", "tasks"] as const;
+const MORE_PARTS = ["more", "history", "tasks", "invoices"] as const;
 
-// "More" (spec §17.1 item 6): the generic sections behind one button, folded. "#more", "#history" or "#tasks" opens it and brings the part
-// into view.
+// "More" (spec §17.1 item 6): the generic sections behind one button, folded. "#more", "#history", "#tasks" or "#invoices" opens it and
+// brings the part into view.
 export function More({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const id = useId();

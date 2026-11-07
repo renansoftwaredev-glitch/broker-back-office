@@ -278,6 +278,9 @@ test.describe.serial("invoices", () => {
     await money.getByRole("button", { name: "Invoice this fee" }).click();
     await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
     await expect(money).toContainText("Invoiced");
+    // EN664: on the deal page Invoices sit under More, folded; the link after the message opens it and brings Invoices into view
+    await money.getByRole("link", { name: "Go to Invoices" }).last().click();
+    await expect(page.getByRole("heading", { name: "Invoices", exact: true })).toBeInViewport();
     await expect(invoicesOf(page)).toContainText("Client fee");
     await expectInvoiceRow(invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).first(), "Draft", "$2,500.00");
     await expect(money.getByRole("button", { name: "Invoice this fee" })).toHaveCount(0);
