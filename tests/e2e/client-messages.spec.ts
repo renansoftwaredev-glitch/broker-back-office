@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openMore } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, saveGhlConnection, seedDeal, signedUp } from "./users";
 
 // Funding client messages (engine Task 72, EN11): on a funding deal, "Send a status update" queues F's "An update on your file"; the engine's
 // tick texts it through the client's own GoHighLevel account (the mock of mock-ghl.ts; playwright.config.ts gives the app GHL_BASE_URL), and
-// the deal's History shows the text. The contact has a phone, SMS consent and this deal (gate 2a), in a zone where texts may go now.
+// the deal's History shows the text. F1-6a: on a lender deal the button is the header's, and History is under More. The contact has a phone, SMS consent and this deal (gate 2a), in a zone where texts may go now.
 const ownerEmail = "e2e-client-messages-owner@example.com";
 const CLIENT = "E2E Client Messages";
 let owner: Credentials;
@@ -52,10 +52,11 @@ test.describe.serial("client messages", () => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
     await hydrated(page);
-    const history = page.getByRole("region", { name: "History" });
-    await expect(history.getByText("Sends “An update on your file” to the deal’s contact: a text, or an email when a text cannot go.")).toBeVisible();
-    await history.getByRole("button", { name: "Send a status update" }).click();
-    await expect(history.getByRole("status")).toHaveText("Queued to send. It shows in History once sent. If it cannot go, you get a task to send it yourself.");
+    await page.getByRole("button", { name: "Send a status update", exact: true }).click();
+    const panel = await headerPanel(page, "Send a status update");
+    await expect(panel.getByText("Sends “An update on your file” to the deal’s contact: a text, or an email when a text cannot go.")).toBeVisible();
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(panel.getByRole("status")).toHaveText("Queued to send. It shows in History once sent. If it cannot go, you get a task to send it yourself.");
     await axe(page);
 
     // the engine's tick (the cron's, every 30 seconds) sends it
@@ -67,7 +68,8 @@ test.describe.serial("client messages", () => {
 
     await page.reload();
     await hydrated(page);
-    const line = history.getByRole("listitem").filter({ hasText: "Text message" });
+    await openMore(page);
+    const line = page.getByRole("region", { name: "History" }).getByRole("listitem").filter({ hasText: "Text message" });
     await expect(line).toContainText("Hi Ana");
     await expect(line).toContainText("Sent");
     await axe(page);

@@ -2,9 +2,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { CHOICE_FIRST, DECLINE_CODE_WORDS, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
-import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
+import { JOINED_WORDS, MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, PDF, stepUp } from "./helpers";
+import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, openMore, openPhase, PDF, phase, stepUp } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal, seedFundingLenders, seedSubmissionLenders, signedUp,
   SUBMISSION_TEXTS,
@@ -29,14 +29,20 @@ let staff: Page | null = null;
 let linkUrl = ""; // the deal's link made in test 2, still open for Task 25's tests
 let offerLinkUrl = ""; // the link the disclosure test's offer made, still open for EN642's
 
+// F1-6a: the deal page is the route; the lenders and their submissions are its Lenders phase, opened (it is current at Matching)
 async function dealPage(id = dealId) {
   await staff!.goto(`/clients/${clientId}/opportunities/${id}`);
   await hydrated(staff!);
-  return staff!.getByRole("region", { name: "Lenders", exact: true });
+  return openPhase(staff!, "Lenders");
 }
-const group = (section: ReturnType<Page["getByRole"]>, heading: string) => section.getByRole("region", { name: `${heading}: lenders` });
-const lenderItem = (section: ReturnType<Page["getByRole"]>, heading: string, name: string) =>
-  group(section, heading).getByRole("listitem").filter({ has: staff!.getByText(name, { exact: true }) });
+// a lender you have joined, in the ranked list; one not joined yet, in the folded list under it
+const lenderItem = (section: ReturnType<Page["getByRole"]>, name: string) =>
+  section.getByRole("list", { name: JOINED_WORDS.list }).getByRole("listitem").filter({ has: staff!.getByText(name, { exact: true }) });
+const otherItem = (section: ReturnType<Page["getByRole"]>, name: string) =>
+  section.getByRole("list", { name: /^Lenders you have not joined yet/ }).getByRole("listitem").filter({ has: staff!.getByText(name, { exact: true }) });
+// the Offers phase, opened, and an offer's card in it
+const offersPhase = () => openPhase(staff!, "Offers");
+const card = (lender: string) => phase(staff!, "Offers").getByRole("article", { name: `Offer from ${lender}` });
 // a submission of Example Capital's on the deal, by the status its line starts with ("Submitted · Lender portal · …")
 const logItem = (section: ReturnType<Page["getByRole"]>, status: string) =>
   section
@@ -74,19 +80,21 @@ test.describe.serial("matching, packaging and submit", () => {
     staff = await (await browser.newContext()).newPage();
     await loginWithMfa(staff, owner);
     const section = await dealPage();
-    await expect(section.getByRole("heading", { level: 3, name: MATCH_WORDS.heading })).toBeVisible();
+    await expect(section.getByRole("list", { name: JOINED_WORDS.list })).toBeVisible();
 
-    const fit = lenderItem(section, MATCH_WORDS.fits, EXAMPLE);
-    await expect(fit).toContainText("Active");
-    await expect(fit).toContainText(`${MATCH_WORDS.meets}: 12 months in business (needs 6)`);
+    // F1-6a: the lenders you have joined, ranked (an active lender with a signed agreement: the list's own name says it), fits first
+    const fit = lenderItem(section, EXAMPLE);
+    await expect(fit).toContainText(`${MATCH_WORDS.fits}, rank 1: 12 months in business (needs 6)`);
+    await expect(fit).toContainText(JOINED_WORDS.notSent);
     await expect(fit.locator("summary", { hasText: `Package for ${EXAMPLE}` })).toHaveCount(1);
-    await expect(lenderItem(section, MATCH_WORDS.excluded, "Third Lender (Demo)")).toContainText("needs 24 months in business; this file has 12");
+    await expect(lenderItem(section, "Third Lender (Demo)")).toContainText(`${JOINED_WORDS.out}: needs 24 months in business; this file has 12`);
 
-    const unknown = lenderItem(section, MATCH_WORDS.unknown, "Fourth Lender (Demo)");
+    await expand(staff!, JOINED_WORDS.others(1)); // the lenders not joined yet, folded under the list
+    const unknown = otherItem(section, "Fourth Lender (Demo)");
     await expect(unknown).toContainText(`${MATCH_WORDS.missing}: credit range`);
     await expect(unknown.getByRole("link", { name: "see how to join" })).toHaveAttribute("href", `/clients/${clientId}/funding/programs?program=fourth_demo#program-fourth_demo`); // its tab and details open (98-3 review m2)
     await expect(unknown.locator("summary")).toHaveCount(0); // FR45: a lender files cannot go to yet has no package
-    await expect(lenderItem(section, MATCH_WORDS.unknown, "Personal Lender (Demo)")).toContainText(`${MATCH_WORDS.missing}: criteria for Merchant cash advance not entered`);
+    await expect(lenderItem(section, "Personal Lender (Demo)")).toContainText(`${MATCH_WORDS.missing}: criteria for Merchant cash advance not entered`);
     await expect(section.getByText("Sample Funding (Demo)")).toHaveCount(0); // FR40: paused, so left out of matching
 
     const text = await section.innerText();
@@ -97,7 +105,7 @@ test.describe.serial("matching, packaging and submit", () => {
 
   test("packaging names the missing authorization until the client accepts it on the link", async ({ browser }) => {
     let section = await dealPage();
-    let fit = lenderItem(section, MATCH_WORDS.fits, EXAMPLE);
+    let fit = lenderItem(section, EXAMPLE);
     await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
     await expect(fit.getByRole("radio", { name: "Lender portal" })).toBeChecked(); // its own channel
     await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
@@ -113,7 +121,8 @@ test.describe.serial("matching, packaging and submit", () => {
     }
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.submissions s join public.clients c on c.id = s.client_id where c.name = '${CLIENT}'`)).toEqual([{ n: 0 }]);
 
-    // staff ask for the four through the link, naming the lenders (carry 5), and a bank statement
+    // staff ask for the four through the link, naming the lenders (carry 5), and a bank statement (in the Documents phase, F1-6a)
+    await openPhase(staff!, "Documents");
     const form = await expand(staff!, "Request documents");
     await form.getByRole("button", { name: "Add a document" }).click();
     await form.getByLabel("What the client uploads").fill("Bank statements");
@@ -130,7 +139,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(form.getByLabel("Product")).toHaveValue("Merchant cash advance");
     await form.getByRole("button", { name: "Make the link" }).click();
     await expect(form.getByRole("status")).toHaveText("Link made. Copy it from the box above: it is shown only once.");
-    const url = await staff!.getByRole("region", { name: "Documents" }).getByLabel("Document link").inputValue();
+    const url = await phase(staff!, "Documents").getByLabel("Document link").inputValue();
     linkUrl = url;
 
     // the client reads the lenders by name before each tick, agrees to all four and uploads the statement
@@ -157,11 +166,11 @@ test.describe.serial("matching, packaging and submit", () => {
 
     // now the check passes and the package is made
     section = await dealPage();
-    fit = lenderItem(section, MATCH_WORDS.fits, EXAMPLE);
+    fit = lenderItem(section, EXAMPLE);
     await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
     await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
     await expect(fit.getByRole("status")).toHaveText(MATCH_WORDS.packaged);
-    await expect(fit).toContainText(`${MATCH_WORDS.open}: Packaged, not sent yet`);
+    await expect(fit).toContainText("Packaged, not sent yet"); // its status chip
     await expect(fit.locator("summary")).toHaveCount(0); // one open submission per lender
     await expect(logItem(section, "Packaged, not sent yet")).toContainText("Lender portal");
     const [row] = localQuery<{ status: string; channel: string; grants: number }>(
@@ -214,6 +223,7 @@ test.describe.serial("matching, packaging and submit", () => {
     );
     expect(row).toEqual({ status: "submitted", documents: ["bank-statement-1.pdf"], keys: expect.arrayContaining(["business_name", "amount_requested", "product"]) });
     expect(row!.keys).not.toContain("contact_name");
+    await openMore(staff!);
     await expect(staff!.getByRole("region", { name: "Tasks" })).toContainText(`Follow up: ${EXAMPLE}, Merchant cash advance submission`);
   });
 
@@ -230,7 +240,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(withdrawn.getByRole("status").filter({ hasText: PACKAGE_WORDS.withdrawn })).toBeFocused();
     await expect(withdrawn.locator("summary")).toHaveCount(0);
 
-    const fit = lenderItem(section, MATCH_WORDS.fits, EXAMPLE);
+    const fit = lenderItem(section, EXAMPLE);
     await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
     await fit.getByRole("radio", { name: "Email" }).check();
     await expect(fit).toContainText(`${MATCH_WORDS.stacking}: ${EXAMPLE} bans double funding and this file shows 1 position`);
@@ -270,20 +280,22 @@ test.describe.serial("matching, packaging and submit", () => {
 
   test("once a lender is chosen, the readiness card judges debt-to-income and documents against that lender", async () => {
     await dealPage(personalId);
-    const card = staff!.getByRole("region", { name: "Readiness checklist" });
-    await expect(card).toContainText("Debt-to-income: needs a chosen lender");
-    await expect(card).toContainText("Minimum income: needs a chosen lender");
-    await expect(card).toContainText("Documents for the lender: needs a chosen lender");
+    await openPhase(staff!, "Review"); // F1-6a: the checklist is the Readiness Review phase's
+    const checklist = staff!.getByRole("region", { name: "Readiness checklist" });
+    await expect(checklist).toContainText("Debt-to-income: needs a chosen lender");
+    await expect(checklist).toContainText("Minimum income: needs a chosen lender");
+    await expect(checklist).toContainText("Documents for the lender: needs a chosen lender");
 
     // the deal's open submission chooses the lender; seeded as the superuser (the package itself is the test above)
     localQuery(
       `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids) select l.client_id, ${personalId}, l.id, 'Personal loan', '{}' from public.lenders l where l.client_id = ${clientId} and l.name = 'Personal Lender (Demo)' returning id`,
     );
     const section = await dealPage(personalId);
-    await expect(card).toContainText("Debt-to-income is 48%, above Personal Lender (Demo)'s stated maximum of 40%");
-    await expect(card).toContainText("Stated annual income of $50,000.00 is below Personal Lender (Demo)'s stated minimum of $60,000.00");
-    await expect(card).toContainText("Documents for Personal Lender (Demo) are not all on file: Bank statement, Tax return");
-    expect(await card.innerText()).not.toMatch(/bank_statement|tax_return/);
+    await openPhase(staff!, "Review");
+    await expect(checklist).toContainText("Debt-to-income is 48%, above Personal Lender (Demo)'s stated maximum of 40%");
+    await expect(checklist).toContainText("Stated annual income of $50,000.00 is below Personal Lender (Demo)'s stated minimum of $60,000.00");
+    await expect(checklist).toContainText("Documents for Personal Lender (Demo) are not all on file: Bank statement, Tax return");
+    expect(await checklist.innerText()).not.toMatch(/bank_statement|tax_return/);
     await expect(section.getByRole("list", { name: PACKAGE_WORDS.heading })).toContainText("Personal Lender (Demo): Personal loan");
     await axe(staff!);
   });
@@ -298,7 +310,7 @@ test.describe.serial("matching, packaging and submit", () => {
     const section = await dealPage();
     const packaged = logItem(section, "Packaged, not sent yet");
     await expect(packaged).toContainText("Packaged, not sent yet · Email"); // the open submission stays on the deal
-    for (const heading of [MATCH_WORDS.fits, MATCH_WORDS.unknown, MATCH_WORDS.excluded]) await expect(group(section, heading).getByText(EXAMPLE, { exact: true })).toHaveCount(0);
+    await expect(section.getByRole("list", { name: JOINED_WORDS.list }).getByText(EXAMPLE, { exact: true })).toHaveCount(0); // a paused lender is in no match
     // the database checks again at the send: a paused lender's package is not sent, and its own message says why
     await packaged.locator("summary", { hasText: PACKAGE_WORDS.open }).click();
     await packaged.getByRole("button", { name: PACKAGE_WORDS.markSubmitted }).click();
@@ -343,6 +355,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(stip).toContainText(STIP_STATUS_WORDS.asked_of_client);
     await expect(section.getByLabel("Document link")).toHaveCount(0); // the deal's open link (test 2's) took it: no new link
     expect(reminder()).toEqual([{ title: "Documents still missing: 1 of 2", done: false }]); // carry 4: the stip reopens the reminder
+    await openMore(staff!);
     await expect(staff!.getByRole("region", { name: "Tasks" })).toContainText(`Send the client: ${CLIENT} needs one more item: Voided business check`);
     await axe(staff!);
 
@@ -382,8 +395,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await client.context().close();
 
     // shown once: the token is in no page after this one
-    await dealPage();
-    await expect(staff!.getByRole("region", { name: "Lenders", exact: true })).toBeVisible();
+    await expect(await dealPage()).toBeVisible();
     expect(await staff!.content()).not.toContain(url.slice(-43));
   });
 
@@ -392,7 +404,7 @@ test.describe.serial("matching, packaging and submit", () => {
     localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`); // carry 3
     let section = await dealPage();
     let sent = sentItem(section);
-    const add = block(sent, OFFER_WORDS.addOffer);
+    const add = block(await offersPhase(), `${OFFER_WORDS.addOffer}: ${EXAMPLE}`); // F1-6a: the Offers phase records and publishes
     await add.locator("summary").click();
     await add.getByLabel("Amount", { exact: true }).fill("50000");
     await add.getByLabel("Net disbursed", { exact: true }).fill("48500");
@@ -401,19 +413,19 @@ test.describe.serial("matching, packaging and submit", () => {
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.20 factor");
     await add.getByLabel(OFFER_WORDS.basis, { exact: true }).fill("50000");
     await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
-    const offers = sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` });
+    const offers = phase(staff!, "Offers").getByRole("list", { name: "Offers" });
     await expect(offers.getByRole("listitem")).toHaveCount(1);
-    await expect(offers).toContainText(OFFER_WORDS.draft);
-    await expect(offers).toContainText("$11,500.00"); // total cost (computed): $60,000.00 minus $48,500.00
+    await expect(card(EXAMPLE)).toContainText(OFFER_WORDS.draft);
+    await expect(card(EXAMPLE)).toContainText("$11,500.00"); // total cost (computed): $60,000.00 minus $48,500.00
 
     // EN642: the disclosure is optional, as is a reason; the lender sends its disclosure to the client itself
-    const publish = block(sent, `${OFFER_WORDS.publish}: offer 1`);
+    const publish = block(card(EXAMPLE), OFFER_WORDS.publish);
     await publish.locator("summary").click();
     await expect(publish).toContainText(OFFER_WORDS.publishHint);
     await expect(publish.getByLabel(OFFER_WORDS.reason).locator("option")).toHaveText([OFFER_WORDS.noReason, ...NO_DISCLOSURE_CHOICES.map((r) => NO_DISCLOSURE_WORDS[r])]);
 
     // the lender's disclosure goes to the vault, and publishes the offer onto a new link, shown once (carry 3)
-    const documents = staff!.getByRole("region", { name: "Documents" });
+    const documents = await openPhase(staff!, "Documents");
     await documents.getByText("Upload a document", { exact: true }).click();
     await documents.getByLabel("Document type").selectOption({ label: "Lender disclosure" });
     await documents.getByLabel("File", { exact: true }).setInputFiles({ name: "Example disclosure.pdf", mimeType: "application/pdf", buffer: PDF });
@@ -421,15 +433,17 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(documents.getByRole("status").filter({ hasText: "File saved to the vault." })).toBeVisible();
     section = await dealPage();
     sent = sentItem(section);
-    const gate = block(sent, `${OFFER_WORDS.publish}: offer 1`);
+    const shown = await offersPhase();
+    const gate = block(card(EXAMPLE), OFFER_WORDS.publish);
     await gate.locator("summary").click();
     await gate.getByLabel(OFFER_WORDS.disclosure).selectOption({ label: "lender-disclosure-1.pdf" });
     await gate.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
-    await expect(sent.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
-    const url = await section.getByLabel("Document link").inputValue();
+    await expect(shown.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
+    const url = await shown.getByLabel("Document link").inputValue();
     offerLinkUrl = url;
-    expect(await section.getByLabel("Message to send from your own email or phone").inputValue()).toContain(`${CLIENT} has an offer for you to review.`);
-    await expect(sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` })).toContainText(OFFER_WORDS.published);
+    expect(await shown.getByLabel("Message to send from your own email or phone").inputValue()).toContain(`${CLIENT} has an offer for you to review.`);
+    await expect(card(EXAMPLE)).toContainText("On Robin's link");
+    await expect(card(EXAMPLE)).toContainText(`${OFFER_WORDS.disclosure}: lender-disclosure-1.pdf`);
 
     // FR47: the lender's acceptance waits for the client's choice
     const answer = block(sent, OFFER_WORDS.answer);
@@ -465,7 +479,8 @@ test.describe.serial("matching, packaging and submit", () => {
     // with the client's choice on record, the lender's acceptance is recorded
     section = await dealPage();
     sent = sentItem(section);
-    await expect(sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` })).toContainText(OFFER_WORDS.chose);
+    await offersPhase();
+    await expect(card(EXAMPLE)).toContainText(OFFER_WORDS.chose);
     const accept = block(sent, OFFER_WORDS.answer);
     await accept.locator("summary").click();
     await accept.getByLabel(OFFER_WORDS.answerLabel).selectOption({ label: SUBMISSION_STATUS_WORDS.accepted! });
@@ -511,15 +526,12 @@ test.describe.serial("matching, packaging and submit", () => {
       `with s as (insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) select client_id, ${dealId}, id, 'Merchant cash advance', '{}', 'offer', now() from public.lenders where client_id = ${clientId} and name = 'Sample Funding (Demo)' returning id, client_id)
        insert into public.offers (client_id, submission_id, opportunity_id, amount_cents, net_disbursed_cents, total_repayment_cents) select client_id, id, ${dealId}, 4000000, 3900000, 4800000 from s returning id`,
     );
-    const section = await dealPage();
-    const item = section
-      .getByRole("list", { name: PACKAGE_WORDS.heading })
-      .getByRole("listitem")
-      .filter({ has: staff!.getByRole("heading", { name: "Sample Funding (Demo): Merchant cash advance" }) });
-    const publish = block(item, `${OFFER_WORDS.publish}: offer 1`);
+    await dealPage();
+    const shown = await offersPhase();
+    const publish = block(card("Sample Funding (Demo)"), OFFER_WORDS.publish);
     await publish.locator("summary").click();
     await publish.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
-    await expect(item.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
+    await expect(shown.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
     expect(localQuery<{ published: boolean; disclosure: boolean; reason: boolean }>(
       `select f.published_at is not null as published, f.disclosure_document_id is not null as disclosure, f.no_disclosure_reason is not null as reason from public.offers f where f.opportunity_id = ${dealId} and f.amount_cents = 4000000`,
     )).toEqual([{ published: true, disclosure: false, reason: false }]);
@@ -539,6 +551,7 @@ test.describe.serial("matching, packaging and submit", () => {
 
   test("the Closing stage shows the expected funding date (fix round 1, M11)", async () => {
     await dealPage();
+    await openMore(staff!); // F1-6a: Details is under More
     const details = staff!.getByRole("region", { name: "Details" });
     await expect(details).toContainText("Stage");
     await expect(details).not.toContainText("Expected funding date"); // not on another stage
@@ -546,11 +559,13 @@ test.describe.serial("matching, packaging and submit", () => {
       `update public.opportunities o set stage_id = s.id from public.pipeline_stages s where o.id = ${dealId} and s.pipeline_id = o.pipeline_id and s.key = 'closing' returning o.id`,
     );
     await dealPage();
+    await openMore(staff!);
     await expect(details).toContainText("Closing");
     const funding = details.locator("dt", { hasText: "Expected funding date" }).locator("xpath=following-sibling::dd[1]");
     await expect(funding).toHaveText("Not set yet");
     localQuery(`update public.opportunities set custom = custom || '{"expected_funding_on": "2026-11-02"}' where id = ${dealId} returning id`);
     await dealPage();
+    await openMore(staff!);
     await expect(funding).toHaveText("2026-11-02");
     await axe(staff!);
   });

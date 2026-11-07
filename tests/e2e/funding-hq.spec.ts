@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { FEES_COLLECTED_LABEL } from "../../src/lib/funding/hq";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
@@ -6,7 +6,7 @@ import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, PDF, openMarkFunded } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMarkFunded, openMore, openMoveForm, openPhase, PDF, phase } from "./helpers";
 import {
   assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal,
   seedFundingLenders, signedUp, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
@@ -55,7 +55,8 @@ async function open(who: keyof typeof emails, path: string) {
 }
 const dealPage = (who: keyof typeof emails = "owner") => open(who, `/clients/${clientId}/opportunities/${dealId}`);
 const hqPath = () => `/clients/${clientId}/funding`;
-const lenders = (page: Page) => page.getByRole("region", { name: "Lenders", exact: true });
+// F1-6a: the deal page is the route; the lenders, the offers and the documents are its phases (opened where a step needs one)
+const lenders = (page: Page) => phase(page, "Lenders");
 // Example Capital's submission on the deal, by the status its line starts with ("Submitted · Lender portal · …")
 const sentItem = (page: Page, status: string) =>
   lenders(page)
@@ -68,6 +69,7 @@ const block = (page: Page, item: ReturnType<typeof sentItem>, summary: string) =
 const tile = (page: Page, name: string) => page.getByRole("region", { name: "Numbers" }).getByRole("link", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\$]/g, "\\$&")}\\. `) });
 
 async function answer(page: Page, status: string) {
+  await openPhase(page, "Lenders");
   const item = sentItem(page, "(Submitted|Offer received)");
   const form = block(page, item, OFFER_WORDS.answer);
   await form.locator("summary").click();
@@ -76,8 +78,7 @@ async function answer(page: Page, status: string) {
   return form;
 }
 
-async function upload(page: Page, region: string, type: string, name: string) {
-  const documents = page.getByRole("region", { name: region });
+async function upload(documents: Locator, type: string, name: string) {
   await documents.getByText("Upload a document", { exact: true }).click();
   await documents.getByLabel("Document type").selectOption({ label: type });
   await documents.getByLabel("File", { exact: true }).setInputFiles({ name, mimeType: "application/pdf", buffer: PDF });
@@ -159,7 +160,9 @@ test.describe.serial("Funding HQ", () => {
     await expect(page.getByRole("heading", { level: 1, name: DEAL })).toBeVisible();
     dealId = Number(/\/opportunities\/(\d+)/.exec(page.url())![1]);
     await hydrated(page);
+    await openMore(page);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("New Application");
+    await openPhase(page, "Documents");
 
     // S asks for the bank statements and four authorizations, naming Example Capital in each recipient list (carry 1, Consent); the fee
     // terms are not S's to set (FX-0, FR59)
@@ -176,17 +179,18 @@ test.describe.serial("Funding HQ", () => {
     await expect(form.getByLabel("Product")).toHaveValue("Merchant cash advance");
     await form.getByRole("button", { name: "Make the link" }).click();
     await expect(form.getByRole("status")).toHaveText("Link made. Copy it from the box above: it is shown only once.");
-    const linkUrl = await page.getByRole("region", { name: "Documents" }).getByLabel("Document link").inputValue();
+    const linkUrl = await phase(page, "Documents").getByLabel("Document link").inputValue();
 
     // Dave asks for the fee terms on a link of their own, naming this client's fee: 10% of the net disbursed
     page = await dealPage();
+    await openPhase(page, "Documents");
     form = await expand(page, "Request documents");
     await form.getByRole("checkbox", { name: AUTH_KIND_LABELS.fee_terms }).check();
     await form.getByLabel("Fee (%)").fill("10");
     await form.getByLabel("A percent of").selectOption("net_disbursed");
     await form.getByRole("button", { name: "Make the link" }).click();
     await expect(form.getByRole("status")).toHaveText("Link made. Copy it from the box above: it is shown only once.");
-    const feeUrl = await page.getByRole("region", { name: "Documents" }).getByLabel("Document link").inputValue();
+    const feeUrl = await phase(page, "Documents").getByLabel("Document link").inputValue();
 
     // the client, with no login: the lender named before each tick, all five accepted, the statement uploaded
     let client = await (await browser.newContext()).newPage();
@@ -218,7 +222,7 @@ test.describe.serial("Funding HQ", () => {
 
     // FR45: Example Capital is active, and Dave puts its signed agreement in the vault and on the agreement before anything is packaged
     page = await open("owner", `/clients/${clientId}/funding/lenders/${lenderId}`);
-    await upload(page, "Agreements", "Lender agreement", "Signed with Example.pdf");
+    await upload(page.getByRole("region", { name: "Agreements" }), "Lender agreement", "Signed with Example.pdf");
     const edit = await expand(page, "Edit agreement 1");
     await edit.getByLabel("Signed agreement file").selectOption({ label: "lender-agreement-1.pdf" });
     await edit.getByRole("button", { name: "Save agreement" }).click();
@@ -231,10 +235,10 @@ test.describe.serial("Funding HQ", () => {
     page = await dealPage();
     await moveTo(page, "Matching");
     const fit = lenders(page)
-      .getByRole("region", { name: `${MATCH_WORDS.fits}: lenders` })
+      .getByRole("list", { name: "Lenders you have joined" })
       .getByRole("listitem")
       .filter({ has: page.getByText(EXAMPLE, { exact: true }) });
-    await expect(fit).toContainText(`${MATCH_WORDS.meets}: 12 months in business (needs 6)`);
+    await expect(fit).toContainText(`${MATCH_WORDS.fits}, rank 1: 12 months in business (needs 6)`);
     await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
     await expect(fit.getByRole("radio", { name: "Lender portal" })).toBeChecked();
     await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
@@ -252,8 +256,8 @@ test.describe.serial("Funding HQ", () => {
     await answer(page, SUBMISSION_STATUS_WORDS.offer!);
     await expect(sentItem(page, SUBMISSION_STATUS_WORDS.offer!).getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeFocused();
     page = await dealPage();
-    let sent = sentItem(page, SUBMISSION_STATUS_WORDS.offer!);
-    const add = block(page, sent, OFFER_WORDS.addOffer);
+    const offers = await openPhase(page, "Offers");
+    const add = block(page, offers, `${OFFER_WORDS.addOffer}: ${EXAMPLE}`);
     await add.locator("summary").click();
     await add.getByLabel("Amount", { exact: true }).fill("50000");
     await add.getByLabel("Net disbursed", { exact: true }).fill("50000");
@@ -262,15 +266,15 @@ test.describe.serial("Funding HQ", () => {
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.25 factor");
     await add.getByLabel(OFFER_WORDS.basis, { exact: true }).fill("50000");
     await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
-    await expect(sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` })).toContainText(OFFER_WORDS.draft);
-    await upload(page, "Documents", "Lender disclosure", "Example disclosure.pdf");
+    const card = offers.getByRole("article", { name: `Offer from ${EXAMPLE}` });
+    await expect(card).toContainText(OFFER_WORDS.draft);
+    await upload(await openPhase(page, "Documents"), "Lender disclosure", "Example disclosure.pdf");
     page = await dealPage();
-    sent = sentItem(page, SUBMISSION_STATUS_WORDS.offer!);
-    const publish = block(page, sent, `${OFFER_WORDS.publish}: offer 1`);
+    const publish = block(page, card, OFFER_WORDS.publish);
     await publish.locator("summary").click();
     await publish.getByLabel(OFFER_WORDS.disclosure).selectOption({ label: "lender-disclosure-1.pdf" });
     await publish.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
-    await expect(sent.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
+    await expect(offers.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
 
     // FR47: the lender's acceptance waits for the client's choice
     await expect((await answer(page, SUBMISSION_STATUS_WORDS.accepted!)).getByRole("alert")).toHaveText(CHOICE_FIRST);
@@ -293,7 +297,7 @@ test.describe.serial("Funding HQ", () => {
     await answer(page, SUBMISSION_STATUS_WORDS.accepted!);
     await expect(sentItem(page, SUBMISSION_STATUS_WORDS.accepted!).getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeFocused();
     await moveTo(page, "Closing");
-    await upload(page, "Documents", "Funding confirmation", "Funded wire.pdf");
+    await upload(await openPhase(page, "Documents"), "Funding confirmation", "Funded wire.pdf");
     page = await dealPage();
     const mark = await openMarkFunded(page);
     await expect(mark.getByLabel(MONEY_WORDS.lender)).toHaveValue(String(lenderId));
@@ -302,6 +306,7 @@ test.describe.serial("Funding HQ", () => {
     await mark.getByLabel(MONEY_WORDS.net, { exact: true }).fill("50000");
     await mark.getByRole("button", { name: MONEY_WORDS.mark }).click();
     await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toHaveText(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade} ${MONEY_WORDS.commissionMade}`);
+    await openMore(page);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
 
     // FR50: the funded figures are locked once marked

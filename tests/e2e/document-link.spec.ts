@@ -6,7 +6,7 @@ import { LINK_COPY } from "../../src/lib/funding/templates";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
 import { APP_URL } from "./app-url";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, PDF } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMore, openPhase, PDF, phase } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, signedUp, vaultObject } from "./users";
 
 // The client's document link, /d/<token> (Funding Task 12), opened in fresh browser contexts with no login. This spec's own owner (with
@@ -267,7 +267,7 @@ test.describe.serial("the document link", () => {
   async function dealPage() {
     await staff!.goto(`/clients/${clientId}/opportunities/${seeded.dealId}`);
     await hydrated(staff!);
-    return staff!.getByRole("region", { name: "Documents" });
+    return phase(staff!, "Documents"); // F1-6a: the route's Documents phase, current at Docs Needed
   }
   const requestItem = (title: string) =>
     staff!.getByRole("list", { name: "Documents asked for" }).getByRole("listitem").filter({ has: staff!.getByText(title, { exact: true }) });
@@ -304,6 +304,7 @@ test.describe.serial("the document link", () => {
       `Hi Robin, ${CLIENT} still needs 2 of 2 documents for your file.\n\nYou can upload them here: ${madeUrl}`,
     );
     await expect(documents.getByRole("button", { name: "Copy message" })).toBeVisible();
+    await openMore(staff);
     await expect(staff.getByRole("region", { name: "Tasks" })).toContainText("Documents still missing: 2 of 2");
     await axe(staff);
     const stored = localQuery<{ hashed: boolean; days: number }>(
@@ -369,6 +370,7 @@ test.describe.serial("the document link", () => {
 
   test("the reminder task stays true: one file accepted and one sent back reads Documents still missing: 1 of 2, and it is open (FR30)", async () => {
     await dealPage();
+    await openMore(staff!);
     const tasks = staff!.getByRole("region", { name: "Tasks" });
     await expect(tasks).toContainText("Documents still missing: 1 of 2");
     await expect(tasks.getByRole("button", { name: "Mark done: Documents still missing: 1 of 2" })).toBeVisible(); // open
@@ -390,7 +392,7 @@ test.describe.serial("the document link", () => {
     await client.context().close();
 
     // the data-sharing box the client agreed to in the second test
-    const given = documents.getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.data_sharing });
+    const given = (await openPhase(staff!, "Apply")).getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.data_sharing });
     await expect(given).toContainText("In force");
     await given.locator("summary", { hasText: "Revoke" }).click();
     await given.getByLabel(`Note on revoking ${AUTH_KIND_LABELS.data_sharing} (optional)`).fill("Client asked by phone");
@@ -407,7 +409,8 @@ test.describe.serial("the document link", () => {
     localQuery(
       `insert into public.authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope) select t.client_id, ${seeded.contactId}, 'texts', t.id, t.body_sha256, 'granted', '{}' from public.authorization_texts t join public.clients c on c.id = t.client_id where c.name = '${CLIENT}' and t.kind = 'texts' order by t.version desc limit 1 returning id`,
     );
-    const onDeal = (await dealPage()).getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.texts });
+    await dealPage();
+    const onDeal = (await openPhase(staff!, "Apply")).getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.texts });
     await expect(onDeal).toContainText("In force");
     await expect(onDeal.locator("summary", { hasText: "Revoke" })).toHaveCount(1);
     await staff!.goto(`/clients/${clientId}/contacts/${seeded.contactId}`);

@@ -208,12 +208,30 @@ export async function headerPanel(page: Page, title: string): Promise<Locator> {
   return panel;
 }
 
-// Task 98-3e: a lender deal's "Mark funded" is the page header's primary; its form opens in the header's panel. Opens it unless it is open.
+// A lender deal's "Mark funded" (Task 98-3e; F1-6a: in the header's ⋮ while the deal is at its marking stage, and the headline card's
+// action): its form opens in the header's panel. Opens it unless it is open.
 export async function openMarkFunded(page: Page): Promise<Locator> {
   const panel = page.getByRole("region", { name: "Mark funded", exact: true });
-  if (!(await panel.isVisible())) await page.getByRole("button", { name: "Mark funded", exact: true }).click();
+  if (!(await panel.isVisible())) await menuAction(page, /^More actions for /, "Mark funded");
   await expect(panel).toBeVisible();
   return panel;
+}
+
+// F1-6a: a phase of the funding deal page (the route, spec §17.1) by its area ("Lenders"): a region named "Phase 4 of 6, Lenders…".
+export const phase = (page: Page, area: string) => page.getByRole("region", { name: new RegExp(`^Phase [1-6] of 6, ${area}(,|:|$)`) });
+// The phase, opened by its Open button unless it is open already (the current phase, and one that holds something for a person, are).
+export async function openPhase(page: Page, area: string): Promise<Locator> {
+  const region = phase(page, area);
+  const open = region.getByRole("button", { name: `Open ${area}`, exact: true });
+  if ((await open.count()) > 0) await open.click();
+  await expect(open).toHaveCount(0);
+  return region;
+}
+// F1-6a: More, under the funding deal page's phases (Details, Tasks, Appointments, Invoices, Custom fields, History), opened.
+export async function openMore(page: Page): Promise<void> {
+  const toggle = page.getByRole("region", { name: "More", exact: true }).getByRole("button", { expanded: false });
+  if ((await toggle.count()) > 0) await toggle.click();
+  await expect(page.getByRole("region", { name: "Tasks", exact: true })).toBeVisible();
 }
 
 // The disclosure with this summary, opened. Forms in the settings screens start closed; their summaries are unique on a page.

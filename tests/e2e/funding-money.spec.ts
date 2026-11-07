@@ -4,7 +4,7 @@ import { dayWords } from "../../src/lib/funding/lenders";
 import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
 import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMoveForm, openMarkFunded } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openMore, openMoveForm, openPhase } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFeeConsent, seedFundingLenders, signedUp,
   storeFundingConfirmation,
@@ -100,7 +100,9 @@ test.describe.serial("money on the deal", () => {
     const funding = await stageOptions(page);
     expect(funding).toContain("Closing");
     expect(funding).not.toContain("Funded");
-    // Task 36 (FR58): a business funding deal shows the readiness checklist, its business lane, under the label word for word
+    // Task 36 (FR58): a business funding deal shows the readiness checklist, its business lane, under the label word for word (F1-6a: in
+    // the Review phase, behind this deal's current phase, so opened first)
+    await openPhase(page, "Review");
     const readiness = page.getByRole("region", { name: READINESS_WORDS.title });
     await expect(readiness).toContainText(READINESS_LABEL);
     await expect(readiness.getByRole("heading", { level: 3 }).filter({ hasText: /^Business: \d+ of 6 ready$/ })).toHaveCount(1);
@@ -119,8 +121,8 @@ test.describe.serial("money on the deal", () => {
 
   test("Mark funded at Closing creates the To invoice fee of $5,000.00 on a $50,000 deal", async () => {
     const page = await dealPage("owner", deals.bakery);
-    // Task 98-3e (98-2 carry): Mark funded is the funding deal's one primary action, the header's, pinned on a phone
-    await expect(page.locator('[data-slot="page-header"] [data-pinned-bar]')).toHaveText([MONEY_WORDS.markFunded]);
+    // F1-6a: Mark funded is the headline card's action at Closing (a link that opens the header's panel), and in the header's ⋮
+    await expect(page.getByRole("link", { name: MONEY_WORDS.markFunded, exact: true }).first()).toHaveAttribute("href", "#panel-funded");
     // the lender's confirmation is not in the vault yet: CR025 in words, focus kept in the form
     let form = await markFunded(page, "50,000.00", "50000");
     const refused = form.getByRole("alert");
@@ -132,8 +134,9 @@ test.describe.serial("money on the deal", () => {
     const done = page.getByRole("status").filter({ hasText: MONEY_WORDS.marked });
     await expect(done).toHaveText(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade} ${MONEY_WORDS.commissionMade}`);
     await expect(done).toBeFocused();
+    await openMore(page);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
-    await expect(page.getByRole("button", { name: MONEY_WORDS.markFunded, exact: true })).toHaveCount(0); // the deal is won: no form
+    await expect(page.getByRole("link", { name: MONEY_WORDS.markFunded, exact: true })).toHaveCount(0); // the deal is won: no form
     // fix round 1, M1: the move form follows the deal to Funded, so one click cannot send it back to Closing
     await expect((await openMoveForm(page)).getByLabel("Move to stage").locator("option:checked")).toHaveText("Funded");
     await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
@@ -162,6 +165,7 @@ test.describe.serial("money on the deal", () => {
 
   test("staff without the money grant sees no Money section", async () => {
     const page = await dealPage("staff", deals.bakery);
+    await openMore(page);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
     await expect(page.getByRole("region", { name: MONEY_WORDS.section })).toHaveCount(0);
     // the page (its HTML and the server component payload in it) carries no fee or commission value at all
