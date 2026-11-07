@@ -98,9 +98,9 @@ function openZone(): string {
   return zone;
 }
 
-// A funding client (status-only, F rule 14) with a deal pipeline of its own.
-async function fundingClient(name: string) {
-  const c = await client(name, { pack_key: "funding" });
+// A funding client (status-only, F rule 14) with a deal pipeline of its own; or a credit-repair one, the other status-only pack.
+async function fundingClient(name: string, pack: "funding" | "credit-repair" = "funding") {
+  const c = await client(name, { pack_key: pack });
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "business_funding", name: "Business funding", position: 0 }).select("id").single(), "make a pipeline");
   const stages = ok(
     await admin
@@ -601,8 +601,10 @@ test("a funding deal's Tier 2 checklist waits for verified tradelines", async ()
   ]);
 });
 
-test("a contact named Claude still gets a funding status message", async () => {
-  const c = await fundingClient("Northwind Funding");
+// Task F1-1 (funding spec §10): a funding client's workflow texts never go by text (below), so the copy rule (the step's own text, never
+// the rendered one) is shown on the other status-only pack, whose texts are as before
+test("a contact named Claude still gets a status-only client's status message", async () => {
+  const c = await fundingClient("Northwind Credit", "credit-repair");
   ok(await admin.from("messaging_settings").insert({ client_id: c.id, sms_provider: "ghl", a2p_status: "approved", a2p_provider: "ghl" }).select("client_id"), "text through GHL");
   const { workflowId } = await publishWorkflow(
     fx,
@@ -615,9 +617,35 @@ test("a contact named Claude still gets a funding status message", async () => {
   const sms = fakeSms();
   await tick({ providers: { sms: sms.sender } });
   // the step's own text is clean; the rendered text holds "Claude" and still goes, to the number the gate checked, as a first text
-  const body = "Northwind Funding: Hi Claude, your file moved to the next step. Reply STOP to opt out.";
+  const body = "Northwind Credit: Hi Claude, your file moved to the next step. Reply STOP to opt out.";
   expect(sms.sent).toEqual([{ to: "+12125550188", body }]);
   expect(ok(await admin.from("messages").select("status, body, channel").eq("client_id", c.id).single(), "read the message")).toEqual({ status: "sent", body, channel: "sms" });
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+// Task F1-1 (funding spec §10): a funding client's texts are status updates and appointment reminders from their client-message templates
+// only; a workflow's status text, consent and all, goes by its email instead (FUNDING_TEXT_NOT_ALLOWED), without a footer while the broker
+// profile has no address
+test("a funding workflow's status text goes by its email instead", async () => {
+  const c = await fundingClient("Northwind Funding");
+  ok(await admin.from("messaging_settings").insert({ client_id: c.id, sms_provider: "ghl", a2p_status: "approved", a2p_provider: "ghl", email_provider: "gmail" }).select("client_id"), "text through GHL");
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow([created], [{
+      id: "n_text0001", type: "action", kind: "send_sms", purpose: "transactional", content_class: "status",
+      params: { body: "Hi {{contact.first_name}}, your file moved to the next step.", email_fallback: { subject: "Your file", body: "Hi {{contact.first_name}}, your file moved to the next step." } },
+    }]),
+  );
+  const contactId = await contact(c.id, { first_name: "Dana", phone: "+12125550189", email: "dana@example.test", timezone: openZone() });
+  ok(await admin.from("consents").insert({ client_id: c.id, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "test" }).select("id"), "record consent");
+  ok(await admin.from("opportunities").insert({ client_id: c.id, pipeline_id: c.pipelineId, stage_id: c.openStage, contact_id: contactId, name: "Line of credit" }).select("id"), "make a deal");
+  const [sms, mail] = [fakeSms(), fakeEmail()];
+  await tick({ providers: { sms: sms.sender, email: mail.sender } });
+  expect(sms.sent).toEqual([]);
+  expect(mail.sent).toEqual([{ to: "dana@example.test", subject: "Your file", body: "Hi Dana, your file moved to the next step." }]);
+  expect(ok(await admin.from("enrollment_events").select("kind, reason_code").eq("enrollment_id", (await runOf(workflowId)).id).eq("kind", "blocked"), "read the run log"))
+    .toEqual([{ kind: "blocked", reason_code: "FUNDING_TEXT_NOT_ALLOWED" }]);
   expect((await runOf(workflowId)).status).toBe("completed");
 });
 
