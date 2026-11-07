@@ -93,32 +93,18 @@ test("the send carries the queued row's template key, by text and by email (§10
   expect(sent.calls.map((m) => [m.channel, m.queuedTemplate])).toEqual([["sms", "appointment_reminder"], ["email", "appointment_reminder"]]);
 });
 
-test("a funding client's email ends with its footer; the text does not carry it", async () => {
-  const { db, rpcs } = recordingDb();
-  sent.answers.push(noText, { ok: true, status: "sent", messageId: 32 });
-  expect(await sendClientMessage({ db, providers: {}, client: { ...client, footer: FOOTER } }, row())).toBe("sent");
-  expect(String(sent.calls[0]!.body)).not.toContain(FOOTER);
-  expect(sent.calls[1]!.body).toBe(`Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.\n\n${FOOTER}`);
-  expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
-});
-
-test("with no address the email still goes, without the line, and the owners are told; a text that went tells nobody", async () => {
-  const { db, rpcs } = recordingDb(null);
-  sent.answers.push({ ok: true, status: "sent", messageId: 33 });
-  expect(await sendClientMessage({ db, providers: {}, client: { ...client, footer: null } }, row())).toBe("sent");
-  expect(sent.calls[0]!.body).toBe("Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.");
-  expect(rpcs.map((r) => r.name)).toEqual(["engine_owners_and_admins", "notification_add", "client_message_done"]);
-
-  const texted = recordingDb();
-  sent.answers.push({ ok: true, status: "sent", messageId: 34 });
-  expect(await sendClientMessage({ db: texted.db, providers: {}, client: { ...client, footer: null } }, row())).toBe("sent");
-  expect(texted.rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
-});
-
-test("a credit-repair client's email is as before: no footer, no alert", async () => {
-  const { db, rpcs } = recordingDb(null);
-  sent.answers.push({ ok: true, status: "sent", messageId: 35 });
-  await sendClientMessage({ db, providers: {}, client: { ...client, packKey: "credit-repair", footer: null } }, row());
-  expect(sent.calls[0]!.body).toBe("Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.");
-  expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+// Ruling EN650: the footer is sendOneOff's, for every email a funding client sends through it, so a client message hands it the plain text
+// and gets one footer, never two (tests/unit/funding/one-off-footer.test.ts runs the real send)
+test("a client message hands sendOneOff the plain text by text and by email, and tells nobody itself", async () => {
+  for (const footer of [FOOTER, null]) {
+    sent.calls = [];
+    const { db, rpcs } = recordingDb();
+    sent.answers.push(noText, { ok: true, status: "sent", messageId: 32 });
+    expect(await sendClientMessage({ db, providers: {}, client: { ...client, footer } }, row())).toBe("sent");
+    expect(sent.calls.map((m) => m.body)).toEqual([
+      "Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.",
+      "Hi Ana, Trifecta Funding has an update on your file. Reply to this message or call us to go over it.",
+    ]);
+    expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+  }
 });
