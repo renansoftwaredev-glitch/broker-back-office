@@ -553,15 +553,17 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       dealStatus: deal.status,
       timeZone: client.timezone,
       first,
+      hasContact: deal.contact_id !== null,
       business,
       phone: contact?.phone ? formatPhone(contact.phone) : null,
       hasEmail: !!contact?.email && deal.contact_id !== null,
       custom,
       grants: grantRows,
-      requests: (link?.links ?? []).filter((l) => l.state !== "off").flatMap((l) => l.document_requests.map((q) => ({ status: q.status, title: q.title ?? q.kind }))),
+      requests: (link?.links ?? []).filter((l) => l.state !== "off").flatMap((l) => l.document_requests.map((q) => ({ kind: q.kind, status: q.status, title: q.title }))),
       numbers: pipelineKey === "business_funding" && numberKeys.length > 0 ? { typed: numbersTyped, total: numberKeys.length } : null,
+      checklistReady: null,
       hub: lenderHub,
-      fits: joined.filter((m) => m.result.kind === "fits").map((m) => m.name),
+      lenders: joined.map((m) => ({ name: m.name, fits: m.result.kind === "fits", declined: m.declined, open: m.openStatus !== null })),
       submissions: submissions.map((s) => ({
         lender: lenders.find((l) => l.id === s.lender_id)?.name ?? "A lender",
         status: s.status,
@@ -571,17 +573,19 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       })),
       mark: mark.state,
       feeToInvoice: money ? fee?.status === "to_invoice" : null,
+      smsConsent: null,
+      smsDnd: false,
     });
     const current = dealPhase(records, fromStage);
     const hf = { ...f, phase: current, status: clientPhase(records, fromStage).status };
-    const stops = routeStops(current, needs, records.markedFunded);
+    const stops = routeStops(current, needs, { funded: records.markedFunded });
     const lines = phaseLines(hf);
     const top = headline(hf);
     const consent = texts
       ? `Status updates may also go by text: ${who} agreed on ${dayWords(localDate(new Date(texts.captured_at), client.timezone))}.`
       : `Funding updates go by email or a call. ${cap(who)} has not agreed to texts.`;
 
-    const docs = f.documents;
+    const docs = { asked: f.documents.items.length, accepted: f.documents.items.filter((i) => i.accepted).length, received: f.documents.received };
     const inHand = f.offers.filter((o) => o.published && !o.offLink && o.choice !== "declined");
     const most = inHand.filter((o) => o.netCents !== null).toSorted((a, b) => b.netCents! - a.netCents!)[0];
     const firstShown = submissions
@@ -845,6 +849,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         hrefs={{
           call: contact?.phone ? `tel:${contact.phone}` : null,
           email: contact?.email && deal.contact_id ? `/clients/${clientId}/contacts/${deal.contact_id}#panel-message` : null,
+          programs: `/clients/${clientId}/funding/programs`,
         }}
         current={current}
         stops={stops}

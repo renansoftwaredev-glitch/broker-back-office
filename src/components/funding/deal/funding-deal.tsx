@@ -14,7 +14,7 @@ export function FundingDeal({ header, rail, headline, hrefs, current, stops, lin
   header: ReactNode;
   rail: ReactNode;
   headline: { sentence: string[]; facts: Part[][]; actions: HeadlineAction[] };
-  hrefs: { call: string | null; email: string | null };
+  hrefs: { call: string | null; email: string | null; programs: string };
   current: Phase | null;
   stops: { phase: Phase; state: StopState; open: boolean }[];
   lines: ReturnType<typeof phaseLines>;

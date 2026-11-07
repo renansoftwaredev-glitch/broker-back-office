@@ -66,6 +66,9 @@ export function clientPhase(r: FileRecords, stage: Phase | null): { status: Clie
 
 const at = (p: Phase) => PHASES.indexOf(p);
 
+// stub (fix round 1, failing first)
+export const fileStagePhase = (pipeline: string, key: string, _kind: string, _order: { key: string; kind: string }[]): Phase | null => stagePhase(pipeline, key);
+
 // The deal page's current phase: the records first, a phase they prove done handing over to the next one; a stage the staff moved further
 // on wins, so a phase they work in is never ahead of the route (the stage rail above still shows the stage itself). null: lost.
 export function dealPhase(r: FileRecords, stage: Phase | null): Phase | null {
@@ -120,12 +123,13 @@ export function phaseNeeds(r: {
 }
 
 // done: a tick; current: its number in a brass ring; needs: an amber ring; later: a dashed ring; closed: a lost file's grey stop.
-export type StopState = "done" | "current" | "needs" | "later" | "closed";
+export type StopState = "done" | "current" | "needs" | "later" | "closed" | "passed";
 
 // The current phase is open. Any other phase that holds something for a person is open and "needs you": behind it as §17.0 says, and
 // ahead of it too, so no work waits out of reach (an offer recorded while the file is still in Lenders). Otherwise a phase folds to one
 // line. A funded file's Funded stop is done. A lost file has no current stop; every stop is closed and folded.
-export function routeStops(current: Phase | null, needs: Needs, funded: boolean): { phase: Phase; state: StopState; open: boolean }[] {
+export function routeStops(current: Phase | null, needs: Needs, proved: Needs): { phase: Phase; state: StopState; open: boolean }[] {
+  const funded = proved.funded === true; // stub (fix round 1, failing first)
   return PHASES.map((phase) => {
     if (current === null) return { phase, state: "closed", open: false };
     if (phase === current) return { phase, state: funded && phase === "funded" ? "done" : "current", open: true };

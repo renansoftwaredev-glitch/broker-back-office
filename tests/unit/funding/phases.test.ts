@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
-  CLIENT_STOPS, clientPhase, clientStop, clientStopWords, dealPhase, type FileRecords, type Phase, PHASE_STAGES, phaseNeeds, PHASES, routeStops,
-  stagePhase,
+  CLIENT_STOPS, clientPhase, clientStop, clientStopWords, dealPhase, type FileRecords, fileStagePhase, type Phase, PHASE_STAGES, phaseNeeds, PHASES,
+  routeStops, stagePhase,
 } from "@/lib/funding/phases";
 
 // F1-6a (spec §17.0, §13.3): the route's six phases over both funding pipelines, the client's phase from the records first, the client's
@@ -80,8 +80,34 @@ describe("clientPhase: the records first, the stage as the fallback (§13.3)", (
     expect(clientPhase({ ...none, lost: true, markedFunded: true, offerPublished: true }, null)).toEqual({ status: "lost", phase: null, done: false });
   });
 
-  test("no record and no phase from the stage (a lost stage): lost", () => {
-    expect(clientPhase(none, null)).toEqual({ status: "lost", phase: null, done: false });
+  // fix round 1 (EN654 (e), review I7): no phase from the stage is never "closed"; only a lost stage is
+  test("no phase from the stage: the records' phase, else Apply, never lost", () => {
+    expect(clientPhase(none, null)).toEqual({ status: "stage", phase: "apply", done: false });
+    expect(clientPhase({ ...none, submissionSent: true }, null)).toEqual({ status: "lenders", phase: "lenders", done: false });
+    expect(dealPhase({ ...none, offerPublished: true }, null)).toBe("offers");
+    expect(dealPhase(none, null)).toBe("apply");
+  });
+});
+
+// fix round 1 (EN654 (e), review I7): a stage a client added to a funding pipeline
+describe("fileStagePhase: the phase of a stage the map does not name", () => {
+  const order = pipeline("business_funding").map(({ key, kind }) => ({ key, kind }));
+  const withStage = (after: string, key: string, kind: Stage["kind"]) => {
+    const at = order.findIndex((s) => s.key === after);
+    return [...order.slice(0, at + 1), { key, kind }, ...order.slice(at + 1)];
+  };
+  test("a known stage keeps its phase; a lost stage has none", () => {
+    expect(fileStagePhase("business_funding", "matching", "open", order)).toBe("lenders");
+    expect(fileStagePhase("business_funding", "changed_mind", "lost", order)).toBeNull();
+    expect(fileStagePhase("business_funding", "did_not_finish", "lost", withStage("funded", "did_not_finish", "lost"))).toBeNull();
+  });
+  test("an unknown open stage takes the phase of the nearest known stage before it", () => {
+    expect(fileStagePhase("business_funding", "waiting_on_bank", "open", withStage("submitted", "waiting_on_bank", "open"))).toBe("lenders");
+    expect(fileStagePhase("business_funding", "intro_call", "open", [{ key: "intro_call", kind: "open" }, ...order])).toBe("apply");
+  });
+  test("an unknown won stage is Funded; an unknown lost stage has none", () => {
+    expect(fileStagePhase("business_funding", "paid_out", "won", withStage("funded", "paid_out", "won"))).toBe("funded");
+    expect(fileStagePhase("business_funding", "ghosted", "lost", withStage("funded", "ghosted", "lost"))).toBeNull();
   });
 });
 
@@ -144,12 +170,19 @@ describe("what needs a person, per phase (§17.0)", () => {
 });
 
 describe("open or folded (§17.0)", () => {
-  const at = (current: Phase | null, needs: Partial<Record<Phase, boolean>> = {}, funded = false) =>
-    Object.fromEntries(routeStops(current, needs, funded).map((s) => [s.phase, `${s.state}${s.open ? " open" : ""}`]));
+  const all: Partial<Record<Phase, boolean>> = { apply: true, documents: true, review: true, lenders: true, offers: true, funded: false };
+  const at = (current: Phase | null, needs: Partial<Record<Phase, boolean>> = {}, proved: Partial<Record<Phase, boolean>> = all) =>
+    Object.fromEntries(routeStops(current, needs, proved).map((s) => [s.phase, `${s.state}${s.open ? " open" : ""}`]));
 
-  test("the current phase is open; behind it done and folded; ahead not yet and folded", () => {
+  test("the current phase is open; behind it done (proved) and folded; ahead not yet and folded", () => {
     expect(at("lenders")).toEqual({
       apply: "done", documents: "done", review: "done", lenders: "current open", offers: "later", funded: "later",
+    });
+  });
+  // fix round 1 (EN654 (a), review I3): the tick only where the records prove the phase
+  test("a phase behind that the records do not prove is passed, folded", () => {
+    expect(at("lenders", {}, { documents: true })).toEqual({
+      apply: "passed", documents: "done", review: "passed", lenders: "current open", offers: "later", funded: "later",
     });
   });
   test("a phase behind that holds something for a person stays open and needs you", () => {
@@ -160,7 +193,7 @@ describe("open or folded (§17.0)", () => {
   test("a phase ahead that holds something for a person opens too, so no work is out of reach", () => {
     expect(at("lenders", { offers: true }).offers).toBe("needs open");
   });
-  test("a funded file: Funded is done and open", () => expect(at("funded", {}, true).funded).toBe("done open"));
+  test("a funded file: Funded is done and open", () => expect(at("funded", {}, { ...all, funded: true }).funded).toBe("done open"));
   test("a lost file: every stop closed and folded, none current", () => {
     expect(Object.values(at(null, { documents: true }))).toEqual(Array(6).fill("closed"));
   });

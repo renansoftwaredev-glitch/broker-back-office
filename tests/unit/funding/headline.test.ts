@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { factsText, headline, type HeadlineFacts, phaseLines } from "@/lib/funding/headline";
+import { consentLine, factsText, headline, type HeadlineFacts, mostCash, phaseLines } from "@/lib/funding/headline";
 import { PHASES } from "@/lib/funding/phases";
 
 // F1-6a (spec §17.1 item 2): the headline card's sentence, facts line and actions from today's records, and each phase's line on the route
@@ -12,16 +12,18 @@ const base: HeadlineFacts = {
   status: "stage",
   stageName: "Docs Needed",
   first: "Dana",
+  hasContact: true,
   business: "Brightline Plumbing LLC",
   amountCents: 6_000_000,
   phone: "(407) 555-0186",
   hasEmail: true,
   signedOn: null,
   grants: [],
-  documents: { asked: 0, accepted: 0, received: 0, titles: [] },
+  documents: { received: 0, items: [] },
   numbers: { typed: 0, total: 6 },
   hub: true,
   fits: [],
+  declined: [],
   packaged: [],
   open: [],
   sent: { names: [], firstOn: null },
@@ -30,8 +32,14 @@ const base: HeadlineFacts = {
   mark: "hidden",
   fundedOn: null,
   feeToInvoice: null,
+  textsSince: null,
 };
 const f = (over: Partial<HeadlineFacts>): HeadlineFacts => ({ ...base, ...over });
+// `asked` items, the first `accepted` of them accepted, and `received` files in to look at
+const docs = (asked: number, accepted: number, received: number): HeadlineFacts["documents"] => ({
+  received,
+  items: Array.from({ length: asked }, (_, i) => ({ title: `Item ${i + 1}`, accepted: i < accepted })),
+});
 const offer = (lender: string, over: Partial<HeadlineFacts["offers"][number]> = {}): HeadlineFacts["offers"][number] => ({
   lender,
   netCents: null,
@@ -55,9 +63,9 @@ describe("the sentence and its actions, one row at a time", () => {
 
   test("Documents: none asked, some to go, some in to accept", () => {
     expect(said(f({}))).toEqual({ sentence: "No documents asked yet. Request them next.", actions: ["documents: Request documents"] });
-    expect(said(f({ documents: { asked: 5, accepted: 1, received: 1, titles: [] } })).sentence).toBe("3 documents to go. Dana uploads next.");
-    expect(said(f({ documents: { asked: 2, accepted: 0, received: 1, titles: [] } })).sentence).toBe("1 document to go. Dana uploads next.");
-    expect(said(f({ documents: { asked: 3, accepted: 1, received: 2, titles: [] } }))).toEqual({
+    expect(said(f({ documents: docs(5, 1, 1) })).sentence).toBe("3 documents to go. Dana uploads next.");
+    expect(said(f({ documents: docs(2, 0, 1) })).sentence).toBe("1 document to go. Dana uploads next.");
+    expect(said(f({ documents: docs(3, 1, 2) }))).toEqual({
       sentence: "2 documents in. Accept them next.",
       actions: ["documents: Check the documents"],
     });
@@ -186,14 +194,14 @@ describe("each phase's line on the route and folded", () => {
       f({
         signedOn: "2026-10-30",
         grants: [{ label: "Application authorization", on: "2026-10-30" }, { label: "Sharing with lenders", on: "2026-10-29" }],
-        documents: { asked: 7, accepted: 7, received: 0, titles: ["Bank statements", "ID", "Articles"] },
+        documents: { received: 0, items: [{ title: "Bank statements", accepted: true }, { title: "ID", accepted: true }, { title: "Articles", accepted: true }] },
         numbers: { typed: 4, total: 6 },
         sent: { names: ["Harbor", "Pinecrest", "Bayview"], firstOn: "2026-11-03" },
         offers: [offer("Harbor"), offer("Pinecrest"), offer("Bayview", { published: false })],
       }),
     );
     expect(lines.apply).toMatchObject({ stop: "Signed Oct 30, 2026", folded: "Dana gave application authorization and sharing with lenders, the latest on Oct 30, 2026." });
-    expect(lines.documents).toMatchObject({ stop: "7 of 7 accepted", folded: "7 of 7 accepted: Bank statements, ID, Articles." });
+    expect(lines.documents).toMatchObject({ stop: "3 of 3 accepted", folded: "3 of 3 accepted: Bank statements, ID, Articles." });
     expect(lines.review).toMatchObject({ stop: "4 of 6 numbers typed", folded: "4 of 6 statement numbers typed." });
     expect(lines.lenders).toMatchObject({ stop: "Sent to 3 · Nov 3, 2026", folded: "Sent to Harbor, Pinecrest and Bayview." });
     expect(lines.offers).toMatchObject({ stop: "2 on Dana's link · 1 waiting", folded: "3 offers recorded, 2 on Dana's link." });
@@ -228,11 +236,81 @@ describe("each phase's line on the route and folded", () => {
   });
 });
 
+// ---------------------------------------------------------------- fix round 1 (EN654)
+
+describe("fix round 1: the rows and lines the review asked for", () => {
+  test("I2: every lender that had the file declined and none fits: find more lenders", () => {
+    expect(said(f({ phase: "lenders", sent: { names: ["Harbor", "Pinecrest"], firstOn: "2026-11-03" }, declined: ["Harbor", "Pinecrest"] }))).toEqual({
+      sentence: "2 lenders declined. Find more lenders next.",
+      actions: ["programs: See the programs to join"],
+    });
+    expect(said(f({ phase: "offers", sent: { names: ["Harbor"], firstOn: "2026-11-03" }, declined: ["Harbor"] })).sentence).toBe("1 lender declined. Find more lenders next.");
+    // a lender that still fits comes first
+    expect(said(f({ phase: "lenders", declined: ["Harbor"], fits: ["Pinecrest"] })).sentence).toBe("1 lender fits. Send the file next.");
+  });
+
+  test("m2: the client turned down every offer in hand: find the next lender", () => {
+    expect(said(f({ phase: "offers", open: ["Harbor"], offers: [offer("Harbor", { choice: "declined" })] }))).toEqual({
+      sentence: "Dana turned down Harbor's offer. Find the next lender.",
+      actions: ["lenders: See who fits"],
+    });
+    expect(said(f({ phase: "offers", open: ["Harbor"], offers: [offer("Harbor", { choice: "declined" }), offer("Bayview", { choice: "declined" })] })).sentence).toBe(
+      "Dana turned down 2 offers. Find the next lender.",
+    );
+  });
+
+  test("m3: an ask of $0 is no fact", () => expect(factsText(headline(f({ amountCents: 0 })).facts)).toBe(""));
+
+  test("m4: the folded Documents line names what is accepted and what is to come", () => {
+    const items = [{ title: "Bank statements", accepted: true }, { title: "ID", accepted: false }, { title: "Lease", accepted: false }];
+    expect(phaseLines(f({ documents: { received: 0, items } })).documents.folded).toBe("1 of 3 accepted (Bank statements); ID and Lease to come.");
+    expect(phaseLines(f({ documents: { received: 0, items: items.map((i) => ({ ...i, accepted: false })) } })).documents.folded).toBe(
+      "0 of 3 accepted; Bank statements, ID and Lease to come.",
+    );
+  });
+
+  test("m5: a lost file's Funded phase says it closed before funding", () => {
+    expect(phaseLines(f({ phase: null, status: "lost", stageName: "Changed Mind" })).funded).toMatchObject({ folded: "Closed before funding.", opens: null });
+  });
+
+  test("a stop passed without its record says so", () => {
+    const lines = phaseLines(f({ documents: docs(3, 1, 0), numbers: { typed: 2, total: 6 } }));
+    expect(PHASES.map((p) => lines[p].passed)).toEqual([
+      "Passed without a signed application",
+      "Passed with 1 of 3 accepted",
+      "Passed with 2 of 6 numbers typed",
+      "Passed with nothing sent",
+      "Passed with no offer on the link",
+      null,
+    ]);
+    expect(phaseLines(f({ numbers: null })).review.passed).toBe("Passed before the checklist was ready");
+    expect(phaseLines(f({})).documents.passed).toBe("Passed with nothing asked");
+  });
+
+  test("the most cash: the largest net among the offers in the client's hand", () => {
+    expect(mostCash(f({ offers: [offer("Harbor", { netCents: 5_880_000 }), offer("Bayview", { netCents: 6_000_000, published: false }), offer("Pine", { netCents: 4_900_000 })] }))).toMatchObject({
+      lender: "Harbor",
+      netCents: 5_880_000,
+    });
+    expect(mostCash(f({ offers: [offer("Harbor", { netCents: 5_880_000, choice: "declined" })] }))).toBeNull();
+  });
+});
+
+// EN654 (d): the contact line reads the consent the send gate reads (a text needs the contact's text consent in force)
+describe("the contact line", () => {
+  test("text consent in force, none, and no contact", () => {
+    expect(consentLine({ first: "Dana", hasContact: true, textsSince: "2026-10-30" })).toBe("Status updates may also go by text: Dana agreed on Oct 30, 2026.");
+    expect(consentLine({ first: "Dana", hasContact: true, textsSince: null })).toBe("Funding updates go by email or a call. Dana has not agreed to texts.");
+    expect(consentLine({ first: "", hasContact: true, textsSince: null })).toBe("Funding updates go by email or a call. The client has not agreed to texts.");
+    expect(consentLine({ first: "", hasContact: false, textsSince: null })).toBe("No contact on this deal yet.");
+  });
+});
+
 test("every sentence, fact, action and line passes the claims check", () => {
   const cases: HeadlineFacts[] = [
     f({ phase: "apply" }),
     f({}),
-    f({ documents: { asked: 3, accepted: 0, received: 3, titles: ["Bank statements"] } }),
+    f({ documents: docs(3, 0, 3) }),
     f({ phase: "review" }),
     f({ phase: "review", numbers: null }),
     f({ phase: "lenders", fits: ["Harbor"] }),
@@ -243,11 +321,16 @@ test("every sentence, fact, action and line passes the claims check", () => {
     f({ phase: "funded", mark: "waiting" }),
     f({ phase: "funded", status: "funded", fundedOn: "2026-11-20", feeToInvoice: true }),
     f({ phase: null, status: "lost", stageName: "Not Qualified" }),
+    f({ phase: "lenders", sent: { names: ["Harbor"], firstOn: "2026-11-03" }, declined: ["Harbor"] }),
+    f({ phase: "offers", open: ["Harbor"], offers: [offer("Harbor", { choice: "declined" })] }),
   ];
   for (const c of cases) {
     const h = headline(c);
     const lines = phaseLines(c);
-    const all = [...h.sentence, factsText(h.facts), ...h.actions.map((a) => a.label), ...PHASES.flatMap((p) => [lines[p].stop, lines[p].folded, lines[p].opens ?? ""])];
+    const all = [
+      ...h.sentence, factsText(h.facts), ...h.actions.map((a) => a.label), ...PHASES.flatMap((p) => [lines[p].stop, lines[p].folded, lines[p].opens ?? "", lines[p].passed ?? ""]),
+      consentLine({ first: c.first, hasContact: true, textsSince: "2026-10-30" }), consentLine({ first: c.first, hasContact: true, textsSince: null }),
+    ];
     expect(all.flatMap((t) => claimProblems(t)), all.join(" | ")).toEqual([]);
   }
 });

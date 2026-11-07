@@ -2,7 +2,7 @@
 // page loads the rows; this only reads them. Dates come in as stored (timestamps, or "YYYY-MM-DD" for date fields) and leave as the
 // client's own calendar days.
 import type { HeadlineFacts } from "@/lib/funding/headline";
-import { type FileRecords, type Needs, phaseNeeds } from "@/lib/funding/phases";
+import { type FileRecords, type Needs, type Phase, phaseNeeds } from "@/lib/funding/phases";
 import { localDate } from "@/lib/time";
 
 const FINAL: readonly string[] = ["declined", "funded", "withdrawn"];
@@ -21,25 +21,29 @@ export type RouteInput = {
   dealStatus: string; // open, won or lost
   timeZone: string;
   first: string;
+  hasContact: boolean;
   business: string;
   phone: string | null;
   hasEmail: boolean;
   custom: Record<string, unknown>;
   grants: { kind: string; label: string; captured_at: string; inForce: boolean }[]; // newest first
-  requests: { status: string; title: string }[]; // on the links still on
+  requests: { kind: string; status: string; title: string | null }[]; // on the links still on
   numbers: { typed: number; total: number } | null;
+  checklistReady: boolean | null; // personal funding's readiness checklist, every lane ready; null without it
   hub: boolean;
-  fits: string[];
+  lenders: { name: string; fits: boolean; declined: boolean; open: boolean }[]; // the joined lenders, best first
   submissions: RouteSubmission[]; // newest first
   mark: "form" | "waiting" | "hidden";
   feeToInvoice: boolean | null;
+  smsConsent: { status: string; captured_at: string } | null; // the contact's newest text consent for status messages
+  smsDnd: boolean; // Do not disturb on for texts
 };
 
 const unique = (names: string[]) => [...new Set(names)];
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const cents = (v: unknown) => (Number.isSafeInteger(v) ? (v as number) : null);
 
-export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs; facts: Omit<HeadlineFacts, "phase" | "status"> } {
+export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs; proved: Record<Phase, boolean>; facts: Omit<HeadlineFacts, "phase" | "status"> } {
   const day = (iso: string) => localDate(new Date(iso), i.timeZone);
   const inForce = i.grants.filter((g) => g.inForce);
   const application = inForce.find((g) => g.kind === "application");
@@ -47,7 +51,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
   const sent = subs.filter((s) => s.submitted_at !== null);
   const offers = subs.flatMap((s) => s.offers.map((o) => ({ s, o })));
   const accepted = subs.find((s) => s.status === "accepted" || s.status === "funded") ?? offers.find(({ o }) => o.client_choice === "accepted")?.s ?? null;
-  const asked = i.requests;
+  const asked = i.requests.map((q) => ({ status: q.status, title: q.title ?? q.kind }));
   const accept = (status: string) => status === "accepted" || status === "done"; // an authorization asked on the link is "done" once given
   const firstSent = sent.map((s) => s.submitted_at!).sort()[0] ?? null;
   return {
@@ -60,6 +64,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       itemsAccepted: asked.length > 0 && asked.every((q) => accept(q.status)),
       applicationSigned: application !== undefined,
     },
+    proved: { apply: false, documents: false, review: false, lenders: false, offers: false, funded: false }, // stub (fix round 1)
     needs: phaseNeeds({
       requests: asked,
       submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
@@ -67,21 +72,18 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
     facts: {
       stageName: i.stage.name,
       first: i.first,
+      hasContact: i.hasContact,
       business: i.business,
       amountCents: cents(i.custom.amount_requested),
       phone: i.phone,
       hasEmail: i.hasEmail,
       signedOn: application ? day(application.captured_at) : null,
       grants: inForce.map((g) => ({ label: g.label, on: day(g.captured_at) })),
-      documents: {
-        asked: asked.length,
-        accepted: asked.filter((q) => accept(q.status)).length,
-        received: asked.filter((q) => q.status === "received").length,
-        titles: asked.map((q) => q.title),
-      },
+      documents: { received: asked.filter((q) => q.status === "received").length, items: asked.map((q) => ({ title: q.title, accepted: accept(q.status) })) },
       numbers: i.numbers,
       hub: i.hub,
-      fits: i.fits,
+      fits: i.lenders.filter((l) => l.fits).map((l) => l.name),
+      declined: [],
       packaged: unique(subs.filter((s) => s.status === "packaged").map((s) => s.lender)),
       open: unique(sent.filter((s) => !FINAL.includes(s.status)).map((s) => s.lender)),
       sent: { names: unique(sent.map((s) => s.lender)), firstOn: firstSent ? day(firstSent) : null },
@@ -97,6 +99,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       mark: i.mark,
       fundedOn: isDay(i.custom.funded_on) ? i.custom.funded_on : null,
       feeToInvoice: i.feeToInvoice,
+      textsSince: null,
     },
   };
 }

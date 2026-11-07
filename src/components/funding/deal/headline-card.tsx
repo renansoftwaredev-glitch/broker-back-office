@@ -11,11 +11,13 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
   sentence: string[];
   facts: Part[][];
   actions: HeadlineAction[];
-  hrefs: { call: string | null; email: string | null };
+  hrefs: { call: string | null; email: string | null; programs: string };
   route: ReactNode;
 }) {
   const href = (key: ActionKey): string | null =>
-    key === "call"
+    key === "programs"
+      ? hrefs.programs
+      : key === "call"
       ? hrefs.call
       : key === "email"
         ? hrefs.email

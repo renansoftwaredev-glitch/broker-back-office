@@ -20,16 +20,18 @@ export type HeadlineFacts = {
   status: ClientStatus;
   stageName: string;
   first: string; // the contact's first name; "" when there is none
+  hasContact: boolean;
   business: string;
   amountCents: number | null; // the amount requested
   phone: string | null; // the contact's phone as shown
   hasEmail: boolean;
   signedOn: string | null; // the application authorization in force
   grants: { label: string; on: string }[]; // the authorizations in force, newest first
-  documents: { asked: number; accepted: number; received: number; titles: string[] }; // on the links still on
+  documents: { received: number; items: { title: string; accepted: boolean }[] }; // asked on the links still on, offers left out
   numbers: { typed: number; total: number } | null; // the statement numbers typed in; null on personal funding (its checklist)
   hub: boolean; // the lender hub is on the client's plan
-  fits: string[]; // the joined lenders this file fits, best first
+  fits: string[]; // the joined lenders this file fits with no decline and no open submission here, best first
+  declined: string[]; // lenders that declined this file
   packaged: string[]; // lenders with a package not sent yet
   open: string[]; // lenders with a sent submission still open
   sent: { names: string[]; firstOn: string | null }; // every lender the file went to
@@ -38,10 +40,11 @@ export type HeadlineFacts = {
   mark: "form" | "waiting" | "hidden"; // markFundedState
   fundedOn: string | null;
   feeToInvoice: boolean | null; // null: the person has no money access
+  textsSince: string | null; // the day the contact's text consent in force was given; null: no texts
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
-export type ActionKey = "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "invoice_fee" | "call" | "email";
+export type ActionKey = "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "invoice_fee" | "call" | "email" | "programs";
 export type HeadlineAction = { key: ActionKey; label: string };
 export type Part = { text: string; strong?: true };
 
@@ -56,6 +59,16 @@ const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${item
 // The offers the client has in front of them: on the link, not withdrawn, not turned down.
 const inHand = (f: HeadlineFacts) => f.offers.filter((o) => o.published && !o.offLink && o.choice !== "declined");
 const unpublished = (f: HeadlineFacts) => f.offers.filter((o) => !o.published && !o.offLink);
+const counts = (d: HeadlineFacts["documents"]) => ({
+  asked: d.items.length,
+  accepted: d.items.filter((i) => i.accepted).length,
+  received: d.received,
+  titles: d.items.map((i) => i.title),
+});
+
+// stub (fix round 1, failing first)
+export const mostCash = (_f: HeadlineFacts): HeadlineOffer | null => null;
+export const consentLine = (_c: { first: string; hasContact: boolean; textsSince: string | null }): string => "";
 
 export function headline(f: HeadlineFacts): { sentence: string[]; facts: Part[][]; actions: HeadlineAction[] } {
   const [sentence, actions] = row(f);
@@ -110,7 +123,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   }
 
   if (f.phase === "documents") {
-    const d = f.documents;
+    const d = counts(f.documents);
     const missing = d.asked - d.accepted - d.received;
     if (d.asked === 0) return [["No documents asked yet.", "Request them next."], [{ key: "documents", label: "Request documents" }]];
     if (missing > 0) return [[`${counted(missing, "document")} to go.`, `${Who} uploads next.`], [{ key: "documents", label: "Open documents" }]];
@@ -141,10 +154,10 @@ function factsLine(f: HeadlineFacts): Part[][] {
 export const factsText = (facts: Part[][]) => facts.map((parts) => parts.map((p) => p.text).join("")).join(" ");
 
 // Each phase's line on the route (`stop`), its one line when folded (`folded`), and, ahead of the current phase, when it opens.
-export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; folded: string; opens: string | null }> {
+export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; folded: string; opens: string | null; passed: string | null }> {
   const who = f.first || "the client";
   const Who = cap(who);
-  const d = f.documents;
+  const d = counts(f.documents);
   const shown = f.offers.filter((o) => o.published && !o.offLink).length;
   const waiting = unpublished(f).length;
   const signed = f.grants.map((g, i) => (i === 0 ? g.label.charAt(0).toLowerCase() + g.label.slice(1) : g.label.toLowerCase()));
@@ -153,16 +166,19 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
       stop: f.signedOn ? `Signed ${dayWords(f.signedOn)}` : "Not signed yet",
       folded: f.grants.length > 0 ? `${Who} gave ${list(signed)}, the latest on ${dayWords(f.grants[0]!.on)}.` : "Nothing signed on the link yet.",
       opens: null,
+      passed: null,
     },
     documents: {
       stop: d.asked === 0 ? "Not asked yet" : `${d.accepted} of ${d.asked} accepted`,
       folded: d.asked === 0 ? "No documents asked yet." : `${d.accepted} of ${d.asked} accepted: ${d.titles.join(", ")}.`,
       opens: "Opens when the application is signed.",
+      passed: null,
     },
     review: {
       stop: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} numbers typed` : "Readiness checklist",
       folded: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} statement numbers typed.` : "The readiness checklist.",
       opens: "Opens when the documents are in.",
+      passed: null,
     },
     lenders: {
       stop:
@@ -178,6 +194,7 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
             ? `${counted(f.fits.length, "lender")} fit; nothing sent yet.`
             : "Nothing sent yet.",
       opens: "Opens when the file is reviewed.",
+      passed: null,
     },
     offers: {
       stop:
@@ -188,11 +205,13 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
             : [...(shown > 0 ? [`${shown} on ${who}'s link`] : []), ...(waiting > 0 ? [`${waiting} waiting`] : [])].join(" · "),
       folded: f.offers.length === 0 ? "No offers yet." : `${counted(f.offers.length, "offer")} recorded, ${shown} on ${who}'s link.`,
       opens: "Opens when a lender answers with an offer.",
+      passed: null,
     },
     funded: {
       stop: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}` : `After ${who}'s pick and closing`,
       folded: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}.` : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
       opens: `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
+      passed: null,
     },
   };
 }

@@ -24,7 +24,7 @@ export function Node({ n, state, size = "md" }: { n: number; state: StopState; s
   );
 }
 
-export const STATE_WORDS: Record<StopState, string> = { done: "done", current: "current", needs: "needs you", later: "not yet", closed: "closed" };
+export const STATE_WORDS: Record<StopState, string> = { done: "done", current: "current", needs: "needs you", later: "not yet", closed: "closed", passed: "passed" };
 
 
 // A phase's status in its area line (spec §17.1: "Review · 2 to check"): an icon and words in the heading face, the tone in the colour.
