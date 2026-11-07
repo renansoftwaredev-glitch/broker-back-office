@@ -3,8 +3,9 @@ import "server-only";
 // the one server file that loads pdfjs-dist (tests/unit/signing/pdf-pages.test.ts guards it): pdfjs-dist 6.3.289 has no eval path left
 // (GHSA-wgrm-67xf-hhpq), and it runs here on demand, with XFA off and no fonts, never with the web layers.
 // pdfjs-dist parses in the thread that calls it, and a crafted file (one Flate stream shared by 60 pages) can keep it busy for minutes, so
-// the PDF is opened in a worker thread with memory limits and terminated at the deadline (20 s [A]): the file is then refused with the
-// plain "could not be read" words, before any call. The worker sends back only the page count, the metadata strings, and per page its
+// the PDF is opened in a worker thread with heap limits, no environment (no keys), and terminated at the deadline (20 s [A]) or when its
+// memory outside the heap (inflated streams, fix round 2 I-1) passes 256 MB [A]: the file is then refused with the plain "could not be
+// read" words, before any call. The worker sends back only the page count, the metadata strings, and per page its
 // text items (string, position, height) and its notes' text, capped per page; everything is matched here (statements.ts scanPage).
 import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
@@ -12,7 +13,13 @@ import { DAY_MS } from "@/lib/time";
 import { type Changed, instructionLike, MAX_PAGES, type PageScan, READ_WORDS, type ReadRefusal, scanPage, type TextItem } from "./statements";
 
 export const SCAN_DEADLINE_MS = 20_000; // [A] inside the worker route's 300 s, leaving the call its time
-const LIMITS = { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }; // [A] the worker's memory
+const LIMITS = { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }; // [A] the worker's heap
+// [A] memory the heap limits do not see: pdfjs-dist inflates a stream into ArrayBuffers (its native DecompressionStream). The worker's own
+// external memory is read every 25 ms (Worker.getHeapStatistics, Node 22.16 and 24 on); where a Node has no such call, the process's growth
+// since the scan began is the measure instead (then one scan at a time per process, F1-3b).
+const EXTERNAL_MAX = 256 * 1_048_576;
+const RSS_RISE_MAX = 512 * 1_048_576;
+const MEMORY_EVERY_MS = 25;
 const MAX_PAGE_ITEMS = 20_000; // [A] a statement page holds a few thousand text items
 const MAX_PAGE_CHARS = 100_000; // [A] and far fewer characters than this
 
@@ -89,20 +96,38 @@ const post = (answer) => parentPort.postMessage(answer);
 })().catch(() => post({ refusal: "unreadable" }));
 `;
 
-/** The PDF opened in a worker thread: its one answer, or null when it ran past the deadline, out of memory or failed. */
+/** The PDF opened in a worker thread: its one answer, or null when it ran past the deadline or its memory, or failed. */
 function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnswer | null> {
   return new Promise((resolve) => {
+    const startRss = process.memoryUsage.rss();
     const worker = new Worker(WORKER, {
       eval: true,
+      env: {}, // fix round 2 M-9: the parser of an untrusted file sees no key
       workerData: { bytes: new Uint8Array(bytes), maxPages: MAX_PAGES, maxItems: MAX_PAGE_ITEMS, maxChars: MAX_PAGE_CHARS },
       resourceLimits: LIMITS,
     });
+    let ended = false;
     const end = (answer: WorkerAnswer | null) => {
+      if (ended) return;
+      ended = true;
       clearTimeout(timer);
+      clearInterval(memory);
       void worker.terminate();
       resolve(answer);
     };
     const timer = setTimeout(() => end(null), deadlineMs);
+    const memory = setInterval(() => {
+      if (typeof worker.getHeapStatistics !== "function") {
+        if (process.memoryUsage.rss() - startRss > RSS_RISE_MAX) end(null);
+        return;
+      }
+      worker.getHeapStatistics().then(
+        (stats) => {
+          if (stats.external_memory > EXTERNAL_MAX) end(null);
+        },
+        () => {},
+      );
+    }, MEMORY_EVERY_MS);
     worker.once("message", (answer: WorkerAnswer) => end(answer));
     worker.once("error", () => end(null));
     worker.once("exit", () => end(null));
@@ -111,7 +136,7 @@ function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnsw
 
 /**
  * The checks before the call (no model spend when they fail): a PDF at all (else the photo words), not locked, 1 to 60 pages, readable
- * within `deadlineMs` and the worker's memory. Then the file's own record of edits (the modified date more than 1 day after the created
+ * within `deadlineMs` and the worker's memory (its heap, and what it inflates outside the heap). Then the file's own record of edits (the modified date more than 1 day after the created
  * date; more end-of-file markers than one, plus one each for a linearized and a signed file [A]; a producer or creator that is an editing
  * tool [A]), its SHA-256, the text-layer scan per page, and instruction-like text in the file's properties (M1).
  */

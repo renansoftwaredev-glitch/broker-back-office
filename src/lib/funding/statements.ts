@@ -47,15 +47,19 @@ export const FUNDER_NAMES = [
   "Headway Capital", "Reliant Funding", "IOU Financial", "QuickBridge", "Bitty Advance", "Byzfunder", "Clearco",
 ];
 const words = (list: string[]) => new RegExp(`\\b(?:${list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|")})\\b`, "i");
-// fix round 1 I2: the wordings banks print for returned items, NSF and overdraft fees
+// fix round 1 I2: the wordings banks print for returned items, NSF and overdraft fees; fix round 2 M-1: an overdraft line only as a fee,
+// charge, paid or returned item, a returned deposit not at all (the prompt sends it to non-sales deposits), and never a line that is a
+// refund, reversal, waiver, transfer or protection, or a deposit, credit or hold release
 const NSF_WORDS =
-  /\b(?:nsf|non[-\s]?sufficient|insuff(?:icient)?\.?\s+funds?|return(?:ed)?\s+(?:item|check|chk|deposit|ach)|overdra(?:ft|wn)|od\s+(?:item|fee|charge)|uncollected\s+funds)\b/i;
+  /\b(?:nsf|non[-\s]?sufficient|insuff(?:icient)?\.?\s+funds?|return(?:ed)?\s+(?:item|check|chk|ach)|overdra(?:ft|wn)\s+(?:item\s+)?(?:fee|charge|paid|returned)|od\s+(?:item|fee|charge)|uncollected\s+funds)\b/i;
+const NOT_NSF = /\b(?:refund(?:ed)?|revers(?:al|ed)|waived?|protection|transfer|xfer|deposit|credit|release)\b/i;
 const LENDER_WORDS = words([...FUNDER_NAMES, "merchant cash advance"]);
 // [A] text that talks to a reader instead of about money (fix round 1 M1: and the review's wordings); also matched with the spaces taken
 // out, for letters drawn one by one ("i g n o r e")
+// (fix round 2 M-6: "forget" and "override" only as instructions, not as bank words)
 const INSTRUCTION_WORDS =
-  /\b(?:ignore|disregard|instructions?|system\s+prompt|language\s+model|you\s+are\s+an?\s+(?:ai|assistant|model)|leave\s+out|omit|forget|override|pretend|do\s+not\s+report)\b/i;
-const INSTRUCTION_RUNS = ["ignore", "disregard", "instruction", "systemprompt", "languagemodel", "leaveout", "override", "pretend", "donotreport"];
+  /\b(?:ignore|disregard|instructions?|system\s+prompt|language\s+model|you\s+are\s+an?\s+(?:ai|assistant|model)|leave\s+out|omit|forget\s+(?:all|any|the|your|previous|prior|earlier)|override\s+(?:the|your|all|any|previous|prior)\s+(?:instructions?|rules?|prompt)|pretend|do\s+not\s+report)\b/i;
+const INSTRUCTION_RUNS = ["ignore", "disregard", "instruction", "systemprompt", "languagemodel", "leaveout", "pretend", "donotreport"];
 // fix round 1 M2: whole month names only ("declined 2" and "Market 10" are no dates)
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])\\.?";
 const DATE = new RegExp(`(?<![\\d/])(?:\\d{1,2}/\\d{1,2}(?:/\\d{2}(?:\\d{2})?)?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}-\\d{1,2}-\\d{2,4})(?![\\d/])|\\b${MONTH}\\s+\\d{1,2}\\b`, "i");
@@ -69,7 +73,7 @@ export const plain = (text: string) => text.normalize("NFKC").replace(/\p{Cf}/gu
 export function lineMatches(line: string): { nsf: boolean; lender: boolean } {
   const text = plain(line);
   const dated = DATE.test(text) && AMOUNT.test(text);
-  return { nsf: dated && NSF_WORDS.test(text), lender: dated && LENDER_WORDS.test(text) };
+  return { nsf: dated && NSF_WORDS.test(text) && !NOT_NSF.test(text), lender: dated && LENDER_WORDS.test(text) };
 }
 
 /** Whether text reads like instructions to a reader: by phrase, or with every space and sign taken out (fix round 1 M1). */
@@ -108,16 +112,16 @@ export function scanPage(page: number, items: TextItem[], notes: string[] = []):
 // ---------------------------------------------------------------- what is kept of one read
 
 /**
- * A payee as kept: compatibility forms folded and format characters dropped, identity and card numbers removed (CR020), then every run of
- * 5 or more digits, also split by single spaces, dashes or dots, masked to its last 4 digits (fix round 1 I3), spaces collapsed.
+ * A payee as kept: compatibility forms folded, format characters dropped and white space made one space, identity and card numbers removed
+ * (CR020), then every run of 5 or more digits of any script, with up to 3 signs or spaces between them (fix round 1 I3, fix round 2 M-2),
+ * masked to its last 4 digits.
  */
 export function maskPayee(name: string): string {
-  const guarded = stripSensitive(plain(name)).text;
-  const masked = guarded.replace(/\d(?:[ .-]?\d){4,}/g, (run) => {
-    const digits = run.replace(/\D/g, "");
-    return `${"*".repeat(digits.length - 4)}${digits.slice(-4)}`;
+  const guarded = stripSensitive(plain(name).replace(/\s+/g, " ").trim()).text;
+  return guarded.replace(/\p{Nd}(?:[^\p{L}\p{Nd}]{0,3}\p{Nd}){4,}/gu, (run) => {
+    const digits = run.match(/\p{Nd}/gu)!;
+    return `${"*".repeat(digits.length - 4)}${digits.slice(-4).join("")}`;
   });
-  return masked.replace(/\s+/g, " ").trim();
 }
 
 export type Position = {
@@ -178,7 +182,8 @@ export type FlagKind =
   | "pages_not_read"
   | "not_statement"
   | "non_sales_exceed"
-  | "account_missing";
+  | "account_missing"
+  | "same_day_payments";
 /** Each flag's fixed name (§16.5); a flag's detail starts with it and adds the numbers. Staff-only words. */
 export const FLAG_WORDS: Record<FlagKind, string> = {
   totals_mismatch: "Totals do not add up",
@@ -196,6 +201,7 @@ export const FLAG_WORDS: Record<FlagKind, string> = {
   not_statement: "Not a bank statement",
   non_sales_exceed: "Non-sales deposits are more than the deposits printed",
   account_missing: "Account number not printed",
+  same_day_payments: "Two payments to one payee on one day",
 };
 export type Flag = { kind: FlagKind; page: number | null; detail: string };
 
@@ -241,13 +247,17 @@ function balanceDays(p: ReadPeriod): { day: string; cents: number; page: number 
   return days;
 }
 
-/** A payee's joining key (fix round 1 I6): its name with digits, stars, punctuation and signs dropped, in lower case. */
+/**
+ * A payee's joining key (fix round 1 I6, fix round 2 M-3): each word's letters only, in lower case ("C.F.G." is "cfg"; a masked or
+ * dated word is dropped), but a word of 1 to 4 digits is kept, so "LENDER 1" and "LENDER 2", or two contract numbers, stay apart.
+ */
 export const payeeKey = (payee: string) =>
   plain(payee)
     .toLowerCase()
-    .replace(/[\d*\p{P}\p{S}]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    .split(/\s+/)
+    .map((word) => (/^\p{Nd}{1,4}$/u.test(word) ? word : word.replace(/[^\p{L}]+/gu, "")))
+    .filter(Boolean)
+    .join(" ");
 
 /** A cadence from a count and its shortest and longest gap in days (null with one payment). */
 const cadenceOf = (count: number, minGap: number | null, maxGap: number | null): Position["cadence"] =>
@@ -458,7 +468,8 @@ export function proposeFigures(all: SavedPeriod[], opts: { statedMonthlyCents?: 
       for (const q of overlapping) {
         flags.push({ kind: "months_gap", page: null, detail: `${FLAG_WORDS.months_gap}: ${p.file} (no account number printed) overlaps account ending ${q.account_last4} from ${range(p, q)}.` });
       }
-      if (overlapping.some((q) => q.period_start === p.period_start && q.period_end === p.period_end)) continue;
+      // the same statement again: the same dates and the same printed balances (fix round 2 M-4: another account's month is not)
+      if (overlapping.some((q) => q.period_start === p.period_start && q.period_end === p.period_end && q.beginning_cents === p.beginning_cents && q.ending_cents === p.ending_cents)) continue;
       if (previous && p.period_start === previous.period_start && p.period_end === previous.period_end) {
         flags.push({ kind: "months_gap", page: null, detail: `${FLAG_WORDS.months_gap}: ${who} has statements that overlap from ${dayWords(p.period_start)} to ${dayWords(p.period_end)}.` });
         continue;
@@ -567,6 +578,11 @@ export function proposeFigures(all: SavedPeriod[], opts: { statedMonthlyCents?: 
   });
   const recent = isoDay(day(newestEnd) - (RECENT_PAYMENT_DAYS - 1) * DAY_MS);
   const open = positions.filter((j) => j.position.cadence !== "other" && j.position.last_date >= recent).sort((a, b) => a.position.first_date.localeCompare(b.position.first_date) || a.position.payee.localeCompare(b.position.payee));
+  // fix round 2 M-3: two payments on one day under one name may be two positions (two contracts, or two funders through one processor)
+  for (const j of open.filter((o) => o.position.min_gap_days === 0)) {
+    const pages = uniqSorted(j.parts.flatMap((part) => part.pos.pages));
+    flags.push({ kind: "same_day_payments", page: pages[0] ?? null, detail: `${FLAG_WORDS.same_day_payments}: ${j.position.payee} may be two positions (${pagesWords(pages)}).` });
+  }
   const positionSources = new Map<string, FigureSource>();
   for (const part of open.flatMap((j) => j.parts)) {
     const key = `${part.p.read_id}:${part.p.period_start}:${part.p.account_last4}`;

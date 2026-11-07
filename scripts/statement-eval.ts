@@ -12,7 +12,8 @@
 //     the truth's size, or at the 32,000-token cap for the most it can spend).
 //   Live (spends on Trifecta's key; only with the controller's go):
 //     npx tsx --conditions=react-server --env-file=.env.local scripts/statement-eval.ts --live [--models sonnet,haiku]
-//     The run never makes a call that could take it past $5 (§16.8; fix round 1 M10): each call's most is counted before it is made.
+//     The run never makes a call that could take it past $5 (§16.8; fix round 1 M10): each call's most is counted before it is made,
+//     a server-side fallback reading it all again at the dearest price included (fix round 2 M-8).
 // The dense fixture's call is always mocked as a 413, so it is never sent; the refused files never reach a call. A fixture that crashes is
 // recorded and the run goes on; the totals always print. Nothing from a statement is printed: only fixture names, field names, dates,
 // counts, codes and tokens.
@@ -46,6 +47,16 @@ export type FixtureResult = {
 const MODELS: Record<string, StatementModel> = { sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" };
 const THINKING_TOKENS = 1_000; // [A] low effort's short thinking, in the output estimate
 export const RUN_CAP_MICROCENTS = 500_000_000; // $5, the run's budget (§16.8)
+
+/**
+ * The most one read can cost (fix round 2 M-8): the call's own billed estimate, and for a model with a server-side fallback (Sonnet 5.5;
+ * Haiku 5.5 has none) a second full read priced at the dearest row, since a refusal's fallback reads the whole input again.
+ */
+export function callMost(pages: number, model: StatementModel): number {
+  const own = timeoutUsage(pages, model).costMicrocents;
+  if (model === MODELS.haiku) return own;
+  return own + aiCostMicrocents("a fallback model", { input: pages * PAGE_TOKENS_MAX + PROMPT_TOKENS, output: STATEMENT_MAX_TOKENS });
+}
 
 export function loadFixtures(dir = FIXTURE_DIR): Fixture[] {
   return readdirSync(dir)
@@ -182,7 +193,7 @@ export async function runEval(
         continue;
       }
       const mocked = truth.expect === "mock_413";
-      if (!mocked && budget.spent + timeoutUsage(check.pageCount, opts.model).costMicrocents > budget.cap) {
+      if (!mocked && budget.spent + callMost(check.pageCount, opts.model) > budget.cap) {
         result.outcome = "skipped: run cap";
         continue;
       }

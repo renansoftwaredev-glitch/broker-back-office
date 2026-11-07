@@ -22,15 +22,15 @@ export const STATEMENT_MAX_TOKENS = 32_000; // [A] room for a busy 60-page file 
 export const STATEMENT_TIMEOUT_MS = 240_000; // [A] inside the worker's 300 s
 // The most a PDF page costs in input tokens: 3,000 of text plus at most 4,784 for the page as an image (Claude 4.7 and later; §16.7)
 export const PAGE_TOKENS_MAX = 7_784;
-// [A] bounds on one answer: a period's daily balances (a month has at most 31 days) and its entries of each kind; a file's periods
-// (a 60-page file holds at most a few years of monthly statements); a payee as printed
-const MAX_PERIODS = 24;
-const MAX_DAILY = 31;
-const MAX_ENTRIES = 200;
-const PAYEE_MAX = 120;
 // Fix round 1 C2 [A]: a statement period of at most 62 days, and every date from 2000-01-01 to 31 days after today, so text in a statement
 // cannot make the summary walk millions of days
 const MAX_PERIOD_DAYS = 62;
+// [A] bounds on one answer: a period's daily balances (one a day: fix round 2 M-5) and its entries of each kind; a file's periods (a
+// 60-page file holds at most a few years of monthly statements); a payee as printed
+const MAX_PERIODS = 24;
+const MAX_DAILY = MAX_PERIOD_DAYS;
+const MAX_ENTRIES = 200;
+const PAYEE_MAX = 120;
 const FIRST_DAY = "2000-01-01";
 const DAYS_AHEAD = 31;
 
@@ -139,7 +139,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 /**
  * The answer checked in code before anything is kept (§16.3): every page between 1 and the file's page count, every date a real day inside
  * its period, a period of at most 62 days within 2000-01-01 and 31 days after `now` (C2), at least one period for a bank statement (M3),
- * every amount readable and within $1,000,000,000 either way, at most 31 daily balances and 200 entries of each kind per period, the
+ * every amount readable and within $1,000,000,000 either way, at most one daily balance a day and 200 entries of each kind per period, the
  * account's last 4 as 4 digits, a payee of at most 120 plain characters. Null when anything fails (the read fails, its cost kept).
  */
 export function checkAnswer(raw: unknown, pageCount: number, now: Date = new Date()): StatementAnswer | null {
@@ -225,7 +225,7 @@ const formatSchema = quiet(rawSchema) as typeof rawSchema;
 export const PROMPT_TOKENS = Math.ceil((STATEMENT_SYSTEM.length + TASK.length + JSON.stringify(formatSchema).length) / 4) + 100;
 
 /**
- * One read of one statement file (already through the checks before the call, statements.ts checkPdf): the answer checked and in cents,
+ * One read of one statement file (already through the checks before the call, statement-scan.ts checkPdf): the answer checked and in cents,
  * with what the call cost. A refusal (stop_reason first), a cut-off answer, unreadable JSON or an answer that fails checkAnswer throws
  * AiError with the call's cost; an API failure throws its AiError (a 413 or a 400 for a PDF too dense: statements.ts readFailureWords);
  * a call with no answer throws AI_NO_ANSWER with timeoutUsage as its usage. `model` is for the accuracy check's Haiku 5.5 comparison.
