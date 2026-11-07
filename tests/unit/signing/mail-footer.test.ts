@@ -60,7 +60,17 @@ test("with no address it still goes, without the line, and the owners are told",
   const { db, rpcs } = fakeDb("funding", null);
   expect(await sendSigningRequest(db, request, sender)).toEqual({ sent: true });
   expect(begunBody(rpcs).endsWith("\n\nTrifecta")).toBe(true);
-  expect(rpcs.map((r) => r.name)).toEqual(["engine_owners_and_admins", "notification_add", "signing_message_begin", "signing_message_finish"]);
+  // fix round 1 (EN652, review m1): told once the email went, not before the gate decides
+  expect(rpcs.map((r) => r.name)).toEqual(["signing_message_begin", "engine_owners_and_admins", "notification_add", "signing_message_finish"]);
+});
+
+test("a signing email the gate blocks raises nothing (review m1)", async () => {
+  const { db, rpcs } = fakeDb("funding", null);
+  const rpc = (db as unknown as { rpc: (name: string, args: Record<string, unknown>) => Promise<unknown> }).rpc;
+  (db as unknown as { rpc: unknown }).rpc = async (name: string, args: Record<string, unknown>) =>
+    name === "signing_message_begin" ? (rpcs.push({ name, args }), { data: { go: false, reason: "OPTED_OUT" }, error: null }) : rpc(name, args);
+  expect(await sendSigningRequest(db, request, sender)).toEqual({ sent: false, code: "OPTED_OUT" });
+  expect(rpcs.map((r) => r.name)).toEqual(["signing_message_begin"]);
 });
 
 test("credit repair and every other client are as before, and their broker profile is never read", async () => {

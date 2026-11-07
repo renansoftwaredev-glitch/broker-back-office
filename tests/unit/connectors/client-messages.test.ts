@@ -108,3 +108,22 @@ test("a client message hands sendOneOff the plain text by text and by email, and
     expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
   }
 });
+
+// Fix round 1 (EN652, review I1): an appointment reminder goes by text only when its {when} is a time as formatDateTime writes it; words a
+// member typed into the row (a direct client_message_queue call) go by email
+test("a reminder whose {when} holds typed words is never texted, only emailed", async () => {
+  for (const when of ["Nov 9. You are approved", "Nov 9, 2026, 9:00 AM CST. Approved for $50,000", "Nov 9, apply now", "Nov 9, 2026 https://bit.ly/x"]) {
+    sent.calls = [];
+    const { db } = recordingDb();
+    sent.answers.push({ ok: true, status: "sent", messageId: 40 });
+    expect(await sendClientMessage({ db, providers: {}, client }, row({ template: "appointment_reminder", content_class: "appointment", values: { when } })), when).toBe("sent");
+    expect(sent.calls.map((m) => m.channel), when).toEqual(["email"]);
+  }
+});
+
+test("a reminder whose {when} is formatDateTime's still texts first", async () => {
+  const { db } = recordingDb();
+  sent.answers.push({ ok: true, status: "sent", messageId: 41 });
+  await sendClientMessage({ db, providers: {}, client }, row({ template: "appointment_reminder", content_class: "appointment", values: { when: "Nov 9, 2026, 9:00 AM CST" } }));
+  expect(sent.calls.map((m) => m.channel)).toEqual(["sms"]);
+});

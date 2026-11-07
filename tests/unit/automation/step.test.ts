@@ -1750,6 +1750,15 @@ describe("a funding client's email carries its footer (Task F1-1)", () => {
     expect(sent()[0]!.body).toBe("Thanks, Ana.");
     expect(db.rpcs.filter((r) => r.name === "notification_add").map((r) => r.args.p_engine_key)).toEqual(["funding-footer:2026-10-12:u-1", "funding-footer:2026-10-12:u-2"]);
     expect(db.call("engine_finish")).toMatchObject({ p_status: "done" });
+    // fix round 1 (EN652, review m1): told once the email went, after the gate's answer and the send
+    expect(db.names().indexOf("notification_add")).toBeGreaterThan(db.names().indexOf("engine_begin"));
+  });
+
+  test("an email the gate blocks raises nothing (review m1)", async () => {
+    const blocked = stub({ ...owners, engine_begin: () => ({ data: { go: false, step_run_id: 7, decision: "block", reason: "DND", fallback: "none" } }) });
+    await runStep(funding(blocked.db, [mail("n_mail0001"), after], null));
+    expect(email.send).not.toHaveBeenCalled();
+    expect(blocked.names()).not.toContain("notification_add");
   });
 
   test("with no address a marketing email is refused with FN001 and fails into its task; nothing is sent", async () => {

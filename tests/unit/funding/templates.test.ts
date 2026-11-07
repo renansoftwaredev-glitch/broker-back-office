@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { attempt } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
-import { CLIENT_TEMPLATES, LINK_COPY, messageProblems, queueClientMessage, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
+import { CLIENT_TEMPLATES, isFormattedWhen, LINK_COPY, messageProblems, queueClientMessage, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
 import { formatDateTime } from "@/lib/format";
 import { FakeSupabase } from "../actions/fake-supabase";
 
@@ -158,7 +158,25 @@ test("the two texted templates hold no link, amount or offer word", () => {
       expect(words, key).not.toMatch(/\b(?:offers?|rates?|apr|interest|approv\w*|pre-?approv\w*|qualif\w*|apply|application|loans?|funding|funded|fund|cash|advance|credit|capital|amount|limit|terms?|guarantee\w*|0%)\b/i);
     }
   }
-  // and the placeholders they take are records' and the business's, never a typed value: status_update none, the reminder only {when}
-  expect(CLIENT_TEMPLATES.status_update.body.match(/\{[a-z_]+\}/g)).toEqual(["{first_name}", "{business}"]);
-  expect(CLIENT_TEMPLATES.appointment_reminder.body.match(/\{[a-z_]+\}/g)).toEqual(["{first_name}", "{business}", "{when}"]);
+});
+
+// Fix round 1 (EN652, review I1): the texted templates take no typed words. status_update's two placeholders are the ones the send fills
+// from the records (the business and the first name, whatever the row holds); the reminder's {when} is typed into the queued row, so it
+// is texted only when it is a time as formatDateTime writes it (isFormattedWhen; client-messages.ts sends anything else by email).
+test("the texted templates take no typed words: status_update only the records' values, the reminder's {when} only formatDateTime's shape", () => {
+  for (const key of ["status_update", "appointment_reminder"] as const) {
+    for (const text of [CLIENT_TEMPLATES[key].subject, CLIENT_TEMPLATES[key].body]) {
+      const typed = (text.match(/\{[a-z_]+\}/g) ?? []).filter((p) => p !== "{first_name}" && p !== "{business}");
+      expect(typed, key).toEqual(key === "appointment_reminder" && text === CLIENT_TEMPLATES[key].body ? ["{when}"] : []);
+    }
+  }
+  const at = ["2026-11-09T15:00:00Z", "2026-05-09T03:05:00Z", "2026-12-31T23:59:00Z"];
+  for (const zone of ["America/Chicago", "America/New_York", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Puerto_Rico", "Asia/Kolkata", "Europe/London", "UTC"]) {
+    for (const iso of at) expect(isFormattedWhen(formatDateTime(iso, zone)), `${iso} ${zone}`).toBe(true);
+  }
+  expect(isFormattedWhen("Nov 9, 2026, 9:00\u202fAM CST")).toBe(true); // an older ICU's narrow no-break space before AM
+  for (const typed of ["Nov 9. You are approved", "Nov 9, 2026, 9:00 AM CST. Approved for $50,000", "apply now", "https://bit.ly/x",
+    "Nov 9, 2026, 9:00 AM CST https://bit.ly/x", "Nov 9, 2026, 9:00 AM CASH", "", " Nov 9, 2026, 9:00 AM CST", "Nov 9, 2026, 9:00 AM CST\n"]) {
+    expect(isFormattedWhen(typed), JSON.stringify(typed)).toBe(false);
+  }
 });

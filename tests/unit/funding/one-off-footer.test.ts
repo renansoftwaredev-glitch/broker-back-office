@@ -111,8 +111,24 @@ test("with no address the email still goes, without the line, and the owners and
   const { db, rpcs } = fakeDb(null);
   expect(await sendOneOff(db, to(), PATHS[0]![1], { email })).toMatchObject({ ok: true });
   expect(mails[0]!.body).toBe("Hi Ana, we have your papers.");
-  expect(rpcs.map((r) => r.name)).toEqual(["engine_owners_and_admins", "notification_add", "message_begin", "message_finish"]);
-  expect(rpcs[1]!.args).toMatchObject({ p_user_id: "u-1", p_link: "/clients/7/funding/profile" });
+  // fix round 1 (EN652, review m1): told once the email went, not before the gate decides
+  expect(rpcs.map((r) => r.name)).toEqual(["message_begin", "engine_owners_and_admins", "notification_add", "message_finish"]);
+  expect(rpcs[2]!.args).toMatchObject({ p_user_id: "u-1", p_link: "/clients/7/funding/profile" });
+});
+
+test("an email the gate blocks, or the sender refuses, raises nothing (review m1)", async () => {
+  const blocked = fakeDb(null);
+  const rpc = (blocked.db as unknown as { rpc: (name: string, args: Record<string, unknown>) => Promise<unknown> }).rpc;
+  (blocked.db as unknown as { rpc: unknown }).rpc = async (name: string, args: Record<string, unknown>) =>
+    name === "message_begin" ? (blocked.rpcs.push({ name, args }), { data: { go: false, decision: "block", reason: "DND", fallback: "none" }, error: null }) : rpc(name, args);
+  expect(await sendOneOff(blocked.db, to(), PATHS[0]![1], { email })).toMatchObject({ ok: false, code: "DND" });
+  expect(blocked.rpcs.map((r) => r.name)).toEqual(["message_begin"]);
+
+  const refused = fakeDb(null);
+  const failing = { send: vi.fn(async () => Promise.reject(Object.assign(new Error("refused"), { code: "GMAIL_HTTP_400", status: 400 }))) };
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await sendOneOff(refused.db, to(), PATHS[0]![1], { email: failing as never })).toMatchObject({ ok: false });
+  expect(refused.rpcs.map((r) => r.name)).not.toContain("notification_add");
 });
 
 test("a text carries no footer (Auto-pilot's included), and other packs' email is as before, their broker profile never read", async () => {
