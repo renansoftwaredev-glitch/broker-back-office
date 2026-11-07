@@ -53,11 +53,18 @@ const fill = (text: string, values: Record<string, string>): string =>
 // an ordinary, no-break or narrow no-break space before AM or PM, as ICU versions differ). The send texts an appointment reminder only
 // then (src/lib/connectors/client-messages.ts): {when} is typed into the queued row, so any other words (an offer, an amount, a link)
 // go by email.
-// ponytail: the zone names are the ones en-US writes for every IANA zone (the US and Canada abbreviations, UTC, GMT and GMT offsets);
-// another ICU's name for a zone sends the reminder by email instead.
+// ponytail: the zone names are the US and Canada abbreviations en-US writes, UTC, GMT and GMT offsets other than +0. Every US zone passes;
+// a zone written another way (another ICU, or the few written "GMT+0", as Europe/Lisbon in winter) sends its reminder by email.
 const WHEN =
-  /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[1-9]|[12]\d|3[01]), \d{4}, (?:[1-9]|1[0-2]):[0-5]\d[   ](?:AM|PM) (?:A[DS]T|AK[DS]T|C[DS]T|E[DS]T|HA[DS]T|HST|M[DS]T|P[DS]T|UTC|GMT(?:[+-](?:[1-9]|1[0-4])(?::[0-5]\d)?)?)$/;
+  /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[1-9]|[12]\d|3[01]), \d{4}, (?:[1-9]|1[0-2]):[0-5]\d[ \u00a0\u202f](?:AM|PM) (?:A[DS]T|AK[DS]T|C[DS]T|E[DS]T|HA[DS]T|HST|M[DS]T|P[DS]T|UTC|GMT(?:[+-](?:[1-9]|1[0-4])(?::[0-5]\d)?)?)$/;
 export const isFormattedWhen = (value: string): boolean => WHEN.test(value);
+
+// Fix round 2 (EN655, re-review R-I1): whether a contact's first name is a plain name a text may carry: letters and combining marks only, at
+// most 3 words joined by single spaces, hyphens or apostrophes ("María José", "O'Neil", "Jean-Luc"), no digits, at most 30 characters.
+// The first name is a record any member types, so anything else (an offer, an amount, a link) sends the message by email
+// (src/lib/connectors/client-messages.ts). No claims check here: a contact named Claude still gets the text.
+const PLAIN_NAME = /^[\p{L}\p{M}]+(?:[ '’-][\p{L}\p{M}]+){0,2}$/u;
+export const isPlainName = (value: string): boolean => value.length <= 30 && PLAIN_NAME.test(value);
 
 export const renderTemplate = (key: TemplateKey, values: Record<string, string>): { subject: string; body: string } => ({
   subject: fill(CLIENT_TEMPLATES[key].subject, values),

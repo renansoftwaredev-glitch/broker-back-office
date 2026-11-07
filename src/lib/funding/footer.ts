@@ -3,8 +3,8 @@
 // FL 32801 · (407) 555-0100". Florida's ad rule and CAN-SPAM's physical address [S2 §1N, §3.2]; one footer on every email is simpler than
 // judging each one. Warn first, refuse only marketing (I7): with no address a transactional email still goes, without the line, and the
 // owners and admins get one alert a day; a marketing email is refused with FN001. Only the business's public facts, never a person's data.
-// No server imports: the three email builders (src/lib/automation/step.ts, src/lib/connectors/client-messages.ts, src/lib/signing/mail.ts)
-// and the run's client facts (src/lib/automation/run.ts) use it.
+// No server imports: the four footed email paths (src/lib/automation/one-off.ts, step.ts, src/lib/signing/mail.ts, src/lib/partners/mail.ts;
+// pinned by tests/unit/funding/email-paths.test.ts) and the run's client facts (src/lib/automation/run.ts) use it.
 import { formatPhone } from "@/lib/contacts/phone";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 

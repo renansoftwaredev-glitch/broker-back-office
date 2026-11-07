@@ -15,7 +15,7 @@ import type { Providers } from "@/lib/automation/run";
 import type { ClientFacts } from "@/lib/automation/step";
 import type { Tables } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
-import { CLIENT_TEMPLATES, isFormattedWhen, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
+import { CLIENT_TEMPLATES, isFormattedWhen, isPlainName, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
 // the values the send fills from the records, whatever the row holds
@@ -103,8 +103,9 @@ export async function sendClientMessage(
     return last ? done("task", null, result.code) : null;
   };
 
-  // Fix round 1 (EN652, review I1): a reminder is texted only when its typed {when} is formatDateTime's time; any other words go by email
-  const textable = template !== "appointment_reminder" || isFormattedWhen(values.when ?? "");
+  // Fix round 1 (EN652, review I1): a reminder is texted only when its typed {when} is formatDateTime's time; fix round 2 (EN655, R-I1):
+  // any text only when the contact's first name, which any member types, is a plain name. Anything else goes by email
+  const textable = isPlainName(person.first_name?.trim() ?? "") && (template !== "appointment_reminder" || isFormattedWhen(values.when ?? ""));
   if (person.phone && textable) {
     const texted = outcome(await sendOneOff(db, to, message("sms"), { sms: providers.sms }), false);
     if (texted) return texted;
