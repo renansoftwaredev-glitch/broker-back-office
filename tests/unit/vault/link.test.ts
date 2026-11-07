@@ -142,16 +142,16 @@ test("every scope key of a fully filled lender-sharing scope renders in words", 
 // advance fees); a fee the page cannot say in full gives no tick
 test("the fee consent's fee is said in words: an amount, or a percent of the amount funded or paid out, billed only after funding", () => {
   const fee = (value: string) => ({ details: [{ label: LINK_COPY.scopeFee, value }], figures: [] });
-  expect(describeScope({ fee_cents: 150000 }, "fee_terms")).toEqual(fee("$1,500.00, billed only after you are funded"));
-  expect(describeScope({ fee_cents: 0 }, "fee_terms")).toEqual(fee("$0.00, billed only after you are funded"));
-  expect(describeScope({ fee_bp: 300, fee_basis: "funded_amount" }, "fee_terms")).toEqual(fee("3% of the amount funded, billed only after you are funded"));
-  expect(describeScope({ fee_bp: 250, fee_basis: "net_disbursed" }, "fee_terms")).toEqual(fee("2.5% of the amount paid out to you, billed only after you are funded"));
+  expect(describeScope({ fee_cents: 150000 }, "fee_terms")).toEqual(fee("$1,500.00, billed only after that loan is funded"));
+  expect(describeScope({ fee_cents: 0 }, "fee_terms")).toEqual(fee("$0.00, billed only after that loan is funded"));
+  expect(describeScope({ fee_bp: 300, fee_basis: "funded_amount" }, "fee_terms")).toEqual(fee("3% of the amount funded, billed only after that loan is funded"));
+  expect(describeScope({ fee_bp: 250, fee_basis: "net_disbursed" }, "fee_terms")).toEqual(fee("2.5% of the amount paid out to you, billed only after that loan is funded"));
   expect(describeScope({ fee_bp: 999, fee_basis: "net_disbursed" }, "fee_terms")!.details[0]!.value).toMatch(/^9\.99% /);
   for (const scope of [{ fee_bp: 300 }, { fee_basis: "funded_amount" }, { fee_bp: 300, fee_basis: "gross" }, { fee_bp: "3", fee_basis: "funded_amount" },
                        { fee_bp: 5001, fee_basis: "funded_amount" }, { fee_cents: -1 }, { fee_cents: 1.5 }, { fee_cents: 100, fee_bp: 300, fee_basis: "funded_amount" }]) {
     expect(describeScope(scope, "fee_terms"), JSON.stringify(scope)).toBeNull();
   }
-  expect(LINK_COPY.scopeFee).toBe("Our fee");
+  expect(LINK_COPY.scopeFee).toBe("Our fee on each loan"); // fix round 1, M2: one consent covers each loan of the client
 });
 
 test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {

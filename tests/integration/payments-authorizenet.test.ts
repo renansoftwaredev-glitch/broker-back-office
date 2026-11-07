@@ -21,7 +21,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { anetPoll, anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, feeConsentId, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type AnetMock, type MockAnetAccount, startAnetMock } from "./mocks/authorizenet";
 
@@ -812,7 +812,10 @@ test("a funding fee invoiced on Authorize.net is sent with its /i/ link, paid th
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: s.c, key: "business_funding", name: "Business funding" }).select("id").single(), "make the pipeline").id;
   const stage = ok(await admin.from("pipeline_stages").insert({ client_id: s.c, pipeline_id: pipeline, key: "closing", name: "Closing", kind: "open", position: 1 }).select("id").single(), "make the stage").id;
   const deal = ok(await admin.from("opportunities").insert({ client_id: s.c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name: "Funding deal" }).select("id").single(), "make the deal").id;
-  const fee = ok(await admin.from("deal_fees").insert({ client_id: s.c, opportunity_id: deal, base_cents: 1_000_000, rate_bp: 1000 }).select("id").single(), "make the fee line").id;
+  const fee = ok(
+    await admin.from("deal_fees").insert({ client_id: s.c, opportunity_id: deal, base_cents: 1_000_000, rate_bp: 1000, authorization_id: await feeConsentId(admin, s.c, deal) }).select("id").single(),
+    "make the fee line",
+  ).id;
   session.client = owner.client;
   const made = await invoiceFee({ fee_id: fee });
   if (!made.ok) throw new Error(made.error);

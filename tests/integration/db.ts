@@ -1,7 +1,7 @@
 // Helpers for the integration tests: the service-role client of the LOCAL Supabase, and a fixture that makes an agency with clients,
 // GHL connections (a token in Vault), contacts and sync jobs, and removes them again. Never import from app code.
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
@@ -103,6 +103,27 @@ export const deleteAuthorizationsSql = (where: string) => `with c as (select c.i
 
 /** The finished_at that `cancel` writes: a time the worker would never write, so a test sees whether the worker overwrote it. */
 export const CANCELLED_AT = "2000-01-01T00:00:00.000Z";
+
+// FX-0 fix round 1 (M1): a fee is invoiced only when it rests on the client's fee consent. A consent for the deal's contact, as the link
+// records it when the client agrees (10% of the net disbursed), for a fee line's authorization_id; captured over 5 years ago, so it holds
+// no client delete (FR26). Service role.
+export async function feeConsentId(admin: SupabaseClient<Database>, clientId: number, opportunityId: number): Promise<number> {
+  const body = "I agree to the fee terms I was given before this page.";
+  const sha = `\\x${createHash("sha256").update(body, "utf8").digest("hex")}`;
+  const found = ok(await admin.from("authorization_texts").select("id, body_sha256").match({ client_id: clientId, kind: "fee_terms" }).limit(1), "read the fee terms");
+  const text =
+    found[0] ?? ok(await admin.from("authorization_texts").insert({ client_id: clientId, kind: "fee_terms", title: "Fee terms", body, body_sha256: sha }).select("id, body_sha256").single(), "publish the fee terms");
+  const deal = ok(await admin.from("opportunities").select("contact_id").eq("id", opportunityId).single(), "read the deal");
+  const consent = await admin
+    .from("authorizations")
+    .insert({
+      client_id: clientId, contact_id: deal.contact_id, opportunity_id: opportunityId, kind: "fee_terms", text_id: text.id, text_sha256: text.body_sha256, status: "granted",
+      scope: { fee_bp: 1000, fee_basis: "net_disbursed" }, captured_at: new Date(Date.now() - 6 * 366 * 86_400_000).toISOString(),
+    })
+    .select("id")
+    .single();
+  return ok(consent, "record the fee consent").id;
+}
 
 export type TestClient = { id: number; name: string; locationId: string; token: string };
 /** A signed-in member: their user id and a Supabase client holding their aal2 session. */

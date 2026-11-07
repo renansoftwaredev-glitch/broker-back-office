@@ -34,6 +34,18 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
 set local engine.bulk = off;
 insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp)
   select o.client_id, o.id, 10000000, 1000 from opportunities o join clients c on c.id = o.client_id where c.name = 'FD';
+-- FX-0 fix round 1 (M1): a fee is invoiced only when it rests on the client's fee consent; each fee line gets one (captured over 5 years
+-- ago, so no client delete is held by FR26). Written with the triggers off: no audit row, no guard, for fixture rows only.
+set local session_replication_role = replica;
+insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+  select distinct f.client_id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')),
+         (select m.user_id from agency_members m join clients c on c.agency_id = m.agency_id where c.id = f.client_id order by m.role = 'owner' desc limit 1)
+  from deal_fees f;
+insert into authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
+  select f.client_id, o.contact_id, f.opportunity_id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 1000, "fee_basis": "net_disbursed"}', now() - interval '6 years'
+  from deal_fees f join opportunities o on o.id = f.opportunity_id join authorization_texts t on t.client_id = f.client_id and t.kind = 'fee_terms';
+update deal_fees f set authorization_id = a.id from authorizations a where a.client_id = f.client_id and a.opportunity_id = f.opportunity_id and a.kind = 'fee_terms';
+set local session_replication_role = origin;
 insert into payment_settings (client_id) select id from clients;
 insert into partner_programs (client_id, name) select id, 'Trifecta Funding' from clients where name = 'FD';
 insert into partners (client_id, code, name, kind, earns_commission) select id, 'P-0001', 'Lakeshore', 'iso', true from clients where name = 'FD';

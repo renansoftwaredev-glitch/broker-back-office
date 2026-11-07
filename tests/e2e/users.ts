@@ -970,16 +970,17 @@ export async function publishAuthorizationTexts(clientId: number, texts: Record<
 // amount (fee_cents) or a percent of what it is of (fee_bp, fee_basis). Publishes the Fee terms text first when the client has none.
 // Superuser (no API role writes an authorization). Captured over 5 years ago, so it holds no client or agency delete (FR26) and a spec
 // needs no authorization cleanup for it; a consent stays in force until revoked, whatever its age.
-export async function seedFeeConsent(clientId: number, dealId: number, scope: { fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }): Promise<void> {
+export async function seedFeeConsent(clientId: number, dealId: number, scope: { fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }): Promise<number> {
   const texts = must(await adminClient().from("authorization_texts").select("id").eq("client_id", clientId).eq("kind", "fee_terms"), "read the fee terms text");
   if (texts.length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
-  superuser(
+  const [made] = superuserRows(
     `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
      select o.client_id, o.contact_id, o.id, 'fee_terms', t.id, t.body_sha256, 'granted', '${JSON.stringify(scope)}'::jsonb, now() - interval '6 years'
      from public.opportunities o
      join lateral (select t.id, t.body_sha256 from public.authorization_texts t where t.client_id = o.client_id and t.kind = 'fee_terms' order by t.version desc limit 1) t on true
      where o.id = ${dealId} returning id`,
-  );
+  ) as { id: number }[];
+  return made!.id;
 }
 
 // Three more fictional lenders of a funding client, beside seedFundingLenders' two, with criteria sourced "Demo data, not a real lender":
@@ -1544,7 +1545,9 @@ export async function seedFeeDeal(clientId: number, baseCents: number): Promise<
     await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contactId, name: "Fee deal" }).select("id").single(),
     "make the deal",
   );
-  must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents, rate_bp: 1000 }).select("id").single(), "make the fee line");
+  // FX-0 fix round 1 (M1): the fee line rests on the client's fee consent, or it is not invoiced
+  const consent = await seedFeeConsent(clientId, deal.id, { fee_bp: 1000, fee_basis: "net_disbursed" });
+  must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents, rate_bp: 1000, authorization_id: consent }).select("id").single(), "make the fee line");
   return { dealId: deal.id, contactId };
 }
 

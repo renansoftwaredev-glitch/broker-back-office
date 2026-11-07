@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -46,9 +46,11 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
   from contacts k
   join pipelines p on p.client_id = k.client_id
   join pipeline_stages s on s.pipeline_id = p.id and s.key = case when k.first_name = 'docs' then 'docs_needed' else 'closing' end;
--- a second deal of the docs contact, with a checklist task of the same title: an upload closes only its own deal's
+-- a second deal of the docs contact, with a checklist task of the same title: an upload closes only its own deal's; and a third, whose
+-- contact changes after its link is made (fix round 1, M5)
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, custom)
-  select o.client_id, o.pipeline_id, o.stage_id, o.contact_id, 'Other docs deal', o.custom from opportunities o where o.name = 'Docs deal';
+  select o.client_id, o.pipeline_id, o.stage_id, o.contact_id, v.n, o.custom from opportunities o, unnest(array['Other docs deal', 'Moved docs deal']) v (n)
+  where o.name = 'Docs deal';
 insert into lenders (client_id, name, class, status)
   select c.id, v.n, v.class, 'active' from clients c, (values ('Example Capital (Demo)', 'term'), ('Bank Lender (Demo)', 'bank_sba')) v (n, class);
 insert into lender_agreements (client_id, lender_id, extra_client_fee_allowed) select client_id, id, true from lenders;
@@ -87,14 +89,19 @@ insert into tasks (client_id, contact_id, opportunity_id, title, checklist_stage
   from opportunities o,
        (values (1, 'Collect the operating agreement'), (2, 'Collect the EIN confirmation letter'),
                (3, 'SBA deal: collect SBA Forms 1919 and 413 (413 current within 90 days) and the lender''s list')) v (n, t)
-  where o.name in ('Docs deal', 'Other docs deal');
+  where o.name in ('Docs deal', 'Other docs deal', 'Moved docs deal');
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
-  select client_id, contact_id, id, sha256(convert_to('fx0-' || id, 'UTF8')), now() + interval '14 days' from opportunities where name in ('Docs deal', 'Offer deal');
+  select client_id, contact_id, id, sha256(convert_to('fx0-' || id, 'UTF8')), now() + interval '14 days' from opportunities
+  where name in ('Docs deal', 'Offer deal', 'Moved docs deal');
 insert into document_requests (client_id, link_id, kind, position, title, class)
   select l.client_id, l.id, 'document', v.n, v.t, 'business_document'
   from document_links l join opportunities o on o.id = l.opportunity_id and o.name = 'Docs deal',
        (values (1, 'The operating agreement'), (2, 'SBA deal: SBA Forms 1919 and 413 (413 current within 90 days) and the lender''s list'),
                (3, 'Bank statements for March')) v (n, t);
+insert into document_requests (client_id, link_id, kind, position, title, class)
+  select l.client_id, l.id, 'document', 1, 'The operating agreement', 'business_document'
+  from document_links l join opportunities o on o.id = l.opportunity_id and o.name = 'Moved docs deal';
+update opportunities set contact_id = (select id from contacts where first_name = 'none') where name = 'Moved docs deal';
 
 create temp table fx as
 select
@@ -107,6 +114,7 @@ select
   (select f.id from offers f where f.amount_cents = 4000000) as offer_open,
   (select f.id from offers f join submissions s on s.id = f.submission_id join lenders l on l.id = s.lender_id where l.class = 'bank_sba') as offer_bank,
   (select l.id from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Docs deal') as link,
+  (select l.id from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Moved docs deal') as moved_link,
   (select l.id from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Offer deal') as offer_link;
 grant select on fx to authenticated;
 create temp table deal as select o.name, o.id from opportunities o;
@@ -219,12 +227,44 @@ select is((select total_cents from invoices where deal_fee_id = (select id from 
 reset role;
 select throws_ok($$update invoices set total_cents = 160000, subtotal_cents = 160000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
   'CR039', null, 'a fee''s invoice cannot bill more than the agreed fee ...');
-select throws_ok($$update invoices set total_cents = 100000, subtotal_cents = 100000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
-  'CR039', null, '... or another amount');
+select lives_ok($$update invoices set total_cents = 140000, subtotal_cents = 140000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
+  'fix round 1, M7: it may bill less (a discount) ...');
+select lives_ok($$update invoices set total_cents = 150000, subtotal_cents = 150000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
+  '... and the agreed fee again');
 select lives_ok($$update invoices set title = 'Fee' where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$, 'its other fields change');
 select throws_ok($$insert into invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, deal_fee_id)
-  select f.client_id, o.contact_id, o.id, 'manual', 'draft', 5, f.id from deal_fees f join opportunities o on o.id = f.opportunity_id where o.name = 'Net deal'$$,
-  'CR039', null, 'no writer makes a fee invoice for another amount');
+  select f.client_id, o.contact_id, o.id, 'manual', 'draft', 144001, f.id from deal_fees f join opportunities o on o.id = f.opportunity_id where o.name = 'Net deal'$$,
+  'CR039', null, 'no writer makes a fee invoice for more than the agreed fee');
+
+-- fix round 1, M1: a fee line that rests on no consent (one made at the old automatic 10%) is never invoiced
+insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 4800000, 1000 from opportunities where name = 'Legacy deal';
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+select throws_ok($$select fee_invoice((select id from fee_of where name = 'Legacy deal'), null)$$, 'CR039', null,
+  'a fee line with no fee consent behind it is not invoiced');
+reset role;
+
+-- fix round 1, I1: no late fee on a fee invoice, nor on a part of a split one; an ordinary invoice still gets one
+update payment_settings set late_fee = '{"kind": "flat", "cents": 2500, "grace_days": 0}' where client_id = (select a from fx);
+set local session_replication_role = replica;
+update payment_settings set late_fee = late_fee || jsonb_build_object('since', now() - interval '1 day') where client_id = (select a from fx);
+set local session_replication_role = origin;
+update invoices set status = 'open', sent_at = now(), due_on = (now() at time zone 'America/Chicago')::date - 5
+  where deal_fee_id = (select id from fee_of where name = 'Fixed deal');
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+select lives_ok($$select fee_invoice((select id from fee_of where name = 'Net deal'), null)$$, 'a second fee is invoiced ...');
+reset role;
+update invoices set split_plan = jsonb_build_object('count', 2, 'every_days', 1, 'first_due', (now() at time zone 'America/Chicago')::date - 5)
+  where deal_fee_id = (select id from fee_of where name = 'Net deal');
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+select is(invoice_installments_make((select id from invoices where deal_fee_id = (select id from fee_of where name = 'Net deal'))), 2, '... and split in two');
+reset role;
+update invoices set status = 'open', sent_at = now()
+  where installment_of = (select id from invoices where deal_fee_id = (select id from fee_of where name = 'Net deal'));
+insert into invoices (client_id, contact_id, provider, status, total_cents, description, due_on, sent_at)
+  select a, (select id from contacts where first_name = 'net'), 'manual', 'open', 50000, 'Ordinary job', (now() at time zone 'America/Chicago')::date - 6, now() from fx;
+select is(private.invoice_late_fees(), 1, 'the hourly pass makes one late fee ...');
+select is((select array_agg(coalesce(p.description, 'a fee invoice or part') order by p.id) from invoices f join invoices p on p.id = f.parent_invoice_id),
+  array['Ordinary job'], '... on the ordinary invoice only');
 
 -- ---------------------------------------------------------------- the two no-disclosure reasons need evidence
 
@@ -255,6 +295,18 @@ select is((select count(*) from tasks t join opportunities o on o.id = t.opportu
            and t.title = 'Collect the EIN confirmation letter'), 1::bigint, 'a task nothing was uploaded for stays open');
 select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Other docs deal' and t.done_at is not null),
   0::bigint, 'the same tasks of another deal stay open');
+-- fix round 1, M5
+update document_requests set status = 'replace', reason = 'Wrong file' where link_id = (select link from fx) and position = 1;
+select is((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 1), null,
+  'asked to replace the file, the task it closed opens again ...');
+select isnt((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 3), null,
+  '... and only that one');
+update document_requests set status = 'received', received_at = now() where link_id = (select link from fx) and position = 1;
+select isnt((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 1), null,
+  'the new upload closes it again');
+update document_requests set status = 'received', received_at = now() where link_id = (select moved_link from fx);
+select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Moved docs deal' and t.done_at is not null), 0::bigint,
+  'an upload on a link of the deal''s former contact closes nothing');
 
 select * from finish();
 rollback;

@@ -160,7 +160,8 @@ select is((deal_mark_funded((select staff_deal from fx), (select l1 from fx), '2
   'staff without the money grant mark a deal funded ...');
 select is((select rate_bp from fee_rates where opportunity_id = (select staff_deal from fx)), 750, '... and its fee line is the agreed fee, not the default');
 select throws_ok($$select client_fee_default_set((select a from fx), 900)$$, 'CR007', null, 'staff without the money grant cannot set the default');
-select is((select count(*) from client_fee_defaults), 0::bigint, 'staff without the money grant read no default (money rule)');
+-- FX-0 fix round 1 (M3): the fee lives in deal_fees (and in the fee consent the client reads); the money rule keeps the lines from them
+select is((select count(*) from deal_fees), 0::bigint, 'staff without the money grant read no fee line (money rule)');
 
 -- staff with the money grant: the agreed rate typed at Mark funded, but the default stays the owners' and admins'
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
