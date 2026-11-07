@@ -35,10 +35,23 @@ const sources = async (dir: string) =>
       }),
   );
 
-test("no server file imports pdfjs-dist", async () => {
+// Ruling EN645, the one server importer: the bank-statement reader's text-layer scan (spec §16.5, D30). pdfjs-dist 6.3.289 has no eval path
+// left (GHSA-wgrm-67xf-hhpq); the scan loads it on demand, with XFA off and no fonts, and never the web layers.
+const SERVER_SCAN = "src/lib/funding/statements.ts";
+
+test("no server file imports pdfjs-dist, but the statement reader's scan", async () => {
   const importers = (await sources("src")).filter(({ source }) => source.includes("pdfjs-dist") && /["']pdfjs-dist(\/[^"']*)?["']/.test(source));
   expect(importers.length).toBeGreaterThan(0); // the page drawer itself
   for (const { path, source } of importers) {
+    if (path.replaceAll("\\", "/") === SERVER_SCAN) {
+      expect(source, path).not.toMatch(/import\s(?!type\s)[^;]*from ["']pdfjs-dist(\/[^"']*)?["']/); // no static import of any part
+      expect(source, path).toContain('import("pdfjs-dist/legacy/build/pdf.mjs")');
+      expect(source, path).not.toMatch(/["']pdfjs-dist\/web/);
+      const options = /getDocument\(\{[^}]*\}\)/.exec(source)?.[0] ?? "";
+      expect(options, path).toMatch(/\benableXfa: false\b/);
+      expect(options, path).toMatch(/\bdisableFontFace: true\b/);
+      continue;
+    }
     expect(source.trimStart().startsWith('"use client";'), path).toBe(true);
     expect(source, path).not.toMatch(/from ["']pdfjs-dist\/web/); // no pdf_viewer, no text, annotation or scripting layer
     expect(source, path).not.toMatch(/import\s(?!type\s)[^;]*from ["']pdfjs-dist["']/); // loaded on demand in the browser, never at import
