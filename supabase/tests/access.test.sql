@@ -70,6 +70,8 @@ insert into audit_log (agency_id, client_id, action) select agency_id, id, 'clie
 insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select id, 'bank_statement', 'bank-statement-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients;
 insert into vault_values (client_id, contact_id, kind, last4) select client_id, id, 'ssn', '6789' from contacts;
+-- Task F1-2a: a number given on the portal, waiting for review (C1): the vault grant's, so owners and admins read it, staff do not
+insert into vault_value_reviews (client_id, contact_id, kind, last4, ciphertext, wrapped_key, kek_version) select client_id, id, 'ssn', '1234', '', '', 'v1' from contacts;
 insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
 -- consent records: a text per client, then an authorization under it
 insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
@@ -372,7 +374,7 @@ $$;
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
-                    'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log']) t
+                    'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews']) t
   where to_regclass('public.' || t) is not null
 $$;
 
