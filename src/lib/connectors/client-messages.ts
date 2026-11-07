@@ -88,7 +88,10 @@ export async function sendClientMessage(
   }
   let text: { subject: string; body: string };
   try {
-    const firstName = person.first_name?.trim() || (system ? "there" : ""); // a system email to a contact with no first name: "Hi there,"
+    // A system email goes on a stranger's word (the online application, EN662), so it greets the first name only when it is a plain name,
+    // as texts do (EN655), else "Hi there," (EN665 R-I1). The only other values it carries are the client's own name and the link it made.
+    const name = person.first_name?.trim() ?? "";
+    const firstName = system ? (isPlainName(name) ? name : "there") : name;
     text = renderTemplate(template, { ...values, business: client.name, first_name: firstName, ...(link && { link }) });
   } catch {
     return done("task", null, "MISSING_VALUE");
