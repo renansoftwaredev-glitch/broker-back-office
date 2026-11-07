@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -35,25 +35,43 @@ const sources = async (dir: string) =>
       }),
   );
 
-// Ruling EN645, the one server importer: the bank-statement reader's text-layer scan (spec §16.5, D30). pdfjs-dist 6.3.289 has no eval path
-// left (GHSA-wgrm-67xf-hhpq); the scan loads it on demand, with XFA off and no fonts, and never the web layers.
-const SERVER_SCAN = "src/lib/funding/statements.ts";
+// Ruling EN645, the one server importer: the bank-statement reader's text-layer scan (spec §16.5, D30), in the server-only statement-scan.ts
+// (EN647 M13). pdfjs-dist 6.3.289 has no eval path left (GHSA-wgrm-67xf-hhpq), so the version is pinned here: a change re-opens EN645. The
+// scan loads it on demand (in a worker thread), with XFA off and no fonts, through one getDocument call, and never the web layers.
+const SERVER_SCAN = "src/lib/funding/statement-scan.ts";
+const Q = "[\"'`]"; // an import's quotes, backticks too (EN647 M9)
+const PDFJS = new RegExp(String.raw`${Q}pdfjs-dist(/[^"'\`]*)?${Q}`);
+const STATIC = new RegExp(String.raw`import\s(?!type\s)[^;]*from\s*${Q}pdfjs-dist(/[^"'\`]*)?${Q}`);
+const SIDE_EFFECT = new RegExp(String.raw`import\s*${Q}pdfjs-dist`);
+const RE_EXPORT = new RegExp(String.raw`export\s[^;]*from\s*${Q}pdfjs-dist`);
+const DYNAMIC = new RegExp(String.raw`import\(\s*${Q}pdfjs-dist`, "g");
+
+test("pdfjs-dist is pinned at 6.3.289 (EN645)", () => {
+  const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { dependencies: Record<string, string> };
+  expect(pkg.dependencies["pdfjs-dist"]).toBe("6.3.289");
+});
 
 test("no server file imports pdfjs-dist, but the statement reader's scan", async () => {
-  const importers = (await sources("src")).filter(({ source }) => source.includes("pdfjs-dist") && /["']pdfjs-dist(\/[^"']*)?["']/.test(source));
+  const importers = (await sources("src")).filter(({ source }) => source.includes("pdfjs-dist") && PDFJS.test(source));
   expect(importers.length).toBeGreaterThan(0); // the page drawer itself
+  expect(importers.map(({ path }) => path.replaceAll("\\", "/"))).toContain(SERVER_SCAN);
   for (const { path, source } of importers) {
+    expect(source, path).not.toMatch(SIDE_EFFECT); // no side-effect import
+    expect(source, path).not.toMatch(RE_EXPORT); // no re-export
+    expect(source, path).not.toMatch(new RegExp(`${Q}pdfjs-dist/web`)); // no pdf_viewer, no text, annotation or scripting layer
     if (path.replaceAll("\\", "/") === SERVER_SCAN) {
-      expect(source, path).not.toMatch(/import\s(?!type\s)[^;]*from ["']pdfjs-dist(\/[^"']*)?["']/); // no static import of any part
+      expect(source.startsWith('import "server-only";'), path).toBe(true);
+      expect(source, path).not.toMatch(STATIC); // no static import of any part
+      expect(source.match(DYNAMIC) ?? [], path).toEqual(['import("pdfjs-dist']);
       expect(source, path).toContain('import("pdfjs-dist/legacy/build/pdf.mjs")');
-      expect(source, path).not.toMatch(/["']pdfjs-dist\/web/);
+      expect(source.split("getDocument(").length - 1, path).toBe(1);
       const options = /getDocument\(\{[^}]*\}\)/.exec(source)?.[0] ?? "";
+      expect(options, path).not.toContain("...");
       expect(options, path).toMatch(/\benableXfa: false\b/);
       expect(options, path).toMatch(/\bdisableFontFace: true\b/);
       continue;
     }
     expect(source.trimStart().startsWith('"use client";'), path).toBe(true);
-    expect(source, path).not.toMatch(/from ["']pdfjs-dist\/web/); // no pdf_viewer, no text, annotation or scripting layer
     expect(source, path).not.toMatch(/import\s(?!type\s)[^;]*from ["']pdfjs-dist["']/); // loaded on demand in the browser, never at import
   }
 });

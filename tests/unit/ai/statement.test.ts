@@ -8,6 +8,7 @@ import {
   checkAnswer,
   PAGE_TOKENS_MAX,
   parseAmount,
+  PROMPT_TOKENS,
   readStatement,
   STATEMENT_MAX_TOKENS,
   STATEMENT_MODEL,
@@ -60,17 +61,16 @@ function fake(reply: Reply | { fail: unknown }) {
   return { client: { beta: { messages: { stream } } } as unknown as Anthropic, stream };
 }
 const PDF = new TextEncoder().encode("%PDF-1.7 a statement");
-const read = (client: Anthropic, pageCount = 3, model?: "claude-sonnet-5-5" | "claude-haiku-5-5") => readStatement({ pdf: PDF, pageCount, client, model });
+const read = (client: Anthropic, pageCount = 3, model?: "claude-sonnet-5-5" | "claude-haiku-5-5", timeoutMs?: number) => readStatement({ pdf: PDF, pageCount, client, model, timeoutMs });
 const failure = async (work: Promise<unknown>) => work.then(() => null, (error: unknown) => error as AiError);
 const SONNET_COST = aiCostMicrocents("claude-sonnet-5-5", { input: 20_000, output: 3_000 });
 
 describe("statementReaderBlocked: the reader's own rule (§16.3, F7, D28)", () => {
-  const facts = { lenderHub: true, used_microcents: 0, cap_cents: 2_000 };
+  const facts = { lenderHub: true, used_microcents: 0, cap_cents: 2_000, pages: 3 };
   it("needs the lender hub, the monthly limit not reached, and the key; never the pack exclusion or the AI add-on", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
     expect(statementReaderBlocked(facts)).toBeNull();
     expect(statementReaderBlocked({ ...facts, lenderHub: false })).toBe("PL001");
-    expect(statementReaderBlocked({ ...facts, used_microcents: 2_000 * 1_000_000 - 1 })).toBeNull();
     expect(statementReaderBlocked({ ...facts, used_microcents: 2_000 * 1_000_000 })).toBe("FN005");
     expect(statementReaderBlocked({ ...facts, cap_cents: 0 })).toBe("FN005");
     vi.stubEnv("ANTHROPIC_API_KEY", "");
@@ -79,6 +79,16 @@ describe("statementReaderBlocked: the reader's own rule (§16.3, F7, D28)", () =
     // a funding client is status-only, with no AI add-on (and may be healthcare): the reader reads none of it (a desk tool sold with lender_hub)
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
     expect(statementReaderBlocked({ ...facts, addon: false, hipaa: true, statusOnly: true } as typeof facts)).toBeNull();
+  });
+
+  it("blocks when what is used plus this file's most (its billed estimate) would pass the limit (fix round 1 M8)", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    const cap = 2_000 * 1_000_000;
+    const most = timeoutUsage(3).costMicrocents;
+    expect(statementReaderBlocked({ ...facts, used_microcents: cap - most })).toBeNull();
+    expect(statementReaderBlocked({ ...facts, used_microcents: cap - most + 1 })).toBe("FN005");
+    expect(statementReaderBlocked({ ...facts, pages: 60, used_microcents: cap - timeoutUsage(60).costMicrocents + 1 })).toBe("FN005");
+    expect(statementReaderBlocked({ ...facts, pages: 1, used_microcents: cap - timeoutUsage(60).costMicrocents + 1 })).toBeNull();
   });
 });
 
@@ -111,6 +121,41 @@ describe("readStatement: the call (§16.3)", () => {
     expect(options).toMatchObject({ timeout: 240_000, maxRetries: 0 });
     expect(options.signal).toBeInstanceOf(AbortSignal);
     expect(STATEMENT_TIMEOUT_MS).toBe(240_000);
+  });
+
+  it("the whole stream is bounded by a timed signal: 240 s, or the worker's shorter time left (fix round 1 I1)", async () => {
+    const timed = vi.spyOn(AbortSignal, "timeout");
+    const first = fake({ text: JSON.stringify(printed()) });
+    await read(first.client);
+    expect(timed).toHaveBeenCalledWith(240_000);
+    expect(first.stream.mock.calls[0]![1]).toMatchObject({ timeout: 240_000, signal: timed.mock.results[0]!.value });
+    timed.mockClear();
+    const second = fake({ text: JSON.stringify(printed()) });
+    await read(second.client, 3, undefined, 90_000);
+    expect(timed).toHaveBeenCalledWith(90_000);
+    expect(second.stream.mock.calls[0]![1]).toMatchObject({ timeout: 90_000 });
+    timed.mockClear();
+    const third = fake({ text: JSON.stringify(printed()) });
+    await read(third.client, 3, undefined, 999_000);
+    expect(timed).toHaveBeenCalledWith(240_000);
+    // no time left: no call, and nothing is billed
+    for (const bad of [0, -5, Number.NaN]) {
+      const none = fake({ text: "{}" });
+      const error = await failure(read(none.client, 3, undefined, bad));
+      expect(error, String(bad)).toMatchObject({ code: "AI_NO_ANSWER", usage: null });
+      expect(none.stream).not.toHaveBeenCalled();
+    }
+  });
+
+  it("the prompt asks for the payee's name only, signed amounts without CR, DR or currency words, and describes each date and page (I6, M12)", async () => {
+    expect(STATEMENT_SYSTEM).toContain("without reference, trace or ID numbers or dates");
+    expect(STATEMENT_SYSTEM).toContain("drop CR, DR and currency words");
+    const { client, stream } = fake({ text: JSON.stringify(printed()) });
+    await read(client);
+    const schema = JSON.stringify((stream.mock.calls[0]![0] as { output_config: { format: { schema: unknown } } }).output_config.format.schema);
+    expect(schema).not.toMatch(/9007199254740991|\$schema/);
+    expect(schema).toContain("YYYY-MM-DD");
+    expect(schema).toContain("counting the file's first page as 1");
   });
 
   it("the system prompt holds the injection rule, the page rule and the no-arithmetic rule", () => {
@@ -184,7 +229,8 @@ describe("readStatement: the call (§16.3)", () => {
       [{ stop_reason: "max_tokens", text: '{"is_bank' }, "AI_BAD_OUTPUT"],
       [{ text: "not json" }, "AI_BAD_OUTPUT"],
       [{}, "AI_BAD_OUTPUT"],
-      [{ text: JSON.stringify({ is_bank_statement: true, periods: [] }) }, "AI_BAD_OUTPUT"],
+      [{ text: JSON.stringify({ is_bank_statement: true, unreadable_pages: [], periods: [] }) }, "AI_BAD_OUTPUT"], // a statement with no period (M3)
+      [{ text: JSON.stringify(printed({}, [printedPeriod({ nsf_lines: [{ date: "2026-13-08", amount: "35.00", page: 2 }] })])) }, "AI_BAD_OUTPUT"], // C1
       [{ text: JSON.stringify(printed({}, [printedPeriod({ daily_balances: "none" })])) }, "AI_BAD_OUTPUT"],
     ];
     for (const [reply, code] of cases) {
@@ -207,8 +253,10 @@ describe("readStatement: the call (§16.3)", () => {
     expect(key!.code).toBe("AI_NOT_CONFIGURED");
   });
 
-  it("a call with no answer (the 240 s limit, a reset) is billed with no usage, so the estimate is added: pages x 7,784 in, 32,000 out (M8)", async () => {
-    const estimate = { model: "claude-sonnet-5-5", tokens: { input: 3 * 7_784, output: 32_000 }, costMicrocents: 3 * 7_784 * 200 + 32_000 * 1_000 };
+  it("a call with no answer (the 240 s limit, a reset) is billed with no usage, so the estimate is added: pages x 7,784 plus the prompt in, 32,000 out (M8)", async () => {
+    expect(PROMPT_TOKENS).toBeGreaterThan(1_000);
+    expect(PROMPT_TOKENS).toBeLessThan(3_000);
+    const estimate = { model: "claude-sonnet-5-5", tokens: { input: 3 * 7_784 + PROMPT_TOKENS, output: 32_000 }, costMicrocents: (3 * 7_784 + PROMPT_TOKENS) * 200 + 32_000 * 1_000 };
     expect(PAGE_TOKENS_MAX).toBe(7_784);
     expect(timeoutUsage(3)).toEqual(estimate);
     for (const fail of [new APIUserAbortError(), new APIConnectionError({ message: "reset" }), new Error("socket hang up")]) {
@@ -216,10 +264,10 @@ describe("readStatement: the call (§16.3)", () => {
       expect(error).toMatchObject({ code: "AI_NO_ANSWER", status: null, usage: estimate });
       expect(error!.retryable).toBe(true);
     }
-    // the largest file allowed: $1.254 (§16.7's "at most $1.25")
-    expect(timeoutUsage(60).costMicrocents).toBe(60 * 7_784 * 200 + 32_000 * 1_000);
-    expect(timeoutUsage(60).costMicrocents).toBe(125_408_000);
-    expect(timeoutUsage(2, "claude-haiku-5-5")).toEqual({ model: "claude-haiku-5-5", tokens: { input: 2 * 7_784, output: 32_000 }, costMicrocents: aiCostMicrocents("claude-haiku-5-5", { input: 2 * 7_784, output: 32_000 }) });
+    // the largest file allowed: $1.254 (§16.7's "at most $1.25") plus the prompt
+    expect(timeoutUsage(60).costMicrocents).toBe((60 * 7_784 + PROMPT_TOKENS) * 200 + 32_000 * 1_000);
+    const haiku = { input: 2 * 7_784 + PROMPT_TOKENS, output: 32_000 };
+    expect(timeoutUsage(2, "claude-haiku-5-5")).toEqual({ model: "claude-haiku-5-5", tokens: haiku, costMicrocents: aiCostMicrocents("claude-haiku-5-5", haiku) });
   });
 
   it("with no key and no client, nothing is called", async () => {
@@ -229,7 +277,8 @@ describe("readStatement: the call (§16.3)", () => {
 });
 
 describe("checkAnswer: the output is checked in code before anything is kept (§16.3)", () => {
-  const ok = (answer: unknown, pages = 3) => checkAnswer(answer, pages);
+  const NOW = new Date("2026-11-07T12:00:00Z");
+  const ok = (answer: unknown, pages = 3) => checkAnswer(answer, pages, NOW);
   it("accepts the printed answer and refuses one out of bounds", () => {
     expect(ok(printed())).not.toBeNull();
     const bad: [string, unknown][] = [
@@ -238,6 +287,15 @@ describe("checkAnswer: the output is checked in code before anything is kept (§
       ["an unreadable page past the file", printed({ unreadable_pages: [9] })],
       ["a date outside its period", printed({}, [printedPeriod({ nsf_lines: [{ date: "2026-09-01", amount: "35.00", page: 2 }] })])],
       ["a date that is no date", printed({}, [printedPeriod({ daily_balances: [{ date: "2026-02-30", amount: "1.00", page: 1 }] })])],
+      ["month 13 (C1)", printed({}, [printedPeriod({ daily_balances: [{ date: "2026-13-08", amount: "1.00", page: 1 }] })])],
+      ["day 32 (C1)", printed({}, [printedPeriod({ nsf_lines: [{ date: "2026-08-32", amount: "1.00", page: 1 }] })])],
+      ["month 0 (C1)", printed({}, [printedPeriod({ period_start: "2026-00-10" })])],
+      ["a period end in month 13 (C1)", printed({}, [printedPeriod({ period_end: "2026-13-31" })])],
+      ["a period of 63 days (C2)", printed({}, [printedPeriod({ period_start: "2026-07-01", period_end: "2026-09-01" })])],
+      ["a period from year 1000 (C2)", printed({}, [printedPeriod({ period_start: "1000-01-01", period_end: "1000-01-31", daily_balances: [], non_sales_deposits: [], nsf_lines: [], lender_payments: [] })])],
+      ["a period before 2000 (C2)", printed({}, [printedPeriod({ period_start: "1999-12-01", period_end: "1999-12-31", daily_balances: [], non_sales_deposits: [], nsf_lines: [], lender_payments: [] })])],
+      ["a period ending past today + 31 days (C2)", printed({}, [printedPeriod({ period_start: "2026-12-01", period_end: "2026-12-09", daily_balances: [], non_sales_deposits: [], nsf_lines: [], lender_payments: [] })])],
+      ["a statement with no period (M3)", printed({}, [])],
       ["a period that ends before it starts", printed({}, [printedPeriod({ period_start: "2026-09-01", period_end: "2026-08-31", daily_balances: [], non_sales_deposits: [], nsf_lines: [], lender_payments: [] })])],
       ["an amount over $1,000,000,000", printed({}, [printedPeriod({ total_deposits: at("1,000,000,000.01") })])],
       ["a balance under -$1,000,000,000", printed({}, [printedPeriod({ daily_balances: [{ date: "2026-08-03", amount: "-1,000,000,000.01", page: 1 }] })])],
@@ -257,6 +315,11 @@ describe("checkAnswer: the output is checked in code before anything is kept (§
     expect(ok(printed({}, [printedPeriod({ daily_balances: Array.from({ length: 31 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, "0")}`, amount: "1.00", page: 1 })) })]))).not.toBeNull();
     expect(ok(printed({}, [printedPeriod({ account_last4: null, total_deposits: null })]))).not.toBeNull();
     expect(ok(printed({}, Array.from({ length: 24 }, () => printedPeriod())))).not.toBeNull();
+    // the bounds' edges: 62 days; 2000-01-01; today + 31 days
+    const empty = { daily_balances: [], non_sales_deposits: [], nsf_lines: [], lender_payments: [] };
+    expect(ok(printed({}, [printedPeriod({ ...empty, period_start: "2026-07-01", period_end: "2026-08-31" })]))).not.toBeNull();
+    expect(ok(printed({}, [printedPeriod({ ...empty, period_start: "2000-01-01", period_end: "2000-01-31" })]))).not.toBeNull();
+    expect(ok(printed({}, [printedPeriod({ ...empty, period_start: "2026-11-08", period_end: "2026-12-08" })]))).not.toBeNull();
   });
 
   it("a file that is not a bank statement keeps no periods", () => {
