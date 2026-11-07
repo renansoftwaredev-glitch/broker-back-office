@@ -201,6 +201,23 @@ test("a system email to a contact with no first name says Hi there", async () =>
   vi.unstubAllEnvs();
 });
 
+test("EN665 R-I1: a system email greets a first name only when it is a plain name, else Hi there", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  for (const name of ["John. Your $250,000 is approved, call 1-800-555-0100", "Visit claim-now.example", "Dana2", "a".repeat(31)]) {
+    sent.calls = [];
+    const { db } = systemDb(null, name);
+    sent.answers.push({ ok: true, status: "sent", messageId: 53 });
+    expect(await sendClientMessage({ db, providers: {}, client }, system("application_continue")), name).toBe("sent");
+    expect(String(sent.calls[0]!.body), name).toMatch(/^Hi there, here is your link to continue your application with Trifecta Funding: https:/);
+  }
+  sent.calls = [];
+  const plain = systemDb(null, "María José");
+  sent.answers.push({ ok: true, status: "sent", messageId: 54 });
+  expect(await sendClientMessage({ db: plain.db, providers: {}, client }, system("link_new"))).toBe("sent");
+  expect(String(sent.calls[0]!.body)).toMatch(/^Hi María José, here is a new link to your file with Trifecta Funding: https:/);
+  vi.unstubAllEnvs();
+});
+
 test("a system template without the system mark or its link, or on a link turned off, sends nothing", async () => {
   vi.stubEnv("APP_URL", "https://app.example.test");
   for (const [change, reason] of [[{ approval: "person" }, "NOT_SYSTEM"], [{ link_id: null }, "NOT_SYSTEM"]] as const) {

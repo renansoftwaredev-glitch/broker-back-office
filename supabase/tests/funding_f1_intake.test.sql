@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(152);
+select plan(172);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -205,8 +205,12 @@ select is((select string_agg(concat_ws(':', r.kind, r.item_key, r.class, r.autho
   'details:details,document:bank_statements:bank_statement,document:owner_id:identity,authorization:data_sharing,authorization:credit_pull:soft,application',
   'the portal''s first requests (§14.4): the secure details, statements, an ID, the two permissions and the application');
 select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.source), ',' order by c.channel, c.purpose) from consents c, nina where c.contact_id = nina.contact),
-  'email:marketing:granted:online application,email:transactional:granted:online application,sms:transactional:granted:online application,voice:marketing:granted:online application,voice:transactional:granted:online application',
-  'the consent rows, the two optional ones because their boxes were ticked');
+  'email:transactional:granted:online application,voice:transactional:granted:online application',
+  'EN665 (a): at submit only the transactional rows; no marketing and no texts on a browser''s word');
+select is((select string_agg(h.channel || ':' || h.purpose || ':' || (h.link_id = nina.link), ',' order by h.channel, h.purpose) from private.funding_intake_held_consents h, nina where h.contact_id = nina.contact),
+  'email:marketing:true,sms:transactional:true,voice:marketing:true', 'EN665 (a): the ticked boxes wait for the inbox, held on the file''s link');
+select is((select string_agg(r || ':' || has_table_privilege(r, 'private.funding_intake_held_consents', 'select'), ',' order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+  'anon:false,authenticated:false,service_role:false', 'EN665 (a): where no API role reads them');
 select is((select bool_and(c.evidence = 'online application form v1, text sha256 ' || encode(sha256('form v1'::bytea), 'hex') || ', ip 203.0.113.9, browser pgTAP browser')
            from consents c, nina where c.contact_id = nina.contact), true, 'each with its evidence: the form, its text''s SHA-256, the IP and the browser');
 select is((select string_agg(concat_ws(':', a.action, a.object_type, a.object_id = nina.deal::text, a.actor_user_id is null, a.after ->> 'source'), ',') from audit_log a, nina where a.action = 'funding.intake'),
@@ -290,12 +294,19 @@ select is(pg_temp.submit('victim@example.test', 'tok-mallory', '{"first_name": "
 reset role;
 select is((select count(*)::int from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()) - (select n from locks_before), 1,
   'm-2: the submit held an advisory lock on the client and the email');
+select ok(exists (select 1 from pg_locks l, (select hashtextextended('funding_intake:' || (select f from fx) || ':victim@example.test', 0) as k) x
+                  where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.objsubid = 1 and l.granted
+                    and l.classid::text::bigint = (x.k >> 32) & 4294967295 and l.objid::text::bigint = x.k & 4294967295),
+  'R-m2: the lock is keyed on the client and the email (another email takes another lock, above, and never waits for this one)');
+create temp table locks_mid as select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid();
 select is((select count(*)::int from private.document_link_tokens t join document_links l on l.id = t.link_id join contacts k on k.id = l.contact_id
            where k.email = 'victim@example.test'), 0, 'C-1: her browser holds no token: the new file has none until its email is sent');
 select is(pg_temp.link_of('tok-mallory'), null, 'C-1: whatever she holds opens nothing');
 set local role service_role;
 select is(pg_temp.submit('victim@example.test', 'tok-victim', '{"first_name": "Vera"}'), 'email', 'C-1: the owner of the address applies: Check your email');
 reset role;
+select is((select count(*)::int from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()) - (select n from locks_mid), 0,
+  'R-m2: a second submit of the same email takes the same lock, so it would wait for the first');
 select is(array[pg_temp.link_of('tok-mallory'), pg_temp.link_of('tok-victim')], array[null, null]::bigint[], 'C-1: neither browser holds a way in');
 select is((select pg_temp.queued(l.id) from document_links l join contacts k on k.id = l.contact_id where k.email = 'victim@example.test'),
   (select 'application_continue:system:' || id || ',application_continue:system:' || id from contacts where email = 'victim@example.test'),
@@ -324,6 +335,27 @@ select is((select count(*)::int from client_messages m join opportunities o on o
 select is((select string_agg(t.title, ',') from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Tia-file'),
   'Someone asked to continue this file on the online application; its link is turned off', 'I-2: a staff task instead');
 select is((select count(*)::int from activities a join opportunities o on o.id = a.opportunity_id where o.name = 'Tia-file' and a.type = 'note'), 1, 'I-2: and the deal note');
+update tasks t set done_at = now() from opportunities o where o.id = t.opportunity_id and o.name = 'Tia-file' and t.engine_key like 'intake_link_off:%';
+set local role service_role;
+select is(pg_temp.submit('tia@example.test', 'tok-tia-2'), 'email', 'R-m2: asked again after staff closed the task');
+reset role;
+select is((select string_agg((t.done_at is null)::text, ',') from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Tia-file'), 'true',
+  'R-m2: the one task reopens');
+-- R-m1: staff made a link for Ace on a deal whose contact is now Vic; Vic applies online and gets his own link, not a "turned off" task
+insert into contacts (client_id, first_name, last_name, email) select fx.f, v.fn, v.ln, v.em from fx, (values ('Ace', 'First', 'ace@example.test'), ('Vic', 'Second', 'vic@example.test')) v (fn, ln, em);
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select k.client_id, p.id, s.id, k.id, 'Vic-file' from contacts k join pipelines p on p.client_id = k.client_id and p.key = 'business_funding'
+  join pipeline_stages s on s.pipeline_id = p.id and s.key = 'docs_needed' where k.first_name = 'Vic';
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
+  select o.client_id, (select id from contacts where first_name = 'Ace'), o.id, pg_temp.h('own-Ace-link'), now() + interval '14 days' from opportunities o where o.name = 'Vic-file';
+set local role service_role;
+select is(pg_temp.submit('vic@example.test', 'tok-vic'), 'email', 'R-m1: the deal''s new contact applies');
+reset role;
+select is((select concat_ws(':', l.source, pg_temp.queued(l.id)) from document_links l join opportunities o on o.id = l.opportunity_id
+           where o.name = 'Vic-file' and l.contact_id = (select id from contacts where first_name = 'Vic')),
+  'staff:application_continue:system:' || (select id from contacts where first_name = 'Vic'), 'R-m1: he gets his own link and the continue email');
+select is((select count(*)::int from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Vic-file' and t.engine_key like 'intake_link_off:%'), 0,
+  'R-m1: and no "its link is turned off" task, since none of his links is');
 select is((select concat_ws(':', l.source, l.revoked_at is null, pg_temp.queued(l.id)) from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Uma-file'),
   'staff:t:application_continue:system:' || (select id from contacts where first_name = 'Uma'), 'a file that never had a link gets one (a staff file stays one), and the continue email');
 
@@ -484,6 +516,15 @@ select is((select concat_ws(':', o.name, o.custom ->> 'entity_type', o.custom ->
                             o.custom ->> 'monthly_revenue_stated', o.custom ->> 'existing_advances', o.custom ->> 'credit_range_stated', (o.custom ->> 'months_in_business')::int > 30)
            from opportunities o, nina where o.id = nina.deal),
   'Nina Bakery LLC:LLC:Bakery:FL:2023-09-01:4200000:1:650-699:t', 'the deal''s fields and its name');
+select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.source), ',' order by c.channel, c.purpose) from consents c, nina
+           where c.contact_id = nina.contact and (c.purpose = 'marketing' or c.channel = 'sms')),
+  'email:marketing:granted:online application,sms:transactional:granted:online application,voice:marketing:granted:online application',
+  'EN665 (a): the first step 2 posted through the emailed link writes the ticked boxes');
+select is((select bool_and(c.evidence like 'online application form v1, text sha256 ' || encode(sha256('form v1'::bytea), 'hex') || ', ip 203.0.113.9, browser pgTAP browser'
+                                         || '; confirmed by the emailed link at ____-__-__T__:__:__Z (step 2 answers posted)')
+           from consents c, nina where c.contact_id = nina.contact and (c.purpose = 'marketing' or c.channel = 'sms')), true,
+  'EN665 (a): with the submit''s evidence, and when and how they were confirmed');
+select is((select count(*)::int from private.funding_intake_held_consents h, nina where h.contact_id = nina.contact), 0, 'EN665 (a): and nothing is held any more');
 select is((select concat_ws(':', c.name, k.company_id = c.id, o.company_id = c.id) from contacts k join companies c on c.id = k.company_id join opportunities o on o.contact_id = k.id, nina
            where k.id = nina.contact), 'Nina Bakery LLC:t:t', 'a contact with no company gets one, on the deal too');
 select is((select string_agg(concat_ws(':', k.first_name, k.last_name, k.custom ->> 'ownership_percent'), ',') from contacts k, nina
@@ -505,6 +546,21 @@ select throws_ok($q$select public.link_application_answers(f, pg_temp.h('tok-nin
 reset role;
 select is((select string_agg(k.first_name, ',' order by k.id) from contacts k, nina where k.company_id = (select company_id from contacts where id = nina.contact) and k.id <> nina.contact),
   'Sam,Ann,Ben', 'I-3: at most 3 other owners made by the online application on the company, whatever is posted');
+select is((select count(*)::int from consents c, nina where c.contact_id = nina.contact and (c.purpose = 'marketing' or c.channel = 'sms')), 3,
+  'EN665 (a): a second step 2 writes them no second time');
+-- a box the person changed in the portal before step 2 is not undone by the confirmation
+set local role service_role;
+select is(pg_temp.submit('pia@example.test', 'tok-pia', '{"first_name": "Pia"}'), 'email', 'EN665 (a): Pia applies, both optional boxes ticked');
+select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-pia'), 'continue') from document_links l join contacts k on k.id = l.contact_id
+  where k.email = 'pia@example.test'$q$, 'her continue email''s token');
+select lives_ok($q$select public.link_preferences_set(f, pg_temp.h('tok-pia'), false, true) from fx$q$, 'she turns other funding options off in the portal first');
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-pia'), 2, '{"legal_name": "Pia Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
+  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'then posts step 2');
+reset role;
+select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.source), ',' order by c.channel, c.purpose, c.id) from consents c join contacts k on k.id = c.contact_id
+           where k.email = 'pia@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')),
+  'email:marketing:revoked:portal,sms:transactional:granted:portal,voice:marketing:granted:online application',
+  'EN665 (a): her later choices stand; only the box she did not touch is confirmed');
 
 reset role;
 insert into document_requests (client_id, link_id, kind, position, title) select f, dee_link, 'application', 32, 'Review and sign' from fx;
@@ -515,13 +571,18 @@ reset role;
 select is((select c.name from companies c join contacts k on k.company_id = c.id, fx where k.id = fx.dee), 'Dee Bakery LLC', 'C1: an existing company is never edited');
 select is((select string_agg(t.title, ',') from tasks t, fx where t.opportunity_id = fx.dee_deal and t.title like 'Check the business name%'),
   'Check the business name: typed Typed Other Name LLC, on file Dee Bakery LLC', 'a different legal name is a staff task');
+update tasks t set done_at = now() from fx where t.opportunity_id = fx.dee_deal and t.engine_key = 'business_name:' || fx.dee_deal; -- R-m2: staff close it
 set local role service_role;
 select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-pushed'), 2, '{"legal_name": "Third Name LLC", "entity_type": "LLC", "industry": "Bakery",
   "state": "FL", "started": "2020-01", "monthly_sales_cents": 1, "existing_advances": 0, "credit_range": "750 and up", "owners": []}') from fx$q$,
   'I-3: step 2 posted again with another name');
 reset role;
 select is((select string_agg(t.title || ':' || (t.done_at is null), ',') from tasks t, fx where t.opportunity_id = fx.dee_deal and t.title like 'Check the business name%'),
-  'Check the business name: typed Third Name LLC, on file Dee Bakery LLC:true', 'I-3 (b): one name task per deal, naming the newest typed name');
+  'Check the business name: typed Third Name LLC, on file Dee Bakery LLC:true', 'I-3 (b): one name task per deal, naming the newest typed name, reopened (R-m2)');
+select is((select count(*)::int || ':' || (select count(*) from consents c join contacts k on k.id = c.contact_id where k.email = 'victim@example.test'
+                                            and (c.purpose = 'marketing' or c.channel = 'sms'))
+           from private.funding_intake_held_consents h join contacts k on k.id = h.contact_id where k.email = 'victim@example.test'), '3:0',
+  'EN665 (a): another file''s step 2 never confirms a stranger''s boxes, and an applicant who never posts step 2 gets no marketing and no texts');
 
 set local role service_role;
 select lives_ok($$select public.link_application_answers(f, pg_temp.h('tok-nina'), 3, '{"amount_cents": 6000000, "use_of_funds": "A second oven", "needed_by": "2027-01-15",
@@ -604,7 +665,11 @@ insert into private.document_link_tokens (client_id, link_id, token_hash, expire
   select f, dee_link, pg_temp.h(v.t), now() - v.d * interval '1 day', 'email' from fx, (values ('tok-31', 31), ('tok-29', 29)) v (t, d);
 insert into vault_value_reviews (client_id, contact_id, kind, last4, ciphertext, wrapped_key, kek_version, received_at)
   select f, kim, 'ein', '1970', '\x01', '\x01', 'v1', now() - interval '31 days' from fx;
+insert into private.funding_intake_held_consents (client_id, contact_id, link_id, channel, purpose, evidence, created_at)
+  select k.client_id, k.id, l.id, 'email', 'marketing', 'held ' || v.d, now() - v.d * interval '1 day'
+  from contacts k join document_links l on l.contact_id = k.id, (values (31), (29)) v (d) where k.email = 'pia@example.test';
 select lives_ok($$select private.funding_intake_trim()$$, 'the nightly trim');
+select is((select string_agg(h.evidence, ',') from private.funding_intake_held_consents h where h.evidence like 'held %'), 'held 29', 'EN665 (a): boxes held 30 days and never confirmed go');
 select is((select string_agg(t.reason, ',') from private.document_link_tokens t where t.token_hash in (pg_temp.h('tok-31'), pg_temp.h('tok-29'))) || ':'
           || (select count(*) from vault_value_reviews r, fx where r.contact_id = fx.kim and r.kind = 'ein'),
   'email:0', 'tokens 30 days past their expiry go, and reviews left 30 days');
