@@ -455,6 +455,8 @@ test("a staff notice makes a task and emails the owners and admins, never held b
 
 test("a funding client's marketing email is blocked as the gate already rules", async () => {
   const c = await gmailClient("Funding", { pack_key: "funding" });
+  // Ruling EN657: with the business address on its broker profile (F1-1's footer), so the send gate decides
+  ok(await admin.from("broker_profiles").insert({ client_id: c, legal_name: "Funding LLC", address: "100 Example St, Orlando, FL 32801" }).select("id"), "save the broker profile");
   const { workflowId } = await publishWorkflow(fx, { id: c }, flow([mail("n_mail0001", "News", "Our newsletter is out.", "marketing")]));
   await contact(c); // no marketing consent
   await tick();
@@ -463,6 +465,24 @@ test("a funding client's marketing email is blocked as the gate already rules", 
   const blocked = ok(await admin.from("enrollment_events").select("reason_code").eq("enrollment_id", run.id).eq("kind", "blocked"), "read the history");
   expect(blocked).toEqual([{ reason_code: "NO_CONSENT" }]);
   expect(ok(await admin.from("tasks").select("title").eq("client_id", c), "read the tasks")).toEqual([{ title: "Email not sent: no email consent. Contact them another way." }]);
+});
+
+// Ruling EN657 (F1-1, funding spec §9, I7): with no business address on its broker profile, a funding client's marketing email is refused
+// with FN001 before the gate, consent and all; nothing is sent and the step fails into its task
+test("a funding client's marketing email with no business address is refused with FN001 and nothing is sent", async () => {
+  const c = await gmailClient("Funding no address", { pack_key: "funding" });
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([mail("n_mail0001", "News", "Our newsletter is out.", "marketing")]));
+  const k = await contact(c);
+  await consent(c, k, "marketing");
+  await tick();
+  expect(gmail.sent).toEqual([]);
+  expect(await messagesOf(c)).toEqual([]);
+  const run = await runOf(workflowId);
+  const lines = ok(await admin.from("enrollment_events").select("kind, reason_code").eq("enrollment_id", run.id).in("kind", ["blocked", "step_failed"]), "read the history");
+  expect(lines).toEqual([{ kind: "step_failed", reason_code: "FN001" }]);
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", c), "read the tasks")).toEqual([
+    { title: "Email not sent: the business address is missing from Broker profile, and funding marketing emails must show it. Contact them another way." },
+  ]);
 });
 
 test("without the link secret a marketing email fails closed and the links answer as dead", async () => {
