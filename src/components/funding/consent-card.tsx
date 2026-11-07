@@ -1,0 +1,104 @@
+import type { ReactNode } from "react";
+import { Collapsible } from "@/components/collapsible";
+import { Details } from "@/components/contact-sections";
+import { ConsentOptOuts } from "@/components/funding/consent-opt-outs";
+import { type ConsentState, consentLines, OPT_OUT_KEYS, optOutsDone, optOutWords, scopeWords } from "@/components/funding/consent-words";
+import { Chip, type ChipTone } from "@/components/ui/chip";
+import type { FundingConsents } from "@/lib/data/funding-consents";
+import { formatDateTime, humanize } from "@/lib/format";
+
+const TONE: Record<ConsentState, ChipTone> = { Agreed: "success", Stopped: "warning", "Not recorded": "neutral" };
+
+export type ShownText = { title: string; body: string };
+
+// The "Consent and permissions" card on a funding client's contact page (Task F1-7, funding spec §7): for each channel and purpose the
+// consent in force, since when, how and the evidence; then every permission the contact gave, with its scope in words (§7.4), the text's
+// version, given on, revoked on, and the text exactly as they were shown it; then the four opt-outs. Read with the member's own session
+// (loadFundingConsents). Every member who reaches this page may use the opt-outs: the actions check only the session, access to the client
+// and MFA, as the page does.
+export function ConsentCard({ contactId, name, business, timeZone, ledger, dnd, texts }: {
+  contactId: number;
+  name: string;
+  business: string;
+  timeZone: string;
+  ledger: FundingConsents;
+  dnd: string[]; // the channels Do not disturb is on for
+  texts: Map<number, ShownText>;
+}) {
+  const when = (iso: string) => formatDateTime(iso, timeZone);
+  const done = optOutsDone(ledger.consents, dnd, ledger.authorizations);
+  return (
+    <>
+      <h3 className="text-sm font-semibold">Messages and calls</h3>
+      <ul aria-label="Consent by channel" className="flex flex-col divide-y">
+        {consentLines(ledger.consents).map((line) => (
+          <li key={line.key} className="flex flex-col gap-2 py-3 first:pt-0">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span className="text-sm font-medium">{line.label}</span>
+              <Chip tone={TONE[line.state]}>{line.state}</Chip>
+            </div>
+            {line.since && (
+              <Details
+                items={[
+                  ["Since", when(line.since)],
+                  ["How", line.source ? humanize(line.source) : "Not recorded"],
+                  ["Evidence", line.evidence ?? "None recorded"],
+                ]}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <h3 className="border-t pt-4 text-sm font-semibold">Permissions given</h3>
+      {ledger.authorizations.length === 0 ? (
+        <p className="meta">No permissions given yet.</p>
+      ) : (
+        <ul aria-label="Permissions given" className="flex flex-col divide-y">
+          {ledger.authorizations.map((grant) => {
+            const scope = scopeWords(grant, business);
+            const text = grant.textId === null ? undefined : texts.get(grant.textId);
+            const version = grant.version === null ? "Not recorded" : `Version ${grant.version}`;
+            return (
+              <li key={grant.id} className="flex flex-col gap-2 py-3 first:pt-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span className="text-sm font-medium">{grant.label}</span>
+                  <Chip tone={grant.inForce ? "success" : "neutral"}>{grant.inForce ? "In force" : "Revoked"}</Chip>
+                </div>
+                <Details
+                  items={[
+                    ...(scope.length > 0
+                      ? [
+                          [
+                            "Scope",
+                            <ul key="scope" className="flex flex-col gap-1">
+                              {scope.map((s) => (
+                                <li key={s}>{s}</li>
+                              ))}
+                            </ul>,
+                          ] as [string, ReactNode],
+                        ]
+                      : []),
+                    ["Text", version],
+                    ["Given on", when(grant.givenOn)],
+                    ["Revoked on", grant.revokedOn ? when(grant.revokedOn) : "Not revoked"],
+                  ]}
+                />
+                {text && grant.version !== null && (
+                  <Collapsible flat title={`The text as shown, version ${grant.version}`} label={`The text as shown, version ${grant.version}, ${grant.label}, given ${when(grant.givenOn)}`}>
+                    <article className="flex flex-col gap-1 text-sm">
+                      <p className="font-medium [overflow-wrap:anywhere]">{text.title}</p>
+                      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text.body}</p>
+                    </article>
+                  </Collapsible>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <ConsentOptOuts contactId={contactId} items={OPT_OUT_KEYS.map((key) => ({ key, words: optOutWords(key, name), done: done[key] }))} />
+    </>
+  );
+}

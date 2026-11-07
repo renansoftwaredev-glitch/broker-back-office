@@ -16,6 +16,7 @@ import { ContactScore } from "@/components/contact-score";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { EditContactForm } from "@/components/edit-contact";
+import { ConsentCard } from "@/components/funding/consent-card";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { ReadinessCard, type ReadinessFixes } from "@/components/funding/readiness-card";
 import { BUSINESS_CREDIT } from "@/lib/funding/tradelines";
@@ -32,7 +33,9 @@ import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
 import { getClient, getClientPowers, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
+import { FUNDING_PACK } from "@/lib/funding/footer";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
@@ -78,6 +81,16 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
       : null,
   );
 
+  // Task F1-7: the "Consent and permissions" card, for a funding client's contact only: its consents and the permissions it gave
+  // (loadFundingConsents), and the texts it was shown, read with the member's own session
+  const consentRead = Promise.all([getClient(clientId), contactRead]).then(async ([c, found]) => {
+    if (c.pack_key !== FUNDING_PACK || found.error || !found.data) return null;
+    const ledger = await loadFundingConsents(supabase, clientId, contactId);
+    const ids = [...new Set(ledger.authorizations.flatMap((a) => (a.textId === null ? [] : [a.textId])))];
+    const shown = ids.length === 0 ? [] : rows(await supabase.from("authorization_texts").select("id, title, body").match(mine).in("id", ids), "load the texts shown");
+    return { ledger, texts: new Map(shown.map((t) => [t.id, { title: t.title, body: t.body }])) };
+  });
+
   // Started now and awaited with the second round (Task 99): the team (three reads in a row: the client, its members, their emails) and the
   // saved contracts (the vault power, then the files) take longer than the first round and must not hold it up. Who may countersign
   // (Task 85a), own the contact or take a task (Task 86); the contracts the send form offers.
@@ -90,7 +103,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -120,6 +133,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     // Task 37: their subscriptions at the payment provider (money data, the same rule)
     supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
+    consentRead,
   ]);
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
@@ -294,6 +308,20 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
               <ContactDnd contactId={contactId} switches={dnd} stop={stopNotes} emailNote={emailUnsubscribed(inForce, onDay)} />
             </section>
           </Section>
+
+          {consentPart && (
+            <Section id="consent" title="Consent and permissions">
+              <ConsentCard
+                contactId={contactId}
+                name={name}
+                business={client.name}
+                timeZone={client.timezone}
+                ledger={consentPart.ledger}
+                dnd={dndRows.map((d) => d.channel)}
+                texts={consentPart.texts}
+              />
+            </Section>
+          )}
 
           <Section id="score" title="Score">
             <ContactScore

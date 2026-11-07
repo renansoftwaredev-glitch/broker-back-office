@@ -3,7 +3,7 @@ import { Section } from "@/components/contact-sections";
 import { BrokerProfileForm } from "@/components/funding/broker-profile-form";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { NotInPlan } from "@/components/not-in-plan";
-import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { loadBroker } from "@/lib/data/lenders";
 import { getClientTeam } from "@/lib/data/team";
 import { formatPhone } from "@/lib/contacts/phone";
@@ -24,10 +24,12 @@ export default async function BrokerProfilePage({ params }: PageProps<"/clients/
   if (client.pack_key !== "funding") notFound();
   if (!(await moduleOn(client.id, "lender_hub"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const supabase = await createServerSupabase();
-  const [powers, team, broker] = await Promise.all([
+  const [powers, team, broker, location] = await Promise.all([
     getClientPowers(client.id),
     getClientTeam(client.id),
     loadBroker(supabase, client.id, localDate(new Date(), client.timezone)),
+    // the footer line's phone when the profile has none: the first location's, as the emails read it (Task F1-7, footedPlain)
+    supabase.from("locations").select("phone").eq("client_id", client.id).order("id").limit(1).maybeSingle(),
   ]);
   const p = broker.profile;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -43,6 +45,7 @@ export default async function BrokerProfilePage({ params }: PageProps<"/clients/
         <Section id="details" title="Details">
           <BrokerProfileForm
             clientId={client.id}
+            client={{ name: client.name, locationPhone: row(location, "load the business's phone")?.phone ?? null }}
             profile={{
               legal_name: p?.legal_name ?? "",
               dba: p?.dba ?? "",
