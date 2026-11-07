@@ -328,6 +328,7 @@ describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)",
       "08/08 ATM DEPOSIT RETURNED CHECK HOLD RELEASE 300.00",
       "08/09 OVERDRAFT XFER FROM SAVINGS 200.00",
       "08/10 NSF FEE REFUNDED 35.00",
+      "08/31 OVERDRAFT LIMIT 1,000.00",
     ]) {
       expect(lineMatches(line).nsf, line).toBe(false);
     }
