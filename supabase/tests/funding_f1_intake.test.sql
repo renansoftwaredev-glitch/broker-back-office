@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(172);
+select plan(195);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -211,6 +211,8 @@ select is((select string_agg(h.channel || ':' || h.purpose || ':' || (h.link_id 
   'email:marketing:true,sms:transactional:true,voice:marketing:true', 'EN665 (a): the ticked boxes wait for the inbox, held on the file''s link');
 select is((select string_agg(r || ':' || has_table_privilege(r, 'private.funding_intake_held_consents', 'select'), ',' order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
   'anon:false,authenticated:false,service_role:false', 'EN665 (a): where no API role reads them');
+select is((select string_agg(a.body ->> 'text', ' | ') from activities a, nina where a.opportunity_id = nina.deal and a.type = 'note'),
+  'Ticked on the online application, waiting for the applicant to continue from the emailed link: other funding options by email and phone; texts.', 'EN667 R2-m2: one deal note names the boxes held, so staff can see them');
 select is((select bool_and(c.evidence = 'online application form v1, text sha256 ' || encode(sha256('form v1'::bytea), 'hex') || ', ip 203.0.113.9, browser pgTAP browser')
            from consents c, nina where c.contact_id = nina.contact), true, 'each with its evidence: the form, its text''s SHA-256, the IP and the browser');
 select is((select string_agg(concat_ws(':', a.action, a.object_type, a.object_id = nina.deal::text, a.actor_user_id is null, a.after ->> 'source'), ',') from audit_log a, nina where a.action = 'funding.intake'),
@@ -231,6 +233,8 @@ select is((select pg_temp.queued(l.id) || ':' || (select count(*) from private.d
   'application_continue:system:' || (select id from contacts where email = 'sol@example.test') || ':0', 'the continue email is queued, and the browser''s token is never stored');
 select is((select string_agg(c.channel || ':' || c.purpose, ',' order by c.channel) from consents c join contacts k on k.id = c.contact_id where k.email = 'sol@example.test'),
   'email:transactional,voice:transactional', 'boxes left unticked write no optional consent');
+select is((select count(*)::int from activities a join opportunities o on o.id = a.opportunity_id join contacts k on k.id = o.contact_id
+           where k.email = 'sol@example.test' and a.type = 'note'), 0, 'EN667 R2-m2: and no note when no box was ticked');
 
 set local role service_role;
 select throws_ok($$select pg_temp.submit('not-an-email', 'tok-x')$$, '22023', null, 'the definer re-checks the email');
@@ -561,6 +565,68 @@ select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.so
            where k.email = 'pia@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')),
   'email:marketing:revoked:portal,sms:transactional:granted:portal,voice:marketing:granted:online application',
   'EN665 (a): her later choices stand; only the box she did not touch is confirmed');
+
+-- EN667 R2-I1: a box stays held only while every submit of the email ticked it
+-- (i) a stranger ticks both boxes for Rue's email; Rue then applies herself and ticks neither; her step 2 confirms nothing
+set local role service_role;
+select is(pg_temp.submit('rue@example.test', 'tok-x', '{"first_name": "Stranger"}'), 'email', 'R2-I1: a stranger submits Rue''s email with both boxes ticked');
+select is(pg_temp.submit('rue@example.test', 'tok-x', '{"first_name": "Rue", "texts": false, "marketing": false}'), 'email', 'R2-I1: Rue applies herself and ticks neither');
+reset role;
+select is((select count(*)::int from private.funding_intake_held_consents h join contacts k on k.id = h.contact_id where k.email = 'rue@example.test'), 0,
+  'R2-I1: nothing she left unticked stays held');
+set local role service_role;
+select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-rue'), 'continue') from document_links l join contacts k on k.id = l.contact_id
+  where k.email = 'rue@example.test'$q$, 'its continue email''s token');
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-rue'), 2, '{"legal_name": "Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
+  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'Rue posts step 2');
+reset role;
+select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
+           where k.email = 'rue@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), null, 'R2-I1: and her step 2 confirms none of the stranger''s boxes');
+-- (ii) one person ticks both boxes, then submits again with only other funding options; step 2 confirms only those
+set local role service_role;
+select is(pg_temp.submit('twice@example.test', 'tok-x'), 'email', 'R2-I1: Tess submits with both boxes ticked');
+select is(pg_temp.submit('twice@example.test', 'tok-x', '{"texts": false}'), 'email', 'R2-I1: and again with texts unticked');
+select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-twice'), 'continue') from document_links l join contacts k on k.id = l.contact_id
+  where k.email = 'twice@example.test'$q$, 'its continue email''s token');
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-twice'), 2, '{"legal_name": "Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
+  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'Tess posts step 2');
+reset role;
+select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
+           where k.email = 'twice@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), 'email:marketing:granted,voice:marketing:granted', 'R2-I1: only the box every submit ticked is confirmed');
+
+-- EN667 R2-m1 (1): step 3 posted before step 2 confirms nothing
+set local role service_role;
+select is(pg_temp.submit('steps@example.test', 'tok-x'), 'email', 'R2-m1: Stu submits with both boxes ticked');
+select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-steps'), 'continue') from document_links l join contacts k on k.id = l.contact_id
+  where k.email = 'steps@example.test'$q$, 'its continue email''s token');
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-steps'), 3, '{"amount_cents": 100, "use_of_funds": "Stock", "needed_by": null, "product": null,
+  "business_purpose": true}') from fx$q$, 'Stu posts step 3 first');
+reset role;
+select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
+           where k.email = 'steps@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), null, 'R2-m1: step 3 confirms nothing');
+select is((select count(*)::int from private.funding_intake_held_consents h join contacts k on k.id = h.contact_id where k.email = 'steps@example.test'), 3, 'R2-m1: the boxes stay held for step 2');
+-- EN667 R2-m1 (2): a link pointed at another contact confirms neither contact's boxes
+insert into contacts (client_id, first_name, last_name, email) select f, 'Yon', 'Other', 'yon@example.test' from fx;
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select k.client_id, p.id, s.id, k.id, 'Yon-file' from contacts k join pipelines p on p.client_id = k.client_id and p.key = 'business_funding'
+  join pipeline_stages s on s.pipeline_id = p.id and s.key = 'docs_needed' where k.first_name = 'Yon';
+set local role service_role;
+select is(pg_temp.submit('moved@example.test', 'tok-x'), 'email', 'R2-m1: Max submits with both boxes ticked');
+select lives_ok($q$select public.link_token_add(k.client_id, l.id, pg_temp.h('tok-moved'), 'continue') from document_links l join contacts k on k.id = l.contact_id
+  where k.email = 'moved@example.test'$q$, 'its continue email''s token');
+reset role;
+alter table document_links disable trigger document_links_guard_update; -- the guard refuses a contact change; rolled back with the rest
+update document_links l set contact_id = (select id from contacts where first_name = 'Yon'), opportunity_id = (select id from opportunities where name = 'Yon-file')
+  from contacts k where k.id = l.contact_id and k.email = 'moved@example.test';
+alter table document_links enable trigger document_links_guard_update;
+set local role service_role;
+select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-moved'), 2, '{"legal_name": "Shop LLC", "entity_type": "LLC", "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000,
+  "existing_advances": 0, "credit_range": "700-749", "owners": []}') from fx$q$, 'step 2 posted on the link, now Yon''s');
+reset role;
+select is(coalesce((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
+           where k.email = 'moved@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), '') || coalesce((select string_agg(concat_ws(':', c.channel, c.purpose, c.status), ',' order by c.channel, c.purpose) from consents c join contacts k on k.id = c.contact_id
+           where k.email = 'yon@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')), ''), '', 'R2-m1: neither Max''s nor Yon''s boxes are confirmed');
+select is((select count(*)::int from private.funding_intake_held_consents h join contacts k on k.id = h.contact_id where k.email = 'moved@example.test'), 3, 'R2-m1: Max''s boxes stay held');
 
 reset role;
 insert into document_requests (client_id, link_id, kind, position, title) select f, dee_link, 'application', 32, 'Review and sign' from fx;
