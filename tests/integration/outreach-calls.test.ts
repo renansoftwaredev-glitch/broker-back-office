@@ -138,7 +138,8 @@ test("the callback job reads the leads' facts: a call in from that line within 4
   const backed = ok(await admin.from("business_audit_tests").select("reply_at, checked_until").eq("audit_id", back.auditId!).single(), "Back's test");
   expect(backed.reply_at).not.toBeNull();
   expect(backed.checked_until).toBeNull();
-  const keys = async (auditId: number) => ok(await admin.from("business_audit_findings").select("key").eq("audit_id", auditId).order("key"), "the findings").map((f) => f.key);
+  // the gaps only (Task AU-1, EN637: a call back in time is now the item's Found, an ok no_callback row)
+  const keys = async (auditId: number) => ok(await admin.from("business_audit_findings").select("key").eq("audit_id", auditId).eq("kind", "lack").order("key"), "the findings").map((f) => f.key);
   expect(await keys(back.auditId!)).toEqual(["call_not_answered"]);
   const answer = async (leadId: number) =>
     ok(await admin.from("lead_facts").select("value").eq("lead_id", leadId).eq("kind", "call_back").single(), "the fact").value as { called_back: boolean; at: string };

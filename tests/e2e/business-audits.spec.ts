@@ -260,6 +260,8 @@ test.describe.serial("audits", () => {
       await page.reload();
       await expect(checks.getByRole("listitem").filter({ hasText: "Assistant answers" })).toContainText("Done", { timeout: 1_000 });
       await expect(checks.getByRole("listitem").filter({ hasText: "Online booking and after-hours" })).toContainText("Done", { timeout: 1_000 });
+      // Task AU-1 (EN637): the speed check is claimed once the booking check has finished, so on a later worker run (as the Lumen loop waits)
+      await expect(checks.getByRole("listitem").filter({ hasText: "Site speed and mobile" })).toContainText("Skipped", { timeout: 1_000 });
     }).toPass({ timeout: 90_000, intervals: [1_000, 2_000, 3_000] });
     await hydrated(page);
     expect(claude.requests.length).toBe(3);
