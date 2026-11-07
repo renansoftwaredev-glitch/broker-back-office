@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(72);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -265,6 +265,17 @@ insert into invoices (client_id, contact_id, provider, status, total_cents, desc
 select is(private.invoice_late_fees(), 1, 'the hourly pass makes one late fee ...');
 select is((select array_agg(coalesce(p.description, 'a fee invoice or part') order by p.id) from invoices f join invoices p on p.id = f.parent_invoice_id),
   array['Ordinary job'], '... on the ordinary invoice only');
+-- fix round 2 (EN646, I1): nor does the client's page of a fee invoice or of a part of one say that a late fee is charged
+select invoice_issue_token(a, (select id from invoices where deal_fee_id = (select id from fee_of where name = 'Fixed deal')),
+                           sha256(convert_to(repeat('f', 43), 'UTF8'))) from fx;
+select invoice_issue_token(a, (select id from invoices where installment_seq = 1
+                                 and installment_of = (select id from invoices where deal_fee_id = (select id from fee_of where name = 'Net deal'))),
+                           sha256(convert_to(repeat('p', 43), 'UTF8'))) from fx;
+select invoice_issue_token(a, (select id from invoices where description = 'Ordinary job'), sha256(convert_to(repeat('o', 43), 'UTF8'))) from fx;
+select is(invoice_view(repeat('f', 43), false) -> 'late_fee', 'null'::jsonb, 'a fee invoice''s page names no late fee ...');
+select is(invoice_view(repeat('p', 43), false) -> 'late_fee', 'null'::jsonb, '... nor does a part of a split one''s');
+select is(invoice_view(repeat('o', 43), false) -> 'late_fee', '{"kind": "flat", "cents": 2500, "grace_days": 0}'::jsonb,
+  'an ordinary invoice''s page still names its late fee');
 
 -- ---------------------------------------------------------------- the two no-disclosure reasons need evidence
 
@@ -304,6 +315,11 @@ select isnt((select t.done_at from tasks t join opportunities o on o.id = t.oppo
 update document_requests set status = 'received', received_at = now() where link_id = (select link from fx) and position = 1;
 select isnt((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 1), null,
   'the new upload closes it again');
+-- fix round 2 (EN646, M1): sent back by mistake, then accepted: the task is done again
+update document_requests set status = 'replace', reason = 'Wrong file' where link_id = (select link from fx) and position = 1;
+update document_requests set status = 'accepted', reason = null where link_id = (select link from fx) and position = 1;
+select isnt((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 1), null,
+  'a file sent back and then accepted closes the task again');
 update document_requests set status = 'received', received_at = now() where link_id = (select moved_link from fx);
 select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Moved docs deal' and t.done_at is not null), 0::bigint,
   'an upload on a link of the deal''s former contact closes nothing');

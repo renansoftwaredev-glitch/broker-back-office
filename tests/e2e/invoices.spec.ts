@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa, menuAction } from "./helpers";
+import { type Credentials, expectInvoiceRow, headerPanel, hydrated, localQuery, loginWithMfa, menuAction } from "./helpers";
 import { addContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedFeeDeal, seedSigningSender } from "./users";
 
 // Invoices you can run (engine Task 34a). This spec's own owner and staff member join the suite's single agency, with an HVAC client (email
@@ -291,6 +291,20 @@ test.describe.serial("invoices", () => {
     await money.getByRole("button", { name: "Invoice this fee" }).click();
     await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
     await expect(invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).filter({ has: page.locator('[data-slot="chip"]', { hasText: "Draft" }) })).toHaveCount(1);
+    // FX-0 fix round 2 (EN646, I1): with a late-fee policy on, the fee invoice's editor says nothing of a late fee (none is ever charged on it)
+    localQuery(
+      `insert into public.payment_settings (client_id, late_fee) values (${fundingId}, '{"kind": "flat", "cents": 2500, "grace_days": 0}')
+       on conflict (client_id) do update set late_fee = excluded.late_fee returning client_id`,
+    );
+    const draft = invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).filter({ has: page.locator('[data-slot="chip"]', { hasText: "Draft" }) });
+    const draftNumber = (await draft.textContent())!.match(/INV-\d{4}/)![0];
+    await menuAction(page, `Actions for ${draftNumber}`, `Change ${draftNumber}`);
+    const editor = page.getByRole("dialog");
+    await expect(editor.getByText("Terms and notes", { exact: true })).toBeVisible(); // the client's settings are loaded
+    await expect(editor).toContainText("A fee invoice is not taxed.");
+    await expect(editor).not.toContainText("If it is paid late");
+    await page.keyboard.press("Escape");
+    localQuery(`update public.payment_settings set late_fee = null where client_id = ${fundingId} returning client_id`);
 
     await page.context().clearCookies();
     await loginWithMfa(page, staff);
