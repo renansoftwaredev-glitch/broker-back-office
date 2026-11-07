@@ -136,7 +136,9 @@ test.describe.serial("money on the deal", () => {
     await expect(done).toBeFocused();
     await openMore(page);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
-    await expect(page.getByRole("link", { name: MONEY_WORDS.markFunded, exact: true })).toHaveCount(0); // the deal is won: no form
+    // the deal is won: no Mark funded to open, and its panel keeps only its result line, no form
+    await expect(page.getByRole("link", { name: MONEY_WORDS.markFunded, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: MONEY_WORDS.markFunded, exact: true }).locator("form")).toHaveCount(0);
     // fix round 1, M1: the move form follows the deal to Funded, so one click cannot send it back to Closing
     await expect((await openMoveForm(page)).getByLabel("Move to stage").locator("option:checked")).toHaveText("Funded");
     await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();

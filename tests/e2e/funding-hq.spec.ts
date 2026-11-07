@@ -57,10 +57,11 @@ const dealPage = (who: keyof typeof emails = "owner") => open(who, `/clients/${c
 const hqPath = () => `/clients/${clientId}/funding`;
 // F1-6a: the deal page is the route; the lenders, the offers and the documents are its phases (opened where a step needs one)
 const lenders = (page: Page) => phase(page, "Lenders");
-// Example Capital's submission on the deal, by the status its line starts with ("Submitted · Lender portal · …")
+// Example Capital's submission on the deal, by the status its line starts with ("Submitted · Lender portal · …"), in its row of the
+// Lenders phase (fix round 1, EN654 (f)), which openRows opens
 const sentItem = (page: Page, status: string) =>
   lenders(page)
-    .getByRole("list", { name: PACKAGE_WORDS.heading })
+    .getByRole("list", { name: `Submissions: ${EXAMPLE}` })
     .getByRole("listitem")
     .filter({ has: page.getByRole("heading", { name: `${EXAMPLE}: Merchant cash advance` }) })
     .filter({ has: page.getByText(new RegExp(`^${status} ·`)) });
@@ -68,8 +69,14 @@ const block = (page: Page, item: ReturnType<typeof sentItem>, summary: string) =
   item.locator("details", { has: page.locator("summary", { hasText: new RegExp(`^${summary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
 const tile = (page: Page, name: string) => page.getByRole("region", { name: "Numbers" }).getByRole("link", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\$]/g, "\\$&")}\\. `) });
 
+async function openRows(page: Page) {
+  const closed = lenders(page).locator("details:not([open])", { has: page.locator("summary", { hasText: /^(Answer, conditions, withdraw|Send the package)$/ }) });
+  for (let n = await closed.count(); n > 0; n = await closed.count()) await closed.first().locator(":scope > summary").click();
+}
+
 async function answer(page: Page, status: string) {
   await openPhase(page, "Lenders");
+  await openRows(page);
   const item = sentItem(page, "(Submitted|Offer received)");
   const form = block(page, item, OFFER_WORDS.answer);
   await form.locator("summary").click();
@@ -242,8 +249,9 @@ test.describe.serial("Funding HQ", () => {
     await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
     await expect(fit.getByRole("radio", { name: "Lender portal" })).toBeChecked();
     await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    await expect(fit.getByRole("status")).toHaveText(MATCH_WORDS.packaged);
+    await expect(fit.getByRole("status").filter({ hasText: MATCH_WORDS.packaged })).toBeVisible(); // the row's own line (its submissions have theirs)
     page = await dealPage();
+    await openRows(page);
     const packaged = sentItem(page, SUBMISSION_STATUS_WORDS.packaged!);
     await packaged.locator("summary", { hasText: PACKAGE_WORDS.open }).click();
     await packaged.getByRole("region", { name: `Package for ${EXAMPLE}` }).getByRole("button", { name: PACKAGE_WORDS.markSubmitted }).click();

@@ -59,7 +59,7 @@ export const MATCH_WORDS = {
   ackNeeded: "Tick I acknowledge to package this lender with the stacking above.",
   checkFailed: "Not ready to package yet. Each item is also a task on this deal:",
   make: "Make the package",
-  packaged: "Packaged. Open it under Submissions to send it.",
+  packaged: "Packaged. Send it from Send the package on this row.",
 } as const;
 
 // F1-6a: the deal page's ranked list of the lenders you have joined (lender-match-panel.tsx)

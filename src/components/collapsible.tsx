@@ -20,7 +20,9 @@ export function Collapsible({ title, label, flat = false, children }: { title: s
   return (
     <details ref={details} className={flat ? "group" : "card group p-4"}>
       <summary aria-label={label} className={`flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden${flat ? " min-h-7 rounded-sm" : ""}`}>
-        <ChevronRight aria-hidden="true" className="size-4 shrink-0 group-open:rotate-90" />
+        {/* turned by its own <details> only, so a closed one inside an open one keeps its arrow (F1-6a fix round 1: a lender's row holds
+            its submissions' disclosures) */}
+        <ChevronRight aria-hidden="true" className="size-4 shrink-0 [details[open]>summary>&]:rotate-90" />
         {title}
       </summary>
       <div className={flat ? "mt-3" : "mt-4"}>

@@ -44,12 +44,20 @@ const otherItem = (section: ReturnType<Page["getByRole"]>, name: string) =>
 const offersPhase = () => openPhase(staff!, "Offers");
 const card = (lender: string) => phase(staff!, "Offers").getByRole("article", { name: `Offer from ${lender}` });
 // a submission of Example Capital's on the deal, by the status its line starts with ("Submitted · Lender portal · …")
-const logItem = (section: ReturnType<Page["getByRole"]>, status: string) =>
-  section
-    .getByRole("list", { name: PACKAGE_WORDS.heading })
+// Each joined lender's submissions fold into its row (F1-6a fix round 1, EN654 (f)): every row's disclosure opened, then the lists of
+// the submissions ("Submissions: Example Capital (Demo)", and "Other submissions" for a lender no longer in the list)
+async function openRows(section: ReturnType<Page["getByRole"]>) {
+  const closed = section.locator("details:not([open])", { has: staff!.locator("summary", { hasText: /^(Answer, conditions, withdraw|Send the package)$/ }) });
+  for (let n = await closed.count(); n > 0; n = await closed.count()) await closed.first().locator(":scope > summary").click();
+}
+const submissionLists = (section: ReturnType<Page["getByRole"]>) => section.getByRole("list", { name: /^(Submissions: |Other submissions$)/ });
+const logItem = async (section: ReturnType<Page["getByRole"]>, status: string) => {
+  await openRows(section);
+  return submissionLists(section)
     .getByRole("listitem")
     .filter({ has: staff!.getByRole("heading", { name: `${EXAMPLE}: Merchant cash advance` }) })
     .filter({ has: staff!.getByText(new RegExp(`^${status} ·`)) });
+};
 
 test.describe.serial("matching, packaging and submit", () => {
   test.beforeAll(async () => {
@@ -169,10 +177,10 @@ test.describe.serial("matching, packaging and submit", () => {
     fit = lenderItem(section, EXAMPLE);
     await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
     await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    await expect(fit.getByRole("status")).toHaveText(MATCH_WORDS.packaged);
+    await expect(fit.getByRole("status").filter({ hasText: MATCH_WORDS.packaged })).toBeVisible(); // the row's own line (its submissions have theirs)
     await expect(fit).toContainText("Packaged, not sent yet"); // its status chip
-    await expect(fit.locator("summary")).toHaveCount(0); // one open submission per lender
-    await expect(logItem(section, "Packaged, not sent yet")).toContainText("Lender portal");
+    await expect(fit.locator("summary", { hasText: `Package for ${EXAMPLE}` })).toHaveCount(0); // one open submission per lender; its own folds into the row
+    await expect(await logItem(section, "Packaged, not sent yet")).toContainText("Lender portal");
     const [row] = localQuery<{ status: string; channel: string; grants: number }>(
       `select s.status, s.channel, cardinality(s.authorization_ids) as grants from public.submissions s join public.clients c on c.id = s.client_id where c.name = '${CLIENT}'`,
     );
@@ -184,7 +192,7 @@ test.describe.serial("matching, packaging and submit", () => {
     test.setTimeout(120_000); // stepUp waits up to 30 seconds for a new code
     await ageMfa(staff!, owner.email); // signed in "long ago": the download must ask for a fresh code
     const section = await dealPage();
-    const sent = logItem(section, "Packaged, not sent yet");
+    const sent = await logItem(section, "Packaged, not sent yet");
     await sent.locator("summary", { hasText: PACKAGE_WORDS.open }).click();
     const pack = sent.getByRole("region", { name: `Package for ${EXAMPLE}` });
     await expect(pack.getByRole("heading", { name: PACKAGE_WORDS.answers })).toBeVisible();
@@ -215,7 +223,7 @@ test.describe.serial("matching, packaging and submit", () => {
     // Mark submitted records the files and answers ticked as used
     await pack.getByRole("checkbox", { name: `${PACKAGE_WORDS.used}: Contact name` }).uncheck();
     await pack.getByRole("button", { name: PACKAGE_WORDS.markSubmitted }).click();
-    const done = logItem(section, "Submitted");
+    const done = await logItem(section, "Submitted");
     await expect(done.getByRole("status").filter({ hasText: PACKAGE_WORDS.marked })).toBeFocused();
     await expect(done).toContainText("Submitted · Lender portal");
     const [row] = localQuery<{ status: string; documents: string[]; keys: string[] }>(
@@ -233,10 +241,10 @@ test.describe.serial("matching, packaging and submit", () => {
     localQuery(`update public.opportunities set custom = custom || '{"positions": 1}' where id = ${dealId} returning id`);
     let section = await dealPage();
     // a submission is withdrawn while its status allows it (FR46), and the lender can be packaged again
-    const sent = logItem(section, "Submitted");
+    const sent = await logItem(section, "Submitted");
     await sent.locator("summary", { hasText: PACKAGE_WORDS.withdraw }).click();
     await sent.getByRole("button", { name: `${PACKAGE_WORDS.withdrawButton}: ${EXAMPLE}` }).click();
-    const withdrawn = logItem(section, "Withdrawn");
+    const withdrawn = await logItem(section, "Withdrawn");
     await expect(withdrawn.getByRole("status").filter({ hasText: PACKAGE_WORDS.withdrawn })).toBeFocused();
     await expect(withdrawn.locator("summary")).toHaveCount(0);
 
@@ -250,13 +258,13 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(ack).toBeFocused();
     await ack.check();
     await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    await expect(fit.getByRole("status")).toHaveText(MATCH_WORDS.packaged);
+    await expect(fit.getByRole("status").filter({ hasText: MATCH_WORDS.packaged })).toBeVisible(); // the row's own line (its submissions have theirs)
     expect(
       localQuery<{ acknowledged: boolean }>(`select stacking_ack_by is not null as acknowledged from public.submissions where opportunity_id = ${dealId} and status = 'packaged'`),
     ).toEqual([{ acknowledged: true }]);
 
     section = await dealPage();
-    const packaged = logItem(section, "Packaged, not sent yet");
+    const packaged = await logItem(section, "Packaged, not sent yet");
     await expect(packaged).toContainText("Packaged, not sent yet · Email");
     await packaged.locator("summary", { hasText: PACKAGE_WORDS.open }).click();
     const pack = packaged.getByRole("region", { name: `Package for ${EXAMPLE}` });
@@ -296,7 +304,8 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(checklist).toContainText("Stated annual income of $50,000.00 is below Personal Lender (Demo)'s stated minimum of $60,000.00");
     await expect(checklist).toContainText("Documents for Personal Lender (Demo) are not all on file: Bank statement, Tax return");
     expect(await checklist.innerText()).not.toMatch(/bank_statement|tax_return/);
-    await expect(section.getByRole("list", { name: PACKAGE_WORDS.heading })).toContainText("Personal Lender (Demo): Personal loan");
+    await openRows(section);
+    await expect(submissionLists(section)).toContainText("Personal Lender (Demo): Personal loan");
     await axe(staff!);
   });
 
@@ -308,7 +317,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(staff!.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
 
     const section = await dealPage();
-    const packaged = logItem(section, "Packaged, not sent yet");
+    const packaged = await logItem(section, "Packaged, not sent yet");
     await expect(packaged).toContainText("Packaged, not sent yet · Email"); // the open submission stays on the deal
     await expect(section.getByRole("list", { name: JOINED_WORDS.list }).getByText(EXAMPLE, { exact: true })).toHaveCount(0); // a paused lender is in no match
     // the database checks again at the send: a paused lender's package is not sent, and its own message says why
@@ -324,7 +333,7 @@ test.describe.serial("matching, packaging and submit", () => {
   // ---------------------------------------------------------------- Task 25: stips to the client's link, offers, the lender's answers
 
   // the open submission of Example Capital, by its status words, and a block of it (a <details> by its summary)
-  const sentItem = (section: ReturnType<Page["getByRole"]>, status = "Submitted") => logItem(section, status);
+  const sentItem = (section: ReturnType<Page["getByRole"]>, status = "Submitted") => logItem(section, status); // async
   const block = (item: ReturnType<Page["getByRole"]>, summary: string) =>
     item.locator("details", { has: staff!.locator("summary", { hasText: new RegExp(`^${summary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
   async function addStip(item: ReturnType<Page["getByRole"]>, title: string) {
@@ -349,7 +358,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(staff!.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
     localQuery(`update public.submissions set status = 'submitted', submitted_at = now() where opportunity_id = ${dealId} and status = 'packaged' returning id`);
     let section = await dealPage();
-    const stip = await addStip(sentItem(section), "Voided business check");
+    const stip = await addStip(await sentItem(section), "Voided business check");
     await stip.getByRole("button", { name: `${OFFER_WORDS.askClient}: Voided business check` }).click();
     await expect(stip.getByRole("status")).toHaveText(OFFER_WORDS.asked);
     await expect(stip).toContainText(STIP_STATUS_WORDS.asked_of_client);
@@ -370,7 +379,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await client.context().close();
 
     section = await dealPage();
-    await expect(sentItem(section).getByRole("list", { name: OFFER_WORDS.stips }).getByRole("listitem").filter({ hasText: "Voided business check" })).toContainText(
+    await expect((await sentItem(section)).getByRole("list", { name: OFFER_WORDS.stips }).getByRole("listitem").filter({ hasText: "Voided business check" })).toContainText(
       STIP_STATUS_WORDS.received,
     );
     expect(reminder()).toEqual([{ title: "Documents still missing: 0 of 2", done: true }]);
@@ -379,7 +388,7 @@ test.describe.serial("matching, packaging and submit", () => {
   test("asking for a stip with no open link shows the new link once", async ({ browser }) => {
     localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`);
     const section = await dealPage();
-    const stip = await addStip(sentItem(section), "Signed lease");
+    const stip = await addStip(await sentItem(section), "Signed lease");
     await stip.getByRole("button", { name: `${OFFER_WORDS.askClient}: Signed lease` }).click();
     const url = await section.getByLabel("Document link").inputValue();
     expect(url).toMatch(/\/d\/[A-Za-z0-9_-]{43}$/);
@@ -403,7 +412,7 @@ test.describe.serial("matching, packaging and submit", () => {
     test.setTimeout(120_000);
     localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`); // carry 3
     let section = await dealPage();
-    let sent = sentItem(section);
+    let sent = await sentItem(section);
     const add = block(await offersPhase(), `${OFFER_WORDS.addOffer}: ${EXAMPLE}`); // F1-6a: the Offers phase records and publishes
     await add.locator("summary").click();
     await add.getByLabel("Amount", { exact: true }).fill("50000");
@@ -416,7 +425,7 @@ test.describe.serial("matching, packaging and submit", () => {
     const offers = phase(staff!, "Offers").getByRole("list", { name: "Offers" });
     await expect(offers.getByRole("listitem")).toHaveCount(1);
     await expect(card(EXAMPLE)).toContainText(OFFER_WORDS.draft);
-    await expect(card(EXAMPLE)).toContainText("$11,500.00"); // total cost (computed): $60,000.00 minus $48,500.00
+    await expect(card(EXAMPLE)).toContainText("Total cost (computed)$11,500"); // $60,000 minus $48,500, in the page's money style (EN654 (h))
 
     // EN642: the disclosure is optional, as is a reason; the lender sends its disclosure to the client itself
     const publish = block(card(EXAMPLE), OFFER_WORDS.publish);
@@ -432,7 +441,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await documents.getByRole("button", { name: "Upload" }).click();
     await expect(documents.getByRole("status").filter({ hasText: "File saved to the vault." })).toBeVisible();
     section = await dealPage();
-    sent = sentItem(section);
+    sent = await sentItem(section);
     const shown = await offersPhase();
     const gate = block(card(EXAMPLE), OFFER_WORDS.publish);
     await gate.locator("summary").click();
@@ -478,15 +487,15 @@ test.describe.serial("matching, packaging and submit", () => {
 
     // with the client's choice on record, the lender's acceptance is recorded
     section = await dealPage();
-    sent = sentItem(section);
+    sent = await sentItem(section);
     await offersPhase();
     await expect(card(EXAMPLE)).toContainText(OFFER_WORDS.chose);
     const accept = block(sent, OFFER_WORDS.answer);
     await accept.locator("summary").click();
     await accept.getByLabel(OFFER_WORDS.answerLabel).selectOption({ label: SUBMISSION_STATUS_WORDS.accepted! });
     await accept.getByRole("button", { name: `${OFFER_WORDS.saveAnswer}: ${EXAMPLE}` }).click();
-    await expect(sentItem(section, SUBMISSION_STATUS_WORDS.accepted).getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeFocused();
-    await expect(sentItem(section, SUBMISSION_STATUS_WORDS.accepted)).toContainText("Submit to decision: 0 days");
+    await expect((await sentItem(section, SUBMISSION_STATUS_WORDS.accepted)).getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeFocused();
+    await expect(await sentItem(section, SUBMISSION_STATUS_WORDS.accepted)).toContainText("Submit to decision: 0 days");
     await axe(staff!);
   });
 
@@ -497,8 +506,8 @@ test.describe.serial("matching, packaging and submit", () => {
     );
     const section = await dealPage();
     await expect(section.getByRole("heading", { name: MATCH_WORDS.next })).toHaveCount(0); // no decline yet
-    const third = section
-      .getByRole("list", { name: PACKAGE_WORDS.heading })
+    await openRows(section);
+    const third = submissionLists(section)
       .getByRole("listitem")
       .filter({ has: staff!.getByRole("heading", { name: "Third Lender (Demo): Merchant cash advance" }) });
     const answer = block(third, OFFER_WORDS.answer);
