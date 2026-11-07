@@ -123,6 +123,10 @@ const ALLOWED = [
   // Task RXb-2: the receptionist's public texting page (/b/<booking slug>/texts, no user, as the booking page): one definer,
   // receptionist_texts_page, which takes the slug and answers the business's name or nothing; pinned with the text tool's test below
   "src/lib/booking/texts-page.ts",
+  // Task F1-2a (funding spec §11, §19): the online application has no user, like the booking page; its server file reaches the service role
+  // only through the intake definers (funding_intake_view, funding_intake_take, funding_intake_submit, which take the page's slug and decide
+  // everything) and the page's footer through scopedDb; the send route calls that file. The portal's new routes are under /d/** above.
+  "src/lib/funding/intake-server.ts",
   // Task R6a-2: the outreach worker runs without a user (pg_cron, the worker secret). Its route hands the service role to the job registry;
   // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
   // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS

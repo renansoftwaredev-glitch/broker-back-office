@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { attempt } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
-import { CLIENT_TEMPLATES, isFormattedWhen, isPlainName, LINK_COPY, messageProblems, queueClientMessage, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
+import { CLIENT_TEMPLATES, isFormattedWhen, isPlainName, LINK_COPY, messageProblems, queueClientMessage, renderTemplate, SYSTEM_TEMPLATES, type TemplateKey } from "@/lib/funding/templates";
 import { formatDateTime } from "@/lib/format";
 import { FakeSupabase } from "../actions/fake-supabase";
 
@@ -188,5 +188,29 @@ test("a texted template carries only the business, a plain first name and, for t
     "R2D2", "Ana Maria Luisa Perez", "Jean-Luc-Pierre-Marc", "Ana  Lee", " Ana", "Ana ", "Ana,", "", "-Ana", "Ana@example.test",
     "A".repeat(31)]) {
     expect(isPlainName(typed), JSON.stringify(typed)).toBe(false);
+  }
+});
+
+// Task F1-2a (funding spec §15.5, I16): the two system emails, a named exception to FN003. They carry the link and nothing else of the file:
+// no amount, offer or figure; only the two service-role definers queue them, so a member's queue is refused before anything is written.
+test("the two system templates carry the link and no amount, offer or figure", () => {
+  expect(SYSTEM_TEMPLATES).toEqual(["application_continue", "link_new"]);
+  for (const key of SYSTEM_TEMPLATES) {
+    const t = CLIENT_TEMPLATES[key];
+    expect(t.body).toContain("{link}");
+    expect(`${t.subject} ${t.body}`).not.toMatch(/\$|\d|offer|approv|rate|amount|fund(?:ed|ing) (?:is|of)/i);
+    expect(renderTemplate(key, { first_name: "Dana", business: "Trifecta Funding", link: "https://x/d/t" }).body).toContain("Trifecta Funding");
+  }
+  expect(CLIENT_TEMPLATES.application_continue.body).toBe(
+    "Hi {first_name}, here is your link to continue your application with {business}: {link}\n\nIf you did not ask for this, ignore this email.",
+  );
+  expect(CLIENT_TEMPLATES.link_new.body).toBe("Hi {first_name}, here is a new link to your file with {business}: {link}");
+});
+
+test("queueClientMessage refuses a system template: only their definers queue them", async () => {
+  for (const template of SYSTEM_TEMPLATES) {
+    const fake = new FakeSupabase();
+    expect(await asAction(() => queueClientMessage(fake.client() as never, { ...queued, template, values: {} }))).toEqual({ ok: false, error: "The system sends this message itself." });
+    expect(fake.calls).toEqual([]);
   }
 });

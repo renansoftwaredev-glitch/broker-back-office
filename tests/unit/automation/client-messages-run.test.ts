@@ -13,7 +13,7 @@ const LOCK = "2026-10-14T06:00:00.123456+00:00";
 const row = (attempts: number): Tables<"client_messages"> => ({
   id: 9, client_id: 7, contact_id: 3, opportunity_id: null, template: "status_update", content_class: "status", values: {}, fallback_title: "Send the client: An update on your file",
   assignee_user_id: null, due_at: LOCK, status: "queued", locked_until: LOCK, attempts, message_id: null, task_id: null, reason_code: null,
-  created_at: LOCK, updated_at: LOCK,
+  created_at: LOCK, updated_at: LOCK, approval: "person", link_id: null,
 });
 
 // The service-role client: no other work; one claimed message whose client cannot be read (a database error with no code).

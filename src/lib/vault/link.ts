@@ -1,7 +1,10 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/lib/database.types";
+import { z } from "zod";
+import type { Database, Json } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
+import { loadFundingFooter } from "@/lib/funding/footer";
+import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
 import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
@@ -10,6 +13,9 @@ import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { isRecord } from "@/lib/record";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { localDate } from "@/lib/time";
+import { seal, toBase64 } from "@/lib/vault/crypto";
+import { normalizeVaultValue, valueContext } from "@/lib/vault/files";
+import { newWrappedKey } from "@/lib/vault/server";
 
 // The client's document link, /d/<token> (Funding Task 12, spec §7). The link has no user: the page and its routes check the token, then
 // reach the database with the service role through scopedDb (ruling 54); the service-role client is passed in, never made here. Nothing
@@ -38,28 +44,25 @@ export type DocumentLink = { linkId: number; clientId: number; contactId: number
 // An error that carries the database's code, and nothing of its text, for the log.
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
 
-// The live link with this token, and its business's name (FC33). The one unscoped read of ruling 54, in one query by the token's unique
-// hash, which finds nothing for a token that was never issued, was turned off or has expired: the three read the same. A malformed token
-// is never hashed or looked up. A database failure throws (the page shows its error page; a route answers with a retry message).
+// The live link with this token, and its business's name (FC33). The one unscoped read of ruling 54, by the token's unique hash, through
+// the database's one check (Task F1-2a, funding spec §13.1: document_link_resolve over private.document_link_by_token): the link's own
+// first hash or any token row of it (document_link_tokens), so every link already sent and every later send open the same link. Nothing
+// for a token that was never issued, was turned off, has expired or is of a client in Deleted (EN100): they all read the same. A
+// malformed token is never hashed or looked up. A database failure throws (the page shows its error page; a route answers with a retry
+// message).
 export async function resolveDocumentLink(admin: SupabaseClient<Database>, token: string): Promise<DocumentLink | null> {
   if (!isLinkToken(token)) return null;
-  const { data, error } = await admin
-    .from("document_links")
-    .select("id, client_id, contact_id, opportunity_id, clients!inner(name, timezone)")
-    .eq("token_hash", tokenHash(token))
-    .is("revoked_at", null)
-    .is("clients.deleted_at", null) // EN100: a link of a client in Deleted is as dead as an unknown one (the inner join drops the row)
-    .gt("expires_at", new Date().toISOString())
-    .maybeSingle();
+  const { data, error } = await admin.rpc("document_link_resolve", { p_token_hash: tokenHash(token) });
   if (error) throw failure("read a document link", error.code);
-  if (!data) return null;
+  const row = (data ?? [])[0];
+  if (!row) return null;
   return {
-    linkId: data.id,
-    clientId: data.client_id,
-    contactId: data.contact_id,
-    opportunityId: data.opportunity_id,
-    business: data.clients.name,
-    timeZone: data.clients.timezone, // the client's today decides when an offer has expired (fix round 1, M8)
+    linkId: row.link_id,
+    clientId: row.client_id,
+    contactId: row.contact_id,
+    opportunityId: row.opportunity_id,
+    business: row.business,
+    timeZone: row.timezone, // the client's today decides when an offer has expired (fix round 1, M8)
   };
 }
 
@@ -280,4 +283,164 @@ export async function linkRoute(admin: SupabaseClient<Database>, token: string, 
     console.error(`document link: could not ${what}`, { code: (error as { code?: unknown })?.code ?? "UNEXPECTED" });
     return linkReply({ error: "Try again" }, 500);
   }
+}
+
+// ---------------------------------------------------------------- the portal (Task F1-2a, funding spec §11.4, §13)
+
+const VALUE_KIND_SET = ["ssn", "itin", "dob", "ein"] as const;
+type PortalValueKind = (typeof VALUE_KIND_SET)[number];
+
+/** What the portal's application steps and footer need (lane 2 draws them): never a number, a file or another contact's record. */
+export type PortalView = {
+  source: "staff" | "online_application";
+  // the application while it is unfinished: the answers so far, to show again on steps 2 and 3
+  application: { asked: boolean; signed: boolean; answers: Record<string, string | number | null> };
+  // which identity numbers are on file (stored, or waiting for staff's review): the page says "We already have this on file" and never shows them
+  details: { asked: boolean; done: boolean; onFile: Record<PortalValueKind, boolean> };
+  footer: string | null; // the broker footer line (§9), null without an address
+};
+
+type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
+
+// The portal's reads for one resolved link, through the client's scopedDb.
+export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "contactId" | "opportunityId" | "business">): Promise<PortalView> {
+  const [row, requests, values, reviews, location] = await Promise.all([
+    db.select("document_links", "source").eq("id", link.linkId).maybeSingle(),
+    db.select("document_requests", "kind, status").eq("link_id", link.linkId).in("kind", ["application", "details"]),
+    db.select("vault_values", "kind").eq("contact_id", link.contactId).is("disposed_at", null),
+    db.select("vault_value_reviews", "kind").eq("contact_id", link.contactId),
+    db.select("locations", "phone").order("id").limit(1).maybeSingle(),
+  ]);
+  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location]] as const) {
+    if (result.error) throw failure(`read a portal's ${what}`, result.error.code);
+  }
+  let deal: PortalDeal | null = null;
+  if (link.opportunityId !== null) {
+    const read = await db.select("opportunities", "name, custom, contacts(companies(name, custom))").eq("id", link.opportunityId).maybeSingle();
+    if (read.error) throw failure("read a portal's deal", read.error.code);
+    deal = read.data as PortalDeal | null;
+  }
+  const asked = (requests.data ?? []) as { kind: string; status: string }[];
+  const onFile = new Set([...((values.data ?? []) as { kind: string }[]), ...((reviews.data ?? []) as { kind: string }[])].map((v) => v.kind));
+  const custom = deal?.custom ?? {};
+  const company = deal?.contacts?.companies ?? null;
+  const pick = (key: string) => {
+    const v = custom[key];
+    return typeof v === "string" || typeof v === "number" ? v : null;
+  };
+  const started = pick("business_started_on");
+  const application = asked.find((r) => r.kind === "application");
+  const details = asked.find((r) => r.kind === "details");
+  return {
+    source: (row.data as { source: string } | null)?.source === "online_application" ? "online_application" : "staff",
+    application: {
+      asked: application !== undefined,
+      signed: application?.status === "done",
+      answers: {
+        legal_name: company?.name ?? null,
+        dba: typeof company?.custom?.dba === "string" ? company.custom.dba : null,
+        entity_type: pick("entity_type"),
+        industry: pick("industry"),
+        state: pick("state"),
+        started: typeof started === "string" ? started.slice(0, 7) : null,
+        monthly_sales_cents: pick("monthly_revenue_stated"),
+        existing_advances: pick("existing_advances"),
+        credit_range: pick("credit_range_stated"),
+        amount_cents: pick("amount_requested"),
+        use_of_funds: pick("use_of_funds"),
+        needed_by: pick("needed_by"),
+        product: pick("product"),
+      },
+    },
+    details: {
+      asked: details !== undefined,
+      done: details?.status === "done",
+      onFile: Object.fromEntries(VALUE_KIND_SET.map((k) => [k, onFile.has(k)])) as Record<PortalValueKind, boolean>,
+    },
+    footer: await loadFundingFooter(db, { name: link.business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null }),
+  };
+}
+
+// The answers of steps 2 and 3, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers.
+// "invalid" with each field's message; "closed" when the link asks for no application, it is signed, the file is closed or the client
+// attested figures that would change (CR021). Nothing here logs an answer.
+export type AnswersResult = { ok: true } | { ok: false; error: "invalid"; fieldErrors: Record<string, string> } | { ok: false; error: "closed" | "gone" };
+export async function saveAnswers(db: ScopedDb, token: string, input: unknown): Promise<AnswersResult> {
+  const step = isRecord(input) ? input.step : undefined;
+  const raw = isRecord(input) ? input.answers : null;
+  const parsed = step === 2 ? step2Schema().safeParse(raw) : step === 3 ? step3Schema().safeParse(raw) : null;
+  if (!parsed) return { ok: false, error: "invalid", fieldErrors: { step: "Not a step" } };
+  if (!parsed.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] ??= issue.message;
+    return { ok: false, error: "invalid", fieldErrors };
+  }
+  let answers: Record<string, unknown> = parsed.data;
+  if (step === 3) {
+    const { kind, ...rest } = parsed.data as Step3;
+    answers = { ...rest, product: FUNDING_KINDS[kind] };
+  }
+  const { error } = await db.rpc("link_application_answers", { p_token_hash: tokenHash(token), p_step: step as number, p_answers: answers as Json });
+  if (error?.code === "22023" && error.message === "link not found") return { ok: false, error: "gone" };
+  if (error?.code === "22023" || error?.code === "CR021") return { ok: false, error: "closed" };
+  if (error) throw failure("save a portal's answers", error.code);
+  return { ok: true };
+}
+
+// The secure details (§13.4): each number normalized as staff entry does, then sealed here, server-side, under its own data key and
+// valueContext(client, contact, kind), as the vault seals every value; link_vault_value_set stores it (or, for a contact that already has
+// one, keeps it for staff's review, C1) and counts the tries. Answers only what was just typed, as its last 4. No value, ciphertext or token
+// is ever logged.
+const detailsSchema = z
+  .object({ ssn: z.string().max(40), itin: z.string().max(40), dob: z.string().max(40), ein: z.string().max(40) })
+  .partial()
+  .refine((v) => Object.values(v).some((x) => x !== undefined && x.trim() !== ""))
+  .refine((v) => !(v.ssn?.trim() && v.itin?.trim()));
+export type DetailsResult =
+  | { ok: true; values: { kind: PortalValueKind; last4: string; onFile: boolean }[] }
+  | { ok: false; error: "invalid"; fields: PortalValueKind[] }
+  | { ok: false; error: "limited" | "gone" };
+export async function saveDetails(db: ScopedDb, link: Pick<DocumentLink, "clientId" | "contactId">, token: string, input: unknown): Promise<DetailsResult> {
+  const parsed = detailsSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "invalid", fields: [] };
+  const given = VALUE_KIND_SET.flatMap((kind) => (parsed.data[kind]?.trim() ? [{ kind, raw: parsed.data[kind]! }] : []));
+  const normal = given.map(({ kind, raw }) => ({ kind, value: normalizeVaultValue(kind, raw) }));
+  const bad = normal.filter((n) => n.value === null).map((n) => n.kind);
+  if (bad.length > 0) return { ok: false, error: "invalid", fields: bad };
+  const sealed = await Promise.all(
+    normal.map(async ({ kind, value }) => {
+      const { dataKey, wrapped, version } = await newWrappedKey();
+      const ciphertext = await seal(dataKey, new TextEncoder().encode(value!.value), valueContext(link.clientId, link.contactId, kind));
+      return { kind, last4: value!.last4, ciphertext: toBase64(ciphertext), wrapped_key: toBase64(wrapped), kek_version: version };
+    }),
+  );
+  const { data, error } = await db.rpc("link_vault_value_set", { p_token_hash: tokenHash(token), p_values: sealed as Json });
+  if (error?.code === "22023") return { ok: false, error: "gone" };
+  if (error) throw failure("save the secure details", error.code);
+  const answer = data as { limited?: boolean; values?: { kind: PortalValueKind; last4: string; on_file: boolean }[] };
+  if (answer.limited) return { ok: false, error: "limited" };
+  return { ok: true, values: (answer.values ?? []).map((v) => ({ kind: v.kind, last4: v.last4, onFile: v.on_file })) };
+}
+
+// Close my file (§13.6) and the email and text preferences (§7): true when done, false when the link no longer opens the file.
+export async function closeFile(db: ScopedDb, token: string): Promise<boolean> {
+  const { error } = await db.rpc("link_close_file", { p_token_hash: tokenHash(token) });
+  if (error?.code === "22023") return false;
+  if (error) throw failure("close a file", error.code);
+  return true;
+}
+export async function savePreferences(db: ScopedDb, token: string, prefs: { emailMarketing: boolean; texts: boolean }): Promise<boolean> {
+  const { error } = await db.rpc("link_preferences_set", { p_token_hash: tokenHash(token), p_email_marketing: prefs.emailMarketing, p_texts: prefs.texts });
+  if (error?.code === "22023") return false;
+  if (error) throw failure("save the preferences", error.code);
+  return true;
+}
+
+// Email me a new link (§13.1) and the portal's Save and finish later (§15.5): any token this link still has a record of, expired or not.
+// The database queues the new-link email to the contact's address on file, under its daily limit, or does nothing; the caller answers the
+// same either way. A malformed token is never looked up. The one unscoped call besides resolveDocumentLink: the token is all it has.
+export async function requestNewLink(admin: SupabaseClient<Database>, token: string): Promise<void> {
+  if (!isLinkToken(token)) return;
+  const { error } = await admin.rpc("link_new_link_request", { p_token_hash: tokenHash(token) });
+  if (error) throw failure("ask for a new link", error.code);
 }

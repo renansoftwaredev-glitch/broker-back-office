@@ -7,7 +7,13 @@ import { type ClaimContext, claimProblems } from "./claims";
 
 // What a message is about. The engine's send gate lets a status-only client's texts through only for these four (spec §11 rule 14).
 export type ContentClass = "status" | "document" | "stip" | "appointment";
-export type TemplateKey = "documents_missing" | "stip_requested" | "offer_ready" | "status_update" | "appointment_reminder";
+export type TemplateKey = "documents_missing" | "stip_requested" | "offer_ready" | "status_update" | "appointment_reminder" | SystemTemplate;
+// Task F1-2a (funding spec §15.5, I16): the two system emails, a named exception to FN003. The applicant asked for them a moment ago, they
+// carry the link and nothing of the file, and only their service-role definers queue them (funding_intake_submit, link_new_link_request),
+// to the email on file; the send adds their token (src/lib/connectors/client-messages.ts). No member queues one.
+export const SYSTEM_TEMPLATES = ["application_continue", "link_new"] as const;
+export type SystemTemplate = (typeof SYSTEM_TEMPLATES)[number];
+export const isSystemTemplate = (key: string): key is SystemTemplate => (SYSTEM_TEMPLATES as readonly string[]).includes(key);
 
 // Placeholders: {business}, {first_name}, {link}, {missing}, {total}, {stip}, {when}. Callers fill {when} with
 // formatDateTime(starts_at, clients.timezone) from src/lib/format.ts. Every placeholder sits next to non-letters, so no value can
@@ -37,6 +43,16 @@ export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_c
     content_class: "appointment",
     subject: "Your appointment with {business}",
     body: "Hi {first_name}, this is a reminder of your appointment with {business} on {when}. Reply to this message if you need a different time.",
+  },
+  application_continue: {
+    content_class: "document",
+    subject: "Continue your application with {business}",
+    body: "Hi {first_name}, here is your link to continue your application with {business}: {link}\n\nIf you did not ask for this, ignore this email.",
+  },
+  link_new: {
+    content_class: "document",
+    subject: "Your new link from {business}",
+    body: "Hi {first_name}, here is a new link to your file with {business}: {link}",
   },
 };
 
@@ -104,6 +120,7 @@ export async function queueClientMessage(
     assignee_user_id: string;
   },
 ): Promise<void> {
+  if (isSystemTemplate(input.template)) throw fail("The system sends this message itself."); // F1-2a (I16): their definers queue them
   const problem = messageProblems(input.template, input.values)[0];
   if (problem) throw fail(problem);
   const template = CLIENT_TEMPLATES[input.template];

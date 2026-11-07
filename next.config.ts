@@ -99,6 +99,9 @@ const nextConfig: NextConfig = {
       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
       { source: "/e/:path*", headers: PRIVATE_LINK }, // the customer's estimate and its answer route (Task 36)
       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
+      // the online application and its send route (Task F1-2a, funding spec §11.5, I11): the partner pages' set, so the form post keeps its
+      // Origin header (no-referrer sends "Origin: null", which the send route refuses), noindex kept
+      { source: "/apply/:path*", headers: PARTNER_PAGES },
       { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
       { source: "/b/:path*", headers: BOOKING_PAGES }, // the public booking page and its posts (Task R5b-2)
       { source: "/b/:client((?!(?:t|confirm|cancel|reschedule|pay)/)[^/]+)/:calendar", headers: EMBEDDED_BOOKING }, // Task R5b-3: the embed

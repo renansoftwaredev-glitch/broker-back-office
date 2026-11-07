@@ -147,3 +147,16 @@ test("a text carries no footer (Auto-pilot's included), and other packs' email i
     expect(other.rpcs.map((r) => r.name), String(pack)).toEqual(["message_begin", "message_finish"]);
   }
 });
+
+// Task F1-2a (funding spec §15.5): a system email is final text (rendered), its link a value the stored copy masks, as the invoice's is
+test("a rendered message's stored copy masks its values, the footer after them", async () => {
+  const { db, stored } = fakeDb();
+  const link = "https://app.example.test/d/tok";
+  const message: OneOff = {
+    channel: "email", subject: "Your new link", body: `Hi Ana, here is a new link to your file with Trifecta: ${link}`, requestId: "r-7", userId: null, rendered: true, sendAnyway: false,
+    values: { link }, masked: { link: "[your link]" },
+  };
+  expect(await sendOneOff(db, to(), message, { email })).toMatchObject({ ok: true });
+  expect(mails[0]!.body).toBe(`Hi Ana, here is a new link to your file with Trifecta: ${link}\n\n${FOOTER}`);
+  expect(stored()[0]).toBe(`Hi Ana, here is a new link to your file with Trifecta: [your link]\n\n${FOOTER}`);
+});

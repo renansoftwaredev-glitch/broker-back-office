@@ -450,7 +450,8 @@ describe("offers", () => {
 // ---------------------------------------------------------------- the link: its view, its page and its route
 
 const TOKEN = "Offer_link_fixture_token".padEnd(43, "0");
-const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery", timezone: "America/Chicago" } };
+// document_link_resolve's row (Task F1-2a: the link is found through the database's one check)
+const LIVE = { link_id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, business: "Hartley Bakery", timezone: "America/Chicago" };
 const LINK = { linkId: 3, business: "Hartley Bakery", contactId: 11, opportunityId: 13, timeZone: "America/Chicago" };
 const row = (id: number, figures: OfferFigures, over: Record<string, unknown> = {}) => ({
   id, ...figures, disclosure_document_id: null, client_choice: null, submissions: { status: "offer", lenders: { name: `Lender ${id} (Demo)` } }, ...over,
@@ -607,7 +608,7 @@ describe("POST /d/[token]/offers", () => {
   const OPENED = { document_id: 31, class: "lender_disclosure", storage_path: "7/0b0c0d0e-0000-4000-8000-000000000000", wrapped_key: "d3JhcHBlZA==", kek_version: "v1" };
 
   test("disclosure: the key is read and the URL signed, then the open is logged, and only then the URL, key, context and the figures are sent", async () => {
-    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.document_link_resolve", [LIVE]);
     adminFake.ok("rpc.link_disclosure_key", OPENED);
     adminFake.ok("rpc.link_disclosure_open", OPENED);
     adminFake.ok("rpc.client_module_on", true);
@@ -624,12 +625,12 @@ describe("POST /d/[token]/offers", () => {
     for (const fn of ["rpc.link_disclosure_key", "rpc.link_disclosure_open"]) expect(adminFake.one(fn).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
     expect(adminFake.one("offers.select").filters).toEqual(expect.arrayContaining([["eq", "submissions.opportunities.contact_id", 11]])); // M1: the link's contact
     // fix round 2, N1: the figures are read before the open is logged, so the log is the last step before the answer
-    expect(adminFake.calls.map((c) => c.key)).toEqual(["document_links.select", "rpc.link_disclosure_key", "rpc.client_module_on", "offers.select", "rpc.link_disclosure_open"]);
+    expect(adminFake.calls.map((c) => c.key)).toEqual(["rpc.document_link_resolve", "rpc.link_disclosure_key", "rpc.client_module_on", "offers.select", "rpc.link_disclosure_open"]);
   });
 
   test("fix round 1, M1: when the key does not open or the URL cannot be signed, nothing is logged as opened and the client is told to try again", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.document_link_resolve", [LIVE]);
     adminFake.ok("rpc.link_disclosure_key", OPENED);
     vi.mocked(openDataKey).mockRejectedValueOnce(new Error("cannot decrypt"));
     const response = await posted({ offerId: 9, action: "disclosure" });
@@ -639,7 +640,7 @@ describe("POST /d/[token]/offers", () => {
 
   test("fix round 2, N1: when the figures cannot be read, nothing is logged as opened and the client is told to try again", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.document_link_resolve", [LIVE]);
     adminFake.ok("rpc.link_disclosure_key", OPENED);
     adminFake.ok("rpc.client_module_on", true);
     adminFake.fail("offers.select", failure("57014", "canceling statement due to statement timeout"));
@@ -650,7 +651,7 @@ describe("POST /d/[token]/offers", () => {
 
   test("fix round 1, M5: a database failure is 500, and the log has its code only: never the token or the database's text", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.document_link_resolve", [LIVE]);
     adminFake.fail("rpc.link_disclosure_key", failure("XX000", `secret detail for ${TOKEN}`));
     const response = await posted({ offerId: 9, action: "disclosure" });
     expect([response.status, await response.json()]).toEqual([500, { error: "Try again" }]);
@@ -660,7 +661,7 @@ describe("POST /d/[token]/offers", () => {
   });
 
   test("choose: the choice with the browser's user agent; the database's refusals are the page's own words or Not found", async () => {
-    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.document_link_resolve", [LIVE]);
     adminFake.ok("rpc.link_offer_choice", null);
     const response = await posted({ offerId: 9, action: "choose", choice: "accepted" }, { "user-agent": "Test browser 1.0" });
     expect(await response.json()).toEqual({ ok: true });
@@ -686,13 +687,13 @@ describe("POST /d/[token]/offers", () => {
 
   test("a body that is not an offer action, a dead link, an offer the database refuses, or a body too large: Not found, and nothing logs the token", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.document_link_resolve", [LIVE]);
     for (const body of [{ offerId: 9 }, { offerId: "9", action: "disclosure" }, { offerId: 9, action: "choose", choice: "maybe" }, { offerId: 0, action: "disclosure" }, "x"]) {
       expect((await posted(body)).status, JSON.stringify(body)).toBe(404);
     }
     adminFake.fail("rpc.link_disclosure_key", failure("22023", "offer not found"));
     expect((await posted({ offerId: 9, action: "disclosure" })).status).toBe(404);
-    adminFake.ok("document_links.select", null);
+    adminFake.ok("rpc.document_link_resolve", []);
     expect((await posted({ offerId: 9, action: "disclosure" })).status).toBe(404);
     adminFake.reset();
     const big = JSON.stringify({ offerId: 9, action: "disclosure", padding: "x".repeat(5000) });

@@ -26,7 +26,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const TOKEN = "Doc_link_fixture_token".padEnd(43, "0");
 const fake = new FakeSupabase();
 const client = () => fake.client() as unknown as SupabaseClient<Database>;
-const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery", timezone: "America/Chicago" } };
+// document_link_resolve's row (Task F1-2a: the link is found through the database's one check)
+const LIVE = { link_id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, business: "Hartley Bakery", timezone: "America/Chicago" };
 
 beforeEach(() => {
   fake.reset();
@@ -44,28 +45,23 @@ test("resolveDocumentLink returns null for a malformed, wrong, expired or turned
   }
   expect(fake.calls).toEqual([]); // a malformed token is never hashed or looked up
 
-  // Wrong, expired and turned off are the same single query, which finds no row: the database filters all three alike.
-  fake.ok("document_links.select", null);
-  const before = Date.now();
+  // Wrong, expired, turned off and a client in Deleted (EN100) are the same single call, which finds no row: the database's one check
+  // (document_link_resolve over private.document_link_by_token, Task F1-2a) answers all of them alike.
+  fake.ok("rpc.document_link_resolve", []);
   expect(await resolveDocumentLink(client(), TOKEN)).toBeNull();
   expect(fake.calls).toHaveLength(1);
-  const { filters } = fake.one("document_links.select");
-  expect(filters).toContainEqual(["eq", "token_hash", tokenHash(TOKEN)]);
-  expect(filters).toContainEqual(["is", "revoked_at", null]);
-  expect(filters).toContainEqual(["is", "clients.deleted_at", null]); // EN100: a link of a client in Deleted is a dead link
-  const expiry = filters.find(([name, column]) => name === "gt" && column === "expires_at");
-  expect(Date.parse(String(expiry?.[2]))).toBeGreaterThanOrEqual(before - 1000);
-  expect(JSON.stringify(filters)).not.toContain(TOKEN); // only the hash is sent
+  expect(fake.one("rpc.document_link_resolve").payload).toEqual({ p_token_hash: tokenHash(TOKEN) });
+  expect(JSON.stringify(fake.calls)).not.toContain(TOKEN); // only the hash is sent
 });
 
 test("a live token gives the link, its contact and deal, and the business's name, from that one query", async () => {
-  fake.ok("document_links.select", LIVE);
+  fake.ok("rpc.document_link_resolve", [LIVE]);
   expect(await resolveDocumentLink(client(), TOKEN)).toEqual({ linkId: 3, clientId: 7, contactId: 11, opportunityId: 13, business: "Hartley Bakery", timeZone: "America/Chicago" });
   expect(fake.calls).toHaveLength(1);
 });
 
 test("a database failure is thrown, not read as a dead link, and names no token", async () => {
-  fake.fail("document_links.select", { code: "57014", message: "canceling statement due to statement timeout" });
+  fake.fail("rpc.document_link_resolve", { code: "57014", message: "canceling statement due to statement timeout" });
   const error = await resolveDocumentLink(client(), TOKEN).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(Error);
   expect(String(error)).not.toContain(TOKEN);
@@ -352,7 +348,7 @@ const BOXES = [
 ];
 
 test("one Confirm records each ticked box on its own, with the token's hash, the first forwarded IP and the user agent; an unticked box is not sent", async () => {
-  fake.ok("document_links.select", LIVE);
+  fake.ok("rpc.document_link_resolve", [LIVE]);
   fake.ok("document_requests.select", BOXES);
   fake.ok("rpc.link_authorize", 99);
   const response = await tick({ requestIds: [24, 25], accepted: true }, { "x-forwarded-for": "203.0.113.7, 10.0.0.1", "user-agent": "Test browser 1.0" });
@@ -371,7 +367,7 @@ test("one Confirm records each ticked box on its own, with the token's hash, the
 
 test("a box the database refuses is answered as failed on its own, and the others are still recorded; its text is never sent or logged", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  fake.ok("document_links.select", LIVE);
+  fake.ok("rpc.document_link_resolve", [LIVE]);
   fake.ok("document_requests.select", BOXES);
   fake.okOnce("rpc.link_authorize", 99);
   fake.fail("rpc.link_authorize", { code: "22023", message: "request not found" });
@@ -385,7 +381,7 @@ test("a box the database refuses is answered as failed on its own, and the other
 });
 
 test("the route refuses, as Not found and without recording anything, a box the page cannot say in full, one that is not this link's, a body that is not a list of ticks, and a dead link", async () => {
-  fake.ok("document_links.select", LIVE);
+  fake.ok("rpc.document_link_resolve", [LIVE]);
   fake.ok("document_requests.select", BOXES);
   const many = Array.from({ length: LINK_MAX_ITEMS + 1 }, (_, i) => i + 1);
   for (const body of [
@@ -408,13 +404,13 @@ test("the route refuses, as Not found and without recording anything, a box the 
   // a box whose lenders the page cannot name
   fake.ok("document_requests.select", [BOXES[0], { id: 26, authorization_kind: "data_sharing", scope: { lender_ids: [4] } }]);
   expect((await tick({ requestIds: [24, 26], accepted: true })).status).toBe(404);
-  fake.ok("document_links.select", null);
+  fake.ok("rpc.document_link_resolve", []);
   expect((await tick({ requestIds: [24], accepted: true })).status).toBe(404);
   expect(fake.all("rpc.link_authorize")).toEqual([]);
 });
 
 test("the same box ticked twice in one body is recorded once", async () => {
-  fake.ok("document_links.select", LIVE);
+  fake.ok("rpc.document_link_resolve", [LIVE]);
   fake.ok("document_requests.select", [BOXES[1]]);
   fake.ok("rpc.link_authorize", 99);
   expect(await (await tick({ requestIds: [25, 25], accepted: true })).json()).toEqual({ agreed: [25], failed: [] });
@@ -422,7 +418,7 @@ test("the same box ticked twice in one body is recorded once", async () => {
 });
 
 test("a body with no declared length, or over 4096 bytes, is Not found before anything is read or looked up", async () => {
-  fake.ok("document_links.select", LIVE);
+  fake.ok("rpc.document_link_resolve", [LIVE]);
   const routes = [
     { call: authorize, route: "/authorizations", body: { requestIds: [24], accepted: true } },
     { call: beginUpload, route: "/files", body: { requestId: 21, mime: "application/pdf", size: 100 } },
@@ -448,7 +444,7 @@ test("a body with no declared length, or over 4096 bytes, is Not found before an
   expect(fake.calls).toEqual([]); // not even the token was looked up
 
   // 4096 bytes is still read: the token is looked up (this one is dead, so Not found)
-  fake.ok("document_links.select", null);
+  fake.ok("rpc.document_link_resolve", []);
   const atLimit = posted("/authorizations", JSON.stringify({ requestIds: [24], accepted: true }), { "content-length": "4096" });
   expect((await authorize(atLimit, { params: Promise.resolve({ token: TOKEN }) })).status).toBe(404);
   expect(fake.calls).toHaveLength(1);

@@ -159,6 +159,12 @@ function render(texts: { subject: string; body: string }, ctx: PlaceholderContex
   return { ok: true as const, ...out };
 }
 
+// Each masked value's text replaced by its mask, in subject and body.
+function maskValues(out: { ok: true; subject: string; body: string }, values: Record<string, string>, masked: Record<string, string>) {
+  const mask = (text: string) => Object.entries(masked).reduce((t, [name, shown]) => (values[name] ? t.split(values[name]).join(shown) : t), text);
+  return { ok: true as const, subject: mask(out.subject), body: mask(out.body) };
+}
+
 type Senders = { sms?: SmsSender | null; email?: EmailSender | null };
 
 // Everything decided before the database is asked (review M1: requestPayment runs it with a stand-in link before it makes a real one): the
@@ -173,7 +179,8 @@ function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders)
   if (!out.ok) return refused(out.code, { key: out.key });
   // Task C200 fix round 1 (M2, EN422): every line was the sentence of a link it has not got, and was left out: never sent empty
   if (!out.body.trim()) return refused("NOTHING_LEFT");
-  const stored =message.masked ? render(texts, context(to, { ...values, ...message.masked })) : out;
+  // Task F1-2a: final text (a system email) masks each value it holds, as a rendered one would (its link becomes "[your link]")
+  const stored = !message.masked ? out : message.rendered ? maskValues(out, values, message.masked) : render(texts, context(to, { ...values, ...message.masked }));
   if (!stored.ok) return refused(stored.code, { key: stored.key });
   const gate = { channel, purpose: "transactional" as const, firstSms: false, businessName: to.client.name };
   for (const text of [out.subject, out.body]) {

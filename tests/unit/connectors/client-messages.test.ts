@@ -1,4 +1,5 @@
 // sendClientMessage (engine Task 72) with the one-off send faked: what it hands the send and what outcome it records (review m2, m4).
+import { createHash } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 
 const sent = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[], answers: [] as unknown[] }));
@@ -16,7 +17,7 @@ const LOCK = "2026-10-14T06:00:00.123456+00:00";
 const row = (change: Partial<Tables<"client_messages">> = {}): Tables<"client_messages"> => ({
   id: 9, client_id: 7, contact_id: 3, opportunity_id: 4, template: "status_update", content_class: "status", values: {}, fallback_title: "Send the client: An update on your file",
   assignee_user_id: null, due_at: LOCK, status: "queued", locked_until: LOCK, attempts: 1, message_id: null, task_id: null, reason_code: null,
-  created_at: LOCK, updated_at: LOCK, ...change,
+  created_at: LOCK, updated_at: LOCK, approval: "person", link_id: null, ...change,
 });
 
 // the scoped client: the contact read, and each client_message_done call recorded
@@ -150,4 +151,74 @@ test("a plain first name still texts first: María José, O'Neil, Jean-Luc", asy
     expect(sent.calls.map((m) => m.channel), name).toEqual(["sms"]);
     expect(String(sent.calls[0]!.body), name).toContain(`Hi ${name}, `);
   }
+});
+
+// ---------------------------------------------------------------- Task F1-2a (funding spec §15.5, R3, R4): the two system emails
+
+// the scoped client for a system email: the contact read; link_token_add answers `token` (null: the link is off); every rpc recorded
+function systemDb(token: { code: string } | null = null, firstName: string | null = "Dana") {
+  const rpcs: { name: string; args: Record<string, unknown> }[] = [];
+  const db = {
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: firstName, last_name: null, email: "dana@example.test", phone: "+12125550100" }, error: null }) }) }),
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      rpcs.push({ name, args });
+      return name === "link_token_add" && token ? { data: null, error: token } : { data: true, error: null };
+    },
+  };
+  return { db: db as never, rpcs };
+}
+const system = (template: "application_continue" | "link_new", change: Partial<Tables<"client_messages">> = {}) =>
+  row({ template, content_class: "document", approval: "system", link_id: 5, fallback_title: "Send the client: Your new link", ...change });
+const sha = (token: string) => `\\x${createHash("sha256").update(token, "utf8").digest("hex")}`;
+
+test("a system email adds its own token to the link, puts that link in the body, masks it in the stored copy, and goes by email only", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  for (const [template, reason] of [["application_continue", "continue"], ["link_new", "new_link"]] as const) {
+    sent.calls = [];
+    const { db, rpcs } = systemDb();
+    sent.answers.push({ ok: true, status: "sent", messageId: 51 });
+    expect(await sendClientMessage({ db, providers: {}, client }, system(template)), template).toBe("sent");
+    const add = rpcs.find((r) => r.name === "link_token_add")!;
+    expect(add.args).toMatchObject({ p_link_id: 5, p_reason: reason });
+    expect(sent.calls).toHaveLength(1); // never a text, though the contact has a phone
+    const mail = sent.calls[0]!;
+    expect(mail).toMatchObject({ channel: "email", rendered: true, queuedTemplate: template, masked: { link: "[your link]" } });
+    const token = String(mail.body).match(/https:\/\/app\.example\.test\/d\/([A-Za-z0-9_-]{43})/)?.[1];
+    expect(token, template).toBeDefined();
+    expect(sha(token!)).toBe(add.args.p_token_hash); // the token in the email is the one whose hash was added
+    expect((mail.values as Record<string, string>).link).toBe(`https://app.example.test/d/${token}`);
+    expect(rpcs.at(-1)).toMatchObject({ name: "client_message_done", args: { p_status: "sent" } });
+  }
+  vi.unstubAllEnvs();
+});
+
+test("a system email to a contact with no first name says Hi there", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  const { db } = systemDb(null, null);
+  sent.answers.push({ ok: true, status: "sent", messageId: 52 });
+  expect(await sendClientMessage({ db, providers: {}, client }, system("link_new"))).toBe("sent");
+  expect(String(sent.calls[0]!.body)).toMatch(/^Hi there, here is a new link to your file with Trifecta Funding: https:/);
+  vi.unstubAllEnvs();
+});
+
+test("a system template without the system mark or its link, or on a link turned off, sends nothing", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  for (const [change, reason] of [[{ approval: "person" }, "NOT_SYSTEM"], [{ link_id: null }, "NOT_SYSTEM"]] as const) {
+    const { db, rpcs } = systemDb();
+    expect(await sendClientMessage({ db, providers: {}, client }, system("link_new", change))).toBe("task");
+    expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+    expect(rpcs[0]!.args).toMatchObject({ p_status: "task", p_reason: reason });
+  }
+  const off = systemDb({ code: "22023" });
+  expect(await sendClientMessage({ db: off.db, providers: {}, client }, system("application_continue"))).toBe("task");
+  expect(off.rpcs.at(-1)!.args).toMatchObject({ p_status: "task", p_reason: "LINK_OFF" });
+  expect(sent.calls).toEqual([]);
+  vi.unstubAllEnvs();
+});
+
+test("a person-approved row of an ordinary template never gets a token", async () => {
+  const { db, rpcs } = systemDb();
+  sent.answers.push({ ok: true, status: "sent", messageId: 53 });
+  await sendClientMessage({ db, providers: {}, client }, row());
+  expect(rpcs.map((r) => r.name)).not.toContain("link_token_add");
 });

@@ -1,6 +1,6 @@
 {
   "key": "funding",
-  "version": 17,
+  "version": 18,
   "services": [
     { "name": "Funding consultation", "duration_min": 30 }
   ],
@@ -25,7 +25,8 @@
         { "key": "funded", "name": "Funded", "kind": "won" },
         { "key": "declined_by_all", "name": "Declined by All Lenders", "kind": "lost" },
         { "key": "changed_mind", "name": "Changed Mind", "kind": "lost" },
-        { "key": "not_qualified", "name": "Not Qualified", "kind": "lost" }
+        { "key": "not_qualified", "name": "Not Qualified", "kind": "lost" },
+        { "key": "did_not_finish", "name": "Did not finish", "kind": "lost" }
       ]
     },
     {
@@ -103,9 +104,12 @@
   "fields": [
     { "object": "contact", "key": "lead_source_detail", "label": "Lead source detail", "type": "text", "required": false },
     { "object": "contact", "key": "purpose_of_funds", "label": "Purpose of funds", "type": "dropdown", "options": ["Business", "Personal"], "required": false },
+    { "object": "contact", "key": "ownership_percent", "label": "Ownership (%)", "type": "number", "required": false },
     { "object": "opportunity", "key": "product", "label": "Product", "type": "dropdown", "options": ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Merchant cash advance", "Revenue-based financing", "Personal loan", "0% card", "Consolidation loan"], "required": false },
     { "object": "opportunity", "key": "amount_requested", "label": "Amount requested", "type": "money", "required": false },
     { "object": "opportunity", "key": "use_of_funds", "label": "Use of funds", "type": "text", "required": false },
+    { "object": "opportunity", "key": "needed_by", "label": "Needed by", "type": "date", "required": false },
+    { "object": "opportunity", "key": "business_started_on", "label": "Business started on", "type": "date", "required": false },
     { "object": "opportunity", "key": "entity_type", "label": "Entity type", "type": "dropdown", "options": ["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"], "required": false },
     { "object": "opportunity", "key": "state", "label": "State (business: principal place of business; personal: where the person lives)", "type": "dropdown", "options": ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"], "required": false },
     { "object": "opportunity", "key": "industry", "label": "Industry", "type": "text", "required": false },

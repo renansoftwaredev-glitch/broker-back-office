@@ -27,6 +27,8 @@ test.each([
   "/sx",
   "/cx", // only /c/ itself skips the proxy (Task 69)
   "/bx", // only /b/ itself skips the proxy (Task R5b-2)
+  "/applyx", // only /apply/ itself skips the proxy (Task F1-2a)
+  "/applications",
   "/billing",
   "/c-x",
   "/ix",
@@ -98,6 +100,11 @@ test.each([
   "/b/confirm/tok",
   "/b/northside/texts", // Task RXb-2: the receptionist's texting page for the texting campaign, by the booking slug: no session
   "/b",
+  "/apply/northside", // the online application and its send route (Task F1-2a): applicants have no session; the route reaches only its definers
+  "/apply/northside/send",
+  "/apply",
+  "/d/tok/answers", // the portal's routes (Task F1-2a), as every /d/ route
+  "/d/tok/new-link",
   // an /api address with no route (Task 92-13, C137): the catch-all answers 404 JSON, never a redirect to /login
   "/api/nope",
   "/api/hooks/stripe-old-path-that-does-not-exist",

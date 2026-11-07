@@ -78,6 +78,8 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the priva
     { source: "/e/:path*", headers: PRIVATE }, // the customer's estimate and its answer route (Task 36)
     // the partner portal (Task 94a): same-origin, so its form posts keep their Origin header (no-referrer sends "Origin: null")
     { source: "/partners/:path*", headers: [...PRIVATE.filter((h) => h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }] },
+    // Task F1-2a (funding spec §11.5, I11): the online application and its send route get the partner pages' set, noindex kept
+    { source: "/apply/:path*", headers: [...PRIVATE.filter((h) => h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }] },
     { source: "/c/:path*", headers: PRIVATE }, // the connect invite link, its start, callbacks and result (Task 69)
     // the booking pages (Task R5b-2): no X-Robots-Tag (the calendar's own robots meta: noindex unless it lets search engines list it), and
     // same-origin, as the partner pages; the confirmation link is never indexed

@@ -1079,14 +1079,14 @@ isOneToOne: false
                   ]
                 },"client_messages": {
                   Row: {
-                    "assignee_user_id": string | null,"attempts": number,"client_id": number,"contact_id": number,"content_class": string,"created_at": string,"due_at": string,"fallback_title": string,"id": number,"locked_until": string | null,"message_id": number | null,"opportunity_id": number | null,"reason_code": string | null,"status": string,"task_id": number | null,"template": string,"updated_at": string,"values": NonNullable<Json>
+                    "approval": string,"assignee_user_id": string | null,"attempts": number,"client_id": number,"contact_id": number,"content_class": string,"created_at": string,"due_at": string,"fallback_title": string,"id": number,"link_id": number | null,"locked_until": string | null,"message_id": number | null,"opportunity_id": number | null,"reason_code": string | null,"status": string,"task_id": number | null,"template": string,"updated_at": string,"values": NonNullable<Json>
                   }
                   ComputedFields: never
                   Insert: {
-                    "assignee_user_id"?: string | null,"attempts"?: number,"client_id": number,"contact_id": number,"content_class": string,"created_at"?: string,"due_at": string,"fallback_title": string,"id"?: never,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template": string,"updated_at"?: string,"values"?: NonNullable<Json>
+                    "approval"?: string,"assignee_user_id"?: string | null,"attempts"?: number,"client_id": number,"contact_id": number,"content_class": string,"created_at"?: string,"due_at": string,"fallback_title": string,"id"?: never,"link_id"?: number | null,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template": string,"updated_at"?: string,"values"?: NonNullable<Json>
                   }
                   Update: {
-                    "assignee_user_id"?: string | null,"attempts"?: number,"client_id"?: number,"contact_id"?: number,"content_class"?: string,"created_at"?: string,"due_at"?: string,"fallback_title"?: string,"id"?: never,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template"?: string,"updated_at"?: string,"values"?: NonNullable<Json>
+                    "approval"?: string,"assignee_user_id"?: string | null,"attempts"?: number,"client_id"?: number,"contact_id"?: number,"content_class"?: string,"created_at"?: string,"due_at"?: string,"fallback_title"?: string,"id"?: never,"link_id"?: number | null,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template"?: string,"updated_at"?: string,"values"?: NonNullable<Json>
                   }
                   Relationships: [
                     {
@@ -1106,6 +1106,12 @@ isOneToOne: false
       columns: ["client_id","opportunity_id"]
 isOneToOne: false
       referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "client_messages_link_fkey"
+      columns: ["client_id","link_id"]
+isOneToOne: false
+      referencedRelation: "document_links"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -1671,16 +1677,42 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
-                },"document_links": {
+                },"document_link_tokens": {
                   Row: {
-                    "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"issued_at": string | null,"opportunity_id": number | null,"reminder_task_id": number | null,"revoked_at": string | null,"token_hash": string,"updated_at": string,"uploads": number
+                    "client_id": number,"created_at": string,"expires_at": string,"id": number,"link_id": number,"reason": string,"token_hash": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"contact_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"issued_at"?: string | null,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash": string,"updated_at"?: string,"uploads"?: number
+                    "client_id": number,"created_at"?: string,"expires_at": string,"id"?: never,"link_id": number,"reason": string,"token_hash": string
                   }
                   Update: {
-                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"issued_at"?: string | null,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash"?: string,"updated_at"?: string,"uploads"?: number
+                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id"?: never,"link_id"?: number,"reason"?: string,"token_hash"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "document_link_tokens_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "document_link_tokens_client_id_link_id_fkey"
+      columns: ["client_id","link_id"]
+isOneToOne: false
+      referencedRelation: "document_links"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"document_links": {
+                  Row: {
+                    "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"issued_at": string | null,"opportunity_id": number | null,"reminder_task_id": number | null,"revoked_at": string | null,"source": string,"token_hash": string,"updated_at": string,"uploads": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"issued_at"?: string | null,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"source"?: string,"token_hash": string,"updated_at"?: string,"uploads"?: number
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"issued_at"?: string | null,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"source"?: string,"token_hash"?: string,"updated_at"?: string,"uploads"?: number
                   }
                   Relationships: [
                     {
@@ -1711,14 +1743,14 @@ isOneToOne: false
                   ]
                 },"document_requests": {
                   Row: {
-                    "authorization_id": number | null,"authorization_kind": string | null,"class": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"link_id": number,"offer_id": number | null,"position": number,"reason": string | null,"received_at": string | null,"scope": NonNullable<Json>,"status": string,"stip_id": number | null,"text_id": number | null,"title": string | null,"updated_at": string,"vault_document_id": number | null
+                    "authorization_id": number | null,"authorization_kind": string | null,"class": string | null,"client_id": number,"created_at": string,"id": number,"item_key": string | null,"kind": string,"link_id": number,"offer_id": number | null,"position": number,"reason": string | null,"received_at": string | null,"scope": NonNullable<Json>,"status": string,"stip_id": number | null,"text_id": number | null,"title": string | null,"updated_at": string,"vault_document_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "authorization_id"?: number | null,"authorization_kind"?: string | null,"class"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"link_id": number,"offer_id"?: number | null,"position": number,"reason"?: string | null,"received_at"?: string | null,"scope"?: NonNullable<Json>,"status"?: string,"stip_id"?: number | null,"text_id"?: number | null,"title"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null
+                    "authorization_id"?: number | null,"authorization_kind"?: string | null,"class"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"item_key"?: string | null,"kind": string,"link_id": number,"offer_id"?: number | null,"position": number,"reason"?: string | null,"received_at"?: string | null,"scope"?: NonNullable<Json>,"status"?: string,"stip_id"?: number | null,"text_id"?: number | null,"title"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null
                   }
                   Update: {
-                    "authorization_id"?: number | null,"authorization_kind"?: string | null,"class"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"link_id"?: number,"offer_id"?: number | null,"position"?: number,"reason"?: string | null,"received_at"?: string | null,"scope"?: NonNullable<Json>,"status"?: string,"stip_id"?: number | null,"text_id"?: number | null,"title"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null
+                    "authorization_id"?: number | null,"authorization_kind"?: string | null,"class"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"item_key"?: string | null,"kind"?: string,"link_id"?: number,"offer_id"?: number | null,"position"?: number,"reason"?: string | null,"received_at"?: string | null,"scope"?: NonNullable<Json>,"status"?: string,"stip_id"?: number | null,"text_id"?: number | null,"title"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null
                   }
                   Relationships: [
                     {
@@ -4351,6 +4383,38 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"vault_value_reviews": {
+                  Row: {
+                    "ciphertext": string,"client_id": number,"contact_id": number,"created_at": string,"id": number,"kek_version": string,"kind": string,"last4": string,"link_id": number | null,"received_at": string,"updated_at": string,"wrapped_key": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "ciphertext": string,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"kek_version": string,"kind": string,"last4": string,"link_id"?: number | null,"received_at"?: string,"updated_at"?: string,"wrapped_key": string
+                  }
+                  Update: {
+                    "ciphertext"?: string,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"kek_version"?: string,"kind"?: string,"last4"?: string,"link_id"?: number | null,"received_at"?: string,"updated_at"?: string,"wrapped_key"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "vault_value_reviews_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "vault_value_reviews_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "vault_value_reviews_client_id_link_id_fkey"
+      columns: ["client_id","link_id"]
+isOneToOne: false
+      referencedRelation: "document_links"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"vault_values": {
                   Row: {
                     "client_id": number,"contact_id": number | null,"created_at": string,"disposed_at": string | null,"id": number,"kind": string,"last4": string,"legal_hold": boolean,"received_on": string | null,"retain_until": string | null,"updated_at": string,"updated_by": string | null
@@ -5094,6 +5158,11 @@ isOneToOne: false
 "document_link_issue_token":
 { Args: { "p_client_id": number,"p_expires_at": string,"p_link_id": number,"p_token_hash": string }; Returns: undefined
                            },
+"document_link_resolve":
+{ Args: { "p_token_hash": string }; Returns: {
+              "business": string,"client_id": number,"contact_id": number,"link_id": number,"opportunity_id": number,"timezone": string
+            }[]
+                           },
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
                            },
@@ -5180,7 +5249,8 @@ isOneToOne: false
       } },
 "engine_claim_client_messages":
 { Args: { "p_limit": number }; Returns: {
-              "assignee_user_id": string | null,
+              "approval": string,
+"assignee_user_id": string | null,
 "attempts": number,
 "client_id": number,
 "contact_id": number,
@@ -5189,6 +5259,7 @@ isOneToOne: false
 "due_at": string,
 "fallback_title": string,
 "id": number,
+"link_id": number | null,
 "locked_until": string | null,
 "message_id": number | null,
 "opportunity_id": number | null,
@@ -5357,6 +5428,15 @@ isOneToOne: false
               "client_id": number,"closed_on": string,"created_on": string,"decided": boolean,"docs_complete_at": string,"docs_received": number,"docs_requested": number,"entered_stage_at": string,"follow_up_due_at": string,"funded_cents": number,"funded_on": string,"link_created_at": string,"name": string,"offer_chosen": boolean,"offer_expires_on": string,"opportunity_id": number,"overdue_stips": number,"pipeline_key": string,"stage_kind": string,"stage_name": string,"time_zone": string,"today": string
             }[]
                            },
+"funding_intake_submit":
+{ Args: { "p_answers": Json,"p_client": string,"p_form_sha256": string,"p_form_version": number,"p_ip": string,"p_token_hash": string,"p_user_agent": string }; Returns: string
+                           },
+"funding_intake_take":
+{ Args: { "p_client": string,"p_ip": string }; Returns: string
+                           },
+"funding_intake_view":
+{ Args: { "p_client": string }; Returns: Json
+                           },
 "funding_lender_stats":
 { Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
               "approved": number,"decline_codes": Json,"funded": number,"funded_30d_cents": number,"has_active_agreement": boolean,"last_contact_on": string,"lender_id": number,"median_days_to_decision": number,"median_days_to_funding": number,"name": string,"next_review_on": string,"offers": number,"open_commissions": number,"status": string,"stips_per_deal": number,"submitted": number,"volume_minimum_cents": number,"withdrawn": number
@@ -5489,8 +5569,14 @@ isOneToOne: false
 "licence_records_import":
 { Args: { "p_chunk": number,"p_done": boolean,"p_file_sha256"?: string,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number
                            },
+"link_application_answers":
+{ Args: { "p_answers": Json,"p_client_id": number,"p_step": number,"p_token_hash": string }; Returns: undefined
+                           },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
+                           },
+"link_close_file":
+{ Args: { "p_client_id": number,"p_token_hash": string }; Returns: undefined
                            },
 "link_disclosure_key":
 { Args: { "p_client_id": number,"p_offer_id": number,"p_token_hash": string }; Returns: Json
@@ -5506,8 +5592,20 @@ isOneToOne: false
 "link_document_complete":
 { Args: { "p_client_id": number,"p_document_id": number,"p_token_hash": string }; Returns: undefined
                            },
+"link_new_link_request":
+{ Args: { "p_token_hash": string }; Returns: undefined
+                           },
 "link_offer_choice":
 { Args: { "p_choice": string,"p_client_id": number,"p_offer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                           },
+"link_preferences_set":
+{ Args: { "p_client_id": number,"p_email_marketing": boolean,"p_texts": boolean,"p_token_hash": string }; Returns: undefined
+                           },
+"link_token_add":
+{ Args: { "p_client_id": number,"p_link_id": number,"p_reason": string,"p_token_hash": string }; Returns: undefined
+                           },
+"link_vault_value_set":
+{ Args: { "p_client_id": number,"p_token_hash": string,"p_values": Json }; Returns: Json
                            },
 "linkedin_note_mark":
 { Args: { "p_client_id": number,"p_kind": string,"p_note_id": number,"p_reply": string }; Returns: undefined
@@ -6508,6 +6606,9 @@ isOneToOne: false
 { Args: { "p_limit": number }; Returns: {
               "client_id": number,"storage_path": string
             }[]
+                           },
+"vault_value_review_decide":
+{ Args: { "p_review_id": number,"p_use_new": boolean }; Returns: undefined
                            },
 "vault_value_set":
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number

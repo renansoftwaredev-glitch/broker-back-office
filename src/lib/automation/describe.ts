@@ -62,6 +62,8 @@ export const REASON_TEXT: Record<string, string> = {
   UNKNOWN_PLACEHOLDER: "the message names a value that does not exist",
   CLIENT_COPY_CLAIM: "the message breaks the funding copy rules",
   UNKNOWN_TEMPLATE: "the message's template no longer exists", // a queued funding or credit-repair client message (Task 72)
+  NOT_SYSTEM: "only the system sends this message", // Task F1-2a: a system email queued without its mark or its link
+  LINK_OFF: "the file's link was turned off before the message went", // Task F1-2a: a system email's link
   CARD_NUMBER: "the message holds a card or Social Security number",
   REG_Z_TERM: "a marketing message cannot name payment terms",
   REVENUE_PROMISE: "the message promises results",

@@ -453,6 +453,8 @@ Each job is listed once, `active` = `true`:
 | `client-purge` | `41 3 * * *` | Clients in Deleted for 30 days removed (section 10) |
 | `engine-maintenance` | `17 3 * * *` | The engine's nightly upkeep (section 3) |
 | `engine-tick` | `30 seconds` | Runs the engine (section 9) |
+| `funding-abandoned-sweep` | `29 * * * *` | Online applications left before Submitted with no action for 60 days close as Did not finish; the owners get the count (Task F1-2a) |
+| `funding-intake-trim` | `43 3 * * *` | Portal link tokens 30 days past their expiry and identity numbers left in review 30 days go (Task F1-2a) |
 | `estimate-expiry` | `13 * * * *` | Open estimates past their last valid day (the client's own date) expire and start the "Estimate expired" workflows |
 | `health-check` | `*/15 * * * *` | The health check of step (h) |
 | `invoice-catch-up` | `23 * * * *` | Starts a switched-on "Invoice sent" workflow that asks for it for the invoices already sent and still open, in the 2 days after it is switched on, hourly at :23 (Task 101) |

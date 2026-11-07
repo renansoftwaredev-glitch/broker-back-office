@@ -1,0 +1,180 @@
+// The online application and the portal's routes end to end against the local Supabase (Task F1-2a, funding spec §11, §13, §15.5, §21):
+// step 1's send route for a new person (into the portal), an email already on file (C1: Check your email, the continue email to the address
+// on file, no token to the browser), the honeypot and the limit; the two system emails sent by the engine's tick through a fake email
+// sender, each with its own token that opens the portal while the applicant's first one still works, and never a staff task (R4, I2); Email
+// me a new link from an expired token; the secure details sealed server-side and never logged (G4); and step 2's answers.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+
+process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
+
+import { POST as sendRoute } from "@/app/(public)/apply/[client]/send/route";
+import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
+import { POST as detailsRoute } from "@/app/(public)/d/[token]/details/route";
+import { POST as newLinkRoute } from "@/app/(public)/d/[token]/new-link/route";
+import { fromBase64, unseal } from "@/lib/vault/crypto";
+import { valueContext } from "@/lib/vault/files";
+import { resolveDocumentLink } from "@/lib/vault/link";
+import { openDataKey } from "@/lib/vault/server";
+import { Fixture, localAdmin, ok, superuserExec, superuserQuery } from "./db";
+import { fakeEmail, tick } from "./engine-fixture";
+
+const APP = "http://localhost:3100";
+const admin = localAdmin();
+const stamp = randomUUID().slice(0, 8);
+const slug = `intake-${stamp}`;
+let fx: Fixture;
+let clientId = 0;
+let firstToken = "";
+
+const sha = (token: string) => createHash("sha256").update(token, "utf8").digest("hex");
+const TOKEN_IN = new RegExp(`${APP.replaceAll(".", "\\.")}/d/([A-Za-z0-9_-]{43})`);
+
+// Step 1 as the public page's form posts it, from its own origin
+function step1(fields: Record<string, string>, { ip = "198.51.100.1", origin = APP } = {}) {
+  const body = new URLSearchParams(fields).toString();
+  const request = new Request(`${APP}/apply/${slug}/send`, {
+    method: "POST",
+    body,
+    headers: { origin, "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "x-forwarded-for": ip, "user-agent": "Integration" },
+  });
+  return sendRoute(request, { params: Promise.resolve({ client: slug }) });
+}
+const PERSON = { first_name: "Nina", last_name: "Novak", email: "nina.novak@example.test", phone: "(212) 555-0142", ownership_percent: "80", texts: "on" };
+
+const json = (path: string, body: unknown) => {
+  const text = JSON.stringify(body);
+  return new Request(`${APP}${path}`, { method: "POST", body: text, headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) } });
+};
+const contacts = async () => ok(await admin.from("contacts").select("id, first_name, last_name, email, phone").eq("client_id", clientId).order("id"), "read the contacts");
+const messages = async () =>
+  ok(await admin.from("client_messages").select("id, template, approval, status, reason_code, task_id, message_id").eq("client_id", clientId).order("id"), "read the queued messages");
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  fx = await Fixture.create(admin);
+  const client = await fx.client(`Intake-${stamp}`, { connect: false });
+  clientId = client.id;
+  ok(await admin.from("clients").update({ pack_key: "funding", booking_slug: slug }).eq("id", clientId).select("id"), "put the client on the funding pack");
+  await fx.ownAccount(clientId); // its plan holds the lender hub
+  ok(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "email through Gmail");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "a pipeline").id;
+  ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "new_application", name: "New Application" }).select("id"), "its first stage");
+  ok(await admin.from("broker_profiles").insert({ client_id: clientId, legal_name: "Intake Funding LLC", address: "100 Example St, Orlando, FL 32801", phone: "+14075550100" }).select("id"), "the broker profile");
+});
+const FOOTER = "Intake Funding LLC · 100 Example St, Orlando, FL 32801 · (407) 555-0100";
+afterAll(async () => {
+  await fx?.cleanup();
+  vi.unstubAllEnvs();
+});
+
+test("a new person is sent straight into the portal, whose first token opens it, and no email is queued", async () => {
+  const response = await step1(PERSON);
+  expect(response.status).toBe(303);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const path = response.headers.get("location")!;
+  expect(path).toMatch(/^\/d\/[A-Za-z0-9_-]{43}$/);
+  firstToken = path.slice(3);
+  const link = await resolveDocumentLink(admin, firstToken);
+  expect(link).toMatchObject({ clientId, business: `Intake-${stamp}` });
+  expect(await contacts()).toEqual([{ id: link!.contactId, first_name: "Nina", last_name: "Novak", email: "nina.novak@example.test", phone: "+12125550142" }]);
+  expect(await messages()).toEqual([]);
+  // EN153: the database holds only the token's hash
+  expect(superuserQuery(`select reason from public.document_link_tokens where token_hash = '\\x${sha(firstToken)}'::bytea`)).toEqual([{ reason: "intake" }]);
+});
+
+test("C1: an email already on file gets Check your email, no token, nothing written on the contact; the tick emails the address on file", async () => {
+  const before = await contacts();
+  const response = await step1({ ...PERSON, first_name: "Mallory", email: "NINA.NOVAK@example.test", phone: "(212) 555-0666" }, { ip: "198.51.100.2" });
+  expect([response.status, response.headers.get("location")]).toEqual([303, `/apply/${slug}?sent=1`]);
+  expect(await contacts()).toEqual(before); // no second contact, and the one on file unchanged
+  expect(await messages()).toEqual([expect.objectContaining({ template: "application_continue", approval: "system", status: "queued" })]);
+
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(1);
+  expect(email.sent[0]).toMatchObject({ to: "nina.novak@example.test", subject: `Continue your application with Intake-${stamp}` });
+  const token = email.sent[0]!.body.match(TOKEN_IN)?.[1];
+  expect(token).toBeDefined();
+  expect(email.sent[0]!.body.endsWith(`
+
+${FOOTER}`)).toBe(true); // §9: the footer, once
+  expect(token).not.toBe(firstToken);
+  // R4: sent, never a staff task; the stored copy never holds the token
+  expect(await messages()).toEqual([expect.objectContaining({ template: "application_continue", status: "sent", task_id: null })]);
+  const [message] = await messages();
+  const stored = ok(await admin.from("messages").select("body").eq("id", message!.message_id!).single(), "read the stored copy").body;
+  expect(stored).toContain("[your link]");
+  expect(stored).not.toContain(token!);
+  // I2: the emailed token opens the same portal, and the applicant's first token still does
+  const first = await resolveDocumentLink(admin, firstToken);
+  expect((await resolveDocumentLink(admin, token!))?.linkId).toBe(first!.linkId);
+  expect(superuserQuery(`select reason from public.document_link_tokens where token_hash = '\\x${sha(token!)}'::bytea`)).toEqual([{ reason: "continue" }]);
+});
+
+test("a filled honeypot is answered as Check your email, with nothing saved or counted", async () => {
+  const hits = () => (superuserQuery(`select count(*)::int as n from private.funding_intake_hits where client_id = ${clientId}`)[0] as { n: number }).n;
+  const counted = hits();
+  const response = await step1({ ...PERSON, email: "bot@example.test", trap: "http://spam.example" }, { ip: "198.51.100.3" });
+  expect([response.status, response.headers.get("location")]).toEqual([303, `/apply/${slug}?sent=1`]);
+  expect((await contacts()).some((c) => c.email === "bot@example.test")).toBe(false);
+  expect(hits()).toBe(counted);
+});
+
+test("the sixth try in an hour from one IP is Too many tries; another origin is refused before anything", async () => {
+  const answers: string[] = [];
+  for (let i = 0; i < 6; i++) answers.push((await step1({ ...PERSON, email: `try${i}@example.test` }, { ip: "198.51.100.4" })).headers.get("location")!);
+  expect(answers.at(-1)).toBe(`/apply/${slug}?busy=1`);
+  expect(answers.slice(0, 5).every((a) => a.startsWith("/d/"))).toBe(true);
+  const elsewhere = await step1({ ...PERSON, email: "elsewhere@example.test" }, { ip: "198.51.100.5", origin: "https://evil.example" });
+  expect(elsewhere.status).toBe(404);
+  expect((await contacts()).some((c) => c.email === "elsewhere@example.test")).toBe(false);
+});
+
+test("Email me a new link from an expired token: the new-link email to the address on file, with a token that opens the portal", async () => {
+  superuserExec(`update public.document_link_tokens set expires_at = now() - interval '1 minute' where token_hash = '\\x${sha(firstToken)}'::bytea`);
+  expect(await resolveDocumentLink(admin, firstToken)).toBeNull();
+  const answer = await newLinkRoute(new Request(`${APP}/d/${firstToken}/new-link`, { method: "POST" }), { params: Promise.resolve({ token: firstToken }) });
+  expect([answer.status, await answer.json()]).toEqual([200, { ok: true }]);
+  const unknown = await newLinkRoute(new Request(`${APP}/d/x/new-link`, { method: "POST" }), { params: Promise.resolve({ token: "A".repeat(43) }) });
+  expect([unknown.status, await unknown.json()]).toEqual([200, { ok: true }]); // the same answer either way
+
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["nina.novak@example.test", `Your new link from Intake-${stamp}`]]);
+  expect(email.sent[0]!.body.endsWith(`
+
+${FOOTER}`)).toBe(true);
+  firstToken = email.sent[0]!.body.match(TOKEN_IN)![1]!;
+  expect(await resolveDocumentLink(admin, firstToken)).not.toBeNull();
+});
+
+test("the secure details are sealed server-side, answered as the last 4, and never logged", async () => {
+  const log = vi.spyOn(console, "error");
+  const link = (await resolveDocumentLink(admin, firstToken))!;
+  const response = await detailsRoute(json(`/d/${firstToken}/details`, { ssn: "123-45-6789" }), { params: Promise.resolve({ token: firstToken }) });
+  expect([response.status, await response.json()]).toEqual([200, { values: [{ kind: "ssn", last4: "6789", onFile: false }] }]);
+  const [sealed] = superuserQuery(
+    `select encode(s.ciphertext, 'base64') as c, encode(s.wrapped_key, 'base64') as w, s.kek_version as v from public.vault_values x
+     join private.vault_secrets s on s.value_id = x.id where x.client_id = ${clientId} and x.contact_id = ${link.contactId} and x.kind = 'ssn'`,
+  ) as { c: string; w: string; v: string }[];
+  const key = await openDataKey(fromBase64(sealed!.w), sealed!.v);
+  expect(new TextDecoder().decode(await unseal(key, fromBase64(sealed!.c), valueContext(clientId, link.contactId, "ssn")))).toBe("123456789");
+  const again = await detailsRoute(json(`/d/${firstToken}/details`, { ssn: "234-56-7890" }), { params: Promise.resolve({ token: firstToken }) });
+  expect(await again.json()).toEqual({ values: [{ kind: "ssn", last4: "7890", onFile: true }] }); // C1: on file, so it waits for review
+  const bad = await detailsRoute(json(`/d/${firstToken}/details`, { ein: "12" }), { params: Promise.resolve({ token: firstToken }) });
+  expect([bad.status, await bad.json()]).toEqual([400, { error: "invalid", fields: ["ein"] }]);
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(/123456789|123-45-6789|234-56-7890/);
+  log.mockRestore();
+});
+
+test("step 2's answers are saved on the file; an answer the page would refuse is invalid", async () => {
+  const link = (await resolveDocumentLink(admin, firstToken))!;
+  const answers = { legal_name: "Novak Bakery LLC", entity_type: "LLC", industry: "Bakery", state: "FL", started: "2023-09", monthly_sales_cents: 4_200_000, existing_advances: 0, credit_range: "700-749" };
+  const response = await answersRoute(json(`/d/${firstToken}/answers`, { step: 2, answers }), { params: Promise.resolve({ token: firstToken }) });
+  expect([response.status, await response.json()]).toEqual([200, { ok: true }]);
+  const deal = ok(await admin.from("opportunities").select("name, custom").eq("id", link.opportunityId!).single(), "read the deal");
+  expect(deal).toMatchObject({ name: "Novak Bakery LLC", custom: { state: "FL", business_started_on: "2023-09-01", monthly_revenue_stated: 4_200_000 } });
+  const refused = await answersRoute(json(`/d/${firstToken}/answers`, { step: 2, answers: { ...answers, state: "XX" } }), { params: Promise.resolve({ token: firstToken }) });
+  expect([refused.status, (await refused.json()).error]).toEqual([400, "invalid"]);
+});

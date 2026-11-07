@@ -7,16 +7,23 @@
 // neither can go the message becomes the same "Send the client: ..." task F gives staff. A lost outcome counts as sent and never goes again.
 // Task F1-1 (funding spec §9, §10): both tries carry the row's template key, which the send gate reads for a funding client (a text only
 // for status_update and appointment_reminder, else the email). The email's footer is sendOneOff's (Ruling EN650: one footer per email).
+// Task F1-2a (funding spec §15.5, R3, R4): the two system emails (application_continue, link_new), which only their service-role definers
+// queue (approval 'system', with the link): the send adds a token row for the link (reason continue or new_link, which pushes the link's
+// expiry), fills {link} with that token's address (never stored: the stored copy reads "[your link]"), and goes by email only, with the
+// footer, through the gate. A link turned off since it was queued sends nothing (the task, LINK_OFF).
 import "server-only";
 import { createHash } from "node:crypto";
+import { appUrl } from "@/lib/app-url";
 import { type OneOff, type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
 import { DbError } from "@/lib/automation/errors";
 import type { Providers } from "@/lib/automation/run";
 import type { ClientFacts } from "@/lib/automation/step";
 import type { Tables } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
-import { CLIENT_TEMPLATES, isFormattedWhen, isPlainName, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
+import { CLIENT_TEMPLATES, isFormattedWhen, isPlainName, isSystemTemplate, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
+import { newLinkToken } from "@/lib/proposals/token";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { documentLinkPath } from "@/lib/vault/link";
 
 // the values the send fills from the records, whatever the row holds
 const RECORD_FILLED = new Set(["business", "first_name"]);
@@ -57,6 +64,8 @@ export async function sendClientMessage(
 
   if (!Object.hasOwn(CLIENT_TEMPLATES, row.template)) return done("task", null, "UNKNOWN_TEMPLATE");
   const template = row.template as TemplateKey;
+  const system = isSystemTemplate(template);
+  if (system && (row.approval !== "system" || row.link_id === null)) return done("task", null, "NOT_SYSTEM"); // never a person's (I16)
   const values = strings(row.values);
   // review m4: every value in the row is checked too (a member can call client_message_queue directly), except the two the records fill
   // below; still never the rendered text (EF7)
@@ -67,9 +76,20 @@ export async function sendClientMessage(
   if (error) throw new DbError("read the contact", error.code);
   if (!contact) return done("task", null, "NO_CONTACT");
   const person = contact as { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
+  // a system email's own token for its link (R3: the token pushes the link's expiry), made here and seen only in the email's address
+  let link: string | null = null;
+  if (system) {
+    const { token, hash } = newLinkToken();
+    const reason = template === "application_continue" ? "continue" : "new_link";
+    const { error: tokenError } = await db.rpc("link_token_add", { p_link_id: row.link_id!, p_token_hash: hash, p_reason: reason });
+    if (tokenError?.code === "22023") return done("task", null, "LINK_OFF");
+    if (tokenError) throw new DbError("add the link's token", tokenError.code);
+    link = appUrl(documentLinkPath(token));
+  }
   let text: { subject: string; body: string };
   try {
-    text = renderTemplate(template, { ...values, business: client.name, first_name: person.first_name?.trim() ?? "" });
+    const firstName = person.first_name?.trim() || (system ? "there" : ""); // a system email to a contact with no first name: "Hi there,"
+    text = renderTemplate(template, { ...values, business: client.name, first_name: firstName, ...(link && { link }) });
   } catch {
     return done("task", null, "MISSING_VALUE");
   }
@@ -92,6 +112,7 @@ export async function sendClientMessage(
     rendered: true,
     sendAnyway: false, // the engine's send waits for a closed day to end
     queuedTemplate: template, // the gate's funding text rule (§10): only this file sets it, from the queued row
+    ...(link && { values: { link }, masked: { link: "[your link]" } }), // the stored copy never holds the token (EN153)
   });
   // the outcome of one try, or null when the next way should be tried
   const outcome = (result: OneOffResult, last: boolean): Promise<ClientMessageOutcome> | null => {
@@ -106,7 +127,7 @@ export async function sendClientMessage(
   // Fix round 1 (EN652, review I1): a reminder is texted only when its typed {when} is formatDateTime's time; fix round 2 (EN655, R-I1):
   // any text only when the contact's first name, which any member types, is a plain name. Anything else goes by email
   const textable = isPlainName(person.first_name?.trim() ?? "") && (template !== "appointment_reminder" || isFormattedWhen(values.when ?? ""));
-  if (person.phone && textable) {
+  if (person.phone && textable && !system) { // a system email goes by email only (§15.5)
     const texted = outcome(await sendOneOff(db, to, message("sms"), { sms: providers.sms }), false);
     if (texted) return texted;
   }
