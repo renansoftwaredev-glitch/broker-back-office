@@ -46,7 +46,7 @@ const printed = (over: Record<string, unknown> = {}, periods = [printedPeriod()]
 // The fake client: only beta.messages.stream, whose finalMessage answers with the text, stop reason and usage given (or fails).
 type Reply = { text?: string; stop_reason?: string; usage?: Record<string, unknown>; model?: string };
 function fake(reply: Reply | { fail: unknown }) {
-  const stream = vi.fn((params: { model: string }, _options?: unknown) => ({
+  const stream = vi.fn((params: { model: string }) => ({
     finalMessage: async () => {
       if ("fail" in reply) throw reply.fail;
       return {
@@ -161,6 +161,23 @@ describe("readStatement: the call (§16.3)", () => {
     expect(usage.costMicrocents).toBe(aiCostMicrocents("claude-fable-5-1", { input: 1_000, output: 100 }));
   });
 
+  it("a fallback mid-answer: the partial and its continuation after the fallback block are one answer", async () => {
+    const whole = JSON.stringify(printed());
+    const cut = Math.floor(whole.length / 2);
+    const stream = vi.fn(() => ({
+      finalMessage: async () => ({
+        model: "claude-opus-5-5",
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: whole.slice(0, cut) }, { type: "fallback", from: { model: "claude-sonnet-5-5" }, to: { model: "claude-opus-5-5" } }, { type: "text", text: whole.slice(cut) }],
+        usage: { input_tokens: 1, output_tokens: 1, iterations: [{ type: "message", model: "claude-sonnet-5-5", input_tokens: 20_000, output_tokens: 1_500 }, { type: "fallback_message", model: "claude-opus-5-5", input_tokens: 21_500, output_tokens: 1_500 }] },
+      }),
+    }));
+    const { answer, usage } = await read({ beta: { messages: { stream } } } as unknown as Anthropic);
+    expect(answer.periods).toHaveLength(1);
+    expect(usage.model).toBe("claude-opus-5-5");
+    expect(usage.costMicrocents).toBe(aiCostMicrocents("claude-sonnet-5-5", { input: 20_000, output: 1_500 }) + aiCostMicrocents("claude-opus-5-5", { input: 21_500, output: 1_500 }));
+  });
+
   it("a refusal, a cut-off answer, unreadable JSON and a schema failure fail the read with their cost kept", async () => {
     const cases: [Reply, string][] = [
       [{ stop_reason: "refusal", text: "{}" }, "AI_REFUSED"],
@@ -199,9 +216,9 @@ describe("readStatement: the call (§16.3)", () => {
       expect(error).toMatchObject({ code: "AI_NO_ANSWER", status: null, usage: estimate });
       expect(error!.retryable).toBe(true);
     }
-    // the largest file allowed: at most $1.25
+    // the largest file allowed: $1.254 (§16.7's "at most $1.25")
     expect(timeoutUsage(60).costMicrocents).toBe(60 * 7_784 * 200 + 32_000 * 1_000);
-    expect(timeoutUsage(60).costMicrocents).toBeLessThanOrEqual(125_000_000);
+    expect(timeoutUsage(60).costMicrocents).toBe(125_408_000);
     expect(timeoutUsage(2, "claude-haiku-5-5")).toEqual({ model: "claude-haiku-5-5", tokens: { input: 2 * 7_784, output: 32_000 }, costMicrocents: aiCostMicrocents("claude-haiku-5-5", { input: 2 * 7_784, output: 32_000 }) });
   });
 

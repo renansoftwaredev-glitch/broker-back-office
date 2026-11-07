@@ -150,7 +150,7 @@ export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply" | "outreach_draft"
   client?: Anthropic;
 };
 
-function apiFailure(error: unknown): AiError {
+export function apiFailure(error: unknown): AiError {
   if (!(error instanceof APIError)) return new AiError("AI_NO_ANSWER");
   if (error.status === undefined) return new AiError("AI_NO_ANSWER"); // a reset or a timeout: no answer came back
   if (error.status === 401 || error.status === 403) return new AiError("AI_NOT_CONFIGURED", error.status);
@@ -175,7 +175,7 @@ const cacheTokens = (usage: Usage) => {
 
 // The cost of the turn: per model that ran when a server-side fallback answered (the declined attempt and the fallback each at their own
 // rates), else the turn's own usage at the model that answered.
-function usageOf(model: string, usage: Usage): AiUsage {
+export function usageOf(model: string, usage: Usage): AiUsage {
   const ran = (usage.iterations ?? []).filter((entry) => entry.type === "message" || entry.type === "fallback_message");
   const parts = ran.length
     ? ran.map((entry) => ({ model: entry.model ?? model, input: count(entry.input_tokens), output: count(entry.output_tokens) }))
@@ -195,7 +195,7 @@ type Answered = { raw: unknown; usage: AiUsage; out: { model: string; tokens: { 
 // The client a call uses: the one handed in (tests), else one on Trifecta's key. The engine's own retry ladder (or the receptionist's turn)
 // decides when to try again, so the SDK does not retry. Task R4b-3: ANTHROPIC_BASE_URL is a test-only override (the e2e run's fake); in
 // production one that is not Anthropic's refuses to start.
-function anthropic(given?: Anthropic): Anthropic {
+export function anthropic(given?: Anthropic): Anthropic {
   if (!aiConfigured(given)) throw new AiError("AI_NOT_CONFIGURED");
   if (given) return given;
   let baseURL: string | undefined;
