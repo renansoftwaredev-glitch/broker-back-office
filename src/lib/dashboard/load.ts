@@ -1,5 +1,5 @@
 import "server-only";
-import { getUserId, one, row, rows } from "@/lib/data/load";
+import { allRows, getUserId, one, row, rows } from "@/lib/data/load";
 import { contactName } from "@/lib/contacts/phone";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate, localPeriod } from "@/lib/time";
@@ -9,21 +9,6 @@ export type DueTask = { id: number; title: string; due_at: string; contact_id: n
 
 /** The most tasks the "Due today" list shows. */
 export const DUE_LIMIT = 10;
-const PAGE = 1000; // the API's max_rows: a page can be no longer
-
-type Page<T> = { data: T[] | null; error: { code?: string } | null };
-
-// Every row of an ordered query, in pages of PAGE, or the first `limit` of them. The order must be total (end it with the id), or pages overlap.
-async function allRows<T>(page: (from: number, to: number) => PromiseLike<Page<T>>, what: string, limit = Infinity): Promise<T[]> {
-  const all: T[] = [];
-  for (let from = 0; from < limit; from += PAGE) {
-    const to = Math.min(from + PAGE, limit) - 1;
-    const got = rows(await page(from, to), what);
-    all.push(...got);
-    if (got.length < to - from + 1) break;
-  }
-  return all;
-}
 
 // The number a head request (`count: "exact", head: true`) counted.
 const counted = (result: { count: number | null; error: { code?: string } | null }, what: string) => row({ data: result.count, error: result.error }, what) ?? 0;

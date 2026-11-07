@@ -38,7 +38,7 @@ export const AUTH_SCOPE_KEYS: Readonly<Record<AuthKind, readonly string[]>> = {
   data_sharing: ["data_classes", "lender_classes", "lender_ids", "lender_names"],
   credit_pull: ["lender_ids", "lender_names", "pull_type"],
   application: ["attested", "issuer", "lender_ids", "lender_names", "product"],
-  fee_terms: [],
+  fee_terms: ["fee_basis", "fee_bp", "fee_cents"], // FX-0: the fee, an amount or a rate with what it applies to (one of them, the database checks)
   texts: [],
   privacy_notice: [],
   report_import: [],

@@ -3,6 +3,7 @@
 // would be callable from the browser.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dbFailure, fail } from "@/lib/actions/common";
+import { allRows } from "@/lib/data/load";
 import type { Database } from "@/lib/database.types";
 import type { LenderStatus } from "@/lib/funding/match";
 import { type BrokerFigures, brokerFigures, DIRECTORY, type DirectoryProgram } from "@/lib/funding/programs";
@@ -173,3 +174,16 @@ export async function addLenderDirectory(
   }
   return { added: added.data.length, error: null };
 }
+
+// Funding HQ's files: the open ones, those funded since yearStart, and those with a link made since linksSince, oldest deal first, every
+// one of them (C399: in pages of the API's 1,000 rows; one row per deal, so the order by its id is total and the pages never overlap).
+export const fundingFiles = (db: SupabaseClient<Database>, clientId: number, yearStart: string, linksSince: string) =>
+  allRows(
+    (from, to) =>
+      db
+        .rpc("funding_files", { p_client_id: clientId })
+        .or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${linksSince}`)
+        .order("opportunity_id")
+        .range(from, to),
+    "load the funding files",
+  );

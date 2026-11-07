@@ -11,14 +11,16 @@ import { recordClawback, recordCommission, recordReturned, updateFee } from "@/l
 import { invoiceFee } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 import { dayWords } from "@/lib/funding/lenders";
-import { FEE_STATUS_WORDS, FEE_STATUSES, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import { FEE_STATUS_WORDS, FEE_STATUSES, feeTermsWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
 import { dollarsText } from "@/lib/money";
-import { pct, usd } from "@/lib/proposals/figure";
+import { usd } from "@/lib/proposals/figure";
 
 export type FeeLine = {
   id: number;
   base_cents: number;
-  rate_bp: number;
+  rate_bp: number | null; // null: an amount (fixed_cents), FX-0
+  basis: string; // what base_cents is: funded_amount or net_disbursed
+  fixed_cents: number | null;
   amount_cents: number | null;
   status: string;
   invoice_ref: string | null;
@@ -96,8 +98,8 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
             <Facts
               label={MONEY_WORDS.fee}
               items={[
-                [MONEY_WORDS.rate, pct(fee.rate_bp / 10_000)],
-                [MONEY_WORDS.base, usd(fee.base_cents)],
+                [MONEY_WORDS.terms, feeTermsWords(fee)],
+                ...(fee.rate_bp === null ? [] : [[fee.basis === "funded_amount" ? MONEY_WORDS.baseFunded : MONEY_WORDS.base, usd(fee.base_cents)] as [string, ReactNode]]),
                 [MONEY_WORDS.amountFee, money(fee.amount_cents)],
                 [MONEY_WORDS.status, feeStatus(fee.status)],
                 [MONEY_WORDS.invoiceRef, fee.invoice_ref ?? NOT_STATED],
@@ -206,8 +208,8 @@ function InvoiceFeeButton({ feeId, onDone }: { feeId: number; onDone: () => void
   );
 }
 
-// The fee line's rate (in percent), status, invoice and payment. The database refuses a step back in status, and any change to a paid or
-// void line's rate.
+// The fee line's status, invoice and payment; its fee is the one the client agreed to (FX-0) and does not change here. The database refuses
+// a step back in status.
 function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
   const p = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -217,7 +219,7 @@ function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
     const data = new FormData(event.currentTarget);
     const field = (name: string) => String(data.get(`${p}${name}`) ?? "");
     const saved = await submit(() =>
-      updateFee({ fee_id: fee.id, rate: field("rate"), status: field("status"), invoice_ref: field("ref"), invoiced_on: field("invoiced"), paid_on: field("paid_on"), paid: field("paid") }),
+      updateFee({ fee_id: fee.id, status: field("status"), invoice_ref: field("ref"), invoiced_on: field("invoiced"), paid_on: field("paid_on"), paid: field("paid") }),
     );
     if (!saved) return;
     close();
@@ -226,7 +228,6 @@ function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label={MONEY_WORDS.rateInput} id={`${p}rate`} inputMode="decimal" defaultValue={String(fee.rate_bp / 100)} error={fieldErrors.rate ?? null} />
         <SelectField label={MONEY_WORDS.status} id={`${p}status`} defaultValue={fee.status} error={fieldErrors.status ?? null}>
           {FEE_STATUSES.map((s) => (
             <option key={s} value={s}>

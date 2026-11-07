@@ -566,7 +566,7 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
         { kind: "authorization", authorization_kind: "data_sharing", scope: { ...named, data_classes: ["Application", "Bank statements"] } },
         { kind: "authorization", authorization_kind: "credit_pull", scope: { ...named, pull_type: pullType } },
         { kind: "authorization", authorization_kind: "application", scope: { ...named, product: f.funded.product } },
-        { kind: "authorization", authorization_kind: "fee_terms", scope: {} },
+        { kind: "authorization", authorization_kind: "fee_terms", scope: f.funded.fee }, // FX-0: the fee consent names the fee
       ],
     }),
     "make the document link",

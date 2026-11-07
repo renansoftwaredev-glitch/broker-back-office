@@ -8,10 +8,11 @@ import { dayWords } from "./lenders";
 // Half up to the cent: deal_fees.amount_cents is generated with the same expression, and deal_mark_funded rounds a commission so too.
 export const feeCents = (baseCents: number, rateBp: number): number => Math.floor((baseCents * rateBp + 5000) / 10000);
 
-export type NoFeeReason = "never_submitted" | "sba" | "card_product" | "lender_bars_fee";
+// no_fee_agreed (FX-0): no fee consent in force names a fee, so none is charged (deal_mark_funded decides it, never this function).
+export type NoFeeReason = "never_submitted" | "sba" | "card_product" | "lender_bars_fee" | "no_fee_agreed";
 
 // Why a funded deal gets no fee line, in this order, or null when it gets one. lenderBarsFee null is "not stated", which does not bar it.
-export function noFeeReason(d: { submitted: boolean; sba: boolean; card: boolean; lenderBarsFee: boolean | null }): NoFeeReason | null {
+export function noFeeReason(d: { submitted: boolean; sba: boolean; card: boolean; lenderBarsFee: boolean | null }): Exclude<NoFeeReason, "no_fee_agreed"> | null {
   if (!d.submitted) return "never_submitted";
   if (d.sba) return "sba";
   if (d.card) return "card_product";
@@ -30,7 +31,12 @@ export const NO_FEE_TEXT: Record<NoFeeReason, string> = {
   sba: "No fee line: SBA deals carry no automatic fee.",
   card_product: "No fee line: card products carry no automatic fee until the fee basis is set.",
   lender_bars_fee: "No fee line: the lender's agreement bars an extra client fee.",
+  no_fee_agreed: "No fee line: no fee consent from the client names a fee, so none is charged.",
 };
+
+// FX-0 (C397): the fee a line is, as the client agreed it: "3% of the net disbursed", or "$1,500, an amount".
+export const feeTermsWords = (f: { rate_bp: number | null; basis: string; fixed_cents: number | null }): string =>
+  f.rate_bp === null ? `${usd(f.fixed_cents ?? 0)}, an amount` : `${feePercent(f.rate_bp)}% of ${f.basis === "funded_amount" ? "the amount funded" : "the net disbursed"}`;
 
 // The stage at which a funding deal is marked funded (Task 27): Closing; the personal funding pipeline has no Closing stage, so its last
 // open stage before Funded.
@@ -72,15 +78,7 @@ export const MONEY_WORDS = {
   fundedOn: "Funded on",
   funded: "Funded amount",
   net: "Net disbursed",
-  netHint: "What the lender paid out to the client. The client fee is figured on this amount.",
-  // the client fee percent (Task 36, FR59): the client's default, set in Settings, and the rate typed at Mark funded
-  feeInput: "Client fee (%)",
-  feeInputHint: "A percent of the net disbursed, from 0 to 50. It starts at this client's default; the fee line can still be changed later.",
-  feeDefault: "Client fee (% of the net disbursed)",
-  feeDefaultHint:
-    "Used when a deal is marked funded, unless another rate is typed there; 10 when none is set. From 0 to 50, up to 2 decimals. Each deal's fee line can still be changed afterwards.",
-  feeDefaultSave: "Save the client fee",
-  feeDefaultSaved: "Client fee saved.",
+  netHint: "What the lender paid out to the client.",
   marked: "Marked funded.",
   already: "Already marked funded.",
   feeMade: "A fee line was made, to invoice.",
@@ -89,8 +87,10 @@ export const MONEY_WORDS = {
   notStated: "not stated",
   // the fee line
   fee: "Client fee",
-  rate: "Fee rate",
+  // FX-0: the fee the client's consent names (feeTermsWords), and the base a percent of it is figured on
+  terms: "Agreed fee",
   base: "Base (net disbursed)",
+  baseFunded: "Base (amount funded)",
   amountFee: "Fee",
   status: "Status",
   invoiceRef: "Invoice reference",
@@ -103,7 +103,6 @@ export const MONEY_WORDS = {
   invoiceFee: "Invoice this fee",
   feeInvoiced: "A draft invoice was made for this fee. Send it from Invoices on this page.",
   editFee: "Change the fee line",
-  rateInput: "Fee rate (percent)",
   saveFee: "Save the fee line",
   feeSaved: "Fee line saved.",
   // the commission

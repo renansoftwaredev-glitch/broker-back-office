@@ -101,6 +101,17 @@ const LENDER_NAMES: Partial<Record<AuthKind, string>> = {
   application: LINK_COPY.scopeLenderNamesApplication,
 };
 
+// FX-0 (C397): the fee consent's fee in one line, as authorization_scope_valid allows it: an amount in whole cents, or a percent in whole
+// basis points (0 to 50%) of what it applies to; null when it is not one of the two in full.
+const FEE_KEYS = ["fee_cents", "fee_bp", "fee_basis"];
+function feeWords(scope: Record<string, unknown>): string | null {
+  const after = LINK_COPY.feeAfterFunding;
+  const { fee_cents: amount, fee_bp: bp, fee_basis: basis } = scope;
+  if (amount !== undefined) return bp === undefined && basis === undefined && dollars(amount) !== null ? `${dollars(amount)}, ${after}` : null;
+  const of = basis === "funded_amount" ? LINK_COPY.feeOfFunded : basis === "net_disbursed" ? LINK_COPY.feeOfNet : null;
+  return of !== null && Number.isSafeInteger(bp) && (bp as number) >= 0 && (bp as number) <= 5000 ? `${(bp as number) / 100}% ${of}, ${after}` : null;
+}
+
 // Every key of a request's scope in plain words, the attested figures as dollars; null (fail closed) when any key or value cannot be
 // said in full, never a blank line. `kind` is the request's authorization kind: lender names are said under its heading, and only for
 // a kind that has one.
@@ -114,7 +125,8 @@ export function describeScope(scope: unknown, kind: string | null = null): Scope
     DETAILS.some(([known]) => known === key) ||
     (key === "target_client_id" && Object.hasOwn(scope, "target_name")) ||
     (key === "lender_ids" && namedIds) ||
-    (key === "lender_names" && namesLabel !== null);
+    (key === "lender_names" && namesLabel !== null) ||
+    FEE_KEYS.includes(key);
   if (!Object.keys(scope).every(said)) return null;
   const details: ScopeLine[] = [];
   if (Object.hasOwn(scope, "lender_names")) {
@@ -127,6 +139,11 @@ export function describeScope(scope: unknown, kind: string | null = null): Scope
     const value = say(scope[key]);
     if (value === null) return null;
     details.push({ label, value });
+  }
+  if (FEE_KEYS.some((key) => Object.hasOwn(scope, key))) {
+    const fee = feeWords(scope);
+    if (fee === null) return null;
+    details.push({ label: LINK_COPY.scopeFee, value: fee });
   }
   const figures: ScopeLine[] = [];
   if (Object.hasOwn(scope, "attested")) {

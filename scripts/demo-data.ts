@@ -136,6 +136,7 @@ export type DemoFunding = {
     product: string;
     fundedCents: number;
     netDisbursedCents: number;
+    fee: { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }; // FX-0: the fee the client agrees to on the link (the fee consent)
     documents: { title: string; class: "bank_statement" }[]; // the client uploads them on the link
     offer: {
       amount_cents: number;
@@ -805,7 +806,8 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
       lender: "Example Capital (Demo)",
       product: "Term loan",
       fundedCents: 5_000_000,
-      netDisbursedCents: 5_000_000, // the fee line's base: 10% of it is the $5,000 fee (DEFAULT_FEE_BP)
+      netDisbursedCents: 5_000_000, // the fee line's base: the agreed 10% of it is the $5,000 fee
+      fee: { fee_bp: 1000, fee_basis: "net_disbursed" },
       documents: [{ title: "Business bank statements, last 3 months", class: "bank_statement" }],
       // the lender's offer as staff record it (SAMPLE figures)
       offer: {

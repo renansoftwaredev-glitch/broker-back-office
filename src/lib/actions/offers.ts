@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { claimProblems } from "@/lib/funding/claims";
-import { CHOICE_FIRST, DECISION_STATUSES, DECLINE_CODES, NO_DISCLOSURE_REASONS, OFFER_WORDS, STIP_SET_STATUSES } from "@/lib/funding/offers";
+import { CHOICE_FIRST, DECISION_STATUSES, DECLINE_CODES, NO_DISCLOSURE_CHOICES, OFFER_WORDS, STIP_SET_STATUSES } from "@/lib/funding/offers";
 import { statusWords } from "@/lib/funding/submissions";
 import { LINK_COPY, queueClientMessage, type TemplateKey } from "@/lib/funding/templates";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
@@ -12,7 +12,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { DAY_MS } from "@/lib/time";
 import { issueDocumentLink } from "@/lib/vault/link";
-import { ActionError, attempt, begin, blankText, dbFailure, fail, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
+import { ActionError, attempt, begin, blankText, dbFailure, fail, invalid, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The lender's answers on a funding deal (Funding Task 25, spec §5.6): the status of a sent submission, its stips (conditions), and its
@@ -240,7 +240,7 @@ const publishSchema = z
   .object({
     offer_id: recordId(),
     disclosure_document_id: recordId("Choose the lender's disclosure").nullable(),
-    no_disclosure_reason: z.enum(NO_DISCLOSURE_REASONS, { error: "Choose a reason from the list" }).nullable(),
+    no_disclosure_reason: z.enum(NO_DISCLOSURE_CHOICES, { error: "Choose a reason from the list" }).nullable(),
   })
   .refine((v) => v.disclosure_document_id === null || v.no_disclosure_reason === null, {
     path: ["no_disclosure_reason"],
@@ -264,19 +264,20 @@ const READ_BY_CLIENT = [
   ["collateral_text", LINK_COPY.figureCollateral],
 ] as const;
 
-// Publishes an offer for the client behind the disclosure gate (CR023 shows its message): onto the deal's newest open link, else onto a
-// new one whose path comes back once in `link` (carry 3). Then the offer message is a task for the deal's owner (else the caller).
+// Publishes an offer for the client, with the lender's disclosure attached or not (EN642: the lender sends it; CR023 shows its message when
+// an attached file or a reason given does not fit): onto the deal's newest open link, else onto a new one whose path comes back once in
+// `link` (carry 3). Then the offer message is a task for the deal's owner (else the caller).
 export async function publishOffer(input: {
   offer_id: number;
   disclosure_document_id: number | null;
-  no_disclosure_reason: (typeof NO_DISCLOSURE_REASONS)[number] | null;
+  no_disclosure_reason: (typeof NO_DISCLOSURE_CHOICES)[number] | null;
 }): Promise<ActionResult<{ link: string | null; unsent: string | null }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(publishSchema, input);
     const { data: offer, error: readError } = await supabase
       .from("offers")
       .select(
-        "client_id, opportunity_id, payment_frequency, holdback_text, rate_text, fees_text, prepayment_text, collateral_text, submissions!inner(lenders!inner(name), opportunities!inner(contact_id, owner_user_id))",
+        "client_id, opportunity_id, payment_frequency, holdback_text, rate_text, fees_text, prepayment_text, collateral_text, submissions!inner(lenders!inner(name, class), opportunities!inner(contact_id, owner_user_id))",
       )
       .eq("id", data.offer_id)
       .maybeSingle();
@@ -284,6 +285,11 @@ export async function publishOffer(input: {
     if (!offer) throw fail("Offer not found.");
     await requireFundingClient(supabase, offer.client_id, PACK_ONLY);
     await requireModule(offer.client_id, "lender_hub");
+    // FX-0: the bank reason holds only for a lender recorded as a bank, the evidence the CRM keeps (offer_publish checks it too)
+    const lender = offer.submissions.lenders;
+    if (data.no_disclosure_reason === "bank_financer" && lender.class !== "bank_sba") {
+      throw invalid({ no_disclosure_reason: `${lender.name} is not recorded as a bank. Leave the reason blank, or change the lender's kind first.` });
+    }
     // the client reads the lender's name and words (FC32); a lender document may say pre-approved
     const read: [string, string | null][] = [["Lender", offer.submissions.lenders.name], ...READ_BY_CLIENT.map(([key, label]): [string, string | null] => [label, offer[key]])];
     for (const [label, value] of read) {

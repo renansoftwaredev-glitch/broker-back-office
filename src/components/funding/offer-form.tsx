@@ -11,7 +11,7 @@ import { useSubmit } from "@/components/use-submit";
 import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
 import { dollarsText } from "@/lib/money";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { comparisonRows, NO_DISCLOSURE_REASONS, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures } from "@/lib/funding/offers";
+import { comparisonRows, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 
 export type OfferRow = {
@@ -183,7 +183,8 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
   );
 }
 
-// The disclosure gate (spec §5.6): the lender's disclosure on file, or why none is needed. The database decides (CR023 shows its message).
+// Publishing (spec §5.6, EN642): the lender's disclosure attached when staff have it, or a reason none is needed, or neither (the lender
+// sends its disclosure to the client). The database checks what is given (CR023 shows its message).
 function PublishForm({ offerId, disclosures, onPublished }: {
   offerId: number;
   disclosures: Disclosure[];
@@ -203,7 +204,7 @@ function PublishForm({ offerId, disclosures, onPublished }: {
       publishOffer({
         offer_id: offerId,
         disclosure_document_id: document ? Number(document) : null,
-        no_disclosure_reason: (reason || null) as (typeof NO_DISCLOSURE_REASONS)[number] | null,
+        no_disclosure_reason: (reason || null) as (typeof NO_DISCLOSURE_CHOICES)[number] | null,
       }),
     );
     if (!done) return;
@@ -225,7 +226,7 @@ function PublishForm({ offerId, disclosures, onPublished }: {
       </SelectField>
       <SelectField label={W.reason} id={`${p}reason`} defaultValue="" error={fieldErrors.no_disclosure_reason ?? null}>
         <option value="">{W.noReason}</option>
-        {NO_DISCLOSURE_REASONS.map((r) => (
+        {NO_DISCLOSURE_CHOICES.map((r) => (
           <option key={r} value={r}>
             {NO_DISCLOSURE_WORDS[r]}
           </option>

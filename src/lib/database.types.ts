@@ -1635,17 +1635,23 @@ isOneToOne: false
                   ]
                 },"deal_fees": {
                   Row: {
-                    "amount_cents": number | null,"base_cents": number,"client_id": number,"created_at": string,"created_by": string | null,"id": number,"invoice_id": number | null,"invoice_ref": string | null,"invoiced_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number,"status": string,"updated_at": string
+                    "amount_cents": number | null,"authorization_id": number | null,"base_cents": number,"basis": string,"client_id": number,"created_at": string,"created_by": string | null,"fixed_cents": number | null,"id": number,"invoice_id": number | null,"invoice_ref": string | null,"invoiced_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents"?: never,"base_cents": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id": number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number,"status"?: string,"updated_at"?: string
+                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents": number,"basis"?: string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id": number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "amount_cents"?: never,"base_cents"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id"?: number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number,"status"?: string,"updated_at"?: string
+                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents"?: number,"basis"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id"?: number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "deal_fees_authorization_fkey"
+      columns: ["client_id","authorization_id"]
+isOneToOne: false
+      referencedRelation: "authorizations"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "deal_fees_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: false

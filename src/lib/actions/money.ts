@@ -2,8 +2,8 @@
 
 import { z } from "zod";
 import { FEE_STATUSES, type MarkFundedSummary } from "@/lib/funding/money";
-import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
-import { cleanFigure, typedCents } from "@/lib/proposals/figure";
+import { MAX_VALUE_CENTS } from "@/lib/money";
+import { typedCents } from "@/lib/proposals/figure";
 import { moduleOn, requireModule } from "@/lib/plans/entitlements";
 import { addDays, localDate } from "@/lib/time";
 import { attempt, BEFORE_2200, begin, dbFailure, fail, invalid, isDay, optionalDay, recordId, requiredText, type Supabase } from "./common";
@@ -40,15 +40,6 @@ const optionalDollars = z
     if (t !== "" && cents === null) ctx.issues.push({ code: "custom", message: AMOUNT, input: t });
     return cents;
   });
-// A percent as typed ("9.99" or "10%") to basis points (999, 1000): at most 2 decimals, 0 to 50 (fee_update's range).
-const percent = z
-  .string()
-  .trim()
-  .transform((t, ctx) => {
-    const bp = toCents(cleanFigure(t, "share"));
-    if (bp === null || bp > 5000) ctx.issues.push({ code: "custom", message: "Enter a rate from 0 to 50 percent, like 10 or 9.99", input: t });
-    return bp ?? 0;
-  });
 const day = (message: string) => z.string().trim().refine(isDay, message).refine((t) => t < "2200-01-01", BEFORE_2200);
 
 const failure = (error: { code?: string; message?: string }, what: string) =>
@@ -68,12 +59,12 @@ const markSchema = z
     funded_on: day("Enter the funded date"),
     funded: dollars,
     net_disbursed: dollars,
-    fee: percent.optional(), // FR59: typed by money holders only; left out, the database uses the client's default
   })
   .refine((v) => !(v.funded > 0 && v.net_disbursed > v.funded), { path: ["net_disbursed"], message: "The net disbursed cannot be more than the funded amount" });
 
 // Marks the deal funded with the lender and the funding figures: the database moves it to Funded and makes the fee line and the
-// commission once (a second call with the same figures says "exists"). Without the lender hub there is no lender (null) and no commission
+// commission once (a second call with the same figures says "exists"). The fee line is the fee the client's consent names, never a typed
+// or default rate (FX-0: C397, C398); with none named there is no fee line. Without the lender hub there is no lender (null) and no commission
 // (PL16). The funded date may be today in the client's zone plus one day of tolerance here; the database holds it to the client's own today.
 export async function markFunded(input: {
   opportunity_id: number;
@@ -81,7 +72,6 @@ export async function markFunded(input: {
   funded_on: string;
   funded: string;
   net_disbursed: string;
-  fee?: string;
 }): Promise<ActionResult<MarkFundedSummary>> {
   return attempt(async () => {
     const { data, supabase } = await begin(markSchema, input);
@@ -99,29 +89,14 @@ export async function markFunded(input: {
       p_funded_on: data.funded_on,
       p_funded_cents: data.funded,
       p_net_disbursed_cents: data.net_disbursed,
-      ...(data.fee === undefined ? {} : { p_fee_bp: data.fee }),
     });
     if (error) throw failure(error, "mark the deal funded");
     return { ok: true, data: summary as MarkFundedSummary };
   });
 }
 
-const feeDefaultSchema = z.object({ client_id: recordId(), fee: percent });
-
-// The funding client's default fee rate (FR59), typed in percent: owners and admins with the money power (the database checks both and
-// audits every change); 22023 sentences come back as written, CR007 for staff.
-export async function setClientFeeDefault(input: { client_id: number; fee: string }): Promise<ActionResult<{ fee_bp: number }>> {
-  return attempt(async () => {
-    const { data, supabase } = await begin(feeDefaultSchema, input);
-    const { error } = await supabase.rpc("client_fee_default_set", { p_client_id: data.client_id, p_fee_bp: data.fee });
-    if (error) throw failure(error, "save the client fee");
-    return { ok: true, data: { fee_bp: data.fee } };
-  });
-}
-
 const feeSchema = z.object({
   fee_id: recordId(),
-  rate: percent,
   status: z.enum(FEE_STATUSES, { error: "Choose a status from the list" }),
   invoice_ref: z.string().trim().max(100, "Use 100 characters or fewer"),
   invoiced_on: optionalDay,
@@ -129,10 +104,10 @@ const feeSchema = z.object({
   paid: optionalDollars,
 });
 
-// The fee line as the form saves it: the rate, the status (the database refuses a step back), the invoice and the payment.
+// The fee line as the form saves it: the status (the database refuses a step back), the invoice and the payment. Its fee is the agreed
+// one (FX-0), so no rate is sent: the database refuses another with CR039.
 export async function updateFee(input: {
   fee_id: number;
-  rate: string;
   status: string;
   invoice_ref: string;
   invoiced_on: string;
@@ -143,9 +118,9 @@ export async function updateFee(input: {
     const { data, supabase } = await begin(feeSchema, input);
     const { error } = await supabase.rpc("fee_update", {
       p_fee_id: data.fee_id,
-      p_rate_bp: data.rate,
-      p_status: data.status,
       // the generated types cannot say these arguments may be null
+      p_rate_bp: null as unknown as number,
+      p_status: data.status,
       p_invoice_ref: data.invoice_ref as string,
       p_invoiced_on: data.invoiced_on as string,
       p_paid_on: data.paid_on as string,

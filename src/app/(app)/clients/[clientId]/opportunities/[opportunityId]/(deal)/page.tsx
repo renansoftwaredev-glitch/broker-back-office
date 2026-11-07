@@ -36,8 +36,7 @@ import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authori
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
-import { feePercent, markFundedState, MONEY_WORDS } from "@/lib/funding/money";
-import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
+import { markFundedState, MONEY_WORDS } from "@/lib/funding/money";
 import { clocks, comparisonOffers, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
@@ -198,12 +197,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       : [],
     lendersP,
     // Money (Task 27): fee line and commission, loaded only for holders of the money power, so nobody else's page carries any of it. The
-    // commission, its clawbacks and returns are the lender hub's; the fee line and Mark funded's starting fee stay on the funding pack.
+    // commission, its clawbacks and returns are the lender hub's; the fee line stays on the funding pack.
     lenderDeal && powersP
       ? Promise.all([powersP, lenderHubP]).then(([{ money: moneyPower }, hub]) =>
           moneyPower
             ? Promise.all([
-                supabase.from("deal_fees").select("id, base_cents, rate_bp, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents, invoice_id, invoices!deal_fees_invoice_fkey(status)").match({ ...mine, opportunity_id: id }).maybeSingle(),
+                supabase.from("deal_fees").select("id, base_cents, rate_bp, basis, fixed_cents, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents, invoice_id, invoices!deal_fees_invoice_fkey(status)").match({ ...mine, opportunity_id: id }).maybeSingle(),
                 hub
                   ? supabase
                       .from("commissions")
@@ -214,7 +213,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 hub
                   ? supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id")
                   : null,
-                supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle(), // Task 36: Mark funded starts from it (FR59)
               ])
             : null,
         )
@@ -308,8 +306,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const fee = money && row(money[0], "load the fee line");
   const commission = money?.[1] ? row(money[1], "load the commission") : null;
   const events = money?.[2] ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
-  // the client fee Mark funded offers money holders, in percent: the client's default, else 10% (FR59); nobody else gets the field
-  const feeDefault = money ? feePercent(row(money[3], "load the client fee")?.fee_bp ?? DEFAULT_FEE_BP) : null;
   // Once a version is sent, the deal offers to create the client on the accepted option's plan: Option A's plan from the latest sent version
   // (not the draft, which may have changed since), then Starter (Option B). A version that names no plan leaves only Starter. Names are the
   // saved ones.
@@ -370,7 +366,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                   label: MONEY_WORDS.markFunded,
                   title: MONEY_WORDS.markFunded,
                   icon: <Banknote aria-hidden="true" />,
-                  content: <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} fee={feeDefault} />,
+                  content: <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} />,
                 },
               ]
             : []),
@@ -524,6 +520,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 targets={link.targets}
                 product={typeof custom.product === "string" ? custom.product : null}
                 canReview={!!powers?.vault}
+                canSetFee={!!powers?.money}
                 figures={Object.fromEntries(
                   (["monthly_revenue_stated", "annual_income_stated", "monthly_debt_stated"] as const).flatMap((key) =>
                     Number.isSafeInteger(custom[key]) ? [[key, custom[key] as number]] : [],

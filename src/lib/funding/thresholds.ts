@@ -43,8 +43,6 @@ export const TIER2_MIN_VERIFIED = 2;
 export const DELIVERY_UNKNOWN_TASK_DAYS = 7;
 // A negative item shows "ages off on <date>" within 365 days of that date [A] (the dates follow FCRA 1681c, CR §1.4).
 export const AGES_OFF_NOTICE_DAYS = 365;
-// The client fee: 10% of the amount disbursed and accepted, editable per deal; rates are basis points (FB §8, spec §9.1).
-export const DEFAULT_FEE_BP = 1000;
 // The payment providers a credit-repair (and a funding, EN3) client may use: Stripe prohibits credit repair, F spec §10; F decision 8.
 // Made by the engine's payment seam (Task 24, EF3); F's credit repair Task 31 reads it when credit repair resumes.
 export const CREDIT_REPAIR_PROVIDERS = ["authorize_net", "nmi"] as const;

@@ -44,6 +44,7 @@ export function LinkPanel(props: {
   figures: Partial<Record<Figure, number>>;
   product: string | null; // the deal's product field, to preset the application's product (FR29)
   canReview: boolean; // FR32: owners, admins and staff with the vault grant, who can open the files
+  canSetFee?: boolean; // FX-0, FR59: owners, admins and staff with the money grant name the fee in the fee consent
   links: LinkRow[];
   grants: GrantRow[];
   lenders?: Lender[]; // the client's lenders a lender-sharing box may name (Task 24)
@@ -167,6 +168,7 @@ function RequestForm({
   figures,
   product,
   lenders = [],
+  canSetFee = false,
   onMade,
 }: {
   clientId: number;
@@ -178,6 +180,7 @@ function RequestForm({
   figures: Partial<Record<Figure, number>>;
   product: string | null;
   lenders?: Lender[];
+  canSetFee?: boolean;
   onMade: (made: { path: string; documents: number }) => void;
 }) {
   const router = useRouter();
@@ -224,6 +227,12 @@ function RequestForm({
         const issuer = text("link_issuer").trim();
         return { ...named(), ...(issuer ? { issuer } : {}), product: text("link_product"), ...(Object.keys(attested).length > 0 ? { attested } : {}) };
       }
+      case "fee_terms": {
+        // FX-0: an amount in dollars, or a percent (basis points) and what it is of; a typed value that is not a figure goes as null,
+        // which the action names
+        if (text("link_fee_kind") === "amount") return { fee_cents: centsOf(text("link_fee_amount")) };
+        return { fee_bp: centsOf(text("link_fee_percent")), fee_basis: text("link_fee_basis") || undefined };
+      }
       case "share_summary": {
         const target = targets.find((t) => String(t.id) === text("link_target"));
         return { target_client_id: target?.id ?? 0, target_name: target?.name ?? "", reports: data.get("link_reports") === "on" };
@@ -255,7 +264,8 @@ function RequestForm({
   }
 
   const toggleKind = (kind: AuthKind, on: boolean) => setKinds((list) => (on ? AUTH_KINDS.filter((k) => k === kind || list.includes(k)) : list.filter((k) => k !== kind)));
-  const offered = AUTH_KINDS.filter((kind) => publishedKinds.includes(kind));
+  // FX-0 (FR59): the fee in a fee consent is set by someone who may set the client's fee; the box is offered to them only
+  const offered = AUTH_KINDS.filter((kind) => publishedKinds.includes(kind) && (kind !== "fee_terms" || canSetFee));
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
@@ -297,6 +307,7 @@ function RequestForm({
         ) : (
           <p className="meta">The client reads the published text of each one you tick, with the details below, and agrees on the link&apos;s page.</p>
         )}
+        {publishedKinds.includes("fee_terms") && !canSetFee && <p className="meta">Fee terms are set by owners, admins and staff with money access.</p>}
         {offered.map((kind) => (
           <div key={kind} className="flex flex-col gap-2">
             <label className={choice}>
@@ -323,6 +334,40 @@ function RequestForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+// FX-0 (C397, C398): the fee this client agrees to, set here before the consent is sent: an amount, or a percent of the amount funded or
+// of the net disbursed. The client reads it on the link with "billed only after you are funded"; the fee line made at Mark funded is it.
+function FeeFields({ errorFor }: { errorFor: (field: string) => string | null }) {
+  const [kind, setKind] = useState<"amount" | "percent">("percent");
+  return (
+    <>
+      <fieldset className="flex flex-col gap-1">
+        <legend className="text-sm font-medium">Our fee for this client</legend>
+        {(["percent", "amount"] as const).map((k) => (
+          <label key={k} className={choice}>
+            <input type="radio" name="link_fee_kind" value={k} checked={kind === k} onChange={() => setKind(k)} className={box} />
+            {k === "percent" ? "A percent" : "An amount"}
+          </label>
+        ))}
+      </fieldset>
+      {kind === "amount" ? (
+        <TextField label="Fee (dollars)" id="link_fee_amount" inputMode="decimal" autoComplete="off" error={errorFor("fee_cents")} />
+      ) : (
+        <>
+          <TextField label="Fee (%)" id="link_fee_percent" inputMode="decimal" autoComplete="off" hint="From 0 to 50, like 3 or 2.5" error={errorFor("fee_bp") ?? errorFor("fee_cents")} />
+          <SelectField label="A percent of" id="link_fee_basis" defaultValue="" error={errorFor("fee_basis")}>
+            <option value="" disabled>
+              Choose what it is of
+            </option>
+            <option value="funded_amount">The amount funded</option>
+            <option value="net_disbursed">The net disbursed (what reaches the client)</option>
+          </SelectField>
+        </>
+      )}
+      <p className="meta">Billed only after the client is funded. The fee line at Mark funded is this fee, and nothing else.</p>
+    </>
   );
 }
 
@@ -402,6 +447,8 @@ function ScopeFields({
           ))}
         </>
       );
+    case "fee_terms":
+      return <FeeFields errorFor={errorFor} />;
     case "share_summary":
       return (
         <>

@@ -223,7 +223,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     label: "Payments",
     pages: [
       { slug: "payments", label: "Payment providers", does: "Which account takes payments, and what invoices say by default.", admin: true },
-      { slug: "fees", label: "Fees", does: "The fee a funded deal starts from.", admin: true, packs: ["funding"] },
     ],
   },
   {

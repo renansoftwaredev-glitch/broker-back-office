@@ -27,6 +27,22 @@ function ok<T>(result: Result<T>, what: string): T {
 export const rows = <T>(result: Result<T[] | null>, what: string): T[] => ok(result, what) ?? [];
 export const row = <R>(result: Result<R>, what: string): R => ok(result, what);
 
+const PAGE = 1000; // the API's max_rows: a page can be no longer
+
+type Page<T> = { data: T[] | null; error: { code?: string } | null };
+
+// Every row of an ordered query, in pages of PAGE, or the first `limit` of them. The order must be total (end it with the id), or pages overlap.
+export async function allRows<T>(page: (from: number, to: number) => PromiseLike<Page<T>>, what: string, limit = Infinity): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; from < limit; from += PAGE) {
+    const to = Math.min(from + PAGE, limit) - 1;
+    const got = rows(await page(from, to), what);
+    all.push(...got);
+    if (got.length < to - from + 1) break;
+  }
+  return all;
+}
+
 // A to-one embed ("clients(name)") arrives as an object; the generated types also allow a list.
 export const one = <T>(value: T | T[] | null | undefined): T | null => (Array.isArray(value) ? (value[0] ?? null) : (value ?? null));
 

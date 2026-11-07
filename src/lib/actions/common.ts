@@ -48,7 +48,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR020: "Sensitive number: store it in the vault",
   CR021: "These figures were attested by the client. Ask the client to attest the new figures.",
   CR022: "The package check did not pass. Open the deal to see what is missing.",
-  CR023: "Attach the lender's disclosure, or choose why none is needed, before the client sees this offer.",
+  // EN642: no disclosure is required; one attached, or a reason given, must fit the offer
+  CR023: "This disclosure or reason does not fit this offer. Choose another, or leave both blank.",
   CR024: "Use Mark funded to close a funding deal.",
   CR025: "Save the lender's funding confirmation in the vault first.",
   // a funded deal's funding figures (Task 26, private.lock_funded_figures)
@@ -66,6 +67,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR037: "They opted out themselves. Confirm to turn this off.",
   // an owner of a contact or deal, or a task's new assignee, who does not reach the client (private.owner_guard, Task 86)
   CR038: "Choose someone who works on this client.",
+  // FX-0 (C397): a fee other than the one the client's fee consent names (deal_mark_funded, fee_update, a fee's invoice)
+  CR039: "This is not the fee the client agreed to. Their fee consent names the fee; ask for a new one on their link to change it.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
   // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE

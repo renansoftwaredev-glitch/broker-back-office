@@ -119,8 +119,11 @@ export const stipWords = (status: string) => (Object.hasOwn(STIP_STATUS_WORDS, s
 export const stipDeletable = (request: { status: string; vault_document_id: number | null } | null) =>
   request === null || (request.status === "needed" && request.vault_document_id === null);
 
-// Why an offer reaches the client with no disclosure attached (offer_publish checks each against the state rules).
+// Why an offer reaches the client with no disclosure attached, when staff give a reason (EN642: none is required; offer_publish checks a
+// reason given). Offers published before FX-0 may hold small_provider; it is said, never chosen: nothing in the CRM shows a lender's yearly
+// transactions, so the reason cannot be checked (NO_DISCLOSURE_CHOICES).
 export const NO_DISCLOSURE_REASONS = ["bank_financer", "over_threshold", "small_provider", "no_state_rule"] as const;
+export const NO_DISCLOSURE_CHOICES = ["bank_financer", "over_threshold", "no_state_rule"] as const;
 export const NO_DISCLOSURE_WORDS: Record<(typeof NO_DISCLOSURE_REASONS)[number], string> = {
   bank_financer: "The lender is a bank, which the state rule exempts",
   over_threshold: "Over the state rule's amount, on the lender's basis amount",
@@ -166,11 +169,12 @@ export const OFFER_WORDS = {
   chose: "The client chose this offer",
   turnedDown: "The client said it is not for them",
   publish: "Publish to the client",
-  publishHint: "The client sees the disclosure first, then the lender's figures. Attach the lender's disclosure, or choose why none is needed.",
-  disclosure: "The lender's disclosure",
+  // EN642: the lender sends its disclosure to the client; one attached here is opened first on the link (FR48)
+  publishHint: "The lender sends its disclosure to the client. If you have it, attach it: the client opens it before choosing.",
+  disclosure: "The lender's disclosure (optional)",
   noDisclosure: "No disclosure attached",
-  reason: "Why no disclosure is needed",
-  noReason: "A disclosure is attached",
+  reason: "Why no disclosure is needed (optional)",
+  noReason: "No reason given",
   publishButton: "Publish",
   publishedDone: "Published. The client sees it on their link, and the message to send is a task on this deal.",
   compare: "Compare the offers",

@@ -5,6 +5,7 @@ import { DeadlineButtons, DeadlineSaid, DeadlineStatus, NotApplying } from "@/co
 import { type FundedFile, FundingNumbers, FundedFiles, LenderScorecard, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
 import { NewDealDialog } from "@/components/new-deal-dialog";
 import { PageHeader } from "@/components/page-header";
+import { fundingFiles } from "@/lib/data/lenders";
 import { getClient, getClientPowers, one, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { toFieldDefs } from "@/lib/fields/form";
@@ -51,13 +52,9 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
 
   const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team, deadlineRows, skippedRows, stageRows, fieldRows] = await Promise.all([
     // the files the page reads: open ones (stuck), funded this year (tiles, list), and links made since the day before this month began
-    // (the documents tile puts each link on the client's calendar itself). The day before keeps any zone's first of the month in.
-    // ponytail: PostgREST returns at most 1,000 rows (max_rows), so a client with more files than that in these three groups sees partial
-    // figures; move the tiles into SQL then.
-    supabase
-      .rpc("funding_files", { p_client_id: id })
-      .or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${addDays(monthStart, -1)}`)
-      .order("opportunity_id"),
+    // (the documents tile puts each link on the client's calendar itself). The day before keeps any zone's first of the month in. Every
+    // one of them, in pages under the API's 1,000-row cap (C399).
+    fundingFiles(supabase, id, yearStart, addDays(monthStart, -1)),
     lenderHub ? supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }) : null,
     lenderHub ? supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle() : null,
     powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
@@ -71,7 +68,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
     supabase.from("pipeline_stages").select("id, name, pipelines!inner(id, name, key)").match({ ...mine, kind: "open", "pipelines.key": "business_funding" }).order("position").order("id"),
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
   ]);
-  const files = rows(fileRows, "load the funding files") as FundingFile[];
+  const files = fileRows as FundingFile[];
   const stats = statRows ? (rows(statRows, "load the lender figures") as unknown as LenderStat[]) : []; // decline_codes is typed Json
   const insurance = profile ? (row(profile, "load the broker profile")?.insurance_expires_on ?? null) : null;
 
@@ -141,7 +138,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
       <PageHeader
         title="Funding HQ"
         intro={INTROS.fundingHq}
-        meta={`As of ${dayWords(today)}, in ${client.name}’s time zone.${files.length === 1000 ? " Showing the first 1,000 files; some may be missing." : ""}`}
+        meta={`As of ${dayWords(today)}, in ${client.name}’s time zone.`}
         actions={
           pipeline && (
             <NewDealDialog

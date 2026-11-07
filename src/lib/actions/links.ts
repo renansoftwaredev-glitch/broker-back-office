@@ -20,6 +20,8 @@ import type { ActionResult } from "./result";
 // never logged. The member's session makes the link; the server alone issues its token (Ruling EN153: issueDocumentLink, service role). The database adds the one reminder task ("Documents still missing: N of N", FC34).
 
 const NOT_IN_FORCE = "This authorization is no longer in force, so there is nothing to revoke.";
+// FX-0 (FR59): the fee in a fee consent is chosen by someone who may set the client's fee (the database's CR007)
+const FEE_MONEY_ONLY = "Only owners, admins and staff with money access set the client's fee. Leave Fee terms out, or ask one of them.";
 
 // Staff type these and the client reads them (FC32): no promise, no tool name.
 const claims = (text: string, ctx: z.RefinementCtx) => {
@@ -103,7 +105,21 @@ const SCOPES = {
       ctx.addIssue({ code: "custom", path: ["issuer"], message: card ? "Enter the card issuer: one application per issuer" : "Enter who receives the application" });
     }
   }),
-  fee_terms: scope({}),
+  // FX-0 (C397, C398): the fee the client agrees to, set for this client before the consent is sent: an amount, or a percent (0 to 50) of
+  // the amount funded or of the net disbursed. The client reads it with "billed only after you are funded" (describeScope).
+  fee_terms: scope({
+    fee_cents: cents.optional(),
+    fee_bp: z.int({ error: "Enter a percent from 0 to 50, like 3 or 2.5" }).min(0, "Enter a percent from 0 to 50").max(5000, "Enter a percent from 0 to 50").optional(),
+    fee_basis: z.enum(["funded_amount", "net_disbursed"], { error: "Choose what the percent is of" }).optional(),
+  }).superRefine((v, ctx) => {
+    if (v.fee_cents !== undefined) {
+      if (v.fee_bp !== undefined || v.fee_basis !== undefined) ctx.addIssue({ code: "custom", path: ["fee_cents"], message: "Enter an amount or a percent, not both" });
+    } else if (v.fee_bp === undefined) {
+      ctx.addIssue({ code: "custom", path: ["fee_cents"], message: "Enter the fee: an amount, or a percent and what it is of" });
+    } else if (v.fee_basis === undefined) {
+      ctx.addIssue({ code: "custom", path: ["fee_basis"], message: "Choose what the percent is of" });
+    }
+  }),
   texts: scope({}),
   privacy_notice: scope({}),
   report_import: scope({}),
@@ -217,6 +233,7 @@ export async function createDocumentLink(input: {
       p_due_at: new Date(now + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
     });
     if (error?.code === "22023") throw fail("The link could not be made. Check the deal, the contact and each authorization's details, then try again.");
+    if (error?.code === "CR007") throw fail(FEE_MONEY_ONLY);
     if (error) throw dbFailure(error, "make the link");
     const link = await issueDocumentLink(scopedDb(createAdminSupabase(), data.client_id), linkId, expiresAt);
     if (link === null) throw fail("The link could not be made, so it was turned off. Try again."); // EN154
