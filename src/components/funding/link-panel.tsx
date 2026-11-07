@@ -340,7 +340,8 @@ function RequestForm({
 }
 
 // FX-0 (C397, C398): the fee this client agrees to, set here before the consent is sent: an amount, or a percent of the amount funded or
-// of the net disbursed. The client reads it on the link with "billed only after you are funded"; the fee line made at Mark funded is it.
+// of the net disbursed. The client reads it on the link as its fee on each loan, billed only after that loan is funded; the fee line made
+// at Mark funded is it.
 function FeeFields({ errorFor }: { errorFor: (field: string) => string | null }) {
   const [kind, setKind] = useState<"amount" | "percent">("percent");
   return (
@@ -368,7 +369,7 @@ function FeeFields({ errorFor }: { errorFor: (field: string) => string | null })
           </SelectField>
         </>
       )}
-      <p className="meta">Billed only after the client is funded. The fee line at Mark funded is this fee, and nothing else.</p>
+      <p className="meta">The client agrees to this fee on each loan, billed only after that loan is funded. The fee line at Mark funded is this fee, and nothing else.</p>
     </>
   );
 }

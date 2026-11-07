@@ -3,7 +3,6 @@
 // would be callable from the browser.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dbFailure, fail } from "@/lib/actions/common";
-import { allRows } from "@/lib/data/load";
 import type { Database } from "@/lib/database.types";
 import type { LenderStatus } from "@/lib/funding/match";
 import { type BrokerFigures, brokerFigures, DIRECTORY, type DirectoryProgram } from "@/lib/funding/programs";
@@ -176,14 +175,17 @@ export async function addLenderDirectory(
 }
 
 // Funding HQ's files: the open ones, those funded since yearStart, and those with a link made since linksSince, oldest deal first, every
-// one of them (C399: in pages of the API's 1,000 rows; one row per deal, so the order by its id is total and the pages never overlap).
-export const fundingFiles = (db: SupabaseClient<Database>, clientId: number, yearStart: string, linksSince: string) =>
-  allRows(
-    (from, to) =>
-      db
-        .rpc("funding_files", { p_client_id: clientId })
-        .or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${linksSince}`)
-        .order("opportunity_id")
-        .range(from, to),
-    "load the funding files",
-  );
+// one of them (C399), in pages of the API's 1,000 rows. Each page starts after the last deal id read (fix round 1, M4): a file that joins
+// or leaves the files between two pages moves no other one across a page edge, so none is missed or read twice.
+export async function fundingFiles(db: SupabaseClient<Database>, clientId: number, yearStart: string, linksSince: string) {
+  const PAGE = 1000; // the API's max_rows
+  const files: Database["public"]["Functions"]["funding_files"]["Returns"] = [];
+  for (;;) {
+    const last: number | undefined = files.at(-1)?.opportunity_id;
+    const query = db.rpc("funding_files", { p_client_id: clientId }).or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${linksSince}`);
+    const { data, error } = await (last === undefined ? query : query.gt("opportunity_id", last)).order("opportunity_id").limit(PAGE);
+    if (error) throw dbFailure(error, "load the funding files");
+    files.push(...(data ?? []));
+    if ((data ?? []).length < PAGE) return files;
+  }
+}

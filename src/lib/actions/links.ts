@@ -106,7 +106,7 @@ const SCOPES = {
     }
   }),
   // FX-0 (C397, C398): the fee the client agrees to, set for this client before the consent is sent: an amount, or a percent (0 to 50) of
-  // the amount funded or of the net disbursed. The client reads it with "billed only after you are funded" (describeScope).
+  // the amount funded or of the net disbursed. The client reads it as the fee on each loan, billed only after that loan is funded (describeScope).
   fee_terms: scope({
     fee_cents: cents.optional(),
     fee_bp: z.int({ error: "Enter a percent from 0 to 50, like 3 or 2.5" }).min(0, "Enter a percent from 0 to 50").max(5000, "Enter a percent from 0 to 50").optional(),
