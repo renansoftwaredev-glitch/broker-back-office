@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { PAGE_TOKENS_MAX, PROMPT_TOKENS, STATEMENT_MAX_TOKENS, timeoutUsage } from "@/lib/ai/statement";
 import { READ_WORDS } from "@/lib/funding/statements";
-import { barProblems, cliOptions, clientFor, costEstimate, type Fixture, loadFixtures, RUN_CAP_MICROCENTS, runEval, standIn, table } from "../../../scripts/statement-eval";
+import { barProblems, callMost, cliOptions, clientFor, costEstimate, type Fixture, loadFixtures, RUN_CAP_MICROCENTS, runEval, standIn, table } from "../../../scripts/statement-eval";
 import { buildFixtures, FIXTURE_DIR } from "../../../scripts/statement-fixtures";
 
 afterEach(() => vi.restoreAllMocks());
@@ -170,13 +170,19 @@ describe("the dry run: the stand-in answers the truth, nothing leaves the machin
     expect(barProblems(results)).toEqual(["broken: expected read, got crashed: Error"]);
   });
 
+  it("fix round 2 M-8: a call's most counts a server-side fallback reading it all again at the dearest price (Sonnet; Haiku has none)", () => {
+    const input = 2 * PAGE_TOKENS_MAX + PROMPT_TOKENS;
+    expect(callMost(2, SONNET)).toBe(timeoutUsage(2, SONNET).costMicrocents + aiCostMicrocents("claude-fable-5-1", { input, output: STATEMENT_MAX_TOKENS }));
+    expect(callMost(2, "claude-haiku-5-5")).toBe(timeoutUsage(2, "claude-haiku-5-5").costMicrocents);
+  });
+
   it("M10: no call is made that could take the run past its cap", async () => {
     expect(RUN_CAP_MICROCENTS).toBe(500_000_000);
     const fixtures = only("basic-table", "fee-schedule", "doctored");
     const inner = standIn(fixtures);
     const stream = vi.fn((body: unknown) => (inner as unknown as { beta: { messages: { stream: (b: unknown) => unknown } } }).beta.messages.stream(body));
     const counting = { beta: { messages: { stream } } } as unknown as Anthropic;
-    const room = timeoutUsage(2, SONNET).costMicrocents;
+    const room = callMost(2, SONNET);
     const budget = { spent: RUN_CAP_MICROCENTS - room - 1, cap: RUN_CAP_MICROCENTS };
     const results = await runEval(fixtures, { model: SONNET, client: counting, budget });
     expect(stream).toHaveBeenCalledTimes(1);

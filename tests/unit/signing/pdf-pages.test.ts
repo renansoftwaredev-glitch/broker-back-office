@@ -28,7 +28,7 @@ test("pdf-pages passes isEvalSupported false and enableXfa false", async () => {
 const sources = async (dir: string) =>
   Promise.all(
     readdirSync(dir, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile() && /\.(ts|tsx)$/.test(entry.name))
+      .filter((entry) => entry.isFile() && /\.(c|m)?[jt]sx?$/.test(entry.name)) // fix round 2 M-7: plain JavaScript too
       .map(async (entry) => {
         const path = join(entry.parentPath, entry.name);
         return { path, source: await readFile(path, "utf8") };
@@ -41,14 +41,17 @@ const sources = async (dir: string) =>
 const SERVER_SCAN = "src/lib/funding/statement-scan.ts";
 const Q = "[\"'`]"; // an import's quotes, backticks too (EN647 M9)
 const PDFJS = new RegExp(String.raw`${Q}pdfjs-dist(/[^"'\`]*)?${Q}`);
-const STATIC = new RegExp(String.raw`import\s(?!type\s)[^;]*from\s*${Q}pdfjs-dist(/[^"'\`]*)?${Q}`);
+// fix round 2 M-7: "import{x}from'pdfjs-dist'" too (no spaces), never a dynamic import( call
+const STATIC = new RegExp(String.raw`\bimport\b(?!\s*\()(?!\s+type\b)[^;]*from\s*${Q}pdfjs-dist(/[^"'\`]*)?${Q}`);
+const STATIC_ROOT = new RegExp(String.raw`\bimport\b(?!\s*\()(?!\s+type\b)[^;]*from\s*${Q}pdfjs-dist${Q}`);
 const SIDE_EFFECT = new RegExp(String.raw`import\s*${Q}pdfjs-dist`);
 const RE_EXPORT = new RegExp(String.raw`export\s[^;]*from\s*${Q}pdfjs-dist`);
 const DYNAMIC = new RegExp(String.raw`import\(\s*${Q}pdfjs-dist`, "g");
 
-test("pdfjs-dist is pinned at 6.3.289 (EN645)", () => {
+test("pdfjs-dist is pinned at 6.3.289 (EN645), and that is the copy installed (fix round 2 M-7)", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { dependencies: Record<string, string> };
   expect(pkg.dependencies["pdfjs-dist"]).toBe("6.3.289");
+  expect((JSON.parse(readFileSync("node_modules/pdfjs-dist/package.json", "utf8")) as { version: string }).version).toBe("6.3.289");
 });
 
 test("no server file imports pdfjs-dist, but the statement reader's scan", async () => {
@@ -65,13 +68,15 @@ test("no server file imports pdfjs-dist, but the statement reader's scan", async
       expect(source.match(DYNAMIC) ?? [], path).toEqual(['import("pdfjs-dist']);
       expect(source, path).toContain('import("pdfjs-dist/legacy/build/pdf.mjs")');
       expect(source.split("getDocument(").length - 1, path).toBe(1);
+      expect(source.match(new RegExp(`${Q}pdfjs-dist`, "g")) ?? [], path).toHaveLength(1); // one quoted specifier, in the one import
       const options = /getDocument\(\{[^}]*\}\)/.exec(source)?.[0] ?? "";
       expect(options, path).not.toContain("...");
+      for (const key of ["enableXfa", "disableFontFace"]) expect(options.split(key).length - 1, `${path}: ${key} once`).toBe(1); // no duplicate key
       expect(options, path).toMatch(/\benableXfa: false\b/);
       expect(options, path).toMatch(/\bdisableFontFace: true\b/);
       continue;
     }
     expect(source.trimStart().startsWith('"use client";'), path).toBe(true);
-    expect(source, path).not.toMatch(/import\s(?!type\s)[^;]*from ["']pdfjs-dist["']/); // loaded on demand in the browser, never at import
+    expect(source, path).not.toMatch(STATIC_ROOT); // loaded on demand in the browser, never at import
   }
 });

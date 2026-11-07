@@ -300,7 +300,7 @@ describe("checkAnswer: the output is checked in code before anything is kept (§
       ["an amount over $1,000,000,000", printed({}, [printedPeriod({ total_deposits: at("1,000,000,000.01") })])],
       ["a balance under -$1,000,000,000", printed({}, [printedPeriod({ daily_balances: [{ date: "2026-08-03", amount: "-1,000,000,000.01", page: 1 }] })])],
       ["an amount that is not one", printed({}, [printedPeriod({ total_withdrawals: at("4,500.00 USD maybe") })])],
-      ["32 daily balances", printed({}, [printedPeriod({ daily_balances: Array.from({ length: 32 }, () => ({ date: "2026-08-03", amount: "1.00", page: 1 })) })])],
+      ["63 daily balances", printed({}, [printedPeriod({ daily_balances: Array.from({ length: 63 }, () => ({ date: "2026-08-03", amount: "1.00", page: 1 })) })])],
       ["201 NSF lines", printed({}, [printedPeriod({ nsf_lines: Array.from({ length: 201 }, () => ({ date: "2026-08-03", amount: "35.00", page: 1 })) })])],
       ["201 lender payments", printed({}, [printedPeriod({ lender_payments: Array.from({ length: 201 }, () => ({ date: "2026-08-03", amount: "1.00", payee: "P", page: 1 })) })])],
       ["201 non-sales deposits", printed({}, [printedPeriod({ non_sales_deposits: Array.from({ length: 201 }, () => ({ date: "2026-08-03", amount: "1.00", reason: "other", page: 1 })) })])],
@@ -315,6 +315,10 @@ describe("checkAnswer: the output is checked in code before anything is kept (§
     expect(ok(printed({}, [printedPeriod({ daily_balances: Array.from({ length: 31 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, "0")}`, amount: "1.00", page: 1 })) })]))).not.toBeNull();
     expect(ok(printed({}, [printedPeriod({ account_last4: null, total_deposits: null })]))).not.toBeNull();
     expect(ok(printed({}, Array.from({ length: 24 }, () => printedPeriod())))).not.toBeNull();
+    // fix round 2 M-5: a two-month statement with its daily balances
+    const july = Array.from({ length: 22 }, (_, i) => ({ date: `2026-07-${String(i + 1).padStart(2, "0")}`, amount: "1.00", page: 1 }));
+    const august = Array.from({ length: 22 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, "0")}`, amount: "1.00", page: 2 }));
+    expect(ok(printed({}, [printedPeriod({ period_start: "2026-07-01", period_end: "2026-08-31", daily_balances: [...july, ...august] })]))).not.toBeNull();
     // the bounds' edges: 62 days; 2000-01-01; today + 31 days
     const empty = { daily_balances: [], non_sales_deposits: [], nsf_lines: [], lender_payments: [] };
     expect(ok(printed({}, [printedPeriod({ ...empty, period_start: "2026-07-01", period_end: "2026-08-31" })]))).not.toBeNull();

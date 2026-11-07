@@ -2,11 +2,30 @@
 // server-only statement-scan.ts (pdfjs-dist in a worker thread with a deadline and memory limits). No model and no network here.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { deflateSync } from "node:zlib";
+import { createDeflate, deflateSync } from "node:zlib";
 import { PDFDocument, PDFName, PDFRawStream, PDFString, rgb, StandardFonts } from "@pdfme/pdf-lib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { checkPdf, SCAN_DEADLINE_MS } from "@/lib/funding/statement-scan";
 import { FUNDER_NAMES, lineMatches, MAX_PAGES } from "@/lib/funding/statements";
+
+// Fix round 2 (EN649 M-9, I-1): the real Worker, watched: the options each scan's worker gets, how many were terminated, and (for the
+// fallback case) a worker without getHeapStatistics.
+const watch = vi.hoisted(() => ({ options: [] as Record<string, unknown>[], terminated: 0, noHeapStatistics: false }));
+vi.mock("node:worker_threads", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:worker_threads")>();
+  class Watched extends real.Worker {
+    constructor(code: string, options: Record<string, unknown>) {
+      super(code, options);
+      watch.options.push(options);
+      if (watch.noHeapStatistics) Object.defineProperty(this, "getHeapStatistics", { value: undefined });
+    }
+    override terminate() {
+      watch.terminated += 1;
+      return super.terminate();
+    }
+  }
+  return { ...real, default: { ...real, Worker: Watched }, Worker: Watched };
+});
 
 const FIXTURES = "tests/fixtures/statements";
 const fixture = (file: string) => new Uint8Array(readFileSync(`${FIXTURES}/${file}`));
@@ -174,6 +193,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
     expect(SCAN_DEADLINE_MS).toBe(20_000);
     const bytes = await heavyPdf(14);
     expect(bytes.length).toBeLessThan(60_000);
+    const terminated = watch.terminated;
     const started = Date.now();
     expect(await checkPdf(bytes, { deadlineMs: 1_500 })).toEqual({
       ok: false,
@@ -181,15 +201,24 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
       words: "This file could not be read as it is. Ask for the bank's own PDF download, or upload each month on its own.",
     });
     expect(Date.now() - started).toBeLessThan(4_000);
+    expect(watch.terminated).toBe(terminated + 1); // fix round 2 M-9: the worker is stopped, not left parsing
   }, 20_000);
 
-  it("I1: a page with more text than any statement prints is refused as unreadable", async () => {
+  it("I1: a page with more characters than any statement prints is refused as unreadable", async () => {
     const doc = await PDFDocument.create({ updateMetadata: false });
     const font = await doc.embedFont(StandardFonts.Courier);
     const page = doc.addPage([612, 792]);
     for (let i = 0; i < 1_200; i++) page.drawText("x".repeat(100), { x: 10, y: 780 - i * 0.6, size: 0.5, font });
     expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable" });
   });
+
+  it("fix round 2 M-9: a page with more text items than any statement prints is refused as unreadable", async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    const font = await doc.embedFont(StandardFonts.Courier);
+    const page = doc.addPage([612, 792]);
+    for (let i = 0; i < 20_001; i++) page.drawText("x", { x: 10 + (i % 100) * 5, y: 780 - Math.floor(i / 100) * 3.8, size: 1, font });
+    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable" });
+  }, 20_000);
 
   it("M5: a PDF with no page is refused as unreadable", async () => {
     // written by hand: pdf-lib's own empty file is read by pdfjs-dist as one blank page
@@ -211,7 +240,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
   });
 
   it("I2: the NSF words banks print", () => {
-    for (const line of ["08/03 RETURN ITEM FEE 35.00", "08/03 OD ITEM FEE 35.00", "08/03 OVERDRAWN ITEM FEE 35.00", "08/03 RETURNED CHECK CHARGE 35.00", "08/03 INSUFF FUNDS FEE 35.00", "08/03 UNCOLLECTED FUNDS FEE 35.00", "08/03 RETURNED DEPOSIT ITEM 120.00"]) {
+    for (const line of ["08/03 RETURN ITEM FEE 35.00", "08/03 OD ITEM FEE 35.00", "08/03 OVERDRAWN ITEM FEE 35.00", "08/03 RETURNED CHECK CHARGE 35.00", "08/03 INSUFF FUNDS FEE 35.00", "08/03 UNCOLLECTED FUNDS FEE 35.00"]) {
       expect(lineMatches(line).nsf, line).toBe(true);
     }
   });
@@ -239,5 +268,71 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
     const started = Date.now();
     for (const file of ["three-months.pdf", "dense.pdf", "scanned.pdf"]) await ok(fixture(file));
     expect(Date.now() - started).toBeLessThan(SCAN_DEADLINE_MS);
+  });
+});
+
+// A one-page PDF whose content stream inflates to `mb` megabytes of spaces (fix round 2 I-1), deflated in 1 MB pieces.
+async function inflatingPdf(mb: number): Promise<Uint8Array> {
+  const deflate = createDeflate({ level: 9 });
+  const parts: Buffer[] = [];
+  deflate.on("data", (part: Buffer) => parts.push(part));
+  const done = new Promise((resolve) => deflate.on("end", resolve));
+  const piece = Buffer.alloc(1_048_576, 0x20);
+  for (let i = 0; i < mb; i++) if (!deflate.write(piece)) await new Promise((resolve) => deflate.once("drain", resolve));
+  deflate.end();
+  await done;
+  const packed = Buffer.concat(parts);
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  const content = doc.context.register(PDFRawStream.of(doc.context.obj({ Filter: "FlateDecode", Length: packed.length }), packed));
+  doc.addPage([612, 792]).node.set(PDFName.of("Contents"), content);
+  return doc.save();
+}
+
+describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)", () => {
+  it("a small file whose stream inflates to 512 MB is refused quickly, by the worker's own memory", async () => {
+    const bytes = await inflatingPdf(512);
+    expect(bytes.length).toBeLessThan(1_000_000);
+    const started = Date.now();
+    expect(await checkPdf(bytes)).toMatchObject({ ok: false, refusal: "unreadable" });
+    expect(Date.now() - started).toBeLessThan(SCAN_DEADLINE_MS / 4);
+  }, 60_000);
+
+  it("where the worker cannot report its memory, the process's own growth stops it", async () => {
+    const bytes = await inflatingPdf(1_024);
+    watch.noHeapStatistics = true;
+    try {
+      const started = Date.now();
+      expect(await checkPdf(bytes)).toMatchObject({ ok: false, refusal: "unreadable" });
+      expect(Date.now() - started).toBeLessThan(SCAN_DEADLINE_MS / 2);
+    } finally {
+      watch.noHeapStatistics = false;
+    }
+  }, 60_000);
+
+  it("the worker gets no environment (no keys), and its heap limits", async () => {
+    await ok(fixture("basic-table.pdf"));
+    const options = watch.options.at(-1)!;
+    expect(options.env).toEqual({});
+    expect(options.resourceLimits).toMatchObject({ maxOldGenerationSizeMb: 256 });
+    expect(options.eval).toBe(true);
+  });
+
+  it("M-1: overdraft protection transfers, fee refunds and reversals, waived fees and returned deposits are no NSF lines", () => {
+    for (const line of [
+      "08/03 OVERDRAFT PROTECTION TRANSFER FROM SAV 500.00",
+      "08/04 OVERDRAFT FEE REFUND 35.00",
+      "08/04 OD FEE REVERSAL 35.00",
+      "08/05 RETURNED DEPOSIT ITEM 1,200.00",
+      "08/05 RETURN ACH CREDIT 120.00",
+      "08/06 NSF FEE WAIVED 0.00",
+      "08/08 ATM DEPOSIT RETURNED CHECK HOLD RELEASE 300.00",
+      "08/09 OVERDRAFT XFER FROM SAVINGS 200.00",
+      "08/10 NSF FEE REFUNDED 35.00",
+    ]) {
+      expect(lineMatches(line).nsf, line).toBe(false);
+    }
+    for (const line of ["08/26 OVERDRAFT ITEM FEE -35.00", "08/03 OVERDRAFT FEE 35.00", "08/03 OVERDRAFT ITEM PAID 35.00", "08/03 OVERDRAWN ITEM RETURNED 35.00", "08/03 NSF RETURNED ITEM FEE -35.00"]) {
+      expect(lineMatches(line).nsf, line).toBe(true);
+    }
   });
 });
