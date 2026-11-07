@@ -5403,7 +5403,7 @@ isOneToOne: false
             }[]
                            },
 "funding_intake_submit":
-{ Args: { "p_answers": Json,"p_client": string,"p_form_sha256": string,"p_form_version": number,"p_ip": string,"p_token_hash": string,"p_user_agent": string }; Returns: string
+{ Args: { "p_answers": Json,"p_client": string,"p_form_sha256": string,"p_form_version": number,"p_ip": string,"p_user_agent": string }; Returns: string
                            },
 "funding_intake_take":
 { Args: { "p_client": string,"p_ip": string }; Returns: string

@@ -5,10 +5,10 @@ const MAX_BODY = 8192; // step 1 is a few short fields
 
 // Step 1 of the online application (Task F1-2a, funding spec §11.4, §11.5, §19), posted by the public page /apply/<booking slug> as a form
 // (or JSON). The Origin must be the app's own (the page's same-origin referrer policy keeps it, next.config.ts); the body is small. Then the
-// honeypot, the SQL rate limit, the schema and funding_intake_submit (C1). Answers a 303 the browser follows:
-//  * to /d/<token> for a new person, whose portal opens on step 2;
-//  * to /apply/<slug>?sent=1, "Check your email", for everyone else alike: an email already on file (the continue email goes to the address
-//    on file, never a token to this browser), Save and finish later, or a filled honeypot;
+// honeypot, the SQL rate limit (an IPv6 caller by its /64), the schema and funding_intake_submit (C1). Answers a 303 the browser follows:
+//  * to /apply/<slug>?sent=1, "Check your email", for every submit alike (EN662, I-1 option B): a new person (the continue email to the
+//    typed address), an email already on file (the continue email to the address on file), Save and finish later, or a filled honeypot;
+//    never a token to this browser;
 //  * to /apply/<slug>?busy=1 past the limit ("Too many tries. Please call us").
 // 400 { error: "invalid", fieldErrors } for answers the page's own schema would have refused; 404 for a page that does not exist. Logs
 // codes only: never an answer, the IP, the email or the token.
@@ -25,8 +25,6 @@ export async function POST(request: Request, { params }: RouteContext<"/apply/[c
       userAgent: request.headers.get("user-agent")?.slice(0, 300) ?? "",
     });
     switch (answer.kind) {
-      case "portal":
-        return see(answer.path);
       case "email":
         return see(`/apply/${client}?sent=1`);
       case "busy":

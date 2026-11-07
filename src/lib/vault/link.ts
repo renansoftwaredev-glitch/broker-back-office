@@ -246,10 +246,10 @@ async function offerViews(db: ScopedDb, opportunityId: number, contactId: number
     .map(({ submissions, ...o }) => offerView({ ...o, lender: submissions.lenders.name, expired: o.expires_on !== null && o.expires_on < today }));
 }
 
-// What the page gets. An offer with a disclosure carries no figures until the disclosure is opened (fix round 1, M10: the disclosure route
-// sends them), unless the client already chose: they opened it then (FR48).
+// What the page gets: every offer with its figures. Choosing never waits on an attached disclosure (EN661 m-7, revision 1.5, EN642), so
+// the figures no longer wait for it either (fix round 1's M10 is undone).
 async function linkOffers(db: ScopedDb, opportunityId: number, contactId: number, timeZone: string): Promise<OfferView[]> {
-  return (await offerViews(db, opportunityId, contactId, timeZone)).map((o) => (o.hasDisclosure && o.choice === null ? { ...o, figures: [] } : o));
+  return offerViews(db, opportunityId, contactId, timeZone);
 }
 
 // One offer's figures, for the disclosure route to send once the open is logged; [] when the link no longer shows it.

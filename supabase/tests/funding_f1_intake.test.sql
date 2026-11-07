@@ -552,7 +552,7 @@ reset role;
 select is((select concat_ws(':', s.key, o.status, (select string_agg(m.status, ',') from client_messages m where m.opportunity_id = o.id),
                             (select l.revoked_at is not null from document_links l where l.id = nina.link))
            from opportunities o join pipeline_stages s on s.id = o.stage_id, nina where o.id = nina.deal),
-  'changed_mind:lost:cancelled:t', 'the deal is lost as Changed Mind, its queued messages cancelled, its link off');
+  'changed_mind:lost:cancelled,cancelled:t', 'the deal is lost as Changed Mind, its queued messages (the status update and, EN662, the continue email) cancelled, its link off');
 select is((select count(*)::int from activities a, nina where a.opportunity_id = nina.deal and a.body ->> 'text' = 'Closed by the client') || ':'
           || (select count(*) from audit_log where action = 'funding.client_close') || ':'
           || (select count(*) from tasks t, nina where t.opportunity_id = nina.deal and t.title like 'Withdraw%'),
