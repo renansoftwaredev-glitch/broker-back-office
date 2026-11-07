@@ -90,7 +90,7 @@ export function BrokerProfileForm({ clientId, profile, client }: { clientId: num
             <p className="text-sm [overflow-wrap:anywhere]">{footer}</p>
             <p className="meta">Every funding email ends with this line once the profile is saved. Use it too in ads you place elsewhere.</p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Button type="button" variant="outline" className="max-md:h-11 max-md:w-full" onClick={() => copy(footer)}>
+              <Button type="button" variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal text-left max-md:min-h-11 max-md:w-full" onClick={() => copy(footer)}>
                 <Copy aria-hidden="true" />
                 Copy the ad footer
               </Button>
