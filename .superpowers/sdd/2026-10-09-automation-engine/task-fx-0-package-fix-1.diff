@@ -1,0 +1,799 @@
+diff --git a/docs/superpowers/specs/2026-10-09-funding-credit-pack-design.md b/docs/superpowers/specs/2026-10-09-funding-credit-pack-design.md
+index 0ccb9f8d..f4a63b92 100644
+--- a/docs/superpowers/specs/2026-10-09-funding-credit-pack-design.md
++++ b/docs/superpowers/specs/2026-10-09-funding-credit-pack-design.md
+@@ -171,7 +171,7 @@ Submission statuses: Packaged, Submitted, Acknowledged, In Underwriting, Stips R
+ 
+ Offers hold amount, net disbursed, total repayment, term, payment amount and frequency, fees, prepayment terms, personal guarantee, collateral or UCC, holdback, rate or factor as stated, expiry and the lender's disclosure (DL §9.6). The comparison shows the lender's figures unchanged; a CRM figure such as total cost (total repayment minus net disbursed) is labelled "computed".
+ 
+-An offer reaches the client only after the lender's disclosure is attached unaltered with its send time, or a reason code is chosen: bank financer, over the state threshold, small-provider exemption, no state rule (CD §11.1 G4, G5; §11.4 D2). The threshold uses the lender's basis amount, not the client's request (CA 10 CCR 921, CD §3.2). The client sees the offer on the link with the disclosure first; their choice is recorded with time and device. Acceptance itself happens with the lender.
++**Superseded (FX-0, ruling EN642, 2026-11-07): there is no disclosure gate.** An offer reaches the client's link with no disclosure and no reason; the lender sends its disclosure to the client. Staff may still attach the lender's disclosure (optional), and the client then opens it before choosing. A reason given is still checked: bank financer only for a lender recorded as a bank, small-provider exemption no longer taken. The text below is the earlier design. An offer reaches the client only after the lender's disclosure is attached unaltered with its send time, or a reason code is chosen: bank financer, over the state threshold, small-provider exemption, no state rule (CD §11.1 G4, G5; §11.4 D2). The threshold uses the lender's basis amount, not the client's request (CA 10 CCR 921, CD §3.2). The client sees the offer on the link with the disclosure first; their choice is recorded with time and device. Acceptance itself happens with the lender.
+ 
+ ## 6. Secure document vault
+ 
+@@ -224,7 +224,7 @@ Owners, admins and holders of the money grant for the client see money rows; a p
+ 
+ ### 9.1 Client fee
+ 
+-One `deal_fees` row per funded deal; the rate defaults to 10% (FB §8), editable per deal. The base is the amount disbursed and accepted, never a requested amount or an approved card limit (CD §10, list items 2 and 3). `deal_mark_funded` creates it as "To invoice" once the funding confirmation is in the vault (CD §11.1 G6). No line is created, and the deal says why, when the deal was never submitted, the lender's agreement bars an extra client fee (DL §4.5), the deal is SBA (DL §4.6) or the product is a card (Appendix A, items 8 and 9). Until 4's payment phase, staff invoice from the current tool and record the reference and payment by hand; after it, the line becomes an invoice on the client's default provider (EP Tasks 24, 41), sent automatically only when the fee-terms authorization is on file.
++**Superseded (FX-0, ruling EN633, Renan 2026-11-06: "we decide per client what to charge them for all loans"): there is no 10% default and no automatic fee percent.** Staff with the money power set each client's fee (an amount, or a percent of the amount funded or of the net disbursed) and name it in the fee consent the client agrees to on the link; Mark funded makes the fee line from that consent only, and none without it; a different rate, a rate change or a fee invoice above it is refused (CR039); a late fee is never added to it. The text below is the earlier design. One `deal_fees` row per funded deal; the rate defaults to 10% (FB §8), editable per deal. The base is the amount disbursed and accepted, never a requested amount or an approved card limit (CD §10, list items 2 and 3). `deal_mark_funded` creates it as "To invoice" once the funding confirmation is in the vault (CD §11.1 G6). No line is created, and the deal says why, when the deal was never submitted, the lender's agreement bars an extra client fee (DL §4.5), the deal is SBA (DL §4.6) or the product is a card (Appendix A, items 8 and 9). Until 4's payment phase, staff invoice from the current tool and record the reference and payment by hand; after it, the line becomes an invoice on the client's default provider (EP Tasks 24, 41), sent automatically only when the fee-terms authorization is on file.
+ 
+ ### 9.2 Commissions, clawbacks and splits
+ 
+diff --git a/src/components/funding/link-panel.tsx b/src/components/funding/link-panel.tsx
+index 20d61bc8..9864855f 100644
+--- a/src/components/funding/link-panel.tsx
++++ b/src/components/funding/link-panel.tsx
+@@ -340,7 +340,8 @@ function RequestForm({
+ }
+ 
+ // FX-0 (C397, C398): the fee this client agrees to, set here before the consent is sent: an amount, or a percent of the amount funded or
+-// of the net disbursed. The client reads it on the link with "billed only after you are funded"; the fee line made at Mark funded is it.
++// of the net disbursed. The client reads it on the link as its fee on each loan, billed only after that loan is funded; the fee line made
++// at Mark funded is it.
+ function FeeFields({ errorFor }: { errorFor: (field: string) => string | null }) {
+   const [kind, setKind] = useState<"amount" | "percent">("percent");
+   return (
+@@ -368,7 +369,7 @@ function FeeFields({ errorFor }: { errorFor: (field: string) => string | null })
+           </SelectField>
+         </>
+       )}
+-      <p className="meta">Billed only after the client is funded. The fee line at Mark funded is this fee, and nothing else.</p>
++      <p className="meta">The client agrees to this fee on each loan, billed only after that loan is funded. The fee line at Mark funded is this fee, and nothing else.</p>
+     </>
+   );
+ }
+diff --git a/src/lib/actions/links.ts b/src/lib/actions/links.ts
+index 0e6d8476..b1ff0902 100644
+--- a/src/lib/actions/links.ts
++++ b/src/lib/actions/links.ts
+@@ -106,7 +106,7 @@ const SCOPES = {
+     }
+   }),
+   // FX-0 (C397, C398): the fee the client agrees to, set for this client before the consent is sent: an amount, or a percent (0 to 50) of
+-  // the amount funded or of the net disbursed. The client reads it with "billed only after you are funded" (describeScope).
++  // the amount funded or of the net disbursed. The client reads it as the fee on each loan, billed only after that loan is funded (describeScope).
+   fee_terms: scope({
+     fee_cents: cents.optional(),
+     fee_bp: z.int({ error: "Enter a percent from 0 to 50, like 3 or 2.5" }).min(0, "Enter a percent from 0 to 50").max(5000, "Enter a percent from 0 to 50").optional(),
+diff --git a/src/lib/data/lenders.ts b/src/lib/data/lenders.ts
+index 44521ff1..21f8c8e3 100644
+--- a/src/lib/data/lenders.ts
++++ b/src/lib/data/lenders.ts
+@@ -3,7 +3,6 @@
+ // would be callable from the browser.
+ import type { SupabaseClient } from "@supabase/supabase-js";
+ import { dbFailure, fail } from "@/lib/actions/common";
+-import { allRows } from "@/lib/data/load";
+ import type { Database } from "@/lib/database.types";
+ import type { LenderStatus } from "@/lib/funding/match";
+ import { type BrokerFigures, brokerFigures, DIRECTORY, type DirectoryProgram } from "@/lib/funding/programs";
+@@ -176,14 +175,17 @@ export async function addLenderDirectory(
+ }
+ 
+ // Funding HQ's files: the open ones, those funded since yearStart, and those with a link made since linksSince, oldest deal first, every
+-// one of them (C399: in pages of the API's 1,000 rows; one row per deal, so the order by its id is total and the pages never overlap).
+-export const fundingFiles = (db: SupabaseClient<Database>, clientId: number, yearStart: string, linksSince: string) =>
+-  allRows(
+-    (from, to) =>
+-      db
+-        .rpc("funding_files", { p_client_id: clientId })
+-        .or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${linksSince}`)
+-        .order("opportunity_id")
+-        .range(from, to),
+-    "load the funding files",
+-  );
++// one of them (C399), in pages of the API's 1,000 rows. Each page starts after the last deal id read (fix round 1, M4): a file that joins
++// or leaves the files between two pages moves no other one across a page edge, so none is missed or read twice.
++export async function fundingFiles(db: SupabaseClient<Database>, clientId: number, yearStart: string, linksSince: string) {
++  const PAGE = 1000; // the API's max_rows
++  const files: Database["public"]["Functions"]["funding_files"]["Returns"] = [];
++  for (;;) {
++    const last: number | undefined = files.at(-1)?.opportunity_id;
++    const query = db.rpc("funding_files", { p_client_id: clientId }).or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${linksSince}`);
++    const { data, error } = await (last === undefined ? query : query.gt("opportunity_id", last)).order("opportunity_id").limit(PAGE);
++    if (error) throw dbFailure(error, "load the funding files");
++    files.push(...(data ?? []));
++    if ((data ?? []).length < PAGE) return files;
++  }
++}
+diff --git a/src/lib/funding/link-copy.ts b/src/lib/funding/link-copy.ts
+index a5fb0c2c..62dcb35c 100644
+--- a/src/lib/funding/link-copy.ts
++++ b/src/lib/funding/link-copy.ts
+@@ -79,11 +79,12 @@ export const LINK_COPY = {
+   figureMonthlyRevenue: "Monthly revenue you stated",
+   figureAnnualIncome: "Annual income you stated",
+   figureMonthlyDebt: "Monthly debt payments you stated",
+-  // FX-0 (C397): the fee the client agrees to, billed only after funding (Florida, Georgia and Kansas ban advance fees)
+-  scopeFee: "Our fee",
++  // FX-0 (C397): the fee the client agrees to, on each loan (one consent covers every loan of the client, fix round 1 M2), billed only
++  // after funding (Florida, Georgia and Kansas ban advance fees)
++  scopeFee: "Our fee on each loan",
+   feeOfFunded: "of the amount funded",
+   feeOfNet: "of the amount paid out to you",
+-  feeAfterFunding: "billed only after you are funded",
++  feeAfterFunding: "billed only after that loan is funded",
+   // Task 25: the client's offers. The disclosure comes first (FR48), then the lender's figures, each as the lender states it; total cost is
+   // the one figure worked out here, labelled as such. The labels suit a merchant cash advance or revenue-based offer as well as a loan:
+   // no figure is called interest or an APR, and holdback and rate are the lender's own words (carry 7).
+diff --git a/supabase/migrations/20261107045117_funding_fx0_late_fees.sql b/supabase/migrations/20261107045117_funding_fx0_late_fees.sql
+new file mode 100644
+index 00000000..7a44c995
+--- /dev/null
++++ b/supabase/migrations/20261107045117_funding_fx0_late_fees.sql
+@@ -0,0 +1,176 @@
++-- Task FX-0 fix round 1 (ruling EN644; the review's I1, M1, M5, M7). 20261107020142_funding_fx0_fixes.sql stays as committed. Each changed
++-- function is a create or replace from its newest body, keeping its signature, security mode and search_path, with its revokes and grants
++-- restated.
++--  * I1: the hourly late-fee pass makes no late fee on a fee invoice (deal_fee_id) nor on a part of a split one (installment_of a fee
++--    invoice): the fee consent names the fee and nothing more (bar b). Every other invoice is as before.
++--  * M1: fee_invoice refuses a fee line that rests on no fee consent (authorization_id null, such as a line made at the old automatic
++--    10%), with CR039.
++--  * M7: a fee's invoice may bill less than the agreed fee (a discount), never more (CR039).
++--  * M5: a client upload closes a checklist task only while the link's contact is still the deal's contact, and a file staff send back
++--    ("replace") opens again the task its upload closed.
++
++-- ---------------------------------------------------------------- I1: no late fee on a fee
++
++-- As 20261015112611_invoice_money_fixes.sql, plus the skip of a fee invoice and of a part of one.
++create or replace function private.invoice_late_fees(p_limit int default 200) returns int
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  r record;
++  v_fee bigint;
++  v_id bigint;
++  v_number text;
++  v_user uuid;
++  v_n int := 0;
++  v_what text;
++  v_link text;
++begin
++  for r in
++    select i.id, i.client_id, i.contact_id, i.opportunity_id, i.number, i.total_cents - i.amount_paid_cents as due, i.due_on,
++           s.late_fee as policy, s.default_provider, (now() at time zone c.timezone)::date as today,
++           (select count(*) from public.invoices f where f.client_id = i.client_id and f.parent_invoice_id = i.id) as charged_count,
++           (select coalesce(sum(f.total_cents), 0) from public.invoices f where f.client_id = i.client_id and f.parent_invoice_id = i.id
++            and f.status <> 'void')::bigint as charged_cents
++    from public.invoices i
++    join public.clients c on c.id = i.client_id
++    join public.payment_settings s on s.client_id = i.client_id
++    where c.deleted_at is null and s.late_fee is not null and i.kind = 'invoice' and i.status in ('open', 'partially_paid')
++      and i.parent_invoice_id is null and i.due_on is not null and i.due_on < (now() at time zone c.timezone)::date
++      and i.sent_at is not null and i.sent_at >= (s.late_fee ->> 'since')::timestamptz
++      -- FX-0 fix round 1 (I1): not a fee invoice, nor a part of one
++      and i.deal_fee_id is null
++      and not exists (select 1 from public.invoices p where p.client_id = i.client_id and p.id = i.installment_of and p.deal_fee_id is not null)
++    order by i.id
++  loop
++    exit when v_n >= greatest(coalesce(p_limit, 0), 0);
++    begin
++      v_fee := private.late_fee_due(r.due, r.due_on, r.today, r.policy, r.charged_count, r.charged_cents);
++      continue when v_fee <= 0;
++      v_what := left('Late fee on ' || coalesce(r.number, 'an invoice'), 200);
++      v_id := null;
++      insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, kind, total_cents, subtotal_cents, lines, description,
++                                   title, due_on, parent_invoice_id, late_fee_seq)
++      values (r.client_id, r.contact_id, r.opportunity_id, r.default_provider, 'draft', 'invoice', v_fee, v_fee,
++              jsonb_build_array(jsonb_build_object('description', v_what, 'quantity', 1, 'unit_cents', v_fee, 'taxable', false)), v_what,
++              'Late fee', r.today, r.id, r.charged_count + 1)
++      on conflict (client_id, parent_invoice_id, late_fee_seq) where parent_invoice_id is not null do nothing
++      returning id, number into v_id, v_number;
++      continue when v_id is null;
++      v_n := v_n + 1;
++      v_link := format('/clients/%s/invoices', r.client_id);
++      if r.contact_id is not null then
++        v_link := format('/clients/%s/contacts/%s', r.client_id, r.contact_id);
++      end if;
++      for v_user in select u from public.engine_owners_and_admins(r.client_id) u loop
++        perform public.notification_add(r.client_id, v_user, format('Late fee %s on %s is ready to send', v_number, coalesce(r.number, 'an invoice')),
++                                         v_link, 'late-fee:' || v_id || ':' || v_user);
++      end loop;
++    exception when others then
++      raise warning 'invoice_late_fees: invoice % was skipped (%)', r.id, sqlstate;
++    end;
++  end loop;
++  return v_n;
++end;
++$$;
++revoke execute on function private.invoice_late_fees(int) from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- M1: a fee is invoiced only on its consent
++
++-- As 20261015112610_invoice_money.sql, plus the CR039 refusal of a line with no fee consent behind it, after the refusals that came before.
++create or replace function public.fee_invoice(p_fee_id bigint, p_due_on date) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  f public.deal_fees;
++  v_contact bigint;
++  s public.payment_settings;
++  v_tz text;
++  v_id bigint;
++  v_number text;
++begin
++  select x.* into f from public.deal_fees x where x.id = p_fee_id;
++  perform private.require_money(f.client_id);
++  select x.* into f from public.deal_fees x where x.id = p_fee_id for update;
++  if f.status = 'void' then
++    raise exception 'This fee is void.' using errcode = '22023';
++  end if;
++  -- EN191 (review I1): billed elsewhere (a reference typed from another tool, no invoice here) is never billed again here
++  if f.invoice_id is null and f.invoice_ref is not null then
++    if f.status = 'invoiced' then
++      raise exception 'This fee was invoiced in another tool.' using errcode = '22023';
++    end if;
++    raise exception 'This fee has an invoice reference from another tool. Clear it under Change the fee line first.' using errcode = '22023';
++  end if;
++  -- invoiced again only when its own invoice is void
++  if f.status = 'paid'
++     or (f.status = 'invoiced'
++         and not exists (select 1 from public.invoices i where i.client_id = f.client_id and i.id = f.invoice_id and i.status = 'void')) then
++    raise exception 'This fee is already invoiced.' using errcode = '22023';
++  end if;
++  if coalesce(f.amount_cents, 0) <= 0 then
++    raise exception 'The fee is $0, so there is nothing to invoice.' using errcode = '22023';
++  end if;
++  -- FX-0 fix round 1 (M1): only a fee the client agreed to in a fee consent
++  if f.authorization_id is null then
++    raise exception 'This fee rests on no fee consent from the client, so it is not invoiced.' using errcode = 'CR039';
++  end if;
++  select o.contact_id into v_contact from public.opportunities o where o.client_id = f.client_id and o.id = f.opportunity_id;
++  if v_contact is null then
++    raise exception 'Add a contact to this deal first.' using errcode = '22023';
++  end if;
++  select x.* into s from public.payment_settings x where x.client_id = f.client_id;
++  select c.timezone into v_tz from public.clients c where c.id = f.client_id;
++  insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, kind, total_cents, description, due_on, title, terms, created_by, deal_fee_id)
++  values (f.client_id, v_contact, f.opportunity_id, coalesce(s.default_provider, 'manual'), 'draft', 'invoice', f.amount_cents, 'Client fee',
++          coalesce(p_due_on, (now() at time zone v_tz)::date + coalesce(s.invoice_due_days, 30)), s.invoice_title, s.invoice_terms, (select auth.uid()), f.id)
++  returning id, number into v_id, v_number;
++  update public.deal_fees x
++  set status = 'invoiced', invoice_id = v_id, invoice_ref = v_number, invoiced_on = (now() at time zone v_tz)::date
++  where x.id = f.id;
++  return v_id;
++end;
++$$;
++revoke execute on function public.fee_invoice(bigint, date) from public, anon, service_role;
++grant execute on function public.fee_invoice(bigint, date) to authenticated;
++
++-- ---------------------------------------------------------------- M7: less than the agreed fee, never more
++
++-- As 20261107020142_funding_fx0_fixes.sql, except that a total below the fee line's amount (a discount) is taken.
++create or replace function private.fee_invoice_matches_fee() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if new.total_cents > (select f.amount_cents from public.deal_fees f where f.client_id = new.client_id and f.id = new.deal_fee_id) then
++    raise exception 'A fee''s invoice bills at most the fee the client agreed to.' using errcode = 'CR039';
++  end if;
++  return new;
++end;
++$$;
++revoke execute on function private.fee_invoice_matches_fee() from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- M5: the deal's own contact; replace opens the task again
++
++-- As 20261107020142_funding_fx0_fixes.sql, except: the link's contact must still be the deal's, and a request sent back ("replace") opens
++-- the done checklist task of the same title again (the client's next upload closes it again).
++create or replace function private.checklist_task_received() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  update public.tasks t
++  set done_at = case when new.status = 'received' then now() end
++  from public.document_links l
++  join public.opportunities o on o.client_id = l.client_id and o.id = l.opportunity_id and o.contact_id = l.contact_id
++  where l.client_id = new.client_id and l.id = new.link_id
++    and t.client_id = l.client_id and t.opportunity_id = l.opportunity_id and t.checklist_stage_id is not null
++    and (t.done_at is null) = (new.status = 'received')
++    and lower(t.title) in (lower('Collect ' || new.title),
++                           case when position(': ' in new.title) > 0 then lower(regexp_replace(new.title, '^(.+?): ', '\1: collect ')) end);
++  return null;
++end;
++$$;
++revoke execute on function private.checklist_task_received() from public, anon, authenticated, service_role;
++
++drop trigger checklist_task_received on public.document_requests;
++create trigger checklist_task_received after update of status on public.document_requests
++  for each row when (new.kind = 'document' and new.status in ('received', 'replace') and old.status is distinct from new.status)
++  execute function private.checklist_task_received();
+diff --git a/supabase/tests/funding_fx0.test.sql b/supabase/tests/funding_fx0.test.sql
+index 7e587a51..0d0bc199 100644
+--- a/supabase/tests/funding_fx0.test.sql
++++ b/supabase/tests/funding_fx0.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(58);
++select plan(68);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -46,9 +46,11 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
+   from contacts k
+   join pipelines p on p.client_id = k.client_id
+   join pipeline_stages s on s.pipeline_id = p.id and s.key = case when k.first_name = 'docs' then 'docs_needed' else 'closing' end;
+--- a second deal of the docs contact, with a checklist task of the same title: an upload closes only its own deal's
++-- a second deal of the docs contact, with a checklist task of the same title: an upload closes only its own deal's; and a third, whose
++-- contact changes after its link is made (fix round 1, M5)
+ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, custom)
+-  select o.client_id, o.pipeline_id, o.stage_id, o.contact_id, 'Other docs deal', o.custom from opportunities o where o.name = 'Docs deal';
++  select o.client_id, o.pipeline_id, o.stage_id, o.contact_id, v.n, o.custom from opportunities o, unnest(array['Other docs deal', 'Moved docs deal']) v (n)
++  where o.name = 'Docs deal';
+ insert into lenders (client_id, name, class, status)
+   select c.id, v.n, v.class, 'active' from clients c, (values ('Example Capital (Demo)', 'term'), ('Bank Lender (Demo)', 'bank_sba')) v (n, class);
+ insert into lender_agreements (client_id, lender_id, extra_client_fee_allowed) select client_id, id, true from lenders;
+@@ -87,14 +89,19 @@ insert into tasks (client_id, contact_id, opportunity_id, title, checklist_stage
+   from opportunities o,
+        (values (1, 'Collect the operating agreement'), (2, 'Collect the EIN confirmation letter'),
+                (3, 'SBA deal: collect SBA Forms 1919 and 413 (413 current within 90 days) and the lender''s list')) v (n, t)
+-  where o.name in ('Docs deal', 'Other docs deal');
++  where o.name in ('Docs deal', 'Other docs deal', 'Moved docs deal');
+ insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
+-  select client_id, contact_id, id, sha256(convert_to('fx0-' || id, 'UTF8')), now() + interval '14 days' from opportunities where name in ('Docs deal', 'Offer deal');
++  select client_id, contact_id, id, sha256(convert_to('fx0-' || id, 'UTF8')), now() + interval '14 days' from opportunities
++  where name in ('Docs deal', 'Offer deal', 'Moved docs deal');
+ insert into document_requests (client_id, link_id, kind, position, title, class)
+   select l.client_id, l.id, 'document', v.n, v.t, 'business_document'
+   from document_links l join opportunities o on o.id = l.opportunity_id and o.name = 'Docs deal',
+        (values (1, 'The operating agreement'), (2, 'SBA deal: SBA Forms 1919 and 413 (413 current within 90 days) and the lender''s list'),
+                (3, 'Bank statements for March')) v (n, t);
++insert into document_requests (client_id, link_id, kind, position, title, class)
++  select l.client_id, l.id, 'document', 1, 'The operating agreement', 'business_document'
++  from document_links l join opportunities o on o.id = l.opportunity_id and o.name = 'Moved docs deal';
++update opportunities set contact_id = (select id from contacts where first_name = 'none') where name = 'Moved docs deal';
+ 
+ create temp table fx as
+ select
+@@ -107,6 +114,7 @@ select
+   (select f.id from offers f where f.amount_cents = 4000000) as offer_open,
+   (select f.id from offers f join submissions s on s.id = f.submission_id join lenders l on l.id = s.lender_id where l.class = 'bank_sba') as offer_bank,
+   (select l.id from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Docs deal') as link,
++  (select l.id from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Moved docs deal') as moved_link,
+   (select l.id from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Offer deal') as offer_link;
+ grant select on fx to authenticated;
+ create temp table deal as select o.name, o.id from opportunities o;
+@@ -219,12 +227,44 @@ select is((select total_cents from invoices where deal_fee_id = (select id from
+ reset role;
+ select throws_ok($$update invoices set total_cents = 160000, subtotal_cents = 160000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
+   'CR039', null, 'a fee''s invoice cannot bill more than the agreed fee ...');
+-select throws_ok($$update invoices set total_cents = 100000, subtotal_cents = 100000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
+-  'CR039', null, '... or another amount');
++select lives_ok($$update invoices set total_cents = 140000, subtotal_cents = 140000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
++  'fix round 1, M7: it may bill less (a discount) ...');
++select lives_ok($$update invoices set total_cents = 150000, subtotal_cents = 150000 where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$,
++  '... and the agreed fee again');
+ select lives_ok($$update invoices set title = 'Fee' where deal_fee_id = (select id from fee_of where name = 'Fixed deal')$$, 'its other fields change');
+ select throws_ok($$insert into invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, deal_fee_id)
+-  select f.client_id, o.contact_id, o.id, 'manual', 'draft', 5, f.id from deal_fees f join opportunities o on o.id = f.opportunity_id where o.name = 'Net deal'$$,
+-  'CR039', null, 'no writer makes a fee invoice for another amount');
++  select f.client_id, o.contact_id, o.id, 'manual', 'draft', 144001, f.id from deal_fees f join opportunities o on o.id = f.opportunity_id where o.name = 'Net deal'$$,
++  'CR039', null, 'no writer makes a fee invoice for more than the agreed fee');
++
++-- fix round 1, M1: a fee line that rests on no consent (one made at the old automatic 10%) is never invoiced
++insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 4800000, 1000 from opportunities where name = 'Legacy deal';
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
++select throws_ok($$select fee_invoice((select id from fee_of where name = 'Legacy deal'), null)$$, 'CR039', null,
++  'a fee line with no fee consent behind it is not invoiced');
++reset role;
++
++-- fix round 1, I1: no late fee on a fee invoice, nor on a part of a split one; an ordinary invoice still gets one
++update payment_settings set late_fee = '{"kind": "flat", "cents": 2500, "grace_days": 0}' where client_id = (select a from fx);
++set local session_replication_role = replica;
++update payment_settings set late_fee = late_fee || jsonb_build_object('since', now() - interval '1 day') where client_id = (select a from fx);
++set local session_replication_role = origin;
++update invoices set status = 'open', sent_at = now(), due_on = (now() at time zone 'America/Chicago')::date - 5
++  where deal_fee_id = (select id from fee_of where name = 'Fixed deal');
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
++select lives_ok($$select fee_invoice((select id from fee_of where name = 'Net deal'), null)$$, 'a second fee is invoiced ...');
++reset role;
++update invoices set split_plan = jsonb_build_object('count', 2, 'every_days', 1, 'first_due', (now() at time zone 'America/Chicago')::date - 5)
++  where deal_fee_id = (select id from fee_of where name = 'Net deal');
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
++select is(invoice_installments_make((select id from invoices where deal_fee_id = (select id from fee_of where name = 'Net deal'))), 2, '... and split in two');
++reset role;
++update invoices set status = 'open', sent_at = now()
++  where installment_of = (select id from invoices where deal_fee_id = (select id from fee_of where name = 'Net deal'));
++insert into invoices (client_id, contact_id, provider, status, total_cents, description, due_on, sent_at)
++  select a, (select id from contacts where first_name = 'net'), 'manual', 'open', 50000, 'Ordinary job', (now() at time zone 'America/Chicago')::date - 6, now() from fx;
++select is(private.invoice_late_fees(), 1, 'the hourly pass makes one late fee ...');
++select is((select array_agg(coalesce(p.description, 'a fee invoice or part') order by p.id) from invoices f join invoices p on p.id = f.parent_invoice_id),
++  array['Ordinary job'], '... on the ordinary invoice only');
+ 
+ -- ---------------------------------------------------------------- the two no-disclosure reasons need evidence
+ 
+@@ -255,6 +295,18 @@ select is((select count(*) from tasks t join opportunities o on o.id = t.opportu
+            and t.title = 'Collect the EIN confirmation letter'), 1::bigint, 'a task nothing was uploaded for stays open');
+ select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Other docs deal' and t.done_at is not null),
+   0::bigint, 'the same tasks of another deal stay open');
++-- fix round 1, M5
++update document_requests set status = 'replace', reason = 'Wrong file' where link_id = (select link from fx) and position = 1;
++select is((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 1), null,
++  'asked to replace the file, the task it closed opens again ...');
++select isnt((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 3), null,
++  '... and only that one');
++update document_requests set status = 'received', received_at = now() where link_id = (select link from fx) and position = 1;
++select isnt((select t.done_at from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Docs deal' and t.checklist_item = 1), null,
++  'the new upload closes it again');
++update document_requests set status = 'received', received_at = now() where link_id = (select moved_link from fx);
++select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id where o.name = 'Moved docs deal' and t.done_at is not null), 0::bigint,
++  'an upload on a link of the deal''s former contact closes nothing');
+ 
+ select * from finish();
+ rollback;
+diff --git a/supabase/tests/funding_polish.test.sql b/supabase/tests/funding_polish.test.sql
+index c0042d73..0458229a 100644
+--- a/supabase/tests/funding_polish.test.sql
++++ b/supabase/tests/funding_polish.test.sql
+@@ -160,7 +160,8 @@ select is((deal_mark_funded((select staff_deal from fx), (select l1 from fx), '2
+   'staff without the money grant mark a deal funded ...');
+ select is((select rate_bp from fee_rates where opportunity_id = (select staff_deal from fx)), 750, '... and its fee line is the agreed fee, not the default');
+ select throws_ok($$select client_fee_default_set((select a from fx), 900)$$, 'CR007', null, 'staff without the money grant cannot set the default');
+-select is((select count(*) from client_fee_defaults), 0::bigint, 'staff without the money grant read no default (money rule)');
++-- FX-0 fix round 1 (M3): the fee lives in deal_fees (and in the fee consent the client reads); the money rule keeps the lines from them
++select is((select count(*) from deal_fees), 0::bigint, 'staff without the money grant read no fee line (money rule)');
+ 
+ -- staff with the money grant: the agreed rate typed at Mark funded, but the default stays the owners' and admins'
+ select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+diff --git a/supabase/tests/invoice_money_fixes.test.sql b/supabase/tests/invoice_money_fixes.test.sql
+index d1116b5f..b3e077e6 100644
+--- a/supabase/tests/invoice_money_fixes.test.sql
++++ b/supabase/tests/invoice_money_fixes.test.sql
+@@ -28,6 +28,18 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+   select s.client_id, s.pipeline_id, s.id, (select k.id from contacts k where k.client_id = s.client_id), 'Funding deal' from pipeline_stages s;
+ set local engine.bulk = off;
+ insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 1000000, 1000 from opportunities;
++-- FX-0 fix round 1 (M1): a fee is invoiced only when it rests on the client's fee consent; each fee line gets one (captured over 5 years
++-- ago, so no client delete is held by FR26). Written with the triggers off: no audit row, no guard, for fixture rows only.
++set local session_replication_role = replica;
++insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
++  select distinct f.client_id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')),
++         (select m.user_id from agency_members m join clients c on c.agency_id = m.agency_id where c.id = f.client_id order by m.role = 'owner' desc limit 1)
++  from deal_fees f;
++insert into authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select f.client_id, o.contact_id, f.opportunity_id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 1000, "fee_basis": "net_disbursed"}', now() - interval '6 years'
++  from deal_fees f join opportunities o on o.id = f.opportunity_id join authorization_texts t on t.client_id = f.client_id and t.kind = 'fee_terms';
++update deal_fees f set authorization_id = a.id from authorizations a where a.client_id = f.client_id and a.opportunity_id = f.opportunity_id and a.kind = 'fee_terms';
++set local session_replication_role = origin;
+ insert into payment_settings (client_id) select id from clients;
+ 
+ create temp table fx as
+diff --git a/supabase/tests/invoices_run.test.sql b/supabase/tests/invoices_run.test.sql
+index 7433ea67..f76a9fc4 100644
+--- a/supabase/tests/invoices_run.test.sql
++++ b/supabase/tests/invoices_run.test.sql
+@@ -52,6 +52,18 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+   from pipeline_stages s where s.key = 'closing';
+ set local engine.bulk = off;
+ insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 1000000, 1000 from opportunities;
++-- FX-0 fix round 1 (M1): a fee is invoiced only when it rests on the client's fee consent; each fee line gets one (captured over 5 years
++-- ago, so no client delete is held by FR26). Written with the triggers off: no audit row, no guard, for fixture rows only.
++set local session_replication_role = replica;
++insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
++  select distinct f.client_id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')),
++         (select m.user_id from agency_members m join clients c on c.agency_id = m.agency_id where c.id = f.client_id order by m.role = 'owner' desc limit 1)
++  from deal_fees f;
++insert into authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select f.client_id, o.contact_id, f.opportunity_id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 1000, "fee_basis": "net_disbursed"}', now() - interval '6 years'
++  from deal_fees f join opportunities o on o.id = f.opportunity_id join authorization_texts t on t.client_id = f.client_id and t.kind = 'fee_terms';
++update deal_fees f set authorization_id = a.id from authorizations a where a.client_id = f.client_id and a.opportunity_id = f.opportunity_id and a.kind = 'fee_terms';
++set local session_replication_role = origin;
+ insert into payment_settings (client_id) select id from clients;
+ insert into invoices (client_id, contact_id, provider, status, total_cents, description, due_on)
+   select c.id, k.id, 'manual', 'open', 50000, 'Job', (now() at time zone 'America/Chicago')::date - 1
+diff --git a/supabase/tests/invoices_run_fixes.test.sql b/supabase/tests/invoices_run_fixes.test.sql
+index 6c97a899..b7893d9b 100644
+--- a/supabase/tests/invoices_run_fixes.test.sql
++++ b/supabase/tests/invoices_run_fixes.test.sql
+@@ -34,6 +34,18 @@ insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp, status, i
+   select client_id, id, 1000000, 1000, case name when 'd2' then 'invoiced' else 'to_invoice' end, case name when 'd1' then null else 'QB-77' end,
+          case name when 'd2' then current_date end
+   from opportunities;
++-- FX-0 fix round 1 (M1): a fee is invoiced only when it rests on the client's fee consent; each fee line gets one (captured over 5 years
++-- ago, so no client delete is held by FR26). Written with the triggers off: no audit row, no guard, for fixture rows only.
++set local session_replication_role = replica;
++insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
++  select distinct f.client_id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')),
++         (select m.user_id from agency_members m join clients c on c.agency_id = m.agency_id where c.id = f.client_id order by m.role = 'owner' desc limit 1)
++  from deal_fees f;
++insert into authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select f.client_id, o.contact_id, f.opportunity_id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 1000, "fee_basis": "net_disbursed"}', now() - interval '6 years'
++  from deal_fees f join opportunities o on o.id = f.opportunity_id join authorization_texts t on t.client_id = f.client_id and t.kind = 'fee_terms';
++update deal_fees f set authorization_id = a.id from authorizations a where a.client_id = f.client_id and a.opportunity_id = f.opportunity_id and a.kind = 'fee_terms';
++set local session_replication_role = origin;
+ insert into payment_settings (client_id) select id from clients;
+ 
+ create temp table fx as
+diff --git a/supabase/tests/payment_schedules.test.sql b/supabase/tests/payment_schedules.test.sql
+index 8124c004..2e1a8452 100644
+--- a/supabase/tests/payment_schedules.test.sql
++++ b/supabase/tests/payment_schedules.test.sql
+@@ -34,6 +34,18 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+ set local engine.bulk = off;
+ insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp)
+   select o.client_id, o.id, 10000000, 1000 from opportunities o join clients c on c.id = o.client_id where c.name = 'FD';
++-- FX-0 fix round 1 (M1): a fee is invoiced only when it rests on the client's fee consent; each fee line gets one (captured over 5 years
++-- ago, so no client delete is held by FR26). Written with the triggers off: no audit row, no guard, for fixture rows only.
++set local session_replication_role = replica;
++insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
++  select distinct f.client_id, 'fee_terms', 'Fee terms', 'Fee terms text', sha256(convert_to('Fee terms text', 'UTF8')),
++         (select m.user_id from agency_members m join clients c on c.agency_id = m.agency_id where c.id = f.client_id order by m.role = 'owner' desc limit 1)
++  from deal_fees f;
++insert into authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select f.client_id, o.contact_id, f.opportunity_id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_bp": 1000, "fee_basis": "net_disbursed"}', now() - interval '6 years'
++  from deal_fees f join opportunities o on o.id = f.opportunity_id join authorization_texts t on t.client_id = f.client_id and t.kind = 'fee_terms';
++update deal_fees f set authorization_id = a.id from authorizations a where a.client_id = f.client_id and a.opportunity_id = f.opportunity_id and a.kind = 'fee_terms';
++set local session_replication_role = origin;
+ insert into payment_settings (client_id) select id from clients;
+ insert into partner_programs (client_id, name) select id, 'Trifecta Funding' from clients where name = 'FD';
+ insert into partners (client_id, code, name, kind, earns_commission) select id, 'P-0001', 'Lakeshore', 'iso', true from clients where name = 'FD';
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index 685977ea..8c2fb3d3 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -970,16 +970,17 @@ export async function publishAuthorizationTexts(clientId: number, texts: Record<
+ // amount (fee_cents) or a percent of what it is of (fee_bp, fee_basis). Publishes the Fee terms text first when the client has none.
+ // Superuser (no API role writes an authorization). Captured over 5 years ago, so it holds no client or agency delete (FR26) and a spec
+ // needs no authorization cleanup for it; a consent stays in force until revoked, whatever its age.
+-export async function seedFeeConsent(clientId: number, dealId: number, scope: { fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }): Promise<void> {
++export async function seedFeeConsent(clientId: number, dealId: number, scope: { fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }): Promise<number> {
+   const texts = must(await adminClient().from("authorization_texts").select("id").eq("client_id", clientId).eq("kind", "fee_terms"), "read the fee terms text");
+   if (texts.length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
+-  superuser(
++  const [made] = superuserRows(
+     `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, text_id, text_sha256, status, scope, captured_at)
+      select o.client_id, o.contact_id, o.id, 'fee_terms', t.id, t.body_sha256, 'granted', '${JSON.stringify(scope)}'::jsonb, now() - interval '6 years'
+      from public.opportunities o
+      join lateral (select t.id, t.body_sha256 from public.authorization_texts t where t.client_id = o.client_id and t.kind = 'fee_terms' order by t.version desc limit 1) t on true
+      where o.id = ${dealId} returning id`,
+-  );
++  ) as { id: number }[];
++  return made!.id;
+ }
+ 
+ // Three more fictional lenders of a funding client, beside seedFundingLenders' two, with criteria sourced "Demo data, not a real lender":
+@@ -1544,7 +1545,9 @@ export async function seedFeeDeal(clientId: number, baseCents: number): Promise<
+     await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contactId, name: "Fee deal" }).select("id").single(),
+     "make the deal",
+   );
+-  must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents, rate_bp: 1000 }).select("id").single(), "make the fee line");
++  // FX-0 fix round 1 (M1): the fee line rests on the client's fee consent, or it is not invoiced
++  const consent = await seedFeeConsent(clientId, deal.id, { fee_bp: 1000, fee_basis: "net_disbursed" });
++  must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents, rate_bp: 1000, authorization_id: consent }).select("id").single(), "make the fee line");
+   return { dealId: deal.id, contactId };
+ }
+ 
+diff --git a/tests/integration/db.ts b/tests/integration/db.ts
+index e7d6e15b..5c63946b 100644
+--- a/tests/integration/db.ts
++++ b/tests/integration/db.ts
+@@ -1,7 +1,7 @@
+ // Helpers for the integration tests: the service-role client of the LOCAL Supabase, and a fixture that makes an agency with clients,
+ // GHL connections (a token in Vault), contacts and sync jobs, and removes them again. Never import from app code.
+ import { execFileSync } from "node:child_process";
+-import { randomBytes, randomUUID } from "node:crypto";
++import { createHash, randomBytes, randomUUID } from "node:crypto";
+ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+ import { Secret, TOTP } from "otpauth";
+ import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
+@@ -104,6 +104,27 @@ export const deleteAuthorizationsSql = (where: string) => `with c as (select c.i
+ /** The finished_at that `cancel` writes: a time the worker would never write, so a test sees whether the worker overwrote it. */
+ export const CANCELLED_AT = "2000-01-01T00:00:00.000Z";
+ 
++// FX-0 fix round 1 (M1): a fee is invoiced only when it rests on the client's fee consent. A consent for the deal's contact, as the link
++// records it when the client agrees (10% of the net disbursed), for a fee line's authorization_id; captured over 5 years ago, so it holds
++// no client delete (FR26). Service role.
++export async function feeConsentId(admin: SupabaseClient<Database>, clientId: number, opportunityId: number): Promise<number> {
++  const body = "I agree to the fee terms I was given before this page.";
++  const sha = `\\x${createHash("sha256").update(body, "utf8").digest("hex")}`;
++  const found = ok(await admin.from("authorization_texts").select("id, body_sha256").match({ client_id: clientId, kind: "fee_terms" }).limit(1), "read the fee terms");
++  const text =
++    found[0] ?? ok(await admin.from("authorization_texts").insert({ client_id: clientId, kind: "fee_terms", title: "Fee terms", body, body_sha256: sha }).select("id, body_sha256").single(), "publish the fee terms");
++  const deal = ok(await admin.from("opportunities").select("contact_id").eq("id", opportunityId).single(), "read the deal");
++  const consent = await admin
++    .from("authorizations")
++    .insert({
++      client_id: clientId, contact_id: deal.contact_id, opportunity_id: opportunityId, kind: "fee_terms", text_id: text.id, text_sha256: text.body_sha256, status: "granted",
++      scope: { fee_bp: 1000, fee_basis: "net_disbursed" }, captured_at: new Date(Date.now() - 6 * 366 * 86_400_000).toISOString(),
++    })
++    .select("id")
++    .single();
++  return ok(consent, "record the fee consent").id;
++}
++
+ export type TestClient = { id: number; name: string; locationId: string; token: string };
+ /** A signed-in member: their user id and a Supabase client holding their aal2 session. */
+ export type Member = { id: string; client: SupabaseClient<Database> };
+diff --git a/tests/integration/funding-hq-files.test.ts b/tests/integration/funding-hq-files.test.ts
+index 0f6834c2..e51b4670 100644
+--- a/tests/integration/funding-hq-files.test.ts
++++ b/tests/integration/funding-hq-files.test.ts
+@@ -1,34 +1,69 @@
+ // Task FX-0, C399 (funding inventory §5 item 11): Funding HQ reads every file of a busy client, the newest too. The read was one PostgREST
+ // call under its 1,000-row cap, ordered oldest first, so a client with 1,001 open files lost its newest one from every tile and the stuck
+-// list. An owner signed in with TOTP reads as the page does (fundingFiles); the 1,001 deals are written with the service role.
++// list. An owner signed in with TOTP reads as the page does (fundingFiles); the deals are written with the service role.
++// Fix round 1 (M4): the pages are read by the deal id after the last one read, so a file that enters or leaves the files between two pages
++// makes no other file missed or counted twice (offset pages shift by one).
++import type { SupabaseClient } from "@supabase/supabase-js";
+ import { afterAll, beforeAll, expect, test } from "vitest";
+ import { fundingFiles } from "@/lib/data/lenders";
+-import { Fixture, localAdmin, ok, type Member } from "./db";
++import type { Database } from "@/lib/database.types";
++import { Fixture, localAdmin, ok, type Member, superuserExec } from "./db";
+ 
+ const admin = localAdmin();
+ const FILES = 1001;
+ let fx: Fixture;
+ let clientId = 0;
+ let owner: Member;
+-let newest = 0;
++let ids: number[] = [];
++let closed = 0;
++let stages = { open: 0, lost: 0 };
++
++// The owner's client, with `sql` run as the superuser just before the second page is asked for.
++function changingBetweenPages(client: SupabaseClient<Database>, sql: string): SupabaseClient<Database> {
++  let pages = 0;
++  const rpc = (client as unknown as { rpc: (...args: unknown[]) => unknown }).rpc.bind(client);
++  return new Proxy(client, {
++    get(target, prop, receiver) {
++      if (prop !== "rpc") return Reflect.get(target, prop, receiver);
++      return (...args: unknown[]) => {
++        if (pages++ === 1) superuserExec(sql);
++        return rpc(...args);
++      };
++    },
++  });
++}
++const moveTo = (stage: number, status: "open" | "lost", deal: number) =>
++  `update public.opportunities set stage_id = ${stage}, status = '${status}', closed_at = ${status === "lost" ? "now()" : "null"} where id = ${deal} returning id`;
+ 
+ beforeAll(async () => {
+   fx = await Fixture.create(admin);
+   clientId = (await fx.client(`Busy Funding ${Date.now()}`, { connect: false })).id;
+   ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+   const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make a pipeline");
+-  const stage = ok(
+-    await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: "docs_needed", name: "Docs Needed", position: 1, kind: "open" }).select("id").single(),
+-    "make a stage",
++  const made = ok(
++    await admin
++      .from("pipeline_stages")
++      .insert([
++        { client_id: clientId, pipeline_id: pipeline.id, key: "docs_needed", name: "Docs Needed", position: 1, kind: "open" },
++        { client_id: clientId, pipeline_id: pipeline.id, key: "lost", name: "Not funded", position: 2, kind: "lost" },
++      ])
++      .select("id, kind"),
++    "make the stages",
+   );
++  stages = { open: made.find((s) => s.kind === "open")!.id, lost: made.find((s) => s.kind === "lost")!.id };
++  // a closed deal older than every open file: no file of Funding HQ until it opens again
++  closed = ok(
++    await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stages.lost, status: "lost", name: "Closed early" }).select("id").single(),
++    "make the closed deal",
++  ).id;
+   const deals = ok(
+     await admin
+       .from("opportunities")
+-      .insert(Array.from({ length: FILES }, (_, i) => ({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: `File ${i + 1}` })))
++      .insert(Array.from({ length: FILES }, (_, i) => ({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stages.open, name: `File ${i + 1}` })))
+       .select("id"),
+     "make the deals",
+   );
+-  newest = Math.max(...deals.map((d) => d.id));
++  ids = deals.map((d) => d.id).sort((a, b) => a - b);
+   owner = await fx.member("owner");
+ }, 120_000);
+ 
+@@ -40,5 +75,19 @@ test("1,001 open files are all read, the newest among them", async () => {
+   const files = await fundingFiles(owner.client, clientId, "2026-01-01", "2026-10-31");
+   expect(files).toHaveLength(FILES);
+   expect(new Set(files.map((f) => f.opportunity_id)).size).toBe(FILES); // pages never overlap: ordered by the deal's id
+-  expect(files.map((f) => f.opportunity_id)).toContain(newest);
++  expect(files.map((f) => f.opportunity_id)).toContain(ids.at(-1));
++});
++
++test("fix round 1, M4: a file that leaves the files between two pages makes none of the others missed", async () => {
++  const files = await fundingFiles(changingBetweenPages(owner.client, moveTo(stages.lost, "lost", ids[0]!)), clientId, "2026-01-01", "2026-10-31");
++  superuserExec(moveTo(stages.open, "open", ids[0]!));
++  expect(files.map((f) => f.opportunity_id)).toEqual(ids); // the first was read before it left; the newest is still read
++});
++
++test("fix round 1, M4: a file that joins the files between two pages makes none counted twice", async () => {
++  const files = await fundingFiles(changingBetweenPages(owner.client, moveTo(stages.open, "open", closed)), clientId, "2026-01-01", "2026-10-31");
++  superuserExec(moveTo(stages.lost, "lost", closed));
++  const read = files.map((f) => f.opportunity_id);
++  expect(new Set(read).size).toBe(read.length);
++  expect(read).toEqual(expect.arrayContaining(ids));
+ });
+diff --git a/tests/integration/invoices-run.test.ts b/tests/integration/invoices-run.test.ts
+index fcc44b30..f3e9b8f8 100644
+--- a/tests/integration/invoices-run.test.ts
++++ b/tests/integration/invoices-run.test.ts
+@@ -18,7 +18,7 @@ import { stripeProvider } from "@/lib/payments/providers/stripe";
+ import { hostInvoice, SEND_COLUMNS, type SendableInvoice } from "@/lib/payments/send";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
++import { feeConsentId, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { startStripeMock, type StripeMock } from "./mocks/stripe";
+ 
+@@ -218,7 +218,10 @@ test("a funding fee line becomes a draft invoice, is sent with no amount in the
+   const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "business_funding", name: "Business funding" }).select("id").single(), "make the pipeline").id;
+   const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline, key: "closing", name: "Closing", kind: "open", position: 1 }).select("id").single(), "make the stage").id;
+   const deal = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name: "Funding deal" }).select("id").single(), "make the deal").id;
+-  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: deal, base_cents: 1_000_000, rate_bp: 1000 }).select("id").single(), "make the fee line").id;
++  const fee = ok(
++    await admin.from("deal_fees").insert({ client_id: c, opportunity_id: deal, base_cents: 1_000_000, rate_bp: 1000, authorization_id: await feeConsentId(admin, c, deal) }).select("id").single(),
++    "make the fee line",
++  ).id;
+ 
+   session.client = owner.client;
+   const made = await invoiceFee({ fee_id: fee });
+@@ -316,7 +319,10 @@ test("a voided fee invoice is billed again and its payment marks the fee paid; d
+   const deal = (name: string) => admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name }).select("id").single();
+   const d1 = ok(await deal("One"), "make a deal").id;
+   const d2 = ok(await deal("Two"), "make a deal").id;
+-  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d1, base_cents: 500_000, rate_bp: 1000 }).select("id").single(), "make the fee line").id;
++  const fee = ok(
++    await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d1, base_cents: 500_000, rate_bp: 1000, authorization_id: await feeConsentId(admin, c, d1) }).select("id").single(),
++    "make the fee line",
++  ).id;
+   const typed = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d2, base_cents: 500_000, rate_bp: 1000, status: "invoiced", invoice_ref: "QB-12", invoiced_on: today() }).select("id").single(), "a fee billed in another tool").id;
+   session.client = owner.client;
+ 
+diff --git a/tests/integration/payments-authorizenet.test.ts b/tests/integration/payments-authorizenet.test.ts
+index 51afa8b6..4247d6e8 100644
+--- a/tests/integration/payments-authorizenet.test.ts
++++ b/tests/integration/payments-authorizenet.test.ts
+@@ -21,7 +21,7 @@ import { loadAllPacks } from "@/lib/packs/load";
+ import { anetPoll, anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+-import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
++import { clearWebhookFailures, dropTestTriggers, feeConsentId, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { type AnetMock, type MockAnetAccount, startAnetMock } from "./mocks/authorizenet";
+ 
+@@ -812,7 +812,10 @@ test("a funding fee invoiced on Authorize.net is sent with its /i/ link, paid th
+   const pipeline = ok(await admin.from("pipelines").insert({ client_id: s.c, key: "business_funding", name: "Business funding" }).select("id").single(), "make the pipeline").id;
+   const stage = ok(await admin.from("pipeline_stages").insert({ client_id: s.c, pipeline_id: pipeline, key: "closing", name: "Closing", kind: "open", position: 1 }).select("id").single(), "make the stage").id;
+   const deal = ok(await admin.from("opportunities").insert({ client_id: s.c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name: "Funding deal" }).select("id").single(), "make the deal").id;
+-  const fee = ok(await admin.from("deal_fees").insert({ client_id: s.c, opportunity_id: deal, base_cents: 1_000_000, rate_bp: 1000 }).select("id").single(), "make the fee line").id;
++  const fee = ok(
++    await admin.from("deal_fees").insert({ client_id: s.c, opportunity_id: deal, base_cents: 1_000_000, rate_bp: 1000, authorization_id: await feeConsentId(admin, s.c, deal) }).select("id").single(),
++    "make the fee line",
++  ).id;
+   session.client = owner.client;
+   const made = await invoiceFee({ fee_id: fee });
+   if (!made.ok) throw new Error(made.error);
+diff --git a/tests/unit/vault/link.test.ts b/tests/unit/vault/link.test.ts
+index 1417c48e..5b7efa75 100644
+--- a/tests/unit/vault/link.test.ts
++++ b/tests/unit/vault/link.test.ts
+@@ -142,16 +142,16 @@ test("every scope key of a fully filled lender-sharing scope renders in words",
+ // advance fees); a fee the page cannot say in full gives no tick
+ test("the fee consent's fee is said in words: an amount, or a percent of the amount funded or paid out, billed only after funding", () => {
+   const fee = (value: string) => ({ details: [{ label: LINK_COPY.scopeFee, value }], figures: [] });
+-  expect(describeScope({ fee_cents: 150000 }, "fee_terms")).toEqual(fee("$1,500.00, billed only after you are funded"));
+-  expect(describeScope({ fee_cents: 0 }, "fee_terms")).toEqual(fee("$0.00, billed only after you are funded"));
+-  expect(describeScope({ fee_bp: 300, fee_basis: "funded_amount" }, "fee_terms")).toEqual(fee("3% of the amount funded, billed only after you are funded"));
+-  expect(describeScope({ fee_bp: 250, fee_basis: "net_disbursed" }, "fee_terms")).toEqual(fee("2.5% of the amount paid out to you, billed only after you are funded"));
++  expect(describeScope({ fee_cents: 150000 }, "fee_terms")).toEqual(fee("$1,500.00, billed only after that loan is funded"));
++  expect(describeScope({ fee_cents: 0 }, "fee_terms")).toEqual(fee("$0.00, billed only after that loan is funded"));
++  expect(describeScope({ fee_bp: 300, fee_basis: "funded_amount" }, "fee_terms")).toEqual(fee("3% of the amount funded, billed only after that loan is funded"));
++  expect(describeScope({ fee_bp: 250, fee_basis: "net_disbursed" }, "fee_terms")).toEqual(fee("2.5% of the amount paid out to you, billed only after that loan is funded"));
+   expect(describeScope({ fee_bp: 999, fee_basis: "net_disbursed" }, "fee_terms")!.details[0]!.value).toMatch(/^9\.99% /);
+   for (const scope of [{ fee_bp: 300 }, { fee_basis: "funded_amount" }, { fee_bp: 300, fee_basis: "gross" }, { fee_bp: "3", fee_basis: "funded_amount" },
+                        { fee_bp: 5001, fee_basis: "funded_amount" }, { fee_cents: -1 }, { fee_cents: 1.5 }, { fee_cents: 100, fee_bp: 300, fee_basis: "funded_amount" }]) {
+     expect(describeScope(scope, "fee_terms"), JSON.stringify(scope)).toBeNull();
+   }
+-  expect(LINK_COPY.scopeFee).toBe("Our fee");
++  expect(LINK_COPY.scopeFee).toBe("Our fee on each loan"); // fix round 1, M2: one consent covers each loan of the client
+ });
+ 
+ test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {
