@@ -208,7 +208,9 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   // Task F1-1, Ruling EN650 (funding spec §9): every email a funding client sends here (a member's message or reply, Send later, an
   // invoice, a booking's email, a client message) ends with its footer, in the email and its stored copy, once: no caller adds its own
   // (the engine's email step and the signing emails, which add theirs, never come here). Warn first, refuse only marketing (FN001; a
-  // one-off is always transactional): with no address it goes without it and the owners and admins are told once a day.
+  // one-off is always transactional): with no address it goes without it, and the owners and admins are told once it went (fix round 1,
+  // EN652 m1: an email the gate blocks or the sender refuses raises nothing).
+  let footerMissing = false;
   if (channel === "email" && client.pack_key === FUNDING_PACK) {
     let footer: string | null;
     try {
@@ -216,12 +218,12 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     } catch (error) {
       throw new DbError("read the broker profile", (error as { code?: string }).code);
     }
-    const footedOut = footedEmail(out.body, footer, PURPOSE);
-    const footedStored = footedEmail(stored.body, footer, PURPOSE);
-    if (!footedOut.ok || !footedStored.ok) return refused("FN001");
-    if (footedOut.warn) await tellFooterMissing(db, to.clientId, Date.now());
-    out = { ...out, body: footedOut.body };
-    stored = { ...stored, body: footedStored.body };
+    const footed = footedEmail(out.body, footer, PURPOSE);
+    if (!footed.ok) return refused(footed.code);
+    footerMissing = footed.warn;
+    const tail = footed.body.slice(out.body.length); // the footer paragraph, or nothing: the stored copy (its masks kept) ends the same
+    out = { ...out, body: footed.body };
+    stored = { ...stored, body: `${stored.body}${tail}` };
   }
 
   const send = {
@@ -325,6 +327,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     // only a send that may have gone is unknown, and it is never sent again; anything else was refused, so nothing went
     return finish(db, messageId, kind === "unknown" ? "unknown" : "failed", null, kind === "auth" ? "CONNECTION_INVALID" : code);
   }
+  if (footerMissing) await tellFooterMissing(db, to.clientId, Date.now()); // it went without the footer
   return finish(db, messageId, "sent", providerId, null);
 }
 

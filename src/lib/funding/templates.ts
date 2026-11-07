@@ -49,6 +49,16 @@ const fill = (text: string, values: Record<string, string>): string =>
     return value;
   });
 
+// Fix round 1 (EN652, review I1): whether a typed {when} is a time exactly as formatDateTime writes it ("Nov 9, 2026, 9:00 AM CST", with
+// an ordinary, no-break or narrow no-break space before AM or PM, as ICU versions differ). The send texts an appointment reminder only
+// then (src/lib/connectors/client-messages.ts): {when} is typed into the queued row, so any other words (an offer, an amount, a link)
+// go by email.
+// ponytail: the zone names are the ones en-US writes for every IANA zone (the US and Canada abbreviations, UTC, GMT and GMT offsets);
+// another ICU's name for a zone sends the reminder by email instead.
+const WHEN =
+  /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[1-9]|[12]\d|3[01]), \d{4}, (?:[1-9]|1[0-2]):[0-5]\d[   ](?:AM|PM) (?:A[DS]T|AK[DS]T|C[DS]T|E[DS]T|HA[DS]T|HST|M[DS]T|P[DS]T|UTC|GMT(?:[+-](?:[1-9]|1[0-4])(?::[0-5]\d)?)?)$/;
+export const isFormattedWhen = (value: string): boolean => WHEN.test(value);
+
 export const renderTemplate = (key: TemplateKey, values: Record<string, string>): { subject: string; body: string } => ({
   subject: fill(CLIENT_TEMPLATES[key].subject, values),
   body: fill(CLIENT_TEMPLATES[key].body, values),

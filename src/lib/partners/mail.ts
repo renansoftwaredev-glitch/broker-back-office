@@ -1,5 +1,6 @@
 import "server-only";
 import { appUrl } from "@/lib/app-url";
+import { footedPlain, tellFooterMissing } from "@/lib/funding/footer";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -41,7 +42,13 @@ async function sendPlain(clientId: number, to: string, program: string, mail: { 
     const db = scopedDb(createAdminSupabase(), clientId);
     const { sender, replyTo } = await businessEmail(db);
     if (!sender) return { sent: false, code: "NO_EMAIL_SENDER" };
-    await sender.send({ clientId, to, subject: mail.subject, body: mail.body, fromName: program, ...(replyTo && { replyTo }) });
+    // Task F1-1 fix round 1 (EN652, review I2): a funding client's partner email ends with its footer (footedPlain, as the signing emails);
+    // with no address it still goes, and the owners and admins are told once it went
+    const { data, error } = await db.select("partner_programs", "clients!inner(name, pack_key)").maybeSingle();
+    if (error) throw Object.assign(new Error("Could not read the program's business"), { code: error.code });
+    const footed = await footedPlain(db, (data as { clients: { name: string; pack_key: string | null } } | null)?.clients, mail.body);
+    await sender.send({ clientId, to, subject: mail.subject, body: footed.body, fromName: program, ...(replyTo && { replyTo }) });
+    if (footed.warn) await tellFooterMissing(db, clientId, Date.now());
     return { sent: true };
   } catch (error) {
     const code = String((error as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);

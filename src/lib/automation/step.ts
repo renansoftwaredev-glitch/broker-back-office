@@ -1482,11 +1482,12 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     headers = { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
   }
   // Task F1-1 (funding spec §9, I7): a funding client's email ends with its footer. With no address on its broker profile a marketing email
-  // fails into its task (FN001) and any other goes without it, the owners and admins told once a day
+  // fails into its task (FN001) and any other goes without it, the owners and admins told once it went (fix round 1, EN652 m1)
+  let footerMissing = false;
   if (channel === "email" && ctx.client.packKey === FUNDING_PACK) {
     const footed = footedEmail(out.body, ctx.client.footer ?? null, purpose);
     if (!footed.ok) return fail(ctx, node, spec, footed.code, {}, { task: true, channel });
-    if (footed.warn) await tellFooterMissing(ctx.db, ctx.run.client_id, ctx.now, ctx.log);
+    footerMissing = footed.warn;
     out.body = footed.body;
   }
 
@@ -1580,6 +1581,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     }
     return providerFailed(ctx, node, { ...spec, delivery }, begun.step_run_id, connection, error, channel);
   }
+  if (footerMissing) await tellFooterMissing(ctx.db, ctx.run.client_id, ctx.now, ctx.log); // it went without the footer
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
 }
 

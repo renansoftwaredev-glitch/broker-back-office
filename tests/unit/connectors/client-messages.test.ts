@@ -89,7 +89,7 @@ const noText = { ok: false, code: "FUNDING_TEXT_NOT_ALLOWED", emailInstead: true
 test("the send carries the queued row's template key, by text and by email (§10: the gate's funding text rule)", async () => {
   const { db } = recordingDb();
   sent.answers.push(noText, { ok: true, status: "sent", messageId: 31 });
-  await sendClientMessage({ db, providers: {}, client: { ...client, footer: FOOTER } }, row({ template: "appointment_reminder", content_class: "appointment", values: { when: "Nov 9 at 10:00 AM" } }));
+  await sendClientMessage({ db, providers: {}, client: { ...client, footer: FOOTER } }, row({ template: "appointment_reminder", content_class: "appointment", values: { when: "Nov 9, 2026, 10:00 AM CST" } })); // formatDateTime's shape (EN652 I1)
   expect(sent.calls.map((m) => [m.channel, m.queuedTemplate])).toEqual([["sms", "appointment_reminder"], ["email", "appointment_reminder"]]);
 });
 

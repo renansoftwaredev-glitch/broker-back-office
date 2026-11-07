@@ -57,6 +57,20 @@ export async function loadFundingFooter(db: ScopedDb, client: { name: string; lo
 }
 
 /**
+ * A plain transactional email of this client with its footer, for the senders outside sendOneOff and the engine's email step (the signing
+ * and partner emails; fix round 1, EN652 I2). `client` is the email's client as the caller read it: any other pack's body comes back as it
+ * is and nothing more is read. `warn`: no address, so the caller tells the owners once the email went (tellFooterMissing; review m1).
+ */
+export async function footedPlain(db: ScopedDb, client: { name: string; pack_key: string | null } | null | undefined, body: string): Promise<{ body: string; warn: boolean }> {
+  if (client?.pack_key !== FUNDING_PACK) return { body, warn: false };
+  const location = await db.select("locations", "phone").order("id").limit(1).maybeSingle();
+  if (location.error) throw Object.assign(new Error("Could not read the business's phone"), { code: location.error.code });
+  const footer = await loadFundingFooter(db, { name: client.name, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null });
+  const out = footedEmail(body, footer, "transactional");
+  return out.ok ? { body: out.body, warn: out.warn } : { body, warn: false }; // a transactional email is never refused
+}
+
+/**
  * One alert a day [A] to each owner and admin of a funding client whose email went without the footer (FOOTER_MISSING, linked to Broker
  * profile). notification_add keeps one per key, so the day's key makes it once a day. A failure is logged by code and never stops the
  * email, which already may go.
