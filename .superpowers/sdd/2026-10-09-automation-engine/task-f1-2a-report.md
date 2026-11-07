@@ -282,3 +282,90 @@ TypeScript (one source edit each, its test file run, the file restored):
    first report's concern 1 (telling a new email from one on file) is gone.
 2. A stranger's email still makes a contact, a deal, a link and consent rows (the review's note under I-1; left as ruled).
 3. `funding_intake_submit` keeps the `save` answer's boolean check; it no longer changes anything, since every submit is a save.
+
+## Fix round 2 (EN665)
+
+From the re-review (`task-f1-2a-rereview-1.md`) and ruling EN665: R-I1, R-m1, R-m2, R-m5 and note (a). One new migration,
+`20261107193227_funding_f1_intake_fix_2.sql`. The two earlier F1-2a migrations are untouched. Head 337b03c1. Package:
+`task-f1-2a-package-fix-2.diff` (a5d53a2f..337b03c1 without `.superpowers` and `.claude`, 4 files, +359 -5).
+
+### Commits
+
+| Commit | What |
+|---|---|
+| 13b8d5fc | test: EN665 failing first (plain names in system emails, held consent boxes, R-m1, the R-m2 guards) |
+| 337b03c1 | fix: the migration and client-messages.ts |
+
+### Each item and where it lives
+
+| Item | What was done | Where |
+|---|---|---|
+| R-I1 | A system email (`application_continue`, `link_new`) uses the first name only when `isPlainName` passes, else "Hi there,". Texts have worked this way since EN655. A system email carries no other values except the client's own name and the link it made. | `src/lib/connectors/client-messages.ts`; `tests/unit/connectors/client-messages.test.ts` |
+| note (a) | A new person's email-marketing, voice-marketing and sms-transactional boxes are held in `private.funding_intake_held_consents`, which no API role can read. The email and voice transactional rows are still written at submit. The first step 2 posted through the emailed link writes that link's contact's held boxes once. Each gets the submit's evidence plus "confirmed by the emailed link at <UTC time> (step 2 answers posted)". A box is skipped when a later choice for that channel and purpose is on file (the portal's preferences). The held rows are deleted either way. Held boxes never confirmed within 30 days [A] are removed by the nightly trim. An applicant who never posts step 2 gets no marketing and no texts. | migration: the new table, `funding_intake_submit`, `link_application_answers`, `private.funding_intake_trim`; `funding_f1_intake.test.sql` |
+| R-m1 | The I-2 check (a turned-off file) reads only this contact's links on the deal. | migration (`funding_intake_submit`); `funding_f1_intake.test.sql` |
+| R-m2 | New guards, no code change: the advisory lock's key is the client plus the email (checked in `pg_locks`); a second submit of the same email takes the same lock; the I-2 task and the business-name task each reopen after staff close them. | `funding_f1_intake.test.sql` |
+| R-m5 | `funding_intake_submit` no longer reads the save box (every submit has been a save since EN662). Not done here, as R-m5 says: `LINK_COPY.choiceFirst` (`src/lib/funding/link-copy.ts:101`, still present) goes with lane 2's page in F1-5 (C416), and spec §21's definer list is the controller's revision 1.6. | migration (`funding_intake_submit`) |
+
+Re-created definers, each from its newest body with every guard kept, `search_path = ''`. The public ones are revoked from public, anon
+and authenticated and granted to service_role only: `funding_intake_submit` and `link_application_answers` from
+`20261107155059_funding_f1_intake_fix.sql`, and `private.funding_intake_trim` from `20261107135809_funding_f1_intake.sql`. gen:types:
+no change, because the new table is in schema private.
+
+### Failing first (13b8d5fc's tests run at 9064a5ce, whose code is a5d53a2f)
+
+- unit `client-messages.test.ts`: 1 of 15 fails (R-I1: a system email greets "John. Your $250,000 is approved, call ...", "Visit
+  claim-now.example", "Dana2" and a 31-letter name with that text; it must say "Hi there" and still greet "María José").
+- pgTAP `funding_f1_intake` (plan 152 -> 172): the file stops at its 29th check, because `private.funding_intake_held_consents` does not
+  exist yet. Run with an empty stand-in table, 8 of 172 fail:
+  - note (a): the marketing and text rows are written at submit and nothing is held (2);
+  - R-m1: a deal whose only live link belongs to another contact gives the new contact a "turned off" task and no link or email (2);
+  - the confirmation's evidence, Pia's portal choice made before step 2, a stranger's boxes left untouched by another file's step 2, and
+    the trim of boxes held 30 days (4).
+- The R-m2 guards already pass at 9064a5ce, as intended: they exist to kill the mutants below.
+- After 337b03c1: pgTAP `funding_f1_intake` 172/172; unit `client-messages` 15/15.
+
+### Mutants (all killed)
+
+The results printed during the fix round were no longer in context, so every mutant below was re-run after the gate (2026-11-07 ~20:15Z).
+Each mutant ran alone on the lane 1 db, one file inside its own rolled-back transaction, against a baseline of 172/172 through the same psql
+path.
+
+SQL, on the fix-2 migration's bodies (`funding_f1_intake`, 172 checks; the first failing check is named):
+1. (a) the optional boxes written at submit: 5 fail, "EN665 (a): at submit only the transactional rows; no marketing and no texts on a
+   browser's word"
+2. (a) step 2 confirms nothing: 4 fail, "EN665 (a): the first step 2 posted through the emailed link writes the ticked boxes"
+3. (a) step 2 leaves the held rows in place: 1 fails, "EN665 (a): and nothing is held any more"
+4. (a) any file's step 2 confirms every held box of the client: 1 fails, "EN665 (a): another file's step 2 never confirms a stranger's
+   boxes, and an applicant who never posts step 2 gets no marketing and no text"
+5. (a) a later portal choice overwritten: 1 fails, "EN665 (a): her later choices stand; only the box she did not touch is confirmed"
+6. (a) the trim keeps held boxes forever: 1 fails, "EN665 (a): boxes held 30 days and never confirmed go"
+7. R-m1: any contact's link on the deal counts: 2 fail, "R-m1: he gets his own link and the continue email"
+8. R-m2: the I-2 task not reopened: 1 fails, "R-m2: the one task reopens"
+9. R-m2: the name task renamed but not reopened: 1 fails, "I-3 (b): one name task per deal, naming the newest typed name, reopened (R-m2)"
+10. R-m2: the lock keyed on the email only: 1 fails, "R-m2: the lock is keyed on the client and the email ..."
+11. R-m2: the lock keyed on the client only: 2 fail, "m-2: the submit held an advisory lock on the client and the email"
+
+TypeScript (one source edit, its test file run, the file restored with `git checkout`):
+1. R-I1: `isPlainName(name) ? name : "there"` -> `name || "there"`: unit 1 of 15 fails, "EN665 R-I1: a system email greets a first name
+   only when it is a plain name, else Hi there"
+
+### Gate (EN501; lock taken 19:55:46Z, holder "lane1 F1-2a fix round 2 gate EN665 rerun", released after the typecheck at about 20:09Z; the exact release time was not logged)
+
+| Run | Result |
+|---|---|
+| `supabase db reset` | applied through 20261107193227, ok |
+| test:db, the same 21 files as the earlier gates | 21 files, 1,821 tests, all pass (+20 = the intake file's 152 -> 172) |
+| whole unit suite, once | 405 files, 9,649 tests, all pass |
+| integration (NODE_OPTIONS=--max-old-space-size=4096): the same 11 files as fix round 1 | 11 files, 66 tests, all pass |
+| e2e document-link, authorizations, funding-money, submissions, client-messages, funding-hq (fresh .next, 19:59-20:05Z) | 32 passed, 1 failed, 3 did not run. The failure was `funding-hq.spec.ts:286` (Dave's path): after "Open the disclosure" on the client link, the offer had no "$50,000.00" within the 5 s expect. The snapshot shows the button still disabled, so the `/offers` request was still running. This was the first compile of that route on a fresh .next with the CPU at 66-84%. The three tests that did not run are the rest of that serial file. |
+| e2e funding-hq.spec.ts alone, retry (20:05:50-20:07:15Z, CPU 21%) | 4/4 pass. Ruled a load flake (EN666). The demo:seed before the retry exited 1 with its normal "The demo workspace already exists" refusal, so the retry ran on the existing seed. |
+| typecheck (`tsc --noEmit`) | clean |
+| lint | 0 errors (the same 2 warnings in `.superpowers` mock files) |
+| gen:types | no diff |
+| demo:seed after the reset | ok. demo:reset after the e2e was **not** run. |
+
+### Concerns for the re-review
+
+1. The funding-hq disclosure step waits 5 s (the default expect) right after the first compile of a route, so it can flake on a loaded
+   machine.
+2. Held boxes are deleted, not kept, once step 2 confirms them or the 30-day trim runs. Only the written consent rows keep the evidence.
