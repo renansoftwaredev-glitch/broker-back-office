@@ -23,7 +23,8 @@ describe("the map", () => {
       }
       // the map names no stage the pack does not have
       for (const phase of PHASES) for (const s of PHASE_STAGES[key][phase]) expect(stages.map((x) => x.key), s).toContain(s);
-      expect(stages.filter((s) => s.kind === "lost")).toHaveLength(3);
+      // business_funding also has Did not finish (F1-2a)
+      expect(stages.filter((s) => s.kind === "lost")).toHaveLength(key === "business_funding" ? 4 : 3);
     });
   }
 
