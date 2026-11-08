@@ -458,6 +458,7 @@ const EVENT_WORDS: Record<string, string> = {
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
   handed_off: "Handed to someone else", // Task 87
+  portal: "Signed in the portal, no email sent", // Task F1-2d (m8): the request made where the applicant signs
 };
 
 const utc = (at: Date) => `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;

@@ -1,0 +1,42 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { type ApplicationContact, applicationAnswers, applicationPdf } from "./application-pdf";
+
+// The application's answers as the deal holds them now, read through the client's scopedDb (Task F1-2d): the portal's sign route, the
+// staff send and the deal page's read all read them the same way, so the same answers make the same document whoever asks (the last 4 of
+// an identity number is read here whatever the member's own vault grant: the PDF is the applicant's, F12). Nothing here logs an answer.
+
+const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
+const CONTACT = "id, first_name, last_name, email, phone, custom, company_id";
+type ContactRow = ApplicationContact & { company_id: number | null };
+
+/** The deal's application as a PDF, with the hex SHA-256 of its bytes and its page count. */
+export async function composeApplication(db: ScopedDb, opportunityId: number, business: string): Promise<{ bytes: Uint8Array; sha256: string; pages: number }> {
+  const deal = await db.select("opportunities", "contact_id, custom").eq("id", opportunityId).maybeSingle();
+  if (deal.error || !deal.data) throw failure("read the application's deal", deal.error?.code ?? "NOT_FOUND");
+  const { contact_id: contactId, custom } = deal.data as { contact_id: number | null; custom: Record<string, unknown> | null };
+  const applicant = await db.select("contacts", CONTACT).eq("id", contactId as number).maybeSingle();
+  if (applicant.error || !applicant.data) throw failure("read the applicant", applicant.error?.code ?? "NOT_FOUND");
+  const person = applicant.data as ContactRow;
+  let company: { name: string; custom: Record<string, unknown> | null } | null = null;
+  let others: ContactRow[] = [];
+  if (person.company_id !== null) {
+    const [firm, people] = await Promise.all([
+      db.select("companies", "name, custom").eq("id", person.company_id).maybeSingle(),
+      db.select("contacts", CONTACT).eq("company_id", person.company_id).neq("id", person.id).order("id"),
+    ]);
+    if (firm.error || people.error) throw failure("read the application's business", (firm.error ?? people.error)?.code);
+    company = firm.data as typeof company;
+    others = (people.data ?? []) as ContactRow[];
+  }
+  const values = await db
+    .select("vault_values", "contact_id, kind, last4")
+    .in("contact_id", [person.id, ...others.map((k) => k.id)])
+    .in("kind", ["ssn", "itin", "ein"])
+    .is("disposed_at", null);
+  if (values.error) throw failure("read the numbers on file", values.error.code);
+  const answers = applicationAnswers({ deal: { custom }, applicant: person, company, others, values: (values.data ?? []) as { contact_id: number; kind: string; last4: string }[] });
+  const { bytes, pages } = await applicationPdf(answers, business);
+  return { bytes, sha256: createHash("sha256").update(bytes).digest("hex"), pages };
+}

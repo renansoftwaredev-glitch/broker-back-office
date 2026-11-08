@@ -127,6 +127,10 @@ const ALLOWED = [
   // only through the intake definers (funding_intake_view, funding_intake_take, funding_intake_submit, which take the page's slug and decide
   // everything) and the page's footer through scopedDb; the send route calls that file. The portal's new routes are under /d/** above.
   "src/lib/funding/intake-server.ts",
+  // Task F1-2d (funding spec §12): the staff send of the application and the deal page's read of it. The deal is read with the member's own
+  // session (row-level security) and funding_application_send checks signing_create's rules; only then does scopedDb read the answers,
+  // issue the signer's link and send signing's own email, for that client only. The portal's sign route is under /d/** above.
+  "src/lib/actions/applications.ts",
   // Task R6a-2: the outreach worker runs without a user (pg_cron, the worker secret). Its route hands the service role to the job registry;
   // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
   // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS

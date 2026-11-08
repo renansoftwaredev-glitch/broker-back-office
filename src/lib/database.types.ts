@@ -3793,14 +3793,14 @@ isOneToOne: false
                   ]
                 },"signing_requests": {
                   Row: {
-                    "client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
+                    "client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose": string | null,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
+                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose"?: string | null,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Update: {
-                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
+                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"purpose"?: string | null,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Relationships: [
                     {
@@ -5397,6 +5397,9 @@ isOneToOne: false
 "find_shared_contact":
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
                            },
+"funding_application_send":
+{ Args: { "p_client_id": number,"p_document_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_page_count": number,"p_sha256": string }; Returns: number
+                           },
 "funding_files":
 { Args: { "p_client_id"?: number }; Returns: {
               "client_id": number,"closed_on": string,"created_on": string,"decided": boolean,"docs_complete_at": string,"docs_received": number,"docs_requested": number,"entered_stage_at": string,"follow_up_due_at": string,"funded_cents": number,"funded_on": string,"link_created_at": string,"name": string,"offer_chosen": boolean,"offer_expires_on": string,"opportunity_id": number,"overdue_stips": number,"pipeline_key": string,"stage_kind": string,"stage_name": string,"time_zone": string,"today": string
@@ -5545,6 +5548,14 @@ isOneToOne: false
                            },
 "link_application_answers":
 { Args: { "p_answers": Json,"p_client_id": number,"p_step": number,"p_token_hash": string }; Returns: undefined
+                           },
+"link_application_document_begin":
+{ Args: { "p_client_id": number,"p_kek_version": string,"p_size": number,"p_token_hash": string,"p_wrapped_key": string }; Returns: {
+              "id": number,"storage_path": string
+            }[]
+                           },
+"link_application_sign":
+{ Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_sha256": string,"p_token_hash": string }; Returns: Json
                            },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
