@@ -28,6 +28,7 @@ export const LINK_COPY = {
   authorizationLead: "Read each box. Tick it only if you agree.",
   applicationLead: "Check these figures before you agree:",
   notConditional: "Agreeing is not a condition of purchase.",
+  // shortcut: no longer shown (C416); kept only while lane 1's tests/unit/funding/offers.test.ts names it, dropped with that test's C416 update
   offerDisclosureLead: "Read this offer's disclosure before its figures:",
   chooseOffer: "I choose this offer",
   declineOffer: "Not for me",
@@ -36,7 +37,7 @@ export const LINK_COPY = {
   // Task 12: the page's metadata (its link preview), its 404 and error pages, and the upload and authorization steps
   title: "Documents",
   description: "Your document checklist.",
-  notActive: "Link not active",
+  notActive: "This link has expired.",
   loadFailed: "This page could not be loaded. Try again in a minute.",
   tryAgain: "Try again",
   uploadHelpLetter: "A letter may also be a plain text file.",
@@ -85,10 +86,10 @@ export const LINK_COPY = {
   feeOfFunded: "of the amount funded",
   feeOfNet: "of the amount paid out to you",
   feeAfterFunding: "billed only after that deal is funded",
-  // Task 25: the client's offers. The disclosure comes first (FR48), then the lender's figures, each as the lender states it; total cost is
-  // the one figure worked out here, labelled as such. The labels suit a merchant cash advance or revenue-based offer as well as a loan:
-  // no figure is called interest or an APR, and holdback and rate are the lender's own words (carry 7).
-  openDisclosure: "Open the disclosure",
+  // Task 25: the client's offers, each figure as the lender states it; total cost is the one figure worked out here, labelled as such. The
+  // labels suit a merchant cash advance or revenue-based offer as well as a loan: no figure is called interest or an APR, and holdback and
+  // rate are the lender's own words (carry 7). An attached disclosure is there to view, never first, and choosing never waits on it (C416).
+  openDisclosure: "View the lender's disclosure",
   disclosureTab: "Open the disclosure in a new tab",
   disclosureFrame: "The lender's disclosure",
   disclosureFailed: "The disclosure could not be opened. Please try again.",
@@ -98,7 +99,6 @@ export const LINK_COPY = {
   chosen: "You chose this offer.",
   declinedOffer: "You said this offer is not for you.",
   choiceFailed: "Your choice was not saved. Please try again.",
-  choiceFirst: "Open the disclosure first, then choose.",
   choiceOnce: "Your choice for this offer is already recorded.",
   notStated: "not stated",
   notComputed: "cannot be worked out: a figure it needs is not stated",
@@ -118,4 +118,33 @@ export const LINK_COPY = {
   figureCollateral: "Collateral or lien (UCC)",
   figureExpires: "Offer expires on",
   figureTotalCost: "Total cost (computed)",
+  // Task F1-5a (funding spec §13.1, §13.2, §13.6): the dead link's new-link request, a link with nothing asked (EN673 (6)), the closing
+  // line's count ({received} and {total} are filled in by portal.ts) and the footer: Email and text preferences, and Close my file
+  newLinkLead: "A new link goes only to the email we have on file.",
+  newLinkButton: "Email me a new link",
+  newLinkSentTitle: "Check your email",
+  newLinkSent: "If we can send a new link, it is on its way to the email we have on file. It can take a few minutes, and it may land in spam.",
+  newLinkFailed: "Your request did not go through. Please try again.",
+  nothingAsked: "Nothing to do here right now. We will email you when we need something.",
+  receivedOne: "We received your document",
+  receivedAll: "We received all {total} of your documents",
+  receivedSome: "We received {received} of your {total} documents",
+  notShownOne: "for your privacy it is not shown here again.",
+  notShownMany: "for your privacy they are not shown here again.",
+  preferences: "Email and text preferences",
+  preferencesLead: "Choose yes or no for each.",
+  prefEmail: "Emails about other funding options for your business",
+  prefTexts: "Texts about your file",
+  preferencesSave: "Save my preferences",
+  preferencesSaved: "Your preferences were saved.",
+  preferencesChoose: "Choose yes or no for each, then save.",
+  preferencesFailed: "Your preferences were not saved. Please try again.",
+  closeFile: "Close my file",
+  closeTitle: "Close your file?",
+  closeBody: "We stop all requests and reminders. You can apply again any time.",
+  closeConfirm: "Yes, close my file",
+  closeKeep: "Keep my file open",
+  closeFailed: "Your file was not closed. Please try again.",
+  closedTitle: "Your file is closed.",
+  closedBody: "We stopped all requests and reminders. You can apply again any time.",
 } as const;

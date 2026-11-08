@@ -74,6 +74,7 @@ const EVENT_WORDS: Record<string, string> = {
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
   handed_off: "Handed to someone else", // Task 87
+  portal: "Signed in the portal, no email sent", // an application signed inside the client's funding file (funding spec §12, C423)
 };
 
 /** The device in a few words: the browser's own text, cut to 80 characters (it is what the signer's browser sent). */

@@ -1,0 +1,209 @@
+"use client";
+
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { LINK_COPY } from "@/lib/funding/link-copy";
+import { post } from "./link-post";
+
+// The client's funding file, its footer and its dead-link request (Task F1-5a, funding spec §13.1, §13.2 item 5, §13.6): the broker footer
+// line, Email and text preferences (saved by link_preferences_set as built; the boxes held from step 1 come with F1-4, EN673 (4)) and Close
+// my file, asked first in a modal dialog. Every word is LINK_COPY's.
+
+// Phone action buttons are 44 px tall and full width; 36 px from the small breakpoint up.
+const ACTION = "max-sm:h-11 max-sm:w-full";
+
+const QUESTIONS = [
+  { name: "email-marketing", legend: LINK_COPY.prefEmail },
+  { name: "texts", legend: LINK_COPY.prefTexts },
+] as const;
+
+// Each choice is its own question, yes or no, and nothing is chosen for the client: the page does not read what is on record yet (F1-5b),
+// so a save never states a choice the client did not make.
+function Preferences({ open }: { open: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
+  const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const unanswered = QUESTIONS.filter((q) => form.get(q.name) === null).map((q) => q.name);
+    setMissing(new Set(unanswered));
+    if (unanswered.length > 0) {
+      setResult({ text: LINK_COPY.preferencesChoose, error: true });
+      formRef.current?.querySelector<HTMLInputElement>(`input[name="${unanswered[0]}"]`)?.focus();
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    const answer = await post("/preferences", { emailMarketing: form.get("email-marketing") === "yes", texts: form.get("texts") === "yes" }, LINK_COPY.preferencesFailed);
+    setBusy(false);
+    setResult(answer.ok ? { text: LINK_COPY.preferencesSaved, error: false } : { text: answer.message, error: true });
+  }
+
+  return (
+    <div id="link-preferences" hidden={!open} className="card flex flex-col gap-4 p-4 sm:p-5">
+      <h2 className="section-title">{LINK_COPY.preferences}</h2>
+      <form ref={formRef} id="link-preferences-form" method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+        <p className="text-sm">{LINK_COPY.preferencesLead}</p>
+        {QUESTIONS.map((q) => (
+          <fieldset
+            key={q.name}
+            role="radiogroup"
+            aria-invalid={missing.has(q.name) ? true : undefined}
+            aria-describedby="link-preferences-status"
+            className="flex flex-col gap-1"
+          >
+            <legend className="text-sm font-medium">{q.legend}</legend>
+            <div className="flex flex-wrap gap-x-6">
+              {(["yes", "no"] as const).map((value) => (
+                <label key={value} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8">
+                  <input
+                    type="radio"
+                    name={q.name}
+                    value={value}
+                    className="size-5 shrink-0"
+                    onChange={() => setMissing((was) => new Set([...was].filter((n) => n !== q.name)))}
+                  />
+                  {value === "yes" ? LINK_COPY.yes : LINK_COPY.no}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ))}
+        <div>
+          <Button type="submit" disabled={busy} className={ACTION}>
+            {LINK_COPY.preferencesSave}
+          </Button>
+        </div>
+        <p id="link-preferences-status" role="status" className={result?.error ? "text-sm text-destructive" : "text-sm font-medium"}>
+          {result?.text}
+        </p>
+      </form>
+    </div>
+  );
+}
+
+// Close my file (§13.6): the dialog asks first and starts on the button that keeps the file open (the first one in it: a modal dialog
+// focuses its first control); Escape and Keep my file open close it and give focus back to Close my file. On yes the file closes and the page says so (the caller moves focus there).
+function CloseFile({ onClosed }: { onClosed: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function openDialog() {
+    setError(null);
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+  }
+
+  async function onConfirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const answer = await post("/close", { confirm: true }, LINK_COPY.closeFailed);
+    setBusy(false);
+    if (!answer.ok) return setError(answer.message);
+    dialog.current?.close();
+    onClosed();
+  }
+
+  return (
+    <>
+      <Button type="button" variant="outline" onClick={openDialog} className={ACTION}>
+        {LINK_COPY.closeFile}
+      </Button>
+      <dialog
+        ref={dialog}
+        aria-labelledby="link-close-title"
+        aria-describedby="link-close-body"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-popover p-5 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+      >
+        <form method="post" onSubmit={onConfirm} noValidate className="flex flex-col gap-4">
+          <h2 id="link-close-title" className="font-heading text-xl leading-7 font-semibold">
+            {LINK_COPY.closeTitle}
+          </h2>
+          <p id="link-close-body" className="text-sm">
+            {LINK_COPY.closeBody}
+          </p>
+          <p role="status" className="text-sm text-destructive">
+            {error}
+          </p>
+          <div className="flex flex-wrap gap-3 max-sm:flex-col">
+            <Button type="button" variant="outline" onClick={() => dialog.current?.close()} className={ACTION}>
+              {LINK_COPY.closeKeep}
+            </Button>
+            <Button type="submit" variant="destructive" disabled={busy} className={ACTION}>
+              {LINK_COPY.closeConfirm}
+            </Button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}
+
+/** The footer: the broker footer line when the profile has an address; preferences and Close my file (only on a link with a deal) while the file is open. */
+export function PortalFooter({ line, canClose, closed, onClosed }: { line: string | null; canClose: boolean; closed: boolean; onClosed: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <footer className="flex flex-col gap-4 border-t border-border pt-6">
+      {!closed && (
+        <div className="flex flex-wrap gap-3 max-sm:flex-col">
+          <Button type="button" variant="outline" aria-expanded={open} aria-controls="link-preferences" onClick={() => setOpen((was) => !was)} className={ACTION}>
+            {LINK_COPY.preferences}
+          </Button>
+          {canClose && <CloseFile onClosed={onClosed} />}
+        </div>
+      )}
+      {!closed && <Preferences open={open} />}
+      {line && <p className="meta">{line}</p>}
+    </footer>
+  );
+}
+
+/** Email me a new link (§13.1), on the dead-link page: the same answer whether or not anything was sent, so it says nothing about the link. */
+export function NewLinkRequest() {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (sent) statusRef.current?.focus(); // the button that had focus goes away
+  }, [sent]);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const answer = await post("/new-link", {}, LINK_COPY.newLinkFailed);
+    setBusy(false);
+    if (!answer.ok) return setError(answer.message);
+    setSent(true);
+  }
+
+  return (
+    <div className="mt-4 flex flex-col gap-4">
+      {!sent && (
+        <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+          <p>{LINK_COPY.newLinkLead}</p>
+          <div>
+            <Button type="submit" disabled={busy} className={ACTION}>
+              {LINK_COPY.newLinkButton}
+            </Button>
+          </div>
+        </form>
+      )}
+      <div ref={statusRef} tabIndex={-1} role="status" className="flex flex-col gap-1">
+        {sent ? (
+          <>
+            <h2 className="section-title">{LINK_COPY.newLinkSentTitle}</h2>
+            <p>{LINK_COPY.newLinkSent}</p>
+          </>
+        ) : (
+          error && <p className="text-sm text-destructive">{error}</p>
+        )}
+      </div>
+    </div>
+  );
+}

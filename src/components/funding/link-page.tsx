@@ -1,40 +1,26 @@
 "use client";
 
-import { type FormEvent, useRef, useState } from "react";
+import { FileText } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
+import { receivedLine } from "@/lib/funding/portal";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import type { OfferView } from "@/lib/funding/offers";
 import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
 import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
+import { post } from "./link-post";
+import { PortalFooter } from "./portal-footer";
 
 // The client's half of the document link (/d/<token>, Funding Task 12): the link's steps (Task 36), each authorization as its own box under
-// one Confirm, then what is needed, with an upload for each open item, then the offers, in the steps' order. Every word comes from
-// LINK_COPY or the records (FC32): a failure, Storage's and the network's included,
-// shows one of the page's own strings, never the error's text. The routes are posted to under the page's own path, so the token is not
-// a prop. Uploaded files are never shown back; the one file the page shows is an offer's disclosure (Task 25), opened from the vault.
+// one Confirm, then what is needed, with an upload for each open item, then the offers, in the steps' order; then the closing line's count
+// and the footer (Task F1-5a). A link with nothing asked says so instead (EN673 (6)). Every word comes from LINK_COPY or the records (FC32):
+// a failure, Storage's and the network's included, shows one of the page's own strings, never the error's text (link-post.ts). Uploaded
+// files are never shown back; the one file the page shows is an offer's disclosure (Task 25), opened from the vault.
 
-const COPY = new Set<unknown>(Object.values(LINK_COPY));
-
-// POSTs JSON to a route of this link. A 404 is a dead link; a 400 carries one of the page's own strings; anything else is `failed`.
-async function post(route: string, body: unknown, failed: string): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; message: string }> {
-  let response: Response;
-  try {
-    response = await fetch(`${window.location.pathname.replace(/\/+$/, "")}${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-    });
-  } catch {
-    return { ok: false, message: LINK_COPY.network };
-  }
-  if (response.ok) return { ok: true, data: (await response.json()) as Record<string, unknown> };
-  if (response.status === 404) return { ok: false, message: LINK_COPY.unavailable };
-  const error = response.status === 400 ? ((await response.json().catch(() => null)) as { error?: unknown } | null)?.error : null;
-  return { ok: false, message: COPY.has(error) ? (error as string) : failed };
-}
+// Phone action buttons are 44 px tall (funding spec §17.7); 36 px from the small breakpoint up.
+const ACTION = "max-sm:h-11";
 
 const STATUS: Record<LinkDocument["status"], string> = {
   needed: LINK_COPY.statusNeeded,
@@ -129,13 +115,13 @@ function DocumentItem({ item, onUploaded }: { item: LinkDocument; onUploaded: ()
             accept={item.plainText ? ".pdf,.jpg,.jpeg,.png,.heic,.txt" : ".pdf,.jpg,.jpeg,.png,.heic"}
             aria-describedby={`${id}-status ${id}-help`}
             aria-invalid={error ? true : undefined}
-            className="block w-full min-w-0 text-sm file:mr-3 file:min-h-9 file:rounded-md file:border file:border-border file:bg-card file:px-3 file:text-sm file:font-medium aria-invalid:text-destructive"
+            className="block w-full min-w-0 text-sm file:mr-3 file:min-h-9 max-sm:file:min-h-11 file:rounded-md file:border file:border-border file:bg-card file:px-3 file:text-sm file:font-medium aria-invalid:text-destructive"
           />
           <p id={`${id}-help`} className="meta">
             {item.plainText ? `${LINK_COPY.uploadHelp} ${LINK_COPY.uploadHelpLetter}` : LINK_COPY.uploadHelp}
           </p>
           <div>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy} className={ACTION}>
               {LINK_COPY.uploadButton}
               <span className="sr-only">{` ${item.title}`}</span>
             </Button>
@@ -259,7 +245,7 @@ function Authorizations({ boxes, agreed, onAgreed }: { boxes: LinkAuthorization[
         ))}
         {open.length > 0 && (
           <div>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy} className={ACTION}>
               {LINK_COPY.confirm}
             </Button>
           </div>
@@ -272,19 +258,18 @@ function Authorizations({ boxes, agreed, onAgreed }: { boxes: LinkAuthorization[
   );
 }
 
-// One published offer (Task 25, FR48): an offer with a disclosure shows the disclosure first, and its figures and the choice only once
-// the client opened it (the database also refuses a choice before that). The disclosure is unsealed here, from a 60-second URL, and shown
-// in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the lender.
+// One published offer (Task 25): the lender's figures and the choice at once. A disclosure staff attached is there to view, never first, and
+// choosing never waits on it (C416, EN661 m-7; EN642: the lender sends its own). The disclosure is unsealed here, from a 60-second URL, and
+// shown in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the
+// lender.
 function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void }) {
   const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
-  const [figures, setFigures] = useState(offer.figures); // an offer with a disclosure gets them with the disclosure (fix round 1, M10)
   const [choice, setChoice] = useState(offer.choice);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const picked = useRef<"accepted" | "declined">("accepted");
   const titleRef = useRef<HTMLHeadingElement>(null);
   const id = `offer-${offer.id}`;
-  const figuresShown = !offer.hasDisclosure || disclosure !== null || choice !== null;
 
   async function openDisclosure() {
     setBusy(true);
@@ -292,13 +277,12 @@ function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "
     try {
       const answer = await post("/offers", { offerId: offer.id, action: "disclosure" }, LINK_COPY.disclosureFailed);
       if (!answer.ok) return setError(answer.message);
-      const { url, key, context, figures: sent } = answer.data as { url: string; key: string; context: string; figures: OfferView["figures"] };
+      const { url, key, context } = answer.data as { url: string; key: string; context: string };
       const file = await fetch(url, { cache: "no-store" });
       if (!file.ok) return setError(LINK_COPY.disclosureFailed);
       const plain = await unseal(fromBase64(key), new Uint8Array(await file.arrayBuffer()), fromBase64(context));
       const type = sniffType(plain.subarray(0, 16)) ?? "application/octet-stream";
       setDisclosure({ url: URL.createObjectURL(new Blob([plain as Uint8Array<ArrayBuffer>], { type })), type });
-      setFigures(sent);
     } catch {
       setError(LINK_COPY.disclosureFailed); // never the network's or the crypto's own text
     } finally {
@@ -328,9 +312,29 @@ function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "
       </h3>
       {/* fix round 1, M8: an expired offer only says so; the link takes no choice on it */}
       {offer.expired && <p className="text-sm">{LINK_COPY.offerExpired}</p>}
+      {!offer.expired && (
+        <>
+          <Lines lines={offer.figures} />
+          <p className="meta">{LINK_COPY.computedNote}</p>
+        </>
+      )}
+      {!offer.expired && choice === null && (
+        <form method="post" onSubmit={onChoose} noValidate className="flex flex-col gap-2">
+          <p className="text-sm">{LINK_COPY.lenderAcceptance}</p>
+          <div className="flex flex-wrap gap-3 max-sm:flex-col">
+            <Button type="submit" disabled={busy} onClick={() => (picked.current = "accepted")} className={ACTION}>
+              {LINK_COPY.chooseOffer}
+              <span className="sr-only">{`: ${offer.lender}`}</span>
+            </Button>
+            <Button type="submit" variant="outline" disabled={busy} onClick={() => (picked.current = "declined")} className={ACTION}>
+              {LINK_COPY.declineOffer}
+              <span className="sr-only">{`: ${offer.lender}`}</span>
+            </Button>
+          </div>
+        </form>
+      )}
       {!offer.expired && offer.hasDisclosure && (
         <div className="flex flex-col gap-2">
-          <p className="text-sm">{LINK_COPY.offerDisclosureLead}</p>
           {disclosure ? (
             <>
               {disclosure.type === "application/pdf" && <iframe src={disclosure.url} title={LINK_COPY.disclosureFrame} className="h-[70vh] w-full rounded-md border" />}
@@ -344,34 +348,14 @@ function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "
             </>
           ) : (
             <div>
-              <Button type="button" disabled={busy} onClick={openDisclosure}>
+              <Button type="button" variant="link" disabled={busy} onClick={openDisclosure} className={`px-0 ${ACTION}`}>
+                <FileText aria-hidden="true" />
                 {LINK_COPY.openDisclosure}
                 <span className="sr-only">{`: ${offer.lender}`}</span>
               </Button>
             </div>
           )}
         </div>
-      )}
-      {!offer.expired && figuresShown && (
-        <>
-          <Lines lines={figures} />
-          <p className="meta">{LINK_COPY.computedNote}</p>
-        </>
-      )}
-      {!offer.expired && figuresShown && choice === null && (
-        <form method="post" onSubmit={onChoose} noValidate className="flex flex-col gap-2">
-          <p className="text-sm">{LINK_COPY.lenderAcceptance}</p>
-          <div className="flex flex-wrap gap-3">
-            <Button type="submit" disabled={busy} onClick={() => (picked.current = "accepted")}>
-              {LINK_COPY.chooseOffer}
-              <span className="sr-only">{`: ${offer.lender}`}</span>
-            </Button>
-            <Button type="submit" variant="outline" disabled={busy} onClick={() => (picked.current = "declined")}>
-              {LINK_COPY.declineOffer}
-              <span className="sr-only">{`: ${offer.lender}`}</span>
-            </Button>
-          </div>
-        </form>
       )}
       <p role="status" className={error ? "text-sm text-destructive" : "text-sm font-medium"}>
         {error ?? (choice === "accepted" ? LINK_COPY.chosen : choice === "declined" ? LINK_COPY.declinedOffer : "")}
@@ -395,48 +379,81 @@ function Steps({ steps }: { steps: { label: string; done: boolean }[] }) {
   );
 }
 
-export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "documents" | "authorizations" | "offers">) {
+// After Close my file the link's routes answer no more (§13.6), so the page says only that the file is closed, and focus moves there.
+function Closed() {
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => titleRef.current?.focus(), []);
+  return (
+    <section aria-labelledby="link-closed" className="flex flex-col gap-2">
+      <h2 ref={titleRef} id="link-closed" tabIndex={-1} className="section-title">
+        {LINK_COPY.closedTitle}
+      </h2>
+      <p>{LINK_COPY.closedBody}</p>
+    </section>
+  );
+}
+
+/** `empty`: the link asks nothing (portal.ts nothingAsked); `footer`: the broker footer line; `canClose`: the link has a deal to close. */
+export function LinkPage({
+  documents,
+  authorizations,
+  offers,
+  empty = false,
+  footer = null,
+  canClose = false,
+}: Pick<LinkView, "documents" | "authorizations" | "offers"> & { empty?: boolean; footer?: string | null; canClose?: boolean }) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
   const [choices, setChoices] = useState<ReadonlyMap<number, OfferView["choice"]>>(() => new Map(offers.map((offer) => [offer.id, offer.choice])));
+  const [closed, setClosed] = useState(false);
   // fix round 1, M3: Agree counts only the boxes the client can agree to here (a box the page cannot say in full is not one); the offer step
   // is done once an offer is chosen, or once none is left open (each declined or expired)
   const choiceOf = (offer: OfferView) => choices.get(offer.id) ?? null;
+  const received = (item: LinkDocument) => item.status === "received" || item.status === "accepted" || uploaded.has(item.requestId);
+  const closing = receivedLine(documents.filter(received).length, documents.length);
   const steps = [
     ...(authorizations.length > 0 ? [{ label: LINK_COPY.stepAgree, done: authorizations.every((box) => !box.scope || agreed.has(box.requestId)) }] : []),
-    ...(documents.length > 0
-      ? [{ label: LINK_COPY.stepUpload, done: documents.every((item) => item.status === "received" || item.status === "accepted" || uploaded.has(item.requestId)) }]
-      : []),
+    ...(documents.length > 0 ? [{ label: LINK_COPY.stepUpload, done: documents.every(received) }] : []),
     ...(offers.length > 0
       ? [{ label: LINK_COPY.stepOffer, done: offers.some((offer) => choiceOf(offer) === "accepted") || offers.every((offer) => offer.expired || choiceOf(offer) !== null) }]
       : []),
   ];
   return (
     <div className="mt-6 flex flex-col gap-10">
-      <Steps steps={steps} />
-      {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={(ids) => setAgreed((was) => new Set([...was, ...ids]))} />}
-      {documents.length > 0 && (
-        <section aria-labelledby="link-needed" className="flex flex-col gap-4">
-          <h2 id="link-needed" className="section-title">
-            {LINK_COPY.needed}
-          </h2>
-          <ul className="flex flex-col gap-3">
-            {documents.map((item) => (
-              <DocumentItem key={item.requestId} item={item} onUploaded={() => setUploaded((was) => new Set([...was, item.requestId]))} />
-            ))}
-          </ul>
-        </section>
+      {closed ? (
+        <Closed />
+      ) : empty ? (
+        <p className="text-lg">{LINK_COPY.nothingAsked}</p>
+      ) : (
+        <>
+          <Steps steps={steps} />
+          {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={(ids) => setAgreed((was) => new Set([...was, ...ids]))} />}
+          {documents.length > 0 && (
+            <section aria-labelledby="link-needed" className="flex flex-col gap-4">
+              <h2 id="link-needed" className="section-title">
+                {LINK_COPY.needed}
+              </h2>
+              <ul className="flex flex-col gap-3">
+                {documents.map((item) => (
+                  <DocumentItem key={item.requestId} item={item} onUploaded={() => setUploaded((was) => new Set([...was, item.requestId]))} />
+                ))}
+              </ul>
+            </section>
+          )}
+          {offers.length > 0 && (
+            <section aria-labelledby="link-offers" className="flex flex-col gap-4">
+              <h2 id="link-offers" className="section-title">
+                {LINK_COPY.offers}
+              </h2>
+              {offers.map((offer) => (
+                <OfferItem key={offer.id} offer={offer} onChosen={(choice) => setChoices((was) => new Map([...was, [offer.id, choice]]))} />
+              ))}
+            </section>
+          )}
+          {closing && <p className="meta">{closing}</p>}
+        </>
       )}
-      {offers.length > 0 && (
-        <section aria-labelledby="link-offers" className="flex flex-col gap-4">
-          <h2 id="link-offers" className="section-title">
-            {LINK_COPY.offers}
-          </h2>
-          {offers.map((offer) => (
-            <OfferItem key={offer.id} offer={offer} onChosen={(choice) => setChoices((was) => new Map([...was, [offer.id, choice]]))} />
-          ))}
-        </section>
-      )}
+      <PortalFooter line={footer} canClose={canClose} closed={closed} onClosed={() => setClosed(true)} />
     </div>
   );
 }
