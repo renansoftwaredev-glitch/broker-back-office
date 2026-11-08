@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(54);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -605,6 +605,31 @@ select doesnt_match(pg_temp.plan(format($q$
     and private.funding_custom_date(o.custom, 'funded_on') between current_date - 30 and current_date $q$, (select b from fx), (select b from fx))),
   'Seq Scan on (opportunities|commissions)',
   'commissions by client and funded date: deals and commissions read through indexes among 21,000 commissions');
+
+-- ---------------------------------------------------------------- C439 (F1-2c re-review 2, R2-M1): a stuck file with no stage clock
+
+-- An open deal dated tomorrow (a member's direct insert or an import can carry one, and so does a deal made after the route's now()) with no
+-- stage change: funding_files gives it no clock, so it has no days and no stage reason. It is stuck only by Gamma Lending's condition, due
+-- yesterday, and it is owned by G, who owns no other file. Written last, so the counts above stay as they are.
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status, owner_user_id, created_at)
+  select fx.a, p.id, s.id, c.id, 'Dated tomorrow', 'open', '66666666-6666-6666-6666-666666666666', now() + interval '1 day'
+  from fx
+  join pipelines p on p.client_id = fx.a and p.key = 'business_funding'
+  join pipeline_stages s on s.pipeline_id = p.id and s.key = 'submitted'
+  join contacts c on c.client_id = fx.a;
+insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '3 days', '{}'
+  from opportunities o join lenders l on l.client_id = o.client_id and l.name = 'Gamma Lending' where o.name = 'Dated tomorrow';
+insert into submission_stips (client_id, submission_id, title, due_on, status)
+  select x.client_id, x.id, 'Bank statement', fx.today - 1, 'requested'
+  from fx, submissions x join opportunities o on o.id = x.opportunity_id where o.name = 'Dated tomorrow';
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is((select v #>> '{stuck,oldest,name}' from (select public.funding_hq_route((select a from fx)) as v) r), 'Review stuck',
+  'C439: a stuck file with no stage clock sorts after the files with days (nulls last): the oldest is still Review stuck (8 days; Docs stuck moved 3 days back above)');
+select is((select (v #> '{stuck,oldest}') - 'opportunity_id' from (select public.funding_hq_route((select a from fx), '66666666-6666-6666-6666-666666666666') as v) r),
+  '{"name": "Dated tomorrow", "stage": "Submitted", "phase": "lenders", "days": null, "reasons": ["stip"]}'::jsonb,
+  'C439: alone (G''s files), it is the oldest stuck file with no days, stuck by the overdue condition only');
+reset role;
 
 select * from finish();
 rollback;
