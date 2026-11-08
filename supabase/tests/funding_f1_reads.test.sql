@@ -82,9 +82,9 @@ insert into private.funding_intake_held_consents (client_id, contact_id, link_id
                ('own-Pia', 'voice', 'marketing', interval '1 hour')) v (h, ch, pu, ago)
     on l.token_hash = sha256(convert_to(v.h, 'UTF8'))
   order by v.ago desc, v.ch;
--- M1: a row on Dee's link that is Ann's (the link's contact is Dee), held before any of Dee's
+-- M1: a row on Dee's link that is Ann's (the link's contact is Dee), held before any of Dee's, of a channel Ann has no consent row for
 insert into private.funding_intake_held_consents (client_id, contact_id, link_id, channel, purpose, evidence, created_at)
-  select f, ann, dee_link, 'email', 'marketing', 'online application form v1', now() - interval '4 hours' from fx;
+  select f, ann, dee_link, 'voice', 'marketing', 'online application form v1', now() - interval '4 hours' from fx;
 -- Dee's email marketing and texts granted before she ticked the boxes (an older row does not drop a box), and a text consent Ann gave
 insert into consents (client_id, contact_id, channel, purpose, status, source, evidence, captured_at)
   select f, dee, v.ch, v.pu, 'granted', 'staff', 'staff note', now() - v.ago

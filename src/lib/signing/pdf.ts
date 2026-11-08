@@ -492,9 +492,10 @@ export function certificateLines(input: StampInput & { pages: number }): string[
         `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
         ...(signer.handoffs ?? []).map((h) => `Handed from ${h.fromName} <${h.fromEmail}> to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
         `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
-        // C425 (F1-2e): a request made in the portal (its first event) is signed on the page that shows the application's answers
+        // C425 (F1-2e): a request made in the portal (its first event) is signed on the page that shows the application's answers; the
+        // certificate says only what the system knows (fix round 1, M2): shown, not read
         signer.events[0]?.kind === "portal"
-          ? "Read the application on the page before signing"
+          ? "Shown the application on the page before signing"
           : `Opened the document before signing: ${signer.opened === "opened" ? "Yes, opened it" : signer.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
         `Signature: ${signer.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
         `Signed at: ${utc(signer.signedAt)} (${local(signer.signedAt, input.timeZone)})`,
