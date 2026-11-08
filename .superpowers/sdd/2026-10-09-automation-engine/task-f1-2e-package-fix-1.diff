@@ -1,0 +1,313 @@
+diff --git a/src/lib/signing/pdf.ts b/src/lib/signing/pdf.ts
+index d51b9fec..cffd1619 100644
+--- a/src/lib/signing/pdf.ts
++++ b/src/lib/signing/pdf.ts
+@@ -492,9 +492,10 @@ export function certificateLines(input: StampInput & { pages: number }): string[
+         `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
+         ...(signer.handoffs ?? []).map((h) => `Handed from ${h.fromName} <${h.fromEmail}> to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
+         `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
+-        // C425 (F1-2e): a request made in the portal (its first event) is signed on the page that shows the application's answers
++        // C425 (F1-2e): a request made in the portal (its first event) is signed on the page that shows the application's answers; the
++        // certificate says only what the system knows (fix round 1, M2): shown, not read
+         signer.events[0]?.kind === "portal"
+-          ? "Read the application on the page before signing"
++          ? "Shown the application on the page before signing"
+           : `Opened the document before signing: ${signer.opened === "opened" ? "Yes, opened it" : signer.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
+         `Signature: ${signer.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
+         `Signed at: ${utc(signer.signedAt)} (${local(signer.signedAt, input.timeZone)})`,
+diff --git a/supabase/migrations/20261108091750_funding_f1_held_read_fix.sql b/supabase/migrations/20261108091750_funding_f1_held_read_fix.sql
+new file mode 100644
+index 00000000..79279f8d
+--- /dev/null
++++ b/supabase/migrations/20261108091750_funding_f1_held_read_fix.sql
+@@ -0,0 +1,38 @@
++-- Task F1-2e fix round 1 (ruling EN684; task-f1-2e-review.md I1). 20261108083845_funding_f1_held_read.sql is untouched. One function is
++-- re-created from its only body (20261107135809_funding_f1_intake.sql; no later migration re-created it) with every guard kept, the same
++-- signature and grants, and one change:
++--  * I1: step 1's one box, "Send me other funding options by email or phone", holds two rows, email and voice marketing, and step 2 confirms
++--    each held row on its own. The preferences save covered only email marketing, so a "no" left the voice-marketing box held and step 2
++--    confirmed it with a stranger's step-1 evidence. A "no" to email marketing now also writes a revoked voice-marketing row, but only while
++--    a voice-marketing box is held for this link and its contact (the key step 2 and link_held_boxes use), so the portal's email question
++--    never stops calls a person agreed to some other way. The newer revoked row takes the box off the held list and step 2 leaves it.
++-- search_path ''; revoked from public, anon and authenticated, granted to the service role only.
++
++-- As 20261107135809_funding_f1_intake.sql, plus I1 (the voice-marketing row, only with a "no" and a calls box held here).
++create or replace function public.link_preferences_set(p_client_id bigint, p_token_hash bytea, p_email_marketing boolean, p_texts boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_link public.document_links := private.document_link_take(p_client_id, p_token_hash);
++  x record;
++begin
++  if p_email_marketing is null or p_texts is null then
++    raise exception 'say on or off for each' using errcode = '22023';
++  end if;
++  for x in select * from (values ('email', 'marketing', p_email_marketing), ('sms', 'transactional', p_texts), ('voice', 'marketing', false)) v (channel, purpose, wanted)
++           where v.channel <> 'voice'
++              or (not p_email_marketing
++                  and exists (select 1 from private.funding_intake_held_consents h
++                              where h.client_id = p_client_id and h.link_id = v_link.id and h.contact_id = v_link.contact_id
++                                and h.channel = 'voice' and h.purpose = 'marketing')) loop
++    if (select k.status from public.consents k
++        where k.client_id = p_client_id and k.contact_id = v_link.contact_id and k.channel = x.channel and k.purpose = x.purpose
++        order by k.captured_at desc, k.id desc limit 1) is distinct from (case when x.wanted then 'granted' else 'revoked' end) then
++      insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
++      values (p_client_id, v_link.contact_id, x.channel, x.purpose, case when x.wanted then 'granted' else 'revoked' end, 'portal', 'portal preferences, link #' || v_link.id);
++    end if;
++  end loop;
++end;
++$$;
++revoke execute on function public.link_preferences_set(bigint, bytea, boolean, boolean) from public, anon, authenticated;
++grant execute on function public.link_preferences_set(bigint, bytea, boolean, boolean) to service_role;
+diff --git a/supabase/tests/funding_f1_intake.test.sql b/supabase/tests/funding_f1_intake.test.sql
+index ac3e326e..e4b5c9b1 100644
+--- a/supabase/tests/funding_f1_intake.test.sql
++++ b/supabase/tests/funding_f1_intake.test.sql
+@@ -563,8 +563,8 @@ select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-pia'
+ reset role;
+ select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.source), ',' order by c.channel, c.purpose, c.id) from consents c join contacts k on k.id = c.contact_id
+            where k.email = 'pia@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')),
+-  'email:marketing:revoked:portal,sms:transactional:granted:portal,voice:marketing:granted:online application',
+-  'EN665 (a): her later choices stand; only the box she did not touch is confirmed');
++  'email:marketing:revoked:portal,sms:transactional:granted:portal,voice:marketing:revoked:portal',
++  'EN665 (a): her later choices stand: her no to other funding options also revoked the calls box it held (F1-2e I1), so step 2 confirms nothing');
+ 
+ -- EN667 R2-I1: a box stays held only while every submit of the email ticked it
+ -- (i) a stranger ticks both boxes for Rue's email; Rue then applies herself and ticks neither; her step 2 confirms nothing
+diff --git a/supabase/tests/funding_f1_reads.test.sql b/supabase/tests/funding_f1_reads.test.sql
+index b3760f34..c95abc3f 100644
+--- a/supabase/tests/funding_f1_reads.test.sql
++++ b/supabase/tests/funding_f1_reads.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(49);
++select plan(59);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -21,7 +21,9 @@ end $$;
+ -- (own hash 'own-<name>', issued now):
+ --   dee: owner M; held email and voice marketing (3 hours ago) and texts (2 hours ago); a second link 'own-Dee2' on her deal with its own
+ --        held box; submissions to Bayview (stips asked, with a stip on her link), Harbor (accepted) and Quiet (packaged, not sent);
+---   ann: a held texts box on her own link, and a data-sharing grant naming Bayview (hers, not Dee's);
++--   ann: a held texts box on her own link, a data-sharing grant naming Bayview, an email-marketing "no" newer than Dee's grant, a held box
++--        on Dee's link and a permission request on Dee's link pointing at her own grant (fix round 1, M1: none of it is Dee's to see);
++--   pia: held email and voice marketing (1 hour ago) on her link, which asks her application, and a second link 'own-Pia2' holding none;
+ --   ida: turned off; eve: the link's own hash 15 days old (expired), each with a held box;
+ --   sam: a link whose deal staff moved to another contact.
+ -- Client G (funding) has gil, a privacy link with a space, no logo and no hours.
+@@ -44,7 +46,7 @@ insert into client_business_hours (client_id, weekday, opens, closes)
+   where c.name = 'F';
+ insert into contacts (client_id, first_name, last_name, email)
+   select c.id, v.f, 'Test', lower(v.f) || '@example.test' from clients c
+-  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('F', 'Sam'), ('G', 'Gil')) v (c, f) on v.c = c.name;
++  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('F', 'Sam'), ('F', 'Pia'), ('G', 'Gil')) v (c, f) on v.c = c.name;
+ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, owner_user_id, custom)
+   select k.client_id, p.id, s.id, k.id, k.first_name || '-file', '11111111-1111-1111-1111-111111111111',
+          case k.first_name when 'Dee' then '{"funded_on": "2026-11-20", "monthly_revenue_stated": 4200000}'::jsonb else '{}' end
+@@ -55,8 +57,10 @@ insert into document_links (client_id, contact_id, opportunity_id, token_hash, e
+          case k.first_name when 'Ida' then now() end
+   from opportunities o join contacts k on k.id = o.contact_id;
+ insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at, source)
+-  select o.client_id, o.contact_id, o.id, sha256(convert_to('own-Dee2', 'UTF8')), now() + interval '14 days', now(), 'staff'
+-  from opportunities o where o.name = 'Dee-file';
++  select o.client_id, o.contact_id, o.id, sha256(convert_to(v.h, 'UTF8')), now() + interval '14 days', now(), 'staff'
++  from opportunities o join (values ('Dee-file', 'own-Dee2'), ('Pia-file', 'own-Pia2')) v (n, h) on v.n = o.name;
++insert into document_requests (client_id, link_id, kind, position)
++  select client_id, id, 'application', 1 from document_links where token_hash = sha256('own-Pia'::bytea);
+ update opportunities set contact_id = (select id from contacts where first_name = 'Ann') where name = 'Sam-file';
+ 
+ create temp table fx as
+@@ -64,7 +68,8 @@ select (select id from clients where name = 'F') as f, (select id from clients w
+        (select id from contacts where first_name = 'Dee') as dee, (select id from contacts where first_name = 'Ann') as ann,
+        (select id from opportunities where name = 'Dee-file') as dee_deal,
+        (select id from document_links where token_hash = sha256('own-Dee'::bytea)) as dee_link,
+-       (select id from document_links where token_hash = sha256('own-Dee2'::bytea)) as dee2_link;
++       (select id from document_links where token_hash = sha256('own-Dee2'::bytea)) as dee2_link,
++       (select id from contacts where first_name = 'Pia') as pia;
+ grant select on fx to service_role;
+ 
+ insert into private.funding_intake_held_consents (client_id, contact_id, link_id, channel, purpose, evidence, created_at)
+@@ -73,15 +78,20 @@ insert into private.funding_intake_held_consents (client_id, contact_id, link_id
+   join (values ('own-Dee', 'sms', 'transactional', interval '2 hours'), ('own-Dee', 'email', 'marketing', interval '3 hours'),
+                ('own-Dee', 'voice', 'marketing', interval '3 hours'), ('own-Dee2', 'email', 'marketing', interval '1 hour'),
+                ('own-Ann', 'sms', 'transactional', interval '1 hour'), ('own-Ida', 'sms', 'transactional', interval '1 hour'),
+-               ('own-Eve', 'sms', 'transactional', interval '1 hour')) v (h, ch, pu, ago)
++               ('own-Eve', 'sms', 'transactional', interval '1 hour'), ('own-Pia', 'email', 'marketing', interval '1 hour'),
++               ('own-Pia', 'voice', 'marketing', interval '1 hour')) v (h, ch, pu, ago)
+     on l.token_hash = sha256(convert_to(v.h, 'UTF8'))
+   order by v.ago desc, v.ch;
++-- M1: a row on Dee's link that is Ann's (the link's contact is Dee), held before any of Dee's, of a channel Ann has no consent row for
++insert into private.funding_intake_held_consents (client_id, contact_id, link_id, channel, purpose, evidence, created_at)
++  select f, ann, dee_link, 'voice', 'marketing', 'online application form v1', now() - interval '4 hours' from fx;
+ -- Dee's email marketing and texts granted before she ticked the boxes (an older row does not drop a box), and a text consent Ann gave
+ insert into consents (client_id, contact_id, channel, purpose, status, source, evidence, captured_at)
+   select f, dee, v.ch, v.pu, 'granted', 'staff', 'staff note', now() - v.ago
+   from fx, (values ('email', 'marketing', interval '5 hours'), ('sms', 'transactional', interval '1 day')) v (ch, pu, ago);
+ insert into consents (client_id, contact_id, channel, purpose, status, source, evidence, captured_at)
+-  select f, ann, 'sms', 'transactional', 'granted', 'staff', 'staff note', now() - interval '10 minutes' from fx;
++  select f, ann, v.ch, v.pu, v.st, 'staff', 'staff note', now() - v.ago
++  from fx, (values ('sms', 'transactional', 'granted', interval '10 minutes'), ('email', 'marketing', 'revoked', interval '1 hour')) v (ch, pu, st, ago);
+ 
+ create function pg_temp.h(p text) returns bytea language sql immutable as $$ select sha256(convert_to(p, 'UTF8')) $$;
+ create function pg_temp.held(p_link text, p_client bigint default null) returns text language sql as $$
+@@ -112,7 +122,7 @@ select is(pg_get_function_result('public.link_held_boxes(bigint, bytea)'::regpro
+ -- ---------------------------------------------------------------- (a) the held boxes
+ 
+ set local role service_role;
+-select is(pg_temp.held('own-Dee'), 'email:marketing,voice:marketing,sms:transactional', 'the link contact''s held boxes, oldest first');
++select is(pg_temp.held('own-Dee'), 'email:marketing,voice:marketing,sms:transactional', 'the link contact''s held boxes, oldest first (M1: not Ann''s row on this link)');
+ select is((select array_agg(since order by n) from public.link_held_boxes((select f from fx), pg_temp.h('own-Dee')) with ordinality as b (channel, purpose, since, n)),
+   array[now() - interval '3 hours', now() - interval '3 hours', now() - interval '2 hours'],
+   'since is when each box was held');
+@@ -125,10 +135,15 @@ select is(pg_temp.held('never-issued'), null, 'a hash never issued reads nothing
+ select is((select count(*)::int from public.link_held_boxes((select f from fx), pg_temp.h('own-Dee')) b
+            where row_to_json(b)::text ~ 'Secret-UA|198\.51|sha256'), 0, 'no evidence text in any row');
+ reset role;
++set local role service_role;
++select is(pg_temp.view('own-Dee') -> 'consents' -> 'texts', jsonb_build_object('status', 'granted', 'since', now() - interval '1 day'),
++  '(j) M1: texts on record are Dee''s own (Ann''s newer text consent is hers)');
++reset role;
+ -- R2-m2: Dee unticks texts through the preferences save (a revoked row, now): the box leaves her list, the others stay
+ set local role service_role;
+ select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Dee'), true, false)$$, 'the preferences save writes the revoked row');
+-select is(pg_temp.held('own-Dee'), 'email:marketing,voice:marketing', 'the unticked box is left out; email marketing (granted before it was held, unchanged) stays');
++select is(pg_temp.held('own-Dee'), 'email:marketing,voice:marketing',
++  'the unticked box is left out; a yes to other funding options leaves the calls box held (fix round 1, I1), and email marketing (granted before it was held) stays');
+ reset role;
+ 
+ -- ---------------------------------------------------------------- dead links read nothing
+@@ -145,7 +160,7 @@ select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.view('o
+   array['consents', 'file', 'items', 'logo_url', 'pack', 'privacy_url', 'signed', 'specialist'], 'the view''s keys, and nothing else');
+ select is(pg_temp.view('own-Dee') ->> 'pack', 'funding', '(j) the client''s pack');
+ select is(pg_temp.view('own-Dee') -> 'consents' -> 'texts' ->> 'status', 'revoked', '(j) texts on record: the newest row, revoked by the save above');
+-select is((pg_temp.view('own-Dee') -> 'consents' -> 'email_marketing') - 'since', '{"status": "granted"}', '(j) email marketing on record');
++select is((pg_temp.view('own-Dee') -> 'consents' -> 'email_marketing') - 'since', '{"status": "granted"}', '(j) email marketing on record, Dee''s (M1: not Ann''s newer no)');
+ select is((pg_temp.view('own-Dee') -> 'consents' -> 'email_marketing' ->> 'since')::timestamptz, now() - interval '5 hours', '... since it was captured');
+ select is(pg_temp.view('own-Dee') -> 'specialist',
+   '{"name": "Maya Torres", "phone": "+14075550100", "email": "f@desk.example",
+@@ -187,6 +202,14 @@ insert into document_requests (client_id, link_id, kind, position, title, class,
+                    ('stip', 2, 'Voided business check', 'business_document', 'voided_check', 'needed'),
+                    ('authorization', 3, null, null, null, 'done'),
+                    ('application', 4, null, null, null, 'needed')) v (k, pos, t, c, key, st);
++-- M1: Ann's own privacy notice, and a done request on Dee's link that points at it
++insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select f, ann, 'privacy_notice', t.id, t.body_sha256, 'granted', '{}', now() - interval '5 days'
++  from fx join authorization_texts t on t.client_id = fx.f and t.body = 'Privacy v2';
++insert into document_requests (client_id, link_id, kind, position, status, authorization_kind, text_id, authorization_id, updated_at)
++  select f, dee_link, 'authorization', 5, 'done', 'privacy_notice', (select id from authorization_texts where body = 'Privacy v2'),
++         (select id from authorizations where kind = 'privacy_notice' and contact_id = ann), now() - interval '2 days'
++  from fx;
+ update client_plans set internal = false where client_id = (select f from fx);
+ 
+ set local role service_role;
+@@ -214,9 +237,9 @@ select is(pg_temp.view('own-Dee') -> 'items',
+   '(g) each item with its key and due date; Trifecta''s names no lender, and Bayview is not named before Dee authorized it (Ann''s grant is hers)');
+ select is(pg_temp.view('own-Dee') -> 'file' -> 'accepted_lender', 'null', '(e) nor the accepted submission''s lender');
+ select is(pg_temp.view('own-Dee') -> 'signed',
+-  jsonb_build_array(jsonb_build_object('request_id', (select id from document_requests where kind = 'authorization'), 'version', 2,
+-                                       'agreed_at', (select captured_at from authorizations where kind = 'privacy_notice'))),
+-  '(h) each permission given on the link: its agreed date and text version');
++  jsonb_build_array(jsonb_build_object('request_id', (select id from document_requests where kind = 'authorization' and position = 3), 'version', 2,
++                                       'agreed_at', (select captured_at from authorizations where kind = 'privacy_notice' and contact_id = (select dee from fx)))),
++  '(h) each permission given on the link: its agreed date and text version (M1: not a request pointing at Ann''s grant)');
+ select is(pg_temp.view('own-Dee') -> 'file' -> 'items_accepted_at', 'null', '(e) items not all accepted: no date');
+ reset role;
+ 
+@@ -290,5 +313,29 @@ select is((select count(*)::int from jsonb_path_query(pg_temp.view('own-Dee'), '
+   'nothing of the evidence, staff notes, the deal''s figures, the owner''s sign-in or a contact''s email');
+ reset role;
+ 
++-- ---------------------------------------------------------------- fix round 1 (I1): a no to other funding options covers the calls box held
++
++-- Pia's step 1 box held email and voice marketing. A no saved through a link that holds no box of hers writes no calls row.
++set local role service_role;
++select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Pia2'), false, true)$$, 'Pia says no on her second link');
++reset role;
++select is((select string_agg(channel || ':' || status, ',' order by channel) from consents where contact_id = (select pia from fx) and purpose = 'marketing'),
++  'email:revoked', 'I1: the calls row is written only from the link that holds the calls box');
++set local role service_role;
++select is(pg_temp.held('own-Pia'), 'voice:marketing', '... so her calls box is still held there');
++select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Pia'), false, true)$$, 'then she says no on the link that holds it');
++select is(pg_temp.held('own-Pia'), null, 'I1: her no takes the calls box off the list as well');
++select lives_ok($q$select public.link_application_answers((select f from fx), pg_temp.h('own-Pia'), 2, '{"legal_name": "Pia Shop LLC", "entity_type": "LLC",
++  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 0, "credit_range": "700-749", "owners": []}')$q$,
++  'she posts step 2');
++reset role;
++select is((select string_agg(channel || ':' || status || ':' || source, ',' order by channel, id) from consents where contact_id = (select pia from fx) and purpose = 'marketing'),
++  'email:revoked:portal,voice:revoked:portal', 'I1: step 2 confirms no marketing calls: her no stands for both channels the box held');
++-- Ann holds no calls box: her no writes no calls row
++set local role service_role;
++select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann'), false, true)$$, 'Ann, with no calls box held, says no');
++reset role;
++select is((select count(*)::int from consents where contact_id = (select ann from fx) and channel = 'voice'), 0, 'I1: a contact with no calls box held gets no calls row');
++
+ select * from finish();
+ rollback;
+diff --git a/tests/integration/funding-intake.test.ts b/tests/integration/funding-intake.test.ts
+index 161fcbf4..0e2caa1c 100644
+--- a/tests/integration/funding-intake.test.ts
++++ b/tests/integration/funding-intake.test.ts
+@@ -254,8 +254,8 @@ test("F1-2e: the emailed link's view shows the held boxes; texts unticked throug
+ 
+   const prefs = await preferencesRoute(json(`/d/${token}/preferences`, { emailMarketing: true, texts: false }), { params: Promise.resolve({ token }) });
+   expect([prefs.status, await prefs.json()]).toEqual([200, { ok: true }]);
+-  // the save is on record for both: texts revoked, and email marketing granted from the portal, so both leave the held list; the voice
+-  // marketing box, which the save does not cover, stays held until step 2
++  // the save is on record for both: texts revoked, and email marketing granted from the portal, so both leave the held list; a yes to other
++  // funding options leaves the calls box held until step 2 confirms it (fix round 1, I1: only a no covers it)
+   expect(await held()).toEqual(["voice:marketing"]);
+   expect((await portalView(scopedDb(admin, clientId), link, token)).consents).toMatchObject({ emailMarketing: { status: "granted" }, texts: { status: "revoked" } });
+ 
+@@ -269,6 +269,31 @@ test("F1-2e: the emailed link's view shows the held boxes; texts unticked throug
+   expect(rows.map((r) => r.row)).toEqual(["email:marketing:granted:portal", "sms:transactional:revoked:portal", "voice:marketing:granted:online application"]);
+ });
+ 
++// Fix round 1 (I1): a stranger ticked "other funding options by email or phone" for Ivy's email; Ivy unticks it on her link. Her no covers
++// both boxes it held, so step 2 confirms no marketing calls.
++test("F1-2e I1: a no to other funding options takes both held marketing boxes; step 2 writes no marketing-calls grant", async () => {
++  await step1({ ...PERSON, first_name: "Ivy", email: "ivy.held@example.test", marketing: "on", texts: "on" }, { ip: "198.51.100.41" });
++  const email = fakeEmail();
++  const ivy = () => email.sent.filter((m) => m.to === "ivy.held@example.test");
++  for (let i = 0; i < 5 && ivy().length === 0; i++) await tick({ providers: { email: email.sender } });
++  const token = ivy()[0]!.body.match(TOKEN_IN)![1]!;
++  const link = (await resolveDocumentLink(admin, token))!;
++  const held = async () => (await portalView(scopedDb(admin, clientId), link, token)).heldBoxes.map((b) => `${b.channel}:${b.purpose}`);
++  expect(await held()).toEqual(["email:marketing", "voice:marketing", "sms:transactional"]);
++
++  const prefs = await preferencesRoute(json(`/d/${token}/preferences`, { emailMarketing: false, texts: true }), { params: Promise.resolve({ token }) });
++  expect([prefs.status, await prefs.json()]).toEqual([200, { ok: true }]);
++  expect(await held()).toEqual([]); // texts granted from the portal, both marketing boxes revoked
++
++  const answers = { legal_name: "Ivy Florist LLC", entity_type: "LLC", industry: "Florist", state: "FL", started: "2024-02", monthly_sales_cents: 900_000, existing_advances: 0, credit_range: "700-749" };
++  const posted = await answersRoute(json(`/d/${token}/answers`, { step: 2, answers }), { params: Promise.resolve({ token }) });
++  expect([posted.status, await posted.json()]).toEqual([200, { ok: true }]);
++  const rows = superuserQuery(
++    `select channel || ':' || purpose || ':' || status || ':' || source as row from public.consents where contact_id = ${link.contactId} and (purpose = 'marketing' or channel = 'sms') order by channel`,
++  ) as { row: string }[];
++  expect(rows.map((r) => r.row)).toEqual(["email:marketing:revoked:portal", "sms:transactional:granted:portal", "voice:marketing:revoked:portal"]);
++});
++
+ // EN677: the file view's facts carry one link through each phase today's records reach, read as the portal's route reads them (clientPhase).
+ test("F1-2e: one link through each phase: applied, signed, documents in, with a lender, closing, funded", async () => {
+   const link = (await resolveDocumentLink(admin, firstToken))!;
+diff --git a/tests/unit/signing/pdf.test.ts b/tests/unit/signing/pdf.test.ts
+index c95096df..cf284f0d 100644
+--- a/tests/unit/signing/pdf.test.ts
++++ b/tests/unit/signing/pdf.test.ts
+@@ -72,10 +72,12 @@ test("the certificate prints the original SHA-256, whether the document was open
+   expect(lines).toContain("Opened the document before signing: Yes, opened it");
+   expect(certificateLines({ ...(await input({}, { opened: "shown" })), pages: 3 }).join("\n")).toContain("Opened the document before signing: Yes, shown on the signing page");
+   expect(certificateLines({ ...(await input({}, { opened: null })), pages: 3 }).join("\n")).toContain("Opened the document before signing: No");
+-  // C425 (F1-2e): a request made in the portal (its first event is "portal") is read as the application on the page, never "No"
++  // C425 (F1-2e): a request made in the portal (its first event is "portal") says the page showed the application, never "No"; fix round
++  // 1 (M2): only what the system knows, that it was shown, not that it was read
+   const portal: CertificateEvent = { kind: "portal", at: "2026-11-08T15:00:00.000Z", ip: null, userAgent: null, email: null };
+   const inPortal = certificateLines({ ...(await input({}, { opened: null, events: [portal, event(1)] })), pages: 3 });
+-  expect(inPortal).toContain("Read the application on the page before signing");
++  expect(inPortal).toContain("Shown the application on the page before signing");
++  expect(inPortal.join("\n")).not.toContain("Read the application");
+   expect(inPortal.join("\n")).not.toContain("Opened the document before signing");
+   expect(certificateLines({ ...(await input({}, { opened: null, events: [event(0), portal] })), pages: 3 })).toContain("Opened the document before signing: No");
+   // 60 events still fit: the certificate runs on to more pages

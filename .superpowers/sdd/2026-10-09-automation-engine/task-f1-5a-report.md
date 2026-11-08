@@ -113,3 +113,52 @@ Package: `task-f1-5a-package.diff` (15 files, +810 -122).
 - **Pushed:** the backup branch `origin/feat/lane2-f1-5` at 30d68ca8, a new branch with no force. feat, main and staging were not touched.
 - **Package refreshed:** `task-f1-5a-package.diff` (a4554263..30d68ca8, 16 files, +811 -128).
 - Concerns 2 to 4: per EN679, the pack check and the consents on record go to F1-2e's input; the offer cards' line goes to F1-5b.
+
+## Fix round 1 (EN682, 2026-11-08), on 30d68ca8
+
+**Commits:**
+- 87e4b93f test(funding): F1-5a fix round 1 (EN682) failing first
+- 5ecb2f59 fix(funding): F1-5a fix round 1 (EN682): rates and STOP words on the texts question, bad replies handled, the Close dialog held
+  while posting, the missing question shown, the panel under its toggle
+
+Backup `origin/feat/lane2-f1-5` fast-forwarded 30d68ca8..5ecb2f59. Package `task-f1-5a-package-fix-1.diff` (30d68ca8..HEAD, 6 files).
+
+| Finding | Fix | Where |
+|---|---|---|
+| I1 | `LINK_COPY.prefTextsHint` "Message and data rates may apply. Reply STOP to stop." sits under the texts legend (the legend is unchanged). The texts radiogroup's `aria-describedby` names it; the email question carries no texts words. Lane 1's `templates.test.ts` claims-checks it (passes). | `link-copy.ts`, `portal-footer.tsx` (`QUESTIONS` gains `hint`) |
+| M3 | `.catch(() => ({ ok: false, message: <failed words> }))` on the preferences, close and new-link posts: a reply that is not ours shows the page's own words and frees the button | `portal-footer.tsx` |
+| M4 | the dialog's `onCancel` prevents Escape while `busy`, and Keep my file open is disabled while `busy`, so a failure lands in the open dialog | `portal-footer.tsx` `CloseFile` |
+| M5 | a question left unanswered shows `LINK_COPY.prefMissing` "Choose yes or no." under its legend (in the radiogroup's `aria-describedby`) until it is answered | `link-copy.ts`, `portal-footer.tsx` |
+| M7 (a) | new `tests/unit/funding/portal-page.test.ts`: awaits the page with lane 1's reads stood in for. A link that asks only for the application, or only for the identity numbers, is not empty; a link that asks nothing is. | test only |
+| M7 (b) | the new-link sameness check also presses for `Doc_link_fixture_token` padded to 43 characters, a well-formed token never issued, which reaches the database | `document-link.spec.ts` |
+| M8 | the panel sits between the toggle and Close my file in one flex-wrap row (`basis-full` when open), so it opens directly under its toggle and Close my file follows it; closed, the two buttons share the row as before | `portal-footer.tsx` `PortalFooter` |
+
+Not in this round, per EN682: M1 and M2 go to F1-5b (C431), M6 stays, M9 stays carried.
+
+**Failing first (counts):**
+- Unit, before the fix: `link-page.test.ts` 2 failed, 11 passed (the hint, the panel's place). `portal-page.test.ts` 2/2 passed: it is a
+  guard for a code path that already worked, and its mutant F4 is killed.
+- E2e under the lock, before the fix: funding-portal plus document-link gave 10 passed, 1 failed (the preferences test: `prefMissing` did
+  not exist), 2 did not run (serial). Alone, the new "a reply that is not ours" test failed: the status stayed "" (stuck).
+  document-link's well-formed-token press passed on the old code, as expected for a coverage gap.
+
+**Mutants (each killed):**
+- Unit:
+  - F1, the texts hint gone: link-page 1 failed.
+  - F2, the hint not tied to its question: link-page 1 failed.
+  - F3, the panel after Close my file: link-page 1 failed.
+  - F4, page.tsx drops the application and identity flags: portal-page 1 failed.
+- E2e:
+  - F5, no catch on the preferences post: 1 failed.
+  - F6, the dialog dismissed while posting: 1 failed.
+  - F7, no visible mark on the missing question: 1 failed.
+- M7 (b) is a test addition against lane 1's route, so it has no lane 2 code to mutate.
+
+**Gate:**
+- **Lock:** held 08:41:41Z to 08:56:41Z, taken with noclobber; CPU 19% average, no game running.
+- **Whole unit suite:** 415 files, **9,771/9,771 passed**.
+- **Typecheck** (`.next` cleared): exit 0. **Lint:** exit 0 (0 errors; the same 2 warnings in untracked `.superpowers` files).
+- **E2e cold:** funding-portal (4), document-link (9) and submissions (12): **25/25 passed**. No tracked file changed by the runs.
+
+**Screenshots refreshed** in `design\built\f1-5a\`. The one that changed is `preferences-390.png`: the panel under its toggle, the rates and
+STOP line under the texts question, and Close my file after the panel. The others were retaken by the same runs and are unchanged.
