@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(66);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -18,7 +18,8 @@ end $$;
 -- open deal and a live portal link (own hash 'own-<name>', issued now):
 --   dee (dee@example.test): the link asks for the application (the signature step);
 --   ann (ann@example.test): the link asks for the secure details only;
---   ida: the link asks for the application but was turned off; eve: the application asked, the link's own hash 14 days old (expired).
+--   ida: the link asks for the application but was turned off; eve: the application asked, the link's own hash 14 days old (expired);
+--   cal: the application asked on a live link, the deal closed (Did not finish).
 -- Client H (hvac) has hal with a deal and a link that asks for an application (a funding-only step on another pack).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
 insert into agencies (name) values ('agency-1');
@@ -30,10 +31,12 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, v.k, v.k, v.pos, v.kind from pipelines p, (values ('new_application', 1, 'open'), ('did_not_finish', 15, 'lost')) v (k, pos, kind);
 insert into contacts (client_id, first_name, last_name, email)
   select c.id, v.f, 'Test', lower(v.f) || '@example.test' from clients c
-  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('H', 'Hal')) v (c, f) on v.c = c.name;
+  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('F', 'Cal'), ('H', 'Hal')) v (c, f) on v.c = c.name;
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select k.client_id, p.id, s.id, k.id, k.first_name || '-file' from contacts k
   join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id and s.key = 'new_application';
+update opportunities set stage_id = (select s.id from pipeline_stages s join pipelines p on p.id = s.pipeline_id where s.key = 'did_not_finish' and p.client_id = opportunities.client_id),
+  status = 'lost', closed_at = now() where name = 'Cal-file';
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at, source, revoked_at)
   select o.client_id, o.contact_id, o.id, sha256(convert_to('own-' || o.name, 'UTF8')), now() + interval '14 days',
          now() - case o.name when 'Eve-file' then interval '15 days' else interval '0' end, 'online_application',
@@ -104,6 +107,7 @@ select throws_ok($$select pg_temp.sign('Hal-file', null, 'v1', (select hc from f
 select throws_ok($$select pg_temp.sign('Ida-file', null, 'v1')$$, '22023', 'link not found', 'a turned-off link is refused');
 select throws_ok($$select pg_temp.sign('Eve-file', null, 'v1')$$, '22023', 'link not found', 'an expired link is refused');
 select throws_ok($$select pg_temp.sign('Ann-file', null, 'v1')$$, '22023', 'no application to sign', 'a link that asks for no application is refused');
+select throws_ok($$select pg_temp.sign('Cal-file', null, 'v1')$$, '22023', 'no open file', 'a closed file is refused');
 select throws_ok($$select pg_temp.begin('Ann-file')$$, '22023', 'no application to sign', 'and no document is begun for it');
 select throws_ok($$select pg_temp.begin('Ida-file')$$, '22023', 'link not found', 'nor for a turned-off link');
 select throws_ok($$select public.link_application_sign((select f from fx), pg_temp.h('own-Dee-file'), null, '\x01', 2)$$,
@@ -159,13 +163,21 @@ select is((pg_temp.sign('Dee-file', (select doc from d2), 'answers v1') ->> 'reu
 reset role;
 select is((select status from vault_documents where id = (select doc from d2)) || ':' || (select count(*) from signing_requests where (select doc from d2) in (original_document_id, signed_document_id)),
   'pending:0', '... and leaves the duplicate pending and unused');
+-- other answers make another request: nothing to reuse, so the document is asked for
+set local role service_role;
+select is(pg_temp.sign('Dee-file', null, 'answers v2') -> 'request_id', 'null'::jsonb, 'other answers reuse nothing: the document is asked for');
+reset role;
 -- other answers make another request; a document of another deal or already used is refused
 set local role service_role;
 select throws_ok($$select pg_temp.sign('Dee-file', (select doc from d1), 'answers v2')$$, '22023', 'not a document begun for this link', 'a document already on a request is refused');
 reset role;
-update vault_documents set opportunity_id = (select id from opportunities where name = 'Ann-file'), contact_id = (select id from contacts where first_name = 'Ann') where id = (select doc from d2);
+update vault_documents set opportunity_id = (select id from opportunities where name = 'Ann-file') where id = (select doc from d2);
 set local role service_role;
-select throws_ok($$select pg_temp.sign('Dee-file', (select doc from d2), 'answers v2')$$, '22023', 'not a document begun for this link', 'so is another deal''s');
+select throws_ok($$select pg_temp.sign('Dee-file', (select doc from d2), 'answers v2')$$, '22023', 'not a document begun for this link', 'so is one on another deal');
+reset role;
+update vault_documents set opportunity_id = (select dee_deal from fx), contact_id = (select id from contacts where first_name = 'Ann') where id = (select doc from d2);
+set local role service_role;
+select throws_ok($$select pg_temp.sign('Dee-file', (select doc from d2), 'answers v2')$$, '22023', 'not a document begun for this link', 'and one on another contact');
 reset role;
 
 -- ---------------------------------------------------------------- the signer token (R2) and signing's own steps (I12)
@@ -203,6 +215,8 @@ reset role;
 -- ---------------------------------------------------------------- the staff send (bar e), and M8: the portal's reuse ends its emailed link
 
 update document_requests set status = 'needed' where link_id = (select dee_link from fx) and kind = 'application'; -- a new round of answers
+insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
+  select f, dee, dee_deal, 'contract', 'contract-7.pdf', 'application/pdf', 1000, 'stored', 'staff', null, f || '/' || gen_random_uuid() from fx;
 select pg_temp.as((select m from fx));
 create temp table staff as select public.funding_application_send((select f from fx), (select dee_deal from fx), pg_temp.upload(), sha256('answers v3'::bytea), 2,
                                                                   now() + interval '30 days 1 minute') as id;
@@ -217,6 +231,8 @@ select throws_ok($$select public.funding_application_send((select f from fx), (s
   '22023', null, 'a deal of another client is refused');
 select throws_ok($$select public.funding_application_send((select f from fx), (select dee_deal from fx), (select doc from d1), sha256('x'::bytea), 2, now() + interval '30 days 1 minute')$$,
   'SG002', null, 'a document that is not the member''s own fresh upload is refused, as signing_create refuses it');
+select throws_ok($$select public.funding_application_send((select f from fx), (select dee_deal from fx), (select id from vault_documents where file_name = 'contract-7.pdf'), sha256('x'::bytea), 2, now() + interval '30 days 1 minute')$$,
+  'SG002', null, '... nor another person''s upload that no request uses');
 select set_config('request.jwt.claims', json_build_object('sub', (select m from fx), 'aal', 'aal1')::text, true);
 select throws_ok($$select public.funding_application_send((select f from fx), (select dee_deal from fx), pg_temp.upload(), sha256('x'::bytea), 2, now() + interval '30 days 1 minute')$$,
   '42501', null, 'MFA first, as signing_create');

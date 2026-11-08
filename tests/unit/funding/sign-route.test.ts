@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
 import { FakeSupabase } from "../actions/fake-supabase";
 
 // Task F1-2d (funding spec §12, bar d): the portal's POST /d/[token]/sign refuses before it writes anything. The service-role client is a
 // fake that records every query: a refusal makes no write, no request, no document and no token.
+process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK
 const admin = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 
@@ -111,4 +113,31 @@ test("the definer's refusals answer in plain words, with no document, token or p
   }
   fake.failOnce("rpc.link_application_sign", { code: "22023", message: "link not found" });
   expect((await post(GOOD)).status).toBe(404);
+});
+
+// bar (a): hash first, so a reuse found at once stores nothing; a document begun before a reuse was found (two signs at once), or begun
+// and then refused, is on no request and goes again, its row and its file
+test("a document begun and then not used is removed, row and file", async () => {
+  const PATH = "7/0b6f2f6e-3f7c-4c1e-9a7e-2a1c3d4e5f60";
+  const removed: string[][] = [];
+  const uploaded: string[] = [];
+  const withStorage = () => ({
+    ...fake.client(),
+    storage: { from: () => ({ upload: async (path: string) => (uploaded.push(path), { error: null }), remove: async (paths: string[]) => (removed.push(paths), { error: null }) }) },
+  });
+  for (const second of [{ request_id: 5, signer_id: 6, email: "dee@example.test", reused: true }, null]) {
+    fake.calls = [];
+    removed.length = 0;
+    admin.client = withStorage();
+    fake.okOnce("rpc.link_application_sign", { request_id: null });
+    if (second) fake.okOnce("rpc.link_application_sign", second);
+    else fake.failOnce("rpc.link_application_sign", { code: "22023", message: "no open file" });
+    fake.ok("rpc.link_application_document_begin", [{ id: 41, storage_path: PATH }]);
+    fake.ok("vault_documents.delete", [{ storage_path: PATH }]);
+    const response = await post(GOOD);
+    expect(uploaded.at(-1)).toBe(PATH); // the document was sealed and stored first
+    expect(fake.one("vault_documents.delete").filters).toEqual(expect.arrayContaining([["in", "id", [41]], ["eq", "status", "pending"], ["eq", "source", "signing"]]));
+    expect(removed).toEqual([[PATH]]);
+    if (!second) expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([409, "CLOSED"]);
+  }
 });

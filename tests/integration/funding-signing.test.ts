@@ -22,6 +22,20 @@ vi.mock("@/lib/connectors/email", () => ({
   }),
 }));
 
+// every token the server mints, so a test can tell the portal's signer token from the signed copy's (it is never sent)
+const minted = vi.hoisted(() => ({ tokens: [] as string[] }));
+vi.mock("@/lib/proposals/token", async (actual) => {
+  const real = await actual<typeof import("@/lib/proposals/token")>();
+  return {
+    ...real,
+    newLinkToken: () => {
+      const made = real.newLinkToken();
+      minted.tokens.push(made.token);
+      return made;
+    },
+  };
+});
+
 import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
 import { POST as portalSign } from "@/app/(public)/d/[token]/sign/route";
 import { GET as documentRoute } from "@/app/(public)/s/[token]/document/route";
@@ -167,6 +181,7 @@ test("link to signed: signing's request with no invite email, consent at DISCLOS
   const logged: unknown[] = [];
   const spies = (["log", "info", "warn", "error"] as const).map((level) => vi.spyOn(console, level).mockImplementation((...args) => void logged.push(args)));
   let response: Response;
+  minted.tokens = [];
   try {
     response = await sign(f);
   } finally {
@@ -201,6 +216,11 @@ test("link to signed: signing's request with no invite email, consent at DISCLOS
   expect(kinds.every((m) => !ANY_TOKEN.test(m.body ?? ""))).toBe(true);
   expect(events.every((e) => !ANY_TOKEN.test(JSON.stringify(e.detail)))).toBe(true);
   expect(JSON.stringify(logged)).not.toMatch(ANY_TOKEN);
+  // the route minted the signer's token first, then signing's done email a fresh one: the signer token went nowhere
+  expect(minted.tokens).toHaveLength(2);
+  expect(copyToken).toBe(minted.tokens[1]);
+  expect(mail.sent.some((m) => m.body.includes(minted.tokens[0]!))).toBe(false);
+  expect(await resolveSigningLink(admin, minted.tokens[0]!)).toBeNull(); // and it no longer opens anything
   // the answers are refused after signing (F1-2a), and signing again is answered as signed
   const answers = await answersRoute(json(`/d/${f.token}/answers`, { step: 3, answers: { amount_cents: 100, use_of_funds: "x", kind: "Term loan", business_purpose: true } }), ctx(f.token));
   expect(answers.status).toBe(409);
@@ -254,6 +274,11 @@ test("the staff send needs an open funding deal the member reaches", async () =>
   const refused = await sendApplicationToSign({ opportunity_id: f.deal });
   expect(refused.ok).toBe(false);
   session.client = owner.client;
+  expect(await requestsOf(f.deal)).toEqual([]);
+  expect(await contracts(f.deal)).toEqual([]);
+  // refused after the PDF was stored (the contact has no email): the stored PDF goes again, no contract is left that no request uses
+  ok(await admin.from("contacts").update({ email: null }).eq("id", f.contact).select("id"), "clear the email");
+  expect(await sendApplicationToSign({ opportunity_id: f.deal })).toEqual({ ok: false, error: "This contact has no email address." });
   expect(await requestsOf(f.deal)).toEqual([]);
   expect(await contracts(f.deal)).toEqual([]);
 });
