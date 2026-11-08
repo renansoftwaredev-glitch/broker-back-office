@@ -192,6 +192,23 @@ describe("needs you", () => {
     );
   });
 
+  test("every new fixed word of the stuck and renewal cards passes the claims check (spec §21, re-review R-M1)", () => {
+    const oldest = { ...busy.stuck.oldest!, stage: "Submitted", phase: "lenders" as const, days: 9 };
+    const all: StuckReason[] = ["stage", "no_decision", "documents", "stip", "offer_expiring"];
+    const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null });
+    const cards = [
+      ...[...all.map((reason) => [reason]), all].flatMap((reasons) =>
+        [1, 2, 4].flatMap((files) => hqNeeds(7, { ...empty, stuck: { files, oldest: { ...oldest, reasons } } })),
+      ),
+      ...hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals: [r(1, "2026-11-01"), r(2, "2026-11-30")], renewals_older: 1 } }),
+      ...hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals: [], renewals_older: 1 } }),
+    ];
+    expect(cards).toHaveLength(20);
+    for (const n of cards) {
+      expect([n.who, n.title, n.sentence, n.action.label].flatMap((words) => claimProblems(words)), `${n.key}: ${n.sentence}`).toEqual([]);
+    }
+  });
+
   test("renewals: one card each up to 3, else one summary card that counts the older checks too (review M1)", () => {
     const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null });
     const withRenewals = (renewals: HqRoute["needs"]["renewals"], renewals_older: number) => hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals, renewals_older } });

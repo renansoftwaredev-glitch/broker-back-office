@@ -18,9 +18,10 @@ const today = new Date().toISOString().slice(0, 10);
 const from = addDays(today, -40);
 
 // The parity client (New York time): one open file stuck by each of the five rules only, and five that are not (7 days in the stage,
-// documents 7 days after the link, an offer expiring in 3 days, an offer expiring tomorrow beside one the client accepted, a calm file). Each stage clock and its stage_change activity are the same
-// time, so the route's clock (opportunities.stage_entered_at) and funding_files' (the newest stage change) agree. Superuser: the stage
-// clock is the keep-trigger's.
+// documents 7 days after the link, an offer expiring in 3 days, an offer expiring tomorrow beside one the client accepted, a calm file).
+// The stage clocks are stage_change activities, as the funding demo writes a deal's history, and the two clocks differ on two files
+// (re-review R-I1): Stage file changed stage 9 days back while its stage_entered_at is the insert's now(); Calm's stage_entered_at is 20
+// days back while it never changed stage (its clock is when it was made). Superuser: stage_entered_at is the keep-trigger's.
 const paritySeed = (c: number) => `do $$
 declare
   tz constant text := 'America/New_York';
@@ -40,12 +41,11 @@ begin
                  ('Documents fresh', 'docs_needed'), ('Stip overdue', 'submitted'), ('Offer expiring', 'decisions_in'), ('Offer later', 'decisions_in'),
                  ('Offer chosen', 'decisions_in'), ('Calm', 'docs_needed')) v (n, sk)
     join public.pipeline_stages s on s.pipeline_id = p and s.key = v.sk;
-  execute 'set local session_replication_role = replica';
-  update public.opportunities o set stage_entered_at = (d - v.back + time '12:00') at time zone tz
-    from (values ('Stage file', 9), ('Seven days', 7)) v (n, back) where o.client_id = ${c} and o.name = v.n;
   insert into public.activities (client_id, contact_id, opportunity_id, type, created_at)
-    select o.client_id, o.contact_id, o.id, 'stage_change', o.stage_entered_at from public.opportunities o
-    where o.client_id = ${c} and o.name in ('Stage file', 'Seven days');
+    select o.client_id, o.contact_id, o.id, 'stage_change', (d - v.back + time '12:00') at time zone tz
+    from (values ('Stage file', 9), ('Seven days', 7)) v (n, back) join public.opportunities o on o.client_id = ${c} and o.name = v.n;
+  execute 'set local session_replication_role = replica';
+  update public.opportunities set stage_entered_at = now() - interval '20 days' where client_id = ${c} and name = 'Calm';
   execute 'set local session_replication_role = origin';
   insert into public.submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, decided_at, follow_up_due_at, authorization_ids)
     select ${c}, o.id, l, 'Term loan', v.st, now() - interval '2 days', v.decided, v.follow, '{}'

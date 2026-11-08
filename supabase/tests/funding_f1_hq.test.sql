@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(51);
+select plan(52);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -20,7 +20,7 @@ end $$;
 -- to agency 1.
 --   A's business funding pipeline has the pack's fifteen stages plus two of its own: "First call" before New Application and "Our check"
 --   after Matching. Its personal funding pipeline has the pack's twelve; a sales pipeline holds a deal that is no funding file.
---   A's open files (owner, dollars asked, days in the stage): First call (M, none, 1), New online (S, $50,000, 1; an online application's
+--   A's open files (owner, dollars asked, days in the stage by the newest stage change): First call (M, none, 1), New online (S, $50,000, 1; an online application's
 --   link), New staff (M, $30,000, 2; a staff link), Prequalified (S, $20,000, 3; an online application's link), Docs stuck (S, $40,000, 9),
 --   Docs seven (M, $10,000, 7: since 00:30 seven days back on A's calendar), Review stuck (M, $25,000, 8: since 23:30 eight days back),
 --   Matching (S, $15,000, 1), Our check (M, $5,000, 1), Submitted (S, $35,000, 2), Deciding (M, $45,000, 1), Accepted (S, $55,000, 1),
@@ -160,16 +160,23 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, s
   join pipeline_stages s on s.pipeline_id = p.id and s.kind = 'won'
   join contacts c on c.client_id = fx.a;
 select set_config('trifecta.marking_funded', '', true);
-set local session_replication_role = replica;
-update opportunities o set stage_entered_at = now() - make_interval(days => v.days)
+-- The stage clock is the one stuckReasons and funding_files read: each open file's newest stage_change activity (else when the deal was
+-- made), written as the funding demo writes a deal's history (scripts/seed-demo.ts). The deals' own stage_entered_at stays at this
+-- insert's now() (the keep-trigger's), so a route that read it would count 0 days (re-review R-I1).
+insert into activities (client_id, contact_id, opportunity_id, type, created_at)
+  select o.client_id, o.contact_id, o.id, 'stage_change', now() - make_interval(days => v.days)
   from (values ('First call', 1), ('New online', 1), ('New staff', 2), ('Prequalified', 3), ('Docs stuck', 9), ('Matching', 1), ('Our check', 1),
                ('Submitted', 2), ('Deciding', 1), ('Accepted', 1), ('Closing', 1), ('Personal applied', 2), ('Personal deciding', 1)) v (n, days)
-  where o.name = v.n;
+  join opportunities o on o.name = v.n;
 -- review M3: two clocks at fixed times on A's calendar either side of its midnight, so a stage day read on UTC's calendar is caught at any
 -- hour: Review stuck since 23:30 eight days back (8 days: stuck), Docs seven since 00:30 seven days back (7 days: not stuck)
-update opportunities o set stage_entered_at = (fx.today - v.back + v.at) at time zone 'America/New_York'
+insert into activities (client_id, contact_id, opportunity_id, type, created_at)
+  select o.client_id, o.contact_id, o.id, 'stage_change', (fx.today - v.back + v.at) at time zone 'America/New_York'
   from fx, (values ('Review stuck', 8, time '23:30'), ('Docs seven', 7, time '00:30')) v (n, back, at)
-  where o.name = v.n;
+  join opportunities o on o.name = v.n;
+-- R-I1, the other way round: Matching's stage_entered_at says 20 days in its stage, its newest stage change 1 day (not stuck)
+set local session_replication_role = replica;
+update opportunities set stage_entered_at = now() - interval '20 days' where name = 'Matching';
 set local session_replication_role = origin;
 
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, source)
@@ -430,6 +437,10 @@ select is((select v -> 'stuck' from route_m),
   jsonb_build_object('files', 6, 'oldest', jsonb_build_object('opportunity_id', pg_temp.deal('Docs stuck'), 'name', 'Docs stuck', 'stage', 'Docs Needed',
                      'phase', 'documents', 'days', 9, 'reasons', jsonb_build_array('stage'))),
   'the stuck files by the five rules and the oldest (the most days in its stage) with its reasons; 7 days is not stuck');
+select is((select array[(v #>> '{phases,1,oldest_days}')::int, (v #>> '{phases,1,stuck}')::int, (v #>> '{phases,3,oldest_days}')::int,
+                        (v #>> '{phases,3,stuck}')::int] from route_m),
+  array[9, 1, 2, 1],
+  'R-I1: days in the stage run from the newest stage change, as stuckReasons counts them: Docs stuck (changed 9 days back, its stage_entered_at today) is stuck with 9 days; Matching (changed a day back, its stage_entered_at 20 days back) is not');
 -- I1: one case per reason besides the days in the stage, each on a file stuck by that reason only, alone in its phase's stuck count
 select is((select array[(v #>> '{phases,3,stuck}')::int, (v #>> '{stuck,files}')::int] from route_m), array[1, 6],
   'stuck with no lender decision after the follow-up time: Submitted, 2 days in its stage, is the Lenders phase''s stuck file');
@@ -497,10 +508,10 @@ select is((select array[(v #>> '{phases,1,oldest_days}')::int, (v #>> '{phases,1
            from (select public.funding_hq_route((select a from fx), '11111111-1111-1111-1111-111111111111') as v) r),
   array[7, 0, 8, 1], 'days in the stage on A''s calendar: since 00:30 seven days back is 7 (not stuck), since 23:30 eight days back is 8 (stuck)');
 reset role;
--- I1: with no file over 7 days in its stage, the oldest stuck file is one stuck by another reason (S's files, Docs stuck moved to 3 days)
-set local session_replication_role = replica;
-update opportunities set stage_entered_at = now() - interval '3 days' where name = 'Docs stuck';
-set local session_replication_role = origin;
+-- I1: with no file over 7 days in its stage, the oldest stuck file is one stuck by another reason (S's files, Docs stuck moved to 3 days by a
+-- newer stage change)
+insert into activities (client_id, contact_id, opportunity_id, type, created_at)
+  select client_id, contact_id, id, 'stage_change', now() - interval '3 days' from opportunities where name = 'Docs stuck';
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 select is(public.funding_hq_route((select a from fx), '44444444-4444-4444-4444-444444444444') -> 'stuck',
   jsonb_build_object('files', 1, 'oldest', jsonb_build_object('opportunity_id', pg_temp.deal('Submitted'), 'name', 'Submitted', 'stage', 'Submitted',
