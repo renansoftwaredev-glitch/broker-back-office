@@ -277,15 +277,16 @@ test.describe.serial("the document link", () => {
       await page.context().close();
     }
 
-    // Email me a new link: the same "Check your email" for the expired link and for a token never issued; only the expired link's file gets
-    // the system email (link_new_link_request, to the contact's email on file)
+    // Email me a new link: the same "Check your email" for the expired link, a malformed token and a well-formed token never issued (fix
+    // round 1, EN682 M7 (b): that one reaches the database); only the expired link's file gets the system email (link_new_link_request, to
+    // the contact's email on file)
     const queued = () =>
       localQuery<{ n: number }>(
         `select count(*)::int as n from public.client_messages m join public.document_links l on l.id = m.link_id where l.opportunity_id = ${dead.dealId} and m.template = 'link_new' and m.approval = 'system'`,
       )[0]!.n;
     expect(queued()).toBe(0);
     const page = await open(browser, { viewport: { width: 390, height: 900 } });
-    for (const token of [dead.token, "abc"]) {
+    for (const token of [dead.token, "abc", "Doc_link_fixture_token".padEnd(43, "0")]) {
       await page.goto(`/d/${token}`);
       await hydrated(page);
       await page.getByRole("button", { name: LINK_COPY.newLinkButton }).click();

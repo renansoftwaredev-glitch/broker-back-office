@@ -92,6 +92,29 @@ describe("the footer (§13.2 item 5, §13.6)", () => {
     expect(form).not.toMatch(/checked/);
   });
 
+  // fix round 1 (EN682, I1): "Yes" to texts is a text opt-in, so it carries the rates and STOP words, tied to its question
+  test("the texts question says message and data rates may apply and how to stop, tied to its question", () => {
+    const form = page({}).match(/<form[^>]*id="link-preferences-form"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? "";
+    expect(LINK_COPY.prefTextsHint).toBe("Message and data rates may apply. Reply STOP to stop.");
+    const texts = form.match(/<fieldset[^>]*>(?:(?!<\/fieldset>)[\s\S])*Texts about your file[\s\S]*?<\/fieldset>/)?.[0] ?? "";
+    const hint = texts.match(new RegExp(`<p[^>]*id="([^"]+)"[^>]*>${LINK_COPY.prefTextsHint.replace(/\./g, "\\.")}</p>`));
+    expect(hint, "the hint under the texts question").not.toBeNull();
+    expect(texts.match(/<fieldset[^>]*aria-describedby="([^"]+)"/)?.[1]?.split(" ")).toContain(hint![1]);
+    // the email question carries no texts words
+    expect(form.replace(texts, "")).not.toContain(LINK_COPY.prefTextsHint);
+  });
+
+  // fix round 1 (EN682, M8): the panel opens directly under its toggle, above Close my file
+  test("the preferences panel comes right after its toggle, before Close my file", () => {
+    const html = page({});
+    const toggle = html.indexOf(`>${LINK_COPY.preferences}</button>`);
+    const panel = html.indexOf('id="link-preferences"');
+    const close = html.indexOf(`>${LINK_COPY.closeFile}</button>`);
+    expect(toggle).toBeGreaterThan(-1);
+    expect(panel).toBeGreaterThan(toggle);
+    expect(close).toBeGreaterThan(panel);
+  });
+
   test("no deal on the link: no Close my file", () => {
     const html = page({ canClose: false });
     expect(html).not.toContain(LINK_COPY.closeFile);

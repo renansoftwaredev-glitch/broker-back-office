@@ -3,7 +3,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { axe, type Credentials, hydrated, localQuery } from "./helpers";
-import { createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, seedDocumentLink, signedUp } from "./users";
+import { createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, seedDocumentLink, signedUp } from "./users";
 
 // The client's funding file at /d/<token> (Task F1-5a, funding spec §13.2, §13.6, §17.7): a link with nothing asked, the footer with the
 // broker footer line, Email and text preferences (link_preferences_set as built) and Close my file. Each in a fresh context with no login,
@@ -100,9 +100,14 @@ test.describe.serial("the client's funding file", () => {
     await expect(page.locator("#link-preferences-status")).toHaveText(LINK_COPY.preferencesChoose);
     await expect(texts.getByRole("radio", { name: LINK_COPY.yes })).toBeFocused();
     await expect(texts).toHaveAttribute("aria-invalid", "true");
+    // fix round 1 (EN682): the missing question says so on screen (M5), and the texts question carries the rates and STOP words (I1)
+    await expect(texts.getByText(LINK_COPY.prefMissing, { exact: true })).toBeVisible();
+    await expect(email.getByText(LINK_COPY.prefMissing, { exact: true })).toHaveCount(0);
+    await expect(texts.getByText(LINK_COPY.prefTextsHint, { exact: true })).toBeVisible();
     expect(posts).toEqual([]);
 
     await texts.getByRole("radio", { name: LINK_COPY.yes }).check();
+    await expect(texts.getByText(LINK_COPY.prefMissing, { exact: true })).toHaveCount(0);
     await save.click();
     await expect(page.locator("#link-preferences-status")).toHaveText(LINK_COPY.preferencesSaved);
     expect(posts).toEqual(["/d/<token>/preferences"]);
@@ -118,6 +123,56 @@ test.describe.serial("the client's funding file", () => {
     await axe(page);
     await shot(page, "preferences-390");
     await page.context().close();
+  });
+
+  // fix round 1 (EN682 M3, M4): a reply that is not one of ours (a proxy's page) shows the page's own words and frees the button; the Close
+  // dialog stays while the close is posting, so its answer is never lost
+  test("a reply that is not ours shows the plain words and frees the button; the Close dialog stays open while it posts", async ({ browser }) => {
+    const link = await seedDocumentLink(clientId);
+    const page = await open(browser, link.token, 390);
+    const notOurs = { status: 200, contentType: "text/html", body: "<html><body>Something in between</body></html>" };
+
+    await page.route("**/preferences", (route) => route.fulfill(notOurs));
+    await page.getByRole("button", { name: LINK_COPY.preferences }).click();
+    await page.getByRole("radiogroup", { name: LINK_COPY.prefEmail }).getByRole("radio", { name: LINK_COPY.no }).check();
+    await page.getByRole("radiogroup", { name: LINK_COPY.prefTexts }).getByRole("radio", { name: LINK_COPY.yes }).check();
+    const save = page.getByRole("button", { name: LINK_COPY.preferencesSave });
+    await save.click();
+    await expect(page.locator("#link-preferences-status")).toHaveText(LINK_COPY.preferencesFailed);
+    await expect(save).toBeEnabled();
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/close", async (route) => {
+      await held;
+      await route.fulfill(notOurs);
+    });
+    const dialog = page.getByRole("dialog", { name: LINK_COPY.closeTitle });
+    const keep = dialog.getByRole("button", { name: LINK_COPY.closeKeep });
+    const confirm = dialog.getByRole("button", { name: LINK_COPY.closeConfirm });
+    await page.getByRole("button", { name: LINK_COPY.closeFile }).click();
+    await confirm.click();
+    await expect(confirm).toBeDisabled();
+    await expect(keep).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible(); // not dismissed while the close is posting
+    release();
+    await expect(dialog.getByRole("status")).toHaveText(LINK_COPY.closeFailed);
+    await expect(keep).toBeEnabled();
+    await expect(confirm).toBeEnabled();
+    expect((await dealStage(link.dealId)).status).toBe("open");
+    await page.context().close();
+
+    // Email me a new link on the dead-link page, the same way
+    const dead = await seedDocumentLink(clientId);
+    await expireDocumentLink(dead.token);
+    const deadPage = await open(browser, dead.token, 390);
+    await deadPage.route("**/new-link", (route) => route.fulfill(notOurs));
+    const ask = deadPage.getByRole("button", { name: LINK_COPY.newLinkButton });
+    await ask.click();
+    await expect(deadPage.getByRole("status")).toHaveText(LINK_COPY.newLinkFailed);
+    await expect(ask).toBeEnabled();
+    await deadPage.context().close();
   });
 
   test("Close my file asks first, keeps the file on Escape or Keep, and on yes closes it as Changed Mind and turns the link off", async ({ browser }) => {
