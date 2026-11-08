@@ -47,3 +47,9 @@ clean; restore any tracked file an e2e changed (C420). Lock, quiet machine, neve
 `task-f1-5b-package.diff`): exactly as in `LEDGER\task-f1-5-brief.md`'s "Extras at dispatch".
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added at dispatch (C436, from the F1-7b review, lane 2's own files):** (1) M1: the consent card's opt-out buttons
+(`src/components/funding/consent-opt-outs.tsx:85`) are disabled while an opt-out runs, or `Modal` reopens itself when the browser
+closes it while busy, so a second Escape in Chrome can never let a second opt-out start or route the first one's refusal or success
+into the wrong dialog; a unit or e2e test shows it. (2) M2: `consent-card.tsx:103-105` draws the Revoke area and its status line only
+while the permission is in force (no empty 8 px gap on a revoked one). Details in `LEDGER\task-f1-7b-review.md`.
