@@ -246,7 +246,11 @@ const FILE_VIEW = {
     { request_id: 22, item_key: null, due_on: "2026-11-07", lender: "Bayview Revenue Partners", from_lender: true },
     { request_id: 23, item_key: "voided_check", due_on: null, lender: null, from_lender: true }, // a lender the contact has not authorized
   ],
-  signed: [{ request_id: 24, agreed_at: "2026-10-30T14:01:00+00:00", version: 2 }],
+  // C440: one permission in force, one stopped since (a revocation)
+  signed: [
+    { request_id: 24, agreed_at: "2026-10-30T14:01:00+00:00", version: 2, stopped_at: null },
+    { request_id: 25, agreed_at: "2026-10-30T14:02:00+00:00", version: 1, stopped_at: "2026-11-05T09:00:00+00:00" },
+  ],
 };
 
 test("portalView maps the held boxes and the file view, read by the token's hash for the link's client", async () => {
@@ -284,7 +288,10 @@ test("portalView maps the held boxes and the file view, read by the token's hash
       { requestId: 22, itemKey: null, dueOn: "2026-11-07", lender: "Bayview Revenue Partners", fromLender: true },
       { requestId: 23, itemKey: "voided_check", dueOn: null, lender: null, fromLender: true },
     ],
-    signed: [{ requestId: 24, agreedAt: "2026-10-30T14:01:00+00:00", version: 2 }],
+    signed: [
+      { requestId: 24, agreedAt: "2026-10-30T14:01:00+00:00", version: 2, stoppedAt: null },
+      { requestId: 25, agreedAt: "2026-10-30T14:02:00+00:00", version: 1, stoppedAt: "2026-11-05T09:00:00+00:00" },
+    ],
   });
   for (const read of ["rpc.link_held_boxes", "rpc.link_portal_view"]) {
     expect(fake.one(read).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN) });
