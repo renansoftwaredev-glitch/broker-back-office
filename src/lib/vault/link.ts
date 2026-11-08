@@ -310,7 +310,7 @@ export type PortalView = {
   file: PortalFile | null; // the route's facts while the deal is the link contact's
   // each document or condition the link asks: `lender` only once the contact authorized that lender (§13.5), `fromLender` either way
   items: { requestId: number; itemKey: string | null; dueOn: string | null; lender: string | null; fromLender: boolean }[];
-  signed: { requestId: number; agreedAt: string; version: number }[]; // each permission given on the link (What you signed)
+  signed: { requestId: number; agreedAt: string; version: number; stoppedAt: string | null }[]; // each permission given on the link (What you signed); C440: when it stopped, null while in force
 };
 type OnRecord = { status: "granted" | "revoked"; since: string } | null;
 // Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
@@ -327,7 +327,7 @@ export type PortalFile = {
   itemsAcceptedAt: string | null; // every item on the link accepted: when the last one was
   fundedOn: string | null;
 };
-// link_portal_view's answer, as the migration builds it (20261108083845_funding_f1_held_read.sql)
+// link_portal_view's answer, as the migration builds it (20261108083845_funding_f1_held_read.sql; C440: 20261108235609_funding_f1_signed_stopped.sql)
 type RawFile = Omit<PortalFile, "stageOrder" | "acceptedLender" | "firstSentAt" | "signedAt" | "itemsAcceptedAt" | "fundedOn"> & {
   stage_order: PortalFile["stageOrder"];
   accepted_lender: string | null;
@@ -344,7 +344,7 @@ type RawPortal = {
   privacy_url: string | null;
   file: RawFile | null;
   items: { request_id: number; item_key: string | null; due_on: string | null; lender: string | null; from_lender: boolean }[];
-  signed: { request_id: number; agreed_at: string; version: number }[];
+  signed: { request_id: number; agreed_at: string; version: number; stopped_at: string | null }[];
 };
 
 type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
@@ -430,7 +430,7 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
       fundedOn: f.funded_on,
     },
     items: (raw?.items ?? []).map((i) => ({ requestId: i.request_id, itemKey: i.item_key, dueOn: i.due_on, lender: i.lender, fromLender: i.from_lender })),
-    signed: (raw?.signed ?? []).map((s) => ({ requestId: s.request_id, agreedAt: s.agreed_at, version: s.version })),
+    signed: (raw?.signed ?? []).map((s) => ({ requestId: s.request_id, agreedAt: s.agreed_at, version: s.version, stoppedAt: s.stopped_at })),
   };
 }
 
