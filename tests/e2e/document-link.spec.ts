@@ -452,16 +452,18 @@ test.describe.serial("the document link", () => {
     const onDeal = (await openPhase(staff!, "Apply")).getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.texts });
     await expect(onDeal).toContainText("In force");
     await expect(onDeal.locator("summary", { hasText: "Revoke" })).toHaveCount(1);
+    // on a funding contact the grants are on the consent card, with Revoke (Task F1-7b; no Authorizations given list there)
     await staff!.goto(`/clients/${clientId}/contacts/${seeded.contactId}`);
     await hydrated(staff!);
-    const list = staff!.getByRole("region", { name: "Authorizations given" }).getByRole("listitem");
-    await expect(list.filter({ hasText: AUTH_KIND_LABELS.data_sharing })).toContainText("No longer in force");
+    await expect(staff!.getByRole("region", { name: "Authorizations given" })).toHaveCount(0);
+    const list = staff!.getByRole("region", { name: "Consent and permissions" }).getByRole("list", { name: "Permissions given" }).getByRole("listitem").filter({ has: staff!.locator("dl") });
+    await expect(list.filter({ hasText: AUTH_KIND_LABELS.data_sharing }).getByText("Revoked", { exact: true })).toBeVisible();
     await expect(list.filter({ hasText: AUTH_KIND_LABELS.data_sharing }).locator("summary", { hasText: "Revoke" })).toHaveCount(0);
     const texts = list.filter({ hasText: AUTH_KIND_LABELS.texts });
-    await expect(texts).toContainText("In force");
+    await expect(texts.getByText("In force", { exact: true })).toBeVisible();
     await texts.locator("summary", { hasText: "Revoke" }).click();
     await texts.getByRole("button", { name: "Record the revocation" }).click();
-    await expect(texts).toContainText("No longer in force");
+    await expect(texts.getByText("Revoked", { exact: true })).toBeVisible();
     await expect(texts.locator("summary", { hasText: "Revoke" })).toHaveCount(0);
     await axe(staff!);
   });
