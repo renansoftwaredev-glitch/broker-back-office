@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(79);
+select plan(81);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -272,6 +272,22 @@ select is((select (out -> 'voided') || jsonb_build_array((out ->> 'reused')::boo
   'M2: other answers make a new request and name the older unsigned one voided');
 select is((select r.status || ':' || coalesce(encode(s.token_hash, 'hex'), 'no link') from signing_requests r join signing_signers s on s.request_id = r.id where r.id = (select id from staff)),
   'voided:no link', '... voided as signing_void does it: its link stops');
+
+-- R1 (EN678): a staff member who is neither the older request's sender nor an owner or admin: signing_void refuses them (CR007) inside the
+-- send, so the whole send is refused: no new request remains and the older one stays live
+insert into auth.users (id) values ('22222222-2222-2222-2222-222222222222');
+insert into agency_members (agency_id, user_id, role) select id, '22222222-2222-2222-2222-222222222222', 'staff' from agencies;
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '22222222-2222-2222-2222-222222222222' from clients where name = 'F';
+insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
+  select f, dee, dee_deal, 'contract', 'contract-11.pdf', 'application/pdf', 1000, 'stored', 'staff', '22222222-2222-2222-2222-222222222222', f || '/' || gen_random_uuid() from fx;
+select pg_temp.as('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.funding_application_send((select f from fx), (select dee_deal from fx), (select id from vault_documents where file_name = 'contract-11.pdf'),
+                                                          sha256('answers v5'::bytea), 2, now() + interval '30 days 1 minute')$$,
+  'CR007', null, 'R1: an older request the member may not void refuses the whole send');
+reset role;
+select is((select count(*) from signing_requests where original_document_id = (select id from vault_documents where file_name = 'contract-11.pdf')) || ':' ||
+          (select status from signing_requests where id = (select (out ->> 'request_id')::bigint from staff2)),
+  '0:sent', 'R1: ... no new request remains, and the older one is not voided');
 
 -- ---------------------------------------------------------------- I1: the applicant signs their own application
 

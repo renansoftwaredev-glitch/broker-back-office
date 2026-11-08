@@ -23,7 +23,7 @@ vi.mock("@/lib/supabase/admin", async () => {
 vi.mock("@/lib/connectors/email", () => ({ emailSenderFor: () => ({ send: async () => ({ providerId: "fake-1" }) }) }));
 
 import { sendApplicationToSign } from "@/lib/actions/applications";
-import { fake } from "./fake-supabase";
+import { failure, fake } from "./fake-supabase";
 
 const PATH = "7/0b6f2f6e-3f7c-4c1e-9a7e-2a1c3d4e5f60";
 
@@ -56,4 +56,19 @@ test("a reuse found at once stores nothing", async () => {
   await sendApplicationToSign({ opportunity_id: 21 });
   expect(storage.uploaded).toEqual([]);
   expect(fake.all("rpc.vault_document_begin")).toEqual([]);
+});
+
+// R1 (EN678): another sender's unsigned request is live and this member may not void it (signing_void's CR007 inside the send): the whole
+// send is refused in plain words, and the PDF stored for it goes again
+test("a send refused because an older request may not be voided says so and removes the stored PDF", async () => {
+  fake.okOnce("rpc.funding_application_send", { request_id: null });
+  fake.failOnce("rpc.funding_application_send", failure("CR007"));
+  expect(await sendApplicationToSign({ opportunity_id: 21 })).toEqual({
+    ok: false,
+    error: "An earlier application sent by someone else is still waiting to be signed. Its sender, an owner or an admin can send this one.",
+  });
+  expect(storage.uploaded).toEqual([PATH]);
+  expect(fake.one("vault_documents.delete").filters).toEqual(expect.arrayContaining([["eq", "id", 41]]));
+  expect(storage.removed).toEqual([[PATH]]);
+  expect(fake.all("rpc.signing_issue_token")).toEqual([]); // nothing emailed
 });
