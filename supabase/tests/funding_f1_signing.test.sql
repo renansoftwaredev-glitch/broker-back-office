@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(66);
+select plan(78);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -19,7 +19,8 @@ end $$;
 --   dee (dee@example.test): the link asks for the application (the signature step);
 --   ann (ann@example.test): the link asks for the secure details only;
 --   ida: the link asks for the application but was turned off; eve: the application asked, the link's own hash 14 days old (expired);
---   cal: the application asked on a live link, the deal closed (Did not finish).
+--   cal: the application asked on a live link, the deal closed (Did not finish);
+--   gus and zed: as dee (fix round 1: a signer who is not the contact, a signed copy after the close, a deleted contact).
 -- Client H (hvac) has hal with a deal and a link that asks for an application (a funding-only step on another pack).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
 insert into agencies (name) values ('agency-1');
@@ -31,7 +32,7 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, v.k, v.k, v.pos, v.kind from pipelines p, (values ('new_application', 1, 'open'), ('did_not_finish', 15, 'lost')) v (k, pos, kind);
 insert into contacts (client_id, first_name, last_name, email)
   select c.id, v.f, 'Test', lower(v.f) || '@example.test' from clients c
-  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('F', 'Cal'), ('H', 'Hal')) v (c, f) on v.c = c.name;
+  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('F', 'Cal'), ('F', 'Gus'), ('F', 'Zed'), ('H', 'Hal')) v (c, f) on v.c = c.name;
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select k.client_id, p.id, s.id, k.id, k.first_name || '-file' from contacts k
   join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id and s.key = 'new_application';
@@ -218,8 +219,8 @@ update document_requests set status = 'needed' where link_id = (select dee_link 
 insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
   select f, dee, dee_deal, 'contract', 'contract-7.pdf', 'application/pdf', 1000, 'stored', 'staff', null, f || '/' || gen_random_uuid() from fx;
 select pg_temp.as((select m from fx));
-create temp table staff as select public.funding_application_send((select f from fx), (select dee_deal from fx), pg_temp.upload(), sha256('answers v3'::bytea), 2,
-                                                                  now() + interval '30 days 1 minute') as id;
+create temp table staff as select (public.funding_application_send((select f from fx), (select dee_deal from fx), pg_temp.upload(), sha256('answers v3'::bytea), 2,
+                                                                   now() + interval '30 days 1 minute') ->> 'request_id')::bigint as id;
 grant select on staff to authenticated, service_role;
 reset role;
 select is((select purpose || ':' || remind_every_days || ':' || (sent_by = (select m from fx)) from signing_requests where id = (select id from staff)), 'funding_application:3:true',
@@ -227,6 +228,8 @@ select is((select purpose || ':' || remind_every_days || ':' || (sent_by = (sele
 select is((select string_agg(e.kind || ':' || e.email, ',') from signing_events e join signing_signers s on s.id = e.signer_id where s.request_id = (select id from staff)),
   'sent:dee@example.test', 'its first event is signing''s sent, naming the email the link goes to');
 select pg_temp.as((select m from fx));
+select is(public.funding_application_send((select f from fx), (select dee_deal from fx), null, sha256('answers v3'::bytea), 2, now() + interval '30 days 1 minute'),
+  jsonb_build_object('request_id', (select id from staff), 'reused', true), 'M2: the same answers again reuse the unsigned request (hash first: nothing stored)');
 select throws_ok($$select public.funding_application_send((select f from fx), (select id from opportunities where name = 'Hal-file'), pg_temp.upload(), sha256('x'::bytea), 2, now() + interval '30 days 1 minute')$$,
   '22023', null, 'a deal of another client is refused');
 select throws_ok($$select public.funding_application_send((select f from fx), (select dee_deal from fx), (select doc from d1), sha256('x'::bytea), 2, now() + interval '30 days 1 minute')$$,
@@ -240,6 +243,13 @@ reset role;
 set local role service_role;
 select lives_ok($$select public.signing_issue_token((select f from fx), (select id from signing_signers where request_id = (select id from staff)), 'dee@example.test', pg_temp.h('tok-emailed'), now() + interval '30 days')$$,
   'staff''s emailed link is issued');
+reset role;
+update signing_signers set expires_at = now() - interval '1 minute' where request_id = (select id from staff); -- past its date, before the hourly expiry ran
+set local role service_role;
+select is(pg_temp.sign('Dee-file', null, 'answers v3') -> 'request_id', 'null'::jsonb, 'M1: a request whose link has expired is not reused');
+reset role;
+update signing_signers set expires_at = now() + interval '30 days' where request_id = (select id from staff);
+set local role service_role;
 create temp table s3 as select pg_temp.sign('Dee-file', null, 'answers v3') as out;
 grant select on s3 to authenticated, service_role;
 select is((select (out ->> 'request_id')::bigint from s3), (select id from staff), 'the portal reuses the staff''s unsigned request of the same answers');
@@ -250,6 +260,63 @@ select throws_ok($$select public.signing_viewed((select f from fx), (select (out
 select lives_ok($$select public.signing_viewed((select f from fx), (select (out ->> 'signer_id')::bigint from s3), pg_temp.h('tok-portal-2'), null, null)$$,
   'and the portal''s works');
 reset role;
+
+-- M2: other answers sent by staff: a new request, and the older unsigned one voided through signing_void (its link stops)
+select pg_temp.as((select m from fx));
+create temp table staff2 as select public.funding_application_send((select f from fx), (select dee_deal from fx), pg_temp.upload(), sha256('answers v4'::bytea), 2,
+                                                                   now() + interval '30 days 1 minute') as out;
+grant select on staff2 to authenticated, service_role;
+reset role;
+select is((select (out -> 'voided') || jsonb_build_array((out ->> 'reused')::boolean) from staff2), jsonb_build_array((select id from staff), false),
+  'M2: other answers make a new request and name the older unsigned one voided');
+select is((select r.status || ':' || coalesce(encode(s.token_hash, 'hex'), 'no link') from signing_requests r join signing_signers s on s.request_id = r.id where r.id = (select id from staff)),
+  'voided:no link', '... voided as signing_void does it: its link stops');
+
+-- ---------------------------------------------------------------- I1: the applicant signs their own application
+
+set local role service_role;
+select lives_ok($$select public.signing_issue_token((select f from fx), (select id from signing_signers where request_id = (select (out ->> 'request_id')::bigint from staff2)), 'dee@example.test', pg_temp.h('tok-v4'), now() + interval '30 days')$$,
+  'the new request''s link is issued');
+select throws_ok($$select public.signing_hand_off((select f from fx), (select id from signing_signers where request_id = (select (out ->> 'request_id')::bigint from staff2)), pg_temp.h('tok-v4'),
+                                                  'Bo Keeper', 'bo@example.test', 'My bookkeeper signs these', pg_temp.h('tok-bo'), null, null)$$,
+  'SG020', null, 'I1: the applicant cannot hand the application to someone else');
+reset role;
+select pg_temp.as((select m from fx));
+select throws_ok($$select public.signing_replace_signer((select f from fx), (select id from signing_signers where request_id = (select (out ->> 'request_id')::bigint from staff2)),
+                                                        'Bo Keeper', 'bo@example.test', 'The bookkeeper signs')$$,
+  'SG020', null, 'I1: nor can the sender replace the applicant');
+create temp table zed as select (public.funding_application_send((select f from fx), (select id from opportunities where name = 'Zed-file'), pg_temp.upload(), sha256('zed'::bytea), 2,
+                                                                 now() + interval '30 days 1 minute') ->> 'request_id')::bigint as id;
+grant select on zed to authenticated, service_role;
+reset role;
+delete from opportunities where name = 'Zed-file';
+select lives_ok($$delete from contacts where first_name = 'Zed'$$, 'I1: a deleted contact still deletes (the signer keeps the address, the contact goes)');
+
+-- the signer who signs is not the request's contact (a place emptied with the address kept): the link's step stays open; and a copy signed
+-- after its deal closed gets its date at once (M6)
+set local role service_role;
+create temp table dg as select pg_temp.begin('Gus-file') as doc;
+grant select on dg to authenticated, service_role;
+create temp table sg as select pg_temp.sign('Gus-file', (select doc from dg), 'gus answers') as out;
+grant select on sg to authenticated, service_role;
+select lives_ok($$select public.signing_issue_token((select f from fx), (select (out ->> 'signer_id')::bigint from sg), 'gus@example.test', pg_temp.h('tok-gus'), now() + interval '1 day 1 minute')$$,
+  'Gus''s signer token is issued');
+reset role;
+update signing_signers set contact_id = null where id = (select (out ->> 'signer_id')::bigint from sg);
+update opportunities set stage_id = (select id from pipeline_stages where client_id = (select f from fx) and key = 'did_not_finish'), status = 'lost',
+  closed_at = '2026-11-05 12:00+00' where name = 'Gus-file';
+set local role service_role;
+select public.signing_consent((select f from fx), (select (out ->> 'signer_id')::bigint from sg), pg_temp.h('tok-gus'), 2, sha256('disclosure'::bytea), null, null);
+create temp table gus_copy as
+  select id from public.signing_document_begin((select f from fx), (select (out ->> 'signer_id')::bigint from sg), pg_temp.h('tok-gus'), 2000, '\x01', 'v1', 'application/pdf');
+grant select on gus_copy to authenticated, service_role;
+select public.signing_complete((select f from fx), (select (out ->> 'signer_id')::bigint from sg), pg_temp.h('tok-gus'), 'typed', 'Gus Test',
+                               (select id from gus_copy), sha256('gus signed'::bytea), null, null, now());
+reset role;
+select is((select r.status from document_requests r join document_links l on l.id = r.link_id join opportunities o on o.id = l.opportunity_id
+           where o.name = 'Gus-file' and r.kind = 'application'), 'needed', 'I1: a signature by someone who is not the contact does not end the application');
+select is((select retain_until from vault_documents where id = (select id from gus_copy)), (current_date + interval '2 years')::date,
+  'M6: a copy signed after its deal closed is kept until the close (or receipt) + 2 years at once');
 
 -- ---------------------------------------------------------------- retention on close (M11)
 
@@ -271,9 +338,13 @@ select is((select string_agg(retain_until::text, ',' order by id) from vault_doc
   '2040-01-01,2028-11-03', 'a later date is never shortened; an earlier one moves to the new close');
 update opportunities set stage_id = (select id from pipeline_stages where client_id = (select f from fx) and key = 'new_application'), status = 'open', closed_at = null
   where id = (select dee_deal from fx);
-select is((select retain_until from vault_documents where id = (select doc from d1)), '2040-01-01'::date, '... nor cleared by a reopen');
-update vault_documents set received_on = current_date where id = (select doc from d1);
-select is((select retain_until from vault_documents where id = (select doc from d1)), '2040-01-01'::date, '... nor by the document''s own recompute');
+select is((select string_agg(coalesce(retain_until::text, '-'), ',') from vault_documents where id in ((select doc from d1), (select id from signed_copy))),
+  '-,-', 'I2: a deal in use again clears the dates, as identity documents');
+update vault_documents set received_on = '2026-10-02' where id = (select doc from d1);
+select is((select retain_until from vault_documents where id = (select doc from d1)), null, 'I2: and the document''s own recompute keeps none while the deal is open');
+update opportunities set stage_id = (select id from pipeline_stages where client_id = (select f from fx) and key = 'did_not_finish'), status = 'lost',
+  closed_at = '2026-11-04 12:00+00' where id = (select dee_deal from fx);
+select is((select retain_until from vault_documents where id = (select doc from d1)), '2028-11-04'::date, 'the next close sets the date again');
 
 -- ---------------------------------------------------------------- e-records (bar h)
 

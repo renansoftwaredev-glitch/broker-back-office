@@ -282,3 +282,35 @@ test("the staff send needs an open funding deal the member reaches", async () =>
   expect(await requestsOf(f.deal)).toEqual([]);
   expect(await contracts(f.deal)).toEqual([]);
 });
+
+// EN674 M2: two staff presses with the same answers send the one request again (its earlier link stops); changed answers send a new one
+// and void the older one through signing's own void and cancelled email, so only one emailed link to sign is ever live
+test("the staff send reuses the same answers' request and voids an older one when the answers changed", async () => {
+  const f = await file("Ola");
+  session.client = owner.client;
+  const first = await sendApplicationToSign({ opportunity_id: f.deal });
+  if (!first.ok) throw new Error(first.error);
+  const firstLink = TOKEN.exec(mail.sent.at(-1)!.body)![1]!;
+  const again = await sendApplicationToSign({ opportunity_id: f.deal });
+  expect(again).toEqual({ ok: true, data: { request_id: first.data.request_id, emailed: true } });
+  expect(mail.sent.at(-1)!.subject).toBe("Please sign: Business funding application");
+  expect(mail.sent.at(-1)!.body).toContain("This link replaces the one we sent before.");
+  expect(await resolveSigningLink(admin, firstLink)).toBeNull();
+  const secondLink = TOKEN.exec(mail.sent.at(-1)!.body)![1]!;
+  expect(await resolveSigningLink(admin, secondLink)).not.toBeNull();
+  expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored"]); // hash first: the reuse stored nothing
+
+  ok(await admin.from("opportunities").update({ custom: { amount_requested: 9_000_000 } }).eq("id", f.deal).select("id"), "change an answer");
+  const sent = mail.sent.length;
+  const third = await sendApplicationToSign({ opportunity_id: f.deal });
+  if (!third.ok) throw new Error(third.error);
+  expect(third.data.request_id).not.toBe(first.data.request_id);
+  expect((await requestsOf(f.deal)).map((r) => r.status)).toEqual(["voided", "sent"]);
+  expect(mail.sent.slice(sent).map((m) => [m.to, m.subject])).toEqual([
+    [f.email, "Cancelled: Business funding application"],
+    [f.email, "Please sign: Business funding application"],
+  ]);
+  expect(await resolveSigningLink(admin, secondLink)).toBeNull();
+  expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]);
+  expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "sent", request_id: third.data.request_id } });
+});

@@ -43,6 +43,7 @@ async function drawnText(bytes: Uint8Array): Promise<string> {
     })
     .join("\n");
 }
+const GOLDEN_SHA256 = "db016045bb309daf6da3b4bb91927f5319fc6967c8769ac5c430b9b8dbd3557d";
 const lines = (answers = ANSWERS) => applicationText(answers, BUSINESS).join("\n");
 
 test("each part of §12, in order: the business, owners and shares, what you need, the stated figures, the certification, one box", () => {
@@ -77,10 +78,10 @@ test("identity numbers read on file, ending 1234, and never a full number", asyn
   expect(lines(none)).toContain("ITIN: on file, ending 9876");
 });
 
-test("the certification is the spec's sentence, with the words under the sign button", () => {
-  expect(CERTIFICATION(BUSINESS)).toMatch(/^The facts above are true and complete to the best of my knowledge/);
+test("the certification is the spec's sentence and adds no duty (EN674 M5), with the words under the sign button", () => {
+  expect(CERTIFICATION).toBe("The facts above are true and complete to the best of my knowledge.");
   expect(NOT_AN_APPROVAL).toBe("This is an application, not an approval. Each lender decides on its own and states its own terms.");
-  expect(lines()).toContain(CERTIFICATION(BUSINESS));
+  expect(lines()).toContain(CERTIFICATION);
   expect(lines()).toContain(NOT_AN_APPROVAL);
 });
 
@@ -102,6 +103,13 @@ test("the same answers make the same bytes; a changed answer makes other bytes",
   expect(a.pages).toBeGreaterThanOrEqual(1);
   const changed = await applicationPdf({ ...ANSWERS, need: { ...ANSWERS.need, amountCents: 6_000_100 } }, BUSINESS);
   expect(sha(changed.bytes)).not.toBe(sha(a.bytes));
+});
+
+// EN674 M4: "changed since signed" compares these bytes, so any change to them (the words, composePdf, formatMoney, formatPhone, a pdf-lib
+// upgrade) flips every signed application's state; this pin makes such a change fail here first, so it is made on purpose
+test("golden: these answers make exactly these bytes", async () => {
+  const { bytes } = await applicationPdf(ANSWERS, BUSINESS);
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(GOLDEN_SHA256);
 });
 
 test("missing answers read Not given; nothing is invented", () => {
@@ -143,8 +151,8 @@ test("the answers are read from the deal, the applicant, the company's other own
 });
 
 test("the deal page's state: none, sent and unsigned, signed, changed since signed", () => {
-  const signed = { id: 1, status: "signed", original_sha256: "\\xaa", signed_at: "2026-11-01T00:00:00Z" };
-  const open = { id: 2, status: "sent", original_sha256: "\\xbb", signed_at: null };
+  const signed = { id: 1, status: "signed", original_sha256: "\\xaa", signed_at: "2026-11-01T00:00:00Z", sent_by: null };
+  const open = { id: 2, status: "sent", original_sha256: "\\xbb", signed_at: null, sent_by: "user-1" as string | null };
   expect(applicationState([], "aa")).toEqual({ state: "none", requestId: null });
   expect(applicationState([{ ...open, status: "voided" }], "aa")).toEqual({ state: "none", requestId: null });
   expect(applicationState([open], "bb")).toEqual({ state: "sent", requestId: 2 });
@@ -155,4 +163,7 @@ test("the deal page's state: none, sent and unsigned, signed, changed since sign
   expect(applicationState([signed, open], "cc")).toEqual({ state: "sent", requestId: 2 });
   // an older open request does not hide a newer signature
   expect(applicationState([{ ...open, id: 0 }, signed], "aa")).toEqual({ state: "signed", requestId: 1 });
+  // EN674 M3: a request the portal made and never signed (a failure; no email, a token nobody holds) is not "sent and unsigned"
+  expect(applicationState([{ ...open, sent_by: null }], "bb")).toEqual({ state: "none", requestId: null });
+  expect(applicationState([signed, { ...open, sent_by: null }], "aa")).toEqual({ state: "signed", requestId: 1 });
 });

@@ -141,3 +141,22 @@ test("a document begun and then not used is removed, row and file", async () => 
     if (!second) expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([409, "CLOSED"]);
   }
 });
+
+// EN674 M7: a link with no deal, or a deal (or its contact) no longer there, is answered in plain words, not a 500, before any PDF is made
+test("a link with no deal, or a deal no longer there, can no longer be signed here", async () => {
+  fake.ok("rpc.document_link_resolve", [{ ...LIVE, opportunity_id: null }]);
+  let response = await post(GOOD);
+  expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([409, "CLOSED"]);
+  expect(fake.all("opportunities.select")).toEqual([]);
+  expect(writes()).toEqual([]);
+  for (const gone of ["opportunities.select", "contacts.select"]) {
+    fake.calls = [];
+    fake.ok("rpc.document_link_resolve", [LIVE]);
+    fake.ok("opportunities.select", { contact_id: 11, custom: {} });
+    fake.ok("contacts.select", { id: 11, first_name: "Dee", last_name: "Test", email: "dee@example.test", phone: null, custom: {}, company_id: null });
+    fake.ok(gone, null);
+    response = await post(GOOD);
+    expect([response.status, ((await response.json()) as { error: string }).error], gone).toEqual([409, "CLOSED"]);
+    expect(fake.all("rpc.link_application_sign")).toEqual([]);
+  }
+});
