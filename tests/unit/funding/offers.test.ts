@@ -591,7 +591,7 @@ test("EN661 m-7 (revision 1.5): an offer with a disclosure carries its figures i
 
 describe("the link page's offers", () => {
   const offers = [
-    // as linkView gives it since EN661 m-7: the figures with the offer; the page still opens the disclosure first until F1-5 (C416)
+    // as linkView gives it since EN661 m-7: the figures with the offer; F1-5a dropped the disclosure-first step, so the page shows them at once (C416)
     offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null, expired: false }),
     offerView({ ...MCA, id: 10, lender: "Sample Funding (Demo)", disclosure_document_id: null, client_choice: null, expired: false }),
     offerView({ ...MCA, id: 11, lender: "Third Lender (Demo)", disclosure_document_id: null, client_choice: "accepted", expired: false }),
