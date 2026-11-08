@@ -288,8 +288,8 @@ test.describe.serial("consent and footer screens", () => {
 
     // Record consent, from the card
     await card.locator("summary", { hasText: "Record consent" }).click();
-    await card.getByLabel("Channel").selectOption("email");
-    await card.getByLabel("Purpose").selectOption("transactional");
+    await card.getByLabel("Channel", { exact: true }).selectOption("email");
+    await card.getByLabel("Purpose", { exact: true }).selectOption("transactional");
     await card.getByLabel("Status", { exact: true }).selectOption("granted");
     await card.getByLabel("Source (optional)").fill("phone call");
     await card.getByRole("button", { name: "Record consent" }).click();
