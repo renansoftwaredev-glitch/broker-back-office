@@ -1,0 +1,259 @@
+// The application signing end to end against the local Supabase and its Storage (Task F1-2d, funding spec §12, §14.4, §21; I12, M8, R2):
+// the applicant signs on the portal link's own route (/d/<token>/sign) with the boxes, the e-records box (signing's consent) and the typed
+// name; the request is signing's own, made with no invite email, and its done email sends the signed copy; staff send the application to
+// sign by email (sendApplicationToSign) and a later portal sign of the same answers reuses that request and ends its emailed link; the deal
+// page's read (getApplicationState). Emails go to a fake sender (the client's settings point at a connected Gmail account never called).
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+
+process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+const mail = vi.hoisted(() => ({ sent: [] as { to: string; subject: string; body: string }[] }));
+vi.mock("@/lib/connectors/email", () => ({
+  emailSenderFor: () => ({
+    send: async (m: { to: string; subject: string; body: string }) => {
+      mail.sent.push(m);
+      return { providerId: `fake-${mail.sent.length}` };
+    },
+  }),
+}));
+
+import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
+import { POST as portalSign } from "@/app/(public)/d/[token]/sign/route";
+import { GET as documentRoute } from "@/app/(public)/s/[token]/document/route";
+import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
+import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
+import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applications";
+import { newLinkToken, tokenHash } from "@/lib/proposals/token";
+import { DISCLOSURE_VERSION } from "@/lib/signing/disclosure";
+import { resolveSigningLink } from "@/lib/signing/link";
+
+const APP = "http://localhost:3100";
+const admin = localAdmin();
+const stamp = randomUUID().slice(0, 8);
+let fx: Fixture;
+let clientId = 0;
+let owner: Member;
+const boxTexts: Record<"data_sharing" | "credit_pull", number> = { data_sharing: 0, credit_pull: 0 };
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const TOKEN = /\/s\/([A-Za-z0-9_-]{43})/;
+// a link token: exactly 43 base64url characters (a SHA-256 in hex is a longer run, so it is not one)
+const ANY_TOKEN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/;
+const ctx = (token: string) => ({ params: Promise.resolve({ token }) });
+const json = (path: string, body: unknown) => {
+  const text = JSON.stringify(body);
+  return new Request(`${APP}${path}`, {
+    method: "POST",
+    body: text,
+    headers: { origin: "null", "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "user-agent": "Portal browser", "x-forwarded-for": "203.0.113.9" },
+  });
+};
+const form = (path: string, fields: Record<string, string>) => {
+  const body = new URLSearchParams(fields).toString();
+  return new Request(`${APP}${path}`, {
+    method: "POST",
+    body,
+    headers: { "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "user-agent": "Integration", accept: "application/json" },
+  });
+};
+
+// the text drawn on every page of a PDF (hex strings, as pdf-lib writes them), decoded
+async function drawnText(bytes: Uint8Array): Promise<string> {
+  const doc = await PDFDocument.load(bytes);
+  return doc
+    .getPages()
+    .map((page) => {
+      const contents = page.node.Contents();
+      const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
+      return streams
+        .map((s) => [...new TextDecoder("latin1").decode(decodePDFRawStream(s as PDFRawStream).decode()).matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1")).join(" "))
+        .join(" ");
+    })
+    .join("\n");
+}
+
+// A funding file with its portal link: the deal's answers, the two boxes and the application asked; the token as the emailed link holds it.
+async function file(first: string) {
+  const company = ok(await admin.from("companies").insert({ client_id: clientId, name: `${first} Bakery LLC` }).select("id").single(), "make a company").id;
+  const contact = ok(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: "Reyes", email: `${first.toLowerCase()}.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 60 } }).select("id").single(),
+    "make a contact",
+  ).id;
+  const pipeline = ok(await admin.from("pipelines").select("id").eq("client_id", clientId).eq("key", "business_funding").single(), "find the pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").select("id").eq("pipeline_id", pipeline).eq("key", "new_application").single(), "find the stage").id;
+  const custom = { entity_type: "LLC", industry: "Bakery", state: "NY", business_started_on: "2019-03-01", monthly_revenue_stated: 4_200_000, existing_advances: 1, credit_range_stated: "650-699", amount_requested: 6_000_000, use_of_funds: "A second oven" };
+  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contact, company_id: company, name: `${first} Bakery LLC`, custom }).select("id").single(), "make a deal").id;
+  const linkId = ok(
+    await admin.from("document_links").insert({ client_id: clientId, contact_id: contact, opportunity_id: deal, token_hash: newLinkToken().hash, expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString(), source: "online_application" }).select("id").single(),
+    "make the link",
+  ).id;
+  const requests = ok(
+    await admin
+      .from("document_requests")
+      .insert([
+        { client_id: clientId, link_id: linkId, kind: "authorization", position: 1, title: "Share my application", authorization_kind: "data_sharing", text_id: boxTexts.data_sharing, scope: { lender_classes: ["Term loan lenders"] } },
+        { client_id: clientId, link_id: linkId, kind: "authorization", position: 2, title: "A soft credit check", authorization_kind: "credit_pull", text_id: boxTexts.credit_pull, scope: { pull_type: "soft" } },
+        { client_id: clientId, link_id: linkId, kind: "application", position: 3, title: "Review and sign your application", authorization_kind: null, text_id: null, scope: {} },
+      ])
+      .select("id, kind"),
+    "ask the boxes and the application",
+  );
+  const { token } = newLinkToken();
+  const issued = await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" });
+  if (issued.error) throw new Error(`fixture: could not issue the link's token: ${issued.error.code}`);
+  return { contact, deal, linkId, token, boxes: requests.filter((r) => r.kind === "authorization").map((r) => r.id), email: `${first.toLowerCase()}.${stamp}@example.test` };
+}
+const sign = (f: Awaited<ReturnType<typeof file>>, body: Record<string, unknown> = {}) =>
+  portalSign(json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Dee Reyes", ...body }), ctx(f.token));
+const requestsOf = async (deal: number) =>
+  ok(await admin.from("signing_requests").select("id, status, purpose, original_document_id, signed_document_id, signed_sha256, remind_every_days").eq("opportunity_id", deal).order("id"), "read the requests");
+const eventsOf = async (requestId: number) =>
+  ok(await admin.from("signing_events").select("kind, email, detail, signing_signers!inner(request_id)").eq("signing_signers.request_id", requestId).order("id"), "read the events");
+const contracts = async (deal: number) => ok(await admin.from("vault_documents").select("id, status, source").eq("opportunity_id", deal).eq("class", "contract").order("id"), "read the contracts");
+const granted = async (contact: number) => ok(await admin.from("authorizations").select("kind").eq("contact_id", contact).eq("status", "granted").order("kind"), "read the permissions").map((a) => a.kind);
+const application = async (linkId: number) => ok(await admin.from("document_requests").select("status").eq("link_id", linkId).eq("kind", "application").single(), "read the application").status;
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  fx = await Fixture.create(admin);
+  clientId = (await fx.client(`Trifecta Funding ${stamp}`, { connect: false })).id;
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+  ok(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "choose Gmail");
+  ok(await admin.from("connections").insert({ client_id: clientId, provider: "google", status: "connected", account_ref: "office@trifecta.example" }).select("id"), "connect Gmail");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "a pipeline").id;
+  ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "new_application", name: "New Application", kind: "open", position: 1 }).select("id"), "its first stage");
+  for (const [kind, title] of [["data_sharing", "Share my application"], ["credit_pull", "A soft credit check"]] as const) {
+    const body = `${title}. Body.`;
+    boxTexts[kind] = ok(await admin.from("authorization_texts").insert({ client_id: clientId, kind, title, body, body_sha256: `\\x${sha256(Buffer.from(body))}` }).select("id").single(), "publish a box").id;
+  }
+  owner = await fx.member("owner");
+  session.client = owner.client;
+});
+
+afterAll(async () => {
+  const files = ok(await admin.from("vault_documents").select("storage_path").eq("client_id", clientId), "list the files");
+  if (files.length > 0) await admin.storage.from("vault").remove(files.map((f) => f.storage_path));
+  await fx?.cleanup();
+  vi.unstubAllEnvs();
+});
+
+test("a refused sign leaves nothing behind: no request, no document, no permission, no token", async () => {
+  const f = await file("Ria");
+  const tokens = () => superuserQuery(`select count(*)::int as n from private.document_link_tokens where link_id = ${f.linkId}`);
+  const before = tokens();
+  for (const [body, error] of [[{ eRecords: false }, "E_RECORDS"], [{ requestIds: f.boxes.slice(0, 1) }, "BOXES"], [{ name: "" }, "NAME"]] as const) {
+    const response = await sign(f, body);
+    expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([400, error]);
+  }
+  // a link turned off: Not found, as on every /d/ route
+  ok(await admin.from("document_links").update({ revoked_at: new Date().toISOString() }).eq("id", f.linkId).select("id"), "turn the link off");
+  expect((await sign(f)).status).toBe(404);
+  expect(await requestsOf(f.deal)).toEqual([]);
+  expect(await contracts(f.deal)).toEqual([]);
+  expect(await granted(f.contact)).toEqual([]);
+  expect(tokens()).toEqual(before);
+  expect(ok(await admin.from("signing_signers").select("id").eq("contact_id", f.contact), "read the signers")).toEqual([]);
+  expect(await application(f.linkId)).toBe("needed");
+});
+
+test("link to signed: signing's request with no invite email, consent at DISCLOSURE_VERSION, the signed copy by its done email", async () => {
+  const f = await file("Dee");
+  const sent = mail.sent.length;
+  const logged: unknown[] = [];
+  const spies = (["log", "info", "warn", "error"] as const).map((level) => vi.spyOn(console, level).mockImplementation((...args) => void logged.push(args)));
+  let response: Response;
+  try {
+    response = await sign(f);
+  } finally {
+    spies.forEach((s) => s.mockRestore());
+  }
+  expect(await response.json()).toEqual({ done: "signed" });
+  const [request] = await requestsOf(f.deal);
+  expect(request).toMatchObject({ status: "signed", purpose: "funding_application", remind_every_days: 0 });
+  const events = await eventsOf(request!.id);
+  expect(events.map((e) => e.kind)).toEqual(["portal", "viewed", "consented", "signed", "email_sent"]);
+  expect(events[0]!.email).toBeNull(); // m8: the first event names no address
+  expect((events[2]!.detail as { disclosure_version: number }).disclosure_version).toBe(DISCLOSURE_VERSION);
+  // the permissions as the authorizations route records them, and the application ends done
+  expect(await granted(f.contact)).toEqual(["credit_pull", "data_sharing"]);
+  expect(await application(f.linkId)).toBe("done");
+  // one email: signing's done email with the signed copy; no invite ("Please sign") ever
+  const emails = mail.sent.slice(sent);
+  expect(emails.map((m) => [m.to, m.subject])).toEqual([[f.email, "Signed: Business funding application"]]);
+  expect(emails[0]!.body).not.toContain("replaces the one we sent before"); // the applicant was sent no link before
+  const kinds = ok(await admin.from("messages").select("kind, body").eq("contact_id", f.contact), "read the stored emails");
+  expect(kinds.map((m) => m.kind)).toEqual(["signing_done"]);
+  // the signed copy, by the done email's own link: the original's pages, the signature page and the certificate with the portal's words
+  const copyToken = TOKEN.exec(emails[0]!.body)![1]!;
+  expect((await resolveSigningLink(admin, copyToken))?.mode).toBe("copy");
+  const copy = await documentRoute(new Request(`${APP}/s/${copyToken}/document`, { headers: { "user-agent": "Integration" } }), ctx(copyToken));
+  const bytes = new Uint8Array(await copy.arrayBuffer());
+  expect(sha256(bytes)).toBe((request!.signed_sha256 as string).replace(/^\\x/, ""));
+  const text = await drawnText(bytes);
+  expect(text).toContain("Business funding application");
+  expect(text).toContain("Signed in the portal, no email sent");
+  // the signer token was never sent, logged or kept: no stored body, event or log line holds a token
+  expect(kinds.every((m) => !ANY_TOKEN.test(m.body ?? ""))).toBe(true);
+  expect(events.every((e) => !ANY_TOKEN.test(JSON.stringify(e.detail)))).toBe(true);
+  expect(JSON.stringify(logged)).not.toMatch(ANY_TOKEN);
+  // the answers are refused after signing (F1-2a), and signing again is answered as signed
+  const answers = await answersRoute(json(`/d/${f.token}/answers`, { step: 3, answers: { amount_cents: 100, use_of_funds: "x", kind: "Term loan", business_purpose: true } }), ctx(f.token));
+  expect(answers.status).toBe(409);
+  const again = await sign(f);
+  expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
+  expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // the original and the signed copy, nothing else
+});
+
+test("staff send the application to sign by email; a portal sign of the same answers reuses it and ends the emailed link (M8)", async () => {
+  const f = await file("Sam");
+  session.client = owner.client;
+  const sent = await sendApplicationToSign({ opportunity_id: f.deal });
+  if (!sent.ok) throw new Error(sent.error);
+  expect(sent.data.emailed).toBe(true);
+  const invite = mail.sent.at(-1)!;
+  expect([invite.to, invite.subject]).toEqual([f.email, "Please sign: Business funding application"]);
+  const emailed = TOKEN.exec(invite.body)![1]!;
+  expect(await resolveSigningLink(admin, emailed)).not.toBeNull();
+  const [request] = await requestsOf(f.deal);
+  expect(request).toMatchObject({ purpose: "funding_application", status: "sent" });
+  expect((await eventsOf(request!.id)).map((e) => [e.kind, e.email])).toEqual([["sent", f.email], ["email_sent", f.email]]);
+  expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "sent", request_id: request!.id } });
+
+  expect(await (await sign(f)).json()).toEqual({ done: "signed" });
+  expect((await requestsOf(f.deal)).map((r) => [r.id, r.status])).toEqual([[request!.id, "signed"]]); // reused, not a second request
+  expect(await resolveSigningLink(admin, emailed)).toBeNull(); // the emailed link stopped working
+  expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // no orphan: the one original and the signed copy
+  expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "signed", request_id: request!.id } });
+  // an answer changed since: "changed since signed"; Sign again is the staff send again
+  ok(await admin.from("opportunities").update({ custom: { amount_requested: 7_000_000 } }).eq("id", f.deal).select("id"), "change an answer");
+  expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "changed", request_id: request!.id } });
+});
+
+test("an application staff emailed and the signer signed on /s/ ends the link's application; the /s/ routes sign as before", async () => {
+  const f = await file("Lee");
+  session.client = owner.client;
+  expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "none", request_id: null } });
+  const sent = await sendApplicationToSign({ opportunity_id: f.deal });
+  if (!sent.ok) throw new Error(sent.error);
+  const token = TOKEN.exec(mail.sent.at(-1)!.body)![1]!;
+  expect(await (await consentRoute(form(`/s/${token}/consent`, { consent: "on" }), ctx(token))).json()).toEqual({ done: "consented" });
+  expect(await (await signRoute(form(`/s/${token}/sign`, { name: "Lee Reyes", method: "typed" }), ctx(token))).json()).toEqual({ done: "signed" });
+  expect(mail.sent.at(-1)!.subject).toBe("Signed: Business funding application");
+  expect(await application(f.linkId)).toBe("done");
+});
+
+test("the staff send needs an open funding deal the member reaches", async () => {
+  const f = await file("Kai");
+  const staff = await fx.member("staff"); // assigned to no client
+  session.client = staff.client;
+  const refused = await sendApplicationToSign({ opportunity_id: f.deal });
+  expect(refused.ok).toBe(false);
+  session.client = owner.client;
+  expect(await requestsOf(f.deal)).toEqual([]);
+  expect(await contracts(f.deal)).toEqual([]);
+});
