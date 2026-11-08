@@ -14,6 +14,8 @@ import { POST as sendRoute } from "@/app/(public)/apply/[client]/send/route";
 import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
 import { POST as detailsRoute } from "@/app/(public)/d/[token]/details/route";
 import { POST as newLinkRoute } from "@/app/(public)/d/[token]/new-link/route";
+import { POST as preferencesRoute } from "@/app/(public)/d/[token]/preferences/route";
+import { clientPhase, fileStagePhase } from "@/lib/funding/phases";
 import { fromBase64, unseal } from "@/lib/vault/crypto";
 import { valueContext } from "@/lib/vault/files";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -220,8 +222,8 @@ test("step 2's answers are saved on the file; an answer the page would refuse is
 
 test("the portal's reads: the application unfinished with its answers so far, which numbers are on file (never them), the footer", async () => {
   const link = (await resolveDocumentLink(admin, firstToken))!;
-  const view = await portalView(scopedDb(admin, clientId), link);
-  expect(view).toEqual({
+  const view = await portalView(scopedDb(admin, clientId), link, firstToken);
+  expect(view).toMatchObject({
     source: "online_application",
     application: {
       asked: true,
@@ -235,4 +237,99 @@ test("the portal's reads: the application unfinished with its answers so far, wh
     footer: FOOTER,
   });
   expect(JSON.stringify(view)).not.toMatch(/6789|7890/); // no number, not even its last 4
+});
+
+// Task F1-2e (EN665, EN667, EN673, C419): the boxes a new person ticked on step 1 wait in the held table; the emailed link's view shows them
+// until a choice on record or the first step 2 takes them.
+test("F1-2e: the emailed link's view shows the held boxes; texts unticked through preferences leaves marketing; step 2 leaves none", async () => {
+  const response = await step1({ ...PERSON, first_name: "Hana", email: "hana.held@example.test", marketing: "on", texts: "on" }, { ip: "198.51.100.40" });
+  expect(response.headers.get("location")).toBe(`/apply/${slug}?sent=1`);
+  const email = fakeEmail();
+  const hana = () => email.sent.filter((m) => m.to === "hana.held@example.test");
+  for (let i = 0; i < 5 && hana().length === 0; i++) await tick({ providers: { email: email.sender } });
+  const token = hana()[0]!.body.match(TOKEN_IN)![1]!;
+  const link = (await resolveDocumentLink(admin, token))!;
+  const held = async () => (await portalView(scopedDb(admin, clientId), link, token)).heldBoxes.map((b) => `${b.channel}:${b.purpose}`);
+  expect(await held()).toEqual(["email:marketing", "voice:marketing", "sms:transactional"]);
+
+  const prefs = await preferencesRoute(json(`/d/${token}/preferences`, { emailMarketing: true, texts: false }), { params: Promise.resolve({ token }) });
+  expect([prefs.status, await prefs.json()]).toEqual([200, { ok: true }]);
+  // the save is on record for both: texts revoked, and email marketing granted from the portal, so both leave the held list; the voice
+  // marketing box, which the save does not cover, stays held until step 2
+  expect(await held()).toEqual(["voice:marketing"]);
+  expect((await portalView(scopedDb(admin, clientId), link, token)).consents).toMatchObject({ emailMarketing: { status: "granted" }, texts: { status: "revoked" } });
+
+  const answers = { legal_name: "Held Bakery LLC", entity_type: "LLC", industry: "Bakery", state: "FL", started: "2024-01", monthly_sales_cents: 1_000_000, existing_advances: 0, credit_range: "650-699" };
+  const posted = await answersRoute(json(`/d/${token}/answers`, { step: 2, answers }), { params: Promise.resolve({ token }) });
+  expect([posted.status, await posted.json()]).toEqual([200, { ok: true }]);
+  expect(await held()).toEqual([]);
+  const rows = superuserQuery(
+    `select channel || ':' || purpose || ':' || status || ':' || source as row from public.consents where contact_id = ${link.contactId} and purpose = 'marketing' or (contact_id = ${link.contactId} and channel = 'sms') order by channel`,
+  ) as { row: string }[];
+  expect(rows.map((r) => r.row)).toEqual(["email:marketing:granted:portal", "sms:transactional:revoked:portal", "voice:marketing:granted:online application"]);
+});
+
+// EN677: the file view's facts carry one link through each phase today's records reach, read as the portal's route reads them (clientPhase).
+test("F1-2e: one link through each phase: applied, signed, documents in, with a lender, closing, funded", async () => {
+  const link = (await resolveDocumentLink(admin, firstToken))!;
+  const deal = link.opportunityId!;
+  const read = async () => (await portalView(scopedDb(admin, clientId), link, firstToken)).file!;
+  const phase = async () => {
+    const f = await read();
+    const records = {
+      lost: f.stage.kind === "lost",
+      markedFunded: f.status === "won",
+      accepted: f.accepted,
+      offerPublished: false,
+      submissionSent: f.sent > 0,
+      itemsAccepted: f.itemsAcceptedAt !== null,
+      applicationSigned: f.signedAt !== null,
+    };
+    return clientPhase(records, fileStagePhase(f.pipeline, f.stage.key, f.stage.kind, f.stageOrder)).status;
+  };
+  expect(await read()).toMatchObject({ pipeline: "business_funding", stage: { key: "new_application", kind: "open" }, status: "open", sent: 0, signedAt: null });
+  expect(await phase()).toBe("stage");
+
+  // one statement per call (superuserExec)
+  superuserExec(`insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+                 values (${clientId}, ${link.contactId}, ${deal}, 'contract', 'contract-1.pdf', 'application/pdf', 1000, 'stored', 'signing', '${clientId}/${randomUUID()}')`);
+  superuserExec(`with r as (
+      insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count, status, purpose)
+      select ${clientId}, ${link.contactId}, ${deal}, 'Business funding application', 'text', max(id), sha256('a'::bytea), 2, 'sent', 'funding_application'
+      from public.vault_documents where opportunity_id = ${deal} returning *)
+    insert into public.signing_signers (client_id, request_id, position, contact_id, name, email, status, signed_name, method, signed_at)
+      select client_id, id, 1, contact_id, 'Nina Novak', 'nina.novak@example.test', 'signed', 'Nina Novak', 'typed', now() from r`);
+  superuserExec(`update public.signing_requests set status = 'signed', signed_at = now(), signed_document_id = original_document_id, signed_sha256 = sha256('s'::bytea)
+                 where opportunity_id = ${deal}`);
+  expect((await read()).signedAt).not.toBeNull();
+  expect(await phase()).toBe("apply_done");
+
+  superuserExec(`update public.document_requests set status = case when kind = 'authorization' then 'done' else 'accepted' end
+                 where link_id = ${link.linkId} and kind in ('document', 'authorization')`);
+  expect((await read()).itemsAcceptedAt).not.toBeNull();
+  expect(await phase()).toBe("documents_done");
+
+  superuserExec(`insert into public.lenders (client_id, name, class, status) values (${clientId}, 'Harbor Capital ${stamp}', 'term', 'active')`);
+  superuserExec(`insert into public.submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
+                 select ${clientId}, ${deal}, id, 'Term loan', 'submitted', now(), '{}' from public.lenders where client_id = ${clientId}`);
+  expect(await read()).toMatchObject({ sent: 1, accepted: false, acceptedLender: null });
+  expect(await phase()).toBe("lenders");
+
+  superuserExec(`update public.submissions set status = 'accepted' where opportunity_id = ${deal}`);
+  expect((await read()).acceptedLender).toBeNull(); // Nina has not authorized sharing with term lenders
+  superuserExec(`insert into public.authorization_texts (client_id, kind, title, body, body_sha256)
+                 values (${clientId}, 'data_sharing', 'Sharing', 'Sharing ${stamp}', sha256(convert_to('Sharing ${stamp}', 'UTF8')))`);
+  superuserExec(`insert into public.authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope)
+                 select ${clientId}, ${link.contactId}, 'data_sharing', id, body_sha256, 'granted', '{"lender_classes": ["Term loan lenders"]}'
+                 from public.authorization_texts where client_id = ${clientId} and kind = 'data_sharing'`);
+  expect(await read()).toMatchObject({ accepted: true, acceptedLender: `Harbor Capital ${stamp}` });
+  expect(await phase()).toBe("closing");
+
+  // as Mark funded does it (funding_won_guard lets only that path close a funding deal as won)
+  superuserExec(`do $$ begin
+    perform set_config('trifecta.marking_funded', 'on', true);
+    update public.opportunities set status = 'won', closed_at = now(), custom = custom || '{"funded_on": "2026-11-20"}' where id = ${deal};
+  end $$`);
+  expect(await read()).toMatchObject({ status: "won", fundedOn: "2026-11-20" });
+  expect(await phase()).toBe("funded");
 });

@@ -19,7 +19,7 @@ import { LINK_COPY } from "@/lib/funding/templates";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { tokenHash } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { describeScope, documentLinkPath, type LinkView, linkView, resolveDocumentLink } from "@/lib/vault/link";
+import { describeScope, documentLinkPath, type LinkView, linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 import type { OfferView } from "@/lib/funding/offers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -217,6 +217,105 @@ test("linkView gives titles and statuses, the published text of each authorizati
   expect(filters).toContainEqual(["eq", "client_id", 7]);
   expect(filters).toContainEqual(["eq", "link_id", 3]);
   expect(filters).toContainEqual(["order", "position"]);
+});
+
+// Task F1-2e (EN673, EN677, C430): the portal's held boxes and file view come from two link reads that check the token's hash again
+// (link_held_boxes, link_portal_view), never from the resolved link alone.
+const LINK = { linkId: 3, contactId: 11, opportunityId: 13, business: "Hartley Bakery" };
+const FILE_VIEW = {
+  pack: "funding",
+  consents: { email_marketing: { status: "granted", since: "2026-11-01T10:00:00+00:00" }, texts: null },
+  specialist: { name: "Maya Torres", phone: "+14075550100", email: "desk@example.test", hours: [{ weekday: 1, opens: "09:00", closes: "17:00" }] },
+  logo_url: "https://cdn.example/logo.png",
+  privacy_url: "https://example.test/privacy",
+  file: {
+    pipeline: "business_funding",
+    stage: { key: "submitted", kind: "open" },
+    stage_order: [{ key: "new_application", kind: "open" }, { key: "submitted", kind: "open" }],
+    status: "open",
+    accepted: true,
+    accepted_lender: "Harbor Capital",
+    sent: 3,
+    first_sent_at: "2026-11-03T15:00:00+00:00",
+    signed_at: "2026-10-30T14:00:00+00:00",
+    items_accepted_at: "2026-11-02T16:00:00+00:00",
+    funded_on: null,
+  },
+  items: [
+    { request_id: 21, item_key: "bank_statements", due_on: null, lender: null, from_lender: false },
+    { request_id: 22, item_key: null, due_on: "2026-11-07", lender: "Bayview Revenue Partners", from_lender: true },
+    { request_id: 23, item_key: "voided_check", due_on: null, lender: null, from_lender: true }, // a lender the contact has not authorized
+  ],
+  signed: [{ request_id: 24, agreed_at: "2026-10-30T14:01:00+00:00", version: 2 }],
+};
+
+test("portalView maps the held boxes and the file view, read by the token's hash for the link's client", async () => {
+  fake.ok("rpc.link_held_boxes", [
+    { channel: "email", purpose: "marketing", since: "2026-11-07T19:00:00+00:00" },
+    { channel: "sms", purpose: "transactional", since: "2026-11-07T19:00:01+00:00" },
+  ]);
+  fake.ok("rpc.link_portal_view", FILE_VIEW);
+  const view = await portalView(scopedDb(client(), 7), LINK, TOKEN);
+  expect(view).toMatchObject({
+    heldBoxes: [
+      { channel: "email", purpose: "marketing", since: "2026-11-07T19:00:00+00:00" },
+      { channel: "sms", purpose: "transactional", since: "2026-11-07T19:00:01+00:00" },
+    ],
+    pack: "funding",
+    consents: { emailMarketing: { status: "granted", since: "2026-11-01T10:00:00+00:00" }, texts: null },
+    specialist: { name: "Maya Torres", phone: "+14075550100", email: "desk@example.test", hours: [{ weekday: 1, opens: "09:00", closes: "17:00" }] },
+    logoUrl: "https://cdn.example/logo.png",
+    privacyUrl: "https://example.test/privacy",
+    file: {
+      pipeline: "business_funding",
+      stage: { key: "submitted", kind: "open" },
+      stageOrder: [{ key: "new_application", kind: "open" }, { key: "submitted", kind: "open" }],
+      status: "open",
+      accepted: true,
+      acceptedLender: "Harbor Capital",
+      sent: 3,
+      firstSentAt: "2026-11-03T15:00:00+00:00",
+      signedAt: "2026-10-30T14:00:00+00:00",
+      itemsAcceptedAt: "2026-11-02T16:00:00+00:00",
+      fundedOn: null,
+    },
+    items: [
+      { requestId: 21, itemKey: "bank_statements", dueOn: null, lender: null, fromLender: false },
+      { requestId: 22, itemKey: null, dueOn: "2026-11-07", lender: "Bayview Revenue Partners", fromLender: true },
+      { requestId: 23, itemKey: "voided_check", dueOn: null, lender: null, fromLender: true },
+    ],
+    signed: [{ requestId: 24, agreedAt: "2026-10-30T14:01:00+00:00", version: 2 }],
+  });
+  for (const read of ["rpc.link_held_boxes", "rpc.link_portal_view"]) {
+    expect(fake.one(read).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN) });
+  }
+  expect(JSON.stringify(fake.calls)).not.toContain(TOKEN); // only the hash is sent
+});
+
+test("portalView gives empty lists and nulls when the reads find nothing (a link that died after it was resolved, or nothing held)", async () => {
+  fake.ok("rpc.link_held_boxes", []);
+  fake.ok("rpc.link_portal_view", null);
+  expect(await portalView(scopedDb(client(), 7), LINK, TOKEN)).toMatchObject({
+    heldBoxes: [],
+    pack: null,
+    consents: { emailMarketing: null, texts: null },
+    specialist: { name: null, phone: null, email: null, hours: [] },
+    logoUrl: null,
+    privacyUrl: null,
+    file: null,
+    items: [],
+    signed: [],
+  });
+});
+
+test("portalView throws when a link read fails, naming no token", async () => {
+  fake.fail("rpc.link_held_boxes", { code: "57014", message: "canceling statement due to statement timeout" });
+  const error = await portalView(scopedDb(client(), 7), LINK, TOKEN).catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: "57014" });
+  expect(String(error)).not.toContain(TOKEN);
+  fake.reset();
+  fake.fail("rpc.link_portal_view", { code: "57014", message: "canceling statement due to statement timeout" });
+  expect(await portalView(scopedDb(client(), 7), LINK, TOKEN).catch((e: unknown) => e)).toMatchObject({ code: "57014" });
 });
 
 // ---------------------------------------------------------------- the page
