@@ -142,7 +142,7 @@ describe("withdrawSubmission", () => {
 // ---------------------------------------------------------------- the matching panel
 
 const criteria = (o: Partial<Criteria>): Criteria => ({
-  bankruptcy_rule: null, client_id: 1, created_at: "2026-10-09T00:00:00Z", entity_types: null, excluded_industries: null, excluded_states: null,
+  bankruptcy_rule: null, client_id: 1, created_at: "2026-10-09T00:00:00Z", required_items: [], entity_types: null, excluded_industries: null, excluded_states: null,
   hard_pull_when: null, id: 1, lender_id: 1, max_amount_cents: null, max_dti_bp: null, max_negative_days_90d: null, max_nsfs_90d: null,
   max_positions: null, max_term_months: null, min_amount_cents: null, min_annual_income_cents: null, min_annual_revenue_cents: null,
   min_avg_daily_balance_cents: null, min_avg_deposits_cents: null, min_monthly_revenue_cents: null, min_months: null, min_score: null,

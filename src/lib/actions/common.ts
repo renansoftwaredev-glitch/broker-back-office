@@ -72,7 +72,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task F1-1 (funding spec §18.4): a funding marketing email with no business address on the broker profile (src/lib/funding/footer.ts;
   // transactional mail still goes), and the send gate's FUNDING_TEXT_NOT_ALLOWED (a funding text that is no status update or reminder)
   FN001: "Add the business address in Broker profile first: funding marketing emails must show it.",
-  FN002: "Funding texts are status updates and appointment reminders only, to people who agreed to texts. Use email or a call.",
+  FN002: "Funding texts are status updates and appointment reminders only, to people who agreed to texts. Use email or a call.",
+  // Task F1-2b (funding spec §15.2, §18.4): a message whose template needs the link goes only after a person approves it in the Send dialog
+  // (queueClientMessage says it as NEEDS_APPROVAL; client_messages' {link} check refuses the row)
+  FN003: "This message needs a person's approval before it goes.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
   // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE

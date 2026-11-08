@@ -7,13 +7,18 @@ import { type ClaimContext, claimProblems } from "./claims";
 
 // What a message is about. The engine's send gate lets a status-only client's texts through only for these four (spec §11 rule 14).
 export type ContentClass = "status" | "document" | "stip" | "appointment";
-export type TemplateKey = "documents_missing" | "stip_requested" | "offer_ready" | "status_update" | "appointment_reminder" | SystemTemplate;
+export type TemplateKey = "documents_missing" | "stip_requested" | "offer_ready" | "application_ready" | "status_update" | "appointment_reminder" | SystemTemplate;
 // Task F1-2a (funding spec §15.5, I16): the two system emails, a named exception to FN003. The applicant asked for them a moment ago, they
 // carry the link and nothing of the file, and only their service-role definers queue them (funding_intake_submit, link_new_link_request),
 // to the email on file; the send adds their token (src/lib/connectors/client-messages.ts). No member queues one.
 export const SYSTEM_TEMPLATES = ["application_continue", "link_new"] as const;
 export type SystemTemplate = (typeof SYSTEM_TEMPLATES)[number];
 export const isSystemTemplate = (key: string): key is SystemTemplate => (SYSTEM_TEMPLATES as readonly string[]).includes(key);
+
+// Task F1-2b (funding spec §15.2, FN003): a template whose body holds {link} goes only after a person approves it in the Send dialog
+// (client_message_approve, which queues it with the deal's link), or is one of the two system templates; client_messages' {link} check
+// lists the same templates. {missing}, {total} and {stip} are filled at send from the link's items now (I15), never stored.
+export const NEEDS_APPROVAL = "This message needs a person's approval before it goes."; // FN003 (CODE_MESSAGES)
 
 // Placeholders: {business}, {first_name}, {link}, {missing}, {total}, {stip}, {when}. Callers fill {when} with
 // formatDateTime(starts_at, clients.timezone) from src/lib/format.ts. Every placeholder sits next to non-letters, so no value can
@@ -33,6 +38,11 @@ export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_c
     content_class: "status",
     subject: "Your offer is ready to review",
     body: "Hi {first_name}, {business} has an offer for you to review.\n\nYou can see it here: {link}",
+  },
+  application_ready: {
+    content_class: "document",
+    subject: "Your application with {business} is ready to sign",
+    body: "Hi {first_name}, your application with {business} is ready to sign. You can review and sign it here: {link}",
   },
   status_update: {
     content_class: "status",
@@ -87,8 +97,9 @@ export const renderTemplate = (key: TemplateKey, values: Record<string, string>)
   body: fill(CLIENT_TEMPLATES[key].body, values),
 });
 
-// The values staff type for one message. The others come from records (business, first_name, when) or the system (link, missing,
-// total) and are never checked: a business or a person may well be called "Claude".
+// The values staff type for one message: a stip's title, which the send fills from the link's request (I15) and checks again. The others
+// come from records (business, first_name, when) or the system (link, missing, total) and are never checked: a business or a person may
+// well be called "Claude".
 const STAFF_TYPED = ["stip"] as const;
 
 // The claims check split by source: the raw template subject and body, and the staff-typed values. Never run claimProblems on
@@ -103,11 +114,11 @@ export const messageProblems = (key: TemplateKey, values: Record<string, string>
 // does not carry them; they are re-exported here for the server code and the claims test.
 export { LINK_COPY } from "./link-copy";
 
-// The seam (spec §2). A message whose template needs the document link, or that has no contact, is a dated task, and a person sends it from
-// their own email or phone; the deal's link panel shows the body with a Copy button (EN1: the link's token is shown once and never stored).
-// Every other message is queued for the automation engine (engine Task 72: client_message_queue, without any link), which sends it within
-// the texting rules and makes this same task when it cannot. Only the subject is filled, so the caller need not hold the link and the
-// task title never carries it. A claims problem in the staff-typed values comes back as the action's failure, before anything is written.
+// The seam (spec §2). A message with no contact is a dated task, and a person sends it from their own email or phone. Every other message is
+// queued for the automation engine (engine Task 72: client_message_queue, without any link), which sends it within the texting rules and
+// makes this same task when it cannot. Task F1-2b (§15.2, §15.3, FN003): a template that needs the document link is refused here, never a
+// one-time-link task: it goes through the Send dialog's approval (client_message_approve). Only the subject is filled, so the task title
+// never carries a link. A claims problem in the staff-typed values comes back as the action's failure, before anything is written.
 export async function queueClientMessage(
   supabase: Supabase,
   input: {
@@ -121,12 +132,13 @@ export async function queueClientMessage(
   },
 ): Promise<void> {
   if (isSystemTemplate(input.template)) throw fail("The system sends this message itself."); // F1-2a (I16): their definers queue them
+  if (CLIENT_TEMPLATES[input.template].body.includes("{link}")) throw fail(NEEDS_APPROVAL);
   const problem = messageProblems(input.template, input.values)[0];
   if (problem) throw fail(problem);
   const template = CLIENT_TEMPLATES[input.template];
   const subject = fill(template.subject, input.values);
   // an offer is never texted (FR80, engine Task 72 review m3): it stays the staff task even if its template stops needing the link
-  if (input.contact_id !== null && !template.body.includes("{link}") && input.template !== "offer_ready") {
+  if (input.contact_id !== null && input.template !== "offer_ready") {
     const values = Object.fromEntries(Object.entries(input.values).filter(([name]) => name !== "link"));
     const { error } = await supabase.rpc("client_message_queue", {
       p_client_id: input.client_id,

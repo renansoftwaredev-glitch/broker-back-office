@@ -197,11 +197,12 @@ test("a message naming AI or the CRM becomes a staff task and nothing is sent", 
   const c = await fundingClient("Funding claim");
   const { contactId, dealId } = await contactWithDeal(c);
   const email = fakeEmail();
-  // a stip a member typed (the seam refuses it; a row written another way is checked again before anything goes)
+  // words a member typed into a row (the seam refuses them; a row written another way is checked again before anything goes). Task F1-2b: a
+  // {link} template (a stip) is no longer queued here at all (the table's FN003 check), so the typed words sit in a reminder's {when}
   ok(
     await admin
       .from("client_messages")
-      .insert({ client_id: c, contact_id: contactId, opportunity_id: dealId, template: "stip_requested", content_class: "stip", values: { stip: "Your ChatGPT summary" },
+      .insert({ client_id: c, contact_id: contactId, opportunity_id: dealId, template: "appointment_reminder", content_class: "appointment", values: { when: "Your ChatGPT summary" },
                 fallback_title: "Send the client: One more item", assignee_user_id: owner.id, due_at: new Date().toISOString() })
       .select("id"),
     "queue a message",

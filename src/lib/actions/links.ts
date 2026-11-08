@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
+import { isItemKey } from "@/lib/funding/items";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { MAX_VALUE_CENTS } from "@/lib/money";
@@ -154,7 +155,15 @@ const createSchema = z
     contact_id: recordId("Choose a contact"),
     opportunity_id: recordId().nullable(),
     documents: z
-      .array(z.object({ title: requiredText("Enter what the client should upload").superRefine(claims), class: z.enum(LINK_CLASSES, { error: "Choose a type" }) }))
+      .array(
+        z.object({
+          title: requiredText("Enter what the client should upload").superRefine(claims),
+          class: z.enum(LINK_CLASSES, { error: "Choose a type" }),
+          // Task F1-2b (§14.2, §14.3): the catalogue's item it asks for, so an upload meets what the file is missing; never the identity
+          // numbers, which are given on their secure step, not uploaded
+          item_key: z.string().refine((key) => key !== "details" && isItemKey(key), "Choose an item from the list, or none").optional(),
+        }),
+      )
       .max(LINK_MAX_ITEMS),
     authorizations: z.array(authorizationItem).max(LINK_MAX_ITEMS),
   })
@@ -178,7 +187,7 @@ export async function createDocumentLink(input: {
   client_id: number;
   contact_id: number;
   opportunity_id: number | null;
-  documents: { title: string; class: VaultClass }[];
+  documents: { title: string; class: VaultClass; item_key?: string }[];
   authorizations: { kind: AuthKind; scope: Record<string, unknown> }[];
 }): Promise<ActionResult<{ link: string }>> {
   return attempt(async () => {
@@ -227,7 +236,7 @@ export async function createDocumentLink(input: {
       p_opportunity_id: data.opportunity_id as number, // the generated type says number; null makes a link with no deal
       p_expires_at: expiresAt,
       p_items: [
-        ...data.documents.map((d) => ({ kind: "document", title: d.title, class: d.class })),
+        ...data.documents.map((d) => ({ kind: "document", title: d.title, class: d.class, ...(d.item_key && { item_key: d.item_key }) })),
         ...data.authorizations.map((a) => ({ kind: "authorization", authorization_kind: a.kind, scope: a.scope })),
       ],
       p_due_at: new Date(now + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),

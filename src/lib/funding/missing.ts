@@ -1,0 +1,75 @@
+// What is missing for a funding file (Task F1-2b, funding spec §14.3), for the deal page's Missing band and the portal's "What we still need".
+// Pure: the caller reads the deal's product, its submissions with each lender's required items (lender_criteria.required_items for the
+// product), its stips and the requests on its links, and gets every item the file needs:
+//  * wanted = the product's base items (the catalogue's application phase) ∪ the required items of every lender the file has a live
+//    submission for (packaged or sent) ∪ every open stip;
+//  * each with who asked (null: Trifecta; else the lender's name), its state, its earliest due date and its phase;
+//  * missing = wanted minus the items with an accepted document: one accepted upload satisfies an item for every lender that asked for it.
+// A submission that ended (declined, withdrawn, or another submission of the file funded) asks for nothing more: no lender waits for it.
+// A stip with a title only (no item key) is its own item, keyed other and matched by its stip id.
+import { ITEMS, type ItemKey, type ItemPhase, itemOf, itemsFor } from "./items";
+
+export type MissingState = "not_asked" | "asked" | "received" | "accepted" | "replace";
+export type WantedItem = {
+  key: ItemKey;
+  stipId: number | null; // a title-only stip's own item
+  title: string;
+  phase: ItemPhase;
+  askedBy: (string | null)[];
+  state: MissingState;
+  dueOn: string | null;
+};
+type Submission = { id: number; lender: string; status: string; requiredItems: readonly string[] };
+export type DealItems = {
+  product: string | null;
+  submissions: readonly Submission[];
+  stips: readonly { id: number; submissionId: number; itemKey: string | null; title: string; phase: "underwriting" | "funding"; dueOn: string | null; status: string }[];
+  requests: readonly { itemKey: string | null; stipId: number | null; status: string }[];
+};
+
+/** A submission no lender waits on: declined, withdrawn, or another submission of the same file funded. */
+export const submissionEnded = (s: Pick<Submission, "id" | "status">, all: readonly Pick<Submission, "id" | "status">[]): boolean =>
+  s.status === "declined" || s.status === "withdrawn" || all.some((o) => o.status === "funded" && o.id !== s.id);
+
+// A request's status as the item's state; the best one wins (a new upload beats an older "please replace").
+const RANK: Record<MissingState, number> = { not_asked: 0, asked: 1, replace: 2, received: 3, accepted: 4 };
+const stateOf = (status: string): MissingState =>
+  status === "accepted" || status === "done" ? "accepted" : status === "received" ? "received" : status === "replace" ? "replace" : "asked";
+
+export function missingItems(deal: DealItems): { items: WantedItem[]; missing: WantedItem[] } {
+  const live = new Map(deal.submissions.filter((s) => !submissionEnded(s, deal.submissions)).map((s) => [s.id, s]));
+  const wanted = new Map<string, WantedItem & { stipIds: number[] }>();
+  const want = (id: string, base: Omit<WantedItem, "askedBy" | "state" | "dueOn">, by: string | null) => {
+    const item = wanted.get(id) ?? { ...base, askedBy: [], state: "not_asked" as MissingState, dueOn: null, stipIds: [] };
+    if (!item.askedBy.includes(by)) item.askedBy.push(by);
+    wanted.set(id, item);
+    return item;
+  };
+  const keyed = (key: ItemKey, by: string | null) => want(key, { key, stipId: null, title: itemOf(key).title, phase: itemOf(key).phase }, by);
+
+  for (const item of itemsFor(deal.product)) if (item.phase === "application") keyed(item.key as ItemKey, null);
+  for (const s of live.values()) for (const key of s.requiredItems) if (key !== "other" && ITEMS.some((i) => i.key === key)) keyed(key as ItemKey, s.lender);
+  for (const stip of deal.stips) {
+    const s = live.get(stip.submissionId);
+    if (!s || stip.status === "cleared") continue;
+    const item =
+      stip.itemKey !== null && stip.itemKey !== "other" && ITEMS.some((i) => i.key === stip.itemKey)
+        ? keyed(stip.itemKey as ItemKey, s.lender)
+        : want(`other:${stip.id}`, { key: "other", stipId: stip.id, title: stip.title, phase: stip.phase }, s.lender);
+    item.stipIds.push(stip.id);
+    if (stip.phase === "funding") item.phase = "funding"; // a condition to fund
+    if (stip.dueOn !== null && (item.dueOn === null || stip.dueOn < item.dueOn)) item.dueOn = stip.dueOn;
+  }
+  for (const item of wanted.values()) {
+    for (const r of deal.requests) {
+      const mine = item.stipId === null ? r.itemKey === item.key || (r.stipId !== null && item.stipIds.includes(r.stipId)) : r.stipId === item.stipId;
+      if (mine && RANK[stateOf(r.status)] > RANK[item.state]) item.state = stateOf(r.status);
+    }
+  }
+
+  const order = (i: WantedItem) => ITEMS.findIndex((x) => x.key === i.key);
+  const items: WantedItem[] = [...wanted.values()]
+    .sort((a, b) => order(a) - order(b) || (a.stipId ?? 0) - (b.stipId ?? 0))
+    .map((item) => ({ key: item.key, stipId: item.stipId, title: item.title, phase: item.phase, askedBy: item.askedBy, state: item.state, dueOn: item.dueOn }));
+  return { items, missing: items.filter((i) => i.state !== "accepted") };
+}

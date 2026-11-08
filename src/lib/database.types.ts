@@ -1079,14 +1079,14 @@ isOneToOne: false
                   ]
                 },"client_messages": {
                   Row: {
-                    "approval": string,"assignee_user_id": string | null,"attempts": number,"client_id": number,"contact_id": number,"content_class": string,"created_at": string,"due_at": string,"fallback_title": string,"id": number,"link_id": number | null,"locked_until": string | null,"message_id": number | null,"opportunity_id": number | null,"reason_code": string | null,"status": string,"task_id": number | null,"template": string,"updated_at": string,"values": NonNullable<Json>
+                    "approval": string,"approved_at": string | null,"approved_by": string | null,"assignee_user_id": string | null,"attempts": number,"client_id": number,"contact_id": number,"content_class": string,"created_at": string,"due_at": string,"fallback_title": string,"id": number,"item_keys": (string)[],"link_id": number | null,"locked_until": string | null,"message_id": number | null,"opportunity_id": number | null,"reason_code": string | null,"status": string,"task_id": number | null,"template": string,"updated_at": string,"values": NonNullable<Json>
                   }
                   ComputedFields: never
                   Insert: {
-                    "approval"?: string,"assignee_user_id"?: string | null,"attempts"?: number,"client_id": number,"contact_id": number,"content_class": string,"created_at"?: string,"due_at": string,"fallback_title": string,"id"?: never,"link_id"?: number | null,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template": string,"updated_at"?: string,"values"?: NonNullable<Json>
+                    "approval"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"assignee_user_id"?: string | null,"attempts"?: number,"client_id": number,"contact_id": number,"content_class": string,"created_at"?: string,"due_at": string,"fallback_title": string,"id"?: never,"item_keys"?: (string)[],"link_id"?: number | null,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template": string,"updated_at"?: string,"values"?: NonNullable<Json>
                   }
                   Update: {
-                    "approval"?: string,"assignee_user_id"?: string | null,"attempts"?: number,"client_id"?: number,"contact_id"?: number,"content_class"?: string,"created_at"?: string,"due_at"?: string,"fallback_title"?: string,"id"?: never,"link_id"?: number | null,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template"?: string,"updated_at"?: string,"values"?: NonNullable<Json>
+                    "approval"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"assignee_user_id"?: string | null,"attempts"?: number,"client_id"?: number,"contact_id"?: number,"content_class"?: string,"created_at"?: string,"due_at"?: string,"fallback_title"?: string,"id"?: never,"item_keys"?: (string)[],"link_id"?: number | null,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template"?: string,"updated_at"?: string,"values"?: NonNullable<Json>
                   }
                   Relationships: [
                     {
@@ -2139,14 +2139,14 @@ isOneToOne: false
                   ]
                 },"lender_criteria": {
                   Row: {
-                    "bankruptcy_rule": string | null,"client_id": number,"created_at": string,"entity_types": (string)[] | null,"excluded_industries": (string)[] | null,"excluded_states": (string)[] | null,"hard_pull_when": string | null,"id": number,"lender_id": number,"max_amount_cents": number | null,"max_dti_bp": number | null,"max_negative_days_90d": number | null,"max_nsfs_90d": number | null,"max_positions": number | null,"max_term_months": number | null,"min_amount_cents": number | null,"min_annual_income_cents": number | null,"min_annual_revenue_cents": number | null,"min_avg_daily_balance_cents": number | null,"min_avg_deposits_cents": number | null,"min_monthly_revenue_cents": number | null,"min_months": number | null,"min_score": number | null,"min_term_months": number | null,"product": string,"pull_type": string | null,"required_documents": (string)[] | null,"score_model": string | null,"sources": NonNullable<Json>,"updated_at": string
+                    "bankruptcy_rule": string | null,"client_id": number,"created_at": string,"entity_types": (string)[] | null,"excluded_industries": (string)[] | null,"excluded_states": (string)[] | null,"hard_pull_when": string | null,"id": number,"lender_id": number,"max_amount_cents": number | null,"max_dti_bp": number | null,"max_negative_days_90d": number | null,"max_nsfs_90d": number | null,"max_positions": number | null,"max_term_months": number | null,"min_amount_cents": number | null,"min_annual_income_cents": number | null,"min_annual_revenue_cents": number | null,"min_avg_daily_balance_cents": number | null,"min_avg_deposits_cents": number | null,"min_monthly_revenue_cents": number | null,"min_months": number | null,"min_score": number | null,"min_term_months": number | null,"product": string,"pull_type": string | null,"required_documents": (string)[] | null,"required_items": (string)[],"score_model": string | null,"sources": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "bankruptcy_rule"?: string | null,"client_id": number,"created_at"?: string,"entity_types"?: (string)[] | null,"excluded_industries"?: (string)[] | null,"excluded_states"?: (string)[] | null,"hard_pull_when"?: string | null,"id"?: never,"lender_id": number,"max_amount_cents"?: number | null,"max_dti_bp"?: number | null,"max_negative_days_90d"?: number | null,"max_nsfs_90d"?: number | null,"max_positions"?: number | null,"max_term_months"?: number | null,"min_amount_cents"?: number | null,"min_annual_income_cents"?: number | null,"min_annual_revenue_cents"?: number | null,"min_avg_daily_balance_cents"?: number | null,"min_avg_deposits_cents"?: number | null,"min_monthly_revenue_cents"?: number | null,"min_months"?: number | null,"min_score"?: number | null,"min_term_months"?: number | null,"product": string,"pull_type"?: string | null,"required_documents"?: (string)[] | null,"score_model"?: string | null,"sources"?: NonNullable<Json>,"updated_at"?: string
+                    "bankruptcy_rule"?: string | null,"client_id": number,"created_at"?: string,"entity_types"?: (string)[] | null,"excluded_industries"?: (string)[] | null,"excluded_states"?: (string)[] | null,"hard_pull_when"?: string | null,"id"?: never,"lender_id": number,"max_amount_cents"?: number | null,"max_dti_bp"?: number | null,"max_negative_days_90d"?: number | null,"max_nsfs_90d"?: number | null,"max_positions"?: number | null,"max_term_months"?: number | null,"min_amount_cents"?: number | null,"min_annual_income_cents"?: number | null,"min_annual_revenue_cents"?: number | null,"min_avg_daily_balance_cents"?: number | null,"min_avg_deposits_cents"?: number | null,"min_monthly_revenue_cents"?: number | null,"min_months"?: number | null,"min_score"?: number | null,"min_term_months"?: number | null,"product": string,"pull_type"?: string | null,"required_documents"?: (string)[] | null,"required_items"?: (string)[],"score_model"?: string | null,"sources"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "bankruptcy_rule"?: string | null,"client_id"?: number,"created_at"?: string,"entity_types"?: (string)[] | null,"excluded_industries"?: (string)[] | null,"excluded_states"?: (string)[] | null,"hard_pull_when"?: string | null,"id"?: never,"lender_id"?: number,"max_amount_cents"?: number | null,"max_dti_bp"?: number | null,"max_negative_days_90d"?: number | null,"max_nsfs_90d"?: number | null,"max_positions"?: number | null,"max_term_months"?: number | null,"min_amount_cents"?: number | null,"min_annual_income_cents"?: number | null,"min_annual_revenue_cents"?: number | null,"min_avg_daily_balance_cents"?: number | null,"min_avg_deposits_cents"?: number | null,"min_monthly_revenue_cents"?: number | null,"min_months"?: number | null,"min_score"?: number | null,"min_term_months"?: number | null,"product"?: string,"pull_type"?: string | null,"required_documents"?: (string)[] | null,"score_model"?: string | null,"sources"?: NonNullable<Json>,"updated_at"?: string
+                    "bankruptcy_rule"?: string | null,"client_id"?: number,"created_at"?: string,"entity_types"?: (string)[] | null,"excluded_industries"?: (string)[] | null,"excluded_states"?: (string)[] | null,"hard_pull_when"?: string | null,"id"?: never,"lender_id"?: number,"max_amount_cents"?: number | null,"max_dti_bp"?: number | null,"max_negative_days_90d"?: number | null,"max_nsfs_90d"?: number | null,"max_positions"?: number | null,"max_term_months"?: number | null,"min_amount_cents"?: number | null,"min_annual_income_cents"?: number | null,"min_annual_revenue_cents"?: number | null,"min_avg_daily_balance_cents"?: number | null,"min_avg_deposits_cents"?: number | null,"min_monthly_revenue_cents"?: number | null,"min_months"?: number | null,"min_score"?: number | null,"min_term_months"?: number | null,"product"?: string,"pull_type"?: string | null,"required_documents"?: (string)[] | null,"required_items"?: (string)[],"score_model"?: string | null,"sources"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2379,14 +2379,14 @@ isOneToOne: false
                   ]
                 },"offers": {
                   Row: {
-                    "amount_cents": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"fees_text": string | null,"holdback_text": string | null,"id": number,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_frequency": string | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"total_repayment_cents": number | null,"updated_at": string
+                    "amount_cents": number | null,"apr_basis": string | null,"apr_bp": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"factor_rate": number | null,"fees_text": string | null,"holdback_bp": number | null,"holdback_text": string | null,"id": number,"lender_fees_cents": number | null,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_frequency": string | null,"payoff_cents": number | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"term_text": string | null,"total_repayment_cents": number | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id": number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"fees_text"?: string | null,"holdback_text"?: string | null,"id"?: never,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id": number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id": number,"term_months"?: number | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id": number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id": number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id": number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
                   }
                   Update: {
-                    "amount_cents"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id"?: number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"fees_text"?: string | null,"holdback_text"?: string | null,"id"?: never,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id"?: number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id"?: number,"term_months"?: number | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id"?: number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id"?: number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id"?: number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4013,14 +4013,14 @@ isOneToOne: false
                   ]
                 },"submission_stips": {
                   Row: {
-                    "client_id": number,"created_at": string,"due_on": string | null,"id": number,"requested_on": string,"status": string,"submission_id": number,"title": string,"updated_at": string
+                    "client_id": number,"created_at": string,"due_on": string | null,"id": number,"item_key": string | null,"phase": string,"requested_on": string,"status": string,"submission_id": number,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"requested_on"?: string,"status"?: string,"submission_id": number,"title": string,"updated_at"?: string
+                    "client_id": number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"item_key"?: string | null,"phase"?: string,"requested_on"?: string,"status"?: string,"submission_id": number,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"requested_on"?: string,"status"?: string,"submission_id"?: number,"title"?: string,"updated_at"?: string
+                    "client_id"?: number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"item_key"?: string | null,"phase"?: string,"requested_on"?: string,"status"?: string,"submission_id"?: number,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4916,8 +4916,17 @@ isOneToOne: false
 "client_internal_set":
 { Args: { "p_client_id": number,"p_internal": boolean }; Returns: undefined
                            },
+"client_message_approve":
+{ Args: { "p_item_keys": (string)[],"p_opportunity_id": number,"p_reminders": boolean,"p_template": string,"p_values": Json }; Returns: number
+                           },
+"client_message_cancel":
+{ Args: { "p_id": number }; Returns: number
+                           },
 "client_message_done":
 { Args: { "p_client_id": number,"p_id": number,"p_lock": string,"p_message_id": number,"p_reason": string,"p_status": string,"p_until"?: string }; Returns: boolean
+                           },
+"client_message_items":
+{ Args: { "p_client_id": number,"p_id": number }; Returns: Json
                            },
 "client_message_queue":
 { Args: { "p_assignee": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_due_at": string,"p_fallback_title": string,"p_opportunity_id": number,"p_template": string,"p_values": Json }; Returns: number
@@ -5224,6 +5233,8 @@ isOneToOne: false
 "engine_claim_client_messages":
 { Args: { "p_limit": number }; Returns: {
               "approval": string,
+"approved_at": string | null,
+"approved_by": string | null,
 "assignee_user_id": string | null,
 "attempts": number,
 "client_id": number,
@@ -5233,6 +5244,7 @@ isOneToOne: false
 "due_at": string,
 "fallback_title": string,
 "id": number,
+"item_keys": (string)[],
 "link_id": number | null,
 "locked_until": string | null,
 "message_id": number | null,

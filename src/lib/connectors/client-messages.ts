@@ -11,6 +11,11 @@
 // queue (approval 'system', with the link): the send adds a token row for the link (reason continue or new_link, which pushes the link's
 // expiry), fills {link} with that token's address (never stored: the stored copy reads "[your link]"), and goes by email only, with the
 // footer, through the gate. A link turned off since it was queued sends nothing (the task, LINK_OFF).
+// Task F1-2b (funding spec §15.2, §15.3, I15, FN003): the same path for person-approved messages (client_message_approve): a {link} template
+// goes only with a person's approval and its link (else the task, FN003, as the table's check says). At send it reads what the message asks
+// for now (client_message_items) and skips itself (no send, no token, no task) once every item is received or accepted, the link was turned
+// off, the deal closed or a newer approval replaced it; else it fills {missing}, {total} and {stip} from those items (claims-checked as typed
+// values), adds a token row for the link (reason email), fills {link} with it and goes by email only, with the footer, through the gate.
 import "server-only";
 import { createHash } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
@@ -28,8 +33,26 @@ import { documentLinkPath } from "@/lib/vault/link";
 // the values the send fills from the records, whatever the row holds
 const RECORD_FILLED = new Set(["business", "first_name"]);
 
-export type ClientMessageOutcome = "sent" | "held" | "task";
+export type ClientMessageOutcome = "sent" | "held" | "task" | "skipped";
 type Row = Tables<"client_messages">;
+
+// What a person-approved message asks for, read at send (client_message_items).
+export type MessageItems = { link_off: boolean; deal_open: boolean; replaced: boolean; items: { item_key: string | null; title: string | null; status: string }[] };
+const GIVEN = new Set(["received", "accepted", "done"]); // I15: received counts, so a reminder never goes after the upload
+
+/** Whether an approved {link} message still goes, and the values it fills at send; else why it skips itself (I15). */
+export function approvedState(template: TemplateKey, facts: MessageItems): { skip: string } | { values: Record<string, string> } {
+  if (facts.link_off) return { skip: "LINK_OFF" };
+  if (!facts.deal_open) return { skip: "DEAL_CLOSED" };
+  if (facts.replaced) return { skip: "REPLACED" };
+  if (template === "offer_ready") return { values: {} }; // an offer asks for no item
+  if (facts.items.length === 0) return { skip: "NOTHING_ASKED" };
+  const open = facts.items.filter((i) => !GIVEN.has(i.status));
+  if (open.length === 0) return { skip: "RECEIVED" };
+  if (template === "documents_missing") return { values: { missing: String(open.length), total: String(facts.items.length) } };
+  if (template === "stip_requested") return { values: { stip: open.map((i) => i.title ?? "").join(", ") } };
+  return { values: {} };
+}
 
 // One message per row and channel, whichever tick sends it: message_begin answers an earlier request instead of sending again.
 function requestId(row: Row, channel: "sms" | "email"): string {
@@ -65,8 +88,17 @@ export async function sendClientMessage(
   if (!Object.hasOwn(CLIENT_TEMPLATES, row.template)) return done("task", null, "UNKNOWN_TEMPLATE");
   const template = row.template as TemplateKey;
   const system = isSystemTemplate(template);
+  const linked = CLIENT_TEMPLATES[template].body.includes("{link}");
   if (system && (row.approval !== "system" || row.link_id === null)) return done("task", null, "NOT_SYSTEM"); // never a person's (I16)
-  const values = strings(row.values);
+  if (linked && !system && (row.approval !== "person" || row.approved_at === null || row.link_id === null)) return done("task", null, "FN003");
+  let values = strings(row.values);
+  if (linked && !system) {
+    const { data, error } = await db.rpc("client_message_items", { p_id: row.id });
+    if (error) throw new DbError("read what the message asks for", error.code);
+    const state = approvedState(template, data as MessageItems);
+    if ("skip" in state) return done("skipped", null, state.skip);
+    values = { ...values, ...state.values };
+  }
   // review m4: every value in the row is checked too (a member can call client_message_queue directly), except the two the records fill
   // below; still never the rendered text (EF7)
   const typed = Object.entries(values).flatMap(([name, value]) => (RECORD_FILLED.has(name) ? [] : [value]));
@@ -76,13 +108,13 @@ export async function sendClientMessage(
   if (error) throw new DbError("read the contact", error.code);
   if (!contact) return done("task", null, "NO_CONTACT");
   const person = contact as { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
-  // a system email's own token for its link (R3: the token pushes the link's expiry), made here and seen only in the email's address
+  // the message's own token for its link (R3: the token pushes the link's expiry), made here and seen only in the email's address
   let link: string | null = null;
-  if (system) {
+  if (linked) {
     const { token, hash } = newLinkToken();
-    const reason = template === "application_continue" ? "continue" : "new_link";
+    const reason = template === "application_continue" ? "continue" : template === "link_new" ? "new_link" : "email";
     const { error: tokenError } = await db.rpc("link_token_add", { p_link_id: row.link_id!, p_token_hash: hash, p_reason: reason });
-    if (tokenError?.code === "22023") return done("task", null, "LINK_OFF");
+    if (tokenError?.code === "22023") return system ? done("task", null, "LINK_OFF") : done("skipped", null, "LINK_OFF");
     if (tokenError) throw new DbError("add the link's token", tokenError.code);
     link = appUrl(documentLinkPath(token));
   }
@@ -130,7 +162,7 @@ export async function sendClientMessage(
   // Fix round 1 (EN652, review I1): a reminder is texted only when its typed {when} is formatDateTime's time; fix round 2 (EN655, R-I1):
   // any text only when the contact's first name, which any member types, is a plain name. Anything else goes by email
   const textable = isPlainName(person.first_name?.trim() ?? "") && (template !== "appointment_reminder" || isFormattedWhen(values.when ?? ""));
-  if (person.phone && textable && !system) { // a system email goes by email only (§15.5)
+  if (person.phone && textable && !linked) { // a message with the link goes by email only (§10, §15.5)
     const texted = outcome(await sendOneOff(db, to, message("sms"), { sms: providers.sms }), false);
     if (texted) return texted;
   }

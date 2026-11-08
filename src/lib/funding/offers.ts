@@ -6,6 +6,7 @@ import type { Tables } from "@/lib/database.types";
 import { dayWords, formatMoney } from "@/lib/format";
 import { DAY_MS } from "@/lib/time";
 import { LINK_COPY } from "./link-copy";
+import { feeCents } from "./money";
 
 export type OfferFigures = Pick<
   Tables<"offers">,
@@ -14,8 +15,45 @@ export type OfferFigures = Pick<
 >;
 
 // Total repayment minus net disbursed, when the lender states both (spec §5.6).
-export const computedTotalCost = (o: OfferFigures): { value: number; label: "computed" } | null =>
+export const computedTotalCost = (o: Pick<OfferFigures, "total_repayment_cents" | "net_disbursed_cents">): { value: number; label: "computed" } | null =>
   o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : { value: o.total_repayment_cents - o.net_disbursed_cents, label: "computed" };
+
+// ---------------------------------------------------------------- Task F1-2b: the lender's figures as numbers (funding spec §17.6 R5, R6)
+
+// Cost per $1: the total cost over the offer's amount, to the cent, labelled computed; null without the total cost or a positive amount.
+export const costPerDollar = (o: Pick<OfferFigures, "amount_cents" | "total_repayment_cents" | "net_disbursed_cents">): { value: number; label: "computed" } | null => {
+  const cost = computedTotalCost(o);
+  return cost === null || o.amount_cents === null || o.amount_cents <= 0 ? null : { value: Math.round((cost.value * 100) / o.amount_cents) / 100, label: "computed" };
+};
+
+// Our commission on this offer, an estimate from the lender agreement's rule (lender_commission_rules, which only the money grant reads): its
+// rate on the offer's amount when the rule's basis is the funded amount, rounded half up as Mark funded rounds it (feeCents); otherwise not
+// stated, never a market figure (FS §5.3).
+export const commissionEstimate = (
+  rule: { rate_bp: number | null; basis: string | null } | null,
+  amountCents: number | null,
+): { kind: "estimate"; cents: number } | { kind: "not_stated" } =>
+  rule === null || rule.rate_bp === null || rule.basis !== "funded_amount" || amountCents === null
+    ? { kind: "not_stated" }
+    : { kind: "estimate", cents: feeCents(amountCents, rule.rate_bp) };
+
+// A number over the lender's own words (M9): when both are set the number shows and the words go under it, "as stated"; with no number, the
+// words alone; null when neither is stated.
+export const numberOverText = (number: string | null, text: string | null): { value: string | null; asStated: string | null } => {
+  const words = text?.trim() || null;
+  return number === null ? { value: words, asStated: null } : { value: number, asStated: words };
+};
+
+export type StatedFigures = Pick<Tables<"offers">, "lender_fees_cents" | "fees_text" | "holdback_bp" | "holdback_text" | "factor_rate" | "rate_text" | "term_months" | "term_text">;
+const months = (n: number) => `${n} ${n === 1 ? LINK_COPY.monthUnit : LINK_COPY.monthsUnit}`;
+// The four figures an offer may state both ways: lender fees over the fees text, the holdback over its text, the factor over the rate text
+// and the term in months over the term as stated.
+export const statedPairs = (o: StatedFigures) => ({
+  fees: numberOverText(o.lender_fees_cents === null ? null : formatMoney(o.lender_fees_cents), o.fees_text),
+  holdback: numberOverText(o.holdback_bp === null ? null : `${o.holdback_bp / 100}%`, o.holdback_text),
+  rate: numberOverText(o.factor_rate === null ? null : String(o.factor_rate), o.rate_text),
+  term: numberOverText(o.term_months === null ? null : months(o.term_months), o.term_text),
+});
 
 const money = (cents: number | null) => (cents === null ? LINK_COPY.notStated : formatMoney(cents));
 const text = (value: string | null) => (value === null || value.trim() === "" ? LINK_COPY.notStated : value);
@@ -151,7 +189,7 @@ export const OFFER_WORDS = {
   stipStatus: "Status",
   changeStip: "Change",
   askClient: "Ask the client",
-  asked: "Added to the client's link. The message to send is a task on this deal.",
+  asked: "Added to the client's link, and the email to them is on its way.",
   deleteStip: "Delete",
   requestedOn: "Requested",
   dueOn: "due",
@@ -176,13 +214,13 @@ export const OFFER_WORDS = {
   reason: "Why no disclosure is needed (optional)",
   noReason: "No reason given",
   publishButton: "Publish",
-  publishedDone: "Published. The client sees it on their link, and the message to send is a task on this deal.",
+  publishedDone: "Published. The client sees it on their link, and the email to them is on its way.",
   compare: "Compare the offers",
   computedHint:
     "Total cost (computed) is the total repayment or purchased amount minus the amount paid out to you (net disbursed), worked out here. Every other figure is the lender's, as stated.",
   basis: "Basis amount for the state rule",
   basisHint: "The amount the lender's disclosure rules use, never the client's request.",
-  unsent: "It is on the client's link, but the task to send them the message was not added. Add that task on this deal yourself.",
+  unsent: "It is on the client's link, but the email to them could not be queued. Send it again from this deal.",
   // EN154: the new link's token could not be issued, so that link was turned off
   offerLinkOff:
     "The offer is published, but the client's new link could not be made, so it was turned off. Make a document link for this deal: the client sees the offer on it.",

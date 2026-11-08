@@ -5,20 +5,23 @@ import { requireFundingClient } from "@/lib/data/lenders";
 import { claimProblems } from "@/lib/funding/claims";
 import { CHOICE_FIRST, DECISION_STATUSES, DECLINE_CODES, NO_DISCLOSURE_CHOICES, OFFER_WORDS, STIP_SET_STATUSES } from "@/lib/funding/offers";
 import { statusWords } from "@/lib/funding/submissions";
-import { LINK_COPY, queueClientMessage, type TemplateKey } from "@/lib/funding/templates";
+import { isItemKey } from "@/lib/funding/items";
+import { LINK_COPY } from "@/lib/funding/templates";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { DAY_MS } from "@/lib/time";
 import { issueDocumentLink } from "@/lib/vault/link";
-import { ActionError, attempt, begin, blankText, dbFailure, fail, invalid, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
+import { attempt, begin, blankText, dbFailure, fail, invalid, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The lender's answers on a funding deal (Funding Task 25, spec §5.6): the status of a sent submission, its stips (conditions), and its
 // offers with the disclosure gate. The database decides each rule (submission_set_status, offer_publish, stip_ask_client and the guards);
 // these check the input, the pack and what the client will read, and say every refusal in words. A link made here (when the deal has no
-// open link) leaves once, in the result's `link`; only its hash is stored (FC44), and only the server issues it (Ruling EN153). The message to the client is a task (queueClientMessage).
+// open link) leaves once, in the result's `link`; only its hash is stored (FC44), and only the server issues it (Ruling EN153). Task F1-2b (funding
+// spec §15.2): asking for a stip and publishing an offer are the person's approval of the email to the client (client_message_approve),
+// which the engine sends with its own token for the link; never a "Send the client" task (§15.3).
 // Each needs the lender hub on the client's plan (plans spec §9.4: requireModule, PL001); a row the plan hides reads as not found.
 
 const PACK_ONLY = "Lender submissions are for deals of clients on the funding pack.";
@@ -35,15 +38,24 @@ async function submissionOf(supabase: Supabase, id: number) {
 const said = (error: { code?: string; message?: string }, plain: readonly string[], otherwise: string, what: string) =>
   error.code === "22023" ? fail(plain.includes(error.message ?? "") ? error.message! : otherwise) : dbFailure(error, what);
 
-// The message task for the client (queueClientMessage). The thing itself is already done, so a failed task never undoes it: with a new
-// link (whose path exists only in this result) the result keeps the link and says the task is missing (`unsent`); without one, the
-// failure says so (carry 9).
+// The email to the client, approved by the member who asked or published (Task F1-2b, §15.2): client_message_approve queues it, with its
+// reminders, on the deal's open link. The thing itself is already done, so a refused approval never undoes it: with a new link (whose path
+// exists only in this result) the result keeps the link and says the email did not go (`unsent`); without one, the failure says so (carry 9).
 type Shown = ActionResult<{ link: string | null; unsent: string | null }>;
-async function queued(supabase: Supabase, link: string | null, message: Parameters<typeof queueClientMessage>[1]): Promise<Shown> {
-  try {
-    await queueClientMessage(supabase, message);
-  } catch (error) {
-    if (!(error instanceof ActionError)) throw error;
+async function approved(
+  supabase: Supabase,
+  link: string | null,
+  message: { opportunity_id: number; template: "stip_requested" | "offer_ready"; item_keys: string[]; reminders: boolean },
+): Promise<Shown> {
+  const { error } = await supabase.rpc("client_message_approve", {
+    p_opportunity_id: message.opportunity_id,
+    p_template: message.template,
+    p_values: {},
+    p_item_keys: message.item_keys,
+    p_reminders: message.reminders,
+  });
+  if (error) {
+    console.error("could not approve the client message", { code: error.code });
     if (link === null) throw fail(OFFER_WORDS.unsent);
     return { ok: true, data: { link, unsent: OFFER_WORDS.unsent } };
   }
@@ -102,15 +114,38 @@ const stipSchema = z.object({
   title: requiredText("Enter what the lender asks for"),
   due_on: optionalDay,
   status: z.enum(STIP_SET_STATUSES, { error: "Choose a status from the list" }).optional(),
+  // Task F1-2b (§14.2): the catalogue's item it asks for (blank: a title only, never "other"), and its phase (funding: a condition to fund)
+  item_key: z
+    .string()
+    .trim()
+    .refine((key) => key === "" || (key !== "other" && isItemKey(key)), "Choose an item from the list, or none")
+    .transform((key) => key || null)
+    .optional(),
+  phase: z.enum(["underwriting", "funding"], { error: "Choose underwriting or funding" }).optional(),
 });
 
-// Adds a stip to a sent submission, or saves one (by id): its title, due date and, by hand, its status.
-export async function saveStip(input: { submission_id: number; id?: number; title: string; due_on: string; status?: (typeof STIP_SET_STATUSES)[number] }): Promise<ActionResult<{ id: number }>> {
+// Adds a stip to a sent submission, or saves one (by id): its title, due date, item and phase and, by hand, its status. An item or phase not
+// given is left as it is (the database's defaults on a new stip).
+export async function saveStip(input: {
+  submission_id: number;
+  id?: number;
+  title: string;
+  due_on: string;
+  status?: (typeof STIP_SET_STATUSES)[number];
+  item_key?: string;
+  phase?: "underwriting" | "funding";
+}): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(stipSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
     await requireModule(sub.client_id, "lender_hub");
-    const fields = { title: data.title, due_on: data.due_on, ...(data.status ? { status: data.status } : {}) };
+    const fields = {
+      title: data.title,
+      due_on: data.due_on,
+      ...(data.item_key !== undefined && { item_key: data.item_key }),
+      ...(data.phase && { phase: data.phase }),
+      ...(data.status ? { status: data.status } : {}),
+    };
     const { data: rows, error } =
       data.id === undefined
         ? await supabase.from("submission_stips").insert({ client_id: sub.client_id, submission_id: data.submission_id, ...fields }).select("id")
@@ -142,13 +177,14 @@ const STIP_REFUSALS = [
 ] as const;
 
 // Puts a stip on the client's link: the deal's newest open link, else a new one whose path comes back once in `link`. The client reads the
-// title, so it passes the claims check first (FC32). Then the stip message is a task for the deal's owner (else the caller).
-export async function askClientForStip(input: { stip_id: number }): Promise<ActionResult<{ link: string | null; unsent: string | null }>> {
+// title, so it passes the claims check first (FC32). Asking is the approval of the stip email (Task F1-2b, §15.2), for the stip's item (other
+// for a title-only stip), with reminders on day 1, 3 and 7 until it is uploaded unless the member turned them off.
+export async function askClientForStip(input: { stip_id: number; reminders?: boolean }): Promise<ActionResult<{ link: string | null; unsent: string | null }>> {
   return attempt(async () => {
-    const { data, supabase, userId } = await begin(z.object({ stip_id: recordId() }), input);
+    const { data, supabase } = await begin(z.object({ stip_id: recordId(), reminders: z.boolean().optional() }), input);
     const { data: stip, error: readError } = await supabase
       .from("submission_stips")
-      .select("client_id, title, clients!inner(name), submissions!inner(opportunity_id, opportunities!inner(contact_id, owner_user_id))")
+      .select("client_id, title, item_key, submissions!inner(opportunity_id)")
       .eq("id", data.stip_id)
       .maybeSingle();
     if (readError) throw dbFailure(readError, "check the condition");
@@ -165,20 +201,30 @@ export async function askClientForStip(input: { stip_id: number }): Promise<Acti
       p_due_at: new Date(Date.now() + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
     });
     if (error) throw said(error, STIP_REFUSALS, "Could not ask the client. Reload the page and try again.", "ask the client");
-    const deal = stip.submissions.opportunities;
-    return queued(supabase, await newLinkPath(stip.client_id, made, expires, OFFER_WORDS.stipLinkOff), {
-      client_id: stip.client_id,
-      contact_id: deal.contact_id,
+    return approved(supabase, await newLinkPath(stip.client_id, made, expires, OFFER_WORDS.stipLinkOff), {
       opportunity_id: stip.submissions.opportunity_id,
       template: "stip_requested",
-      values: { business: stip.clients.name, stip: stip.title },
-      due_at: new Date().toISOString(),
-      assignee_user_id: deal.owner_user_id ?? userId,
+      item_keys: [stip.item_key ?? "other"],
+      reminders: data.reminders ?? true,
     });
   });
 }
 
 // ---------------------------------------------------------------- offers
+
+// A decimal as typed, from min to max with at most `places` decimals; blank is null.
+const decimal = (min: number, max: number, places: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .transform((t, ctx) => {
+      if (t === "") return null;
+      const n = Number(t);
+      if (!new RegExp(`^\\d{1,4}(?:\\.\\d{1,${places}})?$`).test(t) || n < min || n > max) ctx.issues.push({ code: "custom", message, input: t });
+      return n;
+    });
+// a percent as basis points (12.5 is 1250)
+const bp = (percent: number | null) => (percent === null ? null : Math.round(percent * 100));
 
 // A figure left blank is null: not stated.
 const offerSchema = z.object({
@@ -198,6 +244,18 @@ const offerSchema = z.object({
   rate_text: blankText(2000),
   expires_on: optionalDay,
   basis_amount: optionalDollars(),
+  // Task F1-2b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words above; optional, so a form without them leaves them
+  lender_fees: optionalDollars().optional(),
+  payoff: optionalDollars().optional(),
+  term_text: blankText(60).optional(),
+  factor_rate: decimal(1, 10, 4, "Enter the factor as the lender states it, from 1 to 10, like 1.35").optional(),
+  apr: decimal(0, 1000, 2, "Enter the APR as a percent from 0 to 1000, like 45.99").transform(bp).optional(),
+  apr_basis: z.enum(["stated", "estimate", ""], { error: "Choose whether the lender states the APR or estimates it" }).transform((v) => v || null).optional(),
+  holdback_percent: decimal(0, 100, 2, "Enter the holdback as a percent from 0 to 100, like 12.5").transform(bp).optional(),
+}).superRefine((v, ctx) => {
+  // an APR with its basis, both or neither (the database's offers_apr_pair_check)
+  if (v.apr != null && v.apr_basis == null) ctx.addIssue({ code: "custom", path: ["apr_basis"], message: "Choose whether the lender states the APR or estimates it" });
+  if (v.apr == null && v.apr_basis != null) ctx.addIssue({ code: "custom", path: ["apr"], message: "Enter the APR the lender gives, or leave its basis blank" });
 });
 
 export type OfferInput = { [K in keyof z.input<typeof offerSchema>]: z.input<typeof offerSchema>[K] };
@@ -223,6 +281,14 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
       rate_text: data.rate_text,
       expires_on: data.expires_on,
       basis_amount_cents: data.basis_amount,
+      // the new figures only when the form gives them: an older form leaves them as they are
+      ...(data.lender_fees !== undefined && { lender_fees_cents: data.lender_fees }),
+      ...(data.payoff !== undefined && { payoff_cents: data.payoff }),
+      ...(data.term_text !== undefined && { term_text: data.term_text }),
+      ...(data.factor_rate !== undefined && { factor_rate: data.factor_rate }),
+      ...(data.apr !== undefined && { apr_bp: data.apr }),
+      ...(data.apr_basis !== undefined && { apr_basis: data.apr_basis }),
+      ...(data.holdback_percent !== undefined && { holdback_bp: data.holdback_percent }),
     };
     const { data: rows, error } =
       data.id === undefined
@@ -257,6 +323,7 @@ const PUBLISH_REFUSALS = [
 // What the client reads of an offer that staff typed: the lender's name and the lender's words.
 const READ_BY_CLIENT = [
   ["payment_frequency", LINK_COPY.figurePaymentFrequency],
+  ["term_text", LINK_COPY.figureTerm],
   ["holdback_text", LINK_COPY.figureHoldback],
   ["rate_text", LINK_COPY.figureRate],
   ["fees_text", LINK_COPY.figureFees],
@@ -266,18 +333,18 @@ const READ_BY_CLIENT = [
 
 // Publishes an offer for the client, with the lender's disclosure attached or not (EN642: the lender sends it; CR023 shows its message when
 // an attached file or a reason given does not fit): onto the deal's newest open link, else onto a new one whose path comes back once in
-// `link` (carry 3). Then the offer message is a task for the deal's owner (else the caller).
+// `link` (carry 3). Publishing is the approval of the offer email (Task F1-2b, §15.2, §15.4), with no reminders.
 export async function publishOffer(input: {
   offer_id: number;
   disclosure_document_id: number | null;
   no_disclosure_reason: (typeof NO_DISCLOSURE_CHOICES)[number] | null;
 }): Promise<ActionResult<{ link: string | null; unsent: string | null }>> {
   return attempt(async () => {
-    const { data, supabase, userId } = await begin(publishSchema, input);
+    const { data, supabase } = await begin(publishSchema, input);
     const { data: offer, error: readError } = await supabase
       .from("offers")
       .select(
-        "client_id, opportunity_id, payment_frequency, holdback_text, rate_text, fees_text, prepayment_text, collateral_text, submissions!inner(lenders!inner(name, class), opportunities!inner(contact_id, owner_user_id))",
+        "client_id, opportunity_id, payment_frequency, term_text, holdback_text, rate_text, fees_text, prepayment_text, collateral_text, submissions!inner(lenders!inner(name, class))",
       )
       .eq("id", data.offer_id)
       .maybeSingle();
@@ -305,16 +372,11 @@ export async function publishOffer(input: {
       p_expires_at: expires,
     });
     if (error) throw said(error, PUBLISH_REFUSALS, "Could not publish the offer. Reload the page and try again.", "publish the offer");
-    const deal = offer.submissions.opportunities;
-    const template: TemplateKey = "offer_ready";
-    return queued(supabase, await newLinkPath(offer.client_id, made, expires, OFFER_WORDS.offerLinkOff), {
-      client_id: offer.client_id,
-      contact_id: deal.contact_id,
+    return approved(supabase, await newLinkPath(offer.client_id, made, expires, OFFER_WORDS.offerLinkOff), {
       opportunity_id: offer.opportunity_id,
-      template,
-      values: {},
-      due_at: new Date().toISOString(),
-      assignee_user_id: deal.owner_user_id ?? userId,
+      template: "offer_ready",
+      item_keys: [],
+      reminders: false,
     });
   });
 }

@@ -306,13 +306,14 @@ test("documents missing: the counts are filled at send from the link's items now
 });
 
 test("a skipped message sends nothing, makes no token and no task, and records its reason", async () => {
-  for (const [facts, reason] of [
+  const cases: [Facts, string][] = [
     [{ ...FACTS, items: [item("voided_check", "received")] }, "RECEIVED"],
     [{ ...FACTS, link_off: true, items: [item("voided_check", "needed")] }, "LINK_OFF"],
     [{ ...FACTS, deal_open: false, items: [item("voided_check", "needed")] }, "DEAL_CLOSED"],
     [{ ...FACTS, replaced: true, items: [item("voided_check", "needed")] }, "REPLACED"],
     [FACTS, "NOTHING_ASKED"],
-  ] as const) {
+  ];
+  for (const [facts, reason] of cases) {
     const { db, rpcs } = approvedDb(facts);
     expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested")), reason).toBe("skipped");
     expect(rpcs.map((r) => r.name), reason).toEqual(["client_message_items", "client_message_done"]);
