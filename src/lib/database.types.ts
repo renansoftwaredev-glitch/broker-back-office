@@ -5577,11 +5577,19 @@ isOneToOne: false
 "link_document_complete":
 { Args: { "p_client_id": number,"p_document_id": number,"p_token_hash": string }; Returns: undefined
                            },
+"link_held_boxes":
+{ Args: { "p_client_id": number,"p_token_hash": string }; Returns: {
+              "channel": string,"purpose": string,"since": string
+            }[]
+                           },
 "link_new_link_request":
 { Args: { "p_token_hash": string }; Returns: undefined
                            },
 "link_offer_choice":
 { Args: { "p_choice": string,"p_client_id": number,"p_offer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                           },
+"link_portal_view":
+{ Args: { "p_client_id": number,"p_token_hash": string }; Returns: Json
                            },
 "link_preferences_set":
 { Args: { "p_client_id": number,"p_email_marketing": boolean,"p_texts": boolean,"p_token_hash": string }; Returns: undefined

@@ -242,18 +242,20 @@ export const MAX_HANDOFFS = 3; // [A]
 /**
  * Whether the signer may hand their place to someone else (Task 87): never in person (the business's device), never on a partner's own
  * document (Task 94c: the newest agreement or W-9 a partner points at, or one made from the program's partner templates), and at most
- * MAX_HANDOFFS times per place. The database checks each again (signing_hand_off).
+ * MAX_HANDOFFS times per place; never on a funding application, whose signer is always the applicant (C429; the database refuses, SG020).
+ * The database checks each again (signing_hand_off).
  */
-export async function handOffAllowed(db: ScopedDb, link: SigningLink): Promise<"ok" | "partner" | "used" | "in_person"> {
+export async function handOffAllowed(db: ScopedDb, link: SigningLink): Promise<"ok" | "partner" | "used" | "in_person" | "application"> {
   if (link.inPerson) return "in_person";
   const [partners, request, program, handed] = await Promise.all([
     db.select("partners", "id").or(`agreement_request_id.eq.${link.requestId},w9_request_id.eq.${link.requestId}`).limit(1),
-    db.select("signing_requests", "template_id").eq("id", link.requestId).maybeSingle(),
+    db.select("signing_requests", "template_id, purpose").eq("id", link.requestId).maybeSingle(),
     db.select("partner_programs", "agreement_template_id, w9_template_id, unpaid_agreement_template_id").maybeSingle(),
     db.select("signing_events", "id").eq("signer_id", link.signerId).eq("kind", "handed_off"),
   ]);
   const failed = [partners, request, program, handed].find((r) => r.error)?.error;
   if (failed) throw failure("read whether the document can be handed on", failed.code);
+  if ((request.data as { purpose: string | null } | null)?.purpose === "funding_application") return "application";
   const template = (request.data as { template_id: number | null } | null)?.template_id ?? null;
   const ids = program.data as { agreement_template_id: number | null; w9_template_id: number | null; unpaid_agreement_template_id: number | null } | null;
   if ((partners.data ?? []).length > 0 || (template !== null && ids && [ids.agreement_template_id, ids.w9_template_id, ids.unpaid_agreement_template_id].includes(template))) return "partner";

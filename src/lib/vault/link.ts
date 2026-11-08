@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { Database, Json } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
+import type { HoursRange } from "@/lib/conversations/hours";
 import { loadFundingFooter } from "@/lib/funding/footer";
 import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -298,22 +299,73 @@ export type PortalView = {
   // which identity numbers are on file (stored, or waiting for staff's review): the page says "We already have this on file" and never shows them
   details: { asked: boolean; done: boolean; onFile: Record<PortalValueKind, boolean> };
   footer: string | null; // the broker footer line (§9), null without an address
+  // Task F1-2e: the rest is read by the token's hash again (link_held_boxes and link_portal_view), never from the resolved link alone
+  // the boxes ticked on step 1 that wait for the first step 2 (EN665, C419): step 2 and the preferences page show them, oldest first
+  heldBoxes: { channel: "email" | "voice" | "sms"; purpose: "marketing" | "transactional"; since: string }[];
+  pack: string | null; // the client's pack (C430: the footer's funding preferences show only on a funding link)
+  consents: { emailMarketing: OnRecord; texts: OnRecord }; // the two choices the preferences page saves, as on record (C430)
+  specialist: { name: string | null; phone: string | null; email: string | null; hours: HoursRange[] }; // the deal owner's name, the broker's
+  logoUrl: string | null; // as /b/ shows it
+  privacyUrl: string | null; // the broker profile's, http(s) only
+  file: PortalFile | null; // the route's facts while the deal is the link contact's
+  // each document or condition the link asks: `lender` only once the contact authorized that lender (§13.5), `fromLender` either way
+  items: { requestId: number; itemKey: string | null; dueOn: string | null; lender: string | null; fromLender: boolean }[];
+  signed: { requestId: number; agreedAt: string; version: number }[]; // each permission given on the link (What you signed)
+};
+type OnRecord = { status: "granted" | "revoked"; since: string } | null;
+// Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
+export type PortalFile = {
+  pipeline: string;
+  stage: { key: string; kind: string };
+  stageOrder: { key: string; kind: string }[]; // for fileStagePhase
+  status: "open" | "won" | "lost";
+  accepted: boolean; // a submission accepted or funded
+  acceptedLender: string | null;
+  sent: number;
+  firstSentAt: string | null;
+  signedAt: string | null; // the application, signed by the applicant
+  itemsAcceptedAt: string | null; // every item on the link accepted: when the last one was
+  fundedOn: string | null;
+};
+// link_portal_view's answer, as the migration builds it (20261108083845_funding_f1_held_read.sql)
+type RawFile = Omit<PortalFile, "stageOrder" | "acceptedLender" | "firstSentAt" | "signedAt" | "itemsAcceptedAt" | "fundedOn"> & {
+  stage_order: PortalFile["stageOrder"];
+  accepted_lender: string | null;
+  first_sent_at: string | null;
+  signed_at: string | null;
+  items_accepted_at: string | null;
+  funded_on: string | null;
+};
+type RawPortal = {
+  pack: string | null;
+  consents: { email_marketing: OnRecord; texts: OnRecord };
+  specialist: PortalView["specialist"];
+  logo_url: string | null;
+  privacy_url: string | null;
+  file: RawFile | null;
+  items: { request_id: number; item_key: string | null; due_on: string | null; lender: string | null; from_lender: boolean }[];
+  signed: { request_id: number; agreed_at: string; version: number }[];
 };
 
 type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
 
-// The portal's reads for one resolved link, through the client's scopedDb.
-export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "contactId" | "opportunityId" | "business">): Promise<PortalView> {
-  const [row, requests, values, reviews, location] = await Promise.all([
+// The portal's reads for one resolved link, through the client's scopedDb; the held boxes and the file view by the token's hash.
+export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "contactId" | "opportunityId" | "business">, token: string): Promise<PortalView> {
+  const hash = tokenHash(token);
+  const [row, requests, values, reviews, location, held, facts] = await Promise.all([
     db.select("document_links", "source").eq("id", link.linkId).maybeSingle(),
     db.select("document_requests", "kind, status").eq("link_id", link.linkId).in("kind", ["application", "details"]),
     db.select("vault_values", "kind").eq("contact_id", link.contactId).is("disposed_at", null),
     db.select("vault_value_reviews", "kind").eq("contact_id", link.contactId),
     db.select("locations", "phone").order("id").limit(1).maybeSingle(),
+    db.rpc("link_held_boxes", { p_token_hash: hash }),
+    db.rpc("link_portal_view", { p_token_hash: hash }),
   ]);
-  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location]] as const) {
+  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location], ["held boxes", held], ["file", facts]] as const) {
     if (result.error) throw failure(`read a portal's ${what}`, result.error.code);
   }
+  const raw = facts.data as unknown as RawPortal | null; // null: the link died after it was resolved
+  const f = raw?.file ?? null;
   let deal: PortalDeal | null = null;
   if (link.opportunityId !== null) {
     const read = await db.select("opportunities", "name, custom, contacts(companies(name, custom))").eq("id", link.opportunityId).maybeSingle();
@@ -358,6 +410,27 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
       onFile: Object.fromEntries(VALUE_KIND_SET.map((k) => [k, onFile.has(k)])) as Record<PortalValueKind, boolean>,
     },
     footer: await loadFundingFooter(db, { name: link.business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null }),
+    heldBoxes: (held.data ?? []) as PortalView["heldBoxes"],
+    pack: raw?.pack ?? null,
+    consents: { emailMarketing: raw?.consents.email_marketing ?? null, texts: raw?.consents.texts ?? null },
+    specialist: raw?.specialist ?? { name: null, phone: null, email: null, hours: [] },
+    logoUrl: raw?.logo_url ?? null,
+    privacyUrl: raw?.privacy_url ?? null,
+    file: f && {
+      pipeline: f.pipeline,
+      stage: f.stage,
+      stageOrder: f.stage_order,
+      status: f.status,
+      accepted: f.accepted,
+      acceptedLender: f.accepted_lender,
+      sent: f.sent,
+      firstSentAt: f.first_sent_at,
+      signedAt: f.signed_at,
+      itemsAcceptedAt: f.items_accepted_at,
+      fundedOn: f.funded_on,
+    },
+    items: (raw?.items ?? []).map((i) => ({ requestId: i.request_id, itemKey: i.item_key, dueOn: i.due_on, lender: i.lender, fromLender: i.from_lender })),
+    signed: (raw?.signed ?? []).map((s) => ({ requestId: s.request_id, agreedAt: s.agreed_at, version: s.version })),
   };
 }
 
