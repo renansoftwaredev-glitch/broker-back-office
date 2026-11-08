@@ -529,3 +529,21 @@ test("FR32 and M2: Accept only for a received file, and only for those who can o
   expect(staff.match(/Ask someone with vault access to review it\./g)).toHaveLength(3); // received, sent back, accepted; not the one still needed
 });
 
+
+// Task F1-2b (funding spec §14.2, §14.3): a document asked from the catalogue carries its item key, so what the client sends can be matched to
+// what the file is missing and a reminder to what it asks for; a typed title alone carries none
+test("a document from the catalogue carries its item key to the database; one typed by hand carries none", async () => {
+  await link({ documents: [{ ...documents[0]!, item_key: "bank_statements" }, documents[1]!] });
+  expect((fake.one("rpc.document_link_create").payload as { p_items: unknown[] }).p_items).toEqual([
+    { kind: "document", title: documents[0]!.title, class: "bank_statement", item_key: "bank_statements" },
+    { kind: "document", title: documents[1]!.title, class: "identity" },
+  ]);
+});
+
+test("an item key outside the catalogue, or the identity numbers (never an upload), is a field error before any call", async () => {
+  for (const item_key of ["selfie", "details"]) {
+    fake.reset();
+    expect(await link({ documents: [{ ...documents[0]!, item_key }] }), item_key).toMatchObject({ ok: false, fieldErrors: { "documents.0.item_key": "Choose an item from the list, or none" } });
+    expect(fake.calls, item_key).toEqual([]);
+  }
+});
