@@ -19,7 +19,8 @@ export type OptOutItem = { key: OptOutKey; words: OptOutWords; done: string | nu
 // Once recorded, the card is read again, so the new state shows, and focus moves to the line that says it (the button is gone then).
 // A refusal shows its message in the dialog, and the card is read again too: what was recorded before a refusal stays (F1-1), so the card
 // shows what the database holds (review M1). An opt-out already in force shows its words instead of a button. While the action runs,
-// Escape, Close and Cancel leave the dialog open (Task F1-7b, C426); should it close anyway, a refusal shows on the card instead.
+// Escape, Close and Cancel leave the dialog open (Task F1-7b, C426); should it close anyway, a refusal shows on the card instead, and no other
+// opt-out can start until it answers (C436).
 export function ConsentOptOuts({ contactId, items }: { contactId: number; items: OptOutItem[] }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -82,7 +83,8 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
             {item.done !== null ? (
               <span className="inline-flex min-h-9 items-center text-sm text-muted-foreground">{item.done}</span>
             ) : (
-              <Button type="button" variant="outline" className={PHONE} onClick={() => ask(item)}>
+              // disabled while an opt-out runs, so no second one starts and its answer never lands in another's dialog (C436, F1-7b review M1)
+              <Button type="button" variant="outline" className={PHONE} disabled={busy} onClick={() => ask(item)}>
                 {item.words.label}
               </Button>
             )}

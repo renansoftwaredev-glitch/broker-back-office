@@ -100,9 +100,12 @@ export function ConsentCard({ contactId, name, business, money, lenders, timeZon
                     </article>
                   </Collapsible>
                 )}
-                <div className="flex flex-col gap-2 text-sm max-md:[&_button]:h-11">
-                  <RevokeGrant id={grant.id} label={grant.label} inForce={grant.inForce} />
-                </div>
+                {/* only while in force: a revoked permission has nothing to revoke, so no empty status line and no gap (C436, F1-7b review M2) */}
+                {grant.inForce && (
+                  <div className="flex flex-col gap-2 text-sm max-md:[&_button]:h-11">
+                    <RevokeGrant id={grant.id} label={grant.label} inForce />
+                  </div>
+                )}
               </li>
             );
           })}

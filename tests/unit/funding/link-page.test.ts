@@ -146,7 +146,8 @@ describe("the file view, once the page has a file to show", () => {
 
   test("top to bottom: the hero, the current phase's section first, What you signed, the closing line, the footer; no steps list", () => {
     const html = page({ file: file(), documents, offers });
-    for (const [a, b] of [["THE HERO", LINK_COPY.neededOurs], [LINK_COPY.neededOurs, LINK_COPY.offers], [LINK_COPY.offers, "WHAT YOU SIGNED"], ["WHAT YOU SIGNED", "We received 2 of your 4"], ["We received 2 of your 4", LINK_COPY.preferences]])
+    const order: [string, string][] = [["THE HERO", LINK_COPY.neededOurs], [LINK_COPY.neededOurs, LINK_COPY.offers], [LINK_COPY.offers, "WHAT YOU SIGNED"], ["WHAT YOU SIGNED", "We received 2 of your 4"], ["We received 2 of your 4", LINK_COPY.preferences]];
+    for (const [a, b] of order)
       expect(at(html, a), `${a} before ${b}`).toBeLessThan(at(html, b));
     expect(at(html, "THE HERO")).toBeGreaterThan(-1);
     expect(html).not.toContain(`aria-label="${LINK_COPY.steps}"`);
@@ -205,7 +206,8 @@ describe("the footer's privacy link and preferences (§13.2 item 5, C430, C431)"
   });
 
   test("what is on record is the starting answer: granted is yes, revoked is no, nothing on record is unchosen", () => {
-    const checked = (html: string, name: string) => form(html).match(new RegExp(`<input[^>]*name="${name}"[^>]*value="(yes|no)"[^>]*checked=""`))?.[1] ?? null;
+    const checked = (html: string, name: string) =>
+      (form(html).match(new RegExp(`<input[^>]*name="${name}"[^>]*>`, "g")) ?? []).find((tag) => tag.includes('checked=""'))?.match(/value="(yes|no)"/)?.[1] ?? null;
     const html = page({ preferences: { emailMarketing: "revoked", texts: "granted" } });
     expect(checked(html, "email-marketing")).toBe("no");
     expect(checked(html, "texts")).toBe("yes");

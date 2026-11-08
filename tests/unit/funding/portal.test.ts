@@ -164,7 +164,7 @@ describe("fileSummary: the client's five stops (§17.0, EN673: no passed state)"
     for (const at of ["matching", "submitted", "decisions_in", "closing"]) {
       const s = summary({ at });
       expect(s.current, at).toBeGreaterThan(0);
-      expect(s.stops.slice(0, s.current!).map((stop) => stop.state), at).toEqual(Array(s.current).fill("done"));
+      expect(s.stops.slice(0, s.current!).map((stop) => stop.state), at).toEqual(Array<string>(s.current!).fill("done"));
     }
   });
 

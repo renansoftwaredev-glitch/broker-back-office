@@ -13,6 +13,17 @@ const CLIENT = "E2E Funding Portal";
 const TITLE = `${LINK_COPY.heading} ${CLIENT}`;
 const ADDRESS = "1 Main St, Springfield, IL 62701";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5a"; // the ledger's design record: never staged
+// Task F1-5b: the file view's fixture (its helpers are at the end of the file)
+type Phase = "documents" | "lenders" | "offers" | "funded" | "lost";
+const PHASES: Phase[] = ["documents", "lenders", "offers", "funded", "lost"];
+const BUSINESS = "Brightline Plumbing LLC";
+const SPECIALIST = "Maya Castillo";
+const HARBOR = "Harbor Capital (Demo)";
+const BAYVIEW = "Bayview Revenue Partners (Demo)";
+const PINECREST = "Pinecrest Funding (Demo)";
+const STATEMENTS = "Business bank statements, last 3 months, all pages";
+const SHOTS_B = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5b"; // the ledger's design record: never staged
+const today = () => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" }).format(new Date());
 let owner: Credentials;
 let clientId = 0;
 
@@ -250,7 +261,7 @@ test.describe.serial("the client's funding file", () => {
         await expect(main.getByRole("heading", { level: 2 }).first()).toHaveText(want.title());
         // the specialist card (§13.2 item 2): the deal owner's name, the broker's phone and email, the business hours
         const card = page.getByRole("region", { name: SPECIALIST });
-        for (const words of [LINK_COPY.specialist, "(555) 555-0100", "maya@example.com", "Mon–Fri, 9:00 AM to 6:00 PM (Central Time)"]) await expect(card).toContainText(words);
+        for (const words of [LINK_COPY.specialist, "(312) 555-0100", "maya@example.com", "Mon–Fri, 9:00 AM to 6:00 PM (Central Time)"]) await expect(card).toContainText(words);
         // the route: five stops, You are here on the current one only, no passed state
         const route = page.getByRole("list", { name: want.here ? /^Your file, step \d of 5$/ : "Your file: closed" });
         await expect(route.getByRole("listitem")).toHaveCount(5);
@@ -273,15 +284,18 @@ test.describe.serial("the client's funding file", () => {
           // What you signed: each permission with its date, and View shows the text agreed with its version (C434: never "in force")
           const signed = main.getByRole("region", { name: LINK_COPY.signedTitle });
           const sharing = signed.getByRole("listitem").filter({ hasText: LINK_TEXTS.data_sharing.title });
-          await sharing.getByText(LINK_COPY.view).click();
+          await sharing.locator("summary", { hasText: LINK_COPY.view }).click();
           await expect(sharing).toContainText(LINK_TEXTS.data_sharing.body);
-          await expect(sharing).toContainText("Text version 1");
+          const [agreedText] = localQuery<{ version: number }>(
+            `select t.version from public.authorizations a join public.authorization_texts t on t.id = a.text_id where a.contact_id = ${link.contactId} and a.kind = 'data_sharing'`,
+          );
+          await expect(sharing).toContainText(`Text version ${agreedText!.version}`); // the version the client agreed to
           await expect(signed).not.toContainText(/in force/i);
         }
         // the footer: the privacy link always; Close my file only while the deal is open (C431)
         await expect(page.locator("main footer").getByRole("link", { name: LINK_COPY.privacy })).toHaveAttribute("href", "https://example.com/privacy");
         await expect(page.getByRole("button", { name: LINK_COPY.closeFile })).toHaveCount(want.close ? 1 : 0);
-        if (phase === "lost") await expect(main).toContainText("Questions? Call us at (555) 555-0100.");
+        if (phase === "lost") await expect(main).toContainText("Questions? Call us at (312) 555-0100.");
         expect(claimProblems(await main.innerText())).toEqual([]);
         expect(await fits(page)).toBe(true);
         if (width === 390) await phoneButtons(page);
@@ -308,16 +322,6 @@ test.describe.serial("the client's funding file", () => {
 
 // ---------------------------------------------------------------- the file view's fixture (Task F1-5b)
 
-type Phase = "documents" | "lenders" | "offers" | "funded" | "lost";
-const PHASES: Phase[] = ["documents", "lenders", "offers", "funded", "lost"];
-const BUSINESS = "Brightline Plumbing LLC";
-const SPECIALIST = "Maya Castillo";
-const HARBOR = "Harbor Capital (Demo)";
-const BAYVIEW = "Bayview Revenue Partners (Demo)";
-const PINECREST = "Pinecrest Funding (Demo)";
-const STATEMENTS = "Business bank statements, last 3 months, all pages";
-const SHOTS_B = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5b"; // the ledger's design record: never staged
-const today = () => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" }).format(new Date());
 
 async function shotB(page: Page, name: string) {
   mkdirSync(SHOTS_B, { recursive: true });
@@ -325,13 +329,13 @@ async function shotB(page: Page, name: string) {
   await page.screenshot({ path: `${SHOTS_B}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 
-// The specialist and the lenders, once per run: the spec's owner owns each file, the broker profile has an email, a privacy link and
+// The specialist and the lenders, once per run: the spec's owner owns each file, the broker profile has a phone, an email, a privacy link and
 // business hours (Monday to Friday, 9 to 6, the client's own Chicago time).
 let lenders: Record<string, number> | null = null;
 function fileSetup() {
   if (lenders) return lenders;
   localQuery(`update auth.users set raw_user_meta_data = coalesce(raw_user_meta_data, '{}') || '{"full_name":"${SPECIALIST}"}' where email = '${ownerEmail}' returning id`);
-  localQuery(`update public.broker_profiles set email = 'maya@example.com', privacy_policy_url = 'https://example.com/privacy' where client_id = ${clientId} returning id`);
+  localQuery(`update public.broker_profiles set phone = '+13125550100', email = 'maya@example.com', privacy_policy_url = 'https://example.com/privacy' where client_id = ${clientId} returning id`);
   localQuery(`insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '09:00', '18:00' from generate_series(1, 5) d returning id`);
   const rows = localQuery<{ id: number; name: string }>(
     `insert into public.lenders (client_id, name, class, status) values (${clientId}, '${HARBOR}', 'mca', 'active'), (${clientId}, '${BAYVIEW}', 'mca', 'active'), (${clientId}, '${PINECREST}', 'term', 'active') returning id, name`,
@@ -358,13 +362,16 @@ async function fileAt(browser: Browser, phase: Phase) {
   );
   if (phase === "documents") return link;
 
+  // what a client is asked never changes (document_requests_guard), so the data-sharing box naming the lenders replaces the seeded one
   const ids = [l[HARBOR], l[BAYVIEW], l[PINECREST]];
-  localQuery(
-    `update public.document_requests set scope = '${JSON.stringify({ lender_ids: ids, lender_names: [HARBOR, BAYVIEW, PINECREST], data_classes: ["Bank statements", "Application"] })}' where id = ${sharing} returning id`,
+  const scope = JSON.stringify({ lender_ids: ids, lender_names: [HARBOR, BAYVIEW, PINECREST], data_classes: ["Bank statements", "Application"] });
+  const [named] = localQuery<{ id: number }>(
+    `with gone as (delete from public.document_requests where id = ${sharing} returning client_id, link_id, title, authorization_kind, text_id)
+     insert into public.document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope) select client_id, link_id, 'authorization', 2, title, authorization_kind, text_id, '${scope}' from gone returning id`,
   );
   const context = await browser.newContext();
-  const agreed = await context.request.post(`/d/${link.token}/authorizations`, { data: { requestIds: [sharing, texts], accepted: true } });
-  expect(await agreed.json()).toEqual({ agreed: [sharing, texts], failed: [] });
+  const agreed = await context.request.post(`/d/${link.token}/authorizations`, { data: { requestIds: [named!.id, texts], accepted: true } });
+  expect(await agreed.json()).toEqual({ agreed: [named!.id, texts], failed: [] });
   await context.close();
   localQuery(`update public.document_requests set status = 'accepted' where id = ${statements} returning id`);
   const submission = (lender: number, status: string) =>
@@ -375,7 +382,7 @@ async function fileAt(browser: Browser, phase: Phase) {
     localQuery(
       `update public.opportunities o set stage_id = s.id, status = '${status}' from public.pipeline_stages s join public.pipelines p on p.id = s.pipeline_id where o.id = ${deal} and p.client_id = o.client_id and p.key = 'business_funding' and s.key = '${key}' and set_config('trifecta.marking_funded', 'on', true) = 'on' returning o.id`,
     );
-  const harbor = submission(l[HARBOR]!, phase === "lenders" ? "submitted" : phase === "funded" ? "funded" : "offer");
+  const harbor = submission(l[HARBOR]!, phase === "lenders" ? "submitted" : "offer");
   const bayview = submission(l[BAYVIEW]!, "stips_requested");
   // Bayview asks the client for a voided check, due in 3 days, on the same link (§14.3)
   const [stip] = localQuery<{ id: number }>(
@@ -390,7 +397,7 @@ async function fileAt(browser: Browser, phase: Phase) {
     return link;
   }
   const pinecrest = submission(l[PINECREST]!, "offer");
-  localQuery(
+  const [harborOffer, pinecrestOffer] = localQuery<{ id: number }>(
     `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at) values
       (${clientId}, ${deal}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', current_date + 6, now() - interval '1 day'),
       (${clientId}, ${deal}, ${pinecrest}, 5000000, 4900000, 5798950, 111518, 'each week', 12, '34.1% APR as stated', current_date + 10, now() - interval '1 day') returning id`,
@@ -399,7 +406,14 @@ async function fileAt(browser: Browser, phase: Phase) {
     stage("decisions_in");
     return link;
   }
-  localQuery(`update public.offers set client_choice = 'accepted' where submission_id = ${harbor} returning id`);
+  // the client chooses Harbor and turns Pinecrest down on the link, through its own route; Harbor funds
+  const choosing = await browser.newContext();
+  for (const [offer, choice] of [[harborOffer!.id, "accepted"], [pinecrestOffer!.id, "declined"]] as const) {
+    const chose = await choosing.request.post(`/d/${link.token}/offers`, { data: { offerId: offer, action: "choose", choice } });
+    expect(chose.ok(), `${choice} ${offer}`).toBe(true);
+  }
+  await choosing.close();
+  localQuery(`update public.submissions set status = 'funded' where id = ${harbor} returning id`);
   localQuery(`update public.opportunities set custom = custom || jsonb_build_object('funded_on', (now() at time zone 'America/Chicago')::date::text) where id = ${deal} returning id`);
   stage("funded", "won");
   return link;

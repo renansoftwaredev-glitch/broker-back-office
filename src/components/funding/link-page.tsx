@@ -1,7 +1,7 @@
 "use client";
 
 import { FileText } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { receivedLine } from "@/lib/funding/portal";
@@ -11,16 +11,20 @@ import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
 import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
 import { post } from "./link-post";
-import { PortalFooter } from "./portal-footer";
+import { type OnRecordChoices, PortalFooter } from "./portal-footer";
 
 // The client's half of the document link (/d/<token>, Funding Task 12): the link's steps (Task 36), each authorization as its own box under
 // one Confirm, then what is needed, with an upload for each open item, then the offers, in the steps' order; then the closing line's count
 // and the footer (Task F1-5a). A link with nothing asked says so instead (EN673 (6)). Every word comes from LINK_COPY or the records (FC32):
 // a failure, Storage's and the network's included, shows one of the page's own strings, never the error's text (link-post.ts). Uploaded
-// files are never shown back; the one file the page shows is an offer's disclosure (Task 25), opened from the vault.
+// files are never shown back; the one file the page shows is an offer's disclosure (Task 25), opened from the vault. Task F1-5b: a funding
+// file gets the file view instead (§13.2): the page's server-drawn top (the sentence, the specialist, the route), the sections with the
+// current phase's first, What you signed, the closing line and the footer.
 
 // Phone action buttons are 44 px tall (funding spec §17.7); 36 px from the small breakpoint up.
 const ACTION = "max-sm:h-11";
+// The file view's section headings, in look C's large serif (§17.3)
+const FILE_H2 = "font-heading text-4xl leading-[2.75rem] font-medium tracking-[-0.015em] max-md:text-[1.75rem] max-md:leading-9";
 
 const STATUS: Record<LinkDocument["status"], string> = {
   needed: LINK_COPY.statusNeeded,
@@ -29,7 +33,10 @@ const STATUS: Record<LinkDocument["status"], string> = {
   replace: LINK_COPY.statusNeeded,
 };
 
-function DocumentItem({ item, onUploaded }: { item: LinkDocument; onUploaded: () => void }) {
+// The file view's extras for an item (Task F1-5b): its due date in words ("Due Nov 7") and the catalogue's helper line.
+export type ItemExtra = { due: string | null; helper: string | null };
+
+function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; onUploaded: () => void; extra?: ItemExtra }) {
   const [received, setReceived] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -38,6 +45,8 @@ function DocumentItem({ item, onUploaded }: { item: LinkDocument; onUploaded: ()
   const titleRef = useRef<HTMLHeadingElement>(null);
   const id = `document-${item.requestId}`;
   const state = received ? "received" : item.status;
+  // the file view says a received file is with us until staff accept it, and when a needed one is due (§13.2)
+  const chip = extra && state === "received" ? LINK_COPY.receivedIt : extra?.due && state === "needed" ? extra.due : STATUS[state];
 
   function stop(message: string) {
     setError(message);
@@ -98,8 +107,9 @@ function DocumentItem({ item, onUploaded }: { item: LinkDocument; onUploaded: ()
         <h3 ref={titleRef} tabIndex={-1} className="font-medium">
           {item.title}
         </h3>
-        {state !== "replace" && <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">{STATUS[state]}</span>}
+        {state !== "replace" && <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">{chip}</span>}
       </div>
+      {extra?.helper && <p className="meta">{extra.helper}</p>}
       {state === "replace" && <p className="text-sm">{`${LINK_COPY.replace} ${item.reason ?? ""}`}</p>}
       {(state === "needed" || state === "replace") && (
         <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
@@ -197,7 +207,7 @@ function AuthorizationBox({ box, done, failed }: { box: LinkAuthorization; done:
 // The authorizations (Task 36, FR58): every box keeps its own tick, text and recipients; one "Confirm my choices" sends the ticked ones,
 // and each is recorded as its own authorization. A box the server could not record says so on itself and keeps its tick; the others are
 // recorded all the same, and unticked boxes stay open. The result is announced once, under the button.
-function Authorizations({ boxes, agreed, onAgreed }: { boxes: LinkAuthorization[]; agreed: ReadonlySet<number>; onAgreed: (ids: number[]) => void }) {
+function Authorizations({ boxes, agreed, onAgreed, heading = "section-title" }: { boxes: LinkAuthorization[]; agreed: ReadonlySet<number>; onAgreed: (ids: number[]) => void; heading?: string }) {
   const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
@@ -235,7 +245,7 @@ function Authorizations({ boxes, agreed, onAgreed }: { boxes: LinkAuthorization[
 
   return (
     <section aria-labelledby="link-authorizations" className="flex flex-col gap-4">
-      <h2 id="link-authorizations" className="section-title">
+      <h2 id="link-authorizations" className={heading}>
         {LINK_COPY.authorizations}
       </h2>
       <p className="text-sm">{LINK_COPY.authorizationLead}</p>
@@ -262,7 +272,7 @@ function Authorizations({ boxes, agreed, onAgreed }: { boxes: LinkAuthorization[
 // choosing never waits on it (C416, EN661 m-7; EN642: the lender sends its own). The disclosure is unsealed here, from a 60-second URL, and
 // shown in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the
 // lender.
-function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void }) {
+function OfferItem({ offer, onChosen, cheque = false }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean }) {
   const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
   const [choice, setChoice] = useState(offer.choice);
   const [busy, setBusy] = useState(false);
@@ -270,6 +280,8 @@ function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "
   const picked = useRef<"accepted" | "declined">("accepted");
   const titleRef = useRef<HTMLHeadingElement>(null);
   const id = `offer-${offer.id}`;
+  // the file view's cheque (§13.2): what reaches the bank (the amount paid out, as the lender states it) as the large number, not a line again
+  const net = cheque ? offer.figures.find((f) => f.label === LINK_COPY.figureNetDisbursed && f.value !== LINK_COPY.notStated) : undefined;
 
   async function openDisclosure() {
     setBusy(true);
@@ -312,9 +324,15 @@ function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "
       </h3>
       {/* fix round 1, M8: an expired offer only says so; the link takes no choice on it */}
       {offer.expired && <p className="text-sm">{LINK_COPY.offerExpired}</p>}
+      {!offer.expired && net && (
+        <p className="flex flex-col">
+          <span className="text-sm font-semibold text-success">{LINK_COPY.reachesBank}</span>
+          <span className="font-heading text-5xl leading-[3.25rem] font-semibold tracking-[-0.03em] text-success tabular-nums max-md:text-4xl">{net.value}</span>
+        </p>
+      )}
       {!offer.expired && (
         <>
-          <Lines lines={offer.figures} />
+          <Lines lines={net ? offer.figures.filter((f) => f !== net) : offer.figures} />
           <p className="meta">{LINK_COPY.computedNote}</p>
         </>
       )}
@@ -393,7 +411,22 @@ function Closed() {
   );
 }
 
-/** `empty`: the link asks nothing (portal.ts nothingAsked); `footer`: the broker footer line; `canClose`: the link has a deal to close. */
+// The file view's parts (Task F1-5b): the server-drawn top and What you signed, which section comes first, Still needed's groups and each
+// item's extras; `lost`: a closed file, which asks nothing more.
+export type FileView = {
+  hero: ReactNode;
+  signed: ReactNode;
+  first: "offers" | "needed";
+  lost: boolean;
+  groups: { title: string; requestIds: number[] }[];
+  extras: Record<number, ItemExtra>;
+};
+
+/**
+ * `empty`: the link asks nothing (portal.ts nothingAsked); `footer`: the broker footer line; `canClose`: an open funding deal to close;
+ * `privacyUrl`: the broker's privacy policy; `preferences`: what is on record, or false on a link that is not a funding one (C431);
+ * `file`: the file view, when the link has a funding file to show.
+ */
 export function LinkPage({
   documents,
   authorizations,
@@ -401,11 +434,22 @@ export function LinkPage({
   empty = false,
   footer = null,
   canClose = false,
-}: Pick<LinkView, "documents" | "authorizations" | "offers"> & { empty?: boolean; footer?: string | null; canClose?: boolean }) {
+  privacyUrl = null,
+  preferences = { emailMarketing: null, texts: null },
+  file = null,
+}: Pick<LinkView, "documents" | "authorizations" | "offers"> & {
+  empty?: boolean;
+  footer?: string | null;
+  canClose?: boolean;
+  privacyUrl?: string | null;
+  preferences?: OnRecordChoices | false;
+  file?: FileView | null;
+}) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
   const [choices, setChoices] = useState<ReadonlyMap<number, OfferView["choice"]>>(() => new Map(offers.map((offer) => [offer.id, offer.choice])));
   const [closed, setClosed] = useState(false);
+  const [asked] = useState(() => authorizations.filter((box) => !box.done)); // the file view asks only these; the rest are in What you signed
   // fix round 1, M3: Agree counts only the boxes the client can agree to here (a box the page cannot say in full is not one); the offer step
   // is done once an offer is chosen, or once none is left open (each declined or expired)
   const choiceOf = (offer: OfferView) => choices.get(offer.id) ?? null;
@@ -418,16 +462,58 @@ export function LinkPage({
       ? [{ label: LINK_COPY.stepOffer, done: offers.some((offer) => choiceOf(offer) === "accepted") || offers.every((offer) => offer.expired || choiceOf(offer) !== null) }]
       : []),
   ];
+  const onUploaded = (id: number) => () => setUploaded((was) => new Set([...was, id]));
+  const onAgreed = (ids: number[]) => setAgreed((was) => new Set([...was, ...ids]));
+  const offersSection = offers.length > 0 && (
+    <section aria-labelledby="link-offers" className={file ? "grid grid-cols-1 gap-6 lg:grid-cols-2" : "flex flex-col gap-4"}>
+      <h2 id="link-offers" className={file ? `${FILE_H2} lg:col-span-2` : "section-title"}>
+        {LINK_COPY.offers}
+      </h2>
+      {offers.map((offer) => (
+        <OfferItem key={offer.id} offer={offer} cheque={file !== null} onChosen={(choice) => setChoices((was) => new Map([...was, [offer.id, choice]]))} />
+      ))}
+    </section>
+  );
+  // the file view's Still needed: the permissions still to agree to, then the items, titled by who asked (§13.2)
+  const byId = new Map(documents.map((item) => [item.requestId, item]));
+  const neededSection = file && (
+    <>
+      {asked.length > 0 && <Authorizations boxes={asked} agreed={agreed} onAgreed={onAgreed} heading={FILE_H2} />}
+      {file.groups.map((group, g) => (
+        <section key={group.title} aria-labelledby={`file-needed-${g}`} className="flex flex-col gap-5">
+          <h2 id={`file-needed-${g}`} className={FILE_H2}>
+            {group.title}
+          </h2>
+          <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {group.requestIds.flatMap((id) => {
+              const item = byId.get(id);
+              return item ? [<DocumentItem key={id} item={item} extra={file.extras[id]} onUploaded={onUploaded(id)} />] : [];
+            })}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
   return (
-    <div className="mt-6 flex flex-col gap-10">
+    <div className={file ? "flex flex-col gap-14 max-md:gap-10" : "mt-6 flex flex-col gap-10"}>
       {closed ? (
         <Closed />
       ) : empty ? (
         <p className="text-lg">{LINK_COPY.nothingAsked}</p>
+      ) : file ? (
+        <>
+          {file.hero}
+          {!file.lost &&
+            (file.first === "offers" ? (["offers", "needed"] as const) : (["needed", "offers"] as const)).map((part) => (
+              <Fragment key={part}>{part === "offers" ? offersSection : neededSection}</Fragment>
+            ))}
+          {file.signed}
+          {closing && <p className="meta">{closing}</p>}
+        </>
       ) : (
         <>
           <Steps steps={steps} />
-          {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={(ids) => setAgreed((was) => new Set([...was, ...ids]))} />}
+          {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={onAgreed} />}
           {documents.length > 0 && (
             <section aria-labelledby="link-needed" className="flex flex-col gap-4">
               <h2 id="link-needed" className="section-title">
@@ -435,25 +521,16 @@ export function LinkPage({
               </h2>
               <ul className="flex flex-col gap-3">
                 {documents.map((item) => (
-                  <DocumentItem key={item.requestId} item={item} onUploaded={() => setUploaded((was) => new Set([...was, item.requestId]))} />
+                  <DocumentItem key={item.requestId} item={item} onUploaded={onUploaded(item.requestId)} />
                 ))}
               </ul>
             </section>
           )}
-          {offers.length > 0 && (
-            <section aria-labelledby="link-offers" className="flex flex-col gap-4">
-              <h2 id="link-offers" className="section-title">
-                {LINK_COPY.offers}
-              </h2>
-              {offers.map((offer) => (
-                <OfferItem key={offer.id} offer={offer} onChosen={(choice) => setChoices((was) => new Map([...was, [offer.id, choice]]))} />
-              ))}
-            </section>
-          )}
+          {offersSection}
           {closing && <p className="meta">{closing}</p>}
         </>
       )}
-      <PortalFooter line={footer} canClose={canClose} closed={closed} onClosed={() => setClosed(true)} />
+      <PortalFooter line={footer} privacyUrl={privacyUrl} preferences={preferences} canClose={canClose} closed={closed} onClosed={() => setClosed(true)} />
     </div>
   );
 }

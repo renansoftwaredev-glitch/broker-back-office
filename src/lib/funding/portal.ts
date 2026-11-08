@@ -1,7 +1,12 @@
-// The client portal's pure pieces (Task F1-5a, funding spec §13.2): whether a link asks the client anything, and the closing line's count
-// of the documents received (counts only: the link never reads a document back, FS §7). Client-safe: the page's client part imports it,
-// and it imports only the page's own words.
+// The client portal's pure pieces (Tasks F1-5a and F1-5b, funding spec §13.2, §13.3, §17.0): whether a link asks the client anything, the
+// closing line's count of the documents received (counts only: the link never reads a document back, FS §7), and the file view's sentence,
+// stops, section order, Still needed's groups and the specialist's hours. Client-safe: the page's client part imports it, and it imports
+// only pure modules.
+import { formatPhone } from "@/lib/contacts/phone";
+import type { HoursRange } from "@/lib/conversations/hours";
+import type { PortalFile } from "@/lib/vault/link";
 import { LINK_COPY } from "./link-copy";
+import { clientPhase, clientStop, clientStopWords, fileStagePhase, type Phase, PHASES } from "./phases";
 
 /**
  * A link with nothing to show the client: no document, condition or authorization it can see, no offer on it, and no application step or
@@ -20,4 +25,163 @@ export function receivedLine(received: number, total: number): string | null {
   const head = total === 1 ? LINK_COPY.receivedOne : received >= total ? LINK_COPY.receivedAll : LINK_COPY.receivedSome;
   const said = head.replace("{received}", String(received)).replace("{total}", String(total));
   return `${said}; ${received === 1 ? LINK_COPY.notShownOne : LINK_COPY.notShownMany}`;
+}
+
+// ---------------------------------------------------------------- the file view (Task F1-5b)
+
+const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** "Oct 30" (or "Oct 30, 2026" with `year`) in the client's time zone; a date with no time is that day wherever the client is. */
+export function portalDate(value: string, timeZone: string, year = false): string {
+  const dateOnly = DATE_ONLY.test(value);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(year && { year: "numeric" }), timeZone: dateOnly ? "UTC" : timeZone }).format(
+    new Date(dateOnly ? `${value}T00:00:00Z` : value),
+  );
+}
+
+const COUNT_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// A stop's state on the portal: no "passed" (EN673): a stop behind the current one is done. A lost file's stops are all closed.
+export type ClientStopState = "done" | "current" | "later" | "closed";
+export type ClientStopView = { name: string; state: ClientStopState; line: string };
+
+export type FileInput = {
+  file: PortalFile;
+  offers: readonly { expired: boolean; choice: string | null }[]; // the offers on the link (published, not withdrawn)
+  needed: number; // documents and conditions still to upload (needed, or please replace)
+  lenderNeeded: number; // of those, the ones a lender asked for
+  company: string | null; // the client's business
+  phone: string | null; // the specialist's phone (the broker profile's)
+  timeZone: string; // the client's
+};
+export type FileSummary = {
+  title: string;
+  lead: string | null;
+  stops: ClientStopView[];
+  current: number | null; // the stop that says You are here; null on a lost file
+  first: "offers" | "needed"; // the section that comes first, the current phase's (§13.2)
+  lost: boolean;
+};
+
+/**
+ * The file view's sentence, its line, the five stops and the first section (§13.2, §13.3, §17.0), from the records first (`clientPhase`) and
+ * the stage only as the fallback. A phase the records prove done hands over to the next stop. Documents in never shows a date: the view's
+ * `itemsAcceptedAt` goes null once a lender asks for one more item, so a date there could disappear later (C434).
+ */
+export function fileSummary(input: FileInput): FileSummary {
+  const { file: f, offers, needed, lenderNeeded, timeZone } = input;
+  const lost = f.status === "lost" || f.stage.kind === "lost";
+  const { status, phase, done } = clientPhase(
+    {
+      lost,
+      markedFunded: f.status === "won",
+      accepted: f.accepted,
+      offerPublished: offers.length > 0,
+      submissionSent: f.sent > 0,
+      itemsAccepted: f.itemsAcceptedAt !== null,
+      applicationSigned: f.signedAt !== null,
+    },
+    fileStagePhase(f.pipeline, f.stage.key, f.stage.kind, f.stageOrder),
+  );
+  const open = offers.filter((o) => !o.expired && o.choice === null).length;
+  const date = (value: string) => portalDate(value, timeZone);
+  const lenderAsk = lenderNeeded === 0 ? null : lenderNeeded === 1 ? LINK_COPY.titleLenderItem : fill(LINK_COPY.titleLenderItems, { count: String(lenderNeeded) });
+  const documents = needed === 1 ? LINK_COPY.titleOneDocument : needed > 1 ? LINK_COPY.titleDocuments : LINK_COPY.titleReviewing;
+
+  let title: string;
+  let lead: string | null = null;
+  if (phase === null) {
+    title = LINK_COPY.titleClosed;
+    lead = input.phone ? fill(LINK_COPY.callUs, { phone: formatPhone(input.phone) }) : null;
+  } else if (status === "funded") title = f.fundedOn ? fill(LINK_COPY.titleFunded, { date: date(f.fundedOn) }) : LINK_COPY.titleFundedAny;
+  else if (phase === "funded") title = f.acceptedLender ? fill(LINK_COPY.titleClosing, { lender: f.acceptedLender }) : LINK_COPY.titleClosingAny;
+  else if (phase === "offers" && open > 0) {
+    const count = `${COUNT_WORDS[open - 1] ?? open} ${open === 1 ? "offer is" : "offers are"}`;
+    title = fill(LINK_COPY.titleOffers, { count, business: input.company ?? "you" });
+    lead = LINK_COPY.offersLead;
+  } else if (phase === "offers") title = lenderAsk ?? LINK_COPY.titleLendersReviewing;
+  else if (phase === "lenders") title = lenderAsk ?? (f.sent > 0 ? fill(LINK_COPY.titleWithLenders, { count: plural(f.sent, "lender", "lenders") }) : LINK_COPY.titleChoosing);
+  else if (status === "apply_done") title = LINK_COPY.titleApplied;
+  else if (status === "documents_done" || phase === "review") title = LINK_COPY.titleReviewing;
+  else title = documents; // Documents, or Apply from the stage on a link that asks no application here: never "Finish your application"
+
+  const at = phase === null ? null : done && phase !== "funded" ? PHASES[PHASES.indexOf(phase) + 1]! : phase;
+  const current = at === null ? null : clientStop(at);
+  const doneLine = [
+    f.signedAt ? fill(LINK_COPY.stopSigned, { date: date(f.signedAt) }) : LINK_COPY.stopDone,
+    LINK_COPY.stopDone, // C434: never a date
+    f.firstSentAt ? fill(LINK_COPY.stopSent, { date: date(f.firstSentAt) }) : LINK_COPY.stopDone,
+    LINK_COPY.stopDone,
+    f.fundedOn ? fill(LINK_COPY.stopFunded, { date: date(f.fundedOn) }) : LINK_COPY.stopDone,
+  ];
+  const currentLine = [
+    "",
+    needed > 0 ? fill(LINK_COPY.stopToGo, { count: plural(needed, "document", "documents") }) : LINK_COPY.stopReviewing,
+    f.firstSentAt ? doneLine[2]! : LINK_COPY.stopChoosingLenders,
+    open > 0 ? LINK_COPY.stopChoose : LINK_COPY.stopLendersReviewing,
+    status === "funded" ? doneLine[4]! : LINK_COPY.stopFundingLater,
+  ];
+  const stops = clientStopWords(f.sent).map((name, i): ClientStopView => {
+    if (current === null) return { name, state: "closed", line: "" };
+    if (i < current) return { name, state: "done", line: doneLine[i]! };
+    if (i === current) return { name, state: status === "funded" ? "done" : "current", line: currentLine[i]! };
+    return { name, state: "later", line: i === 4 ? LINK_COPY.stopFundingLater : "" };
+  });
+  const first: Phase[] = ["offers", "funded"];
+  return { title, lead, stops, current, first: phase !== null && first.includes(phase) ? "offers" : "needed", lost: phase === null };
+}
+
+/**
+ * Still needed, titled by who asked (§13.2, §13.5): Trifecta's items first ("We still need"), then each lender's, by name only once the
+ * client authorized that lender (the view gives the name only then); an accepted item is not asked again. A received one stays ("We received
+ * it") until staff accept it.
+ */
+export function neededGroups(
+  documents: readonly { requestId: number; status: string }[],
+  items: readonly { requestId: number; lender: string | null; fromLender: boolean }[],
+): { title: string; requestIds: number[] }[] {
+  const groups = new Map<string, { title: string; requestIds: number[] }>([["", { title: LINK_COPY.neededOurs, requestIds: [] }]]);
+  for (const d of documents) {
+    if (d.status === "accepted") continue;
+    const item = items.find((i) => i.requestId === d.requestId);
+    const key = item?.fromLender ? `lender:${item.lender ?? ""}` : "";
+    const title = item?.lender ? fill(LINK_COPY.neededLender, { lender: item.lender }) : LINK_COPY.neededSomeLender;
+    if (!groups.has(key)) groups.set(key, { title, requestIds: [] });
+    groups.get(key)!.requestIds.push(d.requestId);
+  }
+  return [...groups.values()].filter((g) => g.requestIds.length > 0);
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEK = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+const clock = (time: string) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "UTC", hour: "numeric", minute: "2-digit" }).format(new Date(`2000-01-01T${time.slice(0, 5)}:00Z`));
+function zoneName(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longGeneric" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? timeZone;
+  } catch {
+    return timeZone; // not a zone Intl knows
+  }
+}
+
+/** The client's business hours on the specialist card: "Mon–Fri, 9:00 AM to 6:00 PM; Sat, 10:00 AM to 2:00 PM (Eastern Time)"; null with none. */
+export function hoursLine(hours: readonly HoursRange[], timeZone: string): string | null {
+  const day = (weekday: number) =>
+    hours
+      .filter((h) => h.weekday === weekday)
+      .sort((a, b) => a.opens.localeCompare(b.opens))
+      .map((h) => `${clock(h.opens)} to ${clock(h.closes)}`)
+      .join(" and ");
+  const runs: { from: number; to: number; text: string }[] = [];
+  WEEK.forEach((weekday, i) => {
+    const text = day(weekday);
+    const last = runs.at(-1);
+    if (!text) return;
+    if (last && last.text === text && WEEK.indexOf(last.to) === i - 1) last.to = weekday;
+    else runs.push({ from: weekday, to: weekday, text });
+  });
+  if (runs.length === 0) return null;
+  return `${runs.map((r) => `${r.from === r.to ? DAYS[r.from] : `${DAYS[r.from]}–${DAYS[r.to]}`}, ${r.text}`).join("; ")} (${zoneName(timeZone)})`;
 }

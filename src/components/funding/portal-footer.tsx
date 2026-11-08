@@ -18,9 +18,13 @@ const QUESTIONS: readonly { name: "email-marketing" | "texts"; legend: string; h
   { name: "texts", legend: LINK_COPY.prefTexts, hint: LINK_COPY.prefTextsHint },
 ];
 
-// Each choice is its own question, yes or no, and nothing is chosen for the client: the page does not read what is on record yet (F1-5b),
-// so a save never states a choice the client did not make.
-function Preferences({ open }: { open: boolean }) {
+// What is on record for the two choices the form saves (Task F1-5b, C430): the newest consent row of each, null when there is none.
+export type OnRecordChoices = { emailMarketing: "granted" | "revoked" | null; texts: "granted" | "revoked" | null };
+const RECORD_KEY = { "email-marketing": "emailMarketing", texts: "texts" } as const;
+
+// Each choice is its own question, yes or no. What is on record is the starting answer (F1-5b, C430); with nothing on record nothing is
+// chosen for the client, so a save never states a choice the client did not make. The held boxes from step 1 come with F1-4 (EN673 (4)).
+function Preferences({ open, onRecord }: { open: boolean; onRecord: OnRecordChoices }) {
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
@@ -78,6 +82,7 @@ function Preferences({ open }: { open: boolean }) {
                     type="radio"
                     name={q.name}
                     value={value}
+                    defaultChecked={onRecord[RECORD_KEY[q.name]] === (value === "yes" ? "granted" : "revoked")}
                     className="size-5 shrink-0"
                     onChange={() => setMissing((was) => new Set([...was].filter((n) => n !== q.name)))}
                   />
@@ -162,22 +167,51 @@ function CloseFile({ onClosed }: { onClosed: () => void }) {
   );
 }
 
-/** The footer: the broker footer line when the profile has an address; preferences and Close my file (only on a link with a deal) while the file is open. */
-export function PortalFooter({ line, canClose, closed, onClosed }: { line: string | null; canClose: boolean; closed: boolean; onClosed: () => void }) {
+/**
+ * The footer: the broker footer line when the profile has an address, and the privacy policy link when it has one; while the file is open,
+ * Email and text preferences (`preferences` false: not a funding link, so no funding question, C431) and Close my file (`canClose`: an
+ * open funding deal, C431).
+ */
+export function PortalFooter({
+  line,
+  privacyUrl = null,
+  preferences,
+  canClose,
+  closed,
+  onClosed,
+}: {
+  line: string | null;
+  privacyUrl?: string | null;
+  preferences: OnRecordChoices | false;
+  canClose: boolean;
+  closed: boolean;
+  onClosed: () => void;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <footer className="flex flex-col gap-4 border-t border-border pt-6">
       {/* the panel opens right under its toggle, before Close my file (fix round 1, M8): a full-width row of its own when open */}
-      {!closed && (
+      {!closed && (preferences || canClose) && (
         <div className="flex flex-wrap gap-3 max-sm:flex-col">
-          <Button type="button" variant="outline" aria-expanded={open} aria-controls="link-preferences" onClick={() => setOpen((was) => !was)} className={ACTION}>
-            {LINK_COPY.preferences}
-          </Button>
-          <Preferences open={open} />
+          {preferences && (
+            <>
+              <Button type="button" variant="outline" aria-expanded={open} aria-controls="link-preferences" onClick={() => setOpen((was) => !was)} className={ACTION}>
+                {LINK_COPY.preferences}
+              </Button>
+              <Preferences open={open} onRecord={preferences} />
+            </>
+          )}
           {canClose && <CloseFile onClosed={onClosed} />}
         </div>
       )}
       {line && <p className="meta">{line}</p>}
+      {privacyUrl && (
+        <p className="meta">
+          <a href={privacyUrl} rel="noopener noreferrer" className="inline-flex min-h-6 items-center underline underline-offset-4 hover:text-foreground">
+            {LINK_COPY.privacy}
+          </a>
+        </p>
+      )}
     </footer>
   );
 }
