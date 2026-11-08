@@ -391,3 +391,118 @@ TypeScript (`hq.ts` changed once, the unit file run, `hq.ts` restored;
 2. F1-9: `stuck.oldest.reasons` gives the facts line its why; "One has sat 9 days in Documents." fits only when it holds `stage`.
 3. Spec §17.2 item 5 says "past or within 30 days"; the route now lists past checks only from the last 90 days [A] (EN690). A spec line,
    if wanted, is a ledger edit. The summary card's "within 30 days" repeats the route's SQL window in words (no TypeScript threshold).
+
+## Fix round 2 (EN693)
+
+Same implementer as fix round 1, lane 1, local `feat/automation-engine` from a967a111. Backup `origin/feat/lane1-f1-2c` fast-forwarded
+c27cbd87..ba183d32 after the gate (no force). Package: `task-f1-2c-package-fix-2.diff` (`git diff c27cbd87..HEAD`, `.superpowers` and
+`.claude` excluded; the commits between are ledger only): 5 files, +207 -21.
+
+| Hash | Subject |
+|---|---|
+| d430eb5b | test(funding): F1-2c fix round 2 failing first: the stage clock is the newest stage change; claims on new words |
+| ba183d32 | fix(funding): F1-2c fix round 2: the route's stage clock is the newest stage change; open files grouped, not joined |
+
+**The migration.** `20261108175253_funding_f1_hq_fix_2.sql` (from `npx supabase migration new funding_f1_hq_fix_2`; sorts last;
+20261108125618 and 20261108160327 untouched) re-creates only `public.funding_hq_route` from its body in 20261108160327, with every guard
+kept: the client door (access with MFA, the funding pack, the lender hub), the money grant on the money keys, the owner filter, security
+definer, `search_path ''`, revoke from public and anon and grant to authenticated (restated). `database.types.ts`: no change (gen:types
+after the db reset gives an empty diff).
+
+### Each finding
+
+- **R-I1, closed.** The route's day count now reads `funding_files.entered_stage_at` (the newest `stage_change` activity, else when the
+  deal was made), the clock `stuckReasons` reads, on the client's calendar; `opportunities.stage_entered_at` is no longer read anywhere in
+  the route. Every day count used the old clock and moved with it: the stage reason (more than 7 days), each phase's `oldest_days`, and
+  `stuck.oldest`'s order and `days`. A file with no clock (funding_files gives none) has no days and no stage reason, as in
+  `stuckReasons`, and sorts last for the oldest (`nulls last`; `HqRoute` types `stuck.oldest.days` as `number | null`). Round 1's claim
+  that the two clocks are "equal in use" was wrong (the keep-trigger stamps `now()` on every insert); the new migration's header says so.
+  - pgTAP: the fixture now writes every open file's clock as a `stage_change` activity, as the funding demo writes a deal's history, and
+    leaves the deals' `stage_entered_at` at the insert's `now()`; the M3 clocks (23:30 and 00:30 on A's calendar) and the "Docs stuck moved
+    to 3 days" step are stage changes too. Matching has the gap the other way: `stage_entered_at` 20 days back, a stage change 1 day back.
+    New case: Docs stuck (a stage change 9 days back, `stage_entered_at` today) is stuck with 9 days in Documents' `oldest_days`; Matching
+    is not stuck and Lenders' `oldest_days` stays 2.
+  - Integration parity seed: Stage file changed stage 9 days back while its `stage_entered_at` is the insert's `now()`; Calm's
+    `stage_entered_at` is 20 days back while it never changed stage. The parity test (route against `stuckReasons` over `fundingFiles`'
+    rows, by phase and oldest) passes.
+- **R-M1, closed.** New unit test: 18 stuck cards (each reason alone and all five, with 1, 2 and 4 stuck files) and 2 renewal summary
+  cards; every `who`, `title`, `sentence` and action label goes through `claimProblems` and gives none. That covers every fixed string
+  round 1 added to `hq.ts` (the four reason sentences, "N more file(s) is/are stuck.", "Renewal checks", "N renewal checks", "past due",
+  "due within 30 days", "See the renewals"). It passed on first run (the words were clean, as the re-review found); its teeth are T23
+  and T24 below.
+- **R-M2, closed, with a change.** The route timed on the pgTAP fixture (client B: 1,001 open and 1,001 funded files among 102,028 deals;
+  the same fixture with B at 5,001 and at 10,001, 120,028 deals), each in a rolled-back transaction, the game open (EN688), five calls each:
+
+  | Client B | Fix round 1 shape (deals joined to funding_files) | Fix round 2 (grouped) | `funding_files(B)` alone |
+  |---|---|---|---|
+  | 1,001 open, 2,002 files | 24-31 ms | 27-33 ms | 5-6 ms |
+  | 5,001 open, 10,002 files | 113-125 ms | 111-125 ms | 18-24 ms |
+  | 10,001 open, 20,002 files | 342-404 ms | 253 ms (417 ms on the first, cold call) | 43-66 ms |
+
+  The plan (auto_explain of the real call, nested statements) showed a scan that grows with the square of a client's files: round 1's
+  `f0` joined the open deals to `funding_files(p_client_id)`, and the owner filter (`p_owner is null or owner_user_id = p_owner`) made the
+  deals' estimate 4 rows, so the planner chose a nested loop with the function scan inside: `Function Scan on funding_files x (actual
+  rows=2002 loops=1001)`; at 5,001 files "Rows Removed by Join Filter: 50,015,001", at 10,001 200,030,001. No index can fix a join order,
+  so the fix is the shape `funding_files` itself uses (RO6): the open deals and their `funding_files` rows are `union all`ed and grouped
+  by deal (`group by u.id having bool_or(u.deal)`), then joined to the client's stages. After: `GroupAggregate <- Sort (rows=2002) <-
+  Append (Index Scan using opportunities_stale_idx on opportunities o, rows=1001; Function Scan on funding_files, rows=1001)`, then a
+  hash join to `pipeline_stages`; no join filter over the files. No index added: the deals come through `opportunities_stale_idx`
+  (open, by client), the won deals through `opportunities_pipeline_idx`, the late commissions through `commissions_lender_idx`, and
+  `funding_files` reads each table by client.
+  - What is left is linear, about 25 µs a file. Most of it is probably the private helper calls made per deal
+    (`funding_custom_cents` and `funding_custom_date`, not inlined because they carry their own `search_path`; the auto_explain log holds
+    one nested statement per call). Not changed here: they are round 0's helpers and the bar's own rule on search paths.
+  - For F1-9: `funding_files(B)` costs 5-6 ms at 1,001 files and about 45 ms at 10,001. If HQ also loads `funding_files` for its own
+    lines, loading it once and passing it down saves that much a load.
+
+### Failing first (d430eb5b, against the fix round 1 route)
+
+- pgTAP `funding_f1_hq.test.sql`: planned 52 (was 51), **42 passed, 10 failed** (22, 24-29, 34, 41, 42: every day count read 0 days from
+  `stage_entered_at`, Matching 20).
+- Unit `hq-reads.test.ts`: **10 of 10 passed** (the new claims test guards words that are clean today; teeth: T23, T24).
+- Integration `funding-hq-reads.test.ts`: **3 passed, 1 failed** of 4 (parity: the route's oldest was Calm with 20 days).
+- The fix commit also changed one test line: the R-M1 test read `AttentionItem.who` (string or null) as a string, which typecheck refused
+  (`words ?? ""`).
+
+**After (ba183d32):** pgTAP 52/52; unit `hq-reads` 10/10; integration `funding-hq-reads` 4/4.
+
+### Mutants
+
+SQL, as in round 1 on the fix round 2 migration (`mutants.py`, same scratchpad as round 1), failed of 52: R1-R11, R13-R19 all killed
+again (R1 9, R2-R5 6, R6 7, R7 1, R8 2, R9 6, R10 8, R11 9, R13 8, R14 7, R15 1, R16 3, R17-R19 2); S10-S27, S29, S30, S46, S48 all
+killed again (S17 8, S16 4, S11 and S19 3, the rest 1 or 2). New:
+
+| # | Mutant | Killed by |
+|---|---|---|
+| R20 | the stage day from `stage_entered_at` again (R-I1) | 10 (22, 24-29, 34, 41, 42) |
+| R21 | `having bool_or(u.deal)` dropped | **survives: equivalent** (below) |
+
+R12 is still equivalent (round 1). R21 is equivalent: a group without the deal's own row (an open file of another owner) has no
+`stage_id`, so the inner join to the client's stages drops it anyway; the `having` stays to say what the group is.
+
+TypeScript (`ts_mutants.py`), of 10: T17-T22 killed again (1 or 2 each), and:
+
+| # | Mutant | Killed by |
+|---|---|---|
+| T23 | a reason sentence promises approval ("A lender condition is overdue; approval is guaranteed") | the claims test and the reason words test (2) |
+| T24 | the renewal summary names a tool ("Renewal checks by ChatGPT") | the claims test and the renewals test (2) |
+
+### Gate (scoped; EN688: the game open)
+
+- `npx supabase db reset --local` on the lane 1 stack: every migration applied, exit 0.
+- **test:db**, every funding, money and lender pgTAP file (23 files): **1,653 tests, PASS** (1,652 plus this round's 1).
+- Lock: free at 18:03Z; taken 18:03:46Z (noclobber, holder line "lane1 F1-2c fix 2 2026-11-08T18:03:46Z ..."), removed 18:04:03Z after
+  checking it still held that line.
+- Under the lock: **unit** `tests/unit/funding`: **37 files, 929 tests, all passed**; **integration** `funding-hq-reads.test.ts`
+  (`NODE_OPTIONS=--max-old-space-size=4096`): **4 passed**.
+- **Typecheck** (`.next` cleared): exit 0. **Lint**: 0 errors, the 2 known warnings in the untracked `.superpowers` mock files.
+- **gen:types**: no change to `src/lib/database.types.ts`.
+- Flakes: none.
+
+### For the controller
+
+1. R-M2 went past "time it": the measured plan was quadratic, so the route's open files are now grouped rather than joined (same shape
+   as `funding_files`). If that should have been its own ruling, the commit is ba183d32 and the timings are above.
+2. F1-9: `funding_files` can be loaded once per HQ load (above).
+3. A deal with no clock (no stage change and a `created_at` that is in the future or not finite) has no days; `nulls last` keeps it from
+   heading the oldest. No fixture holds such a deal, so that line is untested.

@@ -1,0 +1,318 @@
+diff --git a/src/lib/funding/hq.ts b/src/lib/funding/hq.ts
+index 36f1c843..e6881d83 100644
+--- a/src/lib/funding/hq.ts
++++ b/src/lib/funding/hq.ts
+@@ -267,8 +267,12 @@ export type HqRoute = {
+     oldest_days: number | null;
+   }[];
+   funded_month: { files: number; cents?: number };
+-  // oldest: the stuck file with the most days in its stage, and why it is stuck (stuckReasons' reasons, in its order)
+-  stuck: { files: number; oldest: { opportunity_id: number; name: string; stage: string; phase: Phase; days: number; reasons: StuckReason[] } | null };
++  // oldest: the stuck file with the most days in its stage, and why it is stuck (stuckReasons' reasons, in its order). Days run from
++  // stuckReasons' stage clock (funding_files' entered_stage_at), null when the file has none (then "stage" is never among its reasons).
++  stuck: {
++    files: number;
++    oldest: { opportunity_id: number; name: string; stage: string; phase: Phase; days: number | null; reasons: StuckReason[] } | null;
++  };
+   late_commissions?: {
+     files: number;
+     newest: { opportunity_id: number; name: string; lender: string; cents: number; due_on: string; late_on: string } | null;
+diff --git a/supabase/migrations/20261108175253_funding_f1_hq_fix_2.sql b/supabase/migrations/20261108175253_funding_f1_hq_fix_2.sql
+new file mode 100644
+index 00000000..2de6fee2
+--- /dev/null
++++ b/supabase/migrations/20261108175253_funding_f1_hq_fix_2.sql
+@@ -0,0 +1,154 @@
++-- Task F1-2c fix round 2 (ruling EN693 on re-review 1, R-I1): public.funding_hq_route re-created from its body in
++-- 20261108160327_funding_f1_hq_fix.sql (which, like 20261108125618_funding_f1_hq.sql, stays as committed), with every guard kept: the client
++-- door (access with MFA, the funding pack, the lender hub), the money grant on the money keys, the owner filter, security definer,
++-- search_path '', revoked from public and anon, granted to authenticated.
++--  * The stage clock is now the one stuckReasons reads (src/lib/funding/hq.ts), public.funding_files().entered_stage_at: the deal's newest
++--    stage_change activity, else when the deal was made. The fix migration read opportunities.stage_entered_at and called the two "equal
++--    in use"; they are not: the keep-trigger stamps now() on every insert, so a deal written with its history (the funding demo,
++--    scripts/seed-demo.ts, backdates its stage changes) had a route clock of "when it was written" and Funding HQ showed no stuck file
++--    where Agency HQ showed one. Every day count of the route moves with it: the stage reason (more than 7 days), each phase's oldest_days
++--    and stuck.oldest's order and days. A file with no clock (funding_files gives none) has no days and no stage reason, as in
++--    stuckReasons, and sorts after the others for the oldest.
++--  * R-M2: the open deals and their funding_files rows are grouped by deal (union all, then group by) instead of joined, so the route's
++--    cost grows with the client's files, not with their square (task-f1-2c-report.md, "Fix round 2", has the plans and timings).
++--  * Unchanged: the other four reasons, the phases, the money keys, needs (renewals from 90 days back to 30 ahead, renewals_older).
++
++create or replace function public.funding_hq_route(p_client_id bigint, p_owner uuid default null) returns jsonb
++language plpgsql stable security definer set search_path = ''
++as $$
++declare
++  c public.clients := private.funding_hq_client(p_client_id);
++  v_today date := (now() at time zone c.timezone)::date;
++  v_money boolean := p_client_id in (select private.money_client_ids());
++begin
++  return (
++    with st as (
++      select s.id, s.key, s.name, s.position,
++             coalesce(private.funding_phase(p.key, s.key),
++                      (select private.funding_phase(p.key, b.key) from public.pipeline_stages b
++                       where b.pipeline_id = s.pipeline_id and (b.position, b.id) < (s.position, s.id) and private.funding_phase(p.key, b.key) is not null
++                       order by b.position desc, b.id desc limit 1),
++                      'apply') as phase
++      from public.pipelines p
++      join public.pipeline_stages s on s.pipeline_id = p.id
++      where p.client_id = p_client_id and p.key in ('business_funding', 'personal_funding')
++    ),
++    -- One row per open deal (of the owner): the deal's own row and its funding_files row, grouped by deal. Union all, then group by, as
++    -- funding_files itself is built (20261011050730, RO6): a join of the two let the owner filter's low estimate pick a nested loop that
++    -- compared every open deal with every funding file, a cost that grows with the square of the client's files (re-review R-M2).
++    -- funding_files is security invoker: called here it reads as this definer, so only the client checked above.
++    g as (
++      select u.id, any_value(u.name) filter (where u.deal) as name, any_value(u.stage_id) filter (where u.deal) as stage_id,
++             any_value(u.asked) filter (where u.deal) as asked,
++             any_value(u.entered_stage_at) filter (where not u.deal) as entered_stage_at, any_value(u.decided) filter (where not u.deal) as decided,
++             any_value(u.follow_up_due_at) filter (where not u.deal) as follow_up_due_at,
++             any_value(u.link_created_at) filter (where not u.deal) as link_created_at,
++             any_value(u.docs_requested) filter (where not u.deal) as docs_requested,
++             any_value(u.docs_complete_at) filter (where not u.deal) as docs_complete_at,
++             any_value(u.overdue_stips) filter (where not u.deal) as overdue_stips,
++             any_value(u.offer_expires_on) filter (where not u.deal) as offer_expires_on,
++             any_value(u.offer_chosen) filter (where not u.deal) as offer_chosen
++      from (
++        select o.id, true as deal, o.name, o.stage_id, private.funding_custom_cents(o.custom, 'amount_requested') as asked,
++               null::timestamptz as entered_stage_at, null::boolean as decided, null::timestamptz as follow_up_due_at,
++               null::timestamptz as link_created_at, null::int as docs_requested, null::timestamptz as docs_complete_at, null::int as overdue_stips,
++               null::date as offer_expires_on, null::boolean as offer_chosen
++        from public.opportunities o
++        where o.client_id = p_client_id and o.status = 'open' and (p_owner is null or o.owner_user_id = p_owner)
++        union all
++        select x.opportunity_id, false, null, null, null, x.entered_stage_at, x.decided, x.follow_up_due_at, x.link_created_at, x.docs_requested,
++               x.docs_complete_at, x.overdue_stips, x.offer_expires_on, x.offer_chosen
++        from public.funding_files(p_client_id) x
++        where x.stage_kind = 'open'
++      ) u
++      group by u.id
++      having bool_or(u.deal)
++    ),
++    f0 as (
++      select g.id, g.name, st.key, st.name as stage, st.position, st.phase, g.asked,
++             -- stuckReasons' stage clock: the newest stage change, else when the deal was made (null: no days, no stage reason)
++             v_today - (g.entered_stage_at at time zone c.timezone)::date as days,
++             g.decided, g.follow_up_due_at, g.link_created_at, g.docs_requested, g.docs_complete_at, g.overdue_stips, g.offer_expires_on,
++             g.offer_chosen
++      from g
++      join st on st.id = g.stage_id
++    ),
++    -- stuckReasons' rules, in its order
++    f as (
++      select f0.id, f0.name, f0.key, f0.stage, f0.position, f0.phase, f0.asked, f0.days,
++             array_remove(array[
++               case when f0.days > 7 then 'stage' end,
++               case when not f0.decided and now() > f0.follow_up_due_at then 'no_decision' end,
++               case when f0.docs_requested > 0 and f0.docs_complete_at is null
++                         and v_today - (f0.link_created_at at time zone c.timezone)::date > 7 then 'documents' end,
++               case when f0.overdue_stips > 0 then 'stip' end,
++               case when not f0.offer_chosen and f0.offer_expires_on - v_today between 0 and 2 then 'offer_expiring' end], null) as reasons
++      from f0
++    ),
++    w as (
++      select o.id, o.name, private.funding_custom_cents(o.custom, 'funded_amount') as cents, private.funding_custom_date(o.custom, 'funded_on') as funded_on,
++             private.funding_custom_date(o.custom, 'renewal_check_on') as check_on
++      from public.opportunities o
++      join public.pipelines p on p.id = o.pipeline_id
++      where o.client_id = p_client_id and o.status = 'won' and p.client_id = p_client_id and p.key in ('business_funding', 'personal_funding')
++        and (p_owner is null or o.owner_user_id = p_owner)
++    ),
++    lc as (
++      select o.id, o.name, l.name as lender, m.expected_cents, m.due_on, m.late_on
++      from public.commissions m
++      join public.opportunities o on o.client_id = m.client_id and o.id = m.opportunity_id
++      join public.lenders l on l.client_id = m.client_id and l.id = m.lender_id
++      where m.client_id = p_client_id and v_money and m.received_on is null and m.expected_cents is not null and m.late_on < v_today
++        and (p_owner is null or o.owner_user_id = p_owner)
++    )
++    select jsonb_build_object(
++      'today', v_today,
++      'money', v_money,
++      'open', jsonb_build_object('files', (select count(*) from f), 'asked_cents', (select coalesce(sum(f.asked), 0) from f)),
++      'phases', (select jsonb_agg(jsonb_build_object(
++                   'phase', ph.phase,
++                   'files', (select count(*) from f where f.phase = ph.phase),
++                   'asked_cents', (select coalesce(sum(f.asked), 0) from f where f.phase = ph.phase),
++                   'stages', coalesce((select jsonb_agg(jsonb_build_object('key', g.key, 'name', g.name, 'files', g.files) order by g.position, g.key)
++                                       from (select f.key, (array_agg(f.stage order by f.position))[1] as name, min(f.position) as position, count(*) as files
++                                             from f where f.phase = ph.phase group by f.key) g), '[]'),
++                   'stuck', (select count(*) from f where f.phase = ph.phase and cardinality(f.reasons) > 0),
++                   'oldest_days', (select max(f.days) from f where f.phase = ph.phase)) order by ph.n)
++                 from unnest(array['apply', 'documents', 'review', 'lenders', 'offers', 'funded']) with ordinality ph (phase, n)),
++      'funded_month', (select jsonb_build_object('files', count(*))
++                              || case when v_money then jsonb_build_object('cents', coalesce(sum(w.cents), 0)) else '{}' end
++                       from w where date_trunc('month', w.funded_on) = date_trunc('month', v_today)),
++      'stuck', jsonb_build_object('files', (select count(*) from f where cardinality(f.reasons) > 0),
++                                  'oldest', (select jsonb_build_object('opportunity_id', f.id, 'name', f.name, 'stage', f.stage, 'phase', f.phase, 'days', f.days,
++                                                                       'reasons', to_jsonb(f.reasons))
++                                             from f where cardinality(f.reasons) > 0 order by f.days desc nulls last, f.id limit 1)),
++      'needs', jsonb_build_object(
++        'new_applications', (select count(*) from f
++                             where f.key = 'new_application'
++                               and exists (select 1 from public.document_links l
++                                           where l.client_id = p_client_id and l.opportunity_id = f.id and l.source = 'online_application')),
++        'message_fallbacks', (select count(*) from public.client_messages q
++                              join public.tasks t on t.id = q.task_id and t.client_id = q.client_id
++                              left join public.opportunities o on o.client_id = q.client_id and o.id = q.opportunity_id
++                              where q.client_id = p_client_id and q.status = 'task' and t.done_at is null
++                                and (p_owner is null or o.owner_user_id = p_owner)),
++        'broker_address_missing', not exists (select 1 from public.broker_profiles b where b.client_id = p_client_id and b.address ~ '\S'),
++        'renewals', coalesce((select jsonb_agg(jsonb_build_object('opportunity_id', w.id, 'name', w.name, 'check_on', w.check_on, 'lender',
++                                                 (select l.name from public.submissions x join public.lenders l on l.client_id = x.client_id and l.id = x.lender_id
++                                                  where x.client_id = p_client_id and x.opportunity_id = w.id and x.status = 'funded'
++                                                  order by x.id desc limit 1))
++                                               order by w.check_on, w.id)
++                              from w where w.check_on between v_today - 90 and v_today + 30), '[]'),
++        'renewals_older', (select count(*) from w where w.check_on < v_today - 90)))
++      || case when v_money
++              then jsonb_build_object('late_commissions', jsonb_build_object(
++                     'files', (select count(*) from lc),
++                     'newest', (select jsonb_build_object('opportunity_id', lc.id, 'name', lc.name, 'lender', lc.lender, 'cents', lc.expected_cents,
++                                                          'due_on', lc.due_on, 'late_on', lc.late_on)
++                                from lc order by lc.late_on desc, lc.id desc limit 1)))
++              else '{}' end
++  );
++end;
++$$;
++revoke execute on function public.funding_hq_route(bigint, uuid) from public, anon;
++grant execute on function public.funding_hq_route(bigint, uuid) to authenticated;
+diff --git a/supabase/tests/funding_f1_hq.test.sql b/supabase/tests/funding_f1_hq.test.sql
+index 7d3fc0d6..f466821e 100644
+--- a/supabase/tests/funding_f1_hq.test.sql
++++ b/supabase/tests/funding_f1_hq.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(51);
++select plan(52);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+@@ -20,7 +20,7 @@ end $$;
+ -- to agency 1.
+ --   A's business funding pipeline has the pack's fifteen stages plus two of its own: "First call" before New Application and "Our check"
+ --   after Matching. Its personal funding pipeline has the pack's twelve; a sales pipeline holds a deal that is no funding file.
+---   A's open files (owner, dollars asked, days in the stage): First call (M, none, 1), New online (S, $50,000, 1; an online application's
++--   A's open files (owner, dollars asked, days in the stage by the newest stage change): First call (M, none, 1), New online (S, $50,000, 1; an online application's
+ --   link), New staff (M, $30,000, 2; a staff link), Prequalified (S, $20,000, 3; an online application's link), Docs stuck (S, $40,000, 9),
+ --   Docs seven (M, $10,000, 7: since 00:30 seven days back on A's calendar), Review stuck (M, $25,000, 8: since 23:30 eight days back),
+ --   Matching (S, $15,000, 1), Our check (M, $5,000, 1), Submitted (S, $35,000, 2), Deciding (M, $45,000, 1), Accepted (S, $55,000, 1),
+@@ -160,16 +160,23 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, s
+   join pipeline_stages s on s.pipeline_id = p.id and s.kind = 'won'
+   join contacts c on c.client_id = fx.a;
+ select set_config('trifecta.marking_funded', '', true);
+-set local session_replication_role = replica;
+-update opportunities o set stage_entered_at = now() - make_interval(days => v.days)
++-- The stage clock is the one stuckReasons and funding_files read: each open file's newest stage_change activity (else when the deal was
++-- made), written as the funding demo writes a deal's history (scripts/seed-demo.ts). The deals' own stage_entered_at stays at this
++-- insert's now() (the keep-trigger's), so a route that read it would count 0 days (re-review R-I1).
++insert into activities (client_id, contact_id, opportunity_id, type, created_at)
++  select o.client_id, o.contact_id, o.id, 'stage_change', now() - make_interval(days => v.days)
+   from (values ('First call', 1), ('New online', 1), ('New staff', 2), ('Prequalified', 3), ('Docs stuck', 9), ('Matching', 1), ('Our check', 1),
+                ('Submitted', 2), ('Deciding', 1), ('Accepted', 1), ('Closing', 1), ('Personal applied', 2), ('Personal deciding', 1)) v (n, days)
+-  where o.name = v.n;
++  join opportunities o on o.name = v.n;
+ -- review M3: two clocks at fixed times on A's calendar either side of its midnight, so a stage day read on UTC's calendar is caught at any
+ -- hour: Review stuck since 23:30 eight days back (8 days: stuck), Docs seven since 00:30 seven days back (7 days: not stuck)
+-update opportunities o set stage_entered_at = (fx.today - v.back + v.at) at time zone 'America/New_York'
++insert into activities (client_id, contact_id, opportunity_id, type, created_at)
++  select o.client_id, o.contact_id, o.id, 'stage_change', (fx.today - v.back + v.at) at time zone 'America/New_York'
+   from fx, (values ('Review stuck', 8, time '23:30'), ('Docs seven', 7, time '00:30')) v (n, back, at)
+-  where o.name = v.n;
++  join opportunities o on o.name = v.n;
++-- R-I1, the other way round: Matching's stage_entered_at says 20 days in its stage, its newest stage change 1 day (not stuck)
++set local session_replication_role = replica;
++update opportunities set stage_entered_at = now() - interval '20 days' where name = 'Matching';
+ set local session_replication_role = origin;
+ 
+ insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, source)
+@@ -430,6 +437,10 @@ select is((select v -> 'stuck' from route_m),
+   jsonb_build_object('files', 6, 'oldest', jsonb_build_object('opportunity_id', pg_temp.deal('Docs stuck'), 'name', 'Docs stuck', 'stage', 'Docs Needed',
+                      'phase', 'documents', 'days', 9, 'reasons', jsonb_build_array('stage'))),
+   'the stuck files by the five rules and the oldest (the most days in its stage) with its reasons; 7 days is not stuck');
++select is((select array[(v #>> '{phases,1,oldest_days}')::int, (v #>> '{phases,1,stuck}')::int, (v #>> '{phases,3,oldest_days}')::int,
++                        (v #>> '{phases,3,stuck}')::int] from route_m),
++  array[9, 1, 2, 1],
++  'R-I1: days in the stage run from the newest stage change, as stuckReasons counts them: Docs stuck (changed 9 days back, its stage_entered_at today) is stuck with 9 days; Matching (changed a day back, its stage_entered_at 20 days back) is not');
+ -- I1: one case per reason besides the days in the stage, each on a file stuck by that reason only, alone in its phase's stuck count
+ select is((select array[(v #>> '{phases,3,stuck}')::int, (v #>> '{stuck,files}')::int] from route_m), array[1, 6],
+   'stuck with no lender decision after the follow-up time: Submitted, 2 days in its stage, is the Lenders phase''s stuck file');
+@@ -497,10 +508,10 @@ select is((select array[(v #>> '{phases,1,oldest_days}')::int, (v #>> '{phases,1
+            from (select public.funding_hq_route((select a from fx), '11111111-1111-1111-1111-111111111111') as v) r),
+   array[7, 0, 8, 1], 'days in the stage on A''s calendar: since 00:30 seven days back is 7 (not stuck), since 23:30 eight days back is 8 (stuck)');
+ reset role;
+--- I1: with no file over 7 days in its stage, the oldest stuck file is one stuck by another reason (S's files, Docs stuck moved to 3 days)
+-set local session_replication_role = replica;
+-update opportunities set stage_entered_at = now() - interval '3 days' where name = 'Docs stuck';
+-set local session_replication_role = origin;
++-- I1: with no file over 7 days in its stage, the oldest stuck file is one stuck by another reason (S's files, Docs stuck moved to 3 days by a
++-- newer stage change)
++insert into activities (client_id, contact_id, opportunity_id, type, created_at)
++  select client_id, contact_id, id, 'stage_change', now() - interval '3 days' from opportunities where name = 'Docs stuck';
+ select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+ select is(public.funding_hq_route((select a from fx), '44444444-4444-4444-4444-444444444444') -> 'stuck',
+   jsonb_build_object('files', 1, 'oldest', jsonb_build_object('opportunity_id', pg_temp.deal('Submitted'), 'name', 'Submitted', 'stage', 'Submitted',
+diff --git a/tests/integration/funding-hq-reads.test.ts b/tests/integration/funding-hq-reads.test.ts
+index 6b17baa8..5585623e 100644
+--- a/tests/integration/funding-hq-reads.test.ts
++++ b/tests/integration/funding-hq-reads.test.ts
+@@ -18,9 +18,10 @@ const today = new Date().toISOString().slice(0, 10);
+ const from = addDays(today, -40);
+ 
+ // The parity client (New York time): one open file stuck by each of the five rules only, and five that are not (7 days in the stage,
+-// documents 7 days after the link, an offer expiring in 3 days, an offer expiring tomorrow beside one the client accepted, a calm file). Each stage clock and its stage_change activity are the same
+-// time, so the route's clock (opportunities.stage_entered_at) and funding_files' (the newest stage change) agree. Superuser: the stage
+-// clock is the keep-trigger's.
++// documents 7 days after the link, an offer expiring in 3 days, an offer expiring tomorrow beside one the client accepted, a calm file).
++// The stage clocks are stage_change activities, as the funding demo writes a deal's history, and the two clocks differ on two files
++// (re-review R-I1): Stage file changed stage 9 days back while its stage_entered_at is the insert's now(); Calm's stage_entered_at is 20
++// days back while it never changed stage (its clock is when it was made). Superuser: stage_entered_at is the keep-trigger's.
+ const paritySeed = (c: number) => `do $$
+ declare
+   tz constant text := 'America/New_York';
+@@ -40,12 +41,11 @@ begin
+                  ('Documents fresh', 'docs_needed'), ('Stip overdue', 'submitted'), ('Offer expiring', 'decisions_in'), ('Offer later', 'decisions_in'),
+                  ('Offer chosen', 'decisions_in'), ('Calm', 'docs_needed')) v (n, sk)
+     join public.pipeline_stages s on s.pipeline_id = p and s.key = v.sk;
+-  execute 'set local session_replication_role = replica';
+-  update public.opportunities o set stage_entered_at = (d - v.back + time '12:00') at time zone tz
+-    from (values ('Stage file', 9), ('Seven days', 7)) v (n, back) where o.client_id = ${c} and o.name = v.n;
+   insert into public.activities (client_id, contact_id, opportunity_id, type, created_at)
+-    select o.client_id, o.contact_id, o.id, 'stage_change', o.stage_entered_at from public.opportunities o
+-    where o.client_id = ${c} and o.name in ('Stage file', 'Seven days');
++    select o.client_id, o.contact_id, o.id, 'stage_change', (d - v.back + time '12:00') at time zone tz
++    from (values ('Stage file', 9), ('Seven days', 7)) v (n, back) join public.opportunities o on o.client_id = ${c} and o.name = v.n;
++  execute 'set local session_replication_role = replica';
++  update public.opportunities set stage_entered_at = now() - interval '20 days' where client_id = ${c} and name = 'Calm';
+   execute 'set local session_replication_role = origin';
+   insert into public.submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, decided_at, follow_up_due_at, authorization_ids)
+     select ${c}, o.id, l, 'Term loan', v.st, now() - interval '2 days', v.decided, v.follow, '{}'
+diff --git a/tests/unit/funding/hq-reads.test.ts b/tests/unit/funding/hq-reads.test.ts
+index 7da1c5bd..3ada4a5c 100644
+--- a/tests/unit/funding/hq-reads.test.ts
++++ b/tests/unit/funding/hq-reads.test.ts
+@@ -192,6 +192,23 @@ describe("needs you", () => {
+     );
+   });
+ 
++  test("every new fixed word of the stuck and renewal cards passes the claims check (spec §21, re-review R-M1)", () => {
++    const oldest = { ...busy.stuck.oldest!, stage: "Submitted", phase: "lenders" as const, days: 9 };
++    const all: StuckReason[] = ["stage", "no_decision", "documents", "stip", "offer_expiring"];
++    const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null });
++    const cards = [
++      ...[...all.map((reason) => [reason]), all].flatMap((reasons) =>
++        [1, 2, 4].flatMap((files) => hqNeeds(7, { ...empty, stuck: { files, oldest: { ...oldest, reasons } } })),
++      ),
++      ...hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals: [r(1, "2026-11-01"), r(2, "2026-11-30")], renewals_older: 1 } }),
++      ...hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals: [], renewals_older: 1 } }),
++    ];
++    expect(cards).toHaveLength(20);
++    for (const n of cards) {
++      expect([n.who, n.title, n.sentence, n.action.label].flatMap((words) => claimProblems(words ?? "")), `${n.key}: ${n.sentence}`).toEqual([]);
++    }
++  });
++
+   test("renewals: one card each up to 3, else one summary card that counts the older checks too (review M1)", () => {
+     const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null });
+     const withRenewals = (renewals: HqRoute["needs"]["renewals"], renewals_older: number) => hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals, renewals_older } });
