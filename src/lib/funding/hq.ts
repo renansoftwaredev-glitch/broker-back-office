@@ -1,15 +1,21 @@
 // Funding HQ in words (Funding Task 28, spec §9.3; FB §7): stuck files, the tiles, the lender scorecard and upkeep, from the rows of
-// public.funding_files() and public.funding_lender_stats(). Pure: the page and the Agency HQ loader import it.
+// public.funding_files() and public.funding_lender_stats(). The page and the Agency HQ loader import it. Task F1-2c adds the reads of the
+// route, the money and the scorecard (funding spec §17.2), which take the caller's client as fundingFiles does, so nothing here imports a
+// server module; the rest is pure.
 //  * Every clock reads a stored time (carry 1). "N days" counts calendar days from the client's today, and a stored time is first put
 //    on the client's calendar (carry 2): each row carries its client's time_zone and today.
 //  * The scorecard shows components only, never a combined score; a rate reads "3 of 5 (60%)", or "no submissions" (carry 7).
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/database.types";
 import { formatDateTime, plural } from "@/lib/format";
 import type { AttentionItem } from "@/lib/hq/attention";
 import { usd } from "@/lib/proposals/figure";
-import { daysBetween, localDate } from "@/lib/time";
+import { addDays, daysBetween, localDate } from "@/lib/time";
+import { FOOTER_MISSING } from "./footer";
 import { dayWords, lenderStatusWords } from "./lenders";
 import type { LenderStatus } from "./match";
 import { declineWords } from "./offers";
+import type { Phase } from "./phases";
 import { DOCS_COMPLETE_DAYS, OFFER_EXPIRING_DAYS, STUCK_STAGE_DAYS, UPKEEP_CONTACT_DAYS, UPKEEP_DUE_DAYS } from "./thresholds";
 
 // One row of funding_files(): a deal in the business_funding or personal_funding pipeline. Dates are "YYYY-MM-DD" in the client's zone,
@@ -241,4 +247,182 @@ export function fundingNeeds(
       action: u.lenderId === null ? { label: "Open the broker profile", href: `${base}/funding/profile` } : { label: "Open the lender", href: `${base}/funding/lenders/${u.lenderId}` },
     })),
   ];
+}
+
+// ---------------------------------------------------------------- Funding HQ's reads (Task F1-2c, funding spec §17.2)
+
+// What public.funding_hq_route returns (its migration, 20261108125618_funding_f1_hq.sql, says what each key counts). Money in cents, dates
+// "YYYY-MM-DD" on the client's calendar. funded_month.cents and late_commissions come only to holders of the money grant: absent, not null,
+// for everyone else.
+export type HqRoute = {
+  today: string;
+  money: boolean;
+  open: { files: number; asked_cents: number };
+  phases: {
+    phase: Phase;
+    files: number;
+    asked_cents: number;
+    stages: { key: string; name: string; files: number }[];
+    stuck: number; // more than STUCK_STAGE_DAYS in its stage
+    oldest_days: number | null;
+  }[];
+  funded_month: { files: number; cents?: number };
+  stuck: { files: number; oldest: { opportunity_id: number; name: string; stage: string; phase: Phase; days: number } | null };
+  late_commissions?: {
+    files: number;
+    newest: { opportunity_id: number; name: string; lender: string; cents: number; due_on: string; late_on: string } | null;
+  };
+  needs: {
+    new_applications: number;
+    message_fallbacks: number;
+    broker_address_missing: boolean;
+    renewals: { opportunity_id: number; name: string; check_on: string; lender: string | null }[];
+  };
+};
+
+// public.funding_hq_money (the money grant only): one row per month of the period, by the month the files funded.
+export type HqMoney = {
+  months: {
+    month: string; // YYYY-MM
+    files: number;
+    funded_cents: number;
+    promised_cents: number;
+    not_stated: number; // commissions whose agreement states no amount
+    paid_cents: number;
+    late_files: number;
+    late_cents: number;
+    clawback_cents: number;
+    not_due_cents: number;
+  }[];
+  to_invoice: { files: number; cents: number };
+};
+
+// public.funding_scorecard: per lender over the submissions sent in the period; the money keys only for holders of the money grant.
+export type HqScorecard = {
+  lenders: ({
+    lender_id: number;
+    name: string;
+    status: LenderStatus;
+    sent: number;
+    approved: number;
+    median_days_to_decision: number | null;
+    funded_files: number;
+  } & Partial<{
+    funded_cents: number;
+    promised_cents: number;
+    not_stated: number;
+    paid_cents: number;
+    late_files: number;
+    late_cents: number;
+    short_files: number;
+    short_cents: number;
+    clawback_cents: number;
+  }>)[];
+};
+
+type Rpc = { data: unknown; error: { code?: string } | null };
+
+// A failed read is an error page, as every page read is (src/lib/data/load.ts): only its code is logged, since the message can carry row
+// values. The page reads the money only for money-grant holders and the route and scorecard only with the lender hub, so a refusal here is
+// a fault, not a state to show.
+function answer<T>(result: Rpc, what: string): T {
+  if (result.error) {
+    console.error(`could not ${what}`, { code: result.error.code });
+    throw new Error(`Could not ${what}.`);
+  }
+  return result.data as T;
+}
+
+/** The route, the sentence's facts and "needs you"; `owner` keeps one owner's files (All processors). */
+export const hqRoute = async (db: SupabaseClient<Database>, clientId: number, owner: string | null = null): Promise<HqRoute> =>
+  answer(await db.rpc("funding_hq_route", { p_client_id: clientId, p_owner: owner ?? undefined }), "load Funding HQ's route");
+
+/** Commissions promised and paid, by the month the files funded, from `from` to `to` (YYYY-MM-DD). */
+export const hqMoney = async (db: SupabaseClient<Database>, clientId: number, from: string, to: string): Promise<HqMoney> =>
+  answer(await db.rpc("funding_hq_money", { p_client_id: clientId, p_from: from, p_to: to }), "load Funding HQ's money");
+
+/** The lender scorecard over the submissions sent from `from` to `to`. */
+export const hqScorecard = async (db: SupabaseClient<Database>, clientId: number, from: string, to: string): Promise<HqScorecard> =>
+  answer(await db.rpc("funding_scorecard", { p_client_id: clientId, p_from: from, p_to: to }), "load the lender scorecard");
+
+// "N things need you" (§17.2 item 3), one card and one action each, in the spec's order: the stuck file that has waited longest, the newest
+// late commission (money grant), each renewal check due, the new online applications, the messages that fell back to a task and a missing
+// business address. No registrations item and no state rule (Renan, 2026-11-07). Numbers waiting to be confirmed come with F1-10.
+export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
+  const base = `/clients/${clientId}`;
+  const file = (id: number) => `${base}/opportunities/${id}`;
+  const { stuck, late_commissions: late, needs } = route;
+  const out: AttentionItem[] = [];
+  if (stuck.oldest) {
+    const s = stuck.oldest;
+    out.push({
+      key: `stuck-${s.opportunity_id}`,
+      kind: "funding_stuck",
+      tone: "warning",
+      who: s.stage,
+      title: s.name,
+      sentence: stuck.files > 1 ? `${s.days} days in ${s.stage}, the longest of ${stuck.files} stuck files.` : `${s.days} days in ${s.stage}.`,
+      action: { label: "Open the file", href: file(s.opportunity_id) },
+    });
+  }
+  if (late?.newest) {
+    const l = late.newest;
+    const more = late.files > 1 ? ` ${plural(late.files - 1, "more is", "more are")} late.` : "";
+    out.push({
+      key: `late-${l.opportunity_id}`,
+      kind: "payment_problem",
+      tone: "danger",
+      who: l.lender,
+      title: l.name,
+      sentence: `${usd(l.cents)} commission, late since ${dayWords(addDays(l.late_on, 1))}.${more}`,
+      action: { label: "Record the payout", href: file(l.opportunity_id) },
+    });
+  }
+  for (const r of needs.renewals) {
+    out.push({
+      key: `renewal-${r.opportunity_id}`,
+      kind: "renewal_due",
+      tone: "info",
+      who: r.lender ?? "Renewal check",
+      title: r.name,
+      sentence: r.check_on < route.today ? `Renewal check was due ${dayWords(r.check_on)}.` : `Renewal check due ${dayWords(r.check_on)}.`,
+      action: { label: "Open the file", href: file(r.opportunity_id) },
+    });
+  }
+  const n = needs.new_applications;
+  if (n > 0) {
+    out.push({
+      key: "new-applications",
+      kind: "overdue_work",
+      tone: "info",
+      who: "Online application",
+      title: plural(n, "new application"),
+      sentence: `${plural(n, "file")} from the online application ${n === 1 ? "waits" : "wait"} in New Application.`,
+      action: { label: "Open the deals", href: `${base}/pipelines` },
+    });
+  }
+  const m = needs.message_fallbacks;
+  if (m > 0) {
+    out.push({
+      key: "message-fallbacks",
+      kind: "overdue_work",
+      tone: "warning",
+      who: "Client messages",
+      title: "Messages that fell back to a task",
+      sentence: `${plural(m, "client message")} could not be sent and ${m === 1 ? "waits as a task" : "wait as tasks"}.`,
+      action: { label: "Open the tasks", href: `/tasks?client=${clientId}` },
+    });
+  }
+  if (needs.broker_address_missing) {
+    out.push({
+      key: "broker-address",
+      kind: "upkeep",
+      tone: "warning",
+      who: "Broker profile",
+      title: "No business address",
+      sentence: FOOTER_MISSING,
+      action: { label: "Open the broker profile", href: `${base}/funding/profile` },
+    });
+  }
+  return out;
 }

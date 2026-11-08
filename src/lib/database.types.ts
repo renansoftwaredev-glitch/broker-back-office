@@ -5405,6 +5405,12 @@ isOneToOne: false
               "client_id": number,"closed_on": string,"created_on": string,"decided": boolean,"docs_complete_at": string,"docs_received": number,"docs_requested": number,"entered_stage_at": string,"follow_up_due_at": string,"funded_cents": number,"funded_on": string,"link_created_at": string,"name": string,"offer_chosen": boolean,"offer_expires_on": string,"opportunity_id": number,"overdue_stips": number,"pipeline_key": string,"stage_kind": string,"stage_name": string,"time_zone": string,"today": string
             }[]
                            },
+"funding_hq_money":
+{ Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: Json
+                           },
+"funding_hq_route":
+{ Args: { "p_client_id": number,"p_owner"?: string }; Returns: Json
+                           },
 "funding_intake_submit":
 { Args: { "p_answers": Json,"p_client": string,"p_form_sha256": string,"p_form_version": number,"p_ip": string,"p_user_agent": string }; Returns: string
                            },
@@ -5426,6 +5432,9 @@ isOneToOne: false
                            },
 "funding_product_options":
 { Args: Record<PropertyKey, never>; Returns: (string)[]
+                           },
+"funding_scorecard":
+{ Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: Json
                            },
 "ghl_a2p_confirm":
 { Args: { "p_approved": boolean,"p_client_id": number }; Returns: undefined

@@ -16,7 +16,7 @@ end $$;
 -- Funding HQ's reads (Task F1-2c, funding spec §17.0, §17.2, §18.2): private.funding_phase (the SQL twin of src/lib/funding/phases.ts),
 -- public.funding_hq_route, public.funding_hq_money and public.funding_scorecard.
 -- Fixtures (superuser; rolled back at the end). Agency 1: clients A (funding, New York time, on an internal plan), N (funding, no plan, so
--- no lender hub), K (no pack) and B (funding, UTC: the 1,001 files). Agency 2: twenty busy clients (the plans' background) and no access
+-- no lender hub), K (no pack) and B (funding, UTC: the 1,001 files). Agency 2: a hundred busy clients (the plans' background) and no access
 -- to agency 1.
 --   A's business funding pipeline has the pack's fifteen stages plus two of its own: "First call" before New Application and "Our check"
 --   after Matching. Its personal funding pipeline has the pack's twelve; a sales pipeline holds a deal that is no funding file.
@@ -28,16 +28,21 @@ end $$;
 --   A's lost files: Declined all (business), Did not finish (business) and Personal declined. Sales deal: open, in Sales.
 --   A's funded files: Funded now (S, today, $40,000), Funded last month (S, the last day of last month, $25,000, renewal check in 10
 --   days), Funded far (M, the first day of last month, $10,000, renewal check in 31 days), Funded old (M, 100 days ago, $20,000, renewal
---   check 5 days ago), Personal funded (M, today, $10,000, renewal check in 30 days).
+--   check 5 days ago), Funded paid (M, 100 days ago, $30,000), Personal funded (M, today, $10,000, renewal check in 30 days); and Sales won
+--   (a won sales deal with funding figures, a renewal check tomorrow), which no read counts.
 --   A's lenders: L1 Alpha Capital, L2 Beta Funding, L3 Gamma Lending (active), L4 Delta Prospect (prospect) and L5 Omega Gone (offboarded).
 --   Commissions: Funded now L1 $1,200 late since 2 days ago; Funded last month L2 $750, $500 paid and $200 clawed back; Funded far L3 not
---   stated; Funded old L1 $600 late since 29 days ago; Personal funded L2 $300, due in 10 days. Fees: Funded now $1,170 to invoice,
---   Funded last month invoiced, Personal funded $300 to invoice, Funded old to invoice (outside the period).
---   Submissions, by days since sent (and days to the decision): Submitted L1 submitted (2); Funded now L1 funded (20, 2); Funded old L1
---   funded (110: before every period); Deciding L1 declined (5, 4); Accepted L1 withdrawn (6); Funded last month L2 funded (40, 1);
---   Accepted L2 accepted (6, 3); Personal deciding L2 offer (3, 1); Matching L5 submitted (1); Matching L2 packaged (never sent).
+--   stated (its dates past); Funded old L1 $600 late since 29 days ago; Funded paid L2 $400, paid in full; Personal funded L2 $300, due in
+--   10 days. Fees: Funded now $1,170 to invoice, Funded last month invoiced, Personal funded $300 to invoice, Funded old to invoice (outside
+--   the period).
+--   Submissions, by days since sent (and days to the decision): Submitted L1 submitted (2); Funded now L1 funded (20, 2) and L3 funded (15,
+--   1: funded again with another lender, whose commission L1 keeps); Funded old L1 funded (110: before every period); Funded paid L2 funded
+--   (105, 1); Deciding L1 declined (5, 4); Accepted L1 withdrawn (6); Funded last month L2 funded (40, 1); Accepted L2 accepted (6, 3);
+--   Personal deciding L2 offer (3, 1); Matching L5 conditions asked after a decision (1, half a day); Matching L2 packaged (never sent);
+--   Funded last month L1 declined (109: before every period, and newer than its funded one); Docs seven L5 at 00:30 on the scorecard's
+--   first day and L3 at 23:30 the day before, on A's calendar.
 --   Client messages that fell back to a task: one on Docs stuck (its task open), one on Review stuck (its task done), one on Deciding
---   (open); and one sent on Deciding. The broker profile's address is blank.
+--   (open); and one sent on Deciding (its task open too). The broker profile's address is blank.
 -- M = owner of agency 1   S = staff (assigned to A, N and B, no grant)   G = staff (assigned to A, money grant)   X = owner of agency 2
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
@@ -58,7 +63,7 @@ insert into clients (agency_id, name, pack_key, timezone)
   from agencies a
   join (values ('A', 'funding', 'America/New_York'), ('N', 'funding', 'UTC'), ('K', null, 'UTC'), ('B', 'funding', 'UTC')) v (n, p, tz)
     on a.name = 'agency-1';
-insert into clients (agency_id, name, pack_key, timezone) select a.id, 'BG' || g, 'funding', 'UTC' from agencies a, generate_series(1, 20) g where a.name = 'agency-2';
+insert into clients (agency_id, name, pack_key, timezone) select a.id, 'BG' || g, 'funding', 'UTC' from agencies a, generate_series(1, 100) g where a.name = 'agency-2';
 insert into client_plans (client_id, internal) select id, name <> 'N' from clients;
 insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, u.u::uuid
@@ -91,7 +96,7 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
     ('personal_funding', 'decisions_in', 'Decisions In', 80, 'open'), ('personal_funding', 'funded', 'Funded', 90, 'won'),
     ('personal_funding', 'declined', 'Declined', 100, 'lost'), ('personal_funding', 'changed_mind', 'Changed Mind', 110, 'lost'),
     ('personal_funding', 'not_qualified', 'Not Qualified', 120, 'lost'),
-    ('sales', 'new', 'New', 10, 'open')) v (pk, k, n, pos, kind) on v.pk = p.key
+    ('sales', 'new', 'New', 10, 'open'), ('sales', 'won', 'Won', 20, 'won')) v (pk, k, n, pos, kind) on v.pk = p.key
   where p.client_id = (select id from clients where name = 'A') or v.k in ('docs_needed', 'funded');
 
 create temp table fx as
@@ -143,9 +148,11 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, s
     ('business_funding', 'Funded far', '11111111-1111-1111-1111-111111111111', (fx.month_start - interval '1 month')::date,
      1000000, fx.today + 31),
     ('business_funding', 'Funded old', '11111111-1111-1111-1111-111111111111', fx.today - 100, 2000000, fx.today - 5),
-    ('personal_funding', 'Personal funded', '11111111-1111-1111-1111-111111111111', fx.today, 1000000, fx.today + 30)) v (pk, n, owner, funded_on, cents, check_on)
+    ('business_funding', 'Funded paid', '11111111-1111-1111-1111-111111111111', fx.today - 100, 3000000, null),
+    ('personal_funding', 'Personal funded', '11111111-1111-1111-1111-111111111111', fx.today, 1000000, fx.today + 30),
+    ('sales', 'Sales won', '44444444-4444-4444-4444-444444444444', fx.today, 9999900, fx.today + 1)) v (pk, n, owner, funded_on, cents, check_on)
   join pipelines p on p.client_id = fx.a and p.key = v.pk
-  join pipeline_stages s on s.pipeline_id = p.id and s.key = 'funded'
+  join pipeline_stages s on s.pipeline_id = p.id and s.kind = 'won'
   join contacts c on c.client_id = fx.a;
 select set_config('trifecta.marking_funded', '', true);
 set local session_replication_role = replica;
@@ -171,14 +178,26 @@ insert into submissions (client_id, opportunity_id, lender_id, product, status, 
   from (values ('Submitted', 'Alpha Capital', 'submitted', null, interval '2 days', null::interval),
                ('Funded now', 'Alpha Capital', 'funded', null, interval '20 days', interval '18 days'),
                ('Funded old', 'Alpha Capital', 'funded', null, interval '110 days', interval '108 days'),
+               ('Funded now', 'Gamma Lending', 'funded', null, interval '15 days', interval '14 days'),
+               ('Funded paid', 'Beta Funding', 'funded', null, interval '105 days', interval '104 days'),
                ('Deciding', 'Alpha Capital', 'declined', 'credit', interval '5 days', interval '1 day'),
                ('Accepted', 'Alpha Capital', 'withdrawn', null, interval '6 days', null),
                ('Funded last month', 'Beta Funding', 'funded', null, interval '40 days', interval '39 days'),
                ('Accepted', 'Beta Funding', 'accepted', null, interval '6 days', interval '3 days'),
                ('Personal deciding', 'Beta Funding', 'offer', null, interval '3 days', interval '2 days'),
-               ('Matching', 'Omega Gone', 'submitted', null, interval '1 day', null),
+               ('Matching', 'Omega Gone', 'stips_requested', null, interval '1 day', interval '12 hours'),
                ('Matching', 'Beta Funding', 'packaged', null, null, null)) v (deal, lender, st, code, sent, decided)
   join opportunities o on o.name = v.deal
+  join lenders l on l.client_id = o.client_id and l.name = v.lender;
+-- a later submission of a funded file that did not fund it (before every period), so the renewal names the lender that funded it
+insert into submissions (client_id, opportunity_id, lender_id, product, status, decline_code, submitted_at, decided_at, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', 'declined', 'credit', now() - interval '109 days', now() - interval '108 days', '{}'
+  from opportunities o join lenders l on l.client_id = o.client_id and l.name = 'Alpha Capital' where o.name = 'Funded last month';
+-- the scorecard's first day on A's calendar: sent at 00:30 on it counts, at 23:30 the day before does not
+insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', 'submitted', (fx.today - v.back + v.at) at time zone 'America/New_York', '{}'
+  from fx cross join (values ('Omega Gone', 108, time '00:30'), ('Gamma Lending', 109, time '23:30')) v (lender, back, at)
+  join opportunities o on o.name = 'Docs seven'
   join lenders l on l.client_id = o.client_id and l.name = v.lender;
 insert into commissions (client_id, opportunity_id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawed_back_cents,
                          clawed_back_on, clawback_reason)
@@ -187,8 +206,9 @@ insert into commissions (client_id, opportunity_id, lender_id, expected_cents, d
   from fx
   cross join (values ('Funded now', 'Alpha Capital', 120000, -20, -3, null::bigint, null::int, null::bigint, null::int, null),
                      ('Funded last month', 'Beta Funding', 75000, -30, -23, 50000, -10, 20000, -5, 'Client paid off early'),
-                     ('Funded far', 'Gamma Lending', null, null, null, null, null, null, null, null),
+                     ('Funded far', 'Gamma Lending', null, -40, -33, null, null, null, null, null),
                      ('Funded old', 'Alpha Capital', 60000, -36, -29, null, null, null, null, null),
+                     ('Funded paid', 'Beta Funding', 40000, -70, -63, 40000, -60, null, null, null),
                      ('Personal funded', 'Beta Funding', 30000, 10, 17, null, null, null, null, null)) v (deal, lender, expected, due, late, received,
                                                                                                     received_back, clawed, clawed_back, reason)
   join opportunities o on o.name = v.deal
@@ -205,12 +225,12 @@ insert into tasks (client_id, opportunity_id, title, done_at)
   join opportunities o on o.name = v.deal;
 insert into client_messages (client_id, contact_id, opportunity_id, template, content_class, fallback_title, due_at, status, task_id)
   select o.client_id, o.contact_id, o.id, 'status_update', 'status', 'Send the client: ' || o.name, now(), v.st,
-         (select t.id from tasks t where t.opportunity_id = o.id and v.st = 'task')
+         (select t.id from tasks t where t.opportunity_id = o.id)
   from (values ('Docs stuck', 'task'), ('Review stuck', 'task'), ('Deciding', 'task'), ('Deciding', 'sent')) v (deal, st)
   join opportunities o on o.name = v.deal;
 
--- B's 1,001 open files and 1,001 funded ones with their commissions, and the background: twenty clients of agency 2 with 1,000 open files,
--- 500 funded ones and their commissions each (plain rows, written with the triggers off), then the planner's statistics
+-- B's 1,001 open files and 1,001 funded ones with their commissions, and the background: a hundred clients of agency 2 with 800 open files,
+-- 200 funded ones and their commissions each (plain rows, written with the triggers off), then the planner's statistics
 set local session_replication_role = replica;
 insert into lenders (client_id, name, class, status) select c.id, 'Lender of ' || c.name, 'term', 'active' from clients c where c.name = 'B' or c.name like 'BG%';
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status, closed_at, custom)
@@ -221,7 +241,7 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, s
   join pipelines p on p.client_id = c.id and p.key = 'business_funding'
   join pipeline_stages s on s.pipeline_id = p.id
   join contacts k on k.client_id = c.id
-  cross join lateral generate_series(1, case when c.name = 'B' then 1001 when s.kind = 'won' then 500 else 1000 end) g
+  cross join lateral generate_series(1, case when c.name = 'B' then 1001 when s.kind = 'won' then 200 else 800 end) g
   where c.name = 'B' or c.name like 'BG%';
 insert into commissions (client_id, opportunity_id, lender_id, expected_cents, due_on, late_on)
   select o.client_id, o.id, l.id, 100, current_date + 30, current_date + 37
@@ -311,7 +331,7 @@ select pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2');
 select throws_ok($$ select public.funding_hq_route((select a from fx)) $$, '42501', null, 'another agency''s owner reads no route');
 select throws_ok($$ select public.funding_hq_money((select a from fx), (select month_start from fx), (select today from fx)) $$, '42501', null,
   'another agency''s owner reads no money');
-select throws_ok($$ select public.funding_scorecard((select a from fx), (select today - 60 from fx), (select today from fx)) $$, '42501', null,
+select throws_ok($$ select public.funding_scorecard((select a from fx), (select today - 108 from fx), (select today from fx)) $$, '42501', null,
   'another agency''s owner reads no scorecard');
 reset role;
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1');
@@ -321,7 +341,7 @@ select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 select throws_ok($$ select public.funding_hq_route((select n from fx)) $$, 'PL001', null, 'a plan without the lender hub has no route');
 select throws_ok($$ select public.funding_hq_money((select n from fx), (select month_start from fx), (select today from fx)) $$, 'PL001', null,
   'a plan without the lender hub has no commissions');
-select throws_ok($$ select public.funding_scorecard((select n from fx), (select today - 60 from fx), (select today from fx)) $$, 'PL001', null,
+select throws_ok($$ select public.funding_scorecard((select n from fx), (select today - 108 from fx), (select today from fx)) $$, 'PL001', null,
   'a plan without the lender hub has no scorecard');
 select throws_ok($$ select public.funding_hq_route((select k from fx)) $$, '22023', null, 'a client on another pack has no Funding HQ');
 select throws_ok($$ select public.funding_hq_money((select a from fx), (select today from fx), (select today - 1 from fx)) $$, '22023', null,
@@ -416,44 +436,46 @@ reset role;
 -- ---------------------------------------------------------------- the money (bar c): by the month the files funded
 
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
-create temp table money_m as select public.funding_hq_money((select a from fx), (select (month_start - interval '1 month')::date from fx),
+create temp table money_m as select public.funding_hq_money((select a from fx), (select (month_start - interval '2 months')::date from fx),
                                                             (select today from fx)) as v;
 reset role;
 select is((select v -> 'months' from money_m),
   jsonb_build_array(
+    jsonb_build_object('month', (select to_char(month_start - interval '2 months', 'YYYY-MM') from fx), 'files', 0, 'funded_cents', 0, 'promised_cents', 0,
+                       'not_stated', 0, 'paid_cents', 0, 'late_files', 0, 'late_cents', 0, 'clawback_cents', 0, 'not_due_cents', 0),
     jsonb_build_object('month', (select to_char(month_start - 1, 'YYYY-MM') from fx), 'files', 2, 'funded_cents', 3500000, 'promised_cents', 75000,
                        'not_stated', 1, 'paid_cents', 50000, 'late_files', 0, 'late_cents', 0, 'clawback_cents', 20000, 'not_due_cents', 0),
     jsonb_build_object('month', (select to_char(today, 'YYYY-MM') from fx), 'files', 2, 'funded_cents', 5000000, 'promised_cents', 150000,
                        'not_stated', 0, 'paid_cents', 0, 'late_files', 1, 'late_cents', 120000, 'clawback_cents', 0, 'not_due_cents', 30000)),
-  'each month of the period, by the month the files funded: funded, promised, not stated, paid, late, clawbacks, not due');
+  'each month of the period, one with no file too, by the month the files funded: funded, promised, not stated, paid, late, clawbacks, not due; funding pipelines only');
 select is((select v -> 'to_invoice' from money_m), '{"files": 2, "cents": 147000}', 'fees still to invoice, of the files funded in the period');
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
-select is(public.funding_hq_money((select a from fx), (select (month_start - interval '1 month')::date from fx), (select today from fx)),
+select is(public.funding_hq_money((select a from fx), (select (month_start - interval '2 months')::date from fx), (select today from fx)),
   (select v from money_m), 'staff with the money grant read the same');
 reset role;
 
 -- ---------------------------------------------------------------- the scorecard (bar d): per lender, over the submissions sent in the period
 
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
-create temp table card_m as select public.funding_scorecard((select a from fx), (select today - 60 from fx), (select today from fx)) as v;
+create temp table card_m as select public.funding_scorecard((select a from fx), (select today - 108 from fx), (select today from fx)) as v;
 reset role;
 select is((select v -> 'lenders' from card_m),
   jsonb_build_array(
     jsonb_build_object('lender_id', (select id from lenders where name = 'Alpha Capital'), 'name', 'Alpha Capital', 'status', 'active', 'sent', 3, 'approved', 1,
                        'median_days_to_decision', 3.0, 'funded_files', 1, 'funded_cents', 4000000, 'promised_cents', 120000, 'not_stated', 0,
                        'paid_cents', 0, 'late_files', 1, 'late_cents', 120000, 'short_files', 0, 'short_cents', 0, 'clawback_cents', 0),
-    jsonb_build_object('lender_id', (select id from lenders where name = 'Beta Funding'), 'name', 'Beta Funding', 'status', 'active', 'sent', 3, 'approved', 3,
-                       'median_days_to_decision', 1.0, 'funded_files', 1, 'funded_cents', 2500000, 'promised_cents', 75000, 'not_stated', 0,
-                       'paid_cents', 50000, 'late_files', 0, 'late_cents', 0, 'short_files', 1, 'short_cents', 25000, 'clawback_cents', 20000),
-    jsonb_build_object('lender_id', (select id from lenders where name = 'Gamma Lending'), 'name', 'Gamma Lending', 'status', 'active', 'sent', 0, 'approved', 0,
-                       'median_days_to_decision', null, 'funded_files', 0, 'funded_cents', 0, 'promised_cents', 0, 'not_stated', 0,
+    jsonb_build_object('lender_id', (select id from lenders where name = 'Beta Funding'), 'name', 'Beta Funding', 'status', 'active', 'sent', 4, 'approved', 4,
+                       'median_days_to_decision', 1.0, 'funded_files', 2, 'funded_cents', 5500000, 'promised_cents', 115000, 'not_stated', 0,
+                       'paid_cents', 90000, 'late_files', 0, 'late_cents', 0, 'short_files', 1, 'short_cents', 25000, 'clawback_cents', 20000),
+    jsonb_build_object('lender_id', (select id from lenders where name = 'Gamma Lending'), 'name', 'Gamma Lending', 'status', 'active', 'sent', 1, 'approved', 1,
+                       'median_days_to_decision', 1.0, 'funded_files', 1, 'funded_cents', 4000000, 'promised_cents', 0, 'not_stated', 0,
                        'paid_cents', 0, 'late_files', 0, 'late_cents', 0, 'short_files', 0, 'short_cents', 0, 'clawback_cents', 0),
-    jsonb_build_object('lender_id', (select id from lenders where name = 'Omega Gone'), 'name', 'Omega Gone', 'status', 'offboarded', 'sent', 1, 'approved', 0,
+    jsonb_build_object('lender_id', (select id from lenders where name = 'Omega Gone'), 'name', 'Omega Gone', 'status', 'offboarded', 'sent', 2, 'approved', 0,
                        'median_days_to_decision', null, 'funded_files', 0, 'funded_cents', 0, 'promised_cents', 0, 'not_stated', 0,
                        'paid_cents', 0, 'late_files', 0, 'late_cents', 0, 'short_files', 0, 'short_cents', 0, 'clawback_cents', 0)),
-  'per lender (active and paused ones, and any sent to): sent (not withdrawn, not packaged), approved, median days to decision, funded, and the commissions of what funded');
+  'per lender (active and paused ones, and any sent to), on A''s calendar: sent (not withdrawn, not packaged), approved, median days to decision, funded, and that lender''s commissions on what funded');
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
-select is(public.funding_scorecard((select a from fx), (select today - 60 from fx), (select today from fx)) -> 'lenders',
+select is(public.funding_scorecard((select a from fx), (select today - 108 from fx), (select today from fx)) -> 'lenders',
   (select jsonb_agg(x - array['funded_cents', 'promised_cents', 'not_stated', 'paid_cents', 'late_files', 'late_cents', 'short_files', 'short_cents', 'clawback_cents'])
    from card_m, jsonb_array_elements(v -> 'lenders') x),
   'staff without the money grant: the same rows with no funded dollars and no commission column, absent and not null');
@@ -468,16 +490,18 @@ select is((select jsonb_build_object('files', m -> 'files', 'promised', m -> 'pr
            from jsonb_array_elements(public.funding_hq_money((select b from fx), (now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date) -> 'months') m),
   '{"files": 1001, "promised": 100100, "funded": 1001000}', 'every one of 1,001 funded files and their commissions is counted');
 reset role;
-select ok(position('Seq Scan' in pg_temp.plan(format($q$
+select doesnt_match(pg_temp.plan(format($q$
   select o.id from public.opportunities o join public.pipeline_stages s on s.id = o.stage_id join public.pipelines p on p.id = s.pipeline_id
-  where o.client_id = %s and o.status = 'open' and p.client_id = %s and p.key in ('business_funding', 'personal_funding') $q$, (select b from fx), (select b from fx)))) = 0,
-  'deals by client, status and stage: no sequential scan among 32,000 deals');
-select ok(position('Seq Scan' in pg_temp.plan(format($q$
+  where o.client_id = %s and o.status = 'open' and p.client_id = %s and p.key in ('business_funding', 'personal_funding') $q$, (select b from fx), (select b from fx))),
+  'Seq Scan on opportunities',
+  'deals by client, status and stage: read through an index among 102,000 deals (pipelines and stages are small enough to scan)');
+select doesnt_match(pg_temp.plan(format($q$
   select k.id from public.opportunities o join public.pipelines p on p.id = o.pipeline_id
   join public.commissions k on k.client_id = o.client_id and k.opportunity_id = o.id
   where o.client_id = %s and o.status = 'won' and p.client_id = %s and p.key in ('business_funding', 'personal_funding')
-    and private.funding_custom_date(o.custom, 'funded_on') between current_date - 30 and current_date $q$, (select b from fx), (select b from fx)))) = 0,
-  'commissions by client and funded date: no sequential scan among 11,000 commissions');
+    and private.funding_custom_date(o.custom, 'funded_on') between current_date - 30 and current_date $q$, (select b from fx), (select b from fx))),
+  'Seq Scan on (opportunities|commissions)',
+  'commissions by client and funded date: deals and commissions read through indexes among 21,000 commissions');
 
 select * from finish();
 rollback;

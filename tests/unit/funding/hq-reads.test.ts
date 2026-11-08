@@ -173,8 +173,9 @@ describe("needs you", () => {
   });
 
   test("without the money grant there is no late commission to show, and nothing waiting is nothing", () => {
-    const { late_commissions: _late, ...noMoney } = busy;
-    expect(hqNeeds(7, { ...noMoney, money: false }).map((n) => n.kind)).not.toContain("payment_problem");
+    const noMoney: HqRoute = { ...busy, money: false, funded_month: { files: 0 } };
+    delete noMoney.late_commissions;
+    expect(hqNeeds(7, noMoney).map((n) => n.kind)).not.toContain("payment_problem");
     expect(hqNeeds(7, empty)).toEqual([]);
   });
 

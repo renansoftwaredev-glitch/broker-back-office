@@ -23,7 +23,8 @@ test("phases.ts gives each stage the fixture's phase", () => {
   for (const [pipeline, stages] of Object.entries(map)) {
     for (const [stage, phase] of Object.entries(stages)) expect(stagePhase(pipeline, stage), `${pipeline}/${stage}`).toBe(phase);
   }
-  const named = Object.entries(PHASE_STAGES).flatMap(([pipeline, phases]) =>
+  const all: Record<string, Record<string, readonly string[]>> = PHASE_STAGES;
+  const named = Object.entries(all).flatMap(([pipeline, phases]) =>
     Object.entries(phases).flatMap(([phase, stages]) => stages.map((stage) => [pipeline, stage, phase])),
   );
   expect(named.length).toBe(Object.values(map).flatMap((s) => Object.values(s).filter((p) => p !== null)).length);
