@@ -657,19 +657,7 @@ function ReplaceForm({
 // ---------------------------------------------------------------- a grant, and its revocation (FR25)
 
 function GrantItem({ grant }: { grant: GrantRow }) {
-  const router = useRouter();
-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const [status, setStatus] = useState("");
   const label = AUTH_KIND_LABELS[grant.kind];
-
-  async function onRevoke(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const note = String(new FormData(event.currentTarget).get(`revoke_note_${grant.id}`) ?? "");
-    if (!(await submit(() => revokeAuthorization({ id: grant.id, note })))) return;
-    setStatus("Revocation recorded.");
-    router.refresh();
-  }
-
   return (
     <li className="flex flex-col gap-2 text-sm">
       <div className="flex flex-wrap justify-between gap-x-3">
@@ -678,12 +666,33 @@ function GrantItem({ grant }: { grant: GrantRow }) {
           Given {grant.given} · {grant.inForce ? "In force" : "No longer in force"}
         </span>
       </div>
+      <RevokeGrant id={grant.id} label={label} inForce={grant.inForce} />
+    </li>
+  );
+}
+
+/** Record the client's revocation of one grant: in this list, and on a funding contact's consent card (Task F1-7b). */
+export function RevokeGrant({ id, label, inForce }: { id: number; label: string; inForce: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+
+  async function onRevoke(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const note = String(new FormData(event.currentTarget).get(`revoke_note_${id}`) ?? "");
+    if (!(await submit(() => revokeAuthorization({ id, note })))) return;
+    setStatus("Revocation recorded.");
+    router.refresh();
+  }
+
+  return (
+    <>
       {/* FR25: only a grant in force is revoked; revoking a withdrawn one would also withdraw any grant given since */}
-      {grant.inForce && (
+      {inForce && (
         <Collapsible flat title="Revoke">
           <form ref={formRef} method="post" onSubmit={onRevoke} noValidate className="flex flex-col gap-2">
             <p>Record this when the client withdraws it. To agree again, the client uses a new link.</p>
-            <TextField label={`Note on revoking ${label} (optional)`} id={`revoke_note_${grant.id}`} maxLength={300} error={fieldErrors.note} />
+            <TextField label={`Note on revoking ${label} (optional)`} id={`revoke_note_${id}`} maxLength={300} error={fieldErrors.note} />
             <div>
               <Button type="submit" variant="outline" disabled={busy}>
                 Record the revocation
@@ -692,10 +701,10 @@ function GrantItem({ grant }: { grant: GrantRow }) {
           </form>
         </Collapsible>
       )}
-      <FormError id={`grant-${grant.id}-error`} message={error && !fieldErrors.note ? error : null} />
+      <FormError id={`grant-${id}-error`} message={error && !fieldErrors.note ? error : null} />
       <p role="status">
         {status}
       </p>
-    </li>
+    </>
   );
 }

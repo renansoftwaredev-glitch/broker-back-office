@@ -40,15 +40,17 @@ export function openModal(dialog: RefObject<HTMLDialogElement | null>) {
 
 /**
  * A native modal dialog (focus stays inside it; Escape closes it; it gives focus back to what opened it), with a title, an optional line
- * under it and a Close button. `dialog`: the ref the opener calls showModal() on.
+ * under it and a Close button. `dialog`: the ref the opener calls showModal() on. `busy`: while an action runs, Escape and Close leave it
+ * open, so the action's answer lands in it (Task F1-7b, C426).
  */
-export function Modal({ dialog, title, sub, children, onClose, wide = false }: {
+export function Modal({ dialog, title, sub, children, onClose, wide = false, busy = false }: {
   dialog: RefObject<HTMLDialogElement | null>;
   title: string;
   sub?: ReactNode;
   children: ReactNode;
   onClose?: () => void;
   wide?: boolean;
+  busy?: boolean;
 }) {
   const id = useId();
   return (
@@ -57,6 +59,9 @@ export function Modal({ dialog, title, sub, children, onClose, wide = false }: {
       aria-labelledby={`${id}-title`}
       aria-describedby={sub ? `${id}-sub` : undefined}
       onClose={onClose}
+      onCancel={(event) => {
+        if (busy) event.preventDefault();
+      }}
       className={cn(
         "m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1rem)] overflow-y-auto rounded-lg border bg-popover p-0 text-left text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]",
         wide ? "max-w-xl" : "max-w-lg",
@@ -67,7 +72,7 @@ export function Modal({ dialog, title, sub, children, onClose, wide = false }: {
           <h2 id={`${id}-title`} className="font-heading text-xl leading-7 font-semibold [overflow-wrap:anywhere]">{title}</h2>
           {sub && <div id={`${id}-sub`} className="meta">{sub}</div>}
         </div>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" title="Close" onClick={() => dialog.current?.close()}>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" title="Close" disabled={busy} onClick={() => dialog.current?.close()}>
           <X aria-hidden="true" />
         </Button>
       </div>

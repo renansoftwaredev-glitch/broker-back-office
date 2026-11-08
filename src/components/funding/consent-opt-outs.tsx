@@ -18,7 +18,8 @@ export type OptOutItem = { key: OptOutKey; words: OptOutWords; done: string | nu
 // stops (a mis-click would stop a client's texts or lender sharing at once, ruling EN660); Cancel and Escape give focus back to its button.
 // Once recorded, the card is read again, so the new state shows, and focus moves to the line that says it (the button is gone then).
 // A refusal shows its message in the dialog, and the card is read again too: what was recorded before a refusal stays (F1-1), so the card
-// shows what the database holds (review M1). An opt-out already in force shows its words instead of a button.
+// shows what the database holds (review M1). An opt-out already in force shows its words instead of a button. While the action runs,
+// Escape, Close and Cancel leave the dialog open (Task F1-7b, C426); should it close anyway, a refusal shows on the card instead.
 export function ConsentOptOuts({ contactId, items }: { contactId: number; items: OptOutItem[] }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -26,6 +27,7 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
   const [chosen, setChosen] = useState<OptOutItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null); // a refusal that came once the dialog had closed
   const [status, setStatus] = useState("");
 
   function ask(item: OptOutItem) {
@@ -33,9 +35,12 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
     flushSync(() => {
       setChosen(item);
       setError(null);
+      setRefused(null);
     });
     dialog.current?.showModal();
   }
+
+  const fail = (message: string) => (dialog.current?.open ? setError(message) : setRefused(message));
 
   // Closed after a refusal partway, its button may be gone (that opt-out is in force now): focus goes to the line that says so
   function closed() {
@@ -53,14 +58,14 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
     try {
       const result = await ACTIONS[chosen.key](contactId);
       if (!result.ok) {
-        setError(result.error);
+        fail(result.error);
         return;
       }
       dialog.current?.close();
       setStatus(chosen.words.done);
       said.current?.focus();
     } catch {
-      setError("Could not reach the server. Check your connection and try again.");
+      fail("Could not reach the server. Check your connection and try again.");
     } finally {
       setBusy(false);
       router.refresh();
@@ -87,7 +92,8 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
       <p ref={said} role="status" tabIndex={-1} className="text-sm">
         {status}
       </p>
-      <Modal dialog={dialog} title={chosen?.words.title ?? ""} sub={chosen?.words.body} onClose={closed}>
+      <FormError id="opt-out-refused" message={refused} />
+      <Modal dialog={dialog} title={chosen?.words.title ?? ""} sub={chosen?.words.body} onClose={closed} busy={busy}>
         <div className="flex flex-col gap-3 px-5 pb-5 max-md:px-4">
           <FormError id="opt-out-error" message={error} />
           <div className="flex flex-wrap justify-end gap-2">

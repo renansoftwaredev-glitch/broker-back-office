@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Collapsible } from "@/components/collapsible";
 import { Details } from "@/components/contact-sections";
 import { ConsentOptOuts } from "@/components/funding/consent-opt-outs";
+import { RevokeGrant } from "@/components/funding/link-panel";
 import { type ConsentState, consentLines, doneLine, OPT_OUT_KEYS, optOutsDone, optOutWords, scopeWords } from "@/components/funding/consent-words";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import type { FundingConsents } from "@/lib/data/funding-consents";
@@ -12,11 +13,13 @@ const TONE: Record<ConsentState, ChipTone> = { Agreed: "success", Stopped: "warn
 export type ShownText = { title: string; body: string };
 
 // The "Consent and permissions" card on a funding client's contact page (Task F1-7, funding spec §7): for each channel and purpose the
-// consent in force, since when, how and the evidence; then every permission the contact gave, with its scope in words (§7.4), the text's
-// version, given on, revoked on, and the text exactly as they were shown it; then the four opt-outs. Read with the member's own session
+// consent in force, since when, how and the evidence; then the contact's other rules (Task F1-7b: the consent history, Record consent and
+// Do not disturb, which the page's Contact rules holds for other packs); then every permission the contact gave, with its scope in words
+// (§7.4), the text's version, given on, revoked on, the text exactly as they were shown it, and Revoke while it is in force (Task F1-7b:
+// the page's Authorizations given list is not drawn for a funding contact); then the four opt-outs. Read with the member's own session
 // (loadFundingConsents). Every member who reaches this page may use the opt-outs: the actions check only the session, access to the client
 // and MFA, as the page does. A server component: a fee line left out for a member without money access never reaches the browser.
-export function ConsentCard({ contactId, name, business, money, lenders, timeZone, ledger, dnd, texts }: {
+export function ConsentCard({ contactId, name, business, money, lenders, timeZone, ledger, dnd, texts, rules }: {
   contactId: number;
   name: string;
   business: string;
@@ -26,6 +29,7 @@ export function ConsentCard({ contactId, name, business, money, lenders, timeZon
   ledger: FundingConsents;
   dnd: string[]; // the channels Do not disturb is on for
   texts: Map<number, ShownText>;
+  rules: ReactNode; // the consent history, Record consent and Do not disturb, drawn by the page
 }) {
   const when = (iso: string) => formatDateTime(iso, timeZone);
   const done = optOutsDone(ledger.consents, dnd, ledger.authorizations);
@@ -51,6 +55,8 @@ export function ConsentCard({ contactId, name, business, money, lenders, timeZon
           </li>
         ))}
       </ul>
+      {/* the rules' buttons are phone action buttons here: 44 px tall (§17.7), as the opt-outs' */}
+      <div className="flex flex-col gap-3 max-md:[&_button]:h-11">{rules}</div>
 
       <h3 className="border-t pt-4 text-sm font-semibold">Permissions given</h3>
       {ledger.authorizations.length === 0 ? (
@@ -94,6 +100,9 @@ export function ConsentCard({ contactId, name, business, money, lenders, timeZon
                     </article>
                   </Collapsible>
                 )}
+                <div className="flex flex-col gap-2 text-sm max-md:[&_button]:h-11">
+                  <RevokeGrant id={grant.id} label={grant.label} inForce={grant.inForce} />
+                </div>
               </li>
             );
           })}

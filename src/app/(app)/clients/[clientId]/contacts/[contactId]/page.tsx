@@ -69,13 +69,16 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   // The vault belongs to the funding and credit-repair packs (spec 2026-10-09 section 6). Who uploaded each file shows as an email, from
   // the client's team. Every authorization the contact gave, so each can be revoked while in force, whatever deal it was given on (FR25),
   // and the contact's readiness checklist (Task 15). It needs only the client and the contact, so it runs beside the reads below; a
-  // contact that is not found reads none of it.
+  // contact that is not found reads none of it. A funding contact's authorizations are the consent card's (Task F1-7b): not read here,
+  // so no "Authorizations given" list repeats them.
   const vaultRead = Promise.all([getClient(clientId), contactRead]).then(([c, found]) =>
     isFundingPack(c.pack_key) && !found.error && found.data
       ? Promise.all([
           getClientPowers(clientId),
           getClientTeam(clientId),
-          supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+          c.pack_key === FUNDING_PACK
+            ? null
+            : supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
           loadReadiness(supabase, clientId, contactId, c.timezone),
         ])
       : null,
@@ -208,9 +211,38 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   };
 
   // Task 98-2b: the header holds what people come to do (Send a message, Add note, New task) and ⋮ (Edit contact, Change time zone, Delete
-  // contact). Two columns from 1280 px wide: the person on the left (details, contact rules, score, fields, and the funding record), the work
-  // on the right (activity, tasks, deals, invoices and the rest); one column below that. The DOM order is the visual order and the focus order.
+  // contact). Two columns from 1280 px wide: the person on the left (details, contact rules or a funding contact's consent card, score,
+  // fields, and the funding record), the work on the right (activity, tasks, deals, invoices and the rest); one column below that. The DOM
+  // order is the visual order and the focus order.
   const canPay = !isStatusOnly(client.pack_key) || clientPowers.money;
+  // what Contact rules holds after its consents in force, and a funding contact's consent card after its channels (Task F1-7b)
+  const contactRules = (
+    <>
+      {consentRows.length > inForce.length && (
+        <Collapsible flat title={`Consent history (${consentRows.length} entries)`}>
+          <ul className="flex flex-col gap-2 text-sm">
+            {consentRows.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="tabular-nums">{when(c.captured_at)}:</span>
+                <StatusBadge status={c.status} />
+                <span className="min-w-0 break-words">
+                  {c.channel} {c.purpose}
+                  {c.source ? `, source ${c.source}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Collapsible>
+      )}
+      <Collapsible flat title="Record consent">
+        <ConsentForm contactId={contactId} />
+      </Collapsible>
+      <section aria-labelledby="dnd-heading" className="mt-2 flex flex-col gap-3 border-t pt-4">
+        <h3 id="dnd-heading" className="text-sm font-semibold">Do not disturb</h3>
+        <ContactDnd contactId={contactId} switches={dnd} stop={stopNotes} emailNote={emailUnsubscribed(inForce, onDay)} />
+      </section>
+    </>
+  );
   const tagChips = contact.tags.length > 0 && (
     <span className="flex flex-wrap gap-1">
       {contact.tags.map((tag) => (
@@ -268,53 +300,9 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             />
           </Section>
 
-          {/* consent and Do not disturb in one card: what this person agreed to and what may not reach them (Task 98-2b) */}
-          <Section id="rules" title="Contact rules">
-            <h3 className="text-sm font-semibold">Consent</h3>
-            {inForce.length === 0 ? (
-              <p className="meta">No consent has been recorded for this contact.</p>
-            ) : (
-              <ul aria-label="Consent in force" className="flex flex-col divide-y text-sm">
-                {inForce.map((c) => (
-                  <li key={c.id} className="flex items-start justify-between gap-3 py-2 first:pt-0">
-                    <span className="min-w-0 [overflow-wrap:anywhere]">
-                      {CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}, {c.purpose}
-                      <span className="meta block">
-                        {c.source ? `${c.source} · ` : ""}
-                        {when(c.captured_at)}
-                      </span>
-                    </span>
-                    <StatusBadge status={c.status} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            {consentRows.length > inForce.length && (
-              <Collapsible flat title={`Consent history (${consentRows.length} entries)`}>
-                <ul className="flex flex-col gap-2 text-sm">
-                  {consentRows.map((c) => (
-                    <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="tabular-nums">{when(c.captured_at)}:</span>
-                      <StatusBadge status={c.status} />
-                      <span className="min-w-0 break-words">
-                        {c.channel} {c.purpose}
-                        {c.source ? `, source ${c.source}` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </Collapsible>
-            )}
-            <Collapsible flat title="Record consent">
-              <ConsentForm contactId={contactId} />
-            </Collapsible>
-            <section aria-labelledby="dnd-heading" className="mt-2 flex flex-col gap-3 border-t pt-4">
-              <h3 id="dnd-heading" className="text-sm font-semibold">Do not disturb</h3>
-              <ContactDnd contactId={contactId} switches={dnd} stop={stopNotes} emailNote={emailUnsubscribed(inForce, onDay)} />
-            </section>
-          </Section>
-
-          {consentPart && (
+          {/* Task F1-7b: a funding contact's consents and permissions show once, on the consent card, with every action Contact rules
+              holds (the consent history, Record consent, Do not disturb); every other contact keeps Contact rules as it was */}
+          {consentPart ? (
             <Section id="consent" title="Consent and permissions">
               <ConsentCard
                 contactId={contactId}
@@ -326,7 +314,32 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                 ledger={consentPart.ledger}
                 dnd={dndRows.map((d) => d.channel)}
                 texts={consentPart.texts}
+                rules={contactRules}
               />
+            </Section>
+          ) : (
+            // consent and Do not disturb in one card: what this person agreed to and what may not reach them (Task 98-2b)
+            <Section id="rules" title="Contact rules">
+              <h3 className="text-sm font-semibold">Consent</h3>
+              {inForce.length === 0 ? (
+                <p className="meta">No consent has been recorded for this contact.</p>
+              ) : (
+                <ul aria-label="Consent in force" className="flex flex-col divide-y text-sm">
+                  {inForce.map((c) => (
+                    <li key={c.id} className="flex items-start justify-between gap-3 py-2 first:pt-0">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        {CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}, {c.purpose}
+                        <span className="meta block">
+                          {c.source ? `${c.source} · ` : ""}
+                          {when(c.captured_at)}
+                        </span>
+                      </span>
+                      <StatusBadge status={c.status} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {contactRules}
             </Section>
           )}
 
@@ -370,6 +383,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             </Section>
           )}
 
+          {/* not read for a funding contact: its consent card lists every permission, with Revoke (Task F1-7b) */}
           {vault && authorizations && (
             <Section id="authorizations" title="Authorizations given">
               <AuthorizationsGiven
