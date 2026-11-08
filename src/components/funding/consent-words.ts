@@ -27,19 +27,37 @@ export function consentLines(consents: ConsentInForce[]): ConsentLine[] {
   });
 }
 
-const names = (value: unknown) => (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v.trim() !== "") ? value.join(", ") : null);
+export const NAMED_LENDER = "a named lender";
+const FEE_LINE = `${LINK_COPY.scopeFee}: `;
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const said = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
+
+// A lender grant's lenders: each by the name the client was shown (lender_names, matched to lender_ids as the link matches them), else as
+// the member reads it now, else "a named lender"; never the class sentence (review M2)
+function lenderNames(scope: Record<string, unknown>, lenders: ReadonlyMap<number, string>): string {
+  const ids = list(scope.lender_ids);
+  const shown = list(scope.lender_names);
+  const each =
+    ids.length > 0
+      ? ids.map((id, i) => (ids.length === shown.length ? said(shown[i]) : null) ?? (typeof id === "number" ? lenders.get(id) : undefined) ?? NAMED_LENDER)
+      : shown.map((name) => said(name) ?? NAMED_LENDER);
+  return each.length > 0 ? each.join(", ") : NAMED_LENDER;
+}
 
 /**
- * An authorization's scope in words. Sharing with lenders (§7.4): each lender by name for a lender grant, else "Business lenders <business>
- * chooses with you"; then, for every kind, the rest of the scope as the client's link said it (fail closed: a scope that cannot be said in
- * full adds nothing).
+ * An authorization's scope in words. Sharing with lenders (§7.4): "Business lenders <business> chooses with you" for a class grant (no
+ * lender named), each lender by name for a lender grant; then, for every kind, the rest of the scope as the client's link said it (fail
+ * closed: a scope that cannot be said in full adds nothing). The fee is money data: without money access its line says so, with no fee
+ * words (review I1, as the deal page hides it).
  */
-export function scopeWords(grant: Pick<GivenAuthorization, "kind" | "scope">, business: string): string[] {
+export function scopeWords(grant: Pick<GivenAuthorization, "kind" | "scope">, viewer: { business: string; money: boolean; lenders: ReadonlyMap<number, string> }): string[] {
   const view = describeScope(grant.scope, grant.kind);
-  const lines = view ? [...view.details, ...view.figures].map((l) => `${l.label}: ${l.value}`) : [];
+  const all = view ? [...view.details, ...view.figures].map((l) => `${l.label}: ${l.value}`) : [];
+  const lines = viewer.money ? all : all.map((l) => (l.startsWith(FEE_LINE) ? `${FEE_LINE}shown to people with money access` : l));
   if (grant.kind !== "data_sharing") return lines;
   const lenderLine = `${LINK_COPY.scopeLenderNames}: `;
-  return [names(grant.scope.lender_names) ?? `Business lenders ${business} chooses with you`, ...lines.filter((l) => !l.startsWith(lenderLine))];
+  const named = Object.hasOwn(grant.scope, "lender_ids") || Object.hasOwn(grant.scope, "lender_names");
+  return [named ? lenderNames(grant.scope, viewer.lenders) : `Business lenders ${viewer.business} chooses with you`, ...lines.filter((l) => !l.startsWith(lenderLine))];
 }
 
 export const OPT_OUT_KEYS = ["emails", "texts", "calls", "sharing"] as const;
@@ -60,6 +78,12 @@ export function optOutsDone(consents: ConsentInForce[], dnd: string[], authoriza
 }
 
 export type OptOutWords = { label: string; title: string; body: string; action: string; done: string };
+
+export const NO_SHARING = "No sharing with lenders was agreed.";
+
+/** The line an opt-out in force shows instead of its button: "stopped" only for what was given and ended (review M3). */
+export const doneLine = (key: OptOutKey, words: OptOutWords, authorizations: Pick<GivenAuthorization, "kind">[]): string =>
+  key === "sharing" && !authorizations.some((a) => a.kind === "data_sharing") ? NO_SHARING : words.done;
 
 /** Each opt-out's button, its confirm (what stops, in plain words) and the line after it is recorded. */
 export function optOutWords(key: OptOutKey, name: string): OptOutWords {

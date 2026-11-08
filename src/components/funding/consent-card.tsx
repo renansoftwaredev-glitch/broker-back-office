@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Collapsible } from "@/components/collapsible";
 import { Details } from "@/components/contact-sections";
 import { ConsentOptOuts } from "@/components/funding/consent-opt-outs";
-import { type ConsentState, consentLines, OPT_OUT_KEYS, optOutsDone, optOutWords, scopeWords } from "@/components/funding/consent-words";
+import { type ConsentState, consentLines, doneLine, OPT_OUT_KEYS, optOutsDone, optOutWords, scopeWords } from "@/components/funding/consent-words";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import type { FundingConsents } from "@/lib/data/funding-consents";
 import { formatDateTime, humanize } from "@/lib/format";
@@ -15,11 +15,13 @@ export type ShownText = { title: string; body: string };
 // consent in force, since when, how and the evidence; then every permission the contact gave, with its scope in words (§7.4), the text's
 // version, given on, revoked on, and the text exactly as they were shown it; then the four opt-outs. Read with the member's own session
 // (loadFundingConsents). Every member who reaches this page may use the opt-outs: the actions check only the session, access to the client
-// and MFA, as the page does.
-export function ConsentCard({ contactId, name, business, timeZone, ledger, dnd, texts }: {
+// and MFA, as the page does. A server component: a fee line left out for a member without money access never reaches the browser.
+export function ConsentCard({ contactId, name, business, money, lenders, timeZone, ledger, dnd, texts }: {
   contactId: number;
   name: string;
   business: string;
+  money: boolean; // the member's money power (client_powers): the fee shows only with it
+  lenders: ReadonlyMap<number, string>; // the names of the lenders the grants name by id, as the member reads them
   timeZone: string;
   ledger: FundingConsents;
   dnd: string[]; // the channels Do not disturb is on for
@@ -56,7 +58,7 @@ export function ConsentCard({ contactId, name, business, timeZone, ledger, dnd, 
       ) : (
         <ul aria-label="Permissions given" className="flex flex-col divide-y">
           {ledger.authorizations.map((grant) => {
-            const scope = scopeWords(grant, business);
+            const scope = scopeWords(grant, { business, money, lenders });
             const text = grant.textId === null ? undefined : texts.get(grant.textId);
             const version = grant.version === null ? "Not recorded" : `Version ${grant.version}`;
             return (
@@ -88,7 +90,7 @@ export function ConsentCard({ contactId, name, business, timeZone, ledger, dnd, 
                   <Collapsible flat title={`The text as shown, version ${grant.version}`} label={`The text as shown, version ${grant.version}, ${grant.label}, given ${when(grant.givenOn)}`}>
                     <article className="flex flex-col gap-1 text-sm">
                       <p className="font-medium [overflow-wrap:anywhere]">{text.title}</p>
-                      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text.body}</p>
+                      <p className="whitespace-pre-line [overflow-wrap:anywhere]">{text.body}</p>
                     </article>
                   </Collapsible>
                 )}
@@ -98,7 +100,13 @@ export function ConsentCard({ contactId, name, business, timeZone, ledger, dnd, 
         </ul>
       )}
 
-      <ConsentOptOuts contactId={contactId} items={OPT_OUT_KEYS.map((key) => ({ key, words: optOutWords(key, name), done: done[key] }))} />
+      <ConsentOptOuts
+        contactId={contactId}
+        items={OPT_OUT_KEYS.map((key) => {
+          const words = optOutWords(key, name);
+          return { key, words, done: done[key] ? doneLine(key, words, ledger.authorizations) : null };
+        })}
+      />
     </>
   );
 }

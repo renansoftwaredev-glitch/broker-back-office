@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Modal } from "@/components/calendars/shared";
 import type { OptOutKey, OptOutWords } from "@/components/funding/consent-words";
 import { FormError } from "@/components/text-field";
@@ -11,12 +12,13 @@ import { stopCalls, stopFundingEmails, stopSharing, stopTexts } from "@/lib/acti
 const ACTIONS = { emails: stopFundingEmails, texts: stopTexts, calls: stopCalls, sharing: stopSharing } as const;
 const PHONE = "max-md:h-11 max-md:w-full"; // a phone action button is 44 px tall
 
-export type OptOutItem = { key: OptOutKey; words: OptOutWords; done: boolean };
+export type OptOutItem = { key: OptOutKey; words: OptOutWords; done: string | null }; // done: the line shown instead of its button
 
 // The consent card's four opt-outs (Task F1-7, funding spec §7.2), on F1-1's actions. Each asks first in a modal dialog that says what
 // stops (a mis-click would stop a client's texts or lender sharing at once, ruling EN660); Cancel and Escape give focus back to its button.
 // Once recorded, the card is read again, so the new state shows, and focus moves to the line that says it (the button is gone then).
-// A refusal shows its message in the dialog. An opt-out already in force shows its words instead of a button.
+// A refusal shows its message in the dialog, and the card is read again too: what was recorded before a refusal stays (F1-1), so the card
+// shows what the database holds (review M1). An opt-out already in force shows its words instead of a button.
 export function ConsentOptOuts({ contactId, items }: { contactId: number; items: OptOutItem[] }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -27,9 +29,21 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
   const [status, setStatus] = useState("");
 
   function ask(item: OptOutItem) {
-    setChosen(item);
-    setError(null);
+    // the title and what stops are in the dialog before it opens, so a screen reader says them as it opens (review M4)
+    flushSync(() => {
+      setChosen(item);
+      setError(null);
+    });
     dialog.current?.showModal();
+  }
+
+  // Closed after a refusal partway, its button may be gone (that opt-out is in force now): focus goes to the line that says so
+  function closed() {
+    const now = items.find((i) => i.key === chosen?.key)?.done;
+    if (now && (document.activeElement === null || document.activeElement === document.body)) {
+      setStatus(now);
+      said.current?.focus();
+    }
   }
 
   async function confirm() {
@@ -45,11 +59,11 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
       dialog.current?.close();
       setStatus(chosen.words.done);
       said.current?.focus();
-      router.refresh();
     } catch {
       setError("Could not reach the server. Check your connection and try again.");
     } finally {
       setBusy(false);
+      router.refresh();
     }
   }
 
@@ -60,8 +74,8 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
       <ul aria-label="Opt-outs" className="flex flex-wrap gap-2">
         {items.map((item) => (
           <li key={item.key} className="max-md:w-full">
-            {item.done ? (
-              <span className="inline-flex min-h-9 items-center text-sm text-muted-foreground">{item.words.done}</span>
+            {item.done !== null ? (
+              <span className="inline-flex min-h-9 items-center text-sm text-muted-foreground">{item.done}</span>
             ) : (
               <Button type="button" variant="outline" className={PHONE} onClick={() => ask(item)}>
                 {item.words.label}
@@ -73,9 +87,8 @@ export function ConsentOptOuts({ contactId, items }: { contactId: number; items:
       <p ref={said} role="status" tabIndex={-1} className="text-sm">
         {status}
       </p>
-      <Modal dialog={dialog} title={chosen?.words.title ?? ""}>
+      <Modal dialog={dialog} title={chosen?.words.title ?? ""} sub={chosen?.words.body} onClose={closed}>
         <div className="flex flex-col gap-3 px-5 pb-5 max-md:px-4">
-          <p className="text-sm">{chosen?.words.body}</p>
           <FormError id="opt-out-error" message={error} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" className={PHONE} disabled={busy} onClick={() => dialog.current?.close()}>

@@ -6,7 +6,7 @@ import { fundingFooter } from "@/lib/funding/footer";
 export type FooterFields = { legal_name: string; dba: string; address: string; phone: string };
 
 // I7 (ruling EN660): with no address a marketing email is refused and any other goes without the line
-export const FOOTER_WARNING = "Add the business address: until then, funding marketing emails will not go, and other funding emails go without this line.";
+export const FOOTER_WARNING = "Add the business address: until then, funding marketing emails will not go, and other funding emails go without a footer line.";
 
 /** The line, or null with no address (the warning shows then). */
 export const footerPreview = (f: FooterFields, client: { name: string; locationPhone: string | null }): string | null =>

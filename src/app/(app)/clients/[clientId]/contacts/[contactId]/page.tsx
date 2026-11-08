@@ -82,13 +82,18 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   );
 
   // Task F1-7: the "Consent and permissions" card, for a funding client's contact only: its consents and the permissions it gave
-  // (loadFundingConsents), and the texts it was shown, read with the member's own session
+  // (loadFundingConsents), the texts it was shown and the lenders its sharing grants name by id (fix round 1, M2), read with the member's
+  // own session
   const consentRead = Promise.all([getClient(clientId), contactRead]).then(async ([c, found]) => {
     if (c.pack_key !== FUNDING_PACK || found.error || !found.data) return null;
     const ledger = await loadFundingConsents(supabase, clientId, contactId);
     const ids = [...new Set(ledger.authorizations.flatMap((a) => (a.textId === null ? [] : [a.textId])))];
-    const shown = ids.length === 0 ? [] : rows(await supabase.from("authorization_texts").select("id, title, body").match(mine).in("id", ids), "load the texts shown");
-    return { ledger, texts: new Map(shown.map((t) => [t.id, { title: t.title, body: t.body }])) };
+    const lenderIds = [...new Set(ledger.authorizations.flatMap((a) => (a.kind === "data_sharing" && Array.isArray(a.scope.lender_ids) ? a.scope.lender_ids.filter(Number.isSafeInteger) : [])))];
+    const [shown, named] = await Promise.all([
+      ids.length === 0 ? [] : supabase.from("authorization_texts").select("id, title, body").match(mine).in("id", ids).then((r) => rows(r, "load the texts shown")),
+      lenderIds.length === 0 ? [] : supabase.from("lenders").select("id, name").match(mine).in("id", lenderIds).then((r) => rows(r, "load the lenders named")),
+    ]);
+    return { ledger, texts: new Map(shown.map((t) => [t.id, { title: t.title, body: t.body }])), lenders: new Map(named.map((l) => [l.id, l.name])) };
   });
 
   // Started now and awaited with the second round (Task 99): the team (three reads in a row: the client, its members, their emails) and the
@@ -315,6 +320,8 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                 contactId={contactId}
                 name={name}
                 business={client.name}
+                money={clientPowers.money}
+                lenders={consentPart.lenders}
                 timeZone={client.timezone}
                 ledger={consentPart.ledger}
                 dnd={dndRows.map((d) => d.channel)}
