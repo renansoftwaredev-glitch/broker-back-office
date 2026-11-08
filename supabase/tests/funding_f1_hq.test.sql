@@ -27,7 +27,7 @@ end $$;
 --   Closing (M, an asked figure that is no whole number of cents, 1; a renewal check date that does not count, since the file is open),
 --   Personal applied (S, $12,000, 2), Personal deciding (M, $8,000, 1).
 --   Stuck (INV §2.6): Docs stuck and Review stuck by days in the stage; four files by one other reason each (fix round 1, I1): Submitted
---   (no lender decision after the follow-up time), New staff (documents incomplete 9 days after a link), Personal deciding (an offer
+--   (no lender decision after the follow-up time), New staff (documents incomplete 8 days after a link), Personal deciding (an offer
 --   expiring in 2 days, not chosen) and Closing (a lender condition overdue).
 --   A's lost files: Declined all (business), Did not finish (business) and Personal declined. Sales deal: open, in Sales.
 --   A's funded files: Funded now (S, today, $40,000, renewal check 91 days ago), Funded last month (S, the last day of last month, $25,000,
@@ -239,13 +239,14 @@ insert into client_messages (client_id, contact_id, opportunity_id, template, co
   join opportunities o on o.name = v.deal;
 -- fix round 1 (I1): the other four stuck reasons (INV §2.6, stuckReasons in src/lib/funding/hq.ts), each on a file at most 2 days in its
 -- stage, so only that reason makes it stuck: Submitted's lender follow-up time passed an hour ago with no decision (Lenders); New staff has
--- a link made 9 days ago whose document is still needed (Apply); Personal deciding has an offer expiring in 2 days that the client has not
--- answered (Offers); Closing has a lender condition due yesterday (Funded), on a submission to Gamma Lending sent 200 days ago (before
--- every period)
+-- a link made at 23:30 eight days back on A's calendar (8 days; 7 on UTC's) whose document is still needed (Apply); Personal deciding has
+-- an offer expiring in 2 days that the client has not answered (Offers); Closing has a lender condition due yesterday (Funded), on a
+-- submission to Gamma Lending sent 200 days ago (before every period)
 update submissions x set follow_up_due_at = now() - interval '1 hour' from opportunities o where o.id = x.opportunity_id and o.name = 'Submitted';
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, created_at)
-  select o.client_id, o.contact_id, o.id, sha256(convert_to('old link of ' || o.name, 'UTF8')), now() + interval '5 days', now() - interval '9 days'
-  from opportunities o where o.name = 'New staff';
+  select o.client_id, o.contact_id, o.id, sha256(convert_to('old link of ' || o.name, 'UTF8')), now() + interval '5 days',
+         (fx.today - 8 + time '23:30') at time zone 'America/New_York'
+  from fx, opportunities o where o.name = 'New staff';
 insert into document_requests (client_id, link_id, kind, position, title, class, status)
   select l.client_id, l.id, 'document', 1, 'Bank statements', 'bank_statement', 'needed'
   from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'New staff' and l.created_at < now();
@@ -258,6 +259,20 @@ insert into submissions (client_id, opportunity_id, lender_id, product, status, 
 insert into submission_stips (client_id, submission_id, title, due_on, status)
   select x.client_id, x.id, 'Bank statement', fx.today - 1, 'requested'
   from fx, submissions x join opportunities o on o.id = x.opportunity_id where o.name = 'Closing';
+-- and the edges that are not stuck: Docs seven's link made at 00:30 seven days back (7 days), an unanswered offer on Matching expiring in 3
+-- days, and on Accepted an unanswered offer expiring tomorrow beside the one the client accepted
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, created_at)
+  select o.client_id, o.contact_id, o.id, sha256(convert_to('old link of ' || o.name, 'UTF8')), now() + interval '5 days',
+         (fx.today - 7 + time '00:30') at time zone 'America/New_York'
+  from fx, opportunities o where o.name = 'Docs seven';
+insert into document_requests (client_id, link_id, kind, position, title, class, status)
+  select l.client_id, l.id, 'document', 1, 'Bank statements', 'bank_statement', 'needed'
+  from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'Docs seven';
+insert into offers (client_id, submission_id, opportunity_id, expires_on, published_at, no_disclosure_reason, client_choice, chosen_at)
+  select x.client_id, x.id, x.opportunity_id, fx.today + v.days, now() - interval '1 hour', 'bank_financer', v.choice, case when v.choice is not null then now() end
+  from fx, (values ('Matching', 'stips_requested', 3, null), ('Accepted', 'accepted', 5, 'accepted'), ('Accepted', 'accepted', 1, null)) v (deal, st, days, choice)
+  join opportunities o on o.name = v.deal
+  join submissions x on x.opportunity_id = o.id and x.status = v.st;
 
 -- B's 1,001 open files and 1,001 funded ones with their commissions, and the background: a hundred clients of agency 2 with 800 open files,
 -- 200 funded ones and their commissions each (plain rows, written with the triggers off), then the planner's statistics

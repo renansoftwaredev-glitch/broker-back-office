@@ -17,8 +17,8 @@ let parityId = 0;
 const today = new Date().toISOString().slice(0, 10);
 const from = addDays(today, -40);
 
-// The parity client (New York time): one open file stuck by each of the five rules only, and four that are not (7 days in the stage,
-// documents 7 days after the link, an offer expiring in 3 days, a calm file). Each stage clock and its stage_change activity are the same
+// The parity client (New York time): one open file stuck by each of the five rules only, and five that are not (7 days in the stage,
+// documents 7 days after the link, an offer expiring in 3 days, an offer expiring tomorrow beside one the client accepted, a calm file). Each stage clock and its stage_change activity are the same
 // time, so the route's clock (opportunities.stage_entered_at) and funding_files' (the newest stage change) agree. Superuser: the stage
 // clock is the keep-trigger's.
 const paritySeed = (c: number) => `do $$
@@ -38,7 +38,7 @@ begin
     select ${c}, p, s.id, k, v.n
     from (values ('Stage file', 'docs_needed'), ('Seven days', 'docs_needed'), ('No decision', 'submitted'), ('Documents late', 'docs_needed'),
                  ('Documents fresh', 'docs_needed'), ('Stip overdue', 'submitted'), ('Offer expiring', 'decisions_in'), ('Offer later', 'decisions_in'),
-                 ('Calm', 'docs_needed')) v (n, sk)
+                 ('Offer chosen', 'decisions_in'), ('Calm', 'docs_needed')) v (n, sk)
     join public.pipeline_stages s on s.pipeline_id = p and s.key = v.sk;
   execute 'set local session_replication_role = replica';
   update public.opportunities o set stage_entered_at = (d - v.back + time '12:00') at time zone tz
@@ -50,14 +50,15 @@ begin
   insert into public.submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, decided_at, follow_up_due_at, authorization_ids)
     select ${c}, o.id, l, 'Term loan', v.st, now() - interval '2 days', v.decided, v.follow, '{}'
     from (values ('No decision', 'submitted', null::timestamptz, now() - interval '1 hour'), ('Stip overdue', 'stips_requested', null, null),
-                 ('Offer expiring', 'offer', now() - interval '1 day', null), ('Offer later', 'offer', now() - interval '1 day', null)) v (n, st, decided, follow)
+                 ('Offer expiring', 'offer', now() - interval '1 day', null), ('Offer later', 'offer', now() - interval '1 day', null),
+                 ('Offer chosen', 'accepted', now() - interval '1 day', null)) v (n, st, decided, follow)
     join public.opportunities o on o.client_id = ${c} and o.name = v.n;
   insert into public.submission_stips (client_id, submission_id, title, due_on, status)
     select ${c}, x.id, 'Bank statement', d - 1, 'requested'
     from public.submissions x join public.opportunities o on o.id = x.opportunity_id where x.client_id = ${c} and o.name = 'Stip overdue';
-  insert into public.offers (client_id, submission_id, opportunity_id, expires_on, published_at, no_disclosure_reason)
-    select ${c}, x.id, x.opportunity_id, d + v.days, now() - interval '1 hour', 'bank_financer'
-    from (values ('Offer expiring', 2), ('Offer later', 3)) v (n, days)
+  insert into public.offers (client_id, submission_id, opportunity_id, expires_on, published_at, no_disclosure_reason, client_choice, chosen_at)
+    select ${c}, x.id, x.opportunity_id, d + v.days, now() - interval '1 hour', 'bank_financer', v.choice, case when v.choice is not null then now() end
+    from (values ('Offer expiring', 2, null), ('Offer later', 3, null), ('Offer chosen', 5, 'accepted'), ('Offer chosen', 1, null)) v (n, days, choice)
     join public.opportunities o on o.client_id = ${c} and o.name = v.n
     join public.submissions x on x.client_id = ${c} and x.opportunity_id = o.id;
   insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, created_at)
@@ -136,7 +137,7 @@ test("stuck: the route counts exactly the files stuckReasons finds stuck in fund
   const route = await hqRoute(owner.client, parityId);
   const open = (await fundingFiles(owner.client, parityId, today, today)).filter((f) => f.stage_kind === "open");
   const stuck = open.filter((f) => stuckReasons(f, now).length > 0);
-  expect(open).toHaveLength(9);
+  expect(open).toHaveLength(10);
   expect(stuck.map((f) => [f.name, stuckReasons(f, now).map((r) => r.reason)]).sort()).toEqual([
     ["Documents late", ["documents"]],
     ["No decision", ["no_decision"]],

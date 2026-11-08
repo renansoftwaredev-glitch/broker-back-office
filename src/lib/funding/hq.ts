@@ -251,9 +251,9 @@ export function fundingNeeds(
 
 // ---------------------------------------------------------------- Funding HQ's reads (Task F1-2c, funding spec §17.2)
 
-// What public.funding_hq_route returns (its migration, 20261108125618_funding_f1_hq.sql, says what each key counts). Money in cents, dates
-// "YYYY-MM-DD" on the client's calendar. funded_month.cents and late_commissions come only to holders of the money grant: absent, not null,
-// for everyone else.
+// What public.funding_hq_route returns (its migrations, 20261108125618_funding_f1_hq.sql and 20261108160327_funding_f1_hq_fix.sql, say what
+// each key counts). Money in cents, dates "YYYY-MM-DD" on the client's calendar. funded_month.cents and late_commissions come only to holders
+// of the money grant: absent, not null, for everyone else.
 export type HqRoute = {
   today: string;
   money: boolean;
@@ -263,11 +263,12 @@ export type HqRoute = {
     files: number;
     asked_cents: number;
     stages: { key: string; name: string; files: number }[];
-    stuck: number; // more than STUCK_STAGE_DAYS in its stage
+    stuck: number; // stuck by any of stuckReasons' rules (INV §2.6)
     oldest_days: number | null;
   }[];
   funded_month: { files: number; cents?: number };
-  stuck: { files: number; oldest: { opportunity_id: number; name: string; stage: string; phase: Phase; days: number } | null };
+  // oldest: the stuck file with the most days in its stage, and why it is stuck (stuckReasons' reasons, in its order)
+  stuck: { files: number; oldest: { opportunity_id: number; name: string; stage: string; phase: Phase; days: number; reasons: StuckReason[] } | null };
   late_commissions?: {
     files: number;
     newest: { opportunity_id: number; name: string; lender: string; cents: number; due_on: string; late_on: string } | null;
@@ -276,7 +277,8 @@ export type HqRoute = {
     new_applications: number;
     message_fallbacks: number;
     broker_address_missing: boolean;
-    renewals: { opportunity_id: number; name: string; check_on: string; lender: string | null }[];
+    renewals: { opportunity_id: number; name: string; check_on: string; lender: string | null }[]; // from 90 days back to 30 days ahead [A]
+    renewals_older: number; // checks more than 90 days back
   };
 };
 
@@ -345,9 +347,20 @@ export const hqMoney = async (db: SupabaseClient<Database>, clientId: number, fr
 export const hqScorecard = async (db: SupabaseClient<Database>, clientId: number, from: string, to: string): Promise<HqScorecard> =>
   answer(await db.rpc("funding_scorecard", { p_client_id: clientId, p_from: from, p_to: to }), "load the lender scorecard");
 
+// The stuck card's words for each reason; the stage reason is "N days in <stage>".
+const STUCK_WORDS: Record<Exclude<StuckReason, "stage">, string> = {
+  no_decision: "No lender decision after the follow-up time",
+  documents: `Documents incomplete more than ${DOCS_COMPLETE_DAYS} days after the link`,
+  stip: "A lender condition is overdue",
+  offer_expiring: `An offer expires within ${OFFER_EXPIRING_DAYS} days and the client has not chosen`,
+};
+// One card per renewal check up to this many, all listed; else one card that counts them (review M1).
+const RENEWAL_CARDS = 3;
+
 // "N things need you" (§17.2 item 3), one card and one action each, in the spec's order: the stuck file that has waited longest, the newest
-// late commission (money grant), each renewal check due, the new online applications, the messages that fell back to a task and a missing
-// business address. No registrations item and no state rule (Renan, 2026-11-07). Numbers waiting to be confirmed come with F1-10.
+// late commission (money grant), the renewal checks (one card each, or one summary card for more than 3 or any older than 90 days), the new
+// online applications, the messages that fell back to a task and a missing business address. No registrations item and no state rule
+// (Renan, 2026-11-07). Numbers waiting to be confirmed come with F1-10.
 export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
   const base = `/clients/${clientId}`;
   const file = (id: number) => `${base}/opportunities/${id}`;
@@ -361,7 +374,9 @@ export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
       tone: "warning",
       who: s.stage,
       title: s.name,
-      sentence: stuck.files > 1 ? `${s.days} days in ${s.stage}, the longest of ${stuck.files} stuck files.` : `${s.days} days in ${s.stage}.`,
+      sentence: `${s.reasons.map((r) => (r === "stage" ? `${s.days} days in ${s.stage}` : STUCK_WORDS[r])).join(". ")}.${
+        stuck.files > 1 ? ` ${plural(stuck.files - 1, "more file is", "more files are")} stuck.` : ""
+      }`,
       action: { label: "Open the file", href: file(s.opportunity_id) },
     });
   }
@@ -378,16 +393,32 @@ export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
       action: { label: "Record the payout", href: file(l.opportunity_id) },
     });
   }
-  for (const r of needs.renewals) {
+  const older = needs.renewals_older;
+  if (needs.renewals.length > RENEWAL_CARDS || older > 0) {
+    const past = needs.renewals.filter((r) => r.check_on < route.today).length + older;
+    const due = needs.renewals.length + older - past;
     out.push({
-      key: `renewal-${r.opportunity_id}`,
+      key: "renewals",
       kind: "renewal_due",
       tone: "info",
-      who: r.lender ?? "Renewal check",
-      title: r.name,
-      sentence: r.check_on < route.today ? `Renewal check was due ${dayWords(r.check_on)}.` : `Renewal check due ${dayWords(r.check_on)}.`,
-      action: { label: "Open the file", href: file(r.opportunity_id) },
+      who: "Renewal checks",
+      title: plural(past + due, "renewal check"),
+      // 30 days: the route's window for checks ahead [A]
+      sentence: `${[past > 0 ? `${past} past due` : "", due > 0 ? `${due} due within 30 days` : ""].filter(Boolean).join(" and ")}.`,
+      action: { label: "See the renewals", href: `${base}/funding#renewals` },
     });
+  } else {
+    for (const r of needs.renewals) {
+      out.push({
+        key: `renewal-${r.opportunity_id}`,
+        kind: "renewal_due",
+        tone: "info",
+        who: r.lender ?? "Renewal check",
+        title: r.name,
+        sentence: r.check_on < route.today ? `Renewal check was due ${dayWords(r.check_on)}.` : `Renewal check due ${dayWords(r.check_on)}.`,
+        action: { label: "Open the file", href: file(r.opportunity_id) },
+      });
+    }
   }
   const n = needs.new_applications;
   if (n > 0) {
