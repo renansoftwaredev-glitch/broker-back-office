@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(61);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -238,8 +238,9 @@ select is(pg_temp.view('own-Dee') -> 'items',
 select is(pg_temp.view('own-Dee') -> 'file' -> 'accepted_lender', 'null', '(e) nor the accepted submission''s lender');
 select is(pg_temp.view('own-Dee') -> 'signed',
   jsonb_build_array(jsonb_build_object('request_id', (select id from document_requests where kind = 'authorization' and position = 3), 'version', 2,
-                                       'agreed_at', (select captured_at from authorizations where kind = 'privacy_notice' and contact_id = (select dee from fx)))),
-  '(h) each permission given on the link: its agreed date and text version (M1: not a request pointing at Ann''s grant)');
+                                       'agreed_at', (select captured_at from authorizations where kind = 'privacy_notice' and contact_id = (select dee from fx)),
+                                       'stopped_at', null)),
+  '(h) each permission given on the link: its agreed date and text version (M1: not a request pointing at Ann''s grant); C440: in force, so not stopped');
 select is(pg_temp.view('own-Dee') -> 'file' -> 'items_accepted_at', 'null', '(e) items not all accepted: no date');
 reset role;
 
@@ -336,6 +337,33 @@ set local role service_role;
 select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann'), false, true)$$, 'Ann, with no calls box held, says no');
 reset role;
 select is((select count(*)::int from consents where contact_id = (select ann from fx) and channel = 'voice'), 0, 'I1: a contact with no calls box held gets no calls row');
+
+-- ---------------------------------------------------------------- C440 (release condition): a permission stopped since it was given
+
+-- Dee agrees to the privacy notice again elsewhere (15 minutes ago) and withdraws that newer grant (10 minutes ago): by authorization_in_force's
+-- rule a revocation withdraws every earlier grant of its kind too, so the one on her link stops then. A later revocation naming the link's
+-- grant itself (5 minutes ago) does not move the date: the first one stopped it. The card stays under What you signed, "Stopped on {date}".
+insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
+  select f, dee, 'privacy_notice', t.id, t.body_sha256, 'granted', '{}', now() - interval '15 minutes'
+  from fx join authorization_texts t on t.client_id = fx.f and t.body = 'Privacy v2';
+insert into authorizations (client_id, contact_id, kind, status, revokes_id, scope, captured_at)
+  select f, dee, 'privacy_notice', 'revoked', (select max(id) from authorizations where kind = 'privacy_notice' and contact_id = dee and status = 'granted'), '{}',
+         now() - interval '10 minutes'
+  from fx;
+set local role service_role;
+select is((pg_temp.view('own-Dee') -> 'signed' -> 0 ->> 'stopped_at')::timestamptz, now() - interval '10 minutes',
+  'C440: a granted then revoked permission carries the date it stopped (here by a later revocation of its kind)');
+reset role;
+insert into authorizations (client_id, contact_id, kind, status, revokes_id, scope, captured_at)
+  select f, dee, 'privacy_notice', 'revoked', (select min(id) from authorizations where kind = 'privacy_notice' and contact_id = dee and status = 'granted'), '{}',
+         now() - interval '5 minutes'
+  from fx;
+set local role service_role;
+select is((select array[(v -> 'signed' -> 0 ->> 'stopped_at')::timestamptz, (v -> 'signed' -> 0 ->> 'agreed_at')::timestamptz]
+           from pg_temp.view('own-Dee') v),
+  array[now() - interval '10 minutes', now() - interval '6 days'],
+  'C440: the first revocation that withdrew it, not a later one naming it; the agreed date stays');
+reset role;
 
 select * from finish();
 rollback;
