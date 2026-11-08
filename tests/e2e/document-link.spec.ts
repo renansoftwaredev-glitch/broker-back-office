@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { type BrowserContextOptions, expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
@@ -6,7 +6,7 @@ import { LINK_COPY } from "../../src/lib/funding/templates";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
 import { APP_URL } from "./app-url";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMore, openPhase, PDF, phase } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMore, openPhase, PAGE_LOAD_MS, PDF, phase } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, signedUp, vaultObject } from "./users";
 
 // The client's document link, /d/<token> (Funding Task 12), opened in fresh browser contexts with no login. This spec's own owner (with
@@ -84,6 +84,12 @@ function privateHeaders(headers: Record<string, string>) {
 
 async function open(browser: { newContext: (options?: BrowserContextOptions) => Promise<{ newPage: () => Promise<Page> }> }, options?: BrowserContextOptions) {
   return (await browser.newContext(options)).newPage();
+}
+// Task F1-5a: the dead-link page at 1440 and 390, for the design record
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5a"; // the ledger's design record: never staged
+async function shot(page: Page, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 
 test.describe.serial("the document link", () => {
@@ -171,7 +177,8 @@ test.describe.serial("the document link", () => {
 
     await file.setInputFiles({ name: "Chase statement March 2026.pdf", mimeType: "application/pdf", buffer: PDF });
     await item.getByRole("button", { name: /^Upload/ }).click();
-    await expect(item.getByRole("status")).toHaveText(LINK_COPY.uploaded);
+    // the run's first upload builds both upload routes on first use under `next dev` (about 4 s warm; past 5 s from a cleared .next)
+    await expect(item.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS });
     await expect(item).toContainText(LINK_COPY.statusReceived);
     await expect(item.getByLabel(LINK_COPY.uploadLabel)).toHaveCount(0); // no second upload, no preview
     expect(posts).toEqual(["/d/<token>/files", expect.stringMatching(/^\/d\/<token>\/files\/\d+$/)]);
@@ -243,23 +250,54 @@ test.describe.serial("the document link", () => {
     expect(await fits()).toBe(true);
   });
 
-  test("an expired link answers 404 with the one message, and its HTML names no tool either", async ({ browser }) => {
+  test("an expired link answers 404 with the one page, and its HTML names no tool either; Email me a new link answers the same for every token", async ({ browser }) => {
     const dead = await seedDocumentLink(clientId); // a second link of the same client
     await expireDocumentLink(dead.token);
-    const page = await open(browser);
-    for (const token of [dead.token, "abc", "Doc_link_fixture_token".padEnd(43, "0")]) {
-      const response = (await page.goto(`/d/${token}`))!;
-      expect(response.status(), token).toBe(404);
-      privateHeaders(response.headers());
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.notActive);
-      await expect(page.locator("main")).toHaveText(`${LINK_COPY.notActive}${LINK_COPY.unavailable}`); // the same page for every dead link
-      await expect(page).toHaveTitle("Documents");
-      const html = await page.content();
-      await expectNoToolWords(html, token);
-      expect(html).not.toMatch(/agency/i);
-      expect(html).not.toContain(CLIENT);
+    for (const width of [1440, 390]) {
+      const page = await open(browser, { viewport: { width, height: 900 } });
+      for (const token of [dead.token, "abc", "Doc_link_fixture_token".padEnd(43, "0")]) {
+        const response = (await page.goto(`/d/${token}`))!;
+        expect(response.status(), token).toBe(404);
+        privateHeaders(response.headers());
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.notActive);
+        // the same page for every dead link, with no word about why (Task F1-5a, funding spec §13.1)
+        await expect(page.locator("main")).toHaveText(`${LINK_COPY.notActive}${LINK_COPY.newLinkLead}${LINK_COPY.newLinkButton}`);
+        await expect(page).toHaveTitle("Documents");
+        const html = await page.content();
+        await expectNoToolWords(html, token);
+        expect(html).not.toMatch(/agency/i);
+        expect(html).not.toContain(CLIENT);
+      }
+      await page.goto(`/d/${dead.token}`);
+      await hydrated(page);
+      if (width === 390) expect((await page.getByRole("button", { name: LINK_COPY.newLinkButton }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await axe(page);
+      await shot(page, `dead-link-${width}`);
+      await page.context().close();
     }
+
+    // Email me a new link: the same "Check your email" for the expired link and for a token never issued; only the expired link's file gets
+    // the system email (link_new_link_request, to the contact's email on file)
+    const queued = () =>
+      localQuery<{ n: number }>(
+        `select count(*)::int as n from public.client_messages m join public.document_links l on l.id = m.link_id where l.opportunity_id = ${dead.dealId} and m.template = 'link_new' and m.approval = 'system'`,
+      )[0]!.n;
+    expect(queued()).toBe(0);
+    const page = await open(browser, { viewport: { width: 390, height: 900 } });
+    for (const token of [dead.token, "abc"]) {
+      await page.goto(`/d/${token}`);
+      await hydrated(page);
+      await page.getByRole("button", { name: LINK_COPY.newLinkButton }).click();
+      const answer = page.getByRole("status");
+      await expect(answer).toHaveText(`${LINK_COPY.newLinkSentTitle}${LINK_COPY.newLinkSent}`);
+      await expect(answer).toBeFocused(); // the button that had focus is gone
+      await expect(page.getByRole("button", { name: LINK_COPY.newLinkButton })).toHaveCount(0);
+    }
+    expect(queued()).toBe(1);
     await axe(page);
+    await shot(page, "dead-link-sent-390");
+    await page.context().close();
   });
 
   // ---------------------------------------------------------------- the staff side (Task 13)

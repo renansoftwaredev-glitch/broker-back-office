@@ -288,14 +288,13 @@ test.describe.serial("Funding HQ", () => {
     await expect((await answer(page, SUBMISSION_STATUS_WORDS.accepted!)).getByRole("alert")).toHaveText(CHOICE_FIRST);
     expect(localQuery<{ status: string }>(`select status from public.submissions where opportunity_id = ${dealId}`)).toEqual([{ status: "offer" }]);
 
-    // the client, on the same link: FR48, the disclosure opened before the choice is offered; then the choice
+    // the client, on the same link: the figures and the choice at once, the attached disclosure there to view, never first (C416); the choice
     client = await (await browser.newContext()).newPage();
     await client.goto(linkUrl);
     await hydrated(client);
     const offer = client.getByRole("article", { name: EXAMPLE });
-    await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toHaveCount(0);
-    await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) }).click();
     await expect(offer).toContainText("$50,000.00");
+    await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toBeVisible();
     await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) }).click();
     await expect(offer.getByRole("status")).toHaveText(LINK_COPY.chosen);
     await client.context().close();

@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
@@ -15,11 +16,12 @@ import {
 // (seedFundingLenders, seedSubmissionLenders), a business funding deal with figures and a personal funding deal. The client gives the four
 // authorizations the package check reads through the document link, so those authorizations are removed as the superuser before the
 // client is (FR26: deleteE2eAuthorizations, also run by global setup after a crashed run). No step sets a legal hold (FR22).
-// Task 25 goes on with the same deal: stips asked of the client on the link, an offer behind its disclosure (FR48), the client's choice
+// Task 25 goes on with the same deal: stips asked of the client on the link, an offer with its disclosure to view (C416), the client's choice
 // before the lender's acceptance (FR47), and a decline with its reason and the next lenders that fit.
 const ownerEmail = "e2e-submissions-owner@example.com";
 const CLIENT = "E2E Submissions";
 const EXAMPLE = "Example Capital (Demo)";
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5a"; // Task F1-5a's offers on the link: the ledger's design record, never staged
 let owner: Credentials;
 let clientId = 0;
 let dealId = 0;
@@ -408,7 +410,7 @@ test.describe.serial("matching, packaging and submit", () => {
     expect(await staff!.content()).not.toContain(url.slice(-43));
   });
 
-  test("with the lender's disclosure attached, the client sees the disclosure first and chooses", async ({ browser }) => {
+  test("with the lender's disclosure attached, the client sees the figures and the choice at once, may view the disclosure, and chooses", async ({ browser }) => {
     test.setTimeout(120_000);
     localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`); // carry 3
     let section = await dealPage();
@@ -461,15 +463,28 @@ test.describe.serial("matching, packaging and submit", () => {
     await answer.getByRole("button", { name: `${OFFER_WORDS.saveAnswer}: ${EXAMPLE}` }).click();
     await expect(answer.getByRole("alert")).toHaveText(CHOICE_FIRST);
 
-    // the client: the disclosure first, then the lender's figures, then the choice
+    // the client: the lender's figures and the choice at once, the attached disclosure there to view, never first (C416, Task F1-5a)
+    for (const width of [1440, 390]) {
+      const look = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+      await look.goto(url);
+      await hydrated(look);
+      const onLink = look.getByRole("article", { name: EXAMPLE });
+      for (const words of ["$50,000.00", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500.00", LINK_COPY.lenderAcceptance]) await expect(onLink).toContainText(words);
+      await expect(onLink).not.toContainText(LINK_COPY.offerDisclosureLead);
+      await expect(onLink.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toBeVisible();
+      await expect(onLink.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toBeVisible();
+      if (width === 390) for (const button of await onLink.getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await look.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await axe(look);
+      mkdirSync(SHOTS, { recursive: true });
+      await look.screenshot({ path: `${SHOTS}/offers-${width}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+      await look.context().close();
+    }
     const client = await (await browser.newContext()).newPage();
     await client.goto(url);
     await hydrated(client);
     const offer = client.getByRole("article", { name: EXAMPLE });
     await expect(client.getByRole("heading", { level: 2, name: LINK_COPY.offers })).toBeVisible();
-    await expect(offer).toContainText(LINK_COPY.offerDisclosureLead);
-    await expect(offer).not.toContainText("$50,000.00");
-    await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toHaveCount(0);
     await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) }).click();
     await expect(offer.locator(`iframe[title="${LINK_COPY.disclosureFrame}"]`)).toHaveAttribute("src", /^blob:/);
     await expect(offer.getByRole("link", { name: LINK_COPY.disclosureTab })).toHaveAttribute("href", /^blob:/);
