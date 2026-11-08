@@ -254,8 +254,8 @@ test("F1-2e: the emailed link's view shows the held boxes; texts unticked throug
 
   const prefs = await preferencesRoute(json(`/d/${token}/preferences`, { emailMarketing: true, texts: false }), { params: Promise.resolve({ token }) });
   expect([prefs.status, await prefs.json()]).toEqual([200, { ok: true }]);
-  // the save is on record for both: texts revoked, and email marketing granted from the portal, so both leave the held list; the voice
-  // marketing box, which the save does not cover, stays held until step 2
+  // the save is on record for both: texts revoked, and email marketing granted from the portal, so both leave the held list; a yes to other
+  // funding options leaves the calls box held until step 2 confirms it (fix round 1, I1: only a no covers it)
   expect(await held()).toEqual(["voice:marketing"]);
   expect((await portalView(scopedDb(admin, clientId), link, token)).consents).toMatchObject({ emailMarketing: { status: "granted" }, texts: { status: "revoked" } });
 
@@ -267,6 +267,31 @@ test("F1-2e: the emailed link's view shows the held boxes; texts unticked throug
     `select channel || ':' || purpose || ':' || status || ':' || source as row from public.consents where contact_id = ${link.contactId} and purpose = 'marketing' or (contact_id = ${link.contactId} and channel = 'sms') order by channel`,
   ) as { row: string }[];
   expect(rows.map((r) => r.row)).toEqual(["email:marketing:granted:portal", "sms:transactional:revoked:portal", "voice:marketing:granted:online application"]);
+});
+
+// Fix round 1 (I1): a stranger ticked "other funding options by email or phone" for Ivy's email; Ivy unticks it on her link. Her no covers
+// both boxes it held, so step 2 confirms no marketing calls.
+test("F1-2e I1: a no to other funding options takes both held marketing boxes; step 2 writes no marketing-calls grant", async () => {
+  await step1({ ...PERSON, first_name: "Ivy", email: "ivy.held@example.test", marketing: "on", texts: "on" }, { ip: "198.51.100.41" });
+  const email = fakeEmail();
+  const ivy = () => email.sent.filter((m) => m.to === "ivy.held@example.test");
+  for (let i = 0; i < 5 && ivy().length === 0; i++) await tick({ providers: { email: email.sender } });
+  const token = ivy()[0]!.body.match(TOKEN_IN)![1]!;
+  const link = (await resolveDocumentLink(admin, token))!;
+  const held = async () => (await portalView(scopedDb(admin, clientId), link, token)).heldBoxes.map((b) => `${b.channel}:${b.purpose}`);
+  expect(await held()).toEqual(["email:marketing", "voice:marketing", "sms:transactional"]);
+
+  const prefs = await preferencesRoute(json(`/d/${token}/preferences`, { emailMarketing: false, texts: true }), { params: Promise.resolve({ token }) });
+  expect([prefs.status, await prefs.json()]).toEqual([200, { ok: true }]);
+  expect(await held()).toEqual([]); // texts granted from the portal, both marketing boxes revoked
+
+  const answers = { legal_name: "Ivy Florist LLC", entity_type: "LLC", industry: "Florist", state: "FL", started: "2024-02", monthly_sales_cents: 900_000, existing_advances: 0, credit_range: "700-749" };
+  const posted = await answersRoute(json(`/d/${token}/answers`, { step: 2, answers }), { params: Promise.resolve({ token }) });
+  expect([posted.status, await posted.json()]).toEqual([200, { ok: true }]);
+  const rows = superuserQuery(
+    `select channel || ':' || purpose || ':' || status || ':' || source as row from public.consents where contact_id = ${link.contactId} and (purpose = 'marketing' or channel = 'sms') order by channel`,
+  ) as { row: string }[];
+  expect(rows.map((r) => r.row)).toEqual(["email:marketing:revoked:portal", "sms:transactional:granted:portal", "voice:marketing:revoked:portal"]);
 });
 
 // EN677: the file view's facts carry one link through each phase today's records reach, read as the portal's route reads them (clientPhase).

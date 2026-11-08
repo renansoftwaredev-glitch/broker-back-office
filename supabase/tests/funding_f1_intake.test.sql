@@ -563,8 +563,8 @@ select lives_ok($q$select public.link_application_answers(f, pg_temp.h('tok-pia'
 reset role;
 select is((select string_agg(concat_ws(':', c.channel, c.purpose, c.status, c.source), ',' order by c.channel, c.purpose, c.id) from consents c join contacts k on k.id = c.contact_id
            where k.email = 'pia@example.test' and (c.purpose = 'marketing' or c.channel = 'sms')),
-  'email:marketing:revoked:portal,sms:transactional:granted:portal,voice:marketing:granted:online application',
-  'EN665 (a): her later choices stand; only the box she did not touch is confirmed');
+  'email:marketing:revoked:portal,sms:transactional:granted:portal,voice:marketing:revoked:portal',
+  'EN665 (a): her later choices stand: her no to other funding options also revoked the calls box it held (F1-2e I1), so step 2 confirms nothing');
 
 -- EN667 R2-I1: a box stays held only while every submit of the email ticked it
 -- (i) a stranger ticks both boxes for Rue's email; Rue then applies herself and ticks neither; her step 2 confirms nothing

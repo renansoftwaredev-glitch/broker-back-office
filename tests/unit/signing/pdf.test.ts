@@ -72,10 +72,12 @@ test("the certificate prints the original SHA-256, whether the document was open
   expect(lines).toContain("Opened the document before signing: Yes, opened it");
   expect(certificateLines({ ...(await input({}, { opened: "shown" })), pages: 3 }).join("\n")).toContain("Opened the document before signing: Yes, shown on the signing page");
   expect(certificateLines({ ...(await input({}, { opened: null })), pages: 3 }).join("\n")).toContain("Opened the document before signing: No");
-  // C425 (F1-2e): a request made in the portal (its first event is "portal") is read as the application on the page, never "No"
+  // C425 (F1-2e): a request made in the portal (its first event is "portal") says the page showed the application, never "No"; fix round
+  // 1 (M2): only what the system knows, that it was shown, not that it was read
   const portal: CertificateEvent = { kind: "portal", at: "2026-11-08T15:00:00.000Z", ip: null, userAgent: null, email: null };
   const inPortal = certificateLines({ ...(await input({}, { opened: null, events: [portal, event(1)] })), pages: 3 });
-  expect(inPortal).toContain("Read the application on the page before signing");
+  expect(inPortal).toContain("Shown the application on the page before signing");
+  expect(inPortal.join("\n")).not.toContain("Read the application");
   expect(inPortal.join("\n")).not.toContain("Opened the document before signing");
   expect(certificateLines({ ...(await input({}, { opened: null, events: [event(0), portal] })), pages: 3 })).toContain("Opened the document before signing: No");
   // 60 events still fit: the certificate runs on to more pages
