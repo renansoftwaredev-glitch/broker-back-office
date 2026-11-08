@@ -12,10 +12,11 @@ import { post } from "./link-post";
 // Phone action buttons are 44 px tall and full width; 36 px from the small breakpoint up.
 const ACTION = "max-sm:h-11 max-sm:w-full";
 
-const QUESTIONS = [
-  { name: "email-marketing", legend: LINK_COPY.prefEmail },
-  { name: "texts", legend: LINK_COPY.prefTexts },
-] as const;
+// The texts question is a text opt-in, so it carries the rates and STOP words (fix round 1, EN682 I1).
+const QUESTIONS: readonly { name: "email-marketing" | "texts"; legend: string; hint: string | null }[] = [
+  { name: "email-marketing", legend: LINK_COPY.prefEmail, hint: null },
+  { name: "texts", legend: LINK_COPY.prefTexts, hint: LINK_COPY.prefTextsHint },
+];
 
 // Each choice is its own question, yes or no, and nothing is chosen for the client: the page does not read what is on record yet (F1-5b),
 // so a save never states a choice the client did not make.
@@ -37,13 +38,16 @@ function Preferences({ open }: { open: boolean }) {
     }
     setBusy(true);
     setResult(null);
-    const answer = await post("/preferences", { emailMarketing: form.get("email-marketing") === "yes", texts: form.get("texts") === "yes" }, LINK_COPY.preferencesFailed);
+    // a reply that is not one of ours (a page in between) is a failure in the page's own words, and frees the button (fix round 1, M3)
+    const answer = await post("/preferences", { emailMarketing: form.get("email-marketing") === "yes", texts: form.get("texts") === "yes" }, LINK_COPY.preferencesFailed).catch(
+      () => ({ ok: false as const, message: LINK_COPY.preferencesFailed }),
+    );
     setBusy(false);
     setResult(answer.ok ? { text: LINK_COPY.preferencesSaved, error: false } : { text: answer.message, error: true });
   }
 
   return (
-    <div id="link-preferences" hidden={!open} className="card flex flex-col gap-4 p-4 sm:p-5">
+    <div id="link-preferences" hidden={!open} className="card flex basis-full flex-col gap-4 p-4 sm:p-5">
       <h2 className="section-title">{LINK_COPY.preferences}</h2>
       <form ref={formRef} id="link-preferences-form" method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         <p className="text-sm">{LINK_COPY.preferencesLead}</p>
@@ -52,10 +56,21 @@ function Preferences({ open }: { open: boolean }) {
             key={q.name}
             role="radiogroup"
             aria-invalid={missing.has(q.name) ? true : undefined}
-            aria-describedby="link-preferences-status"
+            aria-describedby={[q.hint && `link-pref-${q.name}-hint`, missing.has(q.name) && `link-pref-${q.name}-missing`, "link-preferences-status"].filter(Boolean).join(" ")}
             className="flex flex-col gap-1"
           >
             <legend className="text-sm font-medium">{q.legend}</legend>
+            {q.hint && (
+              <p id={`link-pref-${q.name}-hint`} className="meta">
+                {q.hint}
+              </p>
+            )}
+            {/* the question left unanswered says so on screen, not only by focus (fix round 1, M5) */}
+            {missing.has(q.name) && (
+              <p id={`link-pref-${q.name}-missing`} className="text-sm font-medium text-destructive">
+                {LINK_COPY.prefMissing}
+              </p>
+            )}
             <div className="flex flex-wrap gap-x-6">
               {(["yes", "no"] as const).map((value) => (
                 <label key={value} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8">
@@ -101,7 +116,7 @@ function CloseFile({ onClosed }: { onClosed: () => void }) {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const answer = await post("/close", { confirm: true }, LINK_COPY.closeFailed);
+    const answer = await post("/close", { confirm: true }, LINK_COPY.closeFailed).catch(() => ({ ok: false as const, message: LINK_COPY.closeFailed }));
     setBusy(false);
     if (!answer.ok) return setError(answer.message);
     dialog.current?.close();
@@ -115,6 +130,10 @@ function CloseFile({ onClosed }: { onClosed: () => void }) {
       </Button>
       <dialog
         ref={dialog}
+        // not dismissed while the close is posting, so its answer always lands in the open dialog (fix round 1, M4)
+        onCancel={(event) => {
+          if (busy) event.preventDefault();
+        }}
         aria-labelledby="link-close-title"
         aria-describedby="link-close-body"
         className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border bg-popover p-5 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
@@ -130,7 +149,7 @@ function CloseFile({ onClosed }: { onClosed: () => void }) {
             {error}
           </p>
           <div className="flex flex-wrap gap-3 max-sm:flex-col">
-            <Button type="button" variant="outline" onClick={() => dialog.current?.close()} className={ACTION}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()} className={ACTION}>
               {LINK_COPY.closeKeep}
             </Button>
             <Button type="submit" variant="destructive" disabled={busy} className={ACTION}>
@@ -148,15 +167,16 @@ export function PortalFooter({ line, canClose, closed, onClosed }: { line: strin
   const [open, setOpen] = useState(false);
   return (
     <footer className="flex flex-col gap-4 border-t border-border pt-6">
+      {/* the panel opens right under its toggle, before Close my file (fix round 1, M8): a full-width row of its own when open */}
       {!closed && (
         <div className="flex flex-wrap gap-3 max-sm:flex-col">
           <Button type="button" variant="outline" aria-expanded={open} aria-controls="link-preferences" onClick={() => setOpen((was) => !was)} className={ACTION}>
             {LINK_COPY.preferences}
           </Button>
+          <Preferences open={open} />
           {canClose && <CloseFile onClosed={onClosed} />}
         </div>
       )}
-      {!closed && <Preferences open={open} />}
       {line && <p className="meta">{line}</p>}
     </footer>
   );
@@ -176,7 +196,7 @@ export function NewLinkRequest() {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const answer = await post("/new-link", {}, LINK_COPY.newLinkFailed);
+    const answer = await post("/new-link", {}, LINK_COPY.newLinkFailed).catch(() => ({ ok: false as const, message: LINK_COPY.newLinkFailed }));
     setBusy(false);
     if (!answer.ok) return setError(answer.message);
     setSent(true);

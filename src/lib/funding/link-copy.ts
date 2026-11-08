@@ -133,6 +133,10 @@ export const LINK_COPY = {
   preferencesLead: "Choose yes or no for each.",
   prefEmail: "Emails about other funding options for your business",
   prefTexts: "Texts about your file",
+  // fix round 1 (EN682): "Yes" to texts is a text opt-in, so it says what one says (the spec's step 1 box, §10), and a question left
+  // unanswered says so under it (WCAG 3.3.1)
+  prefTextsHint: "Message and data rates may apply. Reply STOP to stop.",
+  prefMissing: "Choose yes or no.",
   preferencesSave: "Save my preferences",
   preferencesSaved: "Your preferences were saved.",
   preferencesChoose: "Choose yes or no for each, then save.",
