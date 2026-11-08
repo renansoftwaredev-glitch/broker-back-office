@@ -50,6 +50,16 @@ test("each permission in force can be revoked from the card; a revoked one canno
   expect(html).not.toContain('id="revoke_note_12"');
 });
 
+// C436 (F1-7b review M2): a revoked permission draws no Revoke area, so no empty status line and no gap under it
+test("a revoked permission has no Revoke area and no empty status line", () => {
+  const statuses = (html: string) => (html.match(/role="status"/g) ?? []).length;
+  const revoked = card({ consents: [], authorizations: [grant(12, false)] });
+  const inForce = card({ consents: [], authorizations: [grant(11, true)] });
+  expect(statuses(inForce) - statuses(revoked)).toBe(1); // the one in force has its status line; the revoked one none
+  const area = (html: string) => (html.match(/max-md:\[&amp;_button\]:h-11/g) ?? []).length; // the Revoke area's wrapper
+  expect(area(inForce) - area(revoked)).toBe(1);
+});
+
 test("the contact's other rules show after every channel and before the permissions", () => {
   const text = textOf(card({ consents: [], authorizations: [] }));
   const at = (words: string) => text.indexOf(words);

@@ -5,7 +5,7 @@ import { LinkPage } from "@/components/funding/link-page";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { type OfferFigures, offerView } from "@/lib/funding/offers";
-import type { LinkDocument } from "@/lib/vault/link";
+import type { LinkAuthorization, LinkDocument } from "@/lib/vault/link";
 import { textOf } from "../actions/fake-supabase";
 
 // The client's document link page (Task F1-5a, funding spec §13.1, §13.2): the offers without a disclosure-first step (C416), the link
@@ -122,4 +122,95 @@ describe("the footer (§13.2 item 5, §13.6)", () => {
   });
 
   test("the page's words pass the claims check", () => expect(claimProblems(textOf(page({ footer: FOOTER, documents: [doc(1, "received")] })))).toEqual([]));
+});
+
+// ---------------------------------------------------------------- Task F1-5b: the file view (§13.2, §17.3) and the footer (C431, C430)
+
+describe("the file view, once the page has a file to show", () => {
+  const box = (requestId: number, done: boolean): LinkAuthorization => ({ requestId, kind: "data_sharing", title: `Box ${requestId}`, body: `Body ${requestId}`, scope: { details: [], figures: [] }, done });
+  const file = (over: Partial<NonNullable<Props["file"]>> = {}): NonNullable<Props["file"]> => ({
+    hero: createElement("p", null, "THE HERO"),
+    signed: createElement("p", null, "WHAT YOU SIGNED"),
+    first: "needed",
+    lost: false,
+    groups: [
+      { title: LINK_COPY.neededOurs, requestIds: [1, 2] },
+      { title: "Bayview Revenue Partners asked for these before it decides", requestIds: [3] },
+    ],
+    extras: { 1: { due: "Due Nov 7", helper: "A check from the business account, marked VOID." }, 2: { due: null, helper: null }, 3: { due: null, helper: null } },
+    ...over,
+  });
+  const offers = [offerView({ ...MCA, id: 9, lender: "Example Capital", disclosure_document_id: null, client_choice: null, expired: false })];
+  const documents = [doc(1, "needed"), doc(2, "received"), doc(3, "replace"), doc(4, "accepted")];
+  const at = (html: string, words: string) => textOf(html).indexOf(words);
+
+  test("top to bottom: the hero, the current phase's section first, What you signed, the closing line, the footer; no steps list", () => {
+    const html = page({ file: file(), documents, offers });
+    for (const [a, b] of [["THE HERO", LINK_COPY.neededOurs], [LINK_COPY.neededOurs, LINK_COPY.offers], [LINK_COPY.offers, "WHAT YOU SIGNED"], ["WHAT YOU SIGNED", "We received 2 of your 4"], ["We received 2 of your 4", LINK_COPY.preferences]])
+      expect(at(html, a), `${a} before ${b}`).toBeLessThan(at(html, b));
+    expect(at(html, "THE HERO")).toBeGreaterThan(-1);
+    expect(html).not.toContain(`aria-label="${LINK_COPY.steps}"`);
+  });
+
+  test("at Offers, Your offers comes first; each offer is a cheque with what reaches the bank and §13.2's sentence", () => {
+    const html = page({ file: file({ first: "offers" }), documents, offers: [offerView({ ...MCA, id: 9, lender: "Example Capital", disclosure_document_id: null, client_choice: null, expired: false })] });
+    expect(at(html, LINK_COPY.offers)).toBeLessThan(at(html, LINK_COPY.neededOurs));
+    const cheque = textOf(article(html, "Example Capital"));
+    expect(cheque).toContain(`${LINK_COPY.reachesBank} $48,500.00`);
+    expect(cheque).not.toContain(LINK_COPY.figureNetDisbursed); // the large number, not a line again
+    expect(cheque).toContain(LINK_COPY.lenderAcceptance);
+  });
+
+  test("Still needed, titled by who asked: each item with its due date and helper line; accepted items are not asked again", () => {
+    const html = page({ file: file(), documents });
+    expect(html).toMatch(new RegExp(`<h2[^>]*>${LINK_COPY.neededOurs}</h2>`));
+    expect(html).toMatch(/<h2[^>]*>Bayview Revenue Partners asked for these before it decides<\/h2>/);
+    const first = textOf(html.match(/<li[^>]*>(?:(?!<\/li>)[\s\S])*Item 1[\s\S]*?<\/li>/)?.[0] ?? "");
+    expect(first).toContain("Due Nov 7");
+    expect(first).toContain("A check from the business account, marked VOID.");
+    expect(first).toContain(`${LINK_COPY.uploadButton} Item 1`); // the button names its item
+    expect(textOf(html)).not.toContain("Item 4");
+  });
+
+  test("a file received and not yet accepted reads We received it", () => {
+    const second = textOf(page({ file: file(), documents }).match(/<li[^>]*>(?:(?!<\/li>)[\s\S])*Item 2[\s\S]*?<\/li>/)?.[0] ?? "");
+    expect(second).toContain(LINK_COPY.receivedIt);
+  });
+
+  test("a permission still to agree to is asked with Still needed; one already given is only in What you signed", () => {
+    const html = page({ file: file(), documents, authorizations: [box(21, false), box(22, true)] });
+    expect(html).toMatch(/<article[^>]*aria-labelledby="authorization-21-title"/);
+    expect(html).not.toMatch(/authorization-22-title/);
+  });
+
+  test("a lost file shows nothing to upload, agree to or choose", () => {
+    const html = page({ file: file({ lost: true }), documents, offers, authorizations: [box(21, false)] });
+    for (const words of [LINK_COPY.neededOurs, LINK_COPY.offers, LINK_COPY.authorizations, LINK_COPY.uploadButton]) expect(textOf(html)).not.toContain(words);
+    expect(textOf(html)).toContain("WHAT YOU SIGNED");
+  });
+});
+
+describe("the footer's privacy link and preferences (§13.2 item 5, C430, C431)", () => {
+  const form = (html: string) => html.match(/<form[^>]*id="link-preferences-form"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? "";
+
+  test("the privacy policy link, when the broker profile has one", () => {
+    expect(page({ privacyUrl: "https://example.com/privacy" })).toMatch(new RegExp(`<a[^>]*href="https://example.com/privacy"[^>]*>${LINK_COPY.privacy}</a>`));
+    expect(textOf(page({ privacyUrl: null }))).not.toContain(LINK_COPY.privacy);
+  });
+
+  test("not a funding link: no funding question and no preferences at all", () => {
+    const html = page({ preferences: false });
+    expect(html).not.toContain(LINK_COPY.preferences);
+    expect(html).not.toContain(LINK_COPY.prefEmail);
+  });
+
+  test("what is on record is the starting answer: granted is yes, revoked is no, nothing on record is unchosen", () => {
+    const checked = (html: string, name: string) => form(html).match(new RegExp(`<input[^>]*name="${name}"[^>]*value="(yes|no)"[^>]*checked=""`))?.[1] ?? null;
+    const html = page({ preferences: { emailMarketing: "revoked", texts: "granted" } });
+    expect(checked(html, "email-marketing")).toBe("no");
+    expect(checked(html, "texts")).toBe("yes");
+    const none = page({ preferences: { emailMarketing: null, texts: "revoked" } });
+    expect(checked(none, "email-marketing")).toBeNull();
+    expect(checked(none, "texts")).toBe("no");
+  });
 });

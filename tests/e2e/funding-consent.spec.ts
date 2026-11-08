@@ -308,7 +308,7 @@ test.describe.serial("consent and footer screens", () => {
     await texts.getByLabel("Note on revoking Text messages (optional)").fill("Asked by phone");
     await texts.getByRole("button", { name: "Record the revocation" }).click();
     await expect(texts.getByText("Revoked", { exact: true })).toBeVisible({ timeout: 20_000 });
-    await expect(texts.getByRole("status")).toHaveText("Revocation recorded.");
+    await expect(texts.getByRole("status")).toHaveCount(0); // C436 (F1-7b review M2): a revoked permission draws no Revoke area, no empty status line
     await expect(texts.locator("summary", { hasText: "Revoke" })).toHaveCount(0);
     expect(localQuery<{ status: string; note: string | null }>(`select status, note from public.authorizations where contact_id = ${leeId} order by id`)).toEqual([
       { status: "granted", note: null },
@@ -341,6 +341,10 @@ test.describe.serial("consent and footer screens", () => {
     await late.came;
     await page.evaluate(() => document.querySelector<HTMLDialogElement>("dialog[open]")?.close());
     await expect(textsDialog).toBeHidden();
+    // C436 (F1-7b review M1): while it runs, no other opt-out can start, so its answer can never land in another one's dialog
+    const optOuts = card.getByRole("list", { name: "Opt-outs" }).getByRole("button");
+    expect(await optOuts.count()).toBeGreaterThan(0);
+    for (const button of await optOuts.all()) await expect(button).toBeDisabled();
     late.release();
     await expect(card.getByRole("alert")).toHaveText(REFUSAL, { timeout: 20_000 });
     expect(late.refused, "the action's answer was turned into a refusal").toBe(true);

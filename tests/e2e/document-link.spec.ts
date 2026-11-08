@@ -113,16 +113,18 @@ test.describe.serial("the document link", () => {
     expect(response.status()).toBe(200);
     privateHeaders(response.headers());
     await expect(page).toHaveTitle(TITLE);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
+    // Task F1-5b: a funding file shows the file view (§13.2): the business line is the page's heading (this contact has no business on
+    // record), the sentence next, then the sections, current phase first
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.fileHeading);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", LINK_COPY.description);
     await expect(page.locator('meta[name="robots"]').first()).toHaveAttribute("content", "noindex, nofollow");
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText([LINK_COPY.authorizations, LINK_COPY.needed]);
-    // Task 36 (FR58): the link's own steps first, in order, each to do; this link has no offer, so no offer step
-    await expect(page.getByRole("list", { name: LINK_COPY.steps }).getByRole("listitem")).toHaveText([
-      `${LINK_COPY.stepAgree}: ${LINK_COPY.stepToDo}`,
-      `${LINK_COPY.stepUpload}: ${LINK_COPY.stepToDo}`,
-    ]);
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["We need 1 more document", LINK_COPY.authorizations, LINK_COPY.neededOurs]);
+    // the client's route in place of the steps: five stops, You are here on Documents in (the deal is at Docs Needed)
+    const route = page.getByRole("list", { name: "Your file, step 2 of 5" });
+    await expect(route.getByRole("listitem")).toHaveCount(5);
+    await expect(route.locator('[aria-current="step"]')).toContainText("Documents in");
+    await expect(page.getByRole("list", { name: LINK_COPY.steps })).toHaveCount(0);
 
     // the whole HTML, head included: no tool, no "agency", nobody's name but the business's, and no script from elsewhere
     const html = await page.content();
@@ -179,7 +181,7 @@ test.describe.serial("the document link", () => {
     await item.getByRole("button", { name: /^Upload/ }).click();
     // the run's first upload builds both upload routes on first use under `next dev` (about 4 s warm; past 5 s from a cleared .next)
     await expect(item.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS });
-    await expect(item).toContainText(LINK_COPY.statusReceived);
+    await expect(item).toContainText(LINK_COPY.receivedIt); // until staff accept it (§13.2)
     await expect(item.getByLabel(LINK_COPY.uploadLabel)).toHaveCount(0); // no second upload, no preview
     expect(posts).toEqual(["/d/<token>/files", expect.stringMatching(/^\/d\/<token>\/files\/\d+$/)]);
     expect(new Set(elsewhere)).toEqual(new Set([new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin])); // only the sealed upload to Storage
@@ -206,10 +208,7 @@ test.describe.serial("the document link", () => {
     await expect(texts.getByRole("checkbox")).not.toBeChecked(); // its own box, untouched and still open
     await expect(texts).not.toContainText(LINK_COPY.agreed);
     expect(posts.filter((p) => p.endsWith("/authorizations"))).toEqual(["/d/<token>/authorizations"]); // one click, one request
-    await expect(page.getByRole("list", { name: LINK_COPY.steps }).getByRole("listitem")).toHaveText([
-      `${LINK_COPY.stepAgree}: ${LINK_COPY.stepToDo}`, // the texts box is still open
-      `${LINK_COPY.stepUpload}: ${LINK_COPY.stepDone}`,
-    ]);
+    await expect(page.locator("main")).toContainText("We received your document; for your privacy it is not shown here again."); // the closing line
     await axe(page);
 
     const granted = localQuery<{ kind: string; ip: string | null; user_agent: string | null; lenders: string[]; signer: string }>(
@@ -229,14 +228,17 @@ test.describe.serial("the document link", () => {
     await expect(unseal(dataKey, sealed)).rejects.toThrow("cannot decrypt");
 
     await page.reload();
-    await expect(item).toContainText(LINK_COPY.statusReceived);
-    await expect(page.getByRole("article", { name: LINK_TEXTS.data_sharing.title })).toContainText(LINK_COPY.agreed);
+    await expect(item).toContainText(LINK_COPY.receivedIt);
+    // once agreed, the box is in What you signed with its date (Task F1-5b); the texts box is still asked
+    await expect(page.getByRole("region", { name: LINK_COPY.signedTitle }).getByRole("listitem").filter({ hasText: LINK_TEXTS.data_sharing.title })).toBeVisible();
+    await expect(page.getByRole("article", { name: LINK_TEXTS.data_sharing.title })).toHaveCount(0);
+    await expect(page.getByRole("article", { name: LINK_TEXTS.texts.title })).toBeVisible();
   });
 
   test("at 320 px the page has no sideways scroll, and at 200% text it still fits; every control is at least 24 px", async ({ browser }) => {
     const page = await open(browser, { viewport: { width: 320, height: 800 } });
     await page.goto(`/d/${seeded.token}`);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.fileHeading);
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     expect(await fits()).toBe(true);
     for (const control of await page.locator("main").getByRole("checkbox").or(page.locator("main").getByRole("button")).all()) {
@@ -384,7 +386,9 @@ test.describe.serial("the document link", () => {
     await expect(back).toContainText(LINK_COPY.replace);
     await expect(back).toContainText("Page 2 is missing");
     await expect(back.getByLabel(LINK_COPY.uploadLabel)).toBeVisible();
-    await expect(client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: ID_TITLE }) })).toContainText(LINK_COPY.statusAccepted);
+    // the accepted ID is not asked again: it leaves Still needed and counts in the closing line (Task F1-5b, §13.2)
+    await expect(client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: ID_TITLE }) })).toHaveCount(0);
+    await expect(client.locator("main")).toContainText("We received 1 of your 2 documents; for your privacy it is not shown here again.");
     await client.context().close();
   });
 
