@@ -105,3 +105,83 @@ Written by the e2e into lane 2's `.superpowers/sdd/2026-10-09-automation-engine/
    path makes F1-1's actions refuse for a member who can see the card).
 3. The partner layout reads with the service role (no partner has a CRM user), scoped to one client, only public business facts.
 4. Full-page screenshots show the sticky sidebar part-way down the page (a capture artifact, not the layout).
+
+## Fix round 1 (EN672)
+
+Status: DONE, gate green (2026-11-08 03:28Z). Backup pushed fast-forward: `origin/feat/lane2-f1-7` = `f7eed299` (from `f0f7fe33`).
+Package: `LEDGER\task-f1-7-package-fix-1.diff` (`git diff f0f7fe33..HEAD`, `.superpowers` and `.claude` excluded): 10 files, +283 −63. No lane 1
+file, no migration, no `database.types.ts` change.
+
+### Commits
+
+| Commit | Subject |
+|---|---|
+| `6cbf7d6d` | test(funding): F1-7 fix round 1 (EN672) failing first: the fee by money access, lender grants by name, sharing never given, the partner footer's failed read, the warning's words, and the e2e's revoked row, refusal and dialog |
+| `f7eed299` | fix(funding): F1-7 fix round 1 (EN672): the fee only with money access, lender grants by name, sharing never given, the dialog's words as it opens, the card after a refusal, the partner footer never breaks a page |
+
+### Each finding and where it lives
+
+- **I1** `consent-words.ts` `scopeWords(grant, { business, money, lenders })`: without money access a fee line becomes "Our fee for each
+  deal: shown to people with money access" (the rest of the scope stays). The contact page passes `clientPowers.money` (the same
+  `client_powers` read the deal page uses) to `ConsentCard`, a server component, so the fee words never reach the browser.
+- **M1** `consent-opt-outs.tsx`: `router.refresh()` moved to `finally`, so the card reads the database again after a success, a refusal or a
+  failed call. Closed after a refusal partway, the opt-out's button may be gone (it is in force now): `closed()` (the dialog's `onClose`)
+  then sets the status line to that opt-out's line and focuses it, so focus never drops to the page body.
+- **M2** `consent-words.ts` `lenderNames`: the class sentence only when the scope has neither `lender_ids` nor `lender_names`. A lender grant
+  names each lender as the client was shown it (`lender_names`, matched to `lender_ids` only when the counts agree, as `describeScope`
+  does), else as the member reads it now (`lenders`, read on the contact page with the member's session, `id, name` for the sharing grants'
+  `lender_ids`), else "a named lender".
+- **M3** `consent-words.ts` `doneLine` + `NO_SHARING`: with no sharing permission ever given the opt-out reads "No sharing with lenders was
+  agreed."; "Sharing with lenders is stopped." only when one was given and has ended. `OptOutItem.done` is now that line or null.
+- **M4** `consent-opt-outs.tsx`: `flushSync` around `setChosen`/`setError` before `showModal()`, so the title and what stops are in the dialog
+  as it opens; what stops is `Modal`'s `sub`, so it is the dialog's `aria-describedby` description.
+- **M5** `src/app/(public)/partners/[code]/layout.tsx`: one `broker_profiles` read (`legal_name, dba, address, phone, privacy_policy_url`),
+  `fundingFooter` called directly (the same facts `loadFundingFooter` reads, so the line is unchanged); every read is inside one
+  try/catch, and a failure logs `partner footer: not shown { code, clientId }` (no data) and the page renders without the footer.
+- **M7** `tests/e2e/funding-consent.spec.ts`: a revoked sharing permission (granted 6 days ago, revoked 5 days ago) with its "Revoked" chip
+  and "Revoked on <date>"; each open of the confirm records its name and description at `showModal` (two opens in a row, each with its own
+  words); a refusal after part of Stop calls was recorded: the real action runs, and the test turns its answer into setDnd's refusal
+  ("Could not change Do not disturb. Please try again.") with a `page.route` on the server action's POST (no app code for tests). The
+  dialog shows the message as an alert, the card behind it shows both call rows "Stopped" and "Calls are stopped.", axe is clean, and after
+  Escape focus is on the status line; the database holds Do not disturb for sms and voice. The confirm at 390 px: description, no sideways
+  scroll, Cancel and the action button 44 px tall, axe clean, screenshot `confirm-390.png`. M2's cases are unit tests.
+- **M8** `footer-preview.ts`: "Add the business address: until then, funding marketing emails will not go, and other funding emails go
+  without a footer line."; `consent-card.tsx` shows the text with `whitespace-pre-line`, as `link-page.tsx` does.
+- Not in this round (ruling EN672): M6 (carry C422); the in-place disclosure for each text (accepted).
+
+### Tests
+
+- Failing first (at `6cbf7d6d`, before the fix): `consent-words`, `footer-preview`, `partner-footer` (new): **10 failed, 12 passed of 22**
+  (I1 1, M2 1, M3 1, the two class-grant cases on the new signature 2, M8 1, M5 4).
+- After the fix, own unit files: **22 passed of 22** (consent-words 14, footer-preview 4, partner-footer 4).
+- Own e2e outside the lock: `funding-consent.spec.ts` **3 passed (1.5 m)**.
+- Mutants, unit (each restored after):
+  - I1 fee line kept without money access -> KILLED (1 failed)
+  - M2 a grant with lender ids only reads as a class grant -> KILLED (1 failed)
+  - M3 sharing never given says it stopped -> KILLED (1 failed)
+  - M5 a failed footer read rethrown -> KILLED (3 failed)
+  - M8 the warning's older words -> KILLED (1 failed)
+- Mutants, e2e (`funding-consent.spec.ts -g "the card shows"`, `.next` cleared each time):
+  - M4 no flushSync (dialog opens before its words render) -> KILLED (the showModal record differs)
+  - M4b what stops as plain text, not the description -> KILLED (`toHaveAccessibleDescription`)
+  - M1 refresh only after a success -> KILLED (the call rows not "Stopped" after the refusal)
+- `.next` cleared, `npm run typecheck` exit 0; `npm run lint` exit 0 (0 errors; the same 2 warnings in untracked
+  `.superpowers/.../design/mock-src/*.mjs`).
+- **Gate under the lock** (taken 03:24:47Z, machine quiet: no game, CPU < 50% for a minute; head `f7eed299`): whole unit suite
+  **408 files, 9715 tests, all passed**; `.next` cleared; `funding-consent.spec.ts`, `partners.spec.ts`, `clients-contacts.spec.ts`,
+  `contact-dnd.spec.ts`, 1 worker: **17 passed, 0 failed, 0 flaky (3.1 m)**. Lock released 03:28:33Z.
+
+### Screenshots
+
+Rewritten by the gate's run and copied to `LEDGER\design\built\f1-7\`: `card-1440.png` (now with the revoked permission row),
+`card-390.png`, `confirm-390.png` (new), `broker-profile-no-address-1440.png` (new warning words), `broker-profile-1440.png`,
+`broker-profile-390.png`, `partner-footer-1440.png`, `partner-footer-390.png`.
+
+### Concerns
+
+1. The refusal is forced by rewriting the real action's answer in the test (`{"ok":true,"data":"done"}` in the server action's response
+   body). A future Next.js change to how an action's result is encoded would make the test's own check ("the action's answer was turned
+   into a refusal") fail loudly, not pass silently.
+2. Escape while an opt-out is in flight still closes the dialog (Modal has no cancel hook); the card is read again when the answer comes,
+   but a refusal then lands in the closed dialog. Not in EN672's list; left as is.
+3. The lender-name read follows `rows()` like the texts read: a database error on it fails the contact page, as any other read there does.

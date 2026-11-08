@@ -217,3 +217,135 @@ revoked from every API role (pgTAP checks both).
 ## Package
 
 `task-f1-2d-package.diff` (`git diff adee04fc..HEAD -- . ":(exclude).superpowers" ":(exclude).claude"`). Backup `origin/feat/lane1-f1-2d`.
+
+## Fix round 1 (ruling EN674; task-f1-2d-review.md)
+
+Base `ae9cb294` (my `057e0936` plus the controller's ledger commit). One new migration, `20261108033508_funding_f1_signing_fix.sql`;
+`20261108023709` untouched.
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| `e517216a` | test(funding): F1-2d fix round 1 (EN674) tests, failing first |
+| `45404efa` | fix(funding): F1-2d fix round 1 (EN674): the applicant signs their own application; dates clear on reopen; one live staff request |
+| `83e03be6` | test(funding): F1-2d fix round 1: a date left from before is cleared by the document's own recompute while the deal is open |
+| `49793365` | test(funding): F1-2d fix round 1 mutant guards: the staff send never reuses a portal request; a stored PDF a late reuse made unused goes |
+
+Package `task-f1-2d-package-fix-1.diff` (`057e0936..HEAD`, `.superpowers` and `.claude` excluded). Backup `origin/feat/lane1-f1-2d` fast-forwarded to `49793365`. Not rebased onto origin feat `a4554263` (Merge F1-2d will).
+
+### Each item
+
+- **I1.** New trigger `private.signing_application_signer` (before update of contact_id, email on `signing_signers`): on a
+  `funding_application` request, a change that clears the signer's contact and changes the address (a hand-off, a Replace) is refused.
+  **Code SG020, not SG017:** SG017 already ships as the bulk send's "At most 500 contacts" (`CODE_MESSAGES`, raised in
+  `signing_bulk.sql`); SG018 and SG019 are taken too. Words: `SIGNER_ERRORS.SG020` (the signer page: "This is your own funding
+  application, so you sign it yourself. It cannot be handed to someone else.") and `CODE_MESSAGES.SG020` (staff's Replace). A deleted
+  contact (the foreign key's set null keeps the address) still deletes. `signing_application_done` re-created: it ends the link's
+  application step only when a signed signer of the request is the request's contact.
+- **I2.** `vault_deal_retain` and `vault_documents_retain` re-created from the F1-2d bodies: while the deal is in use (no basis) an
+  application copy's date is cleared, as an identity document's; a close still never shortens a later date (`greatest`). The two test
+  lines are flipped ("a deal in use again clears the dates", "the document's own recompute keeps none while the deal is open", the latter
+  now starting from a stale date) and "the next close sets the date again" is added.
+- **M1.** `link_application_sign` re-created with `x.expires_at > now()` in the reuse.
+- **M2.** Done, through signing's own void path. `funding_application_send` dropped and created again returning
+  `{request_id, reused, voided}` (it returned bigint): hash first, as the portal's: with `p_document_id` null it reuses an unsigned
+  application request **staff sent** (sent_by set; the portal's own leftovers are emailed to nobody) with the same SHA-256, still open and
+  not past its date for the deal's contact, else answers `{"request_id": null}`; with the stored PDF it makes the new request and stops each
+  older unsigned staff-sent request with `public.signing_void` as it is (called from the definer, as `partner_document_send` does). The
+  action then sends signing's cancelled email for each voided request (`tellStopped`, as `voidSigning`) and the request email; on a reuse
+  it stores nothing and emails a fresh link with "This link replaces the one we sent before." (the earlier link stops). signing_void's own
+  rule holds: only the sender, an owner or an admin voids, so another staff member's send is refused whole (CR007, words: "An earlier
+  application sent by someone else is still waiting to be signed. Its sender, an owner or an admin can send this one."), nothing made.
+- **M3.** `applicationState` counts only requests with `sent_by` set as "sent and unsigned"; `getApplicationState` selects `sent_by`.
+- **M4.** Golden SHA-256 unit test of the fixed answers (`db016045bb30…557d`).
+- **M5.** `CERTIFICATION` is now the constant "The facts above are true and complete to the best of my knowledge." (no added duty).
+- **M6.** `signing_application_done` also sets the original's and the signed copy's date (identity's, never shorter) when the deal is
+  already closed when the request is signed.
+- **M7.** The portal's sign route answers CLOSED ("This application can no longer be signed here...") for a link with no deal before
+  anything is composed, and for a deal or applicant no longer there (composeApplication's NOT_FOUND), instead of a 500.
+
+### Tests
+
+| Run | Result |
+|---|---|
+| pgTAP `funding_f1_signing.test.sql` | 79/79 (66 before the round) |
+| test:db, the same 34 files (every signing, funding, vault and link file, plus F1-2a's set) | 34 files, 2,289 tests, all pass |
+| unit: `application-pdf` 9, `sign-route` 8, new `tests/unit/actions/applications.test.ts` 2 | 19/19 |
+| whole unit suite, under the lock | 411 files, 9,747 passed |
+| integration, the same 14 files, under the lock (NODE_OPTIONS=--max-old-space-size=4096) | 14 files, 92 passed (funding-signing 6) |
+| e2e, the 8 named specs, under the lock (.next cleared) | 8 specs, 37 passed in one run (3.6 min); no ledger screenshot changed (C420: funding-deal.spec.ts not in the set) |
+| typecheck (.next cleared) | 0 errors |
+| lint | 0 errors (the same 2 warnings in `.superpowers/.../mock-src`) |
+| gen:types | no diff; the round's only change is `funding_application_send` returning Json |
+
+Lock: the waiter took it at 05:12:33Z once lane 2's Merge F1-7 gate released it (no game; CPU 17%), held to 05:52:26Z. The usage limit
+paused the session after the lock was taken and before any gate run; nothing had run, so nothing was rerun.
+
+### Failing first
+
+- pgTAP `funding_f1_signing` (66 → 78 checks; 79 with the later guard) on the F1-2d migration alone: 46 of 78 ran, then the file stopped at the staff send (it
+  still returned bigint). The per-rule failures on the old bodies are shown by the mutants below (each restores one old behaviour).
+- unit `application-pdf.test.ts` on the old `application-pdf.ts`: 3 of 9 failed (M5, M4 golden, M3); `sign-route.test.ts`: 1 of 8 (M7).
+- integration `funding-signing.test.ts`: 1 of 6 (M2).
+- A test bug found on the way (an ambiguous `status` column in the new Gus check) was fixed before the commit.
+
+### Mutants
+
+SQL (each the fix migration's own body with one change, then `funding_f1_signing.test.sql` in a rolled-back transaction; baseline
+79 ok):
+
+| # | Mutant | Result |
+|---|---|---|
+| F1 | I1: the signer trigger dropped | killed (hand-off and Replace) |
+| F2 | I1: any signature ends the step | killed |
+| F3 | I2: the deal's recompute keeps the date while in use | killed |
+| F4 | I2: the document's recompute keeps the date while in use | killed (after the stale-date guard, `83e03be6`) |
+| F5 | M1: the reuse ignores the expiry | killed |
+| F6 | M2: the staff send never reuses | killed |
+| F7 | M2: older unsigned requests not voided | killed |
+| F8 | M6: a copy signed after the close not dated | killed |
+| F9 | I1: a deleted contact refused too | killed |
+| F10 | M2: the staff reuse ignores the SHA-256 | killed |
+| F11 | M2: the staff send reuses a portal request | killed (after the guard, `49793365`) |
+
+TS (one textual change, the named test file run):
+
+| # | Mutant | Test | Result |
+|---|---|---|---|
+| G1 | M3: a portal request counts as sent | unit application-pdf | killed |
+| G2 | M5: a duty added to the certification | unit application-pdf | killed |
+| G3 | M4: one word of the PDF changed | unit application-pdf (golden) | killed |
+| G4 | M7: no check for a link with no deal | unit sign-route | killed |
+| G5 | M7: a deal or contact gone answers 500 | unit sign-route | killed |
+| G6 | M2: the staff send stores before the first call | integration | killed |
+| G7 | M2: no cancelled email for a voided request | integration | killed |
+| G8 | M2: the reuse's email says nothing replaced | integration | killed |
+| G9 | M2: a PDF a late reuse made unused is kept | unit actions/applications (new) | killed (after the guard, `49793365`) |
+
+Totals: SQL 11 of 11, TS 9 of 9 killed.
+
+### Migration (fix round 1)
+
+| Function | New or re-created |
+|---|---|
+| `private.signing_application_signer` | new (trigger on signing_signers, I1) |
+| `private.signing_application_done` | re-created from `20261108023709` (I1 guard, M6) |
+| `public.link_application_sign` | re-created from `20261108023709` (M1), grants restated |
+| `public.funding_application_send` | dropped and created from `20261108023709`'s body (returns jsonb; M2), grants restated |
+| `private.vault_documents_retain` | re-created from `20261108023709` (I2) |
+| `private.vault_deal_retain` | re-created from `20261108023709` (I2) |
+
+Signing's own definers unchanged; `signing_void` is called as it is. gen:types: only `funding_application_send` returns Json.
+
+### Not in this round
+
+M8 (lane 2's words for the `portal` event, the certificate's "Opened: No", step 5 showing exactly `disclosureText`) and concern 1 (not
+an exposure) per EN674.
+
+### Concerns
+
+1. A portal sign with answers that differ from an open staff-emailed request leaves that emailed request live (only the staff send voids
+   older ones, as EN674 asks); if the applicant later signs the stale email, the deal page reads "changed since signed".
+2. The signer page still offers "Hand it to someone else" on an application (handOffAllowed in `src/lib/signing/link.ts` knows partner
+   documents only); the definer refuses with SG020's words. Hiding the option is a page change (lane 2) or a one-line handOffAllowed case.
