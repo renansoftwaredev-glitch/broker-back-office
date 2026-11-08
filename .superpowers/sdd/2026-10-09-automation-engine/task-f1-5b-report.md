@@ -231,3 +231,4 @@ Backup `origin/feat/lane2-f1-5b` fast-forwarded 6168a46d..8ca40dbd (no force). P
   signed until the next load. Keeping the boxes asked is what lets the confirm's status and the existing e2e checks stay as they were.
 - Carries unchanged from the review: I1 (lane 1 `stopped_at`, then lane 2's "Stopped on" card, before staging or main); the application
   card's View text (lane 1, with F1-4); taking a stip off the link when its submission ends (lane 1).
+- **EN698 (re-review N2):** da1f5d6b, test only: the file-view phase test's limit is `test.setTimeout(480_000)` (`funding-portal.spec.ts:253`). Typecheck exit 0 and lint exit 0 (0 errors, the 2 known warnings), with `.next` cleared; no e2e run, no lock taken (the merge gate runs it). Backup fast-forwarded 8ca40dbd..da1f5d6b.

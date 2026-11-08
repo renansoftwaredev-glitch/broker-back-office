@@ -66,7 +66,7 @@ typecheck and lint clean (clear `.next` first); gen:types only your migration. L
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
 
-**Added after F1-5b's review (lane 1 reads the portal needs; lane 2 draws them in F1-4):**
+**Added after F1-5b's review (lane 1 reads the portal needs; lane 2 draws them in F1-10, which already waits for F1-2b):**
 - **C440 (release condition: before feat goes to staging or main):** `link_portal_view`'s `signed` rows gain `stopped_at` (null while in
   force), by `authorization_in_force`'s rule, so a revoked permission can show as "Stopped on {date}" under What you signed. Today a
   revocation is a separate row and the view keeps every granted row, so a revoked permission looks the same as one in force. pgTAP:

@@ -1,6 +1,9 @@
 # Merge F1-2c (EN695): gate report
 
-**Status: NOT GREEN. The e2e step is unsettled, and the gate stopped and hands back.** Every other step passed: db reset, seed:packs,
+**Status after the EN699 rerun: GREEN.** Every one of run 1's 36 failed files passed under load, in one batch or alone; see the last
+section, "Rerun under load (EN699)". The rest of this report is the first gate as it was handed back.
+
+**First gate's status: NOT GREEN. The e2e step was unsettled, and the gate stopped and handed back.** Every other step passed: db reset, seed:packs,
 gen:types, test:db, unit, integration (one flake, which passed alone), typecheck, lint, build, demo:seed, npm audit and demo:reset.
 
 The whole e2e ran with 38 failed, 225 did not run and 320 passed. The failures began at test 302 of 583. VALORANT started at 20:00:24Z,
@@ -84,7 +87,8 @@ lists are in `C:\Users\Renan\AppData\Local\Temp\claude\8bcf8740ad7a16eb\8a1dcd04
 
   Before test 302, 301 tests had passed. None of the failures named a funding HQ file, and F1-2c changed no screen.
 - **The 225 that did not run.** All of them are in the same 36 files. Those files use `test.describe.serial`, so a failure skips the rest
-  of its group. The 36 files hold 272 tests: 38 failed + 225 did not run + 9 passed.
+  of its group. The 36 files hold 273 tests: 38 failed + 225 did not run + 10 passed. (An earlier count of 272 went by file and line, and
+  one line holds two tests.)
 - **Load.** There are 230 CPU samples (30 s apart while the sampler could keep up).
   - Before VALORANT (155 samples, Roblox open): median 54%.
   - From VALORANT's first sample at 20:00:24Z to the end (75 samples): median 100%, with 74 of 75 at 100%. The sampler itself was
@@ -100,7 +104,7 @@ lists are in `C:\Users\Renan\AppData\Local\Temp\claude\8bcf8740ad7a16eb\8a1dcd04
     therefore named the 36 files.
 - **What settles it.** The 36 files run alone (`npx playwright test --workers=1 <the 36 files>`, list in `failed-files.txt`) once global
   setup can sign in. That covers all 38 failures and all 225 tests that did not run. A second whole e2e is not needed for this, because
-  run 1's other 311 tests passed.
+  run 1's other 310 tests passed.
 
 ## Flakes
 
@@ -137,3 +141,85 @@ The reruns changed no tracked file. No tracked changes are left in the worktree.
 4. feat has not been fast-forwarded. This report is not committed (`.superpowers/` is never staged here).
 
 No processes were stopped. Nothing outside the gate's own steps was started or killed.
+
+## Rerun under load (EN699)
+
+**Result: GREEN.** Every one of the 36 files passed:
+- 27 passed in the batch;
+- 8 were load flakes that passed on their first alone run;
+- 1 (my-calendar) failed on its first alone run and passed on its second.
+
+None failed twice alone, so nothing is red.
+
+The run used the local head `5a51bbd0`, which is `db50d207` plus one controller ledger commit (no code change). Nothing was pushed. The
+script is `en699.sh` in the gate folder. Its logs, `en699-results.txt`, the JSON reports and their per-test summaries (`30-batch.txt`,
+`31-alone-*.txt`, `32-alone2-*.txt`) and `cpu-en699.log` are there too.
+
+### Steps
+
+1. **Lock.** It was free. I took it at 21:44:19Z with the holder line `lane1 Merge F1-2c rerun 2026-11-08T21:44:19Z` and held it without
+   a break until 23:11:19Z.
+   - The first start's `demo:seed` refused with "The demo workspace already exists". The earlier `demo:reset` deletes the demo and builds
+     it again, so the demo was already seeded. The script read that refusal as a stop.
+   - I stopped that script process myself before it could release the lock. Its `demo:reset` finished on its own.
+   - I restarted the script so that it adopts the same holder line. The lock file never changed hands.
+   - `demo:seed` gave the same answer (the demo is built, so it is seeded). `.next` was cleared and port 3100 was free.
+2. **Warm-up.**
+   - **What the config allows.** `playwright.config.ts` has `reuseExistingServer: false`, hard-coded. The MFA wait is the constant
+     `PAGE_LOAD_MS = 20_000` in `tests/e2e/helpers.ts`. Neither reads an environment variable or a command-line option, so Playwright
+     cannot run against a server I start, and the wait cannot be raised without editing a tracked file. I edited none.
+   - **What I did instead.** Next 16 keeps its dev build cache in `.next/dev/cache/turbopack` (on by default) across restarts. `warm.ts`
+     started `npm run dev` with the config's own webServer env, asked for `/` (307 in 0.7 s), `/login` (200 in 3.5 s) and `/mfa`
+     (200 in 0.4 s), then stopped only its own server. `.next` was not cleared again, so Playwright's own server started on that cache
+     (92 MB).
+   - **What did not work.** The signed-in part, which runs the project's own global setup under tsx, failed three times with
+     `page.waitForFunction: ReferenceError: __name is not defined`. The helper esbuild adds under tsx breaks the function sent to the
+     browser; Playwright's own loader does not add it. So `/hq` and the specs' first pages were not warmed. No test ran in the warm-up.
+   - **What happened next.** The batch's own global setup then signed in on its first try.
+3. **The batch.** The 36 files in one invocation (`--workers=1`), 21:46:31Z to 22:38:08Z (51.6 min): **273 tests, 164 passed, 9 failed,
+   100 did not run** (the rest of those 9 files' serial groups).
+4. **Alone.** Each of the 9 files was rerun alone at once, the whole file each time.
+
+### Per file
+
+| File | Tests | Result |
+|---|---|---|
+| my-calendar.spec.ts | 2 | **flake, passed on its second alone run.** Batch: `:76` failed at 46.1 s (`toHaveURL`, 5 s). Alone 1: `:76` failed at 22.6 s. The log shows it did reach `...?connected=google` after the 5 s had run out, the Google callback route being built on its first visit. Alone 2: 2 passed (5.2 min; `:76` in 12.3 s). |
+| navigation.spec.ts | 11 | **flake.** Batch: `:43` failed at 25.7 s (`toHaveURL`, 5 s). Alone: 11 passed (3.3 min; `:43` in 4.0 s). |
+| outreach-sending.spec.ts | 6 | **flake.** Batch: `:187` failed at 30.1 s (test timeout, 30 s). Alone: 6 passed (2.1 min; `:187` in 16.9 s). |
+| proposals.spec.ts | 18 | **flake.** Batch: `:319` failed at 30.0 s (test timeout, 30 s; the log also holds "Could not read the proposal: Cannot coerce the result to a single JSON object"). Alone: 18 passed (2.0 min; `:319` in 1.4 s). |
+| prospecting-review.spec.ts | 10 | **flake.** Batch: `:94` failed at 31.0 s (test timeout, 30 s). Alone: 10 passed (1.9 min; `:94` in 4.7 s). |
+| prospecting.spec.ts | 7 | **flake.** Batch: `:129` failed at 16.8 s (`toBeVisible`, 5 s). Alone: 7 passed (1.6 min; `:129` in 7.6 s). |
+| submissions.spec.ts | 12 | **flake.** Batch: `:116` failed at 30.0 s (test timeout, 30 s; `toHaveText`). Alone: 12 passed (2.2 min; `:116` in 11.1 s). |
+| team.spec.ts | 6 | **flake.** Batch: `:70` failed at 30.2 s (test timeout in `page.goto`). Alone: 6 passed (1.4 min; `:70` in 13.9 s). |
+| workflows.spec.ts | 50 | **flake.** Batch: `:156` failed at 11.8 s (`toHaveText`). Alone: 50 passed (6.8 min; `:156` in 11.3 s). |
+| The other 27 files | 123 | **passed in the batch:** number-porting, outreach-replies, owner-interview, partners, payments, pipelines-tasks, plans, prospecting-results, public-links, readiness-page, receptionist-knowledge, resend, results, reviews, round-robin, rules, scoring, settings, signing-fields, signing-handoff, signing-signer, signing-signers, signing-write, signing, twilio, vault, winback. |
+
+### Totals against run 1
+
+- Run 1's **38 failed: 38 passed**, 32 in the batch and 6 alone. The 6 are `my-calendar:151`, `navigation:43`,
+  `prospecting-review:94`, `prospecting:129`, `submissions:193` and `team:70`; each passed in its file's alone run.
+- Run 1's **225 that did not run: 225 passed.** Together with run 1's 10 passes in these files, these are 235 tests: 132 passed in the
+  batch and 103 alone. The logs do not split those two counts between the 225 and the 10.
+- The batch's 9 failures are not all run 1's failures. 4 were (`navigation:43`, `prospecting-review:94`, `prospecting:129`, `team:70`).
+  The other 5 had passed or not run in run 1. All 9 passed alone.
+- With run 1's other 310 passes, **all 583 tests have passed** on this head, in run 1, the batch or alone.
+- Flakes in this rerun: the 9 files above (8 on the first alone run, my-calendar on the second). Red: none.
+
+### CPU while it ran (30 s samples; VALORANT and Roblox were never started or stopped by me)
+
+| Window | Samples | Median | At 100% | Games seen |
+|---|---|---|---|---|
+| The batch, 21:46Z to 22:38Z | 93 | 100% | 66 | VALORANT in all 93, Roblox in 52 |
+| my-calendar's two alone runs, 22:38Z to 22:50Z | 22 | 100% | 20 | VALORANT and Roblox |
+| The other 8 alone runs, 22:50Z to 23:11Z | 40 | 82% (14 to 100%) | 11 | Roblox only. VALORANT was last seen at 22:49:58Z, so it was closed during the alone runs, not by me. |
+
+### After
+
+- C420: no screenshot changed in this rerun (0 restored after each run). Only `.png` files are ever restored. The two tracked ledger files
+  modified by the controller (`task-f1-2b-brief.md`, `task-f1-5b-report.md`) were there before and were left alone.
+- `demo:reset` exit 0. Port 3100 is free. I released the lock at 23:11:19Z after checking that it still held my line.
+- Processes I stopped, all my own: the first EN699 script and its CPU sampler (to keep the lock), and the warm-up's own dev server.
+  Nothing else was started or killed.
+- Still for the controller: the `payments-authorizenet` id collision carry (Flakes, above). feat has not been fast-forwarded, and this
+  report is not committed.
