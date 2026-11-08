@@ -24,6 +24,7 @@ const reads = vi.hoisted(() => ({
   documents: [] as unknown[],
   pack: null as string | null,
   file: null as Record<string, unknown> | null,
+  items: [] as unknown[],
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({}) }));
 vi.mock("@/lib/sync/scoped-db", () => ({ scopedDb: () => ({}) }));
@@ -42,7 +43,7 @@ vi.mock("@/lib/vault/link", () => ({
     logoUrl: null,
     privacyUrl: "https://example.com/privacy",
     file: reads.file,
-    items: [],
+    items: reads.items,
     signed: [],
   }),
 }));
@@ -68,6 +69,7 @@ beforeEach(() => {
   reads.documents = [];
   reads.pack = null;
   reads.file = null;
+  reads.items = [];
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -131,4 +133,21 @@ test("C431: Close my file only while the deal is open", async () => {
   }
   reads.file = null; // the deal is no longer the link contact's
   expect((await linkPage())?.canClose).toBe(false);
+});
+
+// fix round 1 (EN696, M2): once funded, no lender decides anything more: a lender's item is neither asked nor counted; Trifecta's stays
+test("a funded file asks no lender's item: Still needed and the closing count keep Trifecta's only", async () => {
+  const STIP = { requestId: 2, title: "A voided business check", status: "needed", reason: null, plainText: false };
+  reads.pack = "funding";
+  reads.documents = [NEEDED, STIP];
+  reads.items = [
+    { requestId: 1, itemKey: "bank_statements", dueOn: null, lender: null, fromLender: false },
+    { requestId: 2, itemKey: "voided_check", dueOn: "2026-11-11", lender: "Bayview Revenue Partners", fromLender: true },
+  ];
+  reads.file = { ...FILE, status: "won", stage: { key: "funded", kind: "won" }, fundedOn: "2026-11-08" };
+  const funded = await linkPage();
+  expect((funded?.documents as { requestId: number }[]).map((d) => d.requestId)).toEqual([1]);
+  expect((funded?.file as { groups: unknown[] }).groups).toEqual([{ title: "We still need", requestIds: [1] }]);
+  reads.file = { ...FILE, status: "open", stage: { key: "closing", kind: "open" } }; // still open: the lender's item is asked
+  expect(((await linkPage())?.documents as { requestId: number }[]).map((d) => d.requestId)).toEqual([1, 2]);
 });

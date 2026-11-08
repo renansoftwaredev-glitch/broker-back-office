@@ -182,6 +182,9 @@ test.describe.serial("the document link", () => {
     // the run's first upload builds both upload routes on first use under `next dev` (about 4 s warm; past 5 s from a cleared .next)
     await expect(item.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS });
     await expect(item).toContainText(LINK_COPY.receivedIt); // until staff accept it (§13.2)
+    // fix round 1 (EN696, M1): the sentence and the route follow the upload, with no reload
+    await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We are reviewing your file");
+    await expect(page.getByRole("list", { name: "Your file, step 2 of 5" }).locator('[aria-current="step"]')).toContainText(LINK_COPY.stopReviewing);
     await expect(item.getByLabel(LINK_COPY.uploadLabel)).toHaveCount(0); // no second upload, no preview
     expect(posts).toEqual(["/d/<token>/files", expect.stringMatching(/^\/d\/<token>\/files\/\d+$/)]);
     expect(new Set(elsewhere)).toEqual(new Set([new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin])); // only the sealed upload to Storage

@@ -271,6 +271,11 @@ test.describe.serial("the client's funding file", () => {
         // the sections, the current phase first (§13.2): the first section after the sentence
         await expect(main.getByRole("heading", { level: 2 }).nth(1)).toHaveText(want.first);
         if (phase === "lenders" || phase === "offers") await expect(main.getByRole("heading", { level: 2, name: `${BAYVIEW} asked for these before it decides` })).toBeVisible();
+        if (phase === "funded") {
+          // fix round 1 (EN696, M2): once funded, Bayview's check is no longer asked or counted
+          await expect(main.getByRole("heading", { level: 2, name: /asked for these before it decides/ })).toHaveCount(0);
+          await expect(main).toContainText("We received all 2 of your documents; for your privacy they are not shown here again.");
+        }
         if (phase === "documents") {
           const statements = main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: STATEMENTS }) });
           await expect(statements).toContainText("The PDFs your bank gives you, every page."); // the item's helper line (§14.1)

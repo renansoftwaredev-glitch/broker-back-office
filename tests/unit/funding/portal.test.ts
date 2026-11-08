@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, receivedLine } from "@/lib/funding/portal";
+import { type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, receivedLine, stillAsked } from "@/lib/funding/portal";
 
 // The portal's pure pieces (Task F1-5a, funding spec §13.2): whether a link asks the client anything, and the closing line's count.
 
@@ -90,7 +90,13 @@ describe("fileSummary: the sentence from the records first (§13.3)", () => {
   test("a staff link at Apply, with nothing to sign on it, reads as Documents, never Finish your application", () => {
     const s = summary({ at: "new_application" }, { needed: 2 });
     expect(s.title).toBe("We need a few documents");
-    expect(s.current).toBe(0);
+    // fix round 1 (EN696, concern 3): the route agrees with the sentence: You are here on Documents in, You applied done behind it
+    expect(s.current).toBe(1);
+    expect(s.stops.slice(0, 2)).toEqual([
+      { name: "You applied", state: "done", line: LINK_COPY.stopDone },
+      { name: "Documents in", state: "current", line: "2 documents to go" },
+    ]);
+    expect(summary({ at: "pre_qualified" }).current).toBe(1);
   });
 
   test("Documents done, nothing sent: we are reviewing the file", () => {
@@ -120,6 +126,14 @@ describe("fileSummary: the sentence from the records first (§13.3)", () => {
     expect(summary({ at: "submitted", sent: 1 }, { offers: [OPEN_OFFER, { expired: true, choice: null }] }).title).toBe("One offer is ready for Brightline Plumbing LLC");
     expect(summary({ at: "submitted", sent: 1 }, { offers: [OPEN_OFFER], company: null }).title).toBe("One offer is ready for you");
     expect(summary({ at: "decisions_in", sent: 1 }, { offers: [{ expired: false, choice: "accepted" }] }).title).toBe("Lenders are reviewing your file");
+  });
+
+  // fix round 1 (EN696, M1): once the client picks one, no offer is "ready" any more (§13.3: "an offer published, none chosen"), so the
+  // sentence and the route the page draws again after the choice say so
+  test("Offers, one chosen: no other offer reads as ready and the route no longer says choose", () => {
+    const s = summary({ at: "decisions_in", sent: 2, firstSentAt: SENT }, { offers: [{ expired: false, choice: "accepted" }, OPEN_OFFER] });
+    expect(s.title).toBe("Lenders are reviewing your file");
+    expect(s.stops[3]).toEqual({ name: "Offers", state: "current", line: LINK_COPY.stopLendersReviewing });
   });
 
   test("Closing: with the accepted lender only when the view names it", () => {
@@ -223,6 +237,27 @@ describe("neededGroups: Still needed, titled by who asked (§13.2, §13.5)", () 
   });
 
   test("an accepted item leaves the list; nothing left, no group", () => expect(neededGroups([{ requestId: 1, status: "accepted" }], items)).toEqual([]));
+});
+
+// fix round 1 (EN696, M2): once funded, no lender decides anything more, so a lender's item is no longer asked or counted
+describe("stillAsked: what a funded file still asks (§13.2)", () => {
+  const items = [
+    { requestId: 1, lender: null, fromLender: false },
+    { requestId: 2, lender: "Bayview Revenue Partners", fromLender: true },
+    { requestId: 3, lender: null, fromLender: true },
+  ];
+  const documents = [
+    { requestId: 1, status: "needed" },
+    { requestId: 2, status: "needed" },
+    { requestId: 3, status: "received" },
+  ];
+
+  test("a funded file drops every lender's item and keeps Trifecta's", () => expect(stillAsked(documents, items, true)).toEqual([documents[0]]));
+
+  test("an open file asks everything", () => expect(stillAsked(documents, items, false)).toEqual(documents));
+
+  test("so Still needed has no lender group once funded", () =>
+    expect(neededGroups(stillAsked(documents, items, true), items)).toEqual([{ title: LINK_COPY.neededOurs, requestIds: [1] }]));
 });
 
 describe("hoursLine: the specialist card's business hours (§13.2, §17.6 R7)", () => {
