@@ -85,7 +85,8 @@ export function fileSummary(input: FileInput): FileSummary {
     },
     fileStagePhase(f.pipeline, f.stage.key, f.stage.kind, f.stageOrder),
   );
-  const open = offers.filter((o) => !o.expired && o.choice === null).length;
+  // §13.3's "an offer published, none chosen": once the client picks one, no other offer is ready (fix round 1, EN696 M1)
+  const open = offers.some((o) => o.choice === "accepted") ? 0 : offers.filter((o) => !o.expired && o.choice === null).length;
   const date = (value: string) => portalDate(value, timeZone);
   const lenderAsk = lenderNeeded === 0 ? null : lenderNeeded === 1 ? LINK_COPY.titleLenderItem : fill(LINK_COPY.titleLenderItems, { count: String(lenderNeeded) });
   const documents = needed === 1 ? LINK_COPY.titleOneDocument : needed > 1 ? LINK_COPY.titleDocuments : LINK_COPY.titleReviewing;
@@ -107,7 +108,9 @@ export function fileSummary(input: FileInput): FileSummary {
   else if (status === "documents_done" || phase === "review") title = LINK_COPY.titleReviewing;
   else title = documents; // Documents, or Apply from the stage on a link that asks no application here: never "Finish your application"
 
-  const at = phase === null ? null : done && phase !== "funded" ? PHASES[PHASES.indexOf(phase) + 1]! : phase;
+  // Apply from the stage alone (a staff link: nothing to sign on this page) reads as Documents, so the route says so too (EN696, concern 3)
+  const handOver = done || (status === "stage" && phase === "apply");
+  const at = phase === null ? null : handOver && phase !== "funded" ? PHASES[PHASES.indexOf(phase) + 1]! : phase;
   const current = at === null ? null : clientStop(at);
   const doneLine = [
     f.signedAt ? fill(LINK_COPY.stopSigned, { date: date(f.signedAt) }) : LINK_COPY.stopDone,
@@ -152,6 +155,16 @@ export function neededGroups(
     groups.get(key)!.requestIds.push(d.requestId);
   }
   return [...groups.values()].filter((g) => g.requestIds.length > 0);
+}
+
+/**
+ * What the file view still asks and counts (fix round 1, EN696 M2): once the file is funded no lender decides anything more, so a lender's
+ * items leave Still needed and the closing count; Trifecta's stay. (Taking a stip off the link when its submission ends is lane 1's.)
+ */
+export function stillAsked<D extends { requestId: number }>(documents: readonly D[], items: readonly { requestId: number; fromLender: boolean }[], funded: boolean): D[] {
+  if (!funded) return [...documents];
+  const lenders = new Set(items.filter((i) => i.fromLender).map((i) => i.requestId));
+  return documents.filter((d) => !lenders.has(d.requestId));
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

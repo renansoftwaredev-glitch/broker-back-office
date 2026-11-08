@@ -1,6 +1,7 @@
 "use client";
 
 import { FileText } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -397,6 +398,16 @@ function Steps({ steps }: { steps: { label: string; done: boolean }[] }) {
   );
 }
 
+// Asks the server to draw the page again once the client changed something (fix round 1, EN696 M1). Its own component, rendered only in
+// the file view: the router exists only in the app, and the older page (and the tests that render it alone) need none.
+function Redraw({ changes }: { changes: number }) {
+  const router = useRouter();
+  useEffect(() => {
+    if (changes > 0) router.refresh();
+  }, [changes, router]);
+  return null;
+}
+
 // After Close my file the link's routes answer no more (§13.6), so the page says only that the file is closed, and focus moves there.
 function Closed() {
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -450,6 +461,10 @@ export function LinkPage({
   const [choices, setChoices] = useState<ReadonlyMap<number, OfferView["choice"]>>(() => new Map(offers.map((offer) => [offer.id, offer.choice])));
   const [closed, setClosed] = useState(false);
   const [asked] = useState(() => authorizations.filter((box) => !box.done)); // the file view asks only these; the rest are in What you signed
+  // the file view's sentence and route are drawn on the server: after an upload, an agreement or a choice, it draws them again, so they
+  // agree with the closing line (fix round 1, EN696 M1); what the client did here (each item's state, the boxes asked, the choices) stays
+  const [changes, setChanges] = useState(0);
+  const redraw = () => setChanges((n) => n + 1);
   // fix round 1, M3: Agree counts only the boxes the client can agree to here (a box the page cannot say in full is not one); the offer step
   // is done once an offer is chosen, or once none is left open (each declined or expired)
   const choiceOf = (offer: OfferView) => choices.get(offer.id) ?? null;
@@ -462,15 +477,29 @@ export function LinkPage({
       ? [{ label: LINK_COPY.stepOffer, done: offers.some((offer) => choiceOf(offer) === "accepted") || offers.every((offer) => offer.expired || choiceOf(offer) !== null) }]
       : []),
   ];
-  const onUploaded = (id: number) => () => setUploaded((was) => new Set([...was, id]));
-  const onAgreed = (ids: number[]) => setAgreed((was) => new Set([...was, ...ids]));
+  const onUploaded = (id: number) => () => {
+    setUploaded((was) => new Set([...was, id]));
+    redraw();
+  };
+  const onAgreed = (ids: number[]) => {
+    setAgreed((was) => new Set([...was, ...ids]));
+    if (ids.length > 0) redraw();
+  };
   const offersSection = offers.length > 0 && (
     <section aria-labelledby="link-offers" className={file ? "grid grid-cols-1 gap-6 lg:grid-cols-2" : "flex flex-col gap-4"}>
       <h2 id="link-offers" className={file ? `${FILE_H2} lg:col-span-2` : "section-title"}>
         {LINK_COPY.offers}
       </h2>
       {offers.map((offer) => (
-        <OfferItem key={offer.id} offer={offer} cheque={file !== null} onChosen={(choice) => setChoices((was) => new Map([...was, [offer.id, choice]]))} />
+        <OfferItem
+          key={offer.id}
+          offer={offer}
+          cheque={file !== null}
+          onChosen={(choice) => {
+            setChoices((was) => new Map([...was, [offer.id, choice]]));
+            redraw();
+          }}
+        />
       ))}
     </section>
   );
@@ -502,6 +531,7 @@ export function LinkPage({
         <p className="text-lg">{LINK_COPY.nothingAsked}</p>
       ) : file ? (
         <>
+          <Redraw changes={changes} />
           {file.hero}
           {!file.lost &&
             (file.first === "offers" ? (["offers", "needed"] as const) : (["needed", "offers"] as const)).map((part) => (

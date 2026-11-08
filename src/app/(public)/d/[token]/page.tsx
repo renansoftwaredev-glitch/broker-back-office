@@ -7,7 +7,7 @@ import { FileHero, type SignedCard, WhatYouSigned } from "@/components/funding/p
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { isRoutePipeline } from "@/lib/funding/phases";
-import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate } from "@/lib/funding/portal";
+import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, stillAsked } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
@@ -57,7 +57,8 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
   // the file view (§13.2): the records first (portal.ts), every word from LINK_COPY, the view or the records
   const tz = link.timeZone;
   const fromLender = new Set(portal.items.filter((i) => i.fromLender).map((i) => i.requestId));
-  const toUpload = view.documents.filter((d) => d.status === "needed" || d.status === "replace");
+  const documents = stillAsked(view.documents, portal.items, file.status === "won"); // a funded file asks no lender's item (EN696 M2)
+  const toUpload = documents.filter((d) => d.status === "needed" || d.status === "replace");
   const company = text(portal.application.answers.dba) ?? text(portal.application.answers.legal_name);
   const summary = fileSummary({
     file,
@@ -91,6 +92,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       <main className="mx-auto w-full max-w-5xl px-8 py-12 [overflow-wrap:anywhere] max-md:px-4 max-md:py-6">
         <LinkPage
           {...common}
+          documents={documents}
           file={{
             hero: (
               <FileHero
@@ -105,7 +107,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
             signed: <WhatYouSigned cards={signed} />,
             first: summary.first,
             lost: summary.lost,
-            groups: neededGroups(view.documents, portal.items),
+            groups: neededGroups(documents, portal.items),
             extras,
           }}
         />
