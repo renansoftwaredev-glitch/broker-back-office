@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: PageProps<"/d/[token]">): Pro
 export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]">) {
   const link = (await resolve((await params).token)) ?? notFound();
   const db = scopedDb(createAdminSupabase(), link.clientId);
-  const [view, portal] = await Promise.all([linkView(db, link), portalView(db, link)]);
+  const [view, portal] = await Promise.all([linkView(db, link), portalView(db, link, (await params).token)]);
   return (
     <main className="mx-auto w-full max-w-[72ch] px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
       <h1 className="page-title">{`${LINK_COPY.heading} ${view.business}`}</h1>
