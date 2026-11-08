@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
-import { attempt } from "@/lib/actions/common";
+import { globSync, readFileSync } from "node:fs";
+import { attempt, CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import { CLIENT_TEMPLATES, isFormattedWhen, isPlainName, LINK_COPY, messageProblems, queueClientMessage, renderTemplate, SYSTEM_TEMPLATES, type TemplateKey } from "@/lib/funding/templates";
 import { formatDateTime } from "@/lib/format";
@@ -44,40 +45,38 @@ test("a value is inserted as text, never read as another placeholder", () =>
 test("every template has a content class the GHL texting rule allows", () =>
   expect(new Set(Object.values(CLIENT_TEMPLATES).map((t) => t.content_class))).toEqual(new Set(["document", "stip", "status", "appointment"])));
 
-test("queueClientMessage adds one dated task titled with the subject, and needs no link", async () => {
-  const fake = new FakeSupabase();
-  const input = { client_id: 1, contact_id: 2, opportunity_id: 3, template: "documents_missing" as const, values: { missing: "3", total: "5" }, due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1" };
-  await queueClientMessage(fake.client() as never, input);
-  expect(fake.one("tasks.insert").payload).toEqual({
-    client_id: 1, contact_id: 2, opportunity_id: 3, title: "Send the client: Documents still missing: 3 of 5", due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1",
-  });
-});
-
-const stipInput = { client_id: 1, contact_id: null, opportunity_id: null, template: "stip_requested" as const, due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1" };
+// A message with no contact is a dated task titled with the subject (the reminder below, with its time typed).
+const taskInput = {
+  client_id: 1, contact_id: null, opportunity_id: null, template: "appointment_reminder" as const, due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1",
+};
 // As an action runs it: attempt turns an ActionError into the action's failure result.
 const asAction = (run: () => Promise<void>) => attempt(async () => (await run(), { ok: true as const, data: null }));
 
-test("queueClientMessage refuses a missing subject placeholder or a staff-typed tool word before writing", async () => {
+test("queueClientMessage adds one dated task titled with the subject when there is no contact", async () => {
   const fake = new FakeSupabase();
-  await expect(queueClientMessage(fake.client() as never, { ...stipInput, values: { business: "B" } })).rejects.toThrow("missing placeholder stip");
-  expect(await asAction(() => queueClientMessage(fake.client() as never, { ...stipInput, values: { business: "B", stip: "Your ChatGPT summary" } }))).toEqual({
-    ok: false,
-    error: '"chatgpt" names a tool. Client copy names only the business.',
+  await queueClientMessage(fake.client() as never, { ...taskInput, opportunity_id: 3, values: { business: "B", when: "Nov 9, 2026, 9:00 AM CST" } });
+  expect(fake.one("tasks.insert").payload).toEqual({
+    client_id: 1, contact_id: null, opportunity_id: 3, title: "Send the client: Your appointment with B", due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1",
   });
+});
+
+test("queueClientMessage refuses a missing subject placeholder before writing", async () => {
+  const fake = new FakeSupabase();
+  await expect(queueClientMessage(fake.client() as never, { ...taskInput, values: { when: "Nov 9, 2026, 9:00 AM CST" } })).rejects.toThrow("missing placeholder business");
   expect(fake.calls).toEqual([]);
 });
 
 test("queueClientMessage writes the task when the business is named Claude: names from records are never checked", async () => {
   const fake = new FakeSupabase();
-  await queueClientMessage(fake.client() as never, { ...stipInput, values: { business: "Claude Capital", stip: "A voided check" } });
-  expect(fake.one("tasks.insert").payload).toMatchObject({ title: "Send the client: Claude Capital needs one more item: A voided check" });
+  await queueClientMessage(fake.client() as never, { ...taskInput, values: { business: "Claude Capital", when: "Nov 9, 2026, 9:00 AM CST" } });
+  expect(fake.one("tasks.insert").payload).toMatchObject({ title: "Send the client: Your appointment with Claude Capital" });
 });
 
 test("queueClientMessage turns a database error into the action's failure, logging code and message only", async () => {
   const fake = new FakeSupabase();
   fake.fail("tasks.insert", { code: "XX000", message: "boom" });
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  expect(await asAction(() => queueClientMessage(fake.client() as never, { ...stipInput, values: { business: "B", stip: "A voided check" } }))).toEqual({
+  expect(await asAction(() => queueClientMessage(fake.client() as never, { ...taskInput, values: { business: "B", when: "Nov 9, 2026, 9:00 AM CST" } }))).toEqual({
     ok: false,
     error: "Could not add the reminder task. Please try again.",
   });
@@ -85,15 +84,44 @@ test("queueClientMessage turns a database error into the action's failure, loggi
   log.mockRestore();
 });
 
-// Task 72: the seam goes live. A template whose body needs the document link stays a staff task (EN1: the token is never stored), as does a
-// message with no contact; every other one is queued for the engine with its content class and without any link.
+// Task 72: the seam goes live: a message with no contact is a staff task; every other one is queued for the engine with its content class
+// and without any link. Task F1-2b (funding spec §15.2, §15.3, FN003): a template whose body needs the document link goes only after a
+// person approves it in the Send dialog (client_message_approve), so queueClientMessage refuses it, and it never becomes a one-time-link task.
 const queued = { client_id: 1, contact_id: 2, opportunity_id: 3, due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1" };
 
-test("a template that needs the link stays a staff task", async () => {
-  const fake = new FakeSupabase();
-  await queueClientMessage(fake.client() as never, { ...queued, template: "documents_missing", values: { missing: "3", total: "5", link: "https://x/d/t" } });
-  expect(fake.one("tasks.insert").payload).toMatchObject({ title: "Send the client: Documents still missing: 3 of 5", contact_id: 2 });
-  expect(fake.calls.map((c) => c.key)).toEqual(["tasks.insert"]);
+test("FN003: queueClientMessage refuses every template that needs the link, writing nothing (no task, no queue)", async () => {
+  const linked = (Object.keys(CLIENT_TEMPLATES) as TemplateKey[]).filter((key) => CLIENT_TEMPLATES[key].body.includes("{link}") && !SYSTEM_TEMPLATES.includes(key as never));
+  expect(linked).toEqual(["documents_missing", "stip_requested", "offer_ready", "application_ready"]);
+  for (const template of linked) {
+    for (const contact_id of [2, null]) {
+      const fake = new FakeSupabase();
+      expect(await asAction(() => queueClientMessage(fake.client() as never, { ...queued, contact_id, template, values: { missing: "3", total: "5", stip: "A check" } })), template).toEqual({
+        ok: false,
+        error: CODE_MESSAGES.FN003,
+      });
+      expect(fake.calls).toEqual([]);
+    }
+  }
+  expect(CODE_MESSAGES.FN003).toBe("This message needs a person's approval before it goes.");
+});
+
+// The SQL twin: client_messages_link_check (the funding_f1_stips migration) lists exactly the templates whose body holds {link}.
+test("the {link} check's template list is the templates whose body holds the link", () => {
+  const [file] = globSync("supabase/migrations/*_funding_f1_stips.sql");
+  const check = readFileSync(file!, "utf8").match(/add constraint client_messages_link_check check \(\s*template not in \(([^)]*)\)/)?.[1];
+  const listed = [...(check ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
+  expect(listed).toEqual((Object.keys(CLIENT_TEMPLATES) as TemplateKey[]).filter((key) => CLIENT_TEMPLATES[key].body.includes("{link}")).sort());
+});
+
+// Task F1-2b (funding spec §15.1): the application to sign, approved by a person, in the spec's words
+test("application_ready asks to review and sign, with the link and no amount, offer or figure", () => {
+  expect(CLIENT_TEMPLATES.application_ready).toEqual({
+    content_class: "document",
+    subject: "Your application with {business} is ready to sign",
+    body: "Hi {first_name}, your application with {business} is ready to sign. You can review and sign it here: {link}",
+  });
+  const t = CLIENT_TEMPLATES.application_ready;
+  expect(`${t.subject} ${t.body}`).not.toMatch(/\$|\d|offer|approv|rate|amount/i);
 });
 
 test("other templates are queued with their content class and no link", async () => {

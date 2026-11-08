@@ -1,0 +1,101 @@
+// What is missing for a funding file (Task F1-2b, funding spec §14.3): the product's base items, each live lender's required items and every
+// open stip, with who asked, its state, due date and phase; an item with an accepted document is not missing.
+import { expect, test } from "vitest";
+import { ITEMS } from "@/lib/funding/items";
+import { type DealItems, missingItems, submissionEnded } from "@/lib/funding/missing";
+
+const BASE = ITEMS.filter((i) => i.phase === "application").map((i) => i.key);
+const deal = (over: Partial<DealItems> = {}): DealItems => ({ product: "Term loan", submissions: [], stips: [], requests: [], ...over });
+const sub = (id: number, lender: string, requiredItems: string[] = [], status = "submitted") => ({ id, lender, status, requiredItems });
+const stip = (id: number, submissionId: number, itemKey: string | null, over: Partial<DealItems["stips"][number]> = {}) => ({
+  id, submissionId, itemKey, title: `Stip ${id}`, phase: "underwriting" as const, dueOn: null, status: "requested", ...over,
+});
+const at = (items: ReturnType<typeof missingItems>["items"], key: string) => items.find((i) => i.key === key)!;
+
+test("wanted = the product's base items, each lender's required items and every open stip; minus the accepted ones", () => {
+  const { items, missing } = missingItems(
+    deal({
+      submissions: [sub(1, "Bayview", ["voided_check", "tax_return"]), sub(2, "Harbor")],
+      stips: [stip(10, 2, "merchant_statements")],
+      requests: [{ itemKey: "bank_statements", stipId: null, status: "accepted" }],
+    }),
+  );
+  expect(items.map((i) => i.key)).toEqual([...BASE, "tax_return", "merchant_statements", "voided_check"]); // the catalogue's order
+  expect(at(items, "bank_statements")).toMatchObject({ askedBy: [null], state: "accepted" });
+  expect(at(items, "voided_check")).toMatchObject({ askedBy: ["Bayview"], state: "not_asked", phase: "funding" });
+  expect(at(items, "merchant_statements")).toMatchObject({ askedBy: ["Harbor"], phase: "underwriting", title: ITEMS.find((i) => i.key === "merchant_statements")!.title });
+  expect(missing.map((i) => i.key)).toEqual(items.filter((i) => i.key !== "bank_statements").map((i) => i.key));
+});
+
+test("one accepted upload satisfies an item for every lender that asked for it", () => {
+  const { items, missing } = missingItems(
+    deal({
+      submissions: [sub(1, "Bayview", ["tax_return"]), sub(2, "Harbor", ["tax_return"])],
+      stips: [stip(10, 2, "tax_return")],
+      requests: [{ itemKey: "tax_return", stipId: 10, status: "accepted" }],
+    }),
+  );
+  expect(items.filter((i) => i.key === "tax_return")).toEqual([expect.objectContaining({ askedBy: ["Bayview", "Harbor"], state: "accepted" })]);
+  expect(missing.some((i) => i.key === "tax_return")).toBe(false);
+});
+
+test("each item's state: not asked, asked on the link, received, accepted, please replace (a new upload beats an old replace)", () => {
+  const states = (requests: DealItems["requests"]) => at(missingItems(deal({ requests })).items, "owner_id").state;
+  expect(states([])).toBe("not_asked");
+  expect(states([{ itemKey: "owner_id", stipId: null, status: "needed" }])).toBe("asked");
+  expect(states([{ itemKey: "owner_id", stipId: null, status: "replace" }])).toBe("replace");
+  expect(states([{ itemKey: "owner_id", stipId: null, status: "replace" }, { itemKey: "owner_id", stipId: null, status: "received" }])).toBe("received");
+  expect(states([{ itemKey: "owner_id", stipId: null, status: "accepted" }, { itemKey: "owner_id", stipId: null, status: "needed" }])).toBe("accepted");
+  // the identity numbers are given (done), never uploaded
+  expect(at(missingItems(deal({ requests: [{ itemKey: "details", stipId: null, status: "done" }] })).items, "details").state).toBe("accepted");
+});
+
+test("phases: a stip's funding phase makes its item a condition to fund; a title-only stip is its own item, in its own phase", () => {
+  const { items } = missingItems(
+    deal({
+      submissions: [sub(1, "Bayview")],
+      stips: [stip(10, 1, "voided_check", { phase: "funding" }), stip(11, 1, null, { title: "A letter about the lease", phase: "funding" }), stip(12, 1, null, { title: "A menu" })],
+      requests: [{ itemKey: "other", stipId: 11, status: "received" }],
+    }),
+  );
+  expect(at(items, "voided_check").phase).toBe("funding");
+  expect(items.filter((i) => i.key === "other")).toEqual([
+    expect.objectContaining({ stipId: 11, title: "A letter about the lease", phase: "funding", state: "received", askedBy: ["Bayview"] }),
+    expect.objectContaining({ stipId: 12, title: "A menu", phase: "underwriting", state: "not_asked" }),
+  ]);
+  expect(at(items, "bank_statements").phase).toBe("application");
+});
+
+test("the earliest due date of the stips that ask for an item", () => {
+  const { items } = missingItems(
+    deal({ submissions: [sub(1, "Bayview"), sub(2, "Harbor")], stips: [stip(10, 1, "pnl_ytd", { dueOn: "2026-11-20" }), stip(11, 2, "pnl_ytd", { dueOn: "2026-11-12" })] }),
+  );
+  expect(at(items, "pnl_ytd")).toMatchObject({ dueOn: "2026-11-12", askedBy: ["Bayview", "Harbor"] });
+  expect(at(items, "owner_id").dueOn).toBeNull();
+});
+
+test("a cleared stip and the items of an ended submission are not wanted (declined, withdrawn, or another lender funded the file)", () => {
+  const ended = missingItems(
+    deal({
+      submissions: [sub(1, "Bayview", ["voided_check"], "declined"), sub(2, "Harbor", ["landlord_letter"], "withdrawn"), sub(3, "Cove", [], "offer")],
+      stips: [stip(10, 1, "tax_return"), stip(11, 3, "pnl_ytd", { status: "cleared" }), stip(12, 3, "ar_aging")],
+    }),
+  ).items.map((i) => i.key);
+  expect(ended).toEqual([...BASE, "ar_aging"]);
+  const funded = missingItems(
+    deal({ submissions: [sub(1, "Bayview", ["voided_check"], "funded"), sub(2, "Harbor", ["landlord_letter"])], stips: [stip(10, 2, "tax_return"), stip(11, 1, "payoff_letter")] }),
+  ).items.map((i) => i.key);
+  expect(funded).toEqual([...BASE, "voided_check", "payoff_letter"]);
+});
+
+test("submissionEnded: declined, withdrawn, or another submission of the file funded", () => {
+  const all = [sub(1, "A", [], "funded"), sub(2, "B", [], "offer"), sub(3, "C", [], "declined")];
+  expect(all.map((s) => submissionEnded(s, all))).toEqual([false, true, true]);
+  const open = [sub(4, "D", [], "withdrawn"), sub(5, "E", [], "stips_requested")];
+  expect(open.map((s) => submissionEnded(s, open))).toEqual([true, false]);
+});
+
+test("the base items follow the product: a product's own items are never base items, and an unknown product still asks the base", () => {
+  expect(missingItems(deal({ product: "SBA" })).items.map((i) => i.key)).toEqual(BASE);
+  expect(missingItems(deal({ product: null })).items.map((i) => i.key)).toEqual(BASE);
+});

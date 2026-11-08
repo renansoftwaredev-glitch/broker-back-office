@@ -224,11 +224,25 @@ describe("stips", () => {
     funding();
     fake.ok("submission_stips.insert", [{ id: 5 }]);
     expect(await saveStip({ submission_id: 61, title: "  Voided check ", due_on: "2026-10-15" })).toEqual({ ok: true, data: { id: 5 } });
-    expect(fake.one("submission_stips.insert").payload).toEqual({ client_id: 7, submission_id: 61, title: "Voided check", due_on: "2026-10-15" });
+    expect(fake.one("submission_stips.insert").payload).toEqual({ client_id: 7, submission_id: 61, title: "Voided check", due_on: "2026-10-15" }); // no item or phase given: the database's defaults, and an edit leaves them
     fake.ok("submission_stips.update", [{ id: 5 }]);
     expect(await saveStip({ submission_id: 61, id: 5, title: "Voided check", due_on: "", status: "cleared" })).toEqual({ ok: true, data: { id: 5 } });
     expect(fake.one("submission_stips.update").payload).toEqual({ title: "Voided check", due_on: null, status: "cleared" });
     expect(fake.one("submission_stips.update").filters).toEqual(expect.arrayContaining([["eq", "id", 5], ["eq", "submission_id", 61]]));
+  });
+
+  // Task F1-2b (funding spec §14.2): a stip names its item from the catalogue (none: a title only) and its phase (funding: a condition to fund)
+  test("saveStip keeps the stip's item and phase; an item outside the catalogue, other, or another phase is a field error", async () => {
+    fake.ok("submissions.select", { client_id: 7, status: "stips_requested" });
+    funding();
+    fake.ok("submission_stips.insert", [{ id: 6 }]);
+    expect(await saveStip({ submission_id: 61, title: "A voided business check", due_on: "", item_key: "voided_check", phase: "funding" })).toEqual({ ok: true, data: { id: 6 } });
+    expect(fake.one("submission_stips.insert").payload).toMatchObject({ item_key: "voided_check", phase: "funding" });
+    fake.reset();
+    for (const [input, field] of [[{ item_key: "selfie" }, "item_key"], [{ item_key: "other" }, "item_key"], [{ phase: "closing" }, "phase"]] as const) {
+      expect(await saveStip({ submission_id: 61, title: "X", due_on: "", ...(input as object) } as never), field).toMatchObject({ ok: false, fieldErrors: { [field]: expect.any(String) } });
+    }
+    expect(fake.calls).toEqual([]);
   });
 
   test("saveStip refuses a blank title and a status only the link sets", async () => {
@@ -248,38 +262,47 @@ describe("stips", () => {
 });
 
 describe("askClientForStip", () => {
-  const stip = (title = "Voided check") => ({
-    id: 5, client_id: 7, title, status: "requested", clients: { name: "Trifecta Funding" },
-    submissions: { opportunity_id: 21, opportunities: { contact_id: 11, owner_user_id: "owner-1" } },
-  });
+  const stip = (title = "Voided check", item_key: string | null = "voided_check") => ({ id: 5, client_id: 7, title, item_key, status: "requested", submissions: { opportunity_id: 21 } });
+  // Task F1-2b (funding spec §15.2): asking is the approval; the email and its reminders are queued by client_message_approve, never a task
+  const approval = (over: Record<string, unknown> = {}) => ({ p_opportunity_id: 21, p_template: "stip_requested", p_values: {}, p_item_keys: ["voided_check"], p_reminders: true, ...over });
 
   test("the title the client will read passes the claims check before anything is written (FC32)", async () => {
     fake.ok("submission_stips.select", stip("The report from our AI"));
     funding();
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: 'The client reads this title. "AI" names a tool. Client copy names only the business.' });
     expect(fake.all("rpc.stip_ask_client")).toEqual([]);
-    expect(fake.all("tasks.insert")).toEqual([]);
+    expect(fake.all("rpc.client_message_approve")).toEqual([]);
   });
 
-  test("on the newest open link: no new link, and the stip message is queued for the deal", async () => {
+  test("on the newest open link: no new link, and the stip email is approved with its reminders, for the stip's item; no task", async () => {
     fake.ok("submission_stips.select", stip());
     funding();
     fake.ok("rpc.stip_ask_client", null);
+    fake.ok("rpc.client_message_approve", 40);
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: true, data: { link: null, unsent: null } });
     const { payload } = fake.one("rpc.stip_ask_client") as { payload: Record<string, unknown> };
     expect(payload).toMatchObject({ p_stip_id: 5 });
     expect(payload).not.toHaveProperty("p_token_hash"); // EN153: the member's session never names a token
     expect(Date.parse(String(payload.p_expires_at)) - Date.now()).toBeGreaterThan(13 * 86_400_000);
     expect(fake.all("rpc.document_link_issue_token")).toEqual([]);
-    expect(fake.one("tasks.insert").payload).toMatchObject({
-      client_id: 7, contact_id: 11, opportunity_id: 21, assignee_user_id: "owner-1", title: "Send the client: Trifecta Funding needs one more item: Voided check",
-    });
+    expect(fake.one("rpc.client_message_approve").payload).toEqual(approval());
+    expect(fake.all("tasks.insert")).toEqual([]); // §15.3: never a one-time-link task
+  });
+
+  test("a stip with a title only is asked as other; reminders off when the member turns them off", async () => {
+    fake.ok("submission_stips.select", stip("A letter about the lease", null));
+    funding();
+    fake.ok("rpc.stip_ask_client", null);
+    fake.ok("rpc.client_message_approve", 41);
+    expect(await askClientForStip({ stip_id: 5, reminders: false })).toEqual({ ok: true, data: { link: null, unsent: null } });
+    expect(fake.one("rpc.client_message_approve").payload).toEqual(approval({ p_item_keys: ["other"], p_reminders: false }));
   });
 
   test("FC44: with no open link a new one is made, and its path is returned this once; the server issues its token (EN153)", async () => {
     fake.ok("submission_stips.select", stip());
     funding();
     fake.ok("rpc.stip_ask_client", 77);
+    fake.ok("rpc.client_message_approve", 40);
     const result = await askClientForStip({ stip_id: 5 });
     if (!result.ok || !result.data.link) throw new Error("expected a new link");
     const token = result.data.link.replace(/^\/d\//, "");
@@ -288,6 +311,8 @@ describe("askClientForStip", () => {
     expect(asked).not.toHaveProperty("p_token_hash");
     expect(fake.one("rpc.document_link_issue_token").payload).toEqual({ p_client_id: 7, p_link_id: 77, p_token_hash: tokenHash(token), p_expires_at: asked.p_expires_at });
     expect(JSON.stringify(fake.calls)).not.toContain(token);
+    // the approval comes after the link is issued, so it finds the deal's open link
+    expect(fake.calls.map((c) => c.key).filter((k) => k.startsWith("rpc.")).slice(-2)).toEqual(["rpc.document_link_issue_token", "rpc.client_message_approve"]);
   });
 
   test("EN154: when the server cannot issue the new link's token, the link is turned off and the member is told how to ask again", async () => {
@@ -300,10 +325,10 @@ describe("askClientForStip", () => {
     const off = fake.one("document_links.update");
     expect(off.payload).toMatchObject({ revoked_at: expect.any(String) });
     expect(off.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 77], ["is", "revoked_at", null]]));
-    expect(fake.all("tasks.insert")).toEqual([]); // no message about a link the client cannot open
+    expect(fake.all("rpc.client_message_approve")).toEqual([]); // no message about a link the client cannot open
   });
 
-  test("its refusals are said in words; a failed message task after a new link keeps the link and says the task is missing", async () => {
+  test("its refusals are said in words; a refused approval after a new link keeps the link and says the email did not go", async () => {
     fake.ok("submission_stips.select", stip());
     funding();
     fake.fail("rpc.stip_ask_client", failure("22023", "This condition was already asked of the client."));
@@ -315,11 +340,12 @@ describe("askClientForStip", () => {
 
     vi.spyOn(console, "error").mockImplementation(() => {});
     fake.ok("rpc.stip_ask_client", 77);
-    fake.fail("tasks.insert", failure("XX000"));
+    fake.fail("rpc.client_message_approve", failure("XX000"));
     const kept = await askClientForStip({ stip_id: 5 });
     expect(kept).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//), unsent: OFFER_WORDS.unsent } });
     fake.ok("rpc.stip_ask_client", null);
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: OFFER_WORDS.unsent });
+    expect(OFFER_WORDS.unsent).toMatch(/^It is on the client's link, but the email to them could not be queued/);
   });
 });
 
@@ -327,6 +353,7 @@ describe("offers", () => {
   const blank = {
     submission_id: 61, amount: "", net_disbursed: "", total_repayment: "", term_months: "", payment: "", payment_frequency: "", fees_text: "", prepayment_text: "",
     personal_guarantee: "" as const, collateral_text: "", holdback_text: "", rate_text: "", expires_on: "", basis_amount: "",
+    lender_fees: "", payoff: "", term_text: "", factor_rate: "", apr: "", apr_basis: "" as const, holdback_percent: "",
   };
 
   test("saveOffer stores the lender's figures as typed: dollars as cents, blank as not stated", async () => {
@@ -338,8 +365,33 @@ describe("offers", () => {
     expect(fake.one("offers.insert").payload).toEqual({
       client_id: 7, submission_id: 61, opportunity_id: 21, amount_cents: 5_000_000, net_disbursed_cents: 4_850_050, total_repayment_cents: 6_000_000, term_months: 12,
       payment_cents: null, payment_frequency: null, fees_text: null, prepayment_text: null, personal_guarantee: true, collateral_text: null, holdback_text: "10% of daily card sales",
-      rate_text: "1.20 factor", expires_on: null, basis_amount_cents: 5_000_000,
+      rate_text: "1.20 factor", expires_on: null, basis_amount_cents: 5_000_000, lender_fees_cents: null, payoff_cents: null, term_text: null, factor_rate: null,
+      apr_bp: null, apr_basis: null, holdback_bp: null,
     });
+  });
+
+  // Task F1-2b (funding spec §17.6 R5, §18.2): the lender's own figures as numbers beside its words: fees and a payoff in dollars, the term as
+  // stated, the factor, an APR with its basis (stated or estimate), the holdback as a percent
+  test("saveOffer stores the new figures as the lender states them, each within its bounds", async () => {
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
+    funding();
+    fake.ok("offers.insert", [{ id: 9 }]);
+    const typed = { ...blank, lender_fees: "1,500", payoff: "12000.50", term_text: " 140 business days ", factor_rate: "1.35", apr: "45.99", apr_basis: "stated" as const, holdback_percent: "12.5" };
+    expect(await saveOffer(typed)).toEqual({ ok: true, data: { id: 9 } });
+    expect(fake.one("offers.insert").payload).toMatchObject({
+      lender_fees_cents: 150_000, payoff_cents: 1_200_050, term_text: "140 business days", factor_rate: 1.35, apr_bp: 4_599, apr_basis: "stated", holdback_bp: 1_250,
+    });
+  });
+
+  test("saveOffer: an APR needs its basis and a basis its APR; a factor from 1 to 10, an APR up to 1,000%, a holdback up to 100%", async () => {
+    for (const [input, field] of [
+      [{ apr: "45.99" }, "apr_basis"], [{ apr_basis: "estimate" }, "apr"], [{ factor_rate: "0.9" }, "factor_rate"], [{ factor_rate: "10.5" }, "factor_rate"],
+      [{ factor_rate: "1.23456" }, "factor_rate"], [{ apr: "1000.01", apr_basis: "stated" }, "apr"], [{ holdback_percent: "100.01" }, "holdback_percent"],
+      [{ term_text: "x".repeat(61) }, "term_text"], [{ lender_fees: "-5" }, "lender_fees"],
+    ] as const) {
+      expect(await saveOffer({ ...blank, ...input } as never), field).toMatchObject({ ok: false, fieldErrors: { [field]: expect.any(String) } });
+    }
+    expect(fake.calls).toEqual([]);
   });
 
   test("saveOffer: a published offer's figures do not change, and a number that is not an amount is a field error", async () => {
@@ -362,7 +414,7 @@ describe("offers", () => {
     expect(CODE_MESSAGES.CR023).toBe("This disclosure or reason does not fit this offer. Choose another, or leave both blank.");
     fake.fail("rpc.offer_publish", failure("22023", OFFER_WORDS.closedSubmission)); // fix round 1, I1
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "no_state_rule" })).toEqual({ ok: false, error: OFFER_WORDS.closedSubmission });
-    expect(fake.all("tasks.insert")).toEqual([]);
+    expect(fake.all("rpc.client_message_approve")).toEqual([]);
   });
 
   test("EN642: an offer with no disclosure and no reason is published (the lender sends its disclosure to the client)", async () => {
@@ -411,7 +463,9 @@ describe("offers", () => {
     expect(fake.one("rpc.offer_publish").payload).toMatchObject({ p_offer_id: 9, p_disclosure_document_id: 31, p_no_disclosure_reason: null });
     expect(fake.one("rpc.offer_publish").payload).not.toHaveProperty("p_token_hash");
     expect(fake.all("rpc.document_link_issue_token")).toEqual([]);
-    expect(fake.one("tasks.insert").payload).toMatchObject({ client_id: 7, contact_id: 11, opportunity_id: 21, assignee_user_id: "user-1", title: "Send the client: Your offer is ready to review" });
+    // Task F1-2b (§15.2, §15.4): publishing is the approval of the offer email, with no reminders; never a task
+    expect(fake.one("rpc.client_message_approve").payload).toEqual({ p_opportunity_id: 21, p_template: "offer_ready", p_values: {}, p_item_keys: [], p_reminders: false });
+    expect(fake.all("tasks.insert")).toEqual([]);
 
     fake.reset();
     fake.ok("offers.select", offerRow());
@@ -432,18 +486,18 @@ describe("offers", () => {
     fake.fail("rpc.document_link_issue_token", failure("XX000"));
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({ ok: false, error: OFFER_WORDS.offerLinkOff });
     expect(fake.one("document_links.update").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 78], ["is", "revoked_at", null]]));
-    expect(fake.all("tasks.insert")).toEqual([]);
+    expect(fake.all("rpc.client_message_approve")).toEqual([]);
     expect(OFFER_WORDS.offerLinkOff).toMatch(/^The offer is published, but/);
   });
 
-  test("carry 9: a failed message task leaves the offer published and says so in plain words", async () => {
+  test("carry 9: a refused approval leaves the offer published and says so in plain words", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     fake.ok("offers.select", offerRow());
     funding();
     fake.ok("rpc.offer_publish", null);
-    fake.fail("tasks.insert", failure("XX000"));
+    fake.fail("rpc.client_message_approve", failure("XX000"));
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({ ok: false, error: OFFER_WORDS.unsent });
-    expect(OFFER_WORDS.unsent).toMatch(/^It is on the client's link, but the task to send them the message was not added/); // the offer stays published
+    expect(OFFER_WORDS.unsent).toMatch(/^It is on the client's link, but the email to them could not be queued/); // the offer stays published
   });
 });
 

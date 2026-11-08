@@ -10,14 +10,14 @@ vi.mock("@/lib/automation/one-off", () => ({
   },
 }));
 
-import { sendClientMessage } from "@/lib/connectors/client-messages";
+import { approvedState, sendClientMessage } from "@/lib/connectors/client-messages";
 import type { Tables } from "@/lib/database.types";
 
 const LOCK = "2026-10-14T06:00:00.123456+00:00";
 const row = (change: Partial<Tables<"client_messages">> = {}): Tables<"client_messages"> => ({
   id: 9, client_id: 7, contact_id: 3, opportunity_id: 4, template: "status_update", content_class: "status", values: {}, fallback_title: "Send the client: An update on your file",
   assignee_user_id: null, due_at: LOCK, status: "queued", locked_until: LOCK, attempts: 1, message_id: null, task_id: null, reason_code: null,
-  created_at: LOCK, updated_at: LOCK, approval: "person", link_id: null, ...change,
+  created_at: LOCK, updated_at: LOCK, approval: "person", link_id: null, approved_by: null, approved_at: null, item_keys: [], ...change,
 });
 
 // the scoped client: the contact read, and each client_message_done call recorded
@@ -238,4 +238,117 @@ test("a person-approved row of an ordinary template never gets a token", async (
   sent.answers.push({ ok: true, status: "sent", messageId: 53 });
   await sendClientMessage({ db, providers: {}, client }, row());
   expect(rpcs.map((r) => r.name)).not.toContain("link_token_add");
+});
+
+// ---------------------------------------------------------------- Task F1-2b (funding spec §15.2, §15.3, I15, FN003): person-approved messages
+
+type Facts = { link_off: boolean; deal_open: boolean; replaced: boolean; items: { item_key: string | null; title: string | null; status: string }[] };
+const FACTS: Facts = { link_off: false, deal_open: true, replaced: false, items: [] };
+const item = (item_key: string, status: string, title: string | null = null) => ({ item_key, title, status });
+
+// the scoped client for an approved message: the contact read; client_message_items answers `facts`; link_token_add answers `token`
+function approvedDb(facts: Facts | null, token: { code: string } | null = null) {
+  const rpcs: { name: string; args: Record<string, unknown> }[] = [];
+  const db = {
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: "Dana", last_name: null, email: "dana@example.test", phone: "+12125550100" }, error: null }) }) }),
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      rpcs.push({ name, args });
+      if (name === "client_message_items") return { data: facts, error: null };
+      return name === "link_token_add" && token ? { data: null, error: token } : { data: true, error: null };
+    },
+  };
+  return { db: db as never, rpcs };
+}
+const approved = (template: "documents_missing" | "stip_requested" | "offer_ready" | "application_ready", change: Partial<Tables<"client_messages">> = {}) =>
+  row({ template, content_class: "document", link_id: 5, approved_by: "user-1", approved_at: LOCK, item_keys: ["voided_check"], ...change });
+
+test("the skip test at send: received or accepted counts as given (I15); a link turned off, a closed deal, a newer approval or nothing asked", () => {
+  expect(approvedState("documents_missing", { ...FACTS, items: [item("bank_statements", "received"), item("owner_id", "accepted"), item("details", "done")] })).toEqual({ skip: "RECEIVED" });
+  expect(approvedState("documents_missing", { ...FACTS, items: [item("bank_statements", "received"), item("owner_id", "needed")] })).toEqual({ values: { missing: "1", total: "2" } });
+  expect(approvedState("documents_missing", { ...FACTS, items: [item("bank_statements", "replace")] })).toEqual({ values: { missing: "1", total: "1" } }); // please replace: asked again
+  expect(approvedState("stip_requested", { ...FACTS, items: [item("voided_check", "needed", "A voided business check")] })).toEqual({ values: { stip: "A voided business check" } });
+  expect(approvedState("stip_requested", { ...FACTS, items: [item("other", "needed", "A menu"), item("other", "received", "A lease"), item("other", "replace", "A letter")] })).toEqual({
+    values: { stip: "A menu, A letter" },
+  });
+  expect(approvedState("application_ready", { ...FACTS, items: [item("application", "done")] })).toEqual({ skip: "RECEIVED" });
+  expect(approvedState("application_ready", { ...FACTS, items: [{ item_key: null, title: null, status: "needed" }] })).toEqual({ values: {} });
+  expect(approvedState("documents_missing", FACTS)).toEqual({ skip: "NOTHING_ASKED" });
+  expect(approvedState("offer_ready", FACTS)).toEqual({ values: {} }); // an offer asks for no item
+  expect(approvedState("offer_ready", { ...FACTS, link_off: true })).toEqual({ skip: "LINK_OFF" });
+  expect(approvedState("stip_requested", { ...FACTS, deal_open: false, items: [item("voided_check", "needed")] })).toEqual({ skip: "DEAL_CLOSED" });
+  expect(approvedState("stip_requested", { ...FACTS, replaced: true, items: [item("voided_check", "needed")] })).toEqual({ skip: "REPLACED" });
+});
+
+test("an approved lender's item: the stip read now, the link's own token (reason email), the masked copy, and email only", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  const { db, rpcs } = approvedDb({ ...FACTS, items: [item("voided_check", "needed", "A voided business check")] });
+  sent.answers.push({ ok: true, status: "sent", messageId: 61 });
+  expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested"))).toBe("sent");
+  expect(rpcs.map((r) => r.name)).toEqual(["client_message_items", "link_token_add", "client_message_done"]);
+  expect(rpcs[0]!.args).toEqual({ p_id: 9 });
+  expect(rpcs[1]!.args).toMatchObject({ p_link_id: 5, p_reason: "email" });
+  expect(sent.calls).toHaveLength(1); // never a text: it carries the link (§10), though the contact has a phone
+  const mail = sent.calls[0]!;
+  expect(mail).toMatchObject({ channel: "email", subject: "Trifecta Funding needs one more item: A voided business check", queuedTemplate: "stip_requested", masked: { link: "[your link]" } });
+  const token = String(mail.body).match(/https:\/\/app\.example\.test\/d\/([A-Za-z0-9_-]{43})/)?.[1];
+  expect(sha(token!)).toBe(rpcs[1]!.args.p_token_hash);
+  expect(String(mail.body)).toMatch(/^Hi Dana, Trifecta Funding needs one more item for your file: A voided business check/);
+  vi.unstubAllEnvs();
+});
+
+test("documents missing: the counts are filled at send from the link's items now (I15), never from the row", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  const { db } = approvedDb({ ...FACTS, items: [item("bank_statements", "needed"), item("owner_id", "received"), item("tax_return", "replace")] });
+  sent.answers.push({ ok: true, status: "sent", messageId: 62 });
+  expect(await sendClientMessage({ db, providers: {}, client }, approved("documents_missing", { values: { missing: "9", total: "9" } }))).toBe("sent");
+  expect(sent.calls[0]).toMatchObject({ subject: "Documents still missing: 2 of 3" });
+  vi.unstubAllEnvs();
+});
+
+test("a skipped message sends nothing, makes no token and no task, and records its reason", async () => {
+  for (const [facts, reason] of [
+    [{ ...FACTS, items: [item("voided_check", "received")] }, "RECEIVED"],
+    [{ ...FACTS, link_off: true, items: [item("voided_check", "needed")] }, "LINK_OFF"],
+    [{ ...FACTS, deal_open: false, items: [item("voided_check", "needed")] }, "DEAL_CLOSED"],
+    [{ ...FACTS, replaced: true, items: [item("voided_check", "needed")] }, "REPLACED"],
+    [FACTS, "NOTHING_ASKED"],
+  ] as const) {
+    const { db, rpcs } = approvedDb(facts);
+    expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested")), reason).toBe("skipped");
+    expect(rpcs.map((r) => r.name), reason).toEqual(["client_message_items", "client_message_done"]);
+    expect(rpcs[1]!.args, reason).toMatchObject({ p_status: "skipped", p_reason: reason, p_message_id: null });
+  }
+  expect(sent.calls).toEqual([]);
+});
+
+test("a link turned off between the read and the token skips the message too", async () => {
+  const { db, rpcs } = approvedDb({ ...FACTS, items: [item("voided_check", "needed")] }, { code: "22023" });
+  expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested"))).toBe("skipped");
+  expect(rpcs.at(-1)!.args).toMatchObject({ p_status: "skipped", p_reason: "LINK_OFF" });
+  expect(sent.calls).toEqual([]);
+});
+
+test("FN003: a {link} message without a person's approval or its link never goes (the table's check says the same)", async () => {
+  for (const change of [{ approved_at: null }, { link_id: null }]) {
+    const { db, rpcs } = approvedDb({ ...FACTS, items: [item("voided_check", "needed")] });
+    expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested", change))).toBe("task");
+    expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+    expect(rpcs[0]!.args).toMatchObject({ p_status: "task", p_reason: "FN003" });
+  }
+  expect(sent.calls).toEqual([]);
+});
+
+test("a stip title filled at send is claims-checked like a typed value: a tool word makes the task, nothing sent", async () => {
+  const { db, rpcs } = approvedDb({ ...FACTS, items: [item("other", "needed", "Your ChatGPT summary")] });
+  expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested", { item_keys: ["other"] }))).toBe("task");
+  expect(rpcs.at(-1)!.args).toMatchObject({ p_status: "task", p_reason: "CLIENT_COPY_CLAIM" });
+  expect(sent.calls).toEqual([]);
+});
+
+test("an approved status update keeps today's path: no items read, no token, a text first", async () => {
+  const { db, rpcs } = approvedDb(null);
+  sent.answers.push({ ok: true, status: "sent", messageId: 63 });
+  expect(await sendClientMessage({ db, providers: {}, client }, row({ approved_by: "user-1", approved_at: LOCK }))).toBe("sent");
+  expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
+  expect(sent.calls.map((m) => m.channel)).toEqual(["sms"]);
 });

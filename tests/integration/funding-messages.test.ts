@@ -1,0 +1,127 @@
+// Person-approved messages end to end against the local Supabase (Task F1-2b, funding spec §15.2, §15.3, I15, FN003): asking for a lender's
+// item is the approval, and the engine's tick sends one email with its own link token (the stored copy masks it), never a staff task; a
+// reminder skips itself once the item is received (not only accepted); documents missing fills its counts at send; Cancel reminders
+// cancels what still waits; a member cannot approve the two system emails. The actions run as the signed-in owner; email goes to a fake
+// sender, as funding-intake.test.ts sends the system emails.
+import { createHash, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+
+import { approveClientMessage, cancelClientMessages } from "@/lib/actions/client-messages";
+import { askClientForStip } from "@/lib/actions/offers";
+import { resolveDocumentLink } from "@/lib/vault/link";
+import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { fakeEmail, tick } from "./engine-fixture";
+
+const APP = "http://localhost:3100";
+const admin = localAdmin();
+const stamp = randomUUID().slice(0, 8);
+const TOKEN_IN = new RegExp(`${APP.replaceAll(".", "\\.")}/d/([A-Za-z0-9_-]{43})`);
+const sha = (token: string) => createHash("sha256").update(token, "utf8").digest("hex");
+let fx: Fixture;
+let owner: Member;
+let clientId = 0;
+let dealId = 0;
+let stipId = 0;
+
+const messages = async () =>
+  ok(await admin.from("client_messages").select("id, template, approval, approved_by, status, reason_code, task_id, link_id, item_keys, due_at").eq("client_id", clientId).order("id"),
+     "read the queued messages");
+const sendTasks = async () => ok(await admin.from("tasks").select("title").eq("client_id", clientId).like("title", "Send the client:%"), "read the tasks");
+const dueNow = async (id: number) => ok(await admin.from("client_messages").update({ due_at: new Date(Date.now() - 60_000).toISOString() }).eq("id", id).select("id"), "make it due");
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+  session.client = owner.client;
+  const client = await fx.client(`Approve-${stamp}`, { connect: false });
+  clientId = client.id;
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+  await fx.ownAccount(clientId); // its plan holds the lender hub
+  ok(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "email through Gmail");
+  ok(await admin.from("broker_profiles").insert({ client_id: clientId, legal_name: "Approve Funding LLC", address: "100 Example St, Orlando, FL 32801", phone: "+14075550100" }).select("id"),
+     "the broker profile");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "a pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "submitted", name: "Submitted" }).select("id").single(), "a stage").id;
+  const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Dana", email: "dana.file@example.test", phone: "+12125550188" }).select("id").single(),
+                     "a contact").id;
+  dealId = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contact, name: "Dana's file", owner_user_id: owner.id })
+                .select("id").single(), "a deal").id;
+  const lender = ok(await admin.from("lenders").insert({ client_id: clientId, name: "Bayview Revenue Partners", class: "term", status: "active" }).select("id").single(), "a lender").id;
+  const submission = ok(await admin.from("submissions").insert({ client_id: clientId, opportunity_id: dealId, lender_id: lender, product: "Term loan", status: "stips_requested",
+                                                                 submitted_at: new Date().toISOString(), authorization_ids: [] }).select("id").single(), "a submission").id;
+  stipId = ok(await admin.from("submission_stips").insert({ client_id: clientId, submission_id: submission, title: "A voided business check", item_key: "voided_check", phase: "funding" })
+                .select("id").single(), "a stip").id;
+});
+afterAll(async () => {
+  await fx?.cleanup();
+  vi.unstubAllEnvs();
+});
+
+test("asking for a lender's item is the approval: one email with its own link, reminders queued, the copy masked, never a task", async () => {
+  const asked = await askClientForStip({ stip_id: stipId });
+  expect(asked).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//), unsent: null } });
+  const queued = await messages();
+  expect(queued.map((m) => [m.template, m.approval, m.approved_by, m.status, m.item_keys])).toEqual(
+    Array.from({ length: 4 }, () => ["stip_requested", "person", owner.id, "queued", ["voided_check"]]),
+  );
+  expect(new Set(queued.map((m) => m.link_id)).size).toBe(1);
+
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["dana.file@example.test", `Approve-${stamp} needs one more item: A voided business check`]]);
+  expect(email.sent[0]!.body).toContain("Hi Dana, ");
+  expect(email.sent[0]!.body).toContain("Approve Funding LLC · 100 Example St, Orlando, FL 32801"); // the footer (§9)
+  const token = email.sent[0]!.body.match(TOKEN_IN)![1]!;
+  expect(await resolveDocumentLink(admin, token)).toMatchObject({ clientId, linkId: queued[0]!.link_id });
+  expect(superuserQuery(`select reason from private.document_link_tokens where token_hash = '\\x${sha(token)}'::bytea`)).toEqual([{ reason: "email" }]);
+  // the stored copy holds "[your link]", never the token (EN153)
+  const stored = ok(await admin.from("messages").select("channel, body").eq("client_id", clientId), "read the stored messages");
+  expect(stored).toHaveLength(1);
+  expect(JSON.stringify(stored)).toContain("[your link]");
+  expect(JSON.stringify(stored)).not.toContain(token);
+  expect((await messages())[0]).toMatchObject({ status: "sent", task_id: null });
+  expect(await sendTasks()).toEqual([]); // §15.3: never a one-time-link task
+});
+
+test("I15: the next reminder skips itself once the item is received, before anyone accepts it", async () => {
+  const [, reminder] = await messages();
+  ok(await admin.from("document_requests").update({ status: "received" }).eq("client_id", clientId).eq("item_key", "voided_check").select("id"), "the upload arrives");
+  await dueNow(reminder!.id);
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent).toEqual([]);
+  expect((await messages()).find((m) => m.id === reminder!.id)).toMatchObject({ status: "skipped", reason_code: "RECEIVED", task_id: null });
+});
+
+test("documents missing counts the items at send; Cancel reminders cancels the ones that wait", async () => {
+  const link = (await messages())[0]!.link_id!;
+  ok(await admin.from("document_requests").insert([
+    { client_id: clientId, link_id: link, kind: "document", position: 20, title: "Business bank statements", class: "bank_statement", item_key: "bank_statements" },
+    { client_id: clientId, link_id: link, kind: "document", position: 21, title: "A photo ID for each owner", class: "identity", item_key: "owner_id" },
+  ]).select("id"), "ask two documents on the link");
+  const approved = await approveClientMessage({ opportunity_id: dealId, template: "documents_missing", item_keys: ["bank_statements", "owner_id"], reminders: true });
+  if (!approved.ok) throw new Error(approved.error);
+  ok(await admin.from("document_requests").update({ status: "received" }).eq("client_id", clientId).eq("item_key", "owner_id").select("id"), "one arrives before the tick");
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => m.subject)).toEqual(["Documents still missing: 1 of 2"]);
+
+  const waiting = (await messages()).filter((m) => m.template === "documents_missing" && m.status === "queued");
+  expect(waiting).toHaveLength(3);
+  expect(await cancelClientMessages({ id: waiting[0]!.id })).toEqual({ ok: true, data: { cancelled: 3 } });
+  expect((await messages()).filter((m) => m.template === "documents_missing").map((m) => m.status)).toEqual(["sent", "cancelled", "cancelled", "cancelled"]);
+  expect((await messages()).filter((m) => m.template === "stip_requested" && m.status === "queued")).toHaveLength(2); // the stip's own reminders wait
+});
+
+test("I16: a member cannot approve the two system emails, by the action or by the function", async () => {
+  for (const template of ["application_continue", "link_new"]) {
+    expect(await approveClientMessage({ opportunity_id: dealId, template: template as never, item_keys: [], reminders: false })).toMatchObject({ ok: false, fieldErrors: { template: expect.any(String) } });
+    const { error } = await owner.client.rpc("client_message_approve", { p_opportunity_id: dealId, p_template: template, p_values: {}, p_item_keys: [], p_reminders: false });
+    expect(error).toMatchObject({ code: "22023", message: "The system sends this message itself." });
+  }
+  expect((await messages()).filter((m) => m.approval === "system")).toEqual([]);
+});
