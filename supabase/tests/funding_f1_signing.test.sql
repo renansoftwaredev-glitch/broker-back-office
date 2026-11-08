@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(78);
+select plan(79);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -20,7 +20,8 @@ end $$;
 --   ann (ann@example.test): the link asks for the secure details only;
 --   ida: the link asks for the application but was turned off; eve: the application asked, the link's own hash 14 days old (expired);
 --   cal: the application asked on a live link, the deal closed (Did not finish);
---   gus and zed: as dee (fix round 1: a signer who is not the contact, a signed copy after the close, a deleted contact).
+--   gus, zed and hoa: as dee (fix round 1: a signer who is not the contact, a signed copy after the close, a deleted contact, a portal
+--   request staff never sent).
 -- Client H (hvac) has hal with a deal and a link that asks for an application (a funding-only step on another pack).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
 insert into agencies (name) values ('agency-1');
@@ -32,7 +33,7 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, v.k, v.k, v.pos, v.kind from pipelines p, (values ('new_application', 1, 'open'), ('did_not_finish', 15, 'lost')) v (k, pos, kind);
 insert into contacts (client_id, first_name, last_name, email)
   select c.id, v.f, 'Test', lower(v.f) || '@example.test' from clients c
-  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('F', 'Cal'), ('F', 'Gus'), ('F', 'Zed'), ('H', 'Hal')) v (c, f) on v.c = c.name;
+  join (values ('F', 'Dee'), ('F', 'Ann'), ('F', 'Ida'), ('F', 'Eve'), ('F', 'Cal'), ('F', 'Gus'), ('F', 'Zed'), ('F', 'Hoa'), ('H', 'Hal')) v (c, f) on v.c = c.name;
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select k.client_id, p.id, s.id, k.id, k.first_name || '-file' from contacts k
   join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id and s.key = 'new_application';
@@ -317,6 +318,18 @@ select is((select r.status from document_requests r join document_links l on l.i
            where o.name = 'Gus-file' and r.kind = 'application'), 'needed', 'I1: a signature by someone who is not the contact does not end the application');
 select is((select retain_until from vault_documents where id = (select id from gus_copy)), (current_date + interval '2 years')::date,
   'M6: a copy signed after its deal closed is kept until the close (or receipt) + 2 years at once');
+
+-- M2: the staff send reuses only what staff sent: a portal request left unsigned (emailed to nobody) is not sent on as staff's
+set local role service_role;
+create temp table dh as select pg_temp.begin('Hoa-file') as doc;
+grant select on dh to authenticated, service_role;
+select pg_temp.sign('Hoa-file', (select doc from dh), 'hoa answers');
+reset role;
+select pg_temp.as((select m from fx));
+select is(public.funding_application_send((select f from fx), (select id from opportunities where name = 'Hoa-file'), null, sha256('hoa answers'::bytea), 2,
+                                          now() + interval '30 days 1 minute') -> 'request_id', 'null'::jsonb,
+  'M2: a portal request staff never sent is not reused by the staff send');
+reset role;
 
 -- ---------------------------------------------------------------- retention on close (M11)
 
