@@ -54,11 +54,15 @@ test("phases: a stip's funding phase makes its item a condition to fund; a title
   const { items } = missingItems(
     deal({
       submissions: [sub(1, "Bayview")],
-      stips: [stip(10, 1, "voided_check", { phase: "funding" }), stip(11, 1, null, { title: "A letter about the lease", phase: "funding" }), stip(12, 1, null, { title: "A menu" })],
+      stips: [
+        stip(10, 1, "voided_check", { phase: "funding" }), stip(11, 1, null, { title: "A letter about the lease", phase: "funding" }), stip(12, 1, null, { title: "A menu" }),
+        stip(13, 1, "tax_return", { phase: "funding" }),
+      ],
       requests: [{ itemKey: "other", stipId: 11, status: "received" }],
     }),
   );
   expect(at(items, "voided_check").phase).toBe("funding");
+  expect(at(items, "tax_return").phase).toBe("funding"); // an underwriting item asked as a condition to fund
   expect(items.filter((i) => i.key === "other")).toEqual([
     expect.objectContaining({ stipId: 11, title: "A letter about the lease", phase: "funding", state: "received", askedBy: ["Bayview"] }),
     expect.objectContaining({ stipId: 12, title: "A menu", phase: "underwriting", state: "not_asked" }),

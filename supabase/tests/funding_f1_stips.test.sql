@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(71);
+select plan(76);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -174,7 +174,7 @@ select is((select string_agg(r, ', ' order by r) from unnest(array['anon', 'auth
 select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
            where p.pronamespace = 'public'::regnamespace
              and p.proname in ('client_message_approve', 'client_message_cancel', 'client_message_items', 'client_message_done')
-             and not (p.prosecdef and p.proconfig = array['search_path=""'])),
+             and not (p.prosecdef and coalesce(p.proconfig, '{}') = array['search_path=""'])),
   null, 'each is a definer with an empty search_path');
 select is((select string_agg(r, ', ') from unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, 'private.funding_item_keys_held()', 'execute')),
@@ -239,6 +239,11 @@ select is((select array[template, link_id::text, cardinality(item_keys)::text] f
   array['offer_ready', (select link::text from fx), '0'], 'an offer email once Bayview''s offer is published, on the deal''s link');
 select is((select count(*)::int from client_messages where template = 'application_ready'), 4,
   'the application to sign, with its reminders, while the link asks for it');
+update document_requests set status = 'done' where kind = 'application'; -- signed
+select pg_temp.as('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select pg_temp.approve((select ask from fx), 'application_ready')$$, '22023', 'This deal''s link has no application to sign.',
+  'and not once the application is signed');
+reset role;
 
 -- ---------------------------------------------------------------- 7. the claim and what a message asks for at send (I15)
 
@@ -277,6 +282,10 @@ select is(client_message_items((select a from fx), pg_temp.id('landlord')) -> 'i
 select is(client_message_items((select a from fx), pg_temp.id('documents')) ->> 'replaced', 'true',
   'I15: a newer approved message of the same template and items replaces it');
 select is(client_message_items((select a from fx), pg_temp.id('documents again')) ->> 'replaced', 'false', 'and the newer one is not replaced');
+select is(client_message_items((select a from fx), pg_temp.id('voided')) ->> 'replaced', 'false',
+  'a newer approval of the same template for other items replaces nothing (the landlord letter after the voided check)');
+select is(client_message_items((select a from fx), pg_temp.id('offer')) ->> 'replaced', 'false',
+  'newer approvals of other templates replace nothing (the offer email, with no items, after the application and the stips)');
 reset role;
 
 -- ---------------------------------------------------------------- 8. skipped, and cancel reminders
@@ -302,6 +311,10 @@ insert into client_messages (client_id, contact_id, opportunity_id, template, co
 select pg_temp.as('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select client_message_cancel((select id from client_messages where approval = 'system'))$$, '22023',
   'Only a message a person approved is cancelled here.', 'the system emails are the applicant''s, never cancelled here');
+select is(client_message_cancel(pg_temp.id('documents again')), 1, 'a newer approval without reminders is cancelled alone');
+reset role;
+set local role service_role;
+select is(client_message_items((select a from fx), pg_temp.id('documents')) ->> 'replaced', 'false', 'a cancelled approval replaces nothing');
 reset role;
 
 -- ---------------------------------------------------------------- 9. at send: a link turned off, a closed deal

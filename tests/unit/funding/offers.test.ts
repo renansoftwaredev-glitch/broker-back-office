@@ -452,6 +452,8 @@ describe("offers", () => {
     });
     fake.ok("offers.select", offerRow({ fees_text: "Guaranteed lowest fees" }));
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toMatchObject({ ok: false, error: expect.stringContaining(`${LINK_COPY.figureFees}: "guaranteed" promises a result.`) });
+    fake.ok("offers.select", offerRow({ term_text: "140 days, guaranteed" })); // Task F1-2b: the term as stated reaches the client too
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toMatchObject({ ok: false, error: expect.stringContaining(`${LINK_COPY.figureTerm}: "guaranteed" promises a result.`) });
     expect(fake.all("rpc.offer_publish")).toEqual([]);
   });
 
