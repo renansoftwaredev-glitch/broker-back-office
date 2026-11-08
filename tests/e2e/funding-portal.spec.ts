@@ -250,7 +250,7 @@ test.describe.serial("the client's funding file", () => {
   };
 
   test("the file view at each phase: the sentence, the specialist, the route, the sections current phase first, the footer", async ({ browser }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(480_000); // five phases at two widths with axe and screenshots; EN688 gates run under game load (EN698)
     for (const phase of PHASES) {
       const link = await fileAt(browser, phase);
       const want = EXPECT[phase];
