@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(51);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -22,13 +22,18 @@ end $$;
 --   after Matching. Its personal funding pipeline has the pack's twelve; a sales pipeline holds a deal that is no funding file.
 --   A's open files (owner, dollars asked, days in the stage): First call (M, none, 1), New online (S, $50,000, 1; an online application's
 --   link), New staff (M, $30,000, 2; a staff link), Prequalified (S, $20,000, 3; an online application's link), Docs stuck (S, $40,000, 9),
---   Docs seven (M, $10,000, 7), Review stuck (M, $25,000, 8), Matching (S, $15,000, 1), Our check (M, $5,000, 1), Submitted (S, $35,000,
---   2), Deciding (M, $45,000, 1), Accepted (S, $55,000, 1), Closing (M, an asked figure that is no whole number of cents, 1; a renewal
---   check date that does not count, since the file is open), Personal applied (S, $12,000, 2), Personal deciding (M, $8,000, 1).
+--   Docs seven (M, $10,000, 7: since 00:30 seven days back on A's calendar), Review stuck (M, $25,000, 8: since 23:30 eight days back),
+--   Matching (S, $15,000, 1), Our check (M, $5,000, 1), Submitted (S, $35,000, 2), Deciding (M, $45,000, 1), Accepted (S, $55,000, 1),
+--   Closing (M, an asked figure that is no whole number of cents, 1; a renewal check date that does not count, since the file is open),
+--   Personal applied (S, $12,000, 2), Personal deciding (M, $8,000, 1).
+--   Stuck (INV §2.6): Docs stuck and Review stuck by days in the stage; four files by one other reason each (fix round 1, I1): Submitted
+--   (no lender decision after the follow-up time), New staff (documents incomplete 9 days after a link), Personal deciding (an offer
+--   expiring in 2 days, not chosen) and Closing (a lender condition overdue).
 --   A's lost files: Declined all (business), Did not finish (business) and Personal declined. Sales deal: open, in Sales.
---   A's funded files: Funded now (S, today, $40,000), Funded last month (S, the last day of last month, $25,000, renewal check in 10
---   days), Funded far (M, the first day of last month, $10,000, renewal check in 31 days), Funded old (M, 100 days ago, $20,000, renewal
---   check 5 days ago), Funded paid (M, 100 days ago, $30,000), Personal funded (M, today, $10,000, renewal check in 30 days); and Sales won
+--   A's funded files: Funded now (S, today, $40,000, renewal check 91 days ago), Funded last month (S, the last day of last month, $25,000,
+--   renewal check in 10 days), Funded far (M, the first day of last month, $10,000, renewal check in 31 days), Funded old (M, 100 days ago,
+--   $20,000, renewal check 5 days ago), Funded paid (M, 100 days ago, $30,000, renewal check 90 days ago), Personal funded (M, today,
+--   $10,000, renewal check in 30 days); and Sales won
 --   (a won sales deal with funding figures, a renewal check tomorrow), which no read counts.
 --   A's lenders: L1 Alpha Capital, L2 Beta Funding, L3 Gamma Lending (active), L4 Delta Prospect (prospect) and L5 Omega Gone (offboarded).
 --   Commissions: Funded now L1 $1,200 late since 2 days ago; Funded last month L2 $750, $500 paid and $200 clawed back; Funded far L3 not
@@ -143,12 +148,12 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, s
            || case when v.check_on is null then '{}'::jsonb else jsonb_build_object('renewal_check_on', to_char(v.check_on, 'YYYY-MM-DD')) end
   from fx
   cross join lateral (values
-    ('business_funding', 'Funded now', '44444444-4444-4444-4444-444444444444', fx.today, 4000000, null::date),
+    ('business_funding', 'Funded now', '44444444-4444-4444-4444-444444444444', fx.today, 4000000, fx.today - 91),
     ('business_funding', 'Funded last month', '44444444-4444-4444-4444-444444444444', fx.month_start - 1, 2500000, fx.today + 10),
     ('business_funding', 'Funded far', '11111111-1111-1111-1111-111111111111', (fx.month_start - interval '1 month')::date,
      1000000, fx.today + 31),
     ('business_funding', 'Funded old', '11111111-1111-1111-1111-111111111111', fx.today - 100, 2000000, fx.today - 5),
-    ('business_funding', 'Funded paid', '11111111-1111-1111-1111-111111111111', fx.today - 100, 3000000, null),
+    ('business_funding', 'Funded paid', '11111111-1111-1111-1111-111111111111', fx.today - 100, 3000000, fx.today - 90),
     ('personal_funding', 'Personal funded', '11111111-1111-1111-1111-111111111111', fx.today, 1000000, fx.today + 30),
     ('sales', 'Sales won', '44444444-4444-4444-4444-444444444444', fx.today, 9999900, fx.today + 1)) v (pk, n, owner, funded_on, cents, check_on)
   join pipelines p on p.client_id = fx.a and p.key = v.pk
@@ -157,9 +162,13 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, s
 select set_config('trifecta.marking_funded', '', true);
 set local session_replication_role = replica;
 update opportunities o set stage_entered_at = now() - make_interval(days => v.days)
-  from (values ('First call', 1), ('New online', 1), ('New staff', 2), ('Prequalified', 3), ('Docs stuck', 9), ('Docs seven', 7),
-               ('Review stuck', 8), ('Matching', 1), ('Our check', 1), ('Submitted', 2), ('Deciding', 1), ('Accepted', 1), ('Closing', 1),
-               ('Personal applied', 2), ('Personal deciding', 1)) v (n, days)
+  from (values ('First call', 1), ('New online', 1), ('New staff', 2), ('Prequalified', 3), ('Docs stuck', 9), ('Matching', 1), ('Our check', 1),
+               ('Submitted', 2), ('Deciding', 1), ('Accepted', 1), ('Closing', 1), ('Personal applied', 2), ('Personal deciding', 1)) v (n, days)
+  where o.name = v.n;
+-- review M3: two clocks at fixed times on A's calendar either side of its midnight, so a stage day read on UTC's calendar is caught at any
+-- hour: Review stuck since 23:30 eight days back (8 days: stuck), Docs seven since 00:30 seven days back (7 days: not stuck)
+update opportunities o set stage_entered_at = (fx.today - v.back + v.at) at time zone 'America/New_York'
+  from fx, (values ('Review stuck', 8, time '23:30'), ('Docs seven', 7, time '00:30')) v (n, back, at)
   where o.name = v.n;
 set local session_replication_role = origin;
 
@@ -228,6 +237,27 @@ insert into client_messages (client_id, contact_id, opportunity_id, template, co
          (select t.id from tasks t where t.opportunity_id = o.id)
   from (values ('Docs stuck', 'task'), ('Review stuck', 'task'), ('Deciding', 'task'), ('Deciding', 'sent')) v (deal, st)
   join opportunities o on o.name = v.deal;
+-- fix round 1 (I1): the other four stuck reasons (INV §2.6, stuckReasons in src/lib/funding/hq.ts), each on a file at most 2 days in its
+-- stage, so only that reason makes it stuck: Submitted's lender follow-up time passed an hour ago with no decision (Lenders); New staff has
+-- a link made 9 days ago whose document is still needed (Apply); Personal deciding has an offer expiring in 2 days that the client has not
+-- answered (Offers); Closing has a lender condition due yesterday (Funded), on a submission to Gamma Lending sent 200 days ago (before
+-- every period)
+update submissions x set follow_up_due_at = now() - interval '1 hour' from opportunities o where o.id = x.opportunity_id and o.name = 'Submitted';
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, created_at)
+  select o.client_id, o.contact_id, o.id, sha256(convert_to('old link of ' || o.name, 'UTF8')), now() + interval '5 days', now() - interval '9 days'
+  from opportunities o where o.name = 'New staff';
+insert into document_requests (client_id, link_id, kind, position, title, class, status)
+  select l.client_id, l.id, 'document', 1, 'Bank statements', 'bank_statement', 'needed'
+  from document_links l join opportunities o on o.id = l.opportunity_id where o.name = 'New staff' and l.created_at < now();
+insert into offers (client_id, submission_id, opportunity_id, expires_on, published_at, no_disclosure_reason)
+  select x.client_id, x.id, x.opportunity_id, fx.today + 2, now() - interval '1 hour', 'bank_financer'
+  from fx, submissions x join opportunities o on o.id = x.opportunity_id where o.name = 'Personal deciding';
+insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '200 days', '{}'
+  from opportunities o join lenders l on l.client_id = o.client_id and l.name = 'Gamma Lending' where o.name = 'Closing';
+insert into submission_stips (client_id, submission_id, title, due_on, status)
+  select x.client_id, x.id, 'Bank statement', fx.today - 1, 'requested'
+  from fx, submissions x join opportunities o on o.id = x.opportunity_id where o.name = 'Closing';
 
 -- B's 1,001 open files and 1,001 funded ones with their commissions, and the background: a hundred clients of agency 2 with 800 open files,
 -- 200 funded ones and their commissions each (plain rows, written with the triggers off), then the planner's statistics
@@ -367,36 +397,51 @@ select is((select array[v ->> 'today', v ->> 'money'] from route_m), array[(sele
 select is((select v -> 'open' from route_m), '{"files": 15, "asked_cents": 35000000}',
   'open files and dollars asked: every open file of both funding pipelines, no lost, Did not finish, funded or sales deal; a bad figure asks nothing');
 select is((select v -> 'phases' from route_m), '[
-  {"phase": "apply", "files": 4, "asked_cents": 10000000, "stuck": 0, "oldest_days": 3,
+  {"phase": "apply", "files": 4, "asked_cents": 10000000, "stuck": 1, "oldest_days": 3,
    "stages": [{"key": "first_call", "name": "First call", "files": 1}, {"key": "new_application", "name": "New Application", "files": 2},
               {"key": "pre_qualified", "name": "Pre-qualified", "files": 1}]},
   {"phase": "documents", "files": 2, "asked_cents": 5000000, "stuck": 1, "oldest_days": 9,
    "stages": [{"key": "docs_needed", "name": "Docs Needed", "files": 1}, {"key": "docs_complete", "name": "Docs Complete", "files": 1}]},
   {"phase": "review", "files": 1, "asked_cents": 2500000, "stuck": 1, "oldest_days": 8, "stages": [{"key": "in_review", "name": "In Review", "files": 1}]},
-  {"phase": "lenders", "files": 4, "asked_cents": 6700000, "stuck": 0, "oldest_days": 2,
+  {"phase": "lenders", "files": 4, "asked_cents": 6700000, "stuck": 1, "oldest_days": 2,
    "stages": [{"key": "matching", "name": "Matching", "files": 1}, {"key": "our_check", "name": "Our check", "files": 1},
               {"key": "applied", "name": "Applied", "files": 1}, {"key": "submitted", "name": "Submitted", "files": 1}]},
-  {"phase": "offers", "files": 3, "asked_cents": 10800000, "stuck": 0, "oldest_days": 1,
+  {"phase": "offers", "files": 3, "asked_cents": 10800000, "stuck": 1, "oldest_days": 1,
    "stages": [{"key": "decisions_in", "name": "Decisions In", "files": 2}, {"key": "offer_accepted", "name": "Offer Accepted", "files": 1}]},
-  {"phase": "funded", "files": 1, "asked_cents": 0, "stuck": 0, "oldest_days": 1, "stages": [{"key": "closing", "name": "Closing", "files": 1}]}]',
-  'per phase: files, dollars asked, the stages'' counts, stuck (more than 7 days in the stage) and the oldest; a stage of the client''s own takes the phase of the named one before it, else Apply');
+  {"phase": "funded", "files": 1, "asked_cents": 0, "stuck": 1, "oldest_days": 1, "stages": [{"key": "closing", "name": "Closing", "files": 1}]}]',
+  'per phase: files, dollars asked, the stages'' counts, stuck (by any of the five rules, INV §2.6) and the oldest; a stage of the client''s own takes the phase of the named one before it, else Apply');
 select is((select v -> 'funded_month' from route_m), '{"files": 2, "cents": 5000000}', 'funded this month: count and dollars (money), not last month''s');
 select is((select v -> 'stuck' from route_m),
-  jsonb_build_object('files', 2, 'oldest', jsonb_build_object('opportunity_id', pg_temp.deal('Docs stuck'), 'name', 'Docs stuck', 'stage', 'Docs Needed',
-                     'phase', 'documents', 'days', 9)),
-  'the stuck files and the oldest; 7 days is not stuck');
+  jsonb_build_object('files', 6, 'oldest', jsonb_build_object('opportunity_id', pg_temp.deal('Docs stuck'), 'name', 'Docs stuck', 'stage', 'Docs Needed',
+                     'phase', 'documents', 'days', 9, 'reasons', jsonb_build_array('stage'))),
+  'the stuck files by the five rules and the oldest (the most days in its stage) with its reasons; 7 days is not stuck');
+-- I1: one case per reason besides the days in the stage, each on a file stuck by that reason only, alone in its phase's stuck count
+select is((select array[(v #>> '{phases,3,stuck}')::int, (v #>> '{stuck,files}')::int] from route_m), array[1, 6],
+  'stuck with no lender decision after the follow-up time: Submitted, 2 days in its stage, is the Lenders phase''s stuck file');
+select is((select array[(v #>> '{phases,0,stuck}')::int, (v #>> '{stuck,files}')::int] from route_m), array[1, 6],
+  'stuck with documents incomplete more than 7 days after the link: New staff, 2 days in its stage, is the Apply phase''s stuck file');
+select is((select array[(v #>> '{phases,5,stuck}')::int, (v #>> '{stuck,files}')::int] from route_m), array[1, 6],
+  'stuck with a lender condition overdue: Closing, 1 day in its stage, is the Funded phase''s stuck file');
+select is((select array[(v #>> '{phases,4,stuck}')::int, (v #>> '{stuck,files}')::int] from route_m), array[1, 6],
+  'stuck with an offer expiring within 2 days that the client has not chosen: Personal deciding, 1 day in its stage, is the Offers phase''s stuck file');
 select is((select v -> 'late_commissions' from route_m),
   jsonb_build_object('files', 2, 'newest', jsonb_build_object('opportunity_id', pg_temp.deal('Funded now'), 'name', 'Funded now', 'lender', 'Alpha Capital',
                      'cents', 120000, 'due_on', (select today - 20 from fx), 'late_on', (select today - 3 from fx))),
   'the late commissions and the newest: not paid, not unstated, not yet due');
-select is((select (v -> 'needs') - 'renewals' from route_m), '{"new_applications": 1, "message_fallbacks": 2, "broker_address_missing": true}',
-  'needs you: online applications still in New Application, messages whose fallback task is open, a blank business address');
+select is((select (v -> 'needs') - 'renewals' from route_m),
+  '{"new_applications": 1, "message_fallbacks": 2, "broker_address_missing": true, "renewals_older": 1}',
+  'needs you: online applications still in New Application, messages whose fallback task is open, a blank business address, the older renewal checks');
 select is((select v -> 'needs' -> 'renewals' from route_m),
   jsonb_build_array(
+    jsonb_build_object('opportunity_id', pg_temp.deal('Funded paid'), 'name', 'Funded paid', 'check_on', (select today - 90 from fx), 'lender', 'Beta Funding'),
     jsonb_build_object('opportunity_id', pg_temp.deal('Funded old'), 'name', 'Funded old', 'check_on', (select today - 5 from fx), 'lender', 'Alpha Capital'),
     jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx), 'lender', 'Beta Funding'),
     jsonb_build_object('opportunity_id', pg_temp.deal('Personal funded'), 'name', 'Personal funded', 'check_on', (select today + 30 from fx), 'lender', null)),
-  'renewal checks past or within 30 days, funded files only, soonest first, with the funded submission''s lender');
+  'renewal checks from the last 90 days and every one due within 30 days, funded files only, soonest first, with the funded submission''s lender');
+select is((select jsonb_build_object('older', v #> '{needs,renewals_older}', 'listed', jsonb_path_query_array(v, '$.needs.renewals[*].name'))
+           from route_m),
+  '{"older": 1, "listed": ["Funded paid", "Funded old", "Funded last month", "Personal funded"]}',
+  'M1: a check 90 days back is listed; one 91 days back (Funded now) is only counted in renewals_older');
 
 -- the owner filter (All processors): S's files only
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
@@ -406,11 +451,11 @@ select is((select jsonb_build_object('open', v -> 'open', 'files', jsonb_path_qu
                                      'stuck', v #> '{stuck,files}', 'oldest', v #>> '{stuck,oldest,name}', 'late', v #> '{late_commissions,files}',
                                      'newest', v #>> '{late_commissions,newest,name}')
            from route_s),
-  '{"open": {"files": 7, "asked_cents": 22700000}, "files": [2, 1, 0, 3, 1, 0], "funded_month": {"files": 1, "cents": 4000000}, "stuck": 1,
+  '{"open": {"files": 7, "asked_cents": 22700000}, "files": [2, 1, 0, 3, 1, 0], "funded_month": {"files": 1, "cents": 4000000}, "stuck": 2,
     "oldest": "Docs stuck", "late": 1, "newest": "Funded now"}',
   'with an owner: the route, the sentence and the late commission follow that owner''s files');
 select is((select v -> 'needs' from route_s),
-  jsonb_build_object('new_applications', 1, 'message_fallbacks', 1, 'broker_address_missing', true, 'renewals',
+  jsonb_build_object('new_applications', 1, 'message_fallbacks', 1, 'broker_address_missing', true, 'renewals_older', 1, 'renewals',
     jsonb_build_array(jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx),
                                          'lender', 'Beta Funding'))),
   'with an owner: needs you follows that owner''s files; the business address is the client''s');
@@ -431,7 +476,36 @@ reset role;
 update broker_profiles set address = E'1 Main St\nOrlando, FL 32801' where client_id = (select a from fx);
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 select is(public.funding_hq_route((select a from fx)) #> '{needs,broker_address_missing}', 'false', 'an address on file: nothing missing');
+-- M3: the two clocks set either side of A's midnight, read through M's files (Docs seven alone in Documents, Review stuck alone in Review)
+select is((select array[(v #>> '{phases,1,oldest_days}')::int, (v #>> '{phases,1,stuck}')::int, (v #>> '{phases,2,oldest_days}')::int,
+                        (v #>> '{phases,2,stuck}')::int]
+           from (select public.funding_hq_route((select a from fx), '11111111-1111-1111-1111-111111111111') as v) r),
+  array[7, 0, 8, 1], 'days in the stage on A''s calendar: since 00:30 seven days back is 7 (not stuck), since 23:30 eight days back is 8 (stuck)');
 reset role;
+-- I1: with no file over 7 days in its stage, the oldest stuck file is one stuck by another reason (S's files, Docs stuck moved to 3 days)
+set local session_replication_role = replica;
+update opportunities set stage_entered_at = now() - interval '3 days' where name = 'Docs stuck';
+set local session_replication_role = origin;
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is(public.funding_hq_route((select a from fx), '44444444-4444-4444-4444-444444444444') -> 'stuck',
+  jsonb_build_object('files', 1, 'oldest', jsonb_build_object('opportunity_id', pg_temp.deal('Submitted'), 'name', 'Submitted', 'stage', 'Submitted',
+                     'phase', 'lenders', 'days', 2, 'reasons', jsonb_build_array('no_decision'))),
+  'no file over 7 days in its stage: the oldest stuck file is the one stuck by no lender decision');
+reset role;
+-- M3: today on the client's calendar at any hour of the run: between them, Kiritimati (UTC+14) and UTC-12 differ from UTC's date at every hour
+create temp table tz_today (zone text, today text);
+grant insert on tz_today to authenticated;
+update clients set timezone = 'Pacific/Kiritimati' where id = (select a from fx);
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+insert into tz_today select 'Pacific/Kiritimati', public.funding_hq_route((select a from fx)) ->> 'today';
+reset role;
+update clients set timezone = 'Etc/GMT+12' where id = (select a from fx);
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+insert into tz_today select 'Etc/GMT+12', public.funding_hq_route((select a from fx)) ->> 'today';
+reset role;
+update clients set timezone = 'America/New_York' where id = (select a from fx);
+select is((select array_agg(today = (now() at time zone zone)::date::text order by zone) from tz_today), array[true, true],
+  'the route''s today is the client''s date, not UTC''s');
 
 -- ---------------------------------------------------------------- the money (bar c): by the month the files funded
 
@@ -490,6 +564,9 @@ select is((select jsonb_build_object('files', m -> 'files', 'promised', m -> 'pr
            from jsonb_array_elements(public.funding_hq_money((select b from fx), (now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date) -> 'months') m),
   '{"files": 1001, "promised": 100100, "funded": 1001000}', 'every one of 1,001 funded files and their commissions is counted');
 reset role;
+-- review M2: these two cases explain hand-written queries of the reads' shape, not the functions' own statements, so they only guard the
+-- indexes those shapes need (a dropped or changed index fails them). The real check of the reads' plans is the auto_explain of the real calls
+-- recorded in task-f1-2c-report.md ("The plans"); redo it there when a read's query changes.
 select doesnt_match(pg_temp.plan(format($q$
   select o.id from public.opportunities o join public.pipeline_stages s on s.id = o.stage_id join public.pipelines p on p.id = s.pipeline_id
   where o.client_id = %s and o.status = 'open' and p.client_id = %s and p.key in ('business_funding', 'personal_funding') $q$, (select b from fx), (select b from fx))),

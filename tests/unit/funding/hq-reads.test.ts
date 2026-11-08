@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
 import { FOOTER_MISSING } from "@/lib/funding/footer";
-import { type HqRoute, hqMoney, hqNeeds, hqRoute, hqScorecard } from "@/lib/funding/hq";
+import { type HqRoute, hqMoney, hqNeeds, hqRoute, hqScorecard, type StuckReason } from "@/lib/funding/hq";
 
 // A client whose rpc answers `data` (or `error`) and records each call.
 function fakeDb(data: unknown, error: { code: string; message: string } | null = null) {
@@ -22,11 +22,11 @@ const empty: HqRoute = {
   funded_month: { files: 0, cents: 0 },
   stuck: { files: 0, oldest: null },
   late_commissions: { files: 0, newest: null },
-  needs: { new_applications: 0, message_fallbacks: 0, broker_address_missing: false, renewals: [] },
+  needs: { new_applications: 0, message_fallbacks: 0, broker_address_missing: false, renewals: [], renewals_older: 0 },
 };
 const busy: HqRoute = {
   ...empty,
-  stuck: { files: 2, oldest: { opportunity_id: 11, name: "Bakery file", stage: "Docs Needed", phase: "documents", days: 9 } },
+  stuck: { files: 2, oldest: { opportunity_id: 11, name: "Bakery file", stage: "Docs Needed", phase: "documents", days: 9, reasons: ["stage"] } },
   late_commissions: {
     files: 2,
     newest: { opportunity_id: 12, name: "Plumbing file", lender: "Lakeshore Capital", cents: 240000, due_on: "2026-10-27", late_on: "2026-11-03" },
@@ -40,6 +40,7 @@ const busy: HqRoute = {
       { opportunity_id: 14, name: "Salon file", check_on: "2026-11-08", lender: null },
       { opportunity_id: 15, name: "Garage file", check_on: "2026-11-20", lender: "Bayview Funding" },
     ],
+    renewals_older: 0,
   },
 };
 
@@ -88,7 +89,7 @@ describe("needs you", () => {
         tone: "warning",
         who: "Docs Needed",
         title: "Bakery file",
-        sentence: "9 days in Docs Needed, the longest of 2 stuck files.",
+        sentence: "9 days in Docs Needed. 1 more file is stuck.",
         action: { label: "Open the file", href: "/clients/7/opportunities/11" },
       },
       {
@@ -162,7 +163,7 @@ describe("needs you", () => {
       ...busy,
       stuck: { files: 1, oldest: busy.stuck.oldest },
       late_commissions: { files: 1, newest: busy.late_commissions!.newest },
-      needs: { new_applications: 1, message_fallbacks: 1, broker_address_missing: false, renewals: [] },
+      needs: { new_applications: 1, message_fallbacks: 1, broker_address_missing: false, renewals: [], renewals_older: 0 },
     };
     expect(hqNeeds(7, one).map((n) => n.sentence)).toEqual([
       "9 days in Docs Needed.",
@@ -177,6 +178,40 @@ describe("needs you", () => {
     delete noMoney.late_commissions;
     expect(hqNeeds(7, noMoney).map((n) => n.kind)).not.toContain("payment_problem");
     expect(hqNeeds(7, empty)).toEqual([]);
+  });
+
+  test("the stuck card says each reason the oldest stuck file has, in stuckReasons' order (INV §2.6)", () => {
+    const oldest = { ...busy.stuck.oldest!, stage: "Submitted", phase: "lenders" as const, days: 2 };
+    const card = (reasons: StuckReason[], files = 1) => hqNeeds(7, { ...empty, stuck: { files, oldest: { ...oldest, reasons } } })[0]!.sentence;
+    expect(card(["no_decision"])).toBe("No lender decision after the follow-up time.");
+    expect(card(["documents"])).toBe("Documents incomplete more than 7 days after the link.");
+    expect(card(["stip"])).toBe("A lender condition is overdue.");
+    expect(card(["offer_expiring"])).toBe("An offer expires within 2 days and the client has not chosen.");
+    expect(card(["stage", "no_decision", "documents", "stip", "offer_expiring"], 4)).toBe(
+      "2 days in Submitted. No lender decision after the follow-up time. Documents incomplete more than 7 days after the link. A lender condition is overdue. An offer expires within 2 days and the client has not chosen. 3 more files are stuck.",
+    );
+  });
+
+  test("renewals: one card each up to 3, else one summary card that counts the older checks too (review M1)", () => {
+    const r = (id: number, check_on: string) => ({ opportunity_id: id, name: `File ${id}`, check_on, lender: null });
+    const withRenewals = (renewals: HqRoute["needs"]["renewals"], renewals_older: number) => hqNeeds(7, { ...empty, needs: { ...empty.needs, renewals, renewals_older } });
+    expect(withRenewals([r(1, "2026-11-01"), r(2, "2026-11-08"), r(3, "2026-11-30")], 0).map((n) => n.key)).toEqual(["renewal-1", "renewal-2", "renewal-3"]);
+    const summary = {
+      key: "renewals",
+      kind: "renewal_due",
+      tone: "info",
+      who: "Renewal checks",
+      title: "4 renewal checks",
+      sentence: "1 past due and 3 due within 30 days.",
+      action: { label: "See the renewals", href: "/clients/7/funding#renewals" },
+    };
+    expect(withRenewals([r(1, "2026-11-01"), r(2, "2026-11-08"), r(3, "2026-11-30"), r(4, "2026-12-01")], 0)).toEqual([summary]);
+    expect(withRenewals([r(5, "2026-11-20")], 2)).toEqual([{ ...summary, title: "3 renewal checks", sentence: "2 past due and 1 due within 30 days." }]);
+    expect(withRenewals([], 5)).toEqual([{ ...summary, title: "5 renewal checks", sentence: "5 past due." }]);
+    expect(withRenewals([r(1, "2026-11-08"), r(2, "2026-11-09"), r(3, "2026-11-10"), r(4, "2026-11-11")], 0)[0]!.sentence).toBe("4 due within 30 days.");
+    for (const n of withRenewals([r(1, "2026-11-01"), r(2, "2026-11-30"), r(3, "2026-12-01"), r(4, "2026-12-02")], 1)) {
+      expect([...claimProblems(n.title), ...claimProblems(n.sentence)], n.key).toEqual([]);
+    }
   });
 
   test("no registrations or state item, and every word passes the claims check", () => {
