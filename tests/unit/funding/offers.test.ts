@@ -546,13 +546,10 @@ describe("the link page's offers", () => {
   const html = renderToStaticMarkup(createElement(LinkPage, { documents: [], authorizations: [], offers }));
   const article = (lender: string) => html.match(new RegExp(`<article[^>]*>(?:(?!</article>).)*${lender.replace(/[()]/g, "\\$&")}(?:(?!</article>).)*</article>`, "s"))?.[0] ?? "";
 
-  test("Your offers: an offer with a disclosure shows the disclosure first and its figures only after it is opened", () => {
+  test("Your offers: an offer with a disclosure shows its figures, both choices and View the lender's disclosure at once (C416)", () => {
     expect(html).toContain(`>${LINK_COPY.offers}</h2>`);
     const first = textOf(article("Example Capital (Demo)"));
-    expect(first).toContain(LINK_COPY.offerDisclosureLead);
-    expect(first).toContain(LINK_COPY.openDisclosure);
-    expect(first).not.toContain("$50,000.00");
-    expect(first).not.toContain(LINK_COPY.chooseOffer);
+    for (const words of ["$50,000.00", LINK_COPY.chooseOffer, LINK_COPY.declineOffer, LINK_COPY.openDisclosure]) expect(first, words).toContain(words);
   });
 
   test("an offer with no disclosure shows the lender's figures, the computed total cost, the two choices and that acceptance happens with the lender", () => {

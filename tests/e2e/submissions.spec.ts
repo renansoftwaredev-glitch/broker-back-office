@@ -470,7 +470,7 @@ test.describe.serial("matching, packaging and submit", () => {
       await hydrated(look);
       const onLink = look.getByRole("article", { name: EXAMPLE });
       for (const words of ["$50,000.00", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500.00", LINK_COPY.lenderAcceptance]) await expect(onLink).toContainText(words);
-      await expect(onLink).not.toContainText(LINK_COPY.offerDisclosureLead);
+      await expect(onLink).not.toContainText("Read this offer's disclosure before its figures"); // the disclosure-first lead is gone (C416)
       await expect(onLink.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toBeVisible();
       await expect(onLink.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toBeVisible();
       if (width === 390) for (const button of await onLink.getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);

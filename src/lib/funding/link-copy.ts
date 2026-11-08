@@ -28,8 +28,6 @@ export const LINK_COPY = {
   authorizationLead: "Read each box. Tick it only if you agree.",
   applicationLead: "Check these figures before you agree:",
   notConditional: "Agreeing is not a condition of purchase.",
-  // shortcut: no longer shown (C416); kept only while lane 1's tests/unit/funding/offers.test.ts names it, dropped with that test's C416 update
-  offerDisclosureLead: "Read this offer's disclosure before its figures:",
   chooseOffer: "I choose this offer",
   declineOffer: "Not for me",
   lenderAcceptance: "Acceptance itself happens with the lender",
