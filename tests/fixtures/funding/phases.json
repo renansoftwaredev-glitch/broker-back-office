@@ -1,0 +1,33 @@
+{
+  "business_funding": {
+    "new_application": "apply",
+    "pre_qualified": "apply",
+    "docs_needed": "documents",
+    "docs_complete": "documents",
+    "in_review": "review",
+    "matching": "lenders",
+    "submitted": "lenders",
+    "decisions_in": "offers",
+    "offer_accepted": "offers",
+    "closing": "funded",
+    "funded": "funded",
+    "declined_by_all": null,
+    "changed_mind": null,
+    "not_qualified": null,
+    "did_not_finish": null
+  },
+  "personal_funding": {
+    "new_application": "apply",
+    "pre_qualified": "apply",
+    "docs_needed": "documents",
+    "readiness_review": "review",
+    "soft_pull_shopping": "lenders",
+    "client_confirmed": "lenders",
+    "applied": "lenders",
+    "decisions_in": "offers",
+    "funded": "funded",
+    "declined": null,
+    "changed_mind": null,
+    "not_qualified": null
+  }
+}

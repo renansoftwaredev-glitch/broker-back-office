@@ -1,0 +1,188 @@
+// Funding HQ's reads (Task F1-2c, funding spec §17.2): hq.ts calls funding_hq_route, funding_hq_money and funding_scorecard with the
+// caller's client, and says the "needs you" items in words. No registrations item and no state words (Renan, 2026-11-07).
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { Database } from "@/lib/database.types";
+import { claimProblems } from "@/lib/funding/claims";
+import { FOOTER_MISSING } from "@/lib/funding/footer";
+import { type HqRoute, hqMoney, hqNeeds, hqRoute, hqScorecard } from "@/lib/funding/hq";
+
+// A client whose rpc answers `data` (or `error`) and records each call.
+function fakeDb(data: unknown, error: { code: string; message: string } | null = null) {
+  const calls: [string, unknown][] = [];
+  const db = { rpc: async (name: string, args: unknown) => (calls.push([name, args]), { data: error ? null : data, error }) };
+  return { db: db as unknown as SupabaseClient<Database>, calls };
+}
+
+const empty: HqRoute = {
+  today: "2026-11-08",
+  money: true,
+  open: { files: 0, asked_cents: 0 },
+  phases: [],
+  funded_month: { files: 0, cents: 0 },
+  stuck: { files: 0, oldest: null },
+  late_commissions: { files: 0, newest: null },
+  needs: { new_applications: 0, message_fallbacks: 0, broker_address_missing: false, renewals: [] },
+};
+const busy: HqRoute = {
+  ...empty,
+  stuck: { files: 2, oldest: { opportunity_id: 11, name: "Bakery file", stage: "Docs Needed", phase: "documents", days: 9 } },
+  late_commissions: {
+    files: 2,
+    newest: { opportunity_id: 12, name: "Plumbing file", lender: "Lakeshore Capital", cents: 240000, due_on: "2026-10-27", late_on: "2026-11-03" },
+  },
+  needs: {
+    new_applications: 3,
+    message_fallbacks: 2,
+    broker_address_missing: true,
+    renewals: [
+      { opportunity_id: 13, name: "Cafe file", check_on: "2026-11-03", lender: "Harbor Capital" },
+      { opportunity_id: 14, name: "Salon file", check_on: "2026-11-08", lender: null },
+      { opportunity_id: 15, name: "Garage file", check_on: "2026-11-20", lender: "Bayview Funding" },
+    ],
+  },
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("the reads", () => {
+  test("the route: the client, and an owner only when one is chosen", async () => {
+    const { db, calls } = fakeDb(busy);
+    expect(await hqRoute(db, 7)).toBe(busy);
+    await hqRoute(db, 7, "u-1");
+    expect(calls).toEqual([
+      ["funding_hq_route", { p_client_id: 7 }],
+      ["funding_hq_route", { p_client_id: 7, p_owner: "u-1" }],
+    ]);
+  });
+
+  test("the money and the scorecard: the client and the period", async () => {
+    const money = { months: [], to_invoice: { files: 0, cents: 0 } };
+    const card = { lenders: [] };
+    const a = fakeDb(money);
+    const b = fakeDb(card);
+    expect(await hqMoney(a.db, 7, "2026-10-01", "2026-11-08")).toBe(money);
+    expect(await hqScorecard(b.db, 7, "2026-01-01", "2026-11-08")).toBe(card);
+    expect([...a.calls, ...b.calls]).toEqual([
+      ["funding_hq_money", { p_client_id: 7, p_from: "2026-10-01", p_to: "2026-11-08" }],
+      ["funding_scorecard", { p_client_id: 7, p_from: "2026-01-01", p_to: "2026-11-08" }],
+    ]);
+  });
+
+  test("a failed read is an error, and only its code is logged", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { db } = fakeDb(null, { code: "CR007", message: "row values could be here" });
+    await expect(hqMoney(db, 7, "2026-10-01", "2026-11-08")).rejects.toThrow("Could not load Funding HQ's money.");
+    await expect(hqRoute(db, 7)).rejects.toThrow("Could not load Funding HQ's route.");
+    await expect(hqScorecard(db, 7, "2026-10-01", "2026-11-08")).rejects.toThrow("Could not load the lender scorecard.");
+    expect(log.mock.calls.map((c) => c[1])).toEqual([{ code: "CR007" }, { code: "CR007" }, { code: "CR007" }]);
+  });
+});
+
+describe("needs you", () => {
+  test("every item, in order, one action each", () => {
+    expect(hqNeeds(7, busy)).toEqual([
+      {
+        key: "stuck-11",
+        kind: "funding_stuck",
+        tone: "warning",
+        who: "Docs Needed",
+        title: "Bakery file",
+        sentence: "9 days in Docs Needed, the longest of 2 stuck files.",
+        action: { label: "Open the file", href: "/clients/7/opportunities/11" },
+      },
+      {
+        key: "late-12",
+        kind: "payment_problem",
+        tone: "danger",
+        who: "Lakeshore Capital",
+        title: "Plumbing file",
+        sentence: "$2,400 commission, late since Nov 4, 2026. 1 more is late.",
+        action: { label: "Record the payout", href: "/clients/7/opportunities/12" },
+      },
+      {
+        key: "renewal-13",
+        kind: "renewal_due",
+        tone: "info",
+        who: "Harbor Capital",
+        title: "Cafe file",
+        sentence: "Renewal check was due Nov 3, 2026.",
+        action: { label: "Open the file", href: "/clients/7/opportunities/13" },
+      },
+      {
+        key: "renewal-14",
+        kind: "renewal_due",
+        tone: "info",
+        who: "Renewal check",
+        title: "Salon file",
+        sentence: "Renewal check due Nov 8, 2026.",
+        action: { label: "Open the file", href: "/clients/7/opportunities/14" },
+      },
+      {
+        key: "renewal-15",
+        kind: "renewal_due",
+        tone: "info",
+        who: "Bayview Funding",
+        title: "Garage file",
+        sentence: "Renewal check due Nov 20, 2026.",
+        action: { label: "Open the file", href: "/clients/7/opportunities/15" },
+      },
+      {
+        key: "new-applications",
+        kind: "overdue_work",
+        tone: "info",
+        who: "Online application",
+        title: "3 new applications",
+        sentence: "3 files from the online application wait in New Application.",
+        action: { label: "Open the deals", href: "/clients/7/pipelines" },
+      },
+      {
+        key: "message-fallbacks",
+        kind: "overdue_work",
+        tone: "warning",
+        who: "Client messages",
+        title: "Messages that fell back to a task",
+        sentence: "2 client messages could not be sent and wait as tasks.",
+        action: { label: "Open the tasks", href: "/tasks?client=7" },
+      },
+      {
+        key: "broker-address",
+        kind: "upkeep",
+        tone: "warning",
+        who: "Broker profile",
+        title: "No business address",
+        sentence: FOOTER_MISSING,
+        action: { label: "Open the broker profile", href: "/clients/7/funding/profile" },
+      },
+    ]);
+  });
+
+  test("one of each says it once", () => {
+    const one: HqRoute = {
+      ...busy,
+      stuck: { files: 1, oldest: busy.stuck.oldest },
+      late_commissions: { files: 1, newest: busy.late_commissions!.newest },
+      needs: { new_applications: 1, message_fallbacks: 1, broker_address_missing: false, renewals: [] },
+    };
+    expect(hqNeeds(7, one).map((n) => n.sentence)).toEqual([
+      "9 days in Docs Needed.",
+      "$2,400 commission, late since Nov 4, 2026.",
+      "1 file from the online application waits in New Application.",
+      "1 client message could not be sent and waits as a task.",
+    ]);
+  });
+
+  test("without the money grant there is no late commission to show, and nothing waiting is nothing", () => {
+    const { late_commissions: _late, ...noMoney } = busy;
+    expect(hqNeeds(7, { ...noMoney, money: false }).map((n) => n.kind)).not.toContain("payment_problem");
+    expect(hqNeeds(7, empty)).toEqual([]);
+  });
+
+  test("no registrations or state item, and every word passes the claims check", () => {
+    const items = hqNeeds(7, busy);
+    for (const n of items) {
+      expect(`${n.key} ${n.who} ${n.title} ${n.sentence} ${n.action.label}`).not.toMatch(/registration|\bstates?\b|deadline/i);
+      expect([...claimProblems(n.title), ...claimProblems(n.sentence)], n.key).toEqual([]);
+    }
+  });
+});
