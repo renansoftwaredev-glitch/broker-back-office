@@ -37,9 +37,10 @@ const CHECKS_ONLY: Record<string, string> = {
   "src/lib/actions/partners.ts": "asks whether a sender is connected; partners/mail.ts sends",
   "src/lib/actions/signing.ts": "asks whether a sender is connected; signing/mail.ts sends",
   "src/app/(app)/clients/[clientId]/funding/partners/(list)/page.tsx": "shows whether a sender is connected",
-  "src/app/(public)/s/[token]/consent/route.ts": "reads the reply-to address; signing/mail.ts sends",
   "src/app/(public)/s/[token]/page.tsx": "reads the reply-to address for the page",
-  "src/app/(public)/s/[token]/sign/route.ts": "reads the reply-to address; signing/mail.ts sends",
+  // Task F1-2d: signing's consent and sign steps moved here from the /s/ consent and sign routes
+  "src/lib/signing/steps.ts": "consentStep reads the reply-to address; signing/mail.ts sends",
+  "src/lib/actions/applications.ts": "asks whether a sender is connected; signing/mail.ts sends (Task F1-2d)",
 };
 const OUTREACH: Record<string, string> = {
   "src/lib/outreach/mailboxes.ts": "the account's outreach mailbox (buildMime): Trifecta's own prospecting, never a funding client (EN434)",
