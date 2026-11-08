@@ -250,3 +250,144 @@ TypeScript and the fixture (the file changed, the unit file run, the file restor
 4. §17.2 item 3 lists "today's state deadlines" among the needs-you items and §23's F1-2c row lists "registrations": both left out
    (memory funding-no-state-rules, as the brief says).
 5. The 30-day renewal window and the ten-year period cap are [A] values in SQL; no TypeScript threshold reads them.
+
+## Fix round 1 (EN690)
+
+A fresh implementer (the first one's chat is closed), lane 1, local `feat/automation-engine` from aa1c3c8c. Backup
+`origin/feat/lane1-f1-2c` fast-forwarded 4f3d770b..c27cbd87 after the gate (no force). Package: `task-f1-2c-package-fix-1.diff`
+(`git diff 4f3d770b..HEAD`, `.superpowers` and `.claude` excluded): 5 files, +437 -49.
+
+| Hash | Subject |
+|---|---|
+| ac5f9e98 | test(funding): F1-2c fix round 1 failing first: every stuck reason, renewal window, client-calendar clocks |
+| c27cbd87 | fix(funding): F1-2c fix round 1: the route counts every stuck reason, caps old renewal checks |
+
+**The migration.** `20261108160327_funding_f1_hq_fix.sql` (from `npx supabase migration new funding_f1_hq_fix`; sorts after every existing
+one; 20261108125618 untouched). It re-creates only `public.funding_hq_route` (`create or replace`) from its committed body with every guard
+kept: `private.funding_hq_client` (access with MFA, the funding pack, the lender hub), the money grant on `funded_month.cents` and
+`late_commissions` (absent, not null, without it), the owner filter, security definer, `search_path ''`, revoke from public and anon and
+grant to authenticated (restated). The money read and the scorecard are unchanged. `database.types.ts`: no change (same signature;
+gen:types after the db reset gives an empty diff).
+
+### Each finding
+
+- **I1, closed (option a).** The route's open files now carry `stuckReasons`' five rules, in its order, as `reasons`: `stage` (more than 7
+  days in the stage: the route's clock `opportunities.stage_entered_at` on the client's calendar, as before), `no_decision` (not decided
+  and `now()` past the follow-up time), `documents` (documents requested, not complete, the link more than 7 days old on the client's
+  calendar), `stip` (a lender condition overdue), `offer_expiring` (not chosen, an offer expiring 0 to 2 days from today). The inputs
+  besides the stage clock are `public.funding_files(p_client_id)`'s columns, the rows `stuckReasons` reads (security invoker: inside the
+  definer it reads the one client already checked). Each phase's `stuck`, `stuck.files` and `stuck.oldest` count a file with any reason;
+  `oldest` stays the stuck file with the most days in its stage (then the lowest id) and now also gives its `reasons`.
+  - Why `reasons` on `oldest` (an addition the ruling did not name): without it the needs-you card of a file stuck only by no decision
+    reads "2 days in Submitted.", which does not say why it needs you. `hqNeeds` now words each reason ("No lender decision after the
+    follow-up time", "Documents incomplete more than 7 days after the link", "A lender condition is overdue", "An offer expires within 2
+    days and the client has not chosen"; the stage reason stays "9 days in Docs Needed") and ends "N more files are stuck." when there are
+    others (it said "the longest of N stuck files", which fits only the stage reason).
+  - The stage clock: the route keeps `stage_entered_at`; `funding_files.entered_stage_at` is the newest stage_change activity. They are
+    equal in use (the keep-trigger moves the clock on every stage change, `move_opportunity` writes the activity, the backfill set the
+    clock from the activities); the parity test sets both.
+  - pgTAP: four files each stuck by one other reason only, each alone in its phase's stuck count: Submitted (no decision, Lenders), New
+    staff (documents, Apply; its link made at 23:30 eight days back on A's calendar, 7 days on UTC's), Closing (a condition overdue,
+    Funded), Personal deciding (an offer expiring in 2 days, Offers); one case each on `phases[].stuck` and `stuck.files` (6). A case with
+    no file over 7 days in its stage (S's files, Docs stuck moved to 3 days): the oldest is Submitted with `["no_decision"]`. Three edges
+    that are not stuck: a link exactly 7 days old (Docs seven), an unanswered offer in 3 days (Matching), an unanswered offer expiring
+    tomorrow beside one the client accepted (Accepted).
+  - Parity (`tests/integration/funding-hq-reads.test.ts`, new test): a second client in New York time with ten open files, one stuck by
+    each rule only and five edges that are not (7 days in the stage, documents 7 days after the link, an offer in 3 days, an offer beside
+    an accepted one, a calm file), each stage clock equal to its stage_change activity. Through the API as the page reads: `stuckReasons`
+    over `fundingFiles`' rows finds exactly the five, and the route's `stuck.files`, each phase's `stuck` and `stuck.oldest` (id, name,
+    stage, phase, days, reasons) equal what TypeScript computes from the same rows.
+- **M1, closed.** `needs.renewals` lists checks from 90 days back [A] to 30 days ahead, soonest first; the new `needs.renewals_older`
+  counts the checks more than 90 days back. `hqNeeds`: one card per renewal while there are at most 3 and none older; otherwise one card
+  ("N renewal checks", "2 past due and 3 due within 30 days.", a part with none left out; action "See the renewals" to
+  `/clients/{id}/funding#renewals`). pgTAP: a check 90 days back is listed and one 91 days back only counted (the route and the owner
+  filter). Unit: 3 give three cards; 4 give the summary; 1 listed plus 2 older give the summary; only older ones read "5 past due."; all
+  ahead read "4 due within 30 days."; the summary's words pass the claims check.
+- **M2, closed (the comment option).** Above the two plan cases: they explain hand-written queries of the reads' shape, so they only guard
+  the indexes; the real check is the auto_explain of the real calls under "The plans" above (no index changed in this round).
+- **M3, closed.** Review stuck's clock is 23:30 eight days back and Docs seven's 00:30 seven days back on A's calendar; a case reads them
+  through M's route (Docs seven alone in Documents, Review stuck alone in Review): 7 days not stuck, 8 days stuck. The route's `today` is
+  also checked with A's zone set to Pacific/Kiritimati (UTC+14) and then Etc/GMT+12 (UTC-12), then restored: between them they differ from
+  UTC's date at every hour, so a route reading today on UTC's calendar fails at any hour of the run. Both route time-zone mutants (R14,
+  R15) are below, killed.
+
+### Failing first (ac5f9e98, against the committed route)
+
+- pgTAP `funding_f1_hq.test.sql`: planned 51 (was 43), **39 passed, 12 failed** (22, 24-28, 30-34, 41: the stuck counts and reasons, the
+  renewal window, `renewals_older`). The M3 clock and today cases passed first, since the committed route already reads the client's
+  calendar; their teeth are R14 and R15.
+- Unit `hq-reads.test.ts`: **6 passed, 3 failed** of 9 (every item; the stuck card's reasons; the renewal summary).
+- Integration `funding-hq-reads.test.ts`: **3 passed, 1 failed** of 4 (parity: the route said 1 stuck file, stuckReasons 5).
+- The fix commit also changed the tests: New staff's link moved from "9 days ago" to 23:30 on A's calendar (for R9: at 9 days back a
+  UTC day is off by one at most and still over 7; not run as a mutant against the old fixture), the three not-stuck edges and the parity
+  client's "Offer chosen" edge (for R10, R11 and R13, which survived the first run); all pass on the fix.
+
+**After (c27cbd87):** pgTAP 51/51; unit `hq-reads` 9/9, `phase-twin` 3/3; integration `funding-hq-reads` 4/4.
+
+### Mutants
+
+SQL: the fix migration with one change, then the pgTAP file, in one transaction its rollback undoes
+(`C:\Users\Renan\AppData\Local\Temp\claude\8bcf8740ad7a16eb\8a1dcd04-7dcc-4b59-8f88-a545e84d58c0\scratchpad\mutants.py`); failed of 51.
+"Integration": the mutant applied, the integration file run, the real migration re-applied (`mutants.py --int`), failed of 4.
+
+| # | Mutant | Killed by |
+|---|---|---|
+| R1 | no lender decision dropped | 8 (22, 24-28, 33, 41); integration 1 |
+| R2 | documents dropped | 6 (22, 24-28) |
+| R3 | overdue condition dropped | 6 (22, 24-28) |
+| R4 | offer expiring dropped | 6 (22, 24-28) |
+| R5 | each phase's stuck by the stage only | 5 |
+| R6 | stuck.files by the stage only | 7 |
+| R7 | the oldest among stage-stuck files only (the committed rule) | 1 (41) |
+| R8 | the oldest without its reasons | 2 |
+| R9 | the documents day on UTC's calendar | 6 (New staff's link at 23:30 on A's calendar, set for this mutant before the run) |
+| R10 | documents stuck at 7 days | 7 (once the Docs seven edge was added; first survived); integration 1 |
+| R11 | an offer within 3 days | 8 (once the Matching edge was added; first survived); integration 1 |
+| R12 | `not decided` dropped from no decision | **survives: equivalent** (below) |
+| R13 | a chosen offer still stuck | 8 (once the Accepted edge was added; first survived); integration 1 |
+| R14 | route: the stage day on UTC's calendar (M3) | 7 (22, 24-28, 40); integration does not (its clocks are at noon) |
+| R15 | route: today on UTC's calendar (M3) | 1 (42) |
+| R16 | every past renewal listed | 3 |
+| R17 | a check 90 days back not listed | 2 |
+| R18 | renewals_older counts every past check | 2 |
+| R19 | the window 31 days ahead | 2 |
+
+R12 is equivalent: `funding_files` gives `follow_up_due_at` only from submissions still waiting for a decision, and `decided` is false
+whenever one waits, so `not decided` never changes the answer. It stays, as `stuckReasons` has it.
+
+The committed route's mutants re-run on the re-created body (same rules, target text adapted where the body moved): S10-S27, S29, S30,
+S46 and S48 **all killed** (S10 2, S11 3, S12 2, S13 1, S14 1, S15 1, S16 4, S17 7, S18 2, S19 to S27 1 to 3 each, S29 2, S30 2, S46 1,
+S48 1). S28 (every renewal date) is now R16.
+
+TypeScript (`hq.ts` changed once, the unit file run, `hq.ts` restored;
+`C:\Users\Renan\AppData\Local\Temp\claude\8bcf8740ad7a16eb\8a1dcd04-7dcc-4b59-8f88-a545e84d58c0\scratchpad\ts_mutants.py`), failed of 9:
+
+| # | Mutant | Killed by |
+|---|---|---|
+| T17 | the stuck card names only the days in the stage | hq-reads (1) |
+| T18 | "N more files" counts the oldest too | hq-reads (2) |
+| T19 | one card each up to 4 | hq-reads (1) |
+| T20 | older checks do not make a summary | hq-reads (1) |
+| T21 | older checks not counted as past | hq-reads (1) |
+| T22 | a check due today is past | hq-reads (1) |
+
+### Gate (scoped, EN501; EN688: the game open, no quiet-machine wait)
+
+- Own files green before the lock (above). `npx supabase db reset --local` on the lane 1 stack: every migration applied, exit 0.
+- Lock: waited from 16:10Z while lane 2's Merge F1-7b gate held it (15:50:27Z, a whole e2e); taken 17:43:56Z (noclobber, holder line
+  "lane1 F1-2c fix 1 2026-11-08T17:43:56Z ..."), removed 17:44:27Z after checking it still held that line.
+- **test:db**, every funding, money and lender pgTAP file (`funding_*`, `invoice_*`, `lender_hub_gate`, `lenders`,
+  `partner_commissions`, `submissions`): **23 files, 1,652 tests, PASS** (1,644 before plus this round's 8).
+- **Unit**, `tests/unit/funding`: **37 files, 928 tests, all passed**.
+- **Integration**, `tests/integration/funding-hq-reads.test.ts` (`NODE_OPTIONS=--max-old-space-size=4096`): **4 passed**.
+- **Typecheck** (`.next` cleared): exit 0. **Lint**: 0 errors, the 2 known warnings in the untracked `.superpowers` mock files.
+- **gen:types**: no change to `src/lib/database.types.ts`.
+- Flakes: none (every step passed on its first run). No e2e (no screen changed).
+
+### For the controller
+
+1. F1-9: the summary renewal card links to `/clients/{id}/funding#renewals`; HQ's "Renewals coming due" section (§17.2 item 5) should carry
+   `id="renewals"`, list `needs.renewals` and can say "and N older" from `needs.renewals_older`.
+2. F1-9: `stuck.oldest.reasons` gives the facts line its why; "One has sat 9 days in Documents." fits only when it holds `stage`.
+3. Spec §17.2 item 5 says "past or within 30 days"; the route now lists past checks only from the last 90 days [A] (EN690). A spec line,
+   if wanted, is a ledger edit. The summary card's "within 30 days" repeats the route's SQL window in words (no TypeScript threshold).
