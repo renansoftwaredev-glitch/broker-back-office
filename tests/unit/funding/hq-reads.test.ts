@@ -205,7 +205,7 @@ describe("needs you", () => {
     ];
     expect(cards).toHaveLength(20);
     for (const n of cards) {
-      expect([n.who, n.title, n.sentence, n.action.label].flatMap((words) => claimProblems(words)), `${n.key}: ${n.sentence}`).toEqual([]);
+      expect([n.who, n.title, n.sentence, n.action.label].flatMap((words) => claimProblems(words ?? "")), `${n.key}: ${n.sentence}`).toEqual([]);
     }
   });
 

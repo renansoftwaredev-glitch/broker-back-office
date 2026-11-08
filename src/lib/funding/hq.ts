@@ -267,8 +267,12 @@ export type HqRoute = {
     oldest_days: number | null;
   }[];
   funded_month: { files: number; cents?: number };
-  // oldest: the stuck file with the most days in its stage, and why it is stuck (stuckReasons' reasons, in its order)
-  stuck: { files: number; oldest: { opportunity_id: number; name: string; stage: string; phase: Phase; days: number; reasons: StuckReason[] } | null };
+  // oldest: the stuck file with the most days in its stage, and why it is stuck (stuckReasons' reasons, in its order). Days run from
+  // stuckReasons' stage clock (funding_files' entered_stage_at), null when the file has none (then "stage" is never among its reasons).
+  stuck: {
+    files: number;
+    oldest: { opportunity_id: number; name: string; stage: string; phase: Phase; days: number | null; reasons: StuckReason[] } | null;
+  };
   late_commissions?: {
     files: number;
     newest: { opportunity_id: number; name: string; lender: string; cents: number; due_on: string; late_on: string } | null;
