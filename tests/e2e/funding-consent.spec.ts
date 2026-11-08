@@ -12,13 +12,16 @@ import { addContact, createPackClient, deleteClientsNamed, deleteUserByEmail, pu
 // profile shows the footer line live as the fields are typed, copies it, and warns while there is no address; the partner portal's
 // sign-in page ends with the same line and the privacy link once the profile has them. Consents and permissions go in as the superuser
 // (no API role writes a permission); the permissions are removed as the superuser before the client is (FR26). Screenshots at 1440 and
-// 390 px go to the ledger's design record (never staged).
+// 390 px go to the ledger's design record (never staged). Fix round 1 (EN672): a revoked permission's row; the confirm's name and what
+// stops are in the dialog as it opens (its description); a refusal after part of an opt-out was recorded (the real action runs, and the
+// test turns its answer into a refusal) shows its message while the card shows what the database holds; the confirm at 390 px.
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-7";
 const ownerEmail = "e2e-consent-owner@example.com";
 const CLIENT = "E2E Consent Funding";
 const CREDIT = "E2E Consent Credit";
 const SHARING = { title: "Share my application", body: "Send my application, with my bank statements, to business lenders for this request." };
 const TEXTS = { title: "Status texts", body: "Texts about my funding file, such as a status update. Reply STOP to stop." };
+const REFUSAL = "Could not change Do not disturb. Please try again."; // setDnd's answer to a database failure, after both consents are revoked
 let owner: Credentials;
 let clientId = 0;
 let contactId = 0;
@@ -76,6 +79,9 @@ test.describe.serial("consent and footer screens", () => {
        union all ${given("data_sharing", { lender_ids: [active], lender_names: ["Example Capital (Demo)"] }, "2 days")}
        union all ${given("texts", {}, "1 day")} returning id`,
     );
+    // an older sharing permission, revoked before the two above were given (FR25: a revocation ends the grants of its kind given before it)
+    const old = localQuery<{ id: number }>(`insert into public.authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at) ${given("data_sharing", { data_classes: ["Bank statements"] }, "6 days")} returning id`)[0]!.id;
+    localQuery(`insert into public.authorizations (client_id, contact_id, kind, status, revokes_id, captured_at) values (${clientId}, ${contactId}, 'data_sharing', 'revoked', ${old}, now() - interval '5 days') returning id`);
     programCode = localQuery<{ code: string }>(`insert into public.partner_programs (client_id, name) values (${clientId}, 'E2E Consent partners') returning code`)[0]!.code;
   });
   test.afterAll(async () => {
@@ -99,29 +105,56 @@ test.describe.serial("consent and footer screens", () => {
     await expect(channel("Calls about their file").getByText("Since")).toHaveCount(0);
 
     const grants = card.getByRole("list", { name: "Permissions given" }).getByRole("listitem").filter({ has: page.locator("dl") });
-    await expect(grants).toHaveCount(3);
+    await expect(grants).toHaveCount(4);
     await expect(grants.nth(0)).toContainText("Text messages");
     await expect(grants.nth(1)).toContainText("ScopeExample Capital (Demo)");
     await expect(grants.nth(2)).toContainText(`Business lenders ${CLIENT} chooses with you`);
     await expect(grants.nth(2)).toContainText("Kinds of lender: Merchant cash advance providers");
-    for (const i of [0, 1, 2]) await expect(grants.nth(i)).toContainText("TextVersion 1");
+    for (const i of [0, 1, 2, 3]) await expect(grants.nth(i)).toContainText("TextVersion 1");
+    for (const i of [0, 1, 2]) await expect(grants.nth(i).getByText("In force", { exact: true })).toBeVisible();
     await expect(grants.nth(2)).toContainText("Revoked onNot revoked");
+    // the revoked one: its chip in words and the day it was revoked
+    await expect(grants.nth(3)).toContainText("Sharing with lenders");
+    await expect(grants.nth(3).getByText("Revoked", { exact: true })).toBeVisible();
+    await expect(grants.nth(3)).toContainText(/Revoked on[A-Z][a-z]{2} \d/);
+    await expect(grants.nth(3)).not.toContainText("Not revoked");
     await grants.nth(0).locator("summary", { hasText: "The text as shown, version 1" }).click();
     await expect(grants.nth(0).getByText(TEXTS.body)).toBeVisible();
     await expect(card.getByRole("list", { name: "Opt-outs" }).getByRole("button")).toHaveText(["Stop emails about other funding", "Stop texts", "Stop calls", "Stop sharing with lenders"]);
     await axe(page);
     await shot(page, "card-1440");
 
-    // the confirm says what stops; Escape closes it and gives focus back to its button
+    // the confirm says what stops, as its description; its name and description are there as it opens (each open is recorded at
+    // showModal); Escape closes it and gives focus back to its button
+    await page.evaluate(() => {
+      const shown: string[][] = [];
+      (window as unknown as { shown: string[][] }).shown = shown;
+      const open = HTMLDialogElement.prototype.showModal;
+      HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+        const said = (attr: string) => document.getElementById(this.getAttribute(attr) ?? "")?.textContent ?? "";
+        shown.push([said("aria-labelledby"), said("aria-describedby")]);
+        open.call(this);
+      };
+    });
+    const opened = () => page.evaluate(() => (window as unknown as { shown: string[][] }).shown);
+    const TEXTS_STOP = "No more texts go to them, status updates included. Do not disturb turns on for texts.";
+    const CALLS_STOP = "No more calls go to them, about their file or anything else. Do not disturb turns on for calls.";
     const stop = card.getByRole("button", { name: "Stop texts", exact: true });
     await stop.click();
     const dialog = page.getByRole("dialog", { name: "Stop texts to Dana Reyes?" });
-    await expect(dialog).toContainText("No more texts go to them, status updates included. Do not disturb turns on for texts.");
+    await expect(dialog).toHaveAccessibleDescription(TEXTS_STOP);
     await axe(page);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(stop).toBeFocused();
     await expect(channel("Texts about their file")).toContainText("Agreed");
+    await card.getByRole("button", { name: "Stop calls", exact: true }).click(); // another opt-out next: its own words as it opens
+    await expect(page.getByRole("dialog", { name: "Stop calls to Dana Reyes?" })).toHaveAccessibleDescription(CALLS_STOP);
+    await page.keyboard.press("Escape");
+    expect(await opened()).toEqual([
+      ["Stop texts to Dana Reyes?", TEXTS_STOP],
+      ["Stop calls to Dana Reyes?", CALLS_STOP],
+    ]);
 
     await stop.click();
     await dialog.getByRole("button", { name: "Stop texts" }).click();
@@ -135,12 +168,53 @@ test.describe.serial("consent and footer screens", () => {
     const dnd = localQuery<{ channel: string }>(`select channel from public.contact_dnd where contact_id = ${contactId}`);
     expect(dnd.map((d) => d.channel)).toEqual(["sms"]);
 
+    // a refusal after part of it was recorded: Stop calls runs for real (both call consents revoked, Do not disturb on), and its answer
+    // comes back as setDnd's refusal. The dialog shows the message; the card shows what the database holds; closed, focus goes to the
+    // line that says calls are stopped (their button is gone)
+    let refused = false;
+    const contactPath = `**/clients/${clientId}/contacts/${contactId}`;
+    await page.route(contactPath, async (route) => {
+      if (route.request().method() !== "POST" || !route.request().headers()["next-action"]) return route.fallback();
+      const response = await route.fetch();
+      const body = await response.text();
+      const changed = body.replace('{"ok":true,"data":"done"}', JSON.stringify({ ok: false, error: REFUSAL }));
+      refused ||= changed !== body;
+      const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => name !== "content-length"));
+      await route.fulfill({ response, headers, body: changed });
+    });
+    const calls = card.getByRole("button", { name: "Stop calls", exact: true });
+    await calls.click();
+    const callsDialog = page.getByRole("dialog", { name: "Stop calls to Dana Reyes?" });
+    await callsDialog.getByRole("button", { name: "Stop calls" }).click();
+    await expect(callsDialog.getByRole("alert")).toHaveText(REFUSAL, { timeout: 20_000 });
+    expect(refused, "the action's answer was turned into a refusal").toBe(true);
+    await page.unroute(contactPath);
+    await expect(callsDialog).toBeVisible();
+    await expect(channel("Calls about their file")).toContainText("Stopped");
+    await expect(channel("Calls about other funding")).toContainText("Stopped");
+    await expect(card.getByRole("list", { name: "Opt-outs" })).toContainText("Calls are stopped.");
+    await axe(page);
+    await page.keyboard.press("Escape");
+    await expect(callsDialog).toBeHidden();
+    await expect(card.getByRole("status").filter({ hasText: "Calls are stopped." })).toBeFocused();
+    expect(localQuery<{ channel: string }>(`select channel from public.contact_dnd where contact_id = ${contactId} order by channel`).map((d) => d.channel)).toEqual(["sms", "voice"]);
+
     // 390 px: stacked, no sideways scroll, each phone action button 44 px tall
     await open(page, `/clients/${clientId}/contacts/${contactId}`, 390);
     await noSideways(page);
     for (const button of await card.getByRole("list", { name: "Opt-outs" }).getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await axe(page);
     await shot(page, "card-390");
+    // the confirm at 390 px: no sideways scroll, its two buttons 44 px tall, axe clean
+    await card.getByRole("button", { name: "Stop emails about other funding" }).click();
+    const emails = page.getByRole("dialog", { name: "Stop emails about other funding to Dana Reyes?" });
+    await expect(emails).toHaveAccessibleDescription("No more emails about other funding go to them. Emails about their own file still go.");
+    await noSideways(page);
+    for (const name of ["Cancel", "Stop these emails"]) expect((await emails.getByRole("button", { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await axe(page);
+    await shot(page, "confirm-390");
+    await emails.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(emails).toBeHidden();
     await open(page, `/clients/${clientId}/contacts/${contactId}`, 1280);
     await fitsAt200(page, 'section[aria-labelledby="consent-heading"]');
   });

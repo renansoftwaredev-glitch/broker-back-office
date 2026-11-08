@@ -25,8 +25,8 @@ test("no address: no line, so the warning shows; a missing phone alone never war
 });
 
 test("the warning says I7's rule in plain words, never the older 'will not go until' sentence", () => {
-  expect(FOOTER_WARNING).toContain("funding marketing emails will not go");
-  expect(FOOTER_WARNING).toContain("other funding emails go without this line");
+  // fix round 1 (EN672 M8): no line shows while the warning does, so it names the footer line
+  expect(FOOTER_WARNING).toBe("Add the business address: until then, funding marketing emails will not go, and other funding emails go without a footer line.");
   expect(FOOTER_WARNING).not.toMatch(/will not go until/i);
   expect(claimProblems(FOOTER_WARNING)).toEqual([]);
 });
