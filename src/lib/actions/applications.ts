@@ -4,7 +4,7 @@ import { z } from "zod";
 import { APPLICATION_TITLE, type ApplicationRequestRow, type ApplicationState, applicationState } from "@/lib/funding/application-pdf";
 import { composeApplication } from "@/lib/funding/application-server";
 import { issueSigningLink } from "@/lib/signing/link";
-import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
+import { businessEmail, sendSigningRequest, tellStopped } from "@/lib/signing/mail";
 import { bytea, putSealed, removeStored } from "@/lib/signing/store";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
@@ -22,6 +22,8 @@ import type { ActionResult } from "./result";
 const DAY = 86_400_000;
 const NO_SENDER = "Connect an email account first";
 const NOT_OPEN = "Send the application from an open funding deal.";
+// EN674 M2: an older one is voided through signing_void, which only its sender, an owner or an admin may do (CR007)
+const OTHER_SENDER = "An earlier application sent by someone else is still waiting to be signed. Its sender, an owner or an admin can send this one.";
 const dealSchema = z.object({ opportunity_id: recordId("Choose a deal") });
 
 type Deal = { id: number; status: string; contact_id: number | null; clients: { id: number; name: string; pack_key: string | null; timezone: string } };
@@ -56,18 +58,24 @@ async function storeApplication(supabase: Supabase, admin: ReturnType<typeof cre
   return row.id;
 }
 
-// The signer's link (the server's own token, C1 of Task 84a) and signing's request email. Whether it went (a hold or block is recorded on
-// the request, and the tick tries again).
-async function emailLink(db: ScopedDb, requestId: number, expiresAt: string, client: Deal["clients"]): Promise<boolean> {
+// The signer's link (the server's own token, C1 of Task 84a) and signing's request email; `replaces` when it is the same request sent again
+// (its earlier link stops working). Whether it went (a hold or block is recorded on the request, and the tick tries again).
+async function emailLink(db: ScopedDb, requestId: number, expiresAt: string, client: Deal["clients"], replaces: boolean): Promise<boolean> {
   const { data, error } = await db.select("signing_signers", "id, name, email").eq("request_id", requestId).eq("position", 1).maybeSingle();
   if (error || !data) throw dbFailure(error ?? {}, "read the signer");
   const signer = data as { id: number; name: string | null; email: string };
   const token = await issueSigningLink(db, signer.id, expiresAt, signer.email);
-  const mail = { clientId: client.id, signerId: signer.id, token, title: APPLICATION_TITLE, business: client.name, name: signer.name, expiresAt, timeZone: client.timezone };
+  const mail = { clientId: client.id, signerId: signer.id, token, title: APPLICATION_TITLE, business: client.name, name: signer.name, expiresAt, timeZone: client.timezone, replaces };
   return (await sendSigningRequest(db, mail)).sent;
 }
 
-/** Send the application to sign (bar e): composed from the deal's current answers, signed by the deal's contact on signing's own link. */
+type Sent = { request_id: number | null; reused?: boolean; voided?: number[] };
+
+/**
+ * Send the application to sign (bar e): composed from the deal's current answers, signed by the deal's contact on signing's own link. Hash
+ * first (EN674 M2): the same answers' unsigned request is sent again with a fresh link and nothing is stored; other answers store the PDF
+ * and make a new request, and every older unsigned one is voided (signing_void) and its signer told (signing's cancelled email).
+ */
 export async function sendApplicationToSign(input: { opportunity_id: number }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(dealSchema, input);
@@ -77,23 +85,38 @@ export async function sendApplicationToSign(input: { opportunity_id: number }): 
     const db = scopedDb(admin, deal.clients.id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
     const doc = await composeApplication(db, deal.id, deal.clients.name);
-    const documentId = await storeApplication(supabase, admin, deal, doc.bytes);
     // a minute over the 30 days, so the link is never read as shorter than the days by the database's own clock (as sendForSignature)
     const expiresAt = new Date(Date.now() + 30 * DAY + 60_000).toISOString();
-    const { data: requestId, error } = await supabase.rpc("funding_application_send", {
-      p_client_id: deal.clients.id,
-      p_opportunity_id: deal.id,
-      p_document_id: documentId,
-      p_sha256: bytea(doc.sha256),
-      p_page_count: doc.pages,
-      p_expires_at: expiresAt,
-    });
-    if (error || requestId === null) {
-      await removeStored(db, admin, documentId); // never left in the vault as a contract no request uses
-      if (error?.code === "22023") throw fail(NOT_OPEN);
-      throw dbFailure(error ?? {}, "send the application");
+    const send = (documentId: number | null) =>
+      supabase.rpc("funding_application_send", {
+        p_client_id: deal.clients.id,
+        p_opportunity_id: deal.id,
+        p_document_id: documentId as number, // null: hash first
+        p_sha256: bytea(doc.sha256),
+        p_page_count: doc.pages,
+        p_expires_at: expiresAt,
+      });
+    const refused = (error: { code?: string; message?: string }) =>
+      error.code === "22023" ? fail(NOT_OPEN) : error.code === "CR007" ? fail(OTHER_SENDER) : dbFailure(error, "send the application");
+    let answer = await send(null);
+    if (answer.error) throw refused(answer.error);
+    let sent = answer.data as Sent;
+    if (sent.request_id === null) {
+      const documentId = await storeApplication(supabase, admin, deal, doc.bytes);
+      answer = await send(documentId);
+      sent = (answer.data ?? { request_id: null }) as Sent;
+      // never left in the vault as a contract no request uses: refused, or a reuse found after the PDF was stored (two presses at once)
+      if (answer.error || sent.reused || sent.request_id === null) await removeStored(db, admin, documentId);
+      if (answer.error || sent.request_id === null) throw refused(answer.error ?? {});
     }
-    return { ok: true, data: { request_id: requestId, emailed: await emailLink(db, requestId, expiresAt, deal.clients) } };
+    for (const stopped of sent.voided ?? []) {
+      try {
+        await tellStopped(db, stopped, { id: deal.clients.id, name: deal.clients.name }, "voided", null);
+      } catch (caught) {
+        console.error("application: a cancelled email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+      }
+    }
+    return { ok: true, data: { request_id: sent.request_id, emailed: await emailLink(db, sent.request_id, expiresAt, deal.clients, sent.reused === true) } };
   });
 }
 
@@ -107,7 +130,7 @@ export async function getApplicationState(input: { opportunity_id: number }): Pr
     const deal = await memberDeal(supabase, data.opportunity_id);
     const { data: rows, error } = await supabase
       .from("signing_requests")
-      .select("id, status, original_sha256, signed_at")
+      .select("id, status, original_sha256, signed_at, sent_by")
       .eq("opportunity_id", deal.id)
       .eq("purpose", "funding_application");
     if (error) throw dbFailure(error, "read the application");

@@ -59,6 +59,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (parsed.data.eRecords !== true) return refuse("E_RECORDS", 400);
     const name = parsed.data.name.trim();
     if (!name || name.length > 200 || CONTROL.test(name)) return refuse("NAME", 400);
+    if (link.opportunityId === null) return refuse("CLOSED", 409); // EN674 M7: a link with no deal has no application to sign
 
     const { data, error } = await db.select("document_requests", "id, kind, status, authorization_kind, scope").eq("link_id", link.linkId).in("kind", ["authorization", "application"]);
     if (error) throw failure("read the link's boxes", error.code);
@@ -69,7 +70,12 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       return refuse("BOXES", 400);
     }
 
-    const doc = await composeApplication(db, link.opportunityId as number, link.business);
+    // EN674 M7: a deal or applicant no longer there is the same plain answer as the definer's own refusals, not a retry message
+    const doc = await composeApplication(db, link.opportunityId, link.business).catch((caught: unknown) => {
+      if ((caught as { code?: unknown })?.code === "NOT_FOUND") return null;
+      throw caught;
+    });
+    if (!doc) return refuse("CLOSED", 409);
     const sign = (documentId: number | null) =>
       db.rpc("link_application_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(doc.sha256), p_page_count: doc.pages });
     let answer = await sign(null);

@@ -203,6 +203,7 @@ export const SIGNER_ERRORS: Record<string, string> = {
   SG014: "This is your own partner document, so it cannot be handed to someone else.",
   SG015: "That person is already on this document. Choose someone else.",
   SG016: "This document was handed on too many times. Ask the sender for help.",
+  SG020: "This is your own funding application, so you sign it yourself. It cannot be handed to someone else.", // Task F1-2d fix round 1 (I1)
   HAND: "Type their full name, their email address and why you are handing it on (500 characters or fewer).",
   NAME: "Type your full name, 200 characters or fewer.",
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",

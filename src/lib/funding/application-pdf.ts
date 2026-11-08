@@ -11,9 +11,8 @@ import { composePdf } from "@/lib/signing/pdf";
 
 export const APPLICATION_TITLE = "Business funding application";
 export const NOT_AN_APPROVAL = "This is an application, not an approval. Each lender decides on its own and states its own terms.";
-// §12's certification; the spec quotes its opening, and this is the whole sentence
-export const CERTIFICATION = (business: string) =>
-  `The facts above are true and complete to the best of my knowledge, and I will tell ${business} if any of them change while my application is open.`;
+// §12's certification, as the spec quotes it and no more (EN674 M5: it adds no duty; Renan may change the words)
+export const CERTIFICATION = "The facts above are true and complete to the best of my knowledge.";
 const SIGNED_NOTE = "Signed electronically: the signed copy carries the signature and its record on its last pages.";
 const NOT_GIVEN = "Not given";
 
@@ -140,7 +139,7 @@ export function applicationText(a: ApplicationAnswers, business: string): string
     `${business} prepared this application from your answers.`,
     ...sections(a).flatMap((s) => [s.heading, ...s.lines]),
     "Certification",
-    CERTIFICATION(business),
+    CERTIFICATION,
     NOT_AN_APPROVAL,
     `Signature of ${applicant(a)}`,
     SIGNED_NOTE,
@@ -156,7 +155,7 @@ export async function applicationPdf(a: ApplicationAnswers, business: string): P
       para(`${business} prepared this application from your answers.`),
       ...sections(a).flatMap((s) => [{ type: "subheading" as const, lines: [[{ text: s.heading }]] }, { type: "paragraph" as const, lines: s.lines.map((l) => [{ text: l }]) }]),
       { type: "subheading", lines: [[{ text: "Certification" }]] },
-      para(CERTIFICATION(business)),
+      para(CERTIFICATION),
       para(NOT_AN_APPROVAL),
       { type: "field", kind: "signature", signer: 1, label: `Signature of ${applicant(a)}`, required: true },
       para(SIGNED_NOTE),
@@ -169,17 +168,18 @@ export async function applicationPdf(a: ApplicationAnswers, business: string): P
 // ---------------------------------------------------------------- the deal page's read (bar f)
 
 export type ApplicationState = "none" | "sent" | "signed" | "changed";
-export type ApplicationRequestRow = { id: number; status: string; original_sha256: string; signed_at: string | null };
+export type ApplicationRequestRow = { id: number; status: string; original_sha256: string; signed_at: string | null; sent_by: string | null };
 const OPEN = ["sent", "viewed", "partly_signed"];
 
 /**
  * The application's state for a deal from its funding_application requests and the hex SHA-256 of what its answers make now: a request
- * newer than the newest signed one still waiting for its signature is "sent"; else the newest signed one is "signed", or "changed" once the
- * answers no longer make its document; else "none" (stopped and expired requests count for nothing).
+ * staff sent, newer than the newest signed one and still waiting for its signature, is "sent" (EN674 M3: one the portal made and never
+ * signed was emailed to nobody, so it is not); else the newest signed one is "signed", or "changed" once the answers no longer make its
+ * document; else "none" (stopped and expired requests count for nothing).
  */
 export function applicationState(rows: ApplicationRequestRow[], currentSha256: string): { state: ApplicationState; requestId: number | null } {
   const signed = rows.filter((r) => r.status === "signed").sort((x, y) => y.id - x.id)[0];
-  const open = rows.filter((r) => OPEN.includes(r.status) && (!signed || r.id > signed.id)).sort((x, y) => y.id - x.id)[0];
+  const open = rows.filter((r) => OPEN.includes(r.status) && r.sent_by !== null && (!signed || r.id > signed.id)).sort((x, y) => y.id - x.id)[0];
   if (open) return { state: "sent", requestId: open.id };
   if (!signed) return { state: "none", requestId: null };
   return { state: signed.original_sha256.replace(/^\\x/, "") === currentSha256 ? "signed" : "changed", requestId: signed.id };

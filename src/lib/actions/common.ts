@@ -124,6 +124,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   SG017: "At most 500 contacts go in one send. Narrow the list.",
   SG018: "No contact matches. Choose other contacts.",
   SG019: "The contact is not one of this template's signers. Choose another template.",
+  // Task F1-2d fix round 1 (I1): a funding application is signed by its applicant only
+  SG020: "The applicant signs their own funding application, so it cannot be handed to someone else. Send it to the applicant again instead.",
   // the partner portal (Task 94a)
   // the partner portal (Tasks 94a-94c; EN211): PD, never PT and three digits, which PostgREST reads as the HTTP status to answer with
   PD001: "Start the partner program first.",

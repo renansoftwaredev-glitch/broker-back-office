@@ -5398,7 +5398,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
                            },
 "funding_application_send":
-{ Args: { "p_client_id": number,"p_document_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_page_count": number,"p_sha256": string }; Returns: number
+{ Args: { "p_client_id": number,"p_document_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_page_count": number,"p_sha256": string }; Returns: Json
                            },
 "funding_files":
 { Args: { "p_client_id"?: number }; Returns: {
