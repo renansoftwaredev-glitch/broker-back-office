@@ -20,6 +20,10 @@ body, scope, done); published offers with figures, choice, expired, hasDisclosur
 | Still needed (§13.2, §14.3) | per item: who asked (Trifecta or the lender's name, only once the client authorized that lender, §13.5), due date, item key (for the catalogue helper line) |
 | What you signed (§13.2) | each authorization's agreed date; the application's signed date and its text version (signing is F1-2d, not merged) |
 | Footer (§13.2 item 5) | the privacy policy link (`broker_profiles.privacy_policy_url`) |
+| Email and text preferences (§7, §13.2; found while building F1-5a) | the link contact's consent in force for the two choices the page saves, email marketing and sms transactional (status and since), so the page can show what is on record; F1-5a asks yes or no for each with nothing chosen, since it cannot read them |
+
+**Ruling EN677 (controller, after this report):** F1-5 splits. F1-5a (the items buildable now) is built on `feat/lane2-f1-5`, report
+`task-f1-5a-report.md`. F1-5b (bar (a), the file view) waits for lane 1's F1-2e "portal reads", whose input is the table above.
 
 **Buildable now with today's data:** (b) unfinished application keeps today's page; (c) the empty link (no requests and no offers);
 (d) C416 drop of the disclosure-first step and `LINK_COPY.choiceFirst`, with `submissions.spec.ts:390-460`; (e) preferences save as

@@ -72,3 +72,5 @@ own deal and absent for another client's or a dead link; the lender-name rule (b
 the mapping. Integration: one link through each phase the demo data reaches.
 - (i) C429's lane 1 part: `handOffAllowed` (`src/lib/signing/link.ts`) answers no hand-off for a `funding_application` request, and the
   `/s/[token]` signer page hides "Hand it to someone else" then (the database already refuses with SG020). Unit test and a mutant.
+- (j) C430: the view also gives the client's pack key (the footer's funding preferences show only on a funding link) and the link
+  contact's current email-marketing and text consent states (so the preferences form shows what is on record).
