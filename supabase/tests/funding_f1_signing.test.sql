@@ -340,6 +340,7 @@ update opportunities set stage_id = (select id from pipeline_stages where client
   where id = (select dee_deal from fx);
 select is((select string_agg(coalesce(retain_until::text, '-'), ',') from vault_documents where id in ((select doc from d1), (select id from signed_copy))),
   '-,-', 'I2: a deal in use again clears the dates, as identity documents');
+update vault_documents set retain_until = '2040-01-01' where id = (select doc from d1); -- a date left from before
 update vault_documents set received_on = '2026-10-02' where id = (select doc from d1);
 select is((select retain_until from vault_documents where id = (select doc from d1)), null, 'I2: and the document''s own recompute keeps none while the deal is open');
 update opportunities set stage_id = (select id from pipeline_stages where client_id = (select f from fx) and key = 'did_not_finish'), status = 'lost',
