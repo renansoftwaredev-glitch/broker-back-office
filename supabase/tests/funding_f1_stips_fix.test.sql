@@ -158,7 +158,7 @@ select throws_ok($$select pg_temp.approve('x1', 'Pair', 'documents_missing', '{a
   'I2: an item no open link of the deal asks for is refused (FN010)');
 select throws_ok($$select pg_temp.approve('x2', 'Pair', 'stip_requested', '{landlord_letter}')$$, 'FN010', null,
   'I2: so is an item only a declined lender''s stip asks for');
-select throws_ok($$select pg_temp.approve('x3', 'Pair', 'documents_missing', '{tax_return}')$$, '22023', 'The client already sent everything this message asks for.',
+select throws_ok($$select pg_temp.approve('x3', 'Pair', 'documents_missing', '{tax_return}')$$, '22023', 'We already have everything this message asks for.',
   'I2: a message whose items are all received already would skip itself: refused');
 select throws_ok($$select pg_temp.approve('x4', 'Shut', 'documents_missing', '{bank_statements}')$$, '22023', 'This deal is closed: nothing more goes to the client.',
   'I2: a deal that is not open is refused');

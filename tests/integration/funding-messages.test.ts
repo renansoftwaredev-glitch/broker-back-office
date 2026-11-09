@@ -195,6 +195,23 @@ test("C464: three conditions asked in one press: one link, one email chain, one 
   expect(email.sent.map((m) => m.subject)).toEqual([`Approve-${stamp} needs 3 more items: A letter from your landlord, A payoff letter, A letter about the March dip`]);
 });
 
+// F1-2g fix round 1 (EN734, review I1): the deal holds three statements (C463 above), and Harbor asks for the newest one and a newer tax
+// return. A lender's condition is never held: the one email names and counts both, and the portal shows the statement condition waiting.
+test("I1: a lender's condition for an item the deal holds is still emailed and waits on the portal, in a several-condition press", async () => {
+  const link = (await messages())[0]!.link_id!;
+  const contactId = ok(await admin.from("opportunities").select("contact_id").eq("id", dealId).single(), "read the deal").contact_id!;
+  const stips = ok(await admin.from("submission_stips").insert([
+    { client_id: clientId, submission_id: submissionId, title: "Your October bank statement", item_key: "bank_statements", phase: "underwriting" },
+    { client_id: clientId, submission_id: submissionId, title: "The 2025 tax return", item_key: "tax_return", phase: "underwriting" },
+  ]).select("id").order("id"), "Harbor asks two more").map((s) => s.id);
+  expect(await askClientForStips({ stip_ids: stips })).toEqual({ ok: true, data: { link: null, unsent: null } });
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => m.subject)).toEqual([`Approve-${stamp} needs 2 more items: Your October bank statement, The 2025 tax return`]);
+  const view = await linkView(scopedDb(admin, clientId), { linkId: link, business: `Approve-${stamp}`, contactId, opportunityId: dealId, timeZone: "America/Chicago" });
+  expect(view.documents.filter((d) => d.title === "Your October bank statement").map((d) => d.status)).toEqual(["needed"]);
+});
+
 test("I16: a member cannot approve the two system emails, by the action or by the function", async () => {
   for (const template of ["application_continue", "link_new"]) {
     expect(await approveClientMessage({ opportunity_id: dealId, template: template as never, item_keys: [], reminders: false })).toMatchObject({ ok: false, fieldErrors: { template: expect.any(String) } });

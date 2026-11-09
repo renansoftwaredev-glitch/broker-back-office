@@ -35,7 +35,7 @@ test("the database's refusals are said in its words when they are plain words; a
   for (const words of ["Publish the offer first.", "This deal has no open link for its contact. Make one first.", "Reminders go only with documents, a lender's item or the application.",
     "This deal's link has no application to sign.", "Add a contact to this deal first.", "Messages to clients are for deals of clients on the funding pack.",
     // fix round 1 (EN704, I2): a closed deal, and items the client already sent
-    "This deal is closed: nothing more goes to the client.", "The client already sent everything this message asks for."]) {
+    "This deal is closed: nothing more goes to the client.", "We already have everything this message asks for."]) {
     fake.fail("rpc.client_message_approve", failure("22023", words));
     expect(await approveClientMessage(input), words).toEqual({ ok: false, error: words });
   }

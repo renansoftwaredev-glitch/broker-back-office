@@ -114,11 +114,29 @@ test("C463: an item the deal's vault holds is accepted whatever its links say, a
       held: ["bank_statements", "details", "tax_return", "other", "voided_check"],
     }),
   );
-  expect(["bank_statements", "details", "tax_return"].map((k) => at(items, k).state)).toEqual(["accepted", "accepted", "accepted"]);
+  expect(["bank_statements", "details"].map((k) => at(items, k).state)).toEqual(["accepted", "accepted"]);
+  expect(at(items, "tax_return").state).toBe("received"); // fix round 1 (I1): Bayview's condition asks it, so its own request decides
   expect(at(items, "owner_id").state).toBe("replace"); // not held: its own request decides
   expect(items.find((i) => i.stipId === 11)!.state).toBe("not_asked"); // a title-only stip is never held
   expect(items.some((i) => i.key === "voided_check")).toBe(false); // held, but nobody asked for it
-  expect(missing.map((i) => i.key)).toEqual(["owner_id", "articles", "ein_letter", "operating_agreement", "other"]);
+  expect(missing.map((i) => i.key)).toEqual(["owner_id", "articles", "ein_letter", "operating_agreement", "tax_return", "other"]);
+});
+
+// Fix round 1 (EN734, review I1): held fills the catalogue's own asks, never a lender's condition. A lender asking for the newest statement
+// or a second owner's ID wants a new file, so the item stays as its requests say while the condition is open.
+test("I1: an item a lender asks as an open condition is not held, though the vault holds it; once cleared, it is", () => {
+  const harbor = (status: string) =>
+    missingItems(
+      deal({
+        submissions: [sub(1, "Harbor")],
+        stips: [stip(10, 1, "bank_statements", { status })],
+        requests: [{ itemKey: "bank_statements", stipId: null, status: "needed" }, { itemKey: "bank_statements", stipId: 10, status: "needed" }],
+        held: ["bank_statements", "owner_id"],
+      }),
+    ).items;
+  expect(at(harbor("asked_of_client"), "bank_statements")).toMatchObject({ state: "asked", askedBy: [null, "Harbor"] });
+  expect(at(harbor("asked_of_client"), "owner_id").state).toBe("accepted"); // no condition asks it: held
+  expect(at(harbor("cleared"), "bank_statements").state).toBe("accepted");
 });
 
 test("the base items follow the product: a product's own items are never base items, and an unknown product still asks the base", () => {

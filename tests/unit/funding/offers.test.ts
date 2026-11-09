@@ -420,6 +420,21 @@ describe("askClientForStips", () => {
     expect(fake.all("rpc.client_message_approve")).toEqual([]);
   });
 
+  // fix round 1 (EN734, review M4): the link turned off after a failed issue; with N1 the same press asks them all again on a new link
+  test("when the new link cannot be issued it is turned off, and the words count the conditions and say to press Ask again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fake.ok("submission_stips.select", three.slice(0, 3));
+    funding();
+    fake.ok("rpc.stips_ask_client", 77);
+    fake.fail("rpc.document_link_issue_token", failure("XX000"));
+    expect(await askClientForStips({ stip_ids: [5, 6, 8] })).toEqual({
+      ok: false,
+      error: "The 3 conditions are asked, but the client's new link could not be made, so it was turned off. Press Ask again to send them on a new link.",
+    });
+    expect(fake.one("document_links.update").payload).toMatchObject({ revoked_at: expect.any(String) });
+    expect(fake.all("rpc.client_message_approve")).toEqual([]);
+  });
+
   test("its refusals are said in words, as asking one is", async () => {
     fake.ok("submission_stips.select", three);
     funding();

@@ -337,6 +337,8 @@ test("C463: on a deal's link, a request whose item the deal's vault holds shows 
     row(23, "document", "received", "tax_return"),
     row(24, "stip", "needed", "other"),
     row(25, "document", "needed", "articles"),
+    // fix round 1 (EN734, I1): Harbor's condition for the newest statement is a new file: never held
+    { ...row(26, "stip", "needed", "bank_statements"), submission_stips: { submissions: { id: 4, status: "stips_requested" } } },
   ]);
   fake.ok("rpc.link_items_held", ["bank_statements", "owner_id", "tax_return"]);
   fake.ok("rpc.client_module_on", false);
@@ -347,6 +349,7 @@ test("C463: on a deal's link, a request whose item the deal's vault holds shows 
     [23, "accepted", null],
     [24, "needed", null],
     [25, "needed", null],
+    [26, "needed", null],
   ]);
   expect(fake.one("rpc.link_items_held").payload).toEqual({ p_client_id: 7, p_link_id: 3 });
 });

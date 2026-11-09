@@ -166,10 +166,10 @@ select is(pg_temp.keys(pg_temp.id('wait every')), 'bank_statements:needed', 'RR-
 reset role;
 update document_requests set status = 'received' where link_id = pg_temp.link('Wait-old');
 select pg_temp.as_s();
-select throws_ok($$select pg_temp.approve('wait again', 'Wait', 'documents_missing')$$, '22023', 'The client already sent everything this message asks for.',
+select throws_ok($$select pg_temp.approve('wait again', 'Wait', 'documents_missing')$$, '22023', 'We already have everything this message asks for.',
   'RR-M3: "already sent" only once no open link of the deal waits for anything');
 select throws_ok($$select pg_temp.approve('wait owner', 'Wait', 'documents_missing', '{owner_id}')$$, '22023',
-  'The client already sent everything this message asks for.', 'naming items keeps today''s rule: the newest link that asks them, all received');
+  'We already have everything this message asks for.', 'naming items keeps today''s rule: the newest link that asks them, all received');
 reset role;
 
 -- ---------------------------------------------------------------- RR2-I1: "every item" never covers the identity numbers it never asks
