@@ -57,16 +57,16 @@ test("the intro in §20's words, then step 1 About you: one form that posts to t
   expect(html.match(/type="submit"/g)).toHaveLength(1);
   expect(text).not.toContain("Save and finish later");
   // the side route: About you is the current step, Step 1 of 5 on a phone
-  expect(html).toMatch(/aria-current="step"[^>]*>(?:(?!<\/li>).)*About you/s);
+  expect(html).toMatch(/aria-current="step"[^>]*>(?:(?!<\/li>)[\s\S])*About you/);
   expect(text).toContain("Step 1 of 5");
   expect(claimProblems(text)).toEqual([]);
 });
 
 test("the honeypot is hidden from people and assistive tech, and out of the tab order", async () => {
   const html = await render();
-  const trap = html.match(/<div aria-hidden="true"[^>]*>(?:(?!<\/div>).)*name="trap"(?:(?!<\/div>).)*<\/div>/s)?.[0] ?? "";
+  const trap = html.match(/<div aria-hidden="true"[^>]*>(?:(?!<\/div>)[\s\S])*name="trap"(?:(?!<\/div>)[\s\S])*<\/div>/)?.[0] ?? "";
   expect(trap).toContain('tabindex="-1"');
-  expect(trap).toContain('autocomplete="off"');
+  expect(trap.toLowerCase()).toContain('autocomplete="off"'); // React writes it autoComplete
 });
 
 test("the page's UTM values go with the form, each cut to 100 characters, and never anything else from the query", async () => {

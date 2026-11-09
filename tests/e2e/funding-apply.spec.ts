@@ -4,7 +4,7 @@ import { type MockResendAccount, type ResendMock, startResendMock } from "../int
 import { claimProblems } from "../../src/lib/funding/claims";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
 import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 // The online application (Task F1-4, funding spec §11, §12, §13.4, §17.4, §20, §21; EN662, C417, C419, EN673 (4) and (5)): step 1 on the
@@ -31,10 +31,10 @@ async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
-async function open(browser: Browser, path: string, width = 1440) {
+async function open(browser: Browser, path: string, width = 1440, controls = true) {
   const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
   await page.goto(path);
-  await hydrated(page);
+  if (controls) await hydrated(page); // a page with no form or button (Check your email) has nothing to hydrate
   return page;
 }
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -63,6 +63,7 @@ async function fillStepOne(page: Page, who: { first: string; email: string }) {
 
 test.describe.serial("the online application", () => {
   test.beforeAll(async () => {
+    deleteE2eAuthorizations(); // left by an interrupted run (signing records the permissions)
     await deleteClientsNamed(CLIENT);
     resend = await startResendMock({ port: RESEND_MOCK_PORT });
     account = resend.addAccount();
@@ -92,12 +93,14 @@ test.describe.serial("the online application", () => {
     );
   });
   test.afterAll(async () => {
+    deleteE2eAuthorizations();
     await deleteClientsNamed(CLIENT);
     await deleteUserByEmail(ownerEmail);
     await resend?.close();
   });
 
   test("step 1 at 1440 and 390: the intro, About you, one submit; Check your email for a new email and an email on file alike", async ({ browser }) => {
+    test.setTimeout(240_000); // two widths with axe and screenshots, two submits; EN688 gates run under game load
     for (const width of [1440, 390]) {
       const page = await open(browser, `/apply/${SLUG}`, width);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Apply for business funding");
@@ -136,7 +139,8 @@ test.describe.serial("the online application", () => {
     await expect(page.locator('a[href*="/d/"]')).toHaveCount(0);
     await checked(page, 390, "check-email");
     await page.context().close();
-    const wide = await open(browser, `/apply/${SLUG}?sent=1`, 1440);
+    const wide = await open(browser, `/apply/${SLUG}?sent=1`, 1440, false);
+    await expect(wide.getByRole("heading", { level: 2 })).toHaveText("Check your email");
     await checked(wide, 1440, "check-email");
     await wide.context().close();
 
@@ -148,6 +152,9 @@ test.describe.serial("the online application", () => {
     // an email on file: the same page, nothing written on that contact, one more continue email to the address on file (C1)
     const again = await open(browser, `/apply/${SLUG}`, 1440);
     await fillStepOne(again, { first: "Mallory", email: APPLICANT.toUpperCase() });
+    // both boxes ticked again: a later submit that leaves one unticked drops it (EN667), and the next test needs them held
+    await again.getByLabel(INTAKE_WORDS.marketing).check();
+    await again.getByLabel(INTAKE_WORDS.texts).check();
     await again.getByRole("button", { name: "Continue" }).click();
     await expect(again).toHaveURL(new RegExp(`/apply/${SLUG}\\?sent=1$`), { timeout: PAGE_LOAD_MS });
     await expect(again.getByRole("heading", { level: 2 })).toHaveText("Check your email");
@@ -203,7 +210,7 @@ test.describe.serial("the online application", () => {
     const now = new Date();
     await step.getByLabel("Month", { exact: true }).selectOption(String(now.getUTCMonth() + 1).padStart(2, "0"));
     await step.getByLabel("Year", { exact: true }).fill(String(now.getUTCFullYear()));
-    const months = page.getByText("The lenders we work with ask for at least 1 year in business. You can still apply, and we will tell you what you can do next.");
+    const months = page.locator("p[id]", { hasText: "The lenders we work with ask for at least 1 year in business. You can still apply, and we will tell you what you can do next." });
     await expect(months).toBeVisible();
     await expect(step.getByLabel("Year", { exact: true })).toHaveAttribute("aria-describedby", new RegExp(`\\b${await months.getAttribute("id")}\\b`));
     await step.getByLabel("Average monthly sales").fill("$9,000");
@@ -303,6 +310,7 @@ test.describe.serial("the online application", () => {
   });
 
   test("the staff form: the same questions for a file taken by phone, each lender in or out, saved as a business funding deal", async ({ browser }) => {
+    test.setTimeout(240_000); // two sign-ins with MFA, axe and a save
     for (const width of [1440, 390]) {
       const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
       await loginWithMfa(page, owner);

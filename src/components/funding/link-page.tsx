@@ -11,6 +11,7 @@ import type { OfferView } from "@/lib/funding/offers";
 import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
 import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
+import type { HeldGroup } from "./apply/held";
 import { post } from "./link-post";
 import { type OnRecordChoices, PortalFooter } from "./portal-footer";
 
@@ -37,7 +38,7 @@ const STATUS: Record<LinkDocument["status"], string> = {
 // The file view's extras for an item (Task F1-5b): its due date in words ("Due Nov 7") and the catalogue's helper line.
 export type ItemExtra = { due: string | null; helper: string | null };
 
-function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; onUploaded: () => void; extra?: ItemExtra }) {
+export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; onUploaded: () => void; extra?: ItemExtra }) {
   const [received, setReceived] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -409,7 +410,7 @@ function Redraw({ changes }: { changes: number }) {
 }
 
 // After Close my file the link's routes answer no more (§13.6), so the page says only that the file is closed, and focus moves there.
-function Closed() {
+export function Closed() {
   const titleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => titleRef.current?.focus(), []);
   return (
@@ -436,7 +437,7 @@ export type FileView = {
 /**
  * `empty`: the link asks nothing (portal.ts nothingAsked); `footer`: the broker footer line; `canClose`: an open funding deal to close;
  * `privacyUrl`: the broker's privacy policy; `preferences`: what is on record, or false on a link that is not a funding one (C431);
- * `file`: the file view, when the link has a funding file to show.
+ * `file`: the file view, when the link has a funding file to show; `held`: the boxes held from step 1, which the preferences show (F1-4, C419).
  */
 export function LinkPage({
   documents,
@@ -448,6 +449,7 @@ export function LinkPage({
   privacyUrl = null,
   preferences = { emailMarketing: null, texts: null },
   file = null,
+  held = [],
 }: Pick<LinkView, "documents" | "authorizations" | "offers"> & {
   empty?: boolean;
   footer?: string | null;
@@ -455,6 +457,7 @@ export function LinkPage({
   privacyUrl?: string | null;
   preferences?: OnRecordChoices | false;
   file?: FileView | null;
+  held?: HeldGroup[];
 }) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
@@ -560,7 +563,7 @@ export function LinkPage({
           {closing && <p className="meta">{closing}</p>}
         </>
       )}
-      <PortalFooter line={footer} privacyUrl={privacyUrl} preferences={preferences} canClose={canClose} closed={closed} onClosed={() => setClosed(true)} />
+      <PortalFooter line={footer} privacyUrl={privacyUrl} preferences={preferences} held={held} canClose={canClose} closed={closed} onClosed={() => setClosed(true)} />
     </div>
   );
 }

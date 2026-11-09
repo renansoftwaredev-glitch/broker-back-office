@@ -66,7 +66,7 @@ const BASE: Props = {
   footer: { line: "Trifecta Funding LLC · 1 Main St · (312) 555-0100", privacyUrl: null, preferences: { emailMarketing: null, texts: null }, canClose: true },
 };
 const render = (props: Partial<Props> = {}) => renderToStaticMarkup(createElement(ApplicationSteps, { ...BASE, ...props }));
-const current = (html: string) => html.match(/<li[^>]*aria-current="step"[^>]*>(?:(?!<\/li>).)*<\/li>/s)?.[0] ?? "";
+const current = (html: string) => html.match(/<li[^>]*aria-current="step"[^>]*>(?:(?!<\/li>)[\s\S])*<\/li>/)?.[0] ?? "";
 
 describe("every step 2 to 5: the layout, the route, Save and finish later", () => {
   test.each([
@@ -78,7 +78,7 @@ describe("every step 2 to 5: the layout, the route, Save and finish later", () =
     const html = render({ startAt: n });
     expect(textOf(current(html))).toContain(name);
     expect(textOf(html)).toContain(`Step ${n} of 5`);
-    expect(html).toMatch(/<header(?:(?!<\/header>).)*Save and finish later(?:(?!<\/header>).)*<\/header>/s);
+    expect(html).toMatch(/<header(?:(?!<\/header>)[\s\S])*Save and finish later(?:(?!<\/header>)[\s\S])*<\/header>/);
     expect(html).toMatch(/<ol[^>]*aria-label="Application steps"/);
     expect(claimProblems(textOf(html))).toEqual([]);
   });
@@ -101,7 +101,7 @@ describe("step 2, Your business", () => {
     expect(textOf(html)).toContain("3 years 3 months. Every lender we work with takes businesses this age.");
   });
   test("C419: the boxes held from step 1, each ticked and in its own words, with §10's opt-in words on the text box", () => {
-    const held = html.match(/<fieldset(?:(?!<\/fieldset>).)*You ticked these when you started(?:(?!<\/fieldset>).)*<\/fieldset>/s)?.[0] ?? "";
+    const held = html.match(/<fieldset(?:(?!<\/fieldset>)[\s\S])*You ticked these when you started(?:(?!<\/fieldset>)[\s\S])*<\/fieldset>/)?.[0] ?? "";
     expect(textOf(held)).toContain(INTAKE_WORDS.marketing);
     expect(textOf(held)).toContain("Text me status updates about this application. Message and data rates may apply. Reply STOP to stop. Not required to apply.");
     expect(held.match(/<input[^>]*type="checkbox"[^>]*checked/g)).toHaveLength(2);
@@ -112,7 +112,7 @@ describe("step 2, Your business", () => {
 describe("step 4, Bank statements", () => {
   const html = render({ startAt: 4 });
   test("one upload card per item the link asks, the statements first, each with its helper line", () => {
-    const cards = [...html.matchAll(/<li class="card[^"]*"[^>]*>(?:(?!<\/li>).)*<\/li>/gs)].map((m) => textOf(m[0]));
+    const cards = [...html.matchAll(/<li class="card[^"]*"[^>]*>(?:(?!<\/li>)[\s\S])*<\/li>/g)].map((m) => textOf(m[0]));
     expect(cards[0]).toContain("Business bank statements, last 3 months, all pages");
     expect(cards[0]).toContain("The PDFs your bank gives you, every page.");
     expect(cards[1]).toContain("A photo ID for each owner");
@@ -121,8 +121,8 @@ describe("step 4, Bank statements", () => {
     const text = textOf(html);
     expect(text).toContain("Your identity numbers (secure)");
     expect(text).toContain("We already have this on file. Enter it again only if it changed.");
-    for (const name of ["ssn", "itin", "dob", "ein"]) expect(html).toMatch(new RegExp(`name="${name}"[^>]*autocomplete="off"|autocomplete="off"[^>]*name="${name}"`));
-    expect(html).toMatch(/<form[^>]*method="post"(?:(?!<\/form>).)*name="ssn"/s); // never a GET: no number in a URL
+    for (const name of ["ssn", "itin", "dob", "ein"]) expect(html).toMatch(new RegExp(`name="${name}"[^>]*autocomplete="off"|autocomplete="off"[^>]*name="${name}"`, "i"));
+    expect(html).toMatch(/<form[^>]*method="post"(?:(?!<\/form>)[\s\S])*name="ssn"/); // never a GET: no number in a URL
   });
 });
 
@@ -132,19 +132,19 @@ describe("step 5, Review and sign: a page to sign", () => {
   test("Application for business funding, with the business and the amount, Review answers, the boxes, the e-records line", () => {
     expect(html).toMatch(/<h2[^>]*>Application for business funding<\/h2>/);
     expect(text).toContain("Brightline Plumbing LLC · $60,000");
-    expect(html).toMatch(/<summary[^>]*>(?:(?!<\/summary>).)*Review answers/s);
+    expect(html).toMatch(/<summary[^>]*>(?:(?!<\/summary>)[\s\S])*Review answers/);
     for (const words of ["Share my application", "A soft credit check on me", "I agree to use electronic records and signatures for this application."]) expect(text).toContain(words);
     expect(html.match(/<input[^>]*type="checkbox"[^>]*name="requestIds"/g)).toHaveLength(2);
   });
   test("the typed name in a script face over a rule labelled Signature: type your full name; the date; the small print; Sign and send", () => {
-    expect(html).toMatch(/<label[^>]*for="sign-name"[^>]*>(?:(?!<\/label>).)*Signature: type your full name/s);
+    expect(html).toMatch(/<label[^>]*for="sign-name"[^>]*>(?:(?!<\/label>)[\s\S])*Signature: type your full name/);
     expect(html).toMatch(/<input[^>]*id="sign-name"[^>]*class="[^"]*font-heading[^"]*italic|<input[^>]*class="[^"]*font-heading[^"]*italic[^"]*"[^>]*id="sign-name"/);
     expect(text).toContain("Nov 8, 2026");
     expect(text).toContain("This is an application, not an approval. Each lender decides on its own and states its own terms. We record the time and this device with your signature.");
-    expect(html).toMatch(/<button[^>]*type="submit"[^>]*>(?:(?!<\/button>).)*Sign and send/s);
+    expect(html).toMatch(/<button[^>]*type="submit"[^>]*>(?:(?!<\/button>)[\s\S])*Sign and send/);
   });
   test("C425: What this means shows exactly disclosureText(...), whose SHA-256 is the consent signing records", () => {
-    const shown = [...(html.match(/<details[^>]*id="sign-disclosure"[^>]*>(?:(?!<\/details>).)*<\/details>/s)?.[0] ?? "").matchAll(/<li>((?:(?!<\/li>).)*)<\/li>/gs)].map((m) =>
+    const shown = [...(html.match(/<details[^>]*id="sign-disclosure"[^>]*>(?:(?!<\/details>)[\s\S])*<\/details>/)?.[0] ?? "").matchAll(/<li>((?:(?!<\/li>)[\s\S])*)<\/li>/g)].map((m) =>
       m[1]!.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&"),
     );
     expect(shown).toEqual(DISCLOSURE);

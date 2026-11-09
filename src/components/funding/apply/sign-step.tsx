@@ -1,0 +1,198 @@
+"use client";
+
+import { PenLine } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, type ReactNode, type Ref, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { LINK_COPY } from "@/lib/funding/link-copy";
+import type { LinkAuthorization } from "@/lib/vault/link";
+import { post } from "../link-post";
+import { StepDots } from "./apply-frame";
+
+// What the sign route's refusal codes say, in the page's own words (FC32: never the route's text).
+const REFUSED: Record<string, string> = {
+  invalid: LINK_COPY.signBoxes,
+  BOXES: LINK_COPY.signBoxes,
+  E_RECORDS: LINK_COPY.signERecords,
+  NAME: LINK_COPY.signName,
+  CLOSED: LINK_COPY.signClosed,
+  SIGNED: LINK_COPY.signSigned,
+};
+const CONTROL = /\p{Cc}/u;
+
+// Step 5, Review and sign (Task F1-4, funding spec §12, §17.4, §20): "Application for business funding" as a page, with the business and the
+// amount and Review answers; the boxes (each the link's own permission, in its published words, with its scope in words); the one e-records
+// box, whose "What this means" shows exactly `disclosure` (disclosureText for this business: its SHA-256 is the consent signing records,
+// C425); the typed full name in the script face over a rule labelled "Signature: type your full name"; the date; the small print; Sign and
+// send, which posts to /d/<token>/sign (lane 1). Signed, the server draws the page again as the file.
+export function SignStep({
+  titleRef,
+  heading,
+  answers,
+  boxes,
+  disclosure,
+  today,
+  onBack,
+}: {
+  titleRef: Ref<HTMLHeadingElement>;
+  heading: string; // "Brightline Plumbing LLC · $60,000"
+  answers: ReactNode; // Review answers' list
+  boxes: LinkAuthorization[];
+  disclosure: readonly string[];
+  today: string;
+  onBack: () => void;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
+  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  const formRef = useRef<HTMLFormElement>(null);
+  const open = boxes.filter((box) => !box.done && box.scope);
+
+  function stop(text: string, field: string | null) {
+    setResult({ text, error: true });
+    setMarked(new Set(field ? [field] : []));
+    if (field) queueMicrotask(() => formRef.current?.querySelector<HTMLElement>(`#${field}`)?.focus());
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const ticked = data.getAll("requestIds").map(Number);
+    const name = String(data.get("name") ?? "").trim();
+    const missing = open.find((box) => !ticked.includes(box.requestId));
+    if (missing) return stop(LINK_COPY.signBoxes, `sign-box-${missing.requestId}`);
+    if (!data.has("eRecords")) return stop(LINK_COPY.signERecords, "sign-erecords");
+    if (!name || name.length > 200 || CONTROL.test(name)) return stop(LINK_COPY.signName, "sign-name");
+    setBusy(true);
+    setMarked(new Set());
+    setResult(null);
+    const answer = await post("/sign", { requestIds: ticked, eRecords: true, name }, LINK_COPY.signFailed);
+    if (!answer.ok) {
+      setBusy(false);
+      const words = (answer.code && REFUSED[answer.code]) || answer.message;
+      return stop(words, answer.code === "E_RECORDS" ? "sign-erecords" : answer.code === "NAME" ? "sign-name" : null);
+    }
+    setResult({ text: LINK_COPY.signDone, error: false });
+    router.refresh(); // the application is signed: the server draws the file view
+  }
+
+  const is = (field: string) => (marked.has(field) ? true : undefined);
+  return (
+    <form
+      ref={formRef}
+      method="post"
+      onSubmit={onSubmit}
+      noValidate
+      aria-labelledby="apply-step-title"
+      className="flex min-w-0 flex-col gap-5 rounded-sm bg-white p-8 text-[oklch(0.205_0.032_262)] shadow-[0_2px_4px_oklch(0.205_0.032_262/0.06),0_18px_36px_-14px_oklch(0.205_0.032_262/0.22)] max-md:p-5"
+    >
+      <StepDots current={5} />
+      <div className="flex flex-col gap-2 border-b border-current pb-3">
+        <h2 id="apply-step-title" ref={titleRef} tabIndex={-1} className="font-heading text-[1.625rem] leading-8 font-medium">
+          {LINK_COPY.signTitle}
+        </h2>
+      </div>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-[0.8125rem] text-[oklch(0.45_0.02_262)]">
+        <span>{heading}</span>
+        <details className="group w-full sm:w-auto">
+          <summary className="flex min-h-11 cursor-pointer items-center font-medium underline underline-offset-4 sm:min-h-6 sm:justify-end">{LINK_COPY.reviewAnswers}</summary>
+          <div className="mt-2 rounded-md border p-3 text-sm text-[oklch(0.205_0.032_262)]">{answers}</div>
+        </details>
+      </div>
+      <ul className="flex flex-col">
+        {boxes.map((box) => {
+          const id = `sign-box-${box.requestId}`;
+          return (
+            <li key={box.requestId} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-3 border-b py-3 text-sm leading-[1.375rem]">
+              {!box.done && box.scope ? (
+                <input
+                  id={id}
+                  type="checkbox"
+                  name="requestIds"
+                  value={box.requestId}
+                  aria-labelledby={`${id}-title`}
+                  aria-describedby={`${id}-text sign-status`}
+                  aria-invalid={is(id)}
+                  className="mt-0.5 size-5"
+                />
+              ) : (
+                <span aria-hidden="true" />
+              )}
+              <div className="flex min-w-0 flex-col gap-1">
+                <label id={`${id}-title`} htmlFor={!box.done && box.scope ? id : undefined} className="font-semibold">
+                  {box.title}
+                </label>
+                <p id={`${id}-text`} className="whitespace-pre-line">
+                  {box.body}
+                </p>
+                {box.scope && [...box.scope.details, ...box.scope.figures].length > 0 && (
+                  <dl className="grid gap-x-3 text-[0.8125rem] sm:grid-cols-[auto_1fr]">
+                    {[...box.scope.details, ...box.scope.figures].map((line) => (
+                      <div key={line.label} className="contents">
+                        <dt className="text-[oklch(0.45_0.02_262)]">{line.label}</dt>
+                        <dd className="font-medium">{line.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {box.done && <p className="font-medium">{LINK_COPY.agreed}</p>}
+                {!box.done && !box.scope && <p>{LINK_COPY.cannotAgree}</p>}
+              </div>
+            </li>
+          );
+        })}
+        <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-3 border-b py-3 text-sm leading-[1.375rem]">
+          <input id="sign-erecords" type="checkbox" name="eRecords" aria-describedby="sign-status" aria-invalid={is("sign-erecords")} className="mt-0.5 size-5" />
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor="sign-erecords" className="font-semibold">
+              {LINK_COPY.eRecords}
+            </label>
+            <details id="sign-disclosure">
+              <summary className="flex min-h-11 cursor-pointer items-center underline underline-offset-4 sm:min-h-6">{LINK_COPY.eRecordsMore}</summary>
+              <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5">
+                {disclosure.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </details>
+          </div>
+        </li>
+      </ul>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-6 gap-y-1 max-sm:grid-cols-1">
+        <div className="flex min-w-0 flex-col">
+          <input
+            id="sign-name"
+            name="name"
+            type="text"
+            autoComplete="name"
+            maxLength={200}
+            aria-describedby="sign-status"
+            aria-invalid={is("sign-name")}
+            className="h-14 w-full min-w-0 border-0 border-b-[1.5px] border-current bg-transparent px-1 font-heading text-4xl italic outline-offset-2 aria-invalid:border-destructive"
+          />
+          <label htmlFor="sign-name" className="text-xs text-[oklch(0.45_0.02_262)]">
+            {LINK_COPY.signature}
+          </label>
+        </div>
+        <div className="flex flex-col">
+          <p className="border-b-[1.5px] border-current pb-1.5 text-[0.9375rem]">{today}</p>
+          <span className="text-xs text-[oklch(0.45_0.02_262)]">{LINK_COPY.signDate}</span>
+        </div>
+      </div>
+      <p className="text-[0.8125rem] text-[oklch(0.45_0.02_262)]">{LINK_COPY.smallPrint}</p>
+      <p id="sign-status" role="status" className={result?.error ? "text-sm font-medium text-destructive" : "text-sm font-medium"}>
+        {result?.text}
+      </p>
+      <div className="flex items-center justify-between gap-3 max-sm:flex-col-reverse max-sm:items-stretch">
+        <Button type="button" variant="ghost" onClick={onBack} className="max-sm:h-11">
+          {LINK_COPY.back}
+        </Button>
+        <Button type="submit" size="lg" disabled={busy} className="max-sm:h-11">
+          <PenLine aria-hidden="true" />
+          {busy ? LINK_COPY.signing : LINK_COPY.signSend}
+        </Button>
+      </div>
+    </form>
+  );
+}

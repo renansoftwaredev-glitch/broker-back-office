@@ -231,7 +231,7 @@ describe("the boxes held from step 1, on the preferences", () => {
 
   test("each held box is a ticked box in its own words, in place of its yes-or-no question", () => {
     const html = form(page({ preferences: { emailMarketing: null, texts: null }, held }));
-    const boxes = html.match(/<fieldset(?:(?!<\/fieldset>).)*You ticked these when you started(?:(?!<\/fieldset>).)*<\/fieldset>/s)?.[0] ?? "";
+    const boxes = html.match(/<fieldset(?:(?!<\/fieldset>)[\s\S])*You ticked these when you started(?:(?!<\/fieldset>)[\s\S])*<\/fieldset>/)?.[0] ?? "";
     for (const box of held) expect(textOf(boxes)).toContain(box.words);
     expect(boxes.match(/<input[^>]*type="checkbox"[^>]*checked/g)).toHaveLength(2);
     expect(html).not.toContain('name="email-marketing"');

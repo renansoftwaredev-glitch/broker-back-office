@@ -2,7 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { BusinessBar } from "@/components/booking/business-bar";
+import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+import { heldGroups, startStep } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
+import type { OnRecordChoices } from "@/components/funding/portal-footer";
+import { intakePage } from "@/lib/funding/intake-server";
 import { FileHero, type SignedCard, WhatYouSigned } from "@/components/funding/portal-file";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -10,6 +14,9 @@ import { isRoutePipeline } from "@/lib/funding/phases";
 import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, stillAsked } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { disclosureText } from "@/lib/signing/disclosure";
+import { businessEmail } from "@/lib/signing/mail";
+import { localDate } from "@/lib/time";
 import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 
 // The private link a funding or credit-repair client opens with no login (spec §7). The token is checked first; a dead or malformed
@@ -17,7 +24,10 @@ import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 // titles, statuses and published texts only: no token, no file, no id but the requests'. Task F1-5a: a link with nothing asked says so, and
 // every link has the footer. Task F1-5b: a funding file shows the file view (funding spec §13.2), unless the link still asks an unfinished
 // application (that page stays as it is until F1-4) or nothing at all; the footer's funding question and Close my file are a funding link's
-// only, Close my file an open deal's only (C431), and the preferences start from what is on record (C430).
+// only, Close my file an open deal's only (C431), and the preferences start from what is on record (C430). Task F1-4: while the application is
+// unfinished on an open funding file, the page is its steps 2 to 5 (§11, §17.4), with the boxes held from step 1 (C419), §11.3's summary for
+// the notes, the permissions signed with it, and exactly the disclosure signing's consent hashes (C425); the footer's preferences show the
+// held boxes on every page.
 const resolve = cache((token: string) => resolveDocumentLink(createAdminSupabase(), token)); // one lookup for the metadata and the page
 
 export async function generateMetadata({ params }: PageProps<"/d/[token]">): Promise<Metadata> {
@@ -26,6 +36,15 @@ export async function generateMetadata({ params }: PageProps<"/d/[token]">): Pro
 }
 
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
+const SIGN_BOXES: string[] = ["data_sharing", "credit_pull", "fee_terms"]; // the boxes ticked with the signature (§12; the sign route's)
+
+// §11.3's summary for the notes, by the client's booking slug (funding_intake_view, as the public page reads it); null without one.
+async function noteSummary(clientId: number) {
+  const { data, error } = await createAdminSupabase().from("clients").select("booking_slug").eq("id", clientId).maybeSingle();
+  if (error) throw Object.assign(new Error("Could not read the application's page"), { code: error.code });
+  const slug = (data as { booking_slug: string | null } | null)?.booking_slug;
+  return slug ? ((await intakePage(slug))?.summary ?? null) : null;
+}
 
 export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]">) {
   const { token } = await params;
@@ -43,13 +62,36 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     preferences: funding && { emailMarketing: portal.consents.emailMarketing?.status ?? null, texts: portal.consents.texts?.status ?? null },
     canClose: funding && portal.file?.status === "open",
   };
-  const file =
-    funding && !common.empty && portal.file && isRoutePipeline(portal.file.pipeline) && !(portal.application.asked && !portal.application.signed) ? portal.file : null;
+  const held = heldGroups(portal.heldBoxes);
+  const applying = funding && portal.application.asked && !portal.application.signed && portal.file?.status === "open";
+  if (applying) {
+    const now = new Date();
+    const [summary, { replyTo }] = await Promise.all([noteSummary(link.clientId), businessEmail(db)]);
+    return (
+      <ApplicationSteps
+        business={link.business}
+        logoUrl={portal.logoUrl}
+        startAt={startStep({ answers: portal.application.answers, detailsDone: portal.details.done || !portal.details.asked, documents: view.documents })}
+        answers={portal.application.answers}
+        summary={summary}
+        held={held}
+        documents={view.documents}
+        helpers={Object.fromEntries(portal.items.map((i) => [i.requestId, i.itemKey && i.itemKey !== "other" && isItemKey(i.itemKey) ? itemOf(i.itemKey).helper : null]))}
+        details={portal.details}
+        boxes={view.authorizations.filter((box) => SIGN_BOXES.includes(box.kind))}
+        disclosure={disclosureText({ name: link.business, replyTo })} // C425: the lines consentStep hashes for this signer
+        today={portalDate(now.toISOString(), link.timeZone, true)}
+        todayIso={localDate(now, link.timeZone)}
+        footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices, canClose: common.canClose }}
+      />
+    );
+  }
+  const file = funding && !common.empty && portal.file && isRoutePipeline(portal.file.pipeline) ? portal.file : null;
   if (!file) {
     return (
       <main className="mx-auto w-full max-w-[72ch] px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
         <h1 className="page-title">{`${LINK_COPY.heading} ${view.business}`}</h1>
-        <LinkPage {...common} />
+        <LinkPage {...common} held={held} />
       </main>
     );
   }
@@ -92,6 +134,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       <main className="mx-auto w-full max-w-5xl px-8 py-12 [overflow-wrap:anywhere] max-md:px-4 max-md:py-6">
         <LinkPage
           {...common}
+          held={held}
           documents={documents}
           file={{
             hero: (

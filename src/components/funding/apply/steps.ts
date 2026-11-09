@@ -1,0 +1,74 @@
+// The online application's pure pieces (Task F1-4, funding spec §11.3, §11.4, §17.4; C419, EN673 (4)): the side route's stops, the step a
+// portal link opens on, §11.3's notes each under the answer it concerns, the boxes held from step 1 and what a preferences save sends while
+// they are held, and money typed in dollars. Client-safe: imports only pure modules (types from link.ts).
+import { INTAKE_WORDS, type IntakeFacts, type IntakeSummary, intakeWarnings } from "@/lib/funding/intake";
+import { LINK_COPY } from "@/lib/funding/link-copy";
+import { toCents } from "@/lib/money";
+import type { PortalView } from "@/lib/vault/link";
+import type { HeldGroup } from "./held";
+
+export { type HeldGroup, preferencesToSave } from "./held";
+
+export type StepNumber = 1 | 2 | 3 | 4 | 5;
+export type RouteStop = { name: string; line: string; state: "done" | "current" | "later" };
+
+const STOPS: readonly [name: string, hint: string][] = [
+  [LINK_COPY.applyStepAbout, LINK_COPY.applyHintAbout],
+  [LINK_COPY.applyStepBusiness, LINK_COPY.applyHintBusiness],
+  [LINK_COPY.applyStepNeed, LINK_COPY.applyHintNeed],
+  [LINK_COPY.applyStepStatements, LINK_COPY.applyHintStatements],
+  [LINK_COPY.applyStepSign, LINK_COPY.applyHintSign],
+];
+
+/** The five steps down the side (§17.4): behind the current one done, ahead of it with its hint. */
+export function routeStops(current: StepNumber): RouteStop[] {
+  return STOPS.map(([name, hint], i) => (i + 1 < current ? { name, line: LINK_COPY.stopDone, state: "done" } : { name, line: hint, state: i + 1 === current ? "current" : "later" }));
+}
+
+const has = (answers: Record<string, unknown>, keys: string[]) => keys.every((k) => answers[k] !== null && answers[k] !== undefined && answers[k] !== "");
+const STEP_2 = ["legal_name", "entity_type", "industry", "state", "started", "monthly_sales_cents", "existing_advances", "credit_range"];
+const STEP_3 = ["amount_cents", "use_of_funds"];
+
+/** The first step still to do: Your business, What you need, then Bank statements until the numbers are in and every document reached us. */
+export function startStep(input: { answers: Record<string, unknown>; detailsDone: boolean; documents: readonly { status: string }[] }): 2 | 3 | 4 | 5 {
+  if (!has(input.answers, STEP_2)) return 2;
+  if (!has(input.answers, STEP_3)) return 3;
+  if (!input.detailsDone || input.documents.some((d) => d.status === "needed" || d.status === "replace")) return 4;
+  return 5;
+}
+
+export type Note = { kind: "warning" | "note"; text: string };
+
+/**
+ * §11.3's notes, each under the answer it concerns: intakeWarnings asked one answer at a time, so a note lands where its answer is. None
+ * without a summary (no lender with an agreement, or no lender hub).
+ */
+export function answerNotes(summary: IntakeSummary | null, values: IntakeFacts, today = new Date()): Partial<Record<keyof IntakeFacts, Note[]>> {
+  if (!summary) return {};
+  const notes: Partial<Record<keyof IntakeFacts, Note[]>> = {};
+  for (const key of Object.keys(values) as (keyof IntakeFacts)[]) {
+    if (values[key] === undefined) continue;
+    const found = intakeWarnings(summary, { [key]: values[key] }, today);
+    if (found.length > 0) notes[key] = found;
+  }
+  return notes;
+}
+
+export function heldGroups(boxes: PortalView["heldBoxes"]): HeldGroup[] {
+  const groups: HeldGroup[] = [];
+  for (const [key, words, match] of [
+    ["marketing", INTAKE_WORDS.marketing, (b: PortalView["heldBoxes"][number]) => b.purpose === "marketing"],
+    ["texts", INTAKE_WORDS.texts, (b: PortalView["heldBoxes"][number]) => b.channel === "sms"],
+  ] as const) {
+    const rows = boxes.filter(match);
+    if (rows.length > 0) groups.push({ key, words, since: rows.map((b) => b.since).sort()[0]! });
+  }
+  return groups;
+}
+
+/** Dollars as typed ("$90,000", "1,250.5") in cents; null for anything that is not an amount. */
+export const moneyCents = (text: string): number | null => toCents(text.replace(/[$,\s]/g, ""));
+
+/** Cents as the field shows them again: "90,000", or "1,250.50" with cents. */
+export const dollarsText = (cents: number): string =>
+  (cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 });
