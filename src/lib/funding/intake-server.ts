@@ -7,7 +7,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import type { Json } from "@/lib/database.types";
-import { loadFundingFooter } from "@/lib/funding/footer";
+import { loadFundingContact } from "@/lib/funding/footer";
 import { INTAKE_FORM_VERSION, type IntakeSummary, intakeFormText, step1Schema } from "@/lib/funding/intake";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -15,7 +15,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
 
-export type IntakePage = { business: string; summary: IntakeSummary; footer: string | null };
+// `phone`: the business's, as its footer shows it (the broker profile's, else the first location's), for "Too many tries" (§11.5, C450)
+export type IntakePage = { business: string; summary: IntakeSummary; footer: string | null; phone: string | null };
 
 /** The page's facts, or null when /apply/<slug> is not a funding client's (the page is a 404). */
 export async function intakePage(slug: string): Promise<IntakePage | null> {
@@ -31,8 +32,8 @@ export async function intakePage(slug: string): Promise<IntakePage | null> {
   const db = scopedDb(admin, client.id);
   const location = await db.select("locations", "phone").order("id").limit(1).maybeSingle();
   if (location.error) throw failure("read the business's phone", location.error.code);
-  const footer = await loadFundingFooter(db, { name: view.business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null });
-  return { ...view, footer };
+  const { footer, phone } = await loadFundingContact(db, { name: view.business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null });
+  return { ...view, footer, phone };
 }
 
 /**
