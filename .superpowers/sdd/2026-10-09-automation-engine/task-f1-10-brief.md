@@ -69,3 +69,8 @@ deal page's contact line reads Do not disturb from F1-1's loader (one line). Sta
 - **N4:** after all six numbers are confirmed, a later read that changes no number must not bring back every cross-file flag and leave
   Review amber with only Correct to press.
 - **M2 (remaining):** a corrected number shows "Changed" after Read again only when the new read truly differs.
+
+**Added (EN740, named one-time exception, required):** C467: `tests/e2e/calls-transcripts.spec.ts:87` gets a budget that covers its setup
+plus one full 20 s summary poll (for example `test.setTimeout(90_000)`), and its wait for the "AI summary" heading gets its own timeout
+of at least 45 s; nothing else in that file. C468 (optional, same exception): `plans.spec.ts` and `proposals.spec.ts` clean up their
+extra agency in an `afterAll` that runs even when `beforeAll` times out.
