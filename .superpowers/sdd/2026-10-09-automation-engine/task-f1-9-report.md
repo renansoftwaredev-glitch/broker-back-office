@@ -147,3 +147,95 @@ file; no renewal or late commission (those are unit-tested), so the demo (F1-8) 
    already joined).
 8. The commissions table covers this year (Jan 1 to today) and leaves out the months before the first with a file or a figure; the fees
    line reads "from January" (the period's start).
+
+## Fix round 1 (EN719)
+
+Same lane 2 worktree and branch, from 1908d6ad. Review: `task-f1-9-review.md`. Backup **`origin/feat/lane2-f1-9` fast-forwarded
+1908d6ad..7215d60c** (no force). Package: `task-f1-9-package-fix-1.diff` (`git diff 1908d6ad..HEAD`, `.superpowers` and `.claude`
+excluded): 9 files, +282 -65.
+
+| Hash | Subject |
+|---|---|
+| 74921d75 | test(funding): F1-9 fix round 1 failing first (EN719): next lender, year 0, the phase board's cap note, one broker read, money on upkeep and the no-hub page, phone labels |
+| 7ae14b31 | fix(funding): F1-9 fix round 1 (EN719): next lender only a prospect, year 0 refused, the phase board's cap told, one broker read, money only to holders, phone labels |
+| 98678868 | test(funding): F1-9 fix round 1 I1 (EN719): the deadlines client has a business address, so Needs you can be empty |
+| 7215d60c | test(funding): F1-9 fix round 1: the seeded program's key in the form lender_programs takes (snake case) |
+
+### Each item
+
+- **I1, closed.** `tests/e2e/deadlines.spec.ts`'s `beforeAll` gives the deadlines client a broker profile with an address (one
+  `localQuery` insert); the "Nothing needs you today" assertion stays. Failing first: the spec as it was, run under the lock at
+  10:40:35Z, failed at line 75 exactly as the review said; after the change it passes (2/2).
+- **I2, closed.** `nextProgram(open)` in `src/components/funding/hq/words.ts`: from Programs' Open now group in its own order, the first
+  program with no tracker deal (`opportunity_id` null) whose lender is a `prospect` (a lender row the viewer cannot read leaves the
+  program's own name); never `applying`, `active`, `paused` or `offboarded`; `more` counts the other programs offered so. The page calls
+  it; the inline pick is gone. Unit: the order, "N more", each skipped status and a started program, a missing lender row, none. e2e:
+  `funding-hq.spec.ts` seeds one Open now program of a prospect lender ("E2E Join Capital", its one gate a submission in the last 30
+  days, which Dave's path sends): staff see "Next lender to join: E2E Join Capital." and the button; at 390 px the button's 44 px check
+  always runs now (the `count()` skip is gone); at the end the owner presses Start the application, the result line takes focus
+  ("Application started. It is tracked as a deal.") and no program is offered any more (the lender went `applying`). The screenshots
+  show the line and the button.
+- **M1, closed.** `isDay` refuses a day before `0001-01-01`, so `hqPeriod("0000-01-01", "0000-12-31")` falls back with "Those dates could
+  not be read as a period, so the scorecard shows Jan 1 to today." Unit: two year-0 periods refused, `0001-01-01` kept.
+- **M2, closed.** The deals board tells its cap from the newest deals it read, before the phase filter (`capped`), and with `?phase=`
+  says "This phase shows the deals among the pipeline's newest 500; older ones are not on this board." above the board or its empty
+  state, so the note shows even when the phase has nothing left. e2e (the All processors test): no note first; then 501 newer lost deals
+  in business funding, and the Documents stop's board shows the note and no longer the stalled file; the fillers are deleted.
+- **M3, closed.** The second `broker_profiles` select is gone; the insurance date comes from `loadBroker`'s profile. e2e: the broker's
+  insurance ends in 10 days and staff see "Insurance expires Nov 19, 2026." on Needs you.
+- **M4, closed (ruled).** `upkeepLines(stats, profile, today, money)` in `words.ts`: a money holder gets `upkeepAlerts` as it is; anyone
+  else gets the same lines in the same order, except the volume line, which reads "Funding with <lender> in the last 30 days is below the
+  agreement's volume minimum" with no figure (`funding_lender_stats` gives no 30-day file count, so the line carries no count either).
+  The no-hub page: without the money power the two funded tiles count files ("2 files") and this year's funded files have no amount
+  column (absent, not blank; `numberCells(..., files)`, `FundedFiles({ money })`). Tests both ways: unit for `upkeepLines`, `numberCells`
+  and `FundedFiles`; e2e: Example Capital's agreement asks $1,000,000 a month, staff read the no-figure line and neither "$1,000,000" nor
+  "volume minimum of" is in their HTML or RSC payload (new money markers), and the owner's page carries "volume minimum of $1,000,000".
+- **M5, closed.** The scorecard's columns are `scoreColumns(clientId, money)`; every column but the lender's name has a phone label, and
+  "Late or short" reads "None late or short" on a phone ("$2,400 late" names itself). Unit: each column's label, the late-or-short words.
+
+### Failing first (74921d75, before the fix)
+
+- `hq-page.test.ts`: **7 of 27 failed** (`nextProgram`, `upkeepLines`, `scoreColumns` missing; year 0 kept). `hq-panels.test.ts`: **2 of 9
+  failed** (funded dollars to a non-holder in the tiles and the list).
+- `deadlines.spec.ts` (I1): failed at line 75 under the lock (above).
+- The new `funding-hq.spec.ts` steps were not run before the fix; their first run under the lock stopped on the spec's own seed (the key
+  "e2e-join" breaks `lender_programs_key_check`; fixed in 7215d60c), then 7/7.
+
+**After:** `hq-page` 27/27, `hq-panels` 9/9, `staff-apply` 13/13.
+
+### Mutants (one per fix)
+
+Unit (`scratchpad\f1-9-mutants.py`, F1-F9), **9 / 9 killed**: F1 a started program offered; F2 a paused or applying lender offered
+(`status !== "active"`); F3 the last program, not the first; F4 "more" counting the offered one; F5 year 0000 kept (M1); F6 upkeep dollars
+for everyone (M4); F7 the no-hub funded tiles in dollars for everyone (M4); F8 the no-hub funded list's amounts for everyone (M4); F9
+"Late or short" with no phone label (M5).
+e2e under the lock (`scratchpad\f1-9-e2e-mutants.py`), **2 / 2 killed**: Q1 the cap told after the phase filter (M2: the All processors
+test, the note not found); Q2 the insurance not from the one broker read (M3: the staff test, no insurance line). A first pass of Q1 and Q2
+"killed" both in the staff test only because of the seed's key error; both were rerun after 7215d60c and killed by their own steps.
+I1's mutant is the failing-first run itself (the spec without the address).
+
+### Gate (scoped, EN719; EN688)
+
+- Before the e2e: `npx supabase db reset --local`, `seed:packs`, `demo:seed` (all exit 0); `.next` cleared before each e2e start; port
+  3200 free.
+- Typecheck (`.next` cleared): exit 0. Lint: 0 errors, the 2 known warnings in untracked `.superpowers` mock files.
+- Lock: waited from 09:05Z while lane 1's Merge F1-3b gate held it; taken 10:40:24Z ("lane2 F1-9 fix 1 2026-11-09T10:40:24Z",
+  noclobber), held without a gap to 11:03:07Z, then removed after checking it was still mine.
+- **Whole unit suite once:** 431 files, **9,990 / 9,990 passed** (10:42:08Z-10:42:51Z).
+- **e2e, one run:** funding-hq 7, funding-money 8, navigation 11, hq 12, deadlines 2, vault 4, loading 2: **46 / 46 passed** first run
+  (10:54:08Z-11:01:43Z, 7.6 min).
+- **plans.spec.ts**, lender-hub part (`--grep "lender pages|lender page|locked page|lender hub"`): **6 / 6 passed**.
+- **C420:** no tracked file changed by any e2e run.
+- **Flakes:** none. Named but not flakes: the I1 failing-first run (expected), and funding-hq's first run on the new steps (the spec's
+  own seed key, fixed in 7215d60c, then 7/7, and 7/7 again in the gate).
+
+### Screenshots
+
+`LEDGER\design\built\f1-9\` refreshed from the gate's funding-hq run (same ten names): they now show "Next lender to join: E2E Join
+Capital." with Start the application, the insurance upkeep line, and the volume line with no figure for staff and with its dollars for
+the owner.
+
+### Left open
+
+- A stop's board still opens business funding and does not carry the processor (review concern 2, accepted).
+- The no-figure volume line has no 30-day count: `funding_lender_stats` (lane 1) gives none.

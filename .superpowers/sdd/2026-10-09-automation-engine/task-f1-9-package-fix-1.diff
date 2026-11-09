@@ -1,0 +1,716 @@
+diff --git a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx b/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
+index a49ca1d3..2798a4a3 100644
+--- a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
+@@ -8,14 +8,16 @@ import { HqHeadline } from "@/components/funding/hq/headline";
+ import { NextLender } from "@/components/funding/hq/next-lender";
+ import { Renewals } from "@/components/funding/hq/renewals";
+ import { Scorecard } from "@/components/funding/hq/scorecard";
+-import { asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, periodWords, scoreRows } from "@/components/funding/hq/words";
++import {
++  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, periodWords, scoreRows, upkeepLines,
++} from "@/components/funding/hq/words";
+ import { type FundedFile, FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
+ import { fundingFiles, loadBroker } from "@/lib/data/lenders";
+ import { getClient, getClientPowers, one, param, parseId, row, rows } from "@/lib/data/load";
+ import { getClientTeam } from "@/lib/data/team";
+ import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
+ import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
+-import { type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
++import { type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons } from "@/lib/funding/hq";
+ import { dayWords, readGates } from "@/lib/funding/lenders";
+ import { rankPrograms } from "@/lib/funding/programs";
+ import { moduleOn } from "@/lib/plans/entitlements";
+@@ -136,8 +138,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+       .filter(({ reasons }) => reasons.length > 0)
+       .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id)
+       .flatMap(({ f, reasons }) => fundingNeeds(id, { stuck: [{ id: f.opportunity_id, name: f.name, stage: f.stage_name, reasons }], upkeep: [], bursts: [], timeZone: client.timezone }));
+-    const funded: FundedFile[] = files
+-      .filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart)
++    const fundedThisYear = files.filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart);
++    const funded: FundedFile[] = fundedThisYear
+       .sort((a, b) => b.funded_on!.localeCompare(a.funded_on!) || b.opportunity_id - a.opportunity_id)
+       .map((f) => ({ id: f.opportunity_id, name: f.name, cents: f.funded_cents!, fundedOn: dayWords(f.funded_on!), days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!) }));
+     return (
+@@ -145,8 +147,14 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+         <HqHeader clientId={id} asOf={asOf} owner={null} team={null} period={null} />
+         <p className="meta -mt-4">{HQ_WORDS.noHub}</p>
+         {await needsList(stuck, "Nothing needs you today: no state deadline is due and no file is stuck.")}
+-        <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, false)} />
+-        <FundedFiles clientId={id} files={funded} />
++        {/* fix round 1 M4: without the money power the funded tiles count files and the list has no amount column */}
++        <FundingNumbers
++          cells={numberCells(id, fundingTiles(files, today), money, false, {
++            month: fundedThisYear.filter((f) => f.funded_on!.startsWith(today.slice(0, 7))).length,
++            year: fundedThisYear.length,
++          })}
++        />
++        <FundedFiles clientId={id} files={funded} money={money !== null} />
+       </div>
+     );
+   }
+@@ -154,13 +162,13 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+   const owner = hqOwner(param(query.owner));
+   const asked = { from: param(query.from), to: param(query.to) };
+   const period = hqPeriod(asked.from, asked.to, today);
+-  const [route, card, money, statRows, profile, programRows, broker, pipelineRow, [, team]] = await Promise.all([
++  const [route, card, money, statRows, programRows, broker, pipelineRow, [, team]] = await Promise.all([
+     hqRoute(supabase, id, owner),
+     hqScorecard(supabase, id, period.from, period.to),
+     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
+-    // lender upkeep (existing): the active lenders' contact and review dates and volume, and the broker's insurance
++    // lender upkeep (existing): the active lenders' contact and review dates and volume; the broker's insurance comes with loadBroker's
++    // profile below (fix round 1 M3: the broker profile is read once)
+     supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }),
+-    supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle(),
+     // Next lender to join: the programs, by their entry gates against the broker's computed figures (as Programs groups them)
+     supabase.from("lender_programs").select("id, name, gates, products, opportunity_id, lenders!lender_programs_client_id_lender_id_fkey(name, status)").match(mine).order("name"),
+     loadBroker(supabase, id, today),
+@@ -170,7 +178,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+   const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
+   const upkeep = fundingNeeds(id, {
+     stuck: [],
+-    upkeep: upkeepAlerts(stats, { insurance_expires_on: row(profile, "load the broker profile")?.insurance_expires_on ?? null }, today),
++    // fix round 1 M4: a lender's funded dollars and volume minimum are money; others read the line with no figure
++    upkeep: upkeepLines(stats, { insurance_expires_on: broker.profile?.insurance_expires_on ?? null }, today, powers.money),
+     bursts: [],
+     timeZone: client.timezone,
+   });
+@@ -179,9 +188,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+     broker.figures,
+     [...FUNDING_PRODUCTS],
+   );
+-  // the first Open now program whose application is not started, with a lender not joined yet
+-  const joinable = ranked.open.filter((p) => p.opportunity_id === null && p.lender?.status !== "active");
+-  const next = joinable[0] ? { id: joinable[0].id, name: joinable[0].name, lender: joinable[0].lender?.name ?? joinable[0].name } : null;
++  const next = nextProgram(ranked.open); // fix round 1 I2: not started, of a prospect lender, in Programs' order
+   const pipelineId = row(pipelineRow, "load the business funding pipeline")?.id ?? null;
+   const boardHref = (phase: string) => `/clients/${id}/pipelines?${pipelineId === null ? "" : `pipeline=${pipelineId}&`}phase=${phase}`;
+ 
+@@ -203,7 +210,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+         asked={Boolean(asked.from || asked.to)}
+         refused={period.refused}
+         owner={owner}
+-        join={<NextLender clientId={id} program={next} more={Math.max(0, joinable.length - 1)} />}
++        join={<NextLender clientId={id} program={next.program} more={next.more} />}
+       />
+     </div>
+   );
+diff --git a/src/app/(app)/clients/[clientId]/pipelines/page.tsx b/src/app/(app)/clients/[clientId]/pipelines/page.tsx
+index 97054e91..b2095746 100644
+--- a/src/app/(app)/clients/[clientId]/pipelines/page.tsx
++++ b/src/app/(app)/clients/[clientId]/pipelines/page.tsx
+@@ -85,7 +85,13 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+   const phase = !mine && isRoutePipeline(pipeline.key) && (PHASES as readonly string[]).includes(asked) ? (asked as Phase) : null;
+   const stages = phase === null ? all : all.filter((s) => fileStagePhase(pipeline.key, s.key, s.kind, all) === phase);
+   const inPhase = new Set(stages.map((s) => s.id));
+-  const found = rows(dealRows, "load the opportunities").filter((deal) => phase === null || inPhase.has(deal.stage_id));
++  const read = rows(dealRows, "load the opportunities");
++  // the newest DEAL_LIMIT + 1 deals of the pipeline, whatever their stage, so with a phase the cap is told from that read, before the filter
++  // (F1-9 fix round 1 M2): an older file of the phase is never left out without a word
++  const capped = read.length > DEAL_LIMIT;
++  // with a phase the note stands above the board or its empty state, so it shows even when the phase has nothing left in the newest
++  const capNote = phase ? `This phase shows the deals among the pipeline's newest ${DEAL_LIMIT}; older ones are not on this board.` : null;
++  const found = read.filter((deal) => phase === null || inPhase.has(deal.stage_id));
+   // the owner by email from the client's team (Task 86); one who has left the client is named as such
+   const emails = new Map(team.map((m) => [m.userId, m.email]));
+   const ownerOf = (user: string | null) => (user ? (emails.get(user) ?? "Someone no longer on this client") : null);
+@@ -149,7 +155,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+           <AppLink href={`${base}?pipeline=${pipeline.id}${list ? "&view=list" : ""}`}>Show every stage</AppLink>
+         </p>
+       )}
+-      {list && found.length > DEAL_LIMIT && <p className="meta">Showing the newest {DEAL_LIMIT} deals.</p>}
++      {capped && (capNote || list) && <p className="meta">{capNote ?? `Showing the newest ${DEAL_LIMIT} deals.`}</p>}
+ 
+       {deals.length === 0 ? (
+         <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : phase ? "No deals in this phase" : "No deals in this pipeline yet"}>
+@@ -188,7 +194,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+           key={pipeline.id}
+           clientId={clientId}
+           stages={stages}
+-          note={found.length > DEAL_LIMIT ? `Totals cover the newest ${DEAL_LIMIT} deals.` : null}
++          note={capped && !capNote ? `Totals cover the newest ${DEAL_LIMIT} deals.` : null}
+           cards={deals.map((deal) => ({
+             id: deal.id,
+             name: deal.name,
+diff --git a/src/components/funding/hq-panels.tsx b/src/components/funding/hq-panels.tsx
+index 3f261337..6eccb678 100644
+--- a/src/components/funding/hq-panels.tsx
++++ b/src/components/funding/hq-panels.tsx
+@@ -29,7 +29,15 @@ export type Cell = { label: string; period: string | null; value: string; empty:
+ // client); the fee and commission figures come only when `money` is given, which the page loads only for holders of the money power (FR49).
+ // A figure that is 0, or has no rows behind it, is `empty`: it goes to the small "Nothing yet" line, never a big $0. A median of 0 days is
+ // a real figure (funded the day the file was made), so it reads "Same day". The commission figures are the lender hub's (plans spec §9.4).
+-export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTiles>, money: MoneyFigures | null, lenderHub: boolean): Cell[] {
++// F1-9 fix round 1 M4 (EN719, ruled): funded dollars are money too, so without the money power (`money` null) the two funded tiles count the
++// files funded (`files`) instead.
++export function numberCells(
++  clientId: number,
++  tiles: ReturnType<typeof fundingTiles>,
++  money: MoneyFigures | null,
++  lenderHub: boolean,
++  files: { month: number; year: number },
++): Cell[] {
+   const base = `/clients/${clientId}/funding`;
+   // The only list the page has for these tiles is this year's funded files. Fee and commission figures can come from deals funded in earlier
+   // years and the list shows no fees, so those tiles say what opens and that it does not itemize the figure.
+@@ -38,7 +46,7 @@ export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTi
+   const cents = (label: string, period: string | null, value: number, has: boolean, to: typeof funded): Cell => ({ label, period, value: usd(value), empty: !has || value <= 0, ...to });
+   const { complete, total } = tiles.completeDocs7d;
+   const median = tiles.medianDaysToFund;
+-  const files: Cell[] = [
++  const fileCells: Cell[] = [
+     {
+       label: "Complete documents within 7 days",
+       period: "links made this month",
+@@ -55,15 +63,16 @@ export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTi
+       ...funded,
+     },
+   ];
++  const count = (label: string, n: number): Cell => ({ label, period: null, value: plural(n, "file"), empty: n === 0, ...funded });
++  if (money === null) return [count("Funded this month", files.month), count("Funded this year", files.year), ...fileCells];
+   const fundedCells = [cents("Funded this month", null, tiles.fundedMonthCents, true, funded), cents("Funded this year", null, tiles.fundedYearCents, true, funded)];
+-  if (money === null) return [...fundedCells, ...files];
+   const hub = (cells: Cell[]) => (lenderHub ? cells : []);
+   const late = money.hasCommissions && money.commissions_late > 0;
+   return [
+     ...fundedCells,
+     cents("Fees outstanding", null, money.fees_outstanding_cents, money.hasFees, notListed),
+     ...hub([{ label: "Commissions late", period: null, value: late ? formatCount(money.commissions_late) : "", empty: !late, ...notListed }]),
+-    ...files,
++    ...fileCells,
+     cents(FEES_COLLECTED_LABEL, "this month", money.fees_collected_cents, money.hasFees, notListed),
+     cents("Fees invoiced", "this month", money.fees_invoiced_cents, money.hasFees, notListed),
+     ...hub([
+@@ -124,8 +133,9 @@ export function FundingNumbers({ cells }: { cells: Cell[] }) {
+ 
+ export type FundedFile = { id: number; name: string; cents: number; fundedOn: string; days: number | null };
+ 
+-// This year's funded files, newest first: the list the funded and money tiles open.
+-export function FundedFiles({ clientId, files }: { clientId: number; files: FundedFile[] }) {
++// This year's funded files, newest first: the list the funded and money tiles open. The amount column only with the money power (F1-9 fix
++// round 1 M4): absent, not blank, for everyone else.
++export function FundedFiles({ clientId, files, money }: { clientId: number; files: FundedFile[]; money: boolean }) {
+   return (
+     <section id="funded" aria-labelledby="funded-heading" className="flex min-w-0 scroll-mt-6 flex-col gap-3">
+       <h2 id="funded-heading" className="section-title">Funded this year</h2>
+@@ -138,7 +148,7 @@ export function FundedFiles({ clientId, files }: { clientId: number; files: Fund
+           rowKey={(f) => f.id}
+           columns={[
+             { header: "File", phone: "title", cell: (f) => <Link href={`/clients/${clientId}/opportunities/${f.id}`} className="row-link">{f.name}</Link> },
+-            { header: "Funded", phone: "aside", num: true, cell: (f) => usd(f.cents) },
++            ...(money ? [{ header: "Funded", phone: "aside" as const, num: true, cell: (f: FundedFile) => usd(f.cents) }] : []),
+             { header: "On", phone: "meta", cell: (f) => f.fundedOn },
+             { header: "Days from application", phone: "meta", num: true, cell: (f) => (f.days === null ? "Not known" : plural(f.days, "day")), unit: "from application" },
+           ]}
+diff --git a/src/components/funding/hq/scorecard.tsx b/src/components/funding/hq/scorecard.tsx
+index 8cb3593a..f78faa90 100644
+--- a/src/components/funding/hq/scorecard.tsx
++++ b/src/components/funding/hq/scorecard.tsx
+@@ -6,23 +6,9 @@ import { HQ_WORDS, type ScoreRow } from "@/components/funding/hq/words";
+ import { TextField } from "@/components/text-field";
+ import { type DataColumn, DataList } from "@/components/ui/data-list";
+ 
+-// "Lender scorecard" (Task F1-9, funding spec §17.2 item 6) with its period (default Jan 1 to today on the client's calendar): per lender,
+-// the approval rate with its counts, the median days to a decision and the files funded, never a combined score [S3 §9.3]. The money columns
+-// (funded dollars, commission promised, paid, late or short, clawbacks) only when the read gave them, which funding_scorecard does for
+-// money-grant holders only: absent, not blank, for everyone else. The period is a GET form (FilterForm: the address keeps it, the chosen
+-// processor rides along). `join`: "Next lender to join" under the table (§17.2 item 7).
+-export function Scorecard({ clientId, rows, period, from, to, asked, refused, owner, join }: {
+-  clientId: number;
+-  rows: ScoreRow[];
+-  period: string; // "Jan 1 – Nov 9, 2026"
+-  from: string;
+-  to: string;
+-  asked: boolean; // the address names a period
+-  refused: boolean;
+-  owner: string | null;
+-  join: ReactNode;
+-}) {
+-  const money = rows.some((r) => r.money !== undefined);
++/** The scorecard's columns; `money`: the read gave the money keys. Every column but the lender's name carries its words for the phone's line
++ *  (DataList's `unit`), so no value stands bare there ("None late or short"; fix round 1 M5). */
++export function scoreColumns(clientId: number, money: boolean): DataColumn<ScoreRow>[] {
+   const base: DataColumn<ScoreRow>[] = [
+     {
+       header: "Lender",
+@@ -77,6 +63,7 @@ export function Scorecard({ clientId, rows, period, from, to, asked, refused, ow
+           phone: "meta",
+           num: true,
+           wrapHeader: true,
++          unit: (r) => (r.money!.lateOrShort.length === 0 ? "late or short" : ""), // "$2,400 late" says it itself
+           cell: (r) =>
+             r.money!.lateOrShort.length === 0 ? (
+               "None"
+@@ -91,6 +78,26 @@ export function Scorecard({ clientId, rows, period, from, to, asked, refused, ow
+         { header: "Clawbacks", phone: "meta", num: true, cell: (r) => r.money!.clawbacks, unit: "clawed back" },
+       ]
+     : [];
++  return [...base, funded, ...moneyColumns];
++}
++
++// "Lender scorecard" (Task F1-9, funding spec §17.2 item 6) with its period (default Jan 1 to today on the client's calendar): per lender,
++// the approval rate with its counts, the median days to a decision and the files funded, never a combined score [S3 §9.3]. The money columns
++// (funded dollars, commission promised, paid, late or short, clawbacks) only when the read gave them, which funding_scorecard does for
++// money-grant holders only: absent, not blank, for everyone else. The period is a GET form (FilterForm: the address keeps it, the chosen
++// processor rides along). `join`: "Next lender to join" under the table (§17.2 item 7).
++export function Scorecard({ clientId, rows, period, from, to, asked, refused, owner, join }: {
++  clientId: number;
++  rows: ScoreRow[];
++  period: string; // "Jan 1 – Nov 9, 2026"
++  from: string;
++  to: string;
++  asked: boolean; // the address names a period
++  refused: boolean;
++  owner: string | null;
++  join: ReactNode;
++}) {
++  const money = rows.some((r) => r.money !== undefined);
+   return (
+     <section aria-labelledby="hq-scorecard" className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs max-md:p-4">
+       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+@@ -114,7 +121,7 @@ export function Scorecard({ clientId, rows, period, from, to, asked, refused, ow
+       {rows.length === 0 ? (
+         <p className="meta">{HQ_WORDS.noLenders}</p>
+       ) : (
+-        <DataList bare caption={`${HQ_WORDS.scorecard}, submissions sent ${period}`} rows={rows} rowKey={(r) => r.lenderId} columns={[...base, funded, ...moneyColumns]} />
++        <DataList bare caption={`${HQ_WORDS.scorecard}, submissions sent ${period}`} rows={rows} rowKey={(r) => r.lenderId} columns={scoreColumns(clientId, money)} />
+       )}
+       {!money && rows.length > 0 && <p className="meta">{HQ_WORDS.moneyHidden}</p>}
+       {join}
+diff --git a/src/components/funding/hq/words.ts b/src/components/funding/hq/words.ts
+index be991210..2a878dce 100644
+--- a/src/components/funding/hq/words.ts
++++ b/src/components/funding/hq/words.ts
+@@ -4,8 +4,9 @@
+ // keys out for a member without the money grant (absent, never null), and so does every function here.
+ import { plural } from "@/lib/format";
+ import type { Part } from "@/lib/funding/headline";
+-import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds } from "@/lib/funding/hq";
++import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds, type LenderStat, upkeepAlerts } from "@/lib/funding/hq";
+ import { dayWords } from "@/lib/funding/lenders";
++import type { LenderStatus } from "@/lib/funding/match";
+ import { usd } from "@/lib/proposals/figure";
+ import { addDays, cityOf, daysBetween } from "@/lib/time";
+ 
+@@ -42,10 +43,11 @@ export const HQ_WORDS = {
+ // ---------------------------------------------------------------- the address
+ 
+ const DAY = /^\d{4}-\d{2}-\d{2}$/;
+-// a real calendar day: "2025-02-30" rolls over to March, "2025-13-01" is no date at all
++// a real calendar day: "2025-02-30" rolls over to March, "2025-13-01" is no date at all, and year 0000 is one JavaScript reads but Postgres
++// refuses ("date/time field value out of range"; fix round 1 M1), so the reads would turn the page into an error
+ function isDay(text: string): boolean {
+   const day = new Date(`${text}T00:00:00Z`);
+-  return DAY.test(text) && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
++  return DAY.test(text) && text >= "0001-01-01" && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
+ }
+ const MAX_PERIOD_DAYS = 3_660; // the reads' own cap (private.funding_hq_period)
+ 
+@@ -219,6 +221,42 @@ export function ledgerRows(money: HqMoney, today: string): LedgerRow[] {
+ export const feesLine = (money: HqMoney, from: string): string =>
+   `Fees to invoice from ${monthName(from)}: ${money.to_invoice.files === 0 ? "none" : usd(money.to_invoice.cents)}`;
+ 
++// ---------------------------------------------------------------- lender upkeep (existing alerts, kept on Needs you)
++
++/**
++ * The upkeep lines (upkeepAlerts' rules and words). Fix round 1 M4 (EN719, ruled): a lender's 30-day funded dollars and its agreement's
++ * volume minimum are money, so a member without the money grant reads that funding with the lender is below its minimum, with no figure;
++ * the other lines (contact, review, insurance) are the same for everyone, in upkeepAlerts' order.
++ */
++export function upkeepLines(stats: LenderStat[], profile: { insurance_expires_on: string | null }, today: string, money: boolean): ReturnType<typeof upkeepAlerts> {
++  if (money) return upkeepAlerts(stats, profile, today);
++  return [
++    ...stats.flatMap((s) => [
++      ...upkeepAlerts([{ ...s, volume_minimum_cents: null }], { insurance_expires_on: null }, today),
++      ...(s.status === "active" && s.volume_minimum_cents !== null && s.funded_30d_cents < s.volume_minimum_cents
++        ? [{ lender: s.name, lenderId: s.lender_id, text: `Funding with ${s.name} in the last 30 days is below the agreement's volume minimum` }]
++        : []),
++    ]),
++    ...upkeepAlerts([], profile, today),
++  ];
++}
++
++// ---------------------------------------------------------------- next lender to join
++
++/**
++ * "Next lender to join" (§17.2 item 7; fix round 1 I2): from Programs' Open now group in its own order, the first program whose application
++ * is not started (no tracker deal) and whose lender is a prospect, never one the client is applying to, works with, has paused or has
++ * offboarded; a lender row the viewer cannot read leaves the program's own name. `more`: the other programs offered so.
++ */
++export function nextProgram(open: { id: number; name: string; opportunity_id: number | null; lender: { name: string; status: LenderStatus | string } | null }[]): {
++  program: { id: number; name: string; lender: string } | null;
++  more: number;
++} {
++  const offered = open.filter((p) => p.opportunity_id === null && (p.lender === null || p.lender.status === "prospect"));
++  const first = offered[0];
++  return { program: first ? { id: first.id, name: first.name, lender: first.lender?.name ?? first.name } : null, more: Math.max(0, offered.length - 1) };
++}
++
+ // ---------------------------------------------------------------- renewals coming due
+ 
+ /** "Check Nov 10, 2026", or "Check was due Nov 3, 2026" once the day has passed. */
+diff --git a/tests/e2e/deadlines.spec.ts b/tests/e2e/deadlines.spec.ts
+index 666fd9be..5952e629 100644
+--- a/tests/e2e/deadlines.spec.ts
++++ b/tests/e2e/deadlines.spec.ts
+@@ -24,6 +24,9 @@ test.describe.serial("state deadlines", () => {
+     agencyId = created.agencyId;
+     owner = { email: ownerEmail, password: created.password, totpSecret: await enrollTotp(ownerEmail, created.password) };
+     clientId = await createPackClient(owner, CLIENT, "funding");
++    // F1-9 fix round 1 I1 (EN719): Funding HQ's needs list also asks for a broker profile's business address (hqNeeds); with one on file,
++    // marking Texas done and California as not applying still leaves the list empty, which this spec checks
++    localQuery(`insert into public.broker_profiles (client_id, address) values (${clientId}, '100 Congress Ave, Austin, TX 78701') returning client_id`);
+   });
+   test.afterAll(async () => {
+     await deleteAgency(agencyId);
+diff --git a/tests/e2e/funding-hq.spec.ts b/tests/e2e/funding-hq.spec.ts
+index df14885c..9a418b39 100644
+--- a/tests/e2e/funding-hq.spec.ts
++++ b/tests/e2e/funding-hq.spec.ts
+@@ -6,7 +6,7 @@ import { MONEY_WORDS } from "../../src/lib/funding/money";
+ import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
+ import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
+ import { LINK_COPY } from "../../src/lib/funding/templates";
+-import { localDate } from "../../src/lib/time";
++import { addDays, localDate } from "../../src/lib/time";
+ import {
+   axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMarkFunded, openMore, openMoveForm, openPhase,
+   PAGE_LOAD_MS, PDF, phase,
+@@ -46,7 +46,12 @@ const STAFF_KINDS = KINDS.filter((kind) => kind !== "fee_terms");
+ const MONEY_MARKERS = [
+   "Commissions, promised and paid", "Fees to invoice", "Commission promised", "$50,000", "$5,000", "funded_cents", "promised_cents", "paid_cents", "late_commissions",
+   "to_invoice", "owes a",
++  // fix round 1 M4 (EN719): the lender upkeep line's 30-day funded dollars and the agreement's volume minimum
++  "$1,000,000", "volume minimum of",
+ ];
++// fix round 1 I2 (EN719): a program open to this broker (its one gate, a submission in the last 30 days, which Dave's path sends), of a lender
++// the client has not joined
++const JOIN = { lender: "E2E Join Capital", program: "E2E Join Capital ISO program" };
+ // the vault alert line's own words (Funding HQ's Needs you), which a staff member without the vault power must never receive
+ const VAULT_MARKERS = ["Vault alert", "21 vault opens", "More than 20 in one hour is flagged"];
+ let clientId = 0;
+@@ -63,6 +68,8 @@ async function shot(page: Page, name: string) {
+   mkdirSync(SHOTS, { recursive: true });
+   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+ }
++// "Nov 19, 2026": a calendar day as the page words it
++const dayText = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
+ const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+ // "November": the month of the client's today (America/Chicago)
+ const monthName = () => new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(new Date(`${today.slice(0, 7)}-01T12:00:00Z`));
+@@ -395,6 +402,16 @@ test.describe.serial("Funding HQ", () => {
+     localQuery(
+       `insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason) select ${clientId}, u.id, 'document', 1, 'download', 'review' from auth.users u cross join generate_series(1, 21) where u.email = '${emails.owner}' returning id`,
+     );
++    // fix round 1 (EN719): I2 one Open now program of a prospect lender; M3 the broker's insurance ends in 10 days (an upkeep line from the one
++    // broker profile read; no address, so that card stays); M4 Example Capital's agreement asks $1,000,000 a month, above its $50,000
++    localQuery(
++      `with l as (insert into public.lenders (client_id, name, class, status) values (${clientId}, '${JOIN.lender}', 'mca', 'prospect') returning id)
++       insert into public.lender_programs (client_id, lender_id, key, name, products, gates)
++       select ${clientId}, l.id, 'e2e_join', '${JOIN.program}', '{"Merchant cash advance"}',
++              '[{"kind": "monthly_submissions", "value": 1, "source": "E2E", "url": "https://example.com/join", "verified_on": "2026-10-01"}]'::jsonb from l returning id`,
++    );
++    localQuery(`insert into public.broker_profiles (client_id, insurance_expires_on) values (${clientId}, '${addDays(today, 10)}') returning client_id`);
++    localQuery(`update public.lender_agreements set volume_minimum_cents = 100000000 where lender_id = ${lenderId} returning id`);
+ 
+     const staff = await open("staff", hqPath());
+     await expect(staff.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
+@@ -409,6 +426,12 @@ test.describe.serial("Funding HQ", () => {
+     await expect(stuck).toContainText("10 days in Docs Needed.");
+     await expect(stuck.getByRole("link", { name: `Open the file: Docs Needed, ${STALLED}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalledId}`);
+     await expect(needs.getByText("Vault alert", { exact: true })).toHaveCount(0);
++    // M3: the broker's insurance, from the broker profile the page reads once; M4: the volume line with no dollar
++    await expect(needs).toContainText(`Insurance expires ${dayText(addDays(today, 10))}.`);
++    await expect(needs).toContainText(`Funding with ${EXAMPLE} in the last 30 days is below the agreement's volume minimum.`);
++    // I2: the next lender to join, with its button
++    await expect(staff.getByText(`Next lender to join: ${JOIN.lender}.`)).toBeVisible();
++    await expect(staff.getByRole("button", { name: `Start the application: ${JOIN.program}` })).toBeVisible();
+     // no money section, and the scorecard without its money columns (absent, not blank)
+     await expect(staff.getByRole("region", { name: "Commissions, promised and paid" })).toHaveCount(0);
+     await expect(staff.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toHaveCount(0);
+@@ -424,7 +447,7 @@ test.describe.serial("Funding HQ", () => {
+ 
+     // Dave (positive control): the money and the vault alert, with who, when and how many, and nothing about what was opened
+     const owner = await open("owner", hqPath());
+-    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Commissions, promised and paid", "$50,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
++    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Commissions, promised and paid", "$50,000", "volume minimum of $1,000,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
+     const alert = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Vault alert" });
+     await expect(alert).toContainText(new RegExp(`${emails.owner.replace(/[.]/g, "\\.")}21 vault opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T\\. More than 20 in one hour is flagged\\.`));
+     await expect(alert.getByRole("link", { name: /^Open the vault log/ })).toHaveAttribute("href", `/clients/${clientId}/settings/vault-log`);
+@@ -464,6 +487,18 @@ test.describe.serial("Funding HQ", () => {
+     await expect(page.getByText("Showing the Documents phase", { exact: false })).toBeVisible();
+     await expect(page.getByText(STALLED, { exact: true })).toBeVisible();
+     await expect(page.getByText(DEAL, { exact: true })).toHaveCount(0); // funded: another phase
++    await expect(page.getByText(/newest 500/)).toHaveCount(0);
++    // M2 (EN719): 501 newer closed deals push the stalled file past the board's 500; the phase's board says so instead of going quiet
++    localQuery(
++      `insert into public.opportunities (client_id, pipeline_id, stage_id, name, status)
++       select ${clientId}, s.pipeline_id, s.id, 'E2E cap filler ' || g, 'lost' from public.pipeline_stages s cross join generate_series(1, 501) g
++       where s.pipeline_id = ${businessFunding()} and s.kind = 'lost' and s.position = (select min(position) from public.pipeline_stages where pipeline_id = ${businessFunding()} and kind = 'lost')
++       returning id`,
++    );
++    await page.reload();
++    await expect(page.getByText("This phase shows the deals among the pipeline's newest 500; older ones are not on this board.")).toBeVisible();
++    await expect(page.getByText(STALLED, { exact: true })).toHaveCount(0);
++    localQuery(`delete from public.opportunities where client_id = ${clientId} and name like 'E2E cap filler %' returning id`);
+ 
+     // staff, with the processor set too
+     const staff = await open("staff", `${hqPath()}?owner=${userId(emails.owner)}`);
+@@ -561,7 +596,7 @@ test.describe.serial("Funding HQ", () => {
+         const [first, second] = [await stop(page, "Apply").boundingBox(), await stop(page, "Documents").boundingBox()];
+         expect(second!.y, "the stops go down the card").toBeGreaterThanOrEqual(first!.y + first!.height - 1);
+         for (const action of [page.getByRole("link", { name: "New deal" }), page.getByRole("button", { name: /^Start the application/ })]) {
+-          if (await action.count()) expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
++          expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44); // fix round 1 I2: the program seeded above, so both are there
+         }
+         await shot(page, `hq-${who === "owner" ? "money" : "staff"}${suffix}-390`);
+         if (!suffix) await axe(page);
+@@ -586,5 +621,11 @@ test.describe.serial("Funding HQ", () => {
+       }
+       await axe(page);
+     }
++    // I2: Start the application tracks it and marks the lender applying, so no program is offered next
++    const page = await open("owner", hqPath());
++    await page.getByRole("button", { name: `Start the application: ${JOIN.program}` }).click();
++    await expect(page.getByRole("status").filter({ hasText: "Application started. It is tracked as a deal." })).toBeFocused();
++    await expect(page.getByText("No program is open to you now. Programs says what each one still needs.")).toBeVisible();
++    await expect(page.getByText(`Next lender to join: ${JOIN.lender}.`)).toHaveCount(0);
+   });
+ });
+diff --git a/tests/unit/funding/hq-page.test.ts b/tests/unit/funding/hq-page.test.ts
+index f6e2a1d4..5aa9d957 100644
+--- a/tests/unit/funding/hq-page.test.ts
++++ b/tests/unit/funding/hq-page.test.ts
+@@ -2,13 +2,14 @@
+ // headline's sentence and facts (C437), each stop's line, the commissions by month, the renewals and the scorecard's rows, from the reads
+ // F1-2c built. Money is words only for holders of the money grant: the reads leave its keys out for everyone else, and so do these.
+ import { describe, expect, test } from "vitest";
++import { scoreColumns } from "@/components/funding/hq/scorecard";
+ import {
+-  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, olderLine, periodWords, phaseLine, renewalWhen,
+-  scoreRows,
++  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, olderLine, periodWords, phaseLine,
++  renewalWhen, scoreRows, upkeepLines,
+ } from "@/components/funding/hq/words";
+ import { claimProblems } from "@/lib/funding/claims";
+ import type { Part } from "@/lib/funding/headline";
+-import type { HqMoney, HqRoute, HqScorecard } from "@/lib/funding/hq";
++import type { HqMoney, HqRoute, HqScorecard, LenderStat } from "@/lib/funding/hq";
+ 
+ const TODAY = "2026-11-09";
+ const phase = (over: Partial<HqRoute["phases"][number]> & Pick<HqRoute["phases"][number], "phase">): HqRoute["phases"][number] => ({
+@@ -47,6 +48,7 @@ describe("the address: the scorecard's period and All processors", () => {
+     expect(hqPeriod("2025-03-01", "2025-06-30", TODAY)).toEqual({ from: "2025-03-01", to: "2025-06-30", refused: false });
+     expect(hqPeriod("2025-03-01", "2025-03-01", TODAY)).toEqual({ from: "2025-03-01", to: "2025-03-01", refused: false });
+     expect(hqPeriod("2016-01-01", "2026-01-08", TODAY).refused).toBe(false); // 3,660 days, the reads' own cap
++    expect(hqPeriod("0001-01-01", "0001-12-31", TODAY).refused).toBe(false); // the first day Postgres takes
+   });
+ 
+   test("anything else falls back to Jan 1 to today and says so (the reads would refuse it)", () => {
+@@ -58,6 +60,8 @@ describe("the address: the scorecard's period and All processors", () => {
+       ["2016-01-01", "2026-01-09"], // 3,661 days
+       ["2025-03-01", ""], // one end only
+       ["infinity", "2025-03-01"],
++      ["0000-01-01", "0000-12-31"], // fix round 1 M1: Postgres has no year 0 ("date/time field value out of range")
++      ["0000-12-31", "0001-01-01"],
+     ] as const) {
+       expect(hqPeriod(from, to, TODAY), `${from} to ${to}`).toEqual(fallback);
+     }
+@@ -263,3 +267,83 @@ test("every fixed word and every built line passes the claims check (no AI, tool
+   for (const line of lines) expect(claimProblems(line), line).toEqual([]);
+   for (const line of lines) expect(line).not.toMatch(/registration|state deadline|guarantee|pre-approved/i);
+ });
++
++// Fix round 1 (EN719)
++
++describe("I2: next lender to join, from Programs' Open now group in its own order", () => {
++  type Program = Parameters<typeof nextProgram>[0][number];
++  const program = (id: number, over: Partial<Program> = {}): Program => ({ id, name: `Program ${id}`, opportunity_id: null, lender: { name: `Lender ${id}`, status: "prospect" }, ...over });
++
++  test("the first program whose application is not started and whose lender is a prospect, and how many more such", () => {
++    expect(nextProgram([program(1), program(2), program(3)])).toEqual({ program: { id: 1, name: "Program 1", lender: "Lender 1" }, more: 2 });
++    expect(nextProgram([program(3), program(1)]).program?.id).toBe(3); // Programs' order, never re-sorted
++  });
++
++  test("never a started program, nor a lender the client is applying to, works with, has paused or offboarded", () => {
++    const skipped: [string, Program][] = [
++      ["started", program(1, { opportunity_id: 99 })],
++      ...(["applying", "active", "paused", "offboarded"] as const).map((status): [string, Program] => [status, program(1, { lender: { name: "Lakeshore", status } })]),
++    ];
++    for (const [why, p] of skipped) expect(nextProgram([p, program(2)]), why).toEqual({ program: { id: 2, name: "Program 2", lender: "Lender 2" }, more: 0 });
++  });
++
++  test("a program whose lender row the viewer cannot read names itself; none to offer is none", () => {
++    expect(nextProgram([program(4, { lender: null })])).toEqual({ program: { id: 4, name: "Program 4", lender: "Program 4" }, more: 0 });
++    expect(nextProgram([program(1, { opportunity_id: 9 })])).toEqual({ program: null, more: 0 });
++    expect(nextProgram([])).toEqual({ program: null, more: 0 });
++  });
++});
++
++describe("M4: lender upkeep, money figures only for money-grant holders", () => {
++  const stat = (over: Partial<LenderStat>): LenderStat => ({
++    lender_id: 1, name: "Lakeshore", status: "active", has_active_agreement: true, submitted: 0, approved: 0, offers: 0, funded: 0, withdrawn: 0,
++    median_days_to_decision: null, median_days_to_funding: null, stips_per_deal: null, decline_codes: {}, last_contact_on: "2026-11-01", next_review_on: null,
++    volume_minimum_cents: 5_000_000, funded_30d_cents: 1_200_000, open_commissions: 0, ...over,
++  });
++  const profile = { insurance_expires_on: "2026-11-20" };
++
++  test("a holder reads the lender's 30-day funded dollars against its minimum", () => {
++    expect(upkeepLines([stat({})], profile, TODAY, true).map((u) => u.text)).toEqual([
++      "$12,000 funded with Lakeshore in the last 30 days, below the agreement's volume minimum of $50,000",
++      "Insurance expires Nov 20, 2026",
++    ]);
++  });
++
++  test("everyone else reads that it is below the minimum, with no dollar; the other upkeep lines are the same", () => {
++    const lines = upkeepLines([stat({ last_contact_on: null })], profile, TODAY, false);
++    expect(lines.map((u) => [u.lender, u.lenderId, u.text])).toEqual([
++      ["Lakeshore", 1, "No contact with Lakeshore on record"],
++      ["Lakeshore", 1, "Funding with Lakeshore in the last 30 days is below the agreement's volume minimum"],
++      [null, null, "Insurance expires Nov 20, 2026"],
++    ]);
++    for (const line of lines) expect(line.text).not.toMatch(/\$|\d{2},\d{3}/);
++    expect(upkeepLines([stat({ funded_30d_cents: 5_000_000 })], { insurance_expires_on: null }, TODAY, false)).toEqual([]); // at the minimum: no line
++    expect(upkeepLines([stat({ status: "paused" })], { insurance_expires_on: null }, TODAY, false)).toEqual([]); // active lenders only, as upkeepAlerts
++  });
++});
++
++describe("M5: on a phone every scorecard value keeps its label", () => {
++  const quiet = scoreRows({
++    lenders: [{ lender_id: 1, name: "Quiet", status: "active", sent: 0, approved: 0, median_days_to_decision: null, funded_files: 0, funded_cents: 0, promised_cents: 0, not_stated: 0, paid_cents: 0, late_files: 0, late_cents: 0, short_files: 0, short_cents: 0, clawback_cents: 0 }],
++  } as HqScorecard)[0]!;
++
++  test("every column but the lender's name says what its value is on the phone's line, \"None\" never bare", () => {
++    for (const money of [true, false]) {
++      for (const column of scoreColumns(7, money).filter((c) => c.phone !== "title")) {
++        const unit = typeof column.unit === "function" ? column.unit(quiet) : column.unit;
++        expect(unit, String(column.header)).toBeDefined();
++      }
++    }
++    const late = scoreColumns(7, true).find((c) => c.header === "Late or short")!;
++    expect(typeof late.unit === "function" ? late.unit(quiet) : late.unit).toBe("late or short");
++  });
++});
++
++test("fix round 1's words pass the claims check", () => {
++  const lines = [
++    "Funding with Lakeshore in the last 30 days is below the agreement's volume minimum",
++    HQ_WORDS.join,
++    HQ_WORDS.joinLead,
++  ];
++  for (const line of lines) expect(claimProblems(line), line).toEqual([]);
++});
+diff --git a/tests/unit/funding/hq-panels.test.ts b/tests/unit/funding/hq-panels.test.ts
+index 87af8ac1..e2d7c52f 100644
+--- a/tests/unit/funding/hq-panels.test.ts
++++ b/tests/unit/funding/hq-panels.test.ts
+@@ -1,7 +1,7 @@
+ import { createElement } from "react";
+ import { renderToStaticMarkup } from "react-dom/server";
+ import { describe, expect, it } from "vitest";
+-import { FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
++import { FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
+ import { claimProblems } from "@/lib/funding/claims";
+ import { FEES_COLLECTED_LABEL, fundingNeeds } from "@/lib/funding/hq";
+ 
+@@ -15,44 +15,48 @@ const money: MoneyFigures = {
+   commissions_late: 0, hasFees: true, hasCommissions: true,
+ };
+ const names = (cells: ReturnType<typeof numberCells>) => cells.map((c) => `${c.label}${c.period ? `, ${c.period}` : ""} ${c.value}`);
++// the files funded this month and this year (fix round 1 M4: what a member without the money grant reads in place of the dollars)
++const counts = { month: 2, year: 5 };
++const none = { month: 0, year: 0 };
+ 
+ describe("numberCells", () => {
+-  it("without the money power: the four file tiles only, in their order; an empty one is marked empty, a median of 0 reads Same day", () => {
+-    expect(numberCells(7, empty, null, true).map((c) => [c.label, c.empty])).toEqual([
++  it("without the money power: the four file tiles only, in their order, funded as files, never dollars (EN719 M4); an empty one is marked empty, a median of 0 reads Same day", () => {
++    expect(numberCells(7, empty, null, true, none).map((c) => [c.label, c.empty])).toEqual([
+       ["Funded this month", true],
+       ["Funded this year", true],
+       ["Complete documents within 7 days", true],
+       ["Median days from application to funded", true],
+     ]);
+-    expect(names(numberCells(7, tiles, null, true))).toEqual([
+-      "Funded this month $50,000",
+-      "Funded this year $120,000",
++    expect(names(numberCells(7, tiles, null, true, counts))).toEqual([
++      "Funded this month 2 files",
++      "Funded this year 5 files",
+       "Complete documents within 7 days, links made this month 3 of 5",
+       "Median days from application to funded, this year Same day",
+     ]);
+   });
+ 
+   it("with it: what is owed first, then the files, then this month's flows; a 0 is empty whether or not rows exist", () => {
+-    const cells = numberCells(7, tiles, money, true);
++    const cells = numberCells(7, tiles, money, true, counts);
++    expect(cells.slice(0, 2).map((c) => c.value)).toEqual(["$50,000", "$120,000"]); // a money holder reads the funded dollars
+     expect(cells.map((c) => c.label)).toEqual([
+       "Funded this month", "Funded this year", "Fees outstanding", "Commissions late", "Complete documents within 7 days", "Median days from application to funded",
+       FEES_COLLECTED_LABEL, "Fees invoiced", "Commissions expected", "Commissions received",
+     ]);
+     expect(cells.filter((c) => c.empty).map((c) => c.label)).toEqual(["Commissions late", "Fees invoiced", "Commissions received"]);
+-    const none = numberCells(7, tiles, { ...money, hasFees: false, hasCommissions: false }, true);
+-    expect(none.filter((c) => c.empty)).toHaveLength(6);
++    const noRows = numberCells(7, tiles, { ...money, hasFees: false, hasCommissions: false }, true, counts);
++    expect(noRows.filter((c) => c.empty)).toHaveLength(6);
+     expect(cells.find((c) => c.label === "Fees outstanding")!.value).toBe("$5,000");
+   });
+ 
+   it("without the lender hub: the fee tiles stay, the three commission tiles go (plans spec §9.4)", () => {
+-    expect(numberCells(7, tiles, money, false).map((c) => c.label)).toEqual([
++    expect(numberCells(7, tiles, money, false, counts).map((c) => c.label)).toEqual([
+       "Funded this month", "Funded this year", "Fees outstanding", "Complete documents within 7 days", "Median days from application to funded", FEES_COLLECTED_LABEL, "Fees invoiced",
+     ]);
+-    expect(numberCells(7, tiles, null, false)).toEqual(numberCells(7, tiles, null, true));
++    expect(numberCells(7, tiles, null, false, counts)).toEqual(numberCells(7, tiles, null, true, counts));
+   });
+ 
+   it("at most four full-size tiles, each one link named by its figure; the rest on one small line, the empty ones as Nothing yet", () => {
+-    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, tiles, money, true) }));
++    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, tiles, money, true, counts) }));
+     expect(html.match(/data-slot="tile"/g)).toHaveLength(4);
+     expect(html).toContain('aria-label="Funded this month $50,000. Go to the files funded this year"');
+     expect(html).toContain('href="/clients/7/funding#funded"');
+@@ -65,13 +69,13 @@ describe("numberCells", () => {
+   });
+ 
+   it("with every figure empty, no tile at all: one Nothing yet line", () => {
+-    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, empty, null, true) }));
++    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, empty, null, true, none) }));
+     expect(html).not.toContain('data-slot="tile"');
+     expect(textOf(html)).toContain("Nothing yet: Funded this month · Funded this year · Complete documents within 7 days, links made this month · Median days from application to funded, this year.");
+   });
+ 
+   it("a tile whose figure the list under its link does not itemize says so, and the documents tile opens what needs you", () => {
+-    const cells = numberCells(7, tiles, money, true);
++    const cells = numberCells(7, tiles, money, true, counts);
+     expect(cells.find((c) => c.label === "Complete documents within 7 days")).toMatchObject({ href: "/clients/7/funding#needs", action: "Go to what needs you; that list does not show these links" });
+     const fees = cells.filter((c) => /^(Fees|Commissions)/.test(c.label));
+     expect(fees).toHaveLength(6);
+@@ -82,6 +86,23 @@ describe("numberCells", () => {
+   });
+ });
+ 
++// Fix round 1 (EN719) M4: funded dollars are money; on the page without the lender hub, this year's funded files show them to holders only
++describe("FundedFiles", () => {
++  const files = [{ id: 3, name: "Bakery file", cents: 4_000_000, fundedOn: "Nov 2, 2026", days: 12 }];
++  it("a money holder reads each file's funded amount", () => {
++    const text = textOf(renderToStaticMarkup(createElement(FundedFiles, { clientId: 7, files, money: true })));
++    expect(text).toContain("$40,000");
++    expect(text).toContain("Funded");
++  });
++  it("everyone else: the files, when and how long, with no amount column (absent, not blank)", () => {
++    const html = renderToStaticMarkup(createElement(FundedFiles, { clientId: 7, files, money: false }));
++    expect(textOf(html)).toContain("Bakery file");
++    expect(textOf(html)).toContain("Nov 2, 2026");
++    expect(html).not.toContain("$");
++    expect(html).not.toMatch(/>Funded</);
++  });
++});
++
+ it("vault bursts: a link, a member, a former member and an empty email read in words, and each row has its own key", () => {
+   const hour = "2026-10-10T19:00:00Z";
+   const burst = (user_id: string | null, opens = 21) => ({ user_id, hour, opens });
