@@ -1,0 +1,174 @@
+# Task F1-2b report: stips, approved messages, offer figures (lane 1; ruling EN700)
+
+Lane 1, `C:\Users\Renan\Desktop\AI CRM Platform Automations`, local `feat/automation-engine` from eac10a93. My last commit is 872b4f8c.
+The controller's ledger commits d47929b1 and ea179a96 sit on top. Backup `origin/feat/lane1-f1-2b` = ea179a96, a new branch pushed once
+after the gate (no force). Package: `task-f1-2b-package.diff` (`git diff eac10a93..HEAD`, minus `.superpowers` and `.claude`): 31 files,
++2,212 / -139. Nothing was pushed to feat, main or staging. No commit stages `.superpowers/`, config.toml, demo-safety, client-audits,
+reports, research_notes, .impeccable, docs/design, docs/screenshots or scripts/walkthrough.
+
+## Commits
+
+| Hash | Subject |
+|---|---|
+| 94dd23e4 | test(funding): F1-2b failing tests: stips by item, approved messages, offer figures |
+| c6987cf4 | test(funding): F1-2b failing tests: a staff link's documents carry their item keys |
+| e3c3037f | feat(funding): F1-2b stips by item, approved messages, offer figures |
+| ced96f64 | test(funding): C421: the link page's offers comment says what the page does now |
+| 7f72ccdb | test(funding): C439: a stuck file with no stage clock sorts last for Funding HQ's oldest |
+| cb19aec6 | test(funding): F1-2b cases the mutants asked for |
+| 5ccc87cd | test(funding): C440 failing: the portal's signed permissions carry when they stopped |
+| a2e957bc | test(funding): C440 failing: portalView gives each signed permission its stop date |
+| b61defb4 | feat(funding): C440: the portal's signed permissions say when they stopped |
+| 301e474d | test(funding): C442 failing: a stip leaves the client's link when its submission ends |
+| 2e4cc75a | feat(funding): C442: a stip leaves the client's link when its submission ends |
+| eeecbf08 | test(payments): C443: an id of 1111 no longer reads as a card's last four in the log check |
+| 4da4c4d4 | fix(funding): common.ts back to plain line endings |
+| 872b4f8c | fix(funding): F1-2b's send reasons have words |
+
+Two of these are fixes to my own earlier commits:
+- **4da4c4d4.** e3c3037f had committed `src/lib/actions/common.ts` with stray carriage returns, so its diff rewrote every line. The fix
+  leaves 3 changed lines against eac10a93 (FN003).
+- **872b4f8c.** The gate found the gap below (Gate).
+
+## The bar
+
+| Item | Met | Where |
+|---|---|---|
+| (a) migration | Yes | `supabase/migrations/20261108232611_funding_f1_stips.sql` (from `migration new`; sorts after feat's newest, 20261108175253). Contents: `lender_criteria.required_items` (`not null default '{}'`, at most 20), plus `submission_stips.item_key` and `phase` (default `underwriting`), each held to `private.funding_item_keys()` by the definer trigger `private.funding_item_keys_held` (never `other`: a title-only stip has a null key). `client_messages` gains `approved_by` (FK to auth.users, set null, indexed), `approved_at`, `item_keys`, status `skipped`, and `client_messages_link_check` (FN003, I16): a `{link}` template has `link_id` and either `approval = 'system'` or `approved_at`. New definers: `client_message_approve` (members; refuses the two system templates), `client_message_cancel` (members) and `client_message_items` (service role; the skip test's read at send). `client_message_done` is re-created from 20261014055449 with `skipped`. The claim (`engine_claim_client_messages`, `returns setof client_messages`) already returns `link_id` and `item_keys`, so it is not re-created; pgTAP proves it. `stip_ask_client` is re-created from 20261013182135 (the stip's key on its request, else `other`), and `document_link_create` from 20261013175307 (a document's `item_key`). The offer columns: `lender_fees_cents`, `payoff_cents`, `term_text` (at most 60; CR020 guard), `factor_rate numeric(6,4)` (1 to 10), `apr_bp` (0 to 100,000), `apr_basis` (`stated` or `estimate`; both or neither, `offers_apr_pair_check`) and `holdback_bp` (0 to 10,000). M9: `private.offers_guard` (20261010061300) compares `to_jsonb(new)` less the choice columns, and `offers_update` matches no published offer, so the new columns are covered with no re-creation; pgTAP proves both. |
+| (b) `missing.ts` | Yes | `src/lib/funding/missing.ts`: `missingItems(deal)` gives `{ items, missing }`. Wanted = the application-phase base items ∪ each live submission's required items ∪ every open stip. Missing = wanted minus accepted. Each item has who asked (null for Trifecta, else the lender), its state, the earliest due date and its phase (a funding stip makes it a condition to fund). `submissionEnded` covers declined, withdrawn, or another submission funded. Pure; `tests/unit/funding/missing.test.ts`, 8 tests. |
+| (c) send path | Yes | `src/lib/connectors/client-messages.ts`. A `{link}` row without a person's approval or its link becomes the task with reason FN003. An approved `{link}` row reads `client_message_items`, and the pure `approvedState` decides. It skips (no send, no token, no task) on LINK_OFF, DEAL_CLOSED, REPLACED, NOTHING_ASKED or RECEIVED, where received, accepted and done all count as given (I15). Otherwise it fills `missing`, `total` and `stip` from the items now; the stip title is claims-checked as a typed value. It adds a token row with reason `email`, fills `{link}`, masks the stored copy as "[your link]", and sends by email only with the footer through the gate. The template key goes on every send, as built in F1-1. `values` keeps only staff-typed values: the definer strips `business`, `first_name`, `link`, `missing`, `total` and `stip`. The fallback task title never holds a link (§15.3). Who may approve (§15.4): any member who reaches the client, with MFA, on the funding pack, with the lender hub; an offer email only for a published offer still on the link. |
+| (d) templates and actions | Yes | `templates.ts`: `application_ready` in the spec's words, and `NEEDS_APPROVAL`. `queueClientMessage` refuses every `{link}` template with FN003's words, so it never makes a one-time-link task. `actions/client-messages.ts`: `approveClientMessage` and `cancelClientMessages`. `actions/offers.ts`: `saveStip` gains `item_key` and `phase` (left unchanged when not given). `askClientForStip({ stip_id, reminders? })` asks, then approves `stip_requested` for the stip's item, with reminders unless turned off. `publishOffer` publishes, then approves `offer_ready` with no reminders. `saveOffer` gains the new figures, optional so today's form leaves them unchanged, with the APR pair checked. `term_text` is claims-checked at publish. `actions/links.ts`: a document's catalogue `item_key` (never `details`). `CODE_MESSAGES.FN003`. |
+| (e) `offers.ts` helpers | Yes | `costPerDollar` (total cost ÷ amount, to the cent, labelled computed). `commissionEstimate` (rate × amount when the basis is the funded amount, rounded as `feeCents`; else `not_stated`). `numberOverText` and `statedPairs` (fees, holdback, factor over rate text, term months over term text). `tests/unit/funding/offer-figures.test.ts`, 6 tests. |
+| (f) C421 | Yes | No staff link can carry an `application` request: `document_link_create` takes documents, stips and authorizations only, and pgTAP pins that refusal. F1-2d's `document_requests_one_record` already keeps `e_records` and `application` apart. So there is no code change; the stale comment (now `offers.test.ts:594`, was 540) is fixed in ced96f64. |
+| (g) C439 | Yes | One case in `funding_f1_hq.test.sql` (2 assertions; plan 52 to 54). The route's oldest stuck file is still Review stuck, not Docs stuck: that file moved 3 days back earlier in the same file, at line 514. With G's filter, the oldest is the dated-tomorrow deal with `days: null` and `reasons: ["stip"]`. Mutant "drop `nulls last`" killed (test 53). No route bug. |
+| (h) security | Yes | Each new or re-created definer has `search_path ''` and is a definer (pgTAP reads `proconfig`, null counted as a failure). Grants are explicit: approve and cancel are `authenticated` only; items and done are `service_role` only; the trigger function belongs to no API role. No new table, so no RLS change. A member without access is refused with 42501 (approve, cancel). Approval is refused for both system templates (I16), for members who do not reach the client and for aal1. The commission estimate's input, `lender_commission_rules`, is readable only under `private.money_client_ids()`, so the money grant gates it. Logs carry codes only: `approved()` logs `{ code }`, and tokens are never logged or stored. A `{link}` message goes by email only, and an offer is never queued through the text seam. |
+
+## C440 to C443
+
+- **C440: done.**
+  - Migration `20261108235609_funding_f1_signed_stopped.sql` re-creates `link_portal_view` from its body in 20261108083845, with every guard
+    kept.
+  - Each `signed` row gains `stopped_at`. It is the first revocation that withdrew the grant by `authorization_in_force`'s rule (one naming
+    the grant, or a later one of its kind for that contact), and null while the grant is in force.
+  - `PortalView.signed[].stoppedAt` is mapped in `src/lib/vault/link.ts` for F1-10.
+  - pgTAP: a grant in force carries null; a grant stopped by a later revocation of its kind carries that date; a later revocation naming
+    the grant does not move the date.
+- **C441: not done. F1-2d's records cannot give it**, so I stopped on this item as the brief says.
+  - A `funding_application` signing request holds `original_document_id` and `original_sha256` (the PDF as composed), `signed_document_id`,
+    `signed_sha256`, `page_count`, `signed_at`, `title` and its signer and event rows.
+  - There is no text version and no snapshot of the answers as signed. The PDF bytes are sealed in the vault, and §13.2 forbids showing a
+    stored file.
+  - Options for the controller:
+    - store the answers (or the composed text) at sign time in a new column;
+    - or rebuild the text from the deal's fields, shown only when its hash equals `original_sha256` (the PDF is deterministic: C424's golden
+      SHA-256).
+- **C442: done.**
+  - Migration `20261109000100_funding_f1_stip_off_link.sql` adds `private.funding_stip_asked` (the stip's submission is not declined or
+    withdrawn, and no other submission of the file funded).
+  - It re-creates `link_portal_view` from C440's body: its `items` and `items_accepted_at` leave out a stip that is no longer asked.
+  - `linkView` applies the same rule to the page's documents through `missing.ts`'s `submissionEnded`. The send's `client_message_items`
+    already applied it.
+  - Nothing is deleted.
+- **C443: done**, test only, in `tests/integration/payments-authorizenet.test.ts`'s afterEach (was :142).
+  - JSON id fields are set aside before the check: `"id"` or a key ending in `Id` with a number value.
+  - The digits anywhere else still fail it: a card field, a last-four field, a message, `XXXX1111`, a `/pay/` URL.
+  - On `{"code":"DB_57014","clientId":1111}` the old check is true and the new one false. The file passes 27/27.
+
+## Failing first (counts before any code)
+
+- **pgTAP `funding_f1_stips`:** 71 planned, 0 pass (the fixture stops at the missing `submission_stips.item_key`).
+- **Unit, the 6 F1-2b files:** 30 failed and 79 passed of 109. `missing.test.ts` (8 tests) could not load.
+- **Unit `links.test.ts`:** 2 failed, 67 passed of 69.
+- **Integration `funding-messages`:** 4 of 4 failed in setup.
+- **C440:** `funding_f1_reads` 58 passed, 3 failed of 61; `link.test.ts` 1 failed, 23 passed of 24.
+- **C442:** `funding_f1_reads` 62 passed, 2 failed of 64; `link.test.ts` 1 failed, 24 passed of 25.
+- **C439:** test only. It passes on the committed route; its mutant is killed.
+
+## Mutants (one per rule)
+
+Scripts are in my scratchpad: `...\scratchpad\f12b\mutants.py` (each mutant is applied with its pgTAP file in one transaction, then rolled
+back) and `ts_mutants.py` (the file is changed, its unit files run, the file restored).
+
+**Final run, SQL: 46 of 47 killed.**
+- S1 to S40 on F1-2b's migration cover: the `{link}` check; approve's system templates, access, pack, lender hub, reminders, item keys, the
+  stip's key, the link, the published offer, the application, typed values, the reminders' days, the audit and the approver; cancel's
+  access, system rows and other approvals; items' link off, closed deal, template, item keys, the cancelled replacer, the ended stip, the stip
+  and documents scope, and another client; done's skipped and its lease; the item-key trigger (other, any word); the stip's and the staff
+  link's item keys; the offer pair, the factor and the term guard; grants (anon, members on items) and the search path.
+- C439 is killed, as are C440a to C440c (kind rule, last revocation, no date) and C442a to C442c (another lender funding, items, all
+  accepted).
+- **S4 survived and is an equivalent mutant.** It drops approve's explicit aal2 check, but `private.accessible_client_ids()` already
+  requires aal2, so `require_client_access` refuses aal1 first. The check mirrors `client_message_queue`'s; the committed migration keeps it.
+- Five mutants first survived until their cases were added in cb19aec6: S22 and S23, S24 (the cancelled replacer), S40 (null `proconfig`),
+  and the application refusal.
+
+**Final run, TypeScript: 33 of 33 killed.**
+- T1 to T33 cover: the send's received rule, email only, the token reason, FN003, the fill, the skipped outcome and each skip reason, and the
+  counts; missing's accepted, shared upload, funding phase, ended submission, cleared stip, due date and state rank; cost per $1 on the
+  amount, the commission's basis, and number over text; queueClientMessage's FN003; the ask's item and reminders, the offer's reminders, the
+  APR pair, other as a stip's item, and the term's claims check; approve's templates and cancel of nothing; a link's item key and the
+  identity numbers; C442's linkView and C440's mapping.
+- T13 and T27 first survived until their cases were added in cb19aec6.
+
+## Gate (EN501, EN688)
+
+**Lock.** Lane 2's Merge F1-5b held it from 23:17:50Z. I took it at 01:36:15Z (noclobber, "lane1 F1-2b 2026-11-09T01:36:15Z") and
+released it at 01:41:13Z. I never touched another holder's lock.
+
+**Results:**
+- **test:db (outside the lock: my lane 1 stack only), 22 files, 1,666 tests: PASS.**
+  - My own files: funding_f1_stips, funding_f1_hq and funding_f1_reads.
+  - Every funding, money, lender and client-message pgTAP file: client_messages, funding_f1_intake, funding_f1_signing, funding_f1_texts,
+    funding_fx0, funding_hq, funding_money, funding_polish, funding_rules, invoice_money, invoice_money_fixes, lender_hub_gate and lenders.
+  - Files the migration touches: access, document_links, link_tokens, rls, schema and sensitive_guard.
+  - Later single runs on the final files: funding_f1_stips 76/76, funding_f1_hq 54/54, funding_f1_reads 64/64.
+- **Whole unit suite, under the lock.**
+  - Run 1 (01:36:24Z): 425 files, 9,852 tests, 1 failed: `tests/unit/automation/describe.test.ts` "every code the engine's source can
+    write has words". My new send reasons (RECEIVED, DEAL_CLOSED, REPLACED, NOTHING_ASKED, FN003) had no words in `REASON_TEXT`.
+  - It failed alone too, so it was red, not a load flake. It was my own gap, so I added the words (872b4f8c, `src/lib/automation/describe.ts`
+    +6 lines); the file then passed 32/32 alone.
+  - Run 2 (01:37:56Z): **425 files, 9,852 of 9,852 passed.**
+- **Integration, under the lock (`NODE_OPTIONS=--max-old-space-size=4096`): 12 files, 102 of 102 passed.** The files: client-messages,
+  document-link, funding-hq-files, funding-hq-reads, funding-intake, funding-messages, funding-money, funding-signing, invoice-money,
+  lenders, offers and payments-authorizenet.
+- **Typecheck clean** (`.next` cleared first).
+- **Lint: 0 errors.** The 2 warnings are in ledger mock files (`design/mock-src/98-batch1.mjs`, `partners.mjs`), not mine.
+- **gen:types:** only F1-2b's migration changes the types (+24 / -12, committed in e3c3037f). The C440 and C442 migrations change none; the
+  line-endings-only rewrite was restored, not committed.
+- **Flakes:** none.
+
+## Untested
+
+- No e2e, per EN501 and the brief: the screens are F1-6b's and F1-10's.
+- The integration test sends through the engine tick to a fake email sender, as `funding-intake.test.ts` does, not through the Resend mock
+  that `client-messages.spec.ts` reads.
+- The upload definers are not re-created for C442. A stale page could still post a file to a stip that left the link: harmless, but not
+  refused.
+
+## Concerns for the controller
+
+1. **A lane 2 e2e line will fail: `tests/e2e/submissions.spec.ts:370`.**
+   - It expects the stip's "Send the client: … needs one more item: Voided business check" task after Ask the client.
+   - Asking is now the approval (§15.2, §15.3): an email with its reminders is queued and no task is made.
+   - Line 365 still passes, since it reads `OFFER_WORDS.asked`, whose words changed to "Added to the client's link, and the email to them is
+     on its way."
+   - `publishedDone` and `unsent` changed too; their e2e lines read the constants.
+   - No lane 1 edit to an e2e file was made. Lane 2 (F1-6b, or the merge) needs to change that line.
+2. **Three migrations, not one.** The brief asked for one, plus C440 to C442 in their own commits. Since a committed migration is never
+   edited, C440 and C442 got their own (`funding_f1_signed_stopped`, `funding_f1_stip_off_link`). Each re-creates `link_portal_view` from
+   the newest body.
+3. **C441 is open** (see above). It needs a decision on how the signed application's text is kept.
+4. **F1-10 needs a lane 1 read.**
+   - `linkView`'s offers (`OFFER_COLUMNS` and `OfferFigures` in `src/lib/vault/link.ts` and `offers.ts`) do not carry the new figures yet.
+   - Adding them to `OfferFigures` changes lane 2's component types, so I left it for a named step.
+5. **How `{stip}` is filled at send.**
+   - It is filled from the open stip requests whose key the message names. For two open title-only stips (both keyed `other` on the
+     link), one email lists both titles ("A menu, A letter").
+   - "Replaced" means: same deal and template, approved later, its items include this one's, and not cancelled.
+6. **The status update path is unchanged.**
+   - `sendStatusUpdate` keeps today's path through `queueClientMessage`, with no lender-hub requirement.
+   - `client_message_approve` also takes `status_update` (with the lender hub), for the Send dialog.
+7. **The link's checklist reminder task is unchanged.** `stip_ask_client` and `document_link_create` still make the "Documents still
+   missing: N of N" task (FC34), a staff reminder with no link, which §15.3 keeps.
+8. **Feat has moved.** origin feat is now at Merge F1-5b (6e302303); my work sits on eac10a93 plus the controller's ledger commits. The
+   merge will need a rebase.
