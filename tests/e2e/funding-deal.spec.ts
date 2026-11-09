@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openPhase, phase } from "./helpers";
+import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase, stepUp } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp } from "./users";
 
 // The funding deal page as a route, look C (F1-6a, spec §17.0, §17.1, §17.7), on today's data. This spec's own owner (every power, money
@@ -13,13 +14,35 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, seed
 // EN654) one moved to Matching with nothing on record (its passed stops) and one whose offer waits on items (the headline's link). Everything is
 // seeded as the superuser or the service role (no authorization is given, so nothing holds the client from being deleted). Screenshots at
 // 1440 and 390 px go to the ledger's design record (never staged).
-const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-6a";
+// F1-6b (spec §14.3, §15.2, §16.4, §17.1, C428, C429, C433, C455): the Missing band and its Send dialog with Cancel reminders, Review on the
+// reader (statements read as the worker saves them, never a model), the offers' new figures with the money rows for the money grant only,
+// the conditions to fund, the application's one record and a staff request a portal sign left live. Screenshots go to f1-6b.
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-6b";
 const CLIENT = "E2E Funding Deal Route";
 const emails = { owner: "e2e-route-owner@example.com", staff: "e2e-route-staff@example.com" };
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
 let clientId = 0;
-const deals = { documents: 0, offers: 0, funded: 0, lost: 0, passed: 0, waiting: 0 };
+const deals = { documents: 0, offers: 0, funded: 0, lost: 0, passed: 0, waiting: 0, apply: 0, signed: 0, review: 0, closing: 0 };
+const review = { docs: [] as number[], unread: 0, extra: 0, live: 0 };
+let ownerId = "";
+let docsLink = 0; // the Documents deal's first link
+// a stored bank statement (or contract) row of a deal: no file, as the reader's seeded reads need none
+const vaultRow = (dealId: number, cls: string, name: string) =>
+  localQuery<{ id: number }>(
+    `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path) select o.client_id, o.contact_id, o.id, '${cls}', '${name}', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/${randomUUID()}' from public.opportunities o where o.id = ${dealId} returning id`,
+  )[0]!.id;
+// a read the worker saved, with one period (deposits, non-sales deposits and an NSF date as given)
+const savedRead = (dealId: number, documentId: number, month: string, deposits: number, nsf: string | null) => {
+  const [read] = localQuery<{ id: number }>(
+    `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at) values (${clientId}, ${dealId}, ${documentId}, 'read', '${ownerId}', sha256(convert_to('${documentId}', 'UTF8')), 4, '{1,2,3,4}', now() - interval '1 day') returning id`,
+  );
+  const end = localQuery<{ d: string }>(`select (date '${month}-01' + interval '1 month' - interval '1 day')::date::text as d`)[0]!.d;
+  localQuery(
+    `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, beginning_cents, beginning_page, ending_cents, ending_page, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, non_sales_cents, non_sales_pages, balance_sum_cents, balance_days, balance_pages, lowest_balance_cents, nsf_dates, nsf_pages) values (${clientId}, ${read!.id}, ${dealId}, '1234', '${month}-01', '${end}', 1000000, 1, 1000000, 2, ${deposits}, 1, ${deposits}, 1, 600000, '{2}', ${30 * 1_285_000}, 30, '{2,3}', 200000, ${nsf ? `'{${nsf}}', '{3}'` : `'{}', '{}'`}) returning id`,
+  );
+  return read!.id;
+};
 let today = "";
 
 const DANA = { company: "Brightline Plumbing LLC (Demo)", contactFirst: "Dana", contactLast: "Whitfield" };
@@ -59,7 +82,7 @@ test.describe.serial("the funding deal page as a route", () => {
     const { active } = await seedFundingLenders(clientId);
     const { third } = await seedSubmissionLenders(clientId);
     const contact = (id: number) =>
-      localQuery(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${id} and c.id = o.contact_id returning c.id`);
+      localQuery<{ id: number }>(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${id} and c.id = o.contact_id returning c.id`);
 
     // Documents: a link asking for three items, one accepted, one received (a person must look), one still needed
     deals.documents = await seedDeal(clientId, { name: "Brightline working capital", stageKey: "docs_needed", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
@@ -71,10 +94,16 @@ test.describe.serial("the funding deal page as a route", () => {
       `insert into public.document_requests (client_id, link_id, kind, position, title, class, scope, status) values
         (${clientId}, ${link!.id}, 'document', 1, 'Bank statements', 'bank_statement', '{}', 'accepted'),
         (${clientId}, ${link!.id}, 'document', 2, 'Photo ID', 'identity', '{}', 'received'),
-        (${clientId}, ${link!.id}, 'document', 3, 'Voided business check', 'business_document', '{}', 'needed') returning id`,
+        (${clientId}, ${link!.id}, 'document', 3, 'Articles of organization', 'business_document', '{}', 'needed') returning id`,
+    );
+    // F1-6b: the catalogue's items they ask for (F1-2b), as a staff link made today records them
+    docsLink = link!.id;
+    localQuery(
+      `update public.document_requests r set item_key = case r.position when 1 then 'bank_statements' when 2 then 'owner_id' else 'articles' end, received_at = case r.position when 2 then now() - interval '1 day' end where r.link_id = ${link!.id} returning r.id`,
     );
 
-    // Offers: Example Capital's offer on Dana's link; Third Lender's recorded, waiting on two items asked of Dana
+    // Offers: Example Capital's offer on Dana's link (F1-6b: its factor and an APR estimate as numbers, beside its words); Third Lender's
+    // recorded, waiting on two items asked of Dana
     deals.offers = await seedDeal(clientId, {
       name: "Brightline expansion", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: { ...ASK, avg_monthly_deposits: 8_420_000, avg_daily_balance: 1_285_000, nsfs_90d: 2 }, ...DANA,
     });
@@ -86,9 +115,9 @@ test.describe.serial("the funding deal page as a route", () => {
     const harbor = submission(active, "offer");
     const bayview = submission(third, "stips_requested");
     localQuery(
-      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, holdback_text, expires_on, published_at) values
-        (${clientId}, ${deals.offers}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', 'None, fixed payment', current_date + 6, now() - interval '1 day'),
-        (${clientId}, ${deals.offers}, ${bayview}, 6500000, 5497500, 8970000, null, '10% of deposits', null, '1.38 factor', '10% of deposits', current_date + 8, null) returning id`,
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, holdback_text, expires_on, published_at, factor_rate, apr_bp, apr_basis) values
+        (${clientId}, ${deals.offers}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', 'None, fixed payment', current_date + 6, now() - interval '1 day', 1.32, 4599, 'estimate'),
+        (${clientId}, ${deals.offers}, ${bayview}, 6500000, 5497500, 8970000, null, '10% of deposits', null, '1.38 factor', '10% of deposits', current_date + 8, null, null, null, null) returning id`,
     );
     localQuery(
       `insert into public.submission_stips (client_id, submission_id, title, status) values (${clientId}, ${bayview}, 'Voided business check', 'asked_of_client'), (${clientId}, ${bayview}, 'Letter from the landlord', 'requested') returning id`,
@@ -119,6 +148,49 @@ test.describe.serial("the funding deal page as a route", () => {
       `insert into public.submission_stips (client_id, submission_id, title, status) values (${clientId}, ${held!.id}, 'Voided business check', 'asked_of_client'), (${clientId}, ${held!.id}, 'Letter from the landlord', 'requested') returning id`,
     );
 
+    ownerId = localQuery<{ id: string }>(`select id from auth.users where email = '${emails.owner}'`)[0]!.id;
+
+    // Apply (F1-6b): nothing signed; the headline sends the application from the header's ⋮
+    deals.apply = await seedDeal(clientId, { name: "Brightline new van", stageKey: "new_application", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    contact(deals.apply);
+
+    // Signed (C433, C428, C429): an application staff emailed on Nov 1 and still waiting, then Dana's own signature on other answers in the
+    // portal: the signing request is the record, and the emailed one is left live (it reminds every 3 days) for staff to void
+    deals.signed = await seedDeal(clientId, { name: "Brightline signed", stageKey: "new_application", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    const dana = contact(deals.signed)[0]!.id;
+    const request = (status: "sent" | "signed", sentBy: string | null) => {
+      const original = vaultRow(deals.signed, "contract", `application-${status === "sent" ? 1 : 2}.pdf`);
+      const signed = status === "signed" ? vaultRow(deals.signed, "contract", "application-3.pdf") : null;
+      const [r] = localQuery<{ id: number }>(
+        `insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count, purpose, status, sent_by, sent_at, signed_at, signed_document_id, signed_sha256) values (${clientId}, ${dana}, ${deals.signed}, 'Application for business funding', 'upload', ${original}, sha256(convert_to('${original}', 'UTF8')), 2, 'funding_application', '${status}', ${sentBy ? `'${sentBy}'` : "null"}, now() - interval '3 days', ${signed ? "now() - interval '1 day'" : "null"}, ${signed ?? "null"}, ${signed ? `sha256(convert_to('${signed}', 'UTF8'))` : "null"}) returning id`,
+      );
+      localQuery(
+        `insert into public.signing_signers (client_id, request_id, contact_id, name, email, token_hash, expires_at, status, signed_at, signed_name, method) values (${clientId}, ${r!.id}, ${dana}, 'Dana Whitfield', 'dana.whitfield@example.com', sha256(convert_to('${randomUUID()}', 'UTF8')), now() + interval '20 days', '${status}', ${status === "signed" ? "now() - interval '1 day', 'Dana Whitfield', 'typed'" : "null, null, null"}) returning id`,
+      );
+      return r!.id;
+    };
+    review.live = request("sent", ownerId);
+    request("signed", null);
+
+    // Review (F1-6b, §16.4): three statements read as the worker saves them (no model, no file), a fourth not read, one flag with its page
+    deals.review = await seedDeal(clientId, { name: "Brightline review", stageKey: "in_review", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    contact(deals.review);
+    review.docs = [1, 2, 3].map((n) => vaultRow(deals.review, "bank_statement", `statement-${n}.pdf`));
+    review.unread = vaultRow(deals.review, "bank_statement", "statement-4.pdf");
+    review.extra = vaultRow(deals.review, "bank_statement", "statement-5.pdf");
+    savedRead(deals.review, review.docs[0]!, "2026-08", 9_000_000, null);
+    const sep = savedRead(deals.review, review.docs[1]!, "2026-09", 9_000_000, "2026-09-14");
+    savedRead(deals.review, review.docs[2]!, "2026-10", 9_060_000, null);
+    localQuery(`insert into public.statement_flags (client_id, read_id, kind, page, detail) values (${clientId}, ${sep}, 'nsf_not_read', 3, 'Possible NSF line not read on page 3 (1 on the page, 0 listed).') returning id`);
+
+    // Closing (§14.2): Dana chose Example Capital, whose condition to fund is still open
+    deals.closing = await seedDeal(clientId, { name: "Brightline closing", stageKey: "closing", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    contact(deals.closing);
+    const [chosen] = localQuery<{ id: number }>(
+      `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deals.closing}, ${active}, 'Merchant cash advance', '{}', 'accepted', now() - interval '5 days') returning id`,
+    );
+    localQuery(`insert into public.submission_stips (client_id, submission_id, title, item_key, phase, status) values (${clientId}, ${chosen!.id}, 'A voided business check', 'voided_check', 'funding', 'requested') returning id`);
+
     for (const who of ["owner", "staff"] as const) {
       pages[who] = await (await browser.newContext()).newPage();
       await loginWithMfa(pages[who]!, people[who]);
@@ -133,9 +205,10 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Documents: the current phase is open, the one behind folds to a line with Open, the ones ahead say when they open", async () => {
     const page = await open("owner", deals.documents);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(DANA.company);
-    await expect(page.getByRole("heading", { level: 2, name: "1 document to go. Dana uploads next." })).toBeVisible();
-    await expect(page.getByRole("region", { name: "1 document to go. Dana uploads next." })).toContainText(`${DANA.company} asked for $60,000.`);
-    await expect(page.getByRole("link", { name: "Open documents" })).toHaveAttribute("href", "#phase-documents");
+    // F1-6b (§14.3): the six items every merchant cash advance needs; one accepted, one in to check, four to go
+    await expect(page.getByRole("heading", { level: 2, name: "4 documents to go. Dana uploads next." })).toBeVisible();
+    await expect(page.getByRole("region", { name: "4 documents to go. Dana uploads next." })).toContainText(`${DANA.company} asked for $60,000.`);
+    await expect(page.getByRole("link", { name: "Ask Dana" })).toHaveAttribute("href", "#missing");
     // the route: an ordered list, each stop's state named (§17.7)
     const route = page.getByRole("list", { name: "The file's route, phase 2 of 6" });
     await expect(route.getByRole("listitem")).toHaveCount(6);
@@ -144,7 +217,7 @@ test.describe.serial("the funding deal page as a route", () => {
 
     const documents = phase(page, "Documents");
     await expect(documents.getByRole("button", { name: /^(Open|Fold) Documents$/ })).toHaveCount(0); // the current phase is always open
-    await expect(documents).toContainText("1 of 3 accepted");
+    await expect(documents).toContainText("1 of 6 accepted");
     await expect(documents.getByRole("list", { name: "Documents asked for" })).toContainText("Photo ID");
     await expect(documents.getByRole("button", { name: "Accept Photo ID" })).toBeVisible(); // today's review, moved here
     await expect(documents.getByRole("region", { name: "Files on this deal" })).toBeVisible(); // the vault, moved here
@@ -210,12 +283,6 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(claimProblems(await page.getByRole("main").innerText())).toEqual([]);
     await noSideways(page);
     await axe(page);
-    await shot(page, "offers-1440");
-
-    await open("owner", deals.offers, 390);
-    await noSideways(page);
-    await axe(page);
-    await shot(page, "offers-390");
   });
 
   // 200% text (§17.7): the deal page's own content reflows inside the main column. The app's top bar is the shell's, not this page's: at
@@ -258,6 +325,7 @@ test.describe.serial("the funding deal page as a route", () => {
     const payload = await page.content();
     for (const value of ["To invoice", "expected_cents", "base_cents", MONEY_WORDS.invoiceTool]) expect(payload).not.toContain(value);
     await axe(page);
+    await shot(page, "funded-staff-1440"); // F1-6b: each phase with and without the money grant
   });
 
   test("Passed: a deal moved to Matching with nothing on record shows its passed stops, each saying how it was passed", async () => {
@@ -265,9 +333,9 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(await states(page)).toEqual(["passed", "passed", "passed", "current", "not yet", "not yet"]);
     const route = page.getByRole("list", { name: "The file's route, phase 4 of 6" });
     await expect(route).toContainText("Passed without a signed application");
-    await expect(route).toContainText("Passed with nothing asked");
+    await expect(route).toContainText("Passed with 0 of 6 accepted"); // F1-6b (§14.3): the six items every merchant cash advance needs
     await expect(route.locator('li[aria-current="step"]')).toContainText("Now"); // the current stop in words too (EN654 (b))
-    await expect(phase(page, "Documents")).toContainText("Passed with nothing asked");
+    await expect(phase(page, "Documents")).toContainText("Passed with 0 of 6 accepted");
     await noSideways(page);
     await axe(page);
     await shot(page, "passed-1440");
@@ -304,6 +372,224 @@ test.describe.serial("the funding deal page as a route", () => {
       await more.getByRole("button", { name: "Fold" }).click();
       await expect(page.getByRole("region", { name: "History", exact: true })).toBeHidden();
     }
+  });
+
+  // F1-6b (§17.1 item 3, §15.2): the Missing band; Ask and Remind open the Send dialog, whose Send is the approval; Cancel reminders
+  test("Missing: Ask opens the Send dialog, Send queues the approved email with its reminders, Cancel reminders stops them", async () => {
+    test.setTimeout(120_000); // several saves and reloads; the step-up waits for the next 30-second code
+    const page = await open("owner", deals.documents);
+    const band = page.getByRole("region", { name: "Missing · 5 items, all for the application" });
+    const cards = band.getByRole("list", { name: "Missing items" }).getByRole("listitem");
+    await expect(cards).toHaveCount(5);
+    await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
+    await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
+    await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · given on the online application");
+    await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+    await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
+
+    await band.getByRole("button", { name: "Ask Dana: The IRS letter with your EIN" }).click();
+    const dialog = page.getByRole("dialog", { name: "Ask Dana: The IRS letter with your EIN" });
+    await expect(dialog).toContainText("Dana Whitfield · dana.whitfield@example.com");
+    await expect(dialog).toContainText("Documents still missing: 1 of 1");
+    await expect(dialog).toContainText("You can upload them here: [your link]");
+    await expect(dialog.getByRole("checkbox", { name: "Remind by email on day 1, 3 and 7 until it is uploaded" })).toBeChecked();
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(page);
+    await shot(page, "send-dialog-1440");
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(band.getByRole("status")).toContainText("Sent for The IRS letter with your EIN. The email goes within the minute, and the reminders on day 1, 3 and 7");
+    const queued = localQuery<{ n: number; approval: string; keys: string }>(
+      `select count(*)::int as n, min(approval) as approval, min(item_keys::text) as keys from public.client_messages where opportunity_id = ${deals.documents} and template = 'documents_missing' and status = 'queued'`,
+    )[0]!;
+    expect(queued).toEqual({ n: 4, approval: "person", keys: "{ein_letter}" }); // now and day 1, 3, 7, a person's approval
+    await expect(page.getByRole("button", { name: "Remind: The IRS letter with your EIN" })).toBeVisible(); // asked on a link now
+
+    // Cancel reminders, from the header's ⋮
+    await page.getByRole("button", { name: /^More actions for / }).click();
+    await page.getByRole("menuitem", { name: "Cancel reminders" }).click();
+    const panel = await headerPanel(page, "Cancel reminders");
+    await expect(panel).toContainText("Documents needed: The IRS letter with your EIN");
+    await expect(panel).toContainText("4 still to go");
+    await panel.getByRole("button", { name: "Cancel reminders: Documents needed: The IRS letter with your EIN" }).click();
+    await expect(panel.getByRole("status")).toContainText("Cancelled 4 messages");
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deals.documents} and status = 'cancelled'`)[0]!.n).toBe(4);
+
+    // a refusal in its own words (FN010): the link that asks for the articles turned off after the page loaded (the new one stays), then Remind
+    await page.reload();
+    await hydrated(page);
+    localQuery(`update public.document_links set revoked_at = now() where id = ${docsLink} returning id`);
+    await page.getByRole("button", { name: "Remind: Articles of organization or incorporation" }).click();
+    const remind = page.getByRole("dialog", { name: "Remind Dana: Articles of organization or incorporation" });
+    await remind.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(remind.getByRole("alert")).toHaveText("No open link of this deal asks for these items. Ask for them on the client's link first.");
+    await remind.getByRole("button", { name: "Cancel" }).click();
+
+    await open("owner", deals.documents, 390);
+    await noSideways(page);
+    for (const button of await page.getByRole("region", { name: /^Missing · / }).getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await axe(page);
+    await shot(page, "missing-390");
+  });
+
+  // F1-6b (§16.1, §16.4, §16.5): Review on the reader, read by the worker's own save (never a model)
+  test("Review: five cards and six numbers with their pages; Confirm, a refusal after a newer read (FN008), Correct, Read statements", async () => {
+    test.setTimeout(120_000); // several saves and reloads; the step-up waits for the next 30-second code
+    const page = await open("owner", deals.review);
+    await expect(page.getByRole("heading", { level: 2, name: "Statements are in. Read them next." })).toBeVisible(); // statement-4 and 5 unread
+    const reviewPhase = phase(page, "Review");
+    await expect(reviewPhase).toContainText("$84,200true monthly revenue, Aug–Oct 2026");
+    await expect(reviewPhase).toContainText("Read from 3 statements. A person confirms each number before a lender sees it.");
+    await expect(reviewPhase).toContainText("6 to check · 0 of 6 confirmed");
+    const cards = reviewPhase.getByRole("list", { name: "What the statements say" }).getByRole("listitem");
+    await expect(cards).toHaveCount(5);
+    await expect(cards.nth(0)).toContainText("From pages 1–2 of statement-1.pdf, Aug 2026; pages 1–2 of statement-2.pdf, Sep 2026; pages 1–2 of statement-3.pdf, Oct 2026");
+    await expect(cards.nth(0)).toContainText("Leaves out $18,000 of deposits that are not sales");
+    await expect(cards.nth(2)).toContainText("Sep 14, 2026");
+    await expect(cards.nth(3)).toContainText("None found on pages 1–4 of statement-1.pdf; pages 1–4 of statement-2.pdf; pages 1–4 of statement-3.pdf");
+    await expect(reviewPhase.getByRole("region", { name: "Check this" })).toContainText("Possible NSF line not read on page 3");
+    await expect(reviewPhase.getByRole("button", { name: "Open page 3 of statement-2.pdf" })).toBeVisible();
+    expect(claimProblems(await reviewPhase.innerText())).toEqual([]);
+    expect(await reviewPhase.innerText()).not.toMatch(/\b(?:AI|Claude|Anthropic)\b/);
+    await noSideways(page);
+    await axe(page);
+    await shot(page, "review-1440");
+
+    // Confirm: the proposal as worked out on the server; the deal's field takes it
+    await reviewPhase.getByRole("button", { name: "Confirm Average: $84,200" }).click();
+    await expect(cards.nth(0)).toContainText(`Confirmed by ${emails.owner}, ${dayWords(today)}`);
+    await expect(reviewPhase).toContainText("5 to check · 1 of 6 confirmed");
+    expect(localQuery<{ v: number }>(`select (custom->>'avg_monthly_deposits')::bigint as v from public.opportunities where id = ${deals.review}`)[0]!.v).toBe(8_420_000);
+
+    // C455: a read saved after the page loaded refuses the next confirm with FN008, on the database's own clock
+    localQuery(
+      `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, read_at) values (${clientId}, ${deals.review}, ${review.extra}, 'read', '${ownerId}', sha256(convert_to('extra', 'UTF8')), 1, now()) returning id`,
+    );
+    await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
+    await expect(cards.nth(0).getByRole("alert")).toHaveText("This number changed since the page loaded. Check it again.");
+
+    // Correct, after a reload: another value with a note, recorded as corrected
+    await page.reload();
+    await hydrated(page);
+    const nsf = phase(page, "Review").getByRole("list", { name: "What the statements say" }).getByRole("listitem").nth(2);
+    await nsf.getByRole("button", { name: "Correct NSFs, last 90 days" }).click();
+    await nsf.getByLabel("The right number").fill("2");
+    await nsf.getByLabel("Why (optional)").fill("One more on the page the scan flagged");
+    await nsf.getByRole("button", { name: "Save the number" }).click();
+    await expect(nsf).toContainText(`Confirmed by ${emails.owner}, ${dayWords(today)} · corrected`);
+    expect(localQuery<{ v: number; c: boolean }>(`select value::int as v, corrected as c from public.statement_figures where opportunity_id = ${deals.review} and key = 'nsfs_90d'`)[0]).toEqual({ v: 2, c: true });
+
+    // Read statements: a vault open, so with a sign-in code older than 5 minutes a fresh code first; then the file waits to be read
+    await ageMfa(page, emails.owner);
+    await page.reload();
+    await hydrated(page);
+    const files = phase(page, "Review").getByRole("list", { name: "Bank statements on this deal" });
+    await phase(page, "Review").getByRole("button", { name: "Read statements" }).click();
+    const read = page.getByRole("dialog", { name: "Read 1 statement" });
+    await expect(read).toContainText("statement-4.pdf");
+    await read.getByRole("button", { name: "Read", exact: true }).click();
+    await stepUp(page, people.owner);
+    await expect(phase(page, "Review").getByRole("status").first()).toContainText("1 statement is waiting to be read.");
+    await expect(files.getByRole("listitem").filter({ hasText: "statement-4.pdf" })).toContainText("Waiting to be read");
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.vault_access_log where item_kind = 'document' and item_id = ${review.unread} and action = 'machine_read' and reason = 'review'`)[0]!.n).toBe(1);
+
+    await open("owner", deals.review, 390);
+    await noSideways(page);
+    await axe(page);
+    await shot(page, "review-390");
+  });
+
+  test("Review without the vault grant: no reads, no buttons, today's typed numbers", async () => {
+    const page = await open("staff", deals.review);
+    await expect(page.getByRole("button", { name: "Read statements" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Confirm / })).toHaveCount(0);
+    expect(await page.content()).not.toContain("statement-2.pdf, Sep 2026");
+  });
+
+  // F1-6b (§17.1 phase 5, §17.6 R5, R6): the new figures, number over text, and the locked money rows for the money grant only
+  test("Offers: the new figures as stated, the line under the cards, and the money rows only with the money grant", async () => {
+    const page = await open("owner", deals.offers);
+    const harbor = phase(page, "Offers").getByRole("article", { name: "Offer from Example Capital (Demo)" });
+    await expect(harbor).toContainText("Factor1.32as stated: 1.32 factor");
+    await expect(harbor).toContainText("APR estimate, as stated45.99%");
+    await expect(harbor).toContainText("Total cost (computed)$20,400 · $0.34 per $1");
+    const money = harbor.getByRole("definition").filter({ hasText: "No fee agreed" });
+    await expect(money).toHaveCount(1);
+    await expect(harbor).toContainText("Our commission$1,800estimate, 3 points"); // the seeded agreement's rule: 3% of the amount funded
+    await expect(phase(page, "Offers")).toContainText(
+      "Most cash: Example Capital (Demo), $58,800 · Lowest total cost: Example Capital (Demo), $0.34 per $1 · Fee and commission rows show only to people with money access.",
+    );
+    await shot(page, "offers-1440");
+    await open("owner", deals.offers, 390);
+    await noSideways(page);
+    await axe(page);
+    await shot(page, "offers-390");
+
+    const staff = await open("staff", deals.offers);
+    await expect(phase(staff, "Offers").getByRole("article", { name: "Offer from Example Capital (Demo)" })).toContainText("Factor1.32");
+    const payload = await staff.content();
+    for (const word of ["Our fee, as agreed", "Our commission", "No fee agreed"]) expect(payload).not.toContain(word); // absent, not blank
+    await expect(phase(staff, "Offers")).toContainText("Fee and commission rows show only to people with money access.");
+    await axe(staff);
+    await shot(staff, "offers-staff-1440");
+    await open("staff", deals.offers, 390);
+    await noSideways(staff);
+    await shot(staff, "offers-staff-390");
+  });
+
+  // F1-6b (§14.2, §17.1's table): the client chose; its condition to fund comes first at Closing
+  test("Closing: the conditions to fund, and the headline asks for them", async () => {
+    const page = await open("owner", deals.closing);
+    await expect(page.getByRole("heading", { level: 2, name: "Dana chose Example Capital (Demo). Clear 1 closing condition next." })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Ask Dana" })).toHaveAttribute("href", "#missing");
+    const conditions = phase(page, "Funded").getByRole("region", { name: "Conditions to fund" });
+    await expect(conditions).toContainText("A voided business check");
+    await expect(conditions).toContainText("Requested");
+    await expect(page.getByRole("region", { name: /^Missing · / }).getByRole("button", { name: "Ask Dana: A voided business check" })).toBeVisible(); // asked through its stip
+    await noSideways(page);
+    await axe(page);
+    await shot(page, "closing-1440");
+    await open("owner", deals.closing, 390);
+    await noSideways(page);
+    await axe(page);
+    await shot(page, "closing-390");
+  });
+
+  // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header
+  test("Apply: Send the application, from the headline to the header's panel", async () => {
+    const page = await open("owner", deals.apply);
+    await expect(page.getByRole("heading", { level: 2, name: "Application started. Dana signs next." })).toBeVisible();
+    const send = page.getByRole("region", { name: "Application started. Dana signs next." }).getByRole("link", { name: "Send the application", exact: true });
+    await expect(send).toHaveAttribute("href", "#panel-application");
+    await send.click();
+    const panel = await headerPanel(page, "Send the application to sign");
+    await expect(panel).toContainText("Not sent to sign yet.");
+    await expect(panel.getByRole("button", { name: "Send the application to sign" })).toBeVisible();
+    await noSideways(page);
+    await axe(page);
+    await shot(page, "apply-1440");
+    await open("owner", deals.apply, 390);
+    await noSideways(page);
+    await axe(page);
+    await shot(page, "apply-390");
+  });
+
+  // C433, C428, C429: the signing request is the record; a staff-emailed one a portal sign left live shows with Void; no Replace on it
+  test("Signed: the application's signing request is the record; the emailed one left live shows with Void, and has no Replace", async () => {
+    const page = await open("owner", deals.signed);
+    expect(await states(page)).toEqual(["done", "current", "not yet", "not yet", "not yet", "not yet"]); // signed: Apply proved, Documents next
+    const apply = await openPhase(page, "Apply");
+    const application = apply.getByRole("region", { name: "The application" });
+    await expect(application).toContainText(`Dana signed the application on ${dayWords(localDate(new Date(Date.now() - 86_400_000), "America/Chicago"))}.`);
+    await expect(application).toContainText("still waits for a signature and reminds Dana every 3 days");
+    await expect(application.getByRole("button", { name: "Void" })).toBeVisible();
+    await expect(application.getByRole("link", { name: "Sign again" })).toHaveAttribute("href", "#panel-application");
+    await shot(page, "signed-1440");
+
+    await page.goto(`/clients/${clientId}/documents/${review.live}`);
+    await hydrated(page);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application for business funding");
+    await expect(page.getByRole("button", { name: /^Replace signer/ })).toHaveCount(0); // the database refuses it (SG020)
   });
 
   test("Lost: the route greys out with no current stop, and the headline says why it closed", async () => {
