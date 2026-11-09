@@ -1,0 +1,1055 @@
+diff --git a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx
+index b71f014a..a2515115 100644
+--- a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx
++++ b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx
+@@ -31,7 +31,8 @@ import { SendForSignatureForm } from "@/components/send-for-signature-form";
+ import { SigningTable } from "@/components/signing-events";
+ import { StatusBadge } from "@/components/status-badge";
+ import { checklistOf } from "@/lib/checklists";
+-import { type AuthKind, givenGrants, inForce, isFundingPack } from "@/lib/funding/authorizations";
++import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authorizations";
++import { agreedFeeScope } from "@/components/funding/deal/offer-rows";
+ import { loadFundingConsents } from "@/lib/data/funding-consents";
+ import { fundingFooter } from "@/lib/funding/footer";
+ import { dealPeriods } from "@/lib/funding/statement-server";
+@@ -95,8 +96,9 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
+     kinds: [...new Set(rows(texts, "load the authorization texts").map((t) => t.kind as AuthKind))],
+     targets: rows(targets, "load the clients"),
+     grants: givenGrants(all, dealId),
+-    // F1-6b: the fee the client agreed (FX-0), the newest fee terms in force on this deal or on none; read for money holders only
+-    feeScope: all.filter((a) => a.kind === "fee_terms" && (a.opportunity_id === null || a.opportunity_id === dealId) && inForce(a, all)).sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))[0]?.scope ?? null,
++    // F1-6b: the fee the client agreed (FX-0) as Mark funded bills it, the contact's newest fee terms in force (fix round 1, M7); shown to
++    // money holders only
++    feeScope: agreedFeeScope(all),
+   };
+ }
+ 
+@@ -125,7 +127,7 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
+       ? Promise.all([
+           supabase.from("statement_reads").select("id, vault_document_id, status, error_code, requested_at, read_at, discarded_at, page_count").match({ ...mine, opportunity_id: dealId }).order("id"),
+           supabase.from("statement_flags").select("read_id, kind, page, detail, statement_reads!inner(opportunity_id)").match({ ...mine, "statement_reads.opportunity_id": dealId }).order("id"),
+-          supabase.from("statement_figures").select("key, value, corrected, note, confirmed_by, confirmed_at").match({ ...mine, opportunity_id: dealId }),
++          supabase.from("statement_figures").select("key, value, corrected, note, confirmed_by, confirmed_at, read_ids").match({ ...mine, opportunity_id: dealId }),
+           dealPeriods(supabase, dealId),
+         ])
+       : null,
+diff --git a/src/components/funding/deal/band.ts b/src/components/funding/deal/band.ts
+index 51b3dfc6..0719fad8 100644
+--- a/src/components/funding/deal/band.ts
++++ b/src/components/funding/deal/band.ts
+@@ -14,7 +14,25 @@ export type Ask =
+   | { kind: "stip"; stipId: number }
+   | { kind: "document"; key: string; title: string; class: VaultClass }
+   | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string };
+-export type BandCard = { id: string; title: string; line: string; ask: Ask | null };
++// `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link)
++export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null };
++// Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
++// email that counts them ("5 of 5"); never one link and one email chain per item
++export type AskAll = { documents: { key: string; title: string; class: VaultClass }[] };
++
++const GIVEN = ["received", "accepted", "done"];
++type LinkRow = { state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
++/**
++ * The requests the band and missingItems read (fix round 1, EN729, I2): every request of an open link; on a link turned off or expired,
++ * only the ones received, accepted or given, which are on the deal wherever they sit. One still waiting there is not asked any more: no
++ * Remind can reach it (the approval needs an open link that asks), so the item goes back to not asked and is asked again on a new link.
++ */
++export const bandRequests = (links: LinkRow[]): BandRequest[] =>
++  links.flatMap((l) =>
++    l.document_requests
++      .filter((q) => l.state === "active" || GIVEN.includes(q.status))
++      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null })),
++  );
+ 
+ const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+ const forWhom = (askedBy: (string | null)[]) => {
+@@ -23,7 +41,11 @@ const forWhom = (askedBy: (string | null)[]) => {
+ };
+ 
+ /** The band's heading and one card per item still missing (received ones too: a person accepts them); null when nothing is missing. */
+-export function missingBand(i: { first: string; missing: WantedItem[]; requests: BandRequest[]; stips: BandStip[]; timeZone: string; canAsk: boolean }): { heading: string; cards: BandCard[] } | null {
++export function missingBand(i: { first: string; missing: WantedItem[]; requests: BandRequest[]; stips: BandStip[]; timeZone: string; canAsk: boolean }): {
++  heading: string;
++  cards: BandCard[];
++  askAll: AskAll | null;
++} | null {
+   if (i.missing.length === 0) return null;
+   const day = (iso: string) => dayWords(localDate(new Date(iso), i.timeZone));
+   const parts = forWhom(i.missing.flatMap((m) => m.askedBy));
+@@ -33,7 +55,7 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+     const stips = i.stips.filter((s) => (item.stipId !== null ? s.id === item.stipId : s.itemKey === item.key));
+     // the requests that are this item's, as missing.ts matches them: a title-only stip by its own id, else by key or by its stips
+     const mine = i.requests.filter((r) => (item.stipId !== null ? r.stipId === item.stipId : r.itemKey === item.key || (r.stipId !== null && stips.some((s) => s.id === r.stipId))));
+-    const firstAsked = mine.map((r) => r.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
++    const firstAsked = mine.flatMap((r) => (r.createdAt ? [r.createdAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+     const lastIn = mine.flatMap((r) => (r.status === "received" && r.receivedAt ? [r.receivedAt] : [])).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+     const who = `for ${list(forWhom(item.askedBy))}`;
+     const due = item.dueOn ? [`due ${dayWords(item.dueOn)}`] : [];
+@@ -62,9 +84,16 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+             : known?.class // never the identity numbers: they have no class, and a staff link never asks for them
+               ? { kind: "document", key: item.key, title: item.title, class: known.class }
+               : null;
+-    return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask };
++    const note = ask?.kind === "remind" && ask.key === "other" ? "The email lists every open item from the lender on the link." : null;
++    return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note };
+   });
+-  return { heading, cards };
++  // the catalogue items are asked all together (I3): their cards hold no button of their own
++  const documents = cards.flatMap((c) => (c.ask?.kind === "document" ? [{ key: c.ask.key, title: c.ask.title, class: c.ask.class }] : []));
++  return {
++    heading,
++    cards: cards.map((c) => (c.ask?.kind === "document" ? { ...c, ask: null } : c)),
++    askAll: documents.length > 0 ? { documents } : null,
++  };
+ }
+ 
+ // ---------------------------------------------------------------- Cancel reminders
+diff --git a/src/components/funding/deal/facts.ts b/src/components/funding/deal/facts.ts
+index 35f5c706..10892fe9 100644
+--- a/src/components/funding/deal/facts.ts
++++ b/src/components/funding/deal/facts.ts
+@@ -88,8 +88,8 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
+         requests: asked,
+         submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
+       }),
+-      // F1-6b (§17.0): a number to check, or a flag while the six are not all confirmed (a person who confirmed them all has looked)
+-      review: i.statements !== null && (i.statements.toCheck > 0 || (i.statements.flags > 0 && i.statements.confirmed < 6)),
++      // F1-6b (§17.0): a number to check, or a flag nobody has looked at since the last confirmation (fix round 1, concern 4)
++      review: i.statements !== null && (i.statements.toCheck > 0 || i.statements.flags > 0),
+     },
+     facts: {
+       stageName: i.stage.name,
+diff --git a/src/components/funding/deal/funding-deal-view.tsx b/src/components/funding/deal/funding-deal-view.tsx
+index 85543dc9..b067c770 100644
+--- a/src/components/funding/deal/funding-deal-view.tsx
++++ b/src/components/funding/deal/funding-deal-view.tsx
+@@ -2,12 +2,12 @@ import { Banknote, CircleCheck, ClipboardCheck, FileSignature, Hourglass, Mail }
+ import type { ReactNode } from "react";
+ import { AppLink } from "@/components/app-link";
+ import { type Activity, Details } from "@/components/contact-sections";
+-import { type AppRequest, applicationSignedAt, leftLive, missingBand, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
++import { type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
+ import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
+ import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
+ import { MissingBand } from "@/components/funding/deal/missing-band";
+ import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms } from "@/components/funding/deal/offer-rows";
+-import { type ConfirmRow, type FlagRow, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
++import { type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+ import { ReviewPanel } from "@/components/funding/deal/review-panel";
+ import { FileSoFar } from "@/components/funding/deal/file-so-far";
+ import { FundingDeal, type PhaseView } from "@/components/funding/deal/funding-deal";
+@@ -140,9 +140,9 @@ export function FundingDealView(p: {
+   const lenderName = (id: number) => p.lenders.find((l) => l.id === id)?.name ?? "A lender";
+ 
+   const x = p.funding;
+-  const contactFirst = first;
+-  // F1-6b (§14.3): what the file needs, as the portal reads it: the product's items, each live lender's required items and every open stip
+-  const linkRequests = p.links.filter((l) => l.state !== "off").flatMap((l) => l.document_requests);
++  // F1-6b (§14.3): what the file needs, as the portal reads it: the product's items, each live lender's required items and every open stip.
++  // Fix round 1 (EN729, I2): from every link of the deal, a request still waiting only on an open link (bandRequests).
++  const asked = bandRequests(p.links);
+   const wanted = missingItems({
+     product: typeof custom.product === "string" ? custom.product : null,
+     submissions: p.submissions.map((s) => ({
+@@ -152,12 +152,12 @@ export function FundingDealView(p: {
+       requiredItems: (p.lenders.find((l) => l.id === s.lender_id)?.criteria ?? []).filter((c) => c.product === s.product).flatMap((c) => c.required_items),
+     })),
+     stips: (x?.stips ?? []).map((t) => ({ id: t.id, submissionId: t.submission_id, itemKey: t.item_key, title: t.title, phase: t.phase === "funding" ? "funding" : "underwriting", dueOn: t.due_on, status: t.status })),
+-    requests: linkRequests.map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status })),
++    requests: asked,
+   });
+   const band = missingBand({
+-    first: contactFirst,
++    first,
+     missing: wanted.missing,
+-    requests: linkRequests.map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? p.deal.createdAt, receivedAt: q.received_at ?? null })),
++    requests: asked,
+     stips: (x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status })),
+     timeZone,
+     canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
+@@ -173,8 +173,16 @@ export function FundingDealView(p: {
+   const reviewed = reader && proposal ? review({ proposal, periods: reader.periods, confirmations: reader.confirmations, reads: reader.reads, emails: x!.emails, first, timeZone }) : null;
+   const files = reader ? statementFiles(x!.documents, reader.reads, timeZone) : [];
+   const flags = reader && proposal ? reviewFlags(proposal, reader.flags, reader.reads, new Map(x!.documents.map((d) => [d.id, d.name]))) : [];
++  const proposed = (reader?.periods.length ?? 0) > 0;
+   const statements = reviewed
+-    ? { unread: files.filter((file) => file.state === "unread").length, toCheck: reader!.periods.length > 0 ? reviewed.toCheck : 0, confirmed: reviewed.confirmed, proposed: reader!.periods.length > 0, flags: flags.length }
++    ? {
++        unread: files.filter((file) => file.state === "unread").length,
++        toCheck: proposed ? reviewed.toCheck : 0,
++        toType: proposed ? reviewed.toType : 0,
++        confirmed: reviewed.confirmed,
++        proposed,
++        flags: flagsToLook(proposal!, reader!.flags, reader!.reads, reader!.confirmations), // the ones nobody has looked at (concern 4)
++      }
+     : null;
+ 
+   const { records, needs, proved, facts: f } = routeFacts({
+@@ -594,11 +602,13 @@ export function FundingDealView(p: {
+         programs: `/clients/${clientId}/funding/programs`,
+       }}
+       missing={
++        // while the deal is open: a funded or lost file asks nothing more (fix round 1, M6)
+         band &&
+-        current !== null && (
++        p.deal.status === "open" && (
+           <MissingBand
+             heading={band.heading}
+             cards={band.cards}
++            askAll={band.askAll}
+             to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email } : null}
+             business={p.clientName}
+             footer={x?.footer ?? null}
+diff --git a/src/components/funding/deal/missing-band.tsx b/src/components/funding/deal/missing-band.tsx
+index 3319ee0d..6abb032d 100644
+--- a/src/components/funding/deal/missing-band.tsx
++++ b/src/components/funding/deal/missing-band.tsx
+@@ -4,7 +4,7 @@ import { Bell, Send } from "lucide-react";
+ import { useRouter } from "next/navigation";
+ import { useRef, useState } from "react";
+ import { Modal, openModal } from "@/components/calendars/shared";
+-import type { Ask, BandCard } from "@/components/funding/deal/band";
++import type { AskAll, BandCard } from "@/components/funding/deal/band";
+ import { FormError } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { approveClientMessage } from "@/lib/actions/client-messages";
+@@ -14,15 +14,21 @@ import { FOOTER_MISSING } from "@/lib/funding/footer";
+ import { renderTemplate } from "@/lib/funding/templates";
+ 
+ const REMINDERS = "Remind by email on day 1, 3 and 7 until it is uploaded";
++// What the Send dialog sends: every catalogue item not asked yet, in one link and one email (fix round 1, EN729, I3), or one card's
++// lender condition (Ask) or item already asked (Remind)
++type Sending = { kind: "all"; documents: AskAll["documents"] } | { kind: "card"; card: BandCard };
+ 
+-// The Missing band (F1-6b, spec §17.1 item 3): every item the file still needs, one card each (three across at 1440, stacked on a phone),
+-// with Ask (not asked yet) or Remind (asked) opening the Send dialog (§15.2): the exact email (subject, body with "[your link]" where the
+-// link goes, and the footer), to whom, when, and the reminders on day 1, 3 and 7, on by default. Send is the person's approval: the
+-// database queues the email (client_message_approve) and the engine sends it with the link's own token. A refusal (FN003, FN010, "already
+-// sent") shows in the dialog in its own words. A card's line says where the item stands.
+-export function MissingBand({ heading, cards, to, business, footer, ids }: {
++// The Missing band (F1-6b, spec §17.1 item 3): every item the file still needs, one card each (three across at 1440, stacked on a phone).
++// The catalogue items not asked yet are asked together in one press, "Ask Dana for these 5 items" (§14.4: one press): one link that asks
++// for them all, one approval and one email that counts them, never a link and an email chain per item (fix round 1, I3). A lender's
++// condition not asked yet keeps its own Ask (its stip goes on the deal's open link), and an item already asked its own Remind. Each opens
++// the Send dialog (§15.2): the exact email (subject, body with "[your link]" where the link goes, and the footer), to whom, when, and the
++// reminders on day 1, 3 and 7, on by default. Send is the person's approval: the database queues the email (client_message_approve) and
++// the engine sends it with the link's own token. A refusal (FN003, FN010, "already sent") shows in the dialog in its own words.
++export function MissingBand({ heading, cards, askAll, to, business, footer, ids }: {
+   heading: string;
+   cards: BandCard[];
++  askAll: AskAll | null; // the catalogue items not asked yet
+   to: { first: string; name: string; email: string | null } | null; // the deal's contact; null: no contact, so nothing is asked
+   business: string; // the client's name, as the email says it
+   footer: string | null; // the funding footer the email ends with; null: no business address yet
+@@ -30,45 +36,59 @@ export function MissingBand({ heading, cards, to, business, footer, ids }: {
+ }) {
+   const router = useRouter();
+   const dialog = useRef<HTMLDialogElement>(null);
+-  const [card, setCard] = useState<BandCard | null>(null);
++  const [sending, setSending] = useState<Sending | null>(null);
+   const [reminders, setReminders] = useState(true);
+   const [busy, setBusy] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [status, setStatus] = useState("");
+   const who = to?.first || "the client";
++  const many = (n: number) => (n === 1 ? "this item" : `these ${n} items`);
+ 
++  const card = sending?.kind === "card" ? sending.card : null;
+   const ask = card?.ask ?? null;
+-  const template = ask === null ? null : ask.kind === "remind" ? ask.template : ask.kind === "stip" ? "stip_requested" : "documents_missing";
+-  const email = card && template ? renderTemplate(template, { first_name: to?.first || "there", business, link: "[your link]", missing: "1", total: "1", stip: card.title, count: "1" }) : null;
++  const n = sending?.kind === "all" ? sending.documents.length : 1;
++  const template = sending?.kind === "all" ? "documents_missing" : ask === null ? null : ask.kind === "remind" ? ask.template : ask.kind === "stip" ? "stip_requested" : "documents_missing";
++  // the counts the send fills from the link's items: the items this message names
++  const email =
++    sending && template
++      ? renderTemplate(template, { first_name: to?.first || "there", business, link: "[your link]", missing: String(n), total: String(n), stip: card?.title ?? "", count: "1" })
++      : null;
++  const title = sending?.kind === "all" ? `Ask ${who} for ${many(n)}` : card ? `${ask?.kind === "remind" ? "Remind" : "Ask"} ${who}: ${card.title}` : "Send";
+ 
+-  function open(next: BandCard) {
+-    setCard(next);
++  function open(next: Sending) {
++    setSending(next);
+     setReminders(true);
+     setError(null);
+     openModal(dialog);
+   }
+ 
+-  async function send(a: Ask) {
++  async function send(what: Sending) {
+     setBusy(true);
+     setError(null);
+-    const approve = (tpl: "documents_missing" | "stip_requested", key: string) => approveClientMessage({ opportunity_id: ids.opportunity, template: tpl, item_keys: [key], reminders });
+     try {
+       let unsent: string | null = null;
+-      if (a.kind === "stip") {
+-        const done = await askClientForStip({ stip_id: a.stipId, reminders });
++      if (what.kind === "all") {
++        // one staff link that asks for every item, then one email for all of them on that link (the approval finds the link that asks)
++        const made = await createDocumentLink({
++          client_id: ids.client,
++          contact_id: ids.contact!,
++          opportunity_id: ids.opportunity,
++          documents: what.documents.map((d) => ({ title: d.title, class: d.class, item_key: d.key })),
++          authorizations: [],
++        });
++        if (!made.ok) return setError(made.error);
++        const done = await approveClientMessage({ opportunity_id: ids.opportunity, template: "documents_missing", item_keys: what.documents.map((d) => d.key), reminders });
++        if (!done.ok) unsent = `The ${what.documents.length === 1 ? "item is" : "items are"} now asked on the client's link, but the email did not go: ${done.error} Use Remind to send it.`;
++      } else if (what.card.ask?.kind === "stip") {
++        const done = await askClientForStip({ stip_id: what.card.ask.stipId, reminders });
+         if (!done.ok) return setError(done.error);
+         unsent = done.data.unsent;
+-      } else if (a.kind === "document") {
+-        // a staff link that asks for the item, then the email for it on that link (the approval finds the link that asks)
+-        const made = await createDocumentLink({ client_id: ids.client, contact_id: ids.contact!, opportunity_id: ids.opportunity, documents: [{ title: a.title, class: a.class, item_key: a.key }], authorizations: [] });
+-        if (!made.ok) return setError(made.error);
+-        const done = await approve("documents_missing", a.key);
+-        if (!done.ok) unsent = `${a.title} is now asked on the client's link, but the email did not go: ${done.error} Use Remind to send it.`;
+-      } else {
+-        const done = await approve(a.template, a.key);
++      } else if (what.card.ask?.kind === "remind") {
++        const done = await approveClientMessage({ opportunity_id: ids.opportunity, template: what.card.ask.template, item_keys: [what.card.ask.key], reminders });
+         if (!done.ok) return setError(done.error);
+       }
+-      setStatus(unsent ?? `Sent for ${card!.title}. The email goes within the minute${reminders ? ", and the reminders on day 1, 3 and 7 until it is uploaded" : ""}.`);
++      const named = what.kind === "all" ? `${what.documents.length} ${what.documents.length === 1 ? "item" : "items"}` : what.card.title;
++      setStatus(unsent ?? `Sent for ${named}. The email goes within the minute${reminders ? ", and the reminders on day 1, 3 and 7 until it is uploaded" : ""}.`);
+       dialog.current?.close();
+       router.refresh();
+     } catch {
+@@ -80,9 +100,17 @@ export function MissingBand({ heading, cards, to, business, footer, ids }: {
+ 
+   return (
+     <section id="missing" aria-labelledby="missing-heading" className="mt-8 scroll-mt-24 max-md:mt-6">
+-      <h2 id="missing-heading" className="font-heading text-[1.375rem] leading-[1.875rem] font-medium">
+-        {heading}
+-      </h2>
++      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
++        <h2 id="missing-heading" className="font-heading text-[1.375rem] leading-[1.875rem] font-medium">
++          {heading}
++        </h2>
++        {askAll && to && (
++          <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "all", documents: askAll.documents })}>
++            <Send aria-hidden="true" />
++            {`Ask ${who} for ${many(askAll.documents.length)}`}
++          </Button>
++        )}
++      </div>
+       <p role="status" className="mt-1 text-sm empty:hidden">
+         {status}
+       </p>
+@@ -97,7 +125,7 @@ export function MissingBand({ heading, cards, to, business, footer, ids }: {
+                 variant={c.ask.kind === "remind" ? "outline" : "default"}
+                 aria-label={`${c.ask.kind === "remind" ? "Remind" : `Ask ${who}`}: ${c.title}`}
+                 className="mt-auto self-start max-md:h-11 max-md:w-full"
+-                onClick={() => open(c)}
++                onClick={() => open({ kind: "card", card: c })}
+               >
+                 {c.ask.kind === "remind" ? <Bell aria-hidden="true" /> : <Send aria-hidden="true" />}
+                 {c.ask.kind === "remind" ? "Remind" : `Ask ${who}`}
+@@ -106,8 +134,8 @@ export function MissingBand({ heading, cards, to, business, footer, ids }: {
+           </li>
+         ))}
+       </ul>
+-      <Modal dialog={dialog} title={card ? `${ask?.kind === "remind" ? "Remind" : "Ask"} ${who}: ${card.title}` : "Send"} busy={busy} wide>
+-        {card && ask && email && to && (
++      <Modal dialog={dialog} title={title} busy={busy} wide>
++        {sending && email && to && (
+           <div className="flex flex-col gap-4 px-5 pb-5 max-md:px-4">
+             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+               <dt className="text-muted-foreground">To</dt>
+@@ -117,10 +145,18 @@ export function MissingBand({ heading, cards, to, business, footer, ids }: {
+               <dt className="text-muted-foreground">Subject</dt>
+               <dd className="break-words">{email.subject}</dd>
+             </dl>
++            {sending.kind === "all" && (
++              <ul aria-label="The items asked" className="list-disc pl-5 text-sm">
++                {sending.documents.map((d) => (
++                  <li key={d.key}>{d.title}</li>
++                ))}
++              </ul>
++            )}
+             <div className="rounded-md border bg-surface-2 px-4 py-3 text-sm whitespace-pre-line break-words">
+               {email.body}
+               {footer ? `\n\n${footer}` : ""}
+             </div>
++            {card?.note && <p className="meta">{card.note}</p>}
+             {!footer && <p className="meta">{FOOTER_MISSING}</p>}
+             <label className="flex min-h-6 items-start gap-2 text-sm">
+               <input type="checkbox" className="mt-1" checked={reminders} onChange={(e) => setReminders(e.target.checked)} />
+@@ -132,7 +168,7 @@ export function MissingBand({ heading, cards, to, business, footer, ids }: {
+               <Button type="button" variant="outline" disabled={busy} className="max-md:h-11" onClick={() => dialog.current?.close()}>
+                 Cancel
+               </Button>
+-              <Button type="button" disabled={busy} className="max-md:h-11" onClick={() => void send(ask)}>
++              <Button type="button" disabled={busy} className="max-md:h-11" onClick={() => void send(sending)}>
+                 <Send aria-hidden="true" />
+                 Send
+               </Button>
+diff --git a/src/components/funding/deal/offer-rows.ts b/src/components/funding/deal/offer-rows.ts
+index 5ce51234..05afa594 100644
+--- a/src/components/funding/deal/offer-rows.ts
++++ b/src/components/funding/deal/offer-rows.ts
+@@ -1,6 +1,7 @@
+ // An offer card's rows on the funding deal page (F1-6b, spec §17.1 phase 5, §17.6 R5, R6, §18.2): each figure as the lender states it, a
+ // number over the lender's own words ("as stated", M9), the total cost computed with its cost per $1, one line for what the lender leaves
+ // out, and for money-grant holders only the fee as agreed and the commission estimate (the view leaves both out for anyone else). Pure.
++import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
+ import { feeCents } from "@/lib/funding/money";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+ import { commissionEstimate, computedTotalCost, costPerDollar, numberOverText, type OfferFigures } from "@/lib/funding/offers";
+@@ -63,6 +64,15 @@ export function feeTerms(scope: unknown): FeeTerms | null {
+   return null;
+ }
+ 
++/**
++ * The fee terms Mark funded bills (fix round 1, M7): private.authorization_in_force's pick, the contact's newest fee terms grant in force
++ * on any of its deals (captured last, then the higher id); null when none is.
++ */
++export function agreedFeeScope(rows: (AuthorizationRow & { scope: unknown })[]): unknown {
++  const live = rows.filter((a) => a.kind === "fee_terms" && inForce(a, rows));
++  return live.sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at) || b.id - a.id)[0]?.scope ?? null;
++}
++
+ /** "Our fee, as agreed": the agreed fee worked out on this offer (a percent of its amount, or of what it pays out), or the amount agreed. */
+ export function feeRow(terms: FeeTerms | null, f: Pick<CardFigures, "amount_cents" | "net_disbursed_cents">): CardRow {
+   const label = "Our fee, as agreed";
+diff --git a/src/components/funding/deal/review-panel.tsx b/src/components/funding/deal/review-panel.tsx
+index 444c6396..ceee20d9 100644
+--- a/src/components/funding/deal/review-panel.tsx
++++ b/src/components/funding/deal/review-panel.tsx
+@@ -202,7 +202,11 @@ function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityI
+     setError(null);
+     try {
+       const done = await confirmStatementFigure({ opportunity_id: opportunityId, key: n.key, value, note, seen_at: seenAt! });
+-      if (!done.ok) return setError(done.fieldErrors?.value ?? done.error);
++      if (!done.ok) {
++        setError(done.fieldErrors?.value ?? done.error);
++        router.refresh(); // FN008: the page loads the new number and its time, so the next press can work (fix round 1, M3)
++        return;
++      }
+       setCorrecting(false);
+       router.refresh();
+     } catch {
+diff --git a/src/components/funding/deal/review.ts b/src/components/funding/deal/review.ts
+index f817523c..a7ee6fce 100644
+--- a/src/components/funding/deal/review.ts
++++ b/src/components/funding/deal/review.ts
+@@ -2,15 +2,16 @@
+ // on every load, each with its source pages (a count with nothing found names the pages scanned), and whether a person confirmed it, it
+ // needs a check, or a newer read changed it; the statements' files and their reads; the "Check this" flags with the page to open. Pure:
+ // the page loads the rows (only a vault-grant holder reads any, G1). Staff words, no tool names.
+-import { CODE_MESSAGES } from "@/lib/actions/common";
++import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): this file is the server view's only
+ import { dayWords } from "@/lib/format";
+ import { cap, money } from "@/lib/funding/headline";
+-import { type FigureKey, type Proposal, pageRanges, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
++import { type FigureKey, type Proposal, pageRanges, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
+ import { localDate } from "@/lib/time";
+ 
+ export type ReadRow = { id: number; vault_document_id: number; status: string; error_code: string | null; requested_at: string; read_at: string | null; discarded_at: string | null; page_count: number | null };
+ export type FlagRow = { read_id: number; kind: string; page: number | null; detail: string };
+-export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string };
++// read_ids: the reads saved on the deal when the number was confirmed (statement_figure_confirm)
++export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string; read_ids: number[] };
+ export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "changed"; words: string } | { kind: "none" };
+ export type ReviewNumber = { key: FigureKey; label: string; value: string; proposed: number | null; input: "money" | "count"; source: string | null; detail: string[]; state: NumberState };
+ export type ReviewCard = { id: string; title: string; numbers: ReviewNumber[] };
+@@ -50,6 +51,17 @@ export function statementFiles(files: { id: number; name: string }[], reads: Rea
+   });
+ }
+ 
++/**
++ * The flags nobody has looked at yet (fix round 1, concern 4): every flag before any number is confirmed; after a confirmation, only the
++ * flags of reads saved later, and the ones across files (which such a read can change). Review needs a person while there is one.
++ */
++export function flagsToLook(p: Proposal, rows: FlagRow[], reads: ReadRow[], confirmations: ConfirmRow[]): number {
++  const saved = reads.filter((r) => r.status === "read" && r.read_at !== null);
++  const lastLook = confirmations.reduce<number | null>((t, c) => (t === null || time(c.confirmed_at) > t ? time(c.confirmed_at) : t), null);
++  const fresh = lastLook === null ? saved : saved.filter((r) => time(r.read_at!) > lastLook);
++  return rows.filter((f) => fresh.some((r) => r.id === f.read_id)).length + (fresh.length > 0 ? p.flags.length : 0);
++}
++
+ /** The flags to check: each read's own (with its page to open in its file), then the ones across files. */
+ export function reviewFlags(p: Proposal, rows: FlagRow[], reads: ReadRow[], names: Map<number, string>): { detail: string; open: { documentId: number; file: string; page: number } | null }[] {
+   const own = rows.flatMap((f) => {
+@@ -63,7 +75,8 @@ export function reviewFlags(p: Proposal, rows: FlagRow[], reads: ReadRow[], name
+ 
+ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirmations: ConfirmRow[]; reads: ReadRow[]; emails: Map<string, string>; first: string; timeZone: string }): {
+   cards: ReviewCard[];
+-  toCheck: number;
++  toCheck: number; // every number not confirmed (M4)
++  toType: number; // of those, the ones with no number from the statements: Correct types them
+   confirmed: number;
+   status: string;
+   sentence: string;
+@@ -90,19 +103,25 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
+     ],
+     lowest_monthly_deposits: p.figures.lowest_monthly_deposits.sources[0] ? [month(p.figures.lowest_monthly_deposits.sources[0].month)] : [],
+     avg_daily_balance: statements(p.figures.avg_daily_balance.periods),
+-    nsfs_90d: [...counted(datesIn((q) => q.nsf_dates)), ...days(p.figures.nsfs_90d.days)],
+-    negative_days_90d: [...counted(datesIn((q) => q.negative_dates)), ...days(p.figures.negative_days_90d.days), ...noText],
++    // the pages with no text layer, where the scan counts lines: NSFs and lender payments (M5)
++    nsfs_90d: [...counted(datesIn((q) => q.nsf_dates)), ...days(p.figures.nsfs_90d.days), ...noText],
++    negative_days_90d: [...counted(datesIn((q) => q.negative_dates)), ...days(p.figures.negative_days_90d.days)],
+     positions: [
+       ...p.open_positions.map((o) => `${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} to ${o.payee}`),
+       ...p.stacking.map((s) => `Possible stacking: a new position started ${dayWords(s.first_date)}`),
++      ...noText,
+     ],
+   };
+-  const changedAfter = (at: string) => i.reads.some((r) => (r.read_at !== null && time(r.read_at) > time(at)) || (r.discarded_at !== null && time(r.discarded_at) > time(at)));
++  // fix round 1 (M2): a number changed only when the reads it rests on changed (a read saved or discarded since, read_ids), and the
++  // proposal moved with them: from the confirmed value, or, for a corrected one, from what the reads behind it proposed then
++  const now = i.reads.filter((r) => r.status === "read").map((r) => r.id).sort((a, b) => a - b);
++  const sameReads = (ids: number[]) => ids.length === now.length && [...ids].sort((a, b) => a - b).every((id, n) => id === now[n]);
++  const proposedThen = (key: FigureKey, ids: number[]) => proposeFigures(periods.filter((q) => ids.includes(q.read_id))).figures[key].value;
+   const number = (key: FigureKey, label: string): ReviewNumber => {
+     const figure = p.figures[key];
+     const proposed = figure.value;
+     const c = i.confirmations.find((x) => x.key === key);
+-    const changed = c !== undefined && proposed !== null && proposed !== c.value && changedAfter(c.confirmed_at);
++    const changed = c !== undefined && proposed !== null && !sameReads(c.read_ids) && proposed !== (c.corrected ? proposedThen(key, c.read_ids) : c.value);
+     const state: NumberState =
+       c === undefined
+         ? proposed === null ? { kind: "none" } : { kind: "check" }
+@@ -131,8 +150,9 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
+     { id: "positions", title: "Existing advances", numbers: [number("positions", "Open advances")] },
+   ];
+   const all = cards.flatMap((c) => c.numbers);
+-  const toCheck = all.filter((n) => n.state.kind === "check" || n.state.kind === "changed").length;
+   const confirmed = all.filter((n) => n.state.kind === "confirmed").length;
++  const toCheck = all.length - confirmed;
++  const toType = all.filter((n) => n.state.kind === "none").length;
+   const read = new Set(periods.map((q) => q.read_id)).size;
+   const Who = cap(i.first || "the client");
+   const revenue = all[0]!;
+@@ -143,6 +163,7 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
+   return {
+     cards,
+     toCheck,
++    toType,
+     confirmed,
+     status: `${toCheck} to check · ${confirmed} of 6 confirmed`,
+     sentence: [
+diff --git a/src/lib/ai/statement.ts b/src/lib/ai/statement.ts
+index e3d30b7b..2f5bc046 100644
+--- a/src/lib/ai/statement.ts
++++ b/src/lib/ai/statement.ts
+@@ -207,9 +207,11 @@ export function timeoutUsage(pageCount: number, model: StatementModel = STATEMEN
+ }
+ 
+ // F1-6b C456 (the F1-3b review's M4): a connection that never opened reached no one, so nothing is billed and no estimate is added (an
+-// outage cannot use up the monthly limit): refused, no such host, the name not resolved, unreachable, or the connect itself timing out.
+-// The codes are Node's and undici's, found anywhere down the error's causes (the SDK wraps fetch's "fetch failed").
+-const NEVER_OPENED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
++// outage cannot use up the monthly limit): refused, no such host, the name not resolved, or unreachable. The codes are Node's, found
++// anywhere down the error's causes (the SDK wraps fetch's "fetch failed").
++// shortcut: a connect timeout still charges the estimate (the SDK throws it as APIConnectionTimeoutError and drops its cause, fix round 1
++// M1); upgrade with our own fetch or dispatcher if outages eat the limit
++const NEVER_OPENED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
+ function neverOpened(error: unknown): boolean {
+   for (let e = error, depth = 0; typeof e === "object" && e !== null && depth < 5; e = (e as { cause?: unknown }).cause, depth += 1) {
+     const code = (e as { code?: unknown }).code;
+diff --git a/src/lib/funding/headline.ts b/src/lib/funding/headline.ts
+index 0a08613d..0a54bd26 100644
+--- a/src/lib/funding/headline.ts
++++ b/src/lib/funding/headline.ts
+@@ -18,7 +18,9 @@ export type HeadlineOffer = {
+ 
+ // The reader's numbers for the headline and the route (F1-6b): statements on the deal not read, numbers with a proposal still to check (or
+ // changed since confirmed), numbers confirmed, whether any read proposed numbers, and the "Check this" flags.
+-export type ReaderFacts = { unread: number; toCheck: number; confirmed: number; proposed: boolean; flags: number };
++// Fix round 1 (M4, concern 4): `toCheck` is every number not confirmed, `toType` those with no number from the statements; `flags` the ones
++// nobody has looked at since the last confirmation.
++export type ReaderFacts = { unread: number; toCheck: number; toType: number; confirmed: number; proposed: boolean; flags: number };
+ 
+ export type HeadlineFacts = {
+   phase: Phase | null; // dealPhase; null: lost
+@@ -151,7 +153,10 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
+   if (f.phase === "review") {
+     if (f.statements?.proposed)
+       return f.statements.toCheck > 0
+-        ? [["Statements read.", `Confirm ${counted(f.statements.toCheck, "number")} next.`], [{ key: "review", label: "Review the numbers" }]]
++        ? [
++            ["Statements read.", `${f.statements.toCheck === f.statements.toType ? "Type" : "Confirm"} ${counted(f.statements.toCheck, "number")} next.`],
++            [{ key: "review", label: "Review the numbers" }],
++          ]
+         : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
+     if (f.numbers === null) return [["Readiness review.", "Work through the checklist next."], [{ key: "review", label: "Open the checklist" }]];
+     const left = f.numbers.total - f.numbers.typed;
+diff --git a/src/lib/funding/statements.ts b/src/lib/funding/statements.ts
+index 4922b720..072762db 100644
+--- a/src/lib/funding/statements.ts
++++ b/src/lib/funding/statements.ts
+@@ -9,7 +9,7 @@
+ //   their windows (D49), and the flags across files;
+ // - readFailureWords: the plain words for a 413 or a PDF too dense to read.
+ import type { ReadPeriod, StatementAnswer } from "@/lib/ai/statement";
+-import { CODE_MESSAGES } from "@/lib/actions/common";
++import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): keep this file out of client components
+ import { dayWords } from "@/lib/format";
+ import { formatMoney } from "@/lib/money";
+ import { DAY_MS } from "@/lib/time";
+diff --git a/tests/e2e/funding-deal.spec.ts b/tests/e2e/funding-deal.spec.ts
+index 2ae82472..67bf0d27 100644
+--- a/tests/e2e/funding-deal.spec.ts
++++ b/tests/e2e/funding-deal.spec.ts
+@@ -23,7 +23,7 @@ const emails = { owner: "e2e-route-owner@example.com", staff: "e2e-route-staff@e
+ const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
+ const pages: Partial<Record<keyof typeof emails, Page>> = {};
+ let clientId = 0;
+-const deals = { documents: 0, offers: 0, funded: 0, lost: 0, passed: 0, waiting: 0, apply: 0, signed: 0, review: 0, closing: 0 };
++const deals = { documents: 0, offers: 0, funded: 0, lost: 0, passed: 0, waiting: 0, apply: 0, signed: 0, review: 0, closing: 0, fresh: 0 };
+ const review = { docs: [] as number[], unread: 0, extra: 0, live: 0 };
+ let ownerId = "";
+ let docsLink = 0; // the Documents deal's first link
+@@ -150,6 +150,10 @@ test.describe.serial("the funding deal page as a route", () => {
+ 
+     ownerId = localQuery<{ id: string }>(`select id from auth.users where email = '${emails.owner}'`)[0]!.id;
+ 
++    // Fresh (fix round 1, I3): staff-entered in Docs Needed, nothing asked yet
++    deals.fresh = await seedDeal(clientId, { name: "Brightline fresh", stageKey: "docs_needed", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
++    contact(deals.fresh);
++
+     // Apply (F1-6b): nothing signed; the headline sends the application from the header's ⋮
+     deals.apply = await seedDeal(clientId, { name: "Brightline new van", stageKey: "new_application", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+     contact(deals.apply);
+@@ -308,6 +312,7 @@ test.describe.serial("the funding deal page as a route", () => {
+     expect(await states(page)).toEqual(["passed", "passed", "passed", "passed", "passed", "done"]); // a direct deal: only Funded on record
+     const money = phase(page, "Funded").getByRole("region", { name: MONEY_WORDS.section });
+     await expect(money).toContainText("StatusTo invoice");
++    await expect(page.getByRole("region", { name: /^Missing · / })).toHaveCount(0); // a funded file asks nothing more (fix round 1, M6)
+     await noSideways(page);
+     await axe(page);
+     await shot(page, "funded-1440");
+@@ -375,22 +380,23 @@ test.describe.serial("the funding deal page as a route", () => {
+   });
+ 
+   // F1-6b (§17.1 item 3, §15.2): the Missing band; Ask and Remind open the Send dialog, whose Send is the approval; Cancel reminders
+-  test("Missing: Ask opens the Send dialog, Send queues the approved email with its reminders, Cancel reminders stops them", async () => {
+-    test.setTimeout(120_000); // several saves and reloads; the step-up waits for the next 30-second code
+-    const page = await open("owner", deals.documents);
+-    const band = page.getByRole("region", { name: "Missing · 5 items, all for the application" });
+-    const cards = band.getByRole("list", { name: "Missing items" }).getByRole("listitem");
+-    await expect(cards).toHaveCount(5);
+-    await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
+-    await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
+-    await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · given on the online application");
+-    await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+-    await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
+-
+-    await band.getByRole("button", { name: "Ask Dana: The IRS letter with your EIN" }).click();
+-    const dialog = page.getByRole("dialog", { name: "Ask Dana: The IRS letter with your EIN" });
++  test("Missing: one Ask for every item not asked yet makes one link and one email chain; Remind; Cancel reminders; the links that count", async () => {
++    test.setTimeout(120_000); // several saves and reloads
++    // a staff-entered file with nothing asked: its five catalogue items are asked in one press (fix round 1, EN729, I3)
++    const page = await open("owner", deals.fresh);
++    const fresh = page.getByRole("region", { name: "Missing · 6 items, all for the application" });
++    await expect(fresh.getByRole("button", { name: /^Ask Dana: / })).toHaveCount(0); // no Ask per catalogue item
++    await fresh.getByRole("button", { name: "Ask Dana for these 5 items" }).click();
++    const dialog = page.getByRole("dialog", { name: "Ask Dana for these 5 items" });
+     await expect(dialog).toContainText("Dana Whitfield · dana.whitfield@example.com");
+-    await expect(dialog).toContainText("Documents still missing: 1 of 1");
++    await expect(dialog).toContainText("Documents still missing: 5 of 5");
++    await expect(dialog.getByRole("list", { name: "The items asked" }).getByRole("listitem")).toHaveText([
++      "Business bank statements, last 3 months, all pages",
++      "A photo ID for each owner",
++      "Articles of organization or incorporation",
++      "The IRS letter with your EIN",
++      "Operating agreement",
++    ]);
+     await expect(dialog).toContainText("You can upload them here: [your link]");
+     await expect(dialog.getByRole("checkbox", { name: "Remind by email on day 1, 3 and 7 until it is uploaded" })).toBeChecked();
+     expect(claimProblems(await dialog.innerText())).toEqual([]);
+@@ -398,22 +404,43 @@ test.describe.serial("the funding deal page as a route", () => {
+     await shot(page, "send-dialog-1440");
+     await dialog.getByRole("button", { name: "Send", exact: true }).click();
+     await expect(dialog).toBeHidden();
+-    await expect(band.getByRole("status")).toContainText("Sent for The IRS letter with your EIN. The email goes within the minute, and the reminders on day 1, 3 and 7");
+-    const queued = localQuery<{ n: number; approval: string; keys: string }>(
+-      `select count(*)::int as n, min(approval) as approval, min(item_keys::text) as keys from public.client_messages where opportunity_id = ${deals.documents} and template = 'documents_missing' and status = 'queued'`,
++    await expect(fresh.getByRole("status")).toContainText("Sent for 5 items. The email goes within the minute, and the reminders on day 1, 3 and 7");
++    // one link asking for the five, one approval: four messages (now and day 1, 3, 7) on that link, each naming all five
++    const links = localQuery<{ id: number; n: number }>(
++      `select l.id, (select count(*)::int from public.document_requests q where q.link_id = l.id) as n from public.document_links l where l.opportunity_id = ${deals.fresh}`,
++    );
++    expect(links.map((l) => l.n)).toEqual([5]);
++    const chain = localQuery<{ n: number; links: number; keys: number; approval: string }>(
++      `select count(*)::int as n, count(distinct link_id)::int as links, min(cardinality(item_keys))::int as keys, min(approval) as approval from public.client_messages where opportunity_id = ${deals.fresh} and template = 'documents_missing' and status = 'queued'`,
+     )[0]!;
+-    expect(queued).toEqual({ n: 4, approval: "person", keys: "{ein_letter}" }); // now and day 1, 3, 7, a person's approval
+-    await expect(page.getByRole("button", { name: "Remind: The IRS letter with your EIN" })).toBeVisible(); // asked on a link now
++    expect(chain).toEqual({ n: 4, links: 1, keys: 5, approval: "person" });
++    await expect(fresh.getByRole("button", { name: /^Remind: / })).toHaveCount(5); // each asked on the link now
+ 
+     // Cancel reminders, from the header's ⋮
+     await page.getByRole("button", { name: /^More actions for / }).click();
+     await page.getByRole("menuitem", { name: "Cancel reminders" }).click();
+     const panel = await headerPanel(page, "Cancel reminders");
+-    await expect(panel).toContainText("Documents needed: The IRS letter with your EIN");
++    await expect(panel).toContainText("Documents needed: Business bank statements, last 3 months, all pages, A photo ID for each owner");
+     await expect(panel).toContainText("4 still to go");
+-    await panel.getByRole("button", { name: "Cancel reminders: Documents needed: The IRS letter with your EIN" }).click();
++    await panel.getByRole("button", { name: /^Cancel reminders: Documents needed: / }).click();
+     await expect(panel.getByRole("status")).toContainText("Cancelled 4 messages");
+-    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deals.documents} and status = 'cancelled'`)[0]!.n).toBe(4);
++    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deals.fresh} and status = 'cancelled'`)[0]!.n).toBe(4);
++
++    // the Documents deal: one received (no button), the identity numbers (never on a staff link), one asked (Remind), two to ask together
++    await open("owner", deals.documents);
++    const band = page.getByRole("region", { name: "Missing · 5 items, all for the application" });
++    const cards = band.getByRole("list", { name: "Missing items" }).getByRole("listitem");
++    await expect(cards).toHaveCount(5);
++    await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
++    await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
++    await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · given on the online application");
++    await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
++    await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
++    await band.getByRole("button", { name: "Ask Dana for these 2 items" }).click();
++    const two = page.getByRole("dialog", { name: "Ask Dana for these 2 items" });
++    await expect(two).toContainText("Documents still missing: 2 of 2");
++    await two.getByRole("button", { name: "Send", exact: true }).click();
++    await expect(two).toBeHidden();
+ 
+     // a refusal in its own words (FN010): the link that asks for the articles turned off after the page loaded (the new one stays), then Remind
+     await page.reload();
+@@ -425,6 +452,16 @@ test.describe.serial("the funding deal page as a route", () => {
+     await expect(remind.getByRole("alert")).toHaveText("No open link of this deal asks for these items. Ask for them on the client's link first.");
+     await remind.getByRole("button", { name: "Cancel" }).click();
+ 
++    // fix round 1 (I2): with that link off, its accepted bank statements stay accepted and its received photo ID stays received; the
++    // articles asked only there go back to not asked, to ask again (never a Remind the database refuses)
++    await page.reload();
++    await hydrated(page);
++    await expect(cards.filter({ hasText: "Business bank statements" })).toHaveCount(0);
++    await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
++    await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText("Not asked yet");
++    await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toHaveCount(0);
++    await expect(band.getByRole("button", { name: "Ask Dana for this item" })).toBeVisible();
++
+     await open("owner", deals.documents, 390);
+     await noSideways(page);
+     for (const button of await page.getByRole("region", { name: /^Missing · / }).getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+@@ -467,6 +504,11 @@ test.describe.serial("the funding deal page as a route", () => {
+     );
+     await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
+     await expect(cards.nth(0).getByRole("alert")).toHaveText("This number changed since the page loaded. Check it again.");
++    // fix round 1 (M3): the refusal loaded the page again (the new read and its time), so the same press now works, with no reload
++    await expect(async () => {
++      await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
++      await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(2, { timeout: 2_000 }); // the average and the lowest month
++    }).toPass({ timeout: 15_000 });
+ 
+     // Correct, after a reload: another value with a note, recorded as corrected
+     await page.reload();
+diff --git a/tests/unit/ai/statement.test.ts b/tests/unit/ai/statement.test.ts
+index 34863508..09a6fe6d 100644
+--- a/tests/unit/ai/statement.test.ts
++++ b/tests/unit/ai/statement.test.ts
+@@ -1,7 +1,7 @@
+ // Task F1-3a (funding spec §16.3, §16.6, §16.7, §21): the reader's call with a mocked client (no key, no network): its request, the
+ // reader's own block rule, the output checks, every failure with its cost kept, and the billed estimate for a call with no answer (M8).
+ import type Anthropic from "@anthropic-ai/sdk";
+-import { APIConnectionError, APIError, APIUserAbortError } from "@anthropic-ai/sdk";
++import { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from "@anthropic-ai/sdk";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { aiCostMicrocents } from "@/lib/ai/prices";
+ import {
+@@ -274,13 +274,14 @@ describe("readStatement: the call (§16.3)", () => {
+   // timing out) reached no one and is billed nothing: no estimate, so a network outage cannot use up the monthly limit. Still retryable.
+   it("a call that never reached the provider adds no estimate; one that may have reached it keeps the estimate", async () => {
+     const opened = (code: string) => new APIConnectionError({ message: "Connection error.", cause: Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) }) });
+-    for (const code of ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]) {
++    for (const code of ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]) {
+       const error = await failure(read(fake({ fail: opened(code) }).client, 3));
+       expect(error, code).toMatchObject({ code: "AI_NO_ANSWER", status: null, usage: null });
+       expect(error!.retryable, code).toBe(true);
+     }
+     // a reset after the request went, a dropped stream, our own time limit: the provider may have billed it
+-    for (const fail of [opened("ECONNRESET"), opened("UND_ERR_SOCKET"), new APIUserAbortError(), new Error("socket hang up")]) {
++    // fix round 1 (M1): the SDK throws a connect timeout as APIConnectionTimeoutError with no cause, so it keeps the estimate (on the safe side)
++    for (const fail of [opened("ECONNRESET"), opened("UND_ERR_SOCKET"), opened("UND_ERR_CONNECT_TIMEOUT"), new APIConnectionTimeoutError(), new APIUserAbortError(), new Error("socket hang up")]) {
+       expect((await failure(read(fake({ fail }).client, 3)))!.usage).toEqual(timeoutUsage(3));
+     }
+   });
+diff --git a/tests/unit/funding/deal-band.test.ts b/tests/unit/funding/deal-band.test.ts
+index d43a1217..15ab27f5 100644
+--- a/tests/unit/funding/deal-band.test.ts
++++ b/tests/unit/funding/deal-band.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from "vitest";
+-import { type AppRequest, applicationSignedAt, type BandRequest, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
++import { type AppRequest, applicationSignedAt, type BandRequest, bandRequests, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
+ import { claimProblems } from "@/lib/funding/claims";
+ import type { WantedItem } from "@/lib/funding/missing";
+ 
+@@ -46,11 +46,11 @@ describe("each card's line", () => {
+ });
+ 
+ describe("what Ask and Remind send (§15.2)", () => {
+-  test("not asked: a lender's condition is asked through its stip; a catalogue item through a link and the documents email", () => {
++  test("not asked: a lender's condition is asked through its stip; catalogue items only all together (fix round 1, I3)", () => {
+     expect(band([item({ key: "other", stipId: 9, askedBy: ["Bayview"] })])!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 9 });
+     const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client" }, { id: 5, itemKey: "voided_check", status: "requested" }];
+     expect(band([item({ key: "voided_check", askedBy: ["Bayview"] })], { stips })!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 5 });
+-    expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toEqual({ kind: "document", key: "articles", title: "Articles", class: "business_document" });
++    expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toBeNull();
+   });
+   test("asked: Remind, the stip email for a lender's condition, else the documents email", () => {
+     expect(band([item({ state: "asked" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "documents_missing", key: "bank_statements" });
+@@ -61,7 +61,10 @@ describe("what Ask and Remind send (§15.2)", () => {
+       key: "voided_check",
+     });
+   });
+-  test("nobody to ask (no contact, or no lender hub): no button", () => expect(band([item({}), item({ state: "asked" })], { canAsk: false })!.cards.map((c) => c.ask)).toEqual([null, null]));
++  test("nobody to ask (no contact, or no lender hub): no button", () => {
++    expect(band([item({}), item({ state: "asked" })], { canAsk: false })!.cards.map((c) => c.ask)).toEqual([null, null]);
++    expect(band([item({}), item({ key: "articles", title: "Articles" })], { canAsk: false })!.askAll).toBeNull();
++  });
+ });
+ 
+ describe("Cancel reminders: the approvals still waiting", () => {
+@@ -130,3 +133,62 @@ test("every line and heading passes the claims check", () => {
+   const words = [b!.heading, ...b!.cards.map((c) => c.line)];
+   expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+ });
++
++// Fix round 1 (EN729, review I3): the catalogue items not asked yet are asked in one press, one link, one approval and one email that
++// counts them all; never one link and one email chain per item. Lender conditions keep their own Ask (their stip on the open link).
++describe("Ask for every catalogue item not asked yet, in one press (I3)", () => {
++  test("five not asked: one action holding all five, in the catalogue's order; the identity numbers and the asked ones left out", () => {
++    const out = band([
++      item({ key: "bank_statements", title: "Business bank statements" }),
++      item({ key: "owner_id", title: "A photo ID" }),
++      item({ key: "details", title: "Your identity numbers (secure)" }),
++      item({ key: "articles", title: "Articles" }),
++      item({ key: "ein_letter", title: "EIN letter" }),
++      item({ key: "operating_agreement", title: "Operating agreement" }),
++      item({ key: "tax_return", title: "Tax return", state: "asked" }),
++      item({ key: "other", stipId: 9, title: "Letter", askedBy: ["Bayview"] }),
++    ])!;
++    expect(out.askAll).toEqual({
++      documents: [
++        { key: "bank_statements", title: "Business bank statements", class: "bank_statement" },
++        { key: "owner_id", title: "A photo ID", class: "identity" },
++        { key: "articles", title: "Articles", class: "business_document" },
++        { key: "ein_letter", title: "EIN letter", class: "business_document" },
++        { key: "operating_agreement", title: "Operating agreement", class: "business_document" },
++      ],
++    });
++    expect(out.cards.filter((c) => c.ask !== null).map((c) => c.ask!.kind)).toEqual(["remind", "stip"]);
++  });
++  test("nothing of the catalogue left to ask: no action", () => expect(band([item({ state: "asked" }), item({ key: "details" })])!.askAll).toBeNull());
++});
++
++// Fix round 1 (EN729, review I2): what the band reads from the deal's links. A request still waiting on a link that is turned off or
++// expired is no longer asked (no Remind can reach it, so the item is asked again); one received, accepted or given counts wherever it is.
++describe("the requests the band reads (I2)", () => {
++  const q = (status: string, itemKey = "bank_statements") => ({ kind: "document", title: null, status, item_key: itemKey, stip_id: null, created_at: "2026-11-04T15:00:00Z", received_at: null });
++  test("an open link's requests all count; an off or expired link's only once received, accepted or given", () => {
++    const links = [
++      { state: "active", document_requests: [q("needed", "articles"), q("replace", "owner_id")] },
++      { state: "off", document_requests: [q("accepted"), q("needed", "ein_letter"), q("received", "tax_return")] },
++      { state: "expired", document_requests: [q("needed", "operating_agreement"), q("done", "details"), q("replace", "voided_check")] },
++    ];
++    expect(bandRequests(links).map((r) => [r.itemKey, r.status])).toEqual([
++      ["articles", "needed"],
++      ["owner_id", "replace"],
++      ["bank_statements", "accepted"],
++      ["tax_return", "received"],
++      ["details", "done"],
++    ]);
++  });
++  test("an item accepted on a link turned off is not missing; one asked only on an expired link is not asked (Ask, never a refused Remind)", () => {
++    const wanted = [item({ state: "accepted" }), item({ key: "articles", title: "Articles", state: "not_asked" })];
++    expect(band(wanted.filter((w) => w.state !== "accepted"))!.cards.map((c) => c.line)).toEqual(["Not asked yet · for the application"]);
++    expect(band([item({ key: "articles", title: "Articles" })])!.askAll!.documents.map((d) => d.key)).toEqual(["articles"]);
++  });
++});
++
++// Fix round 1 (EN729, review M8): a Remind for a lender's title-only item: the email names every open title-only item on the link
++test("a Remind for a title-only lender item says the email lists every open one (M8)", () => {
++  expect(band([item({ key: "other", stipId: 9, title: "Letter", state: "asked", askedBy: ["Bayview"] })])!.cards[0]!.note).toBe("The email lists every open item from the lender on the link.");
++  expect(band([item({ state: "asked" })])!.cards[0]!.note).toBeNull();
++});
+diff --git a/tests/unit/funding/deal-review.test.ts b/tests/unit/funding/deal-review.test.ts
+index 93ab099f..bbd62cd8 100644
+--- a/tests/unit/funding/deal-review.test.ts
++++ b/tests/unit/funding/deal-review.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from "vitest";
+-import { type ConfirmRow, type ReadRow, readFailure, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
++import { type ConfirmRow, flagsToLook, type ReadRow, readFailure, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+ import { CODE_MESSAGES } from "@/lib/actions/common";
+ import { claimProblems } from "@/lib/funding/claims";
+ import { proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
+@@ -47,7 +47,7 @@ const periods = [
+ const read = (over: Partial<ReadRow>): ReadRow => ({ id: 1, vault_document_id: 101, status: "read", error_code: null, requested_at: "2026-11-02T14:00:00Z", read_at: "2026-11-02T15:00:00.123456+00:00", discarded_at: null, page_count: 4, ...over });
+ const reads = [read({}), read({ id: 2, vault_document_id: 102 }), read({ id: 3, vault_document_id: 103, read_at: "2026-11-02T15:00:01.5+00:00" })];
+ const proposal = proposeFigures(periods, { statedMonthlyCents: 10_000_000 });
+-const conf = (key: string, value: number, at = "2026-11-03T15:00:00Z", over: Partial<ConfirmRow> = {}): ConfirmRow => ({ key, value, corrected: false, note: null, confirmed_by: "u1", confirmed_at: at, ...over });
++const conf = (key: string, value: number, at = "2026-11-03T15:00:00Z", over: Partial<ConfirmRow> = {}): ConfirmRow => ({ key, value, corrected: false, note: null, confirmed_by: "u1", confirmed_at: at, read_ids: [1, 2, 3], ...over });
+ const emails = new Map([["u1", "maya@example.com"]]);
+ const r = (confirmations: ConfirmRow[] = [], over: Partial<Parameters<typeof review>[0]> = {}) =>
+   review({ proposal, periods, confirmations, reads, emails, first: "Dana", timeZone: "America/Chicago", ...over });
+@@ -115,7 +115,7 @@ describe("confirmed, needs a check, changed since it was confirmed", () => {
+     const out = r([conf("avg_monthly_deposits", 8_000_000, "2026-11-03T15:00:00Z", { corrected: true }), conf("nsfs_90d", 1)]);
+     const average = out.cards[0]!.numbers[0]!;
+     expect(average).toMatchObject({ value: "$80,000", state: { kind: "confirmed", words: "Confirmed by maya@example.com, Nov 3, 2026 · corrected" } });
+-    expect(out).toMatchObject({ toCheck: 4, confirmed: 2 });
++    expect(out).toMatchObject({ toCheck: 4, toType: 0, confirmed: 2 });
+   });
+ 
+   test("a newer read changed it: the new number beside the confirmed one, and it needs a check again", () => {
+@@ -128,10 +128,30 @@ describe("confirmed, needs a check, changed since it was confirmed", () => {
+     expect(r([conf("avg_monthly_deposits", 8_000_000)]).cards[0]!.numbers[0]!.state.kind).toBe("confirmed");
+   });
+ 
+-  test("no number from the statements: nothing to check, and Correct types it", () => {
++  // fix round 1 (M4): a number with no proposal is still not confirmed: it counts, as one to type
++  test("no number from the statements: each still to check, as one to type with Correct", () => {
+     const empty = review({ proposal: proposeFigures([]), periods: [], confirmations: [], reads: [], emails, first: "Dana", timeZone: "America/Chicago" });
+     expect(empty.cards[0]!.numbers[0]).toMatchObject({ value: "None proposed", proposed: null, state: { kind: "none" } });
+-    expect(empty.toCheck).toBe(0);
++    expect(empty).toMatchObject({ toCheck: 6, toType: 6, status: "6 to check · 0 of 6 confirmed" });
++    const typed = review({ proposal: proposeFigures([]), periods: [], confirmations: [conf("nsfs_90d", 2, "2026-11-03T15:00:00Z", { corrected: true, read_ids: [] })], reads: [], emails, first: "Dana", timeZone: "America/Chicago" });
++    expect(typed).toMatchObject({ toCheck: 5, toType: 5, confirmed: 1 });
++  });
++
++  // fix round 1 (M2): "changed" only when the reads behind the number changed; a corrected number stays confirmed after a read that does
++  // not move its proposal
++  test("a corrected number after an unrelated read stays confirmed; after a read that moves its proposal it changed", () => {
++    const sameNsf = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
++    const extra = period({ read_id: 4, file: "statement-jul.pdf", file_sha256: "dd", period_start: "2026-07-01", period_end: "2026-07-31" });
++    const corrected = conf("nsfs_90d", 2, "2026-11-03T15:00:00Z", { corrected: true });
++    const out = review({ proposal: proposeFigures([...periods, extra]), periods: [...periods, extra], confirmations: [corrected], reads: sameNsf, emails, first: "Dana", timeZone: "America/Chicago" });
++    expect(out.cards[2]!.numbers[0]).toMatchObject({ value: "2", state: { kind: "confirmed" } });
++    const moved = period({ read_id: 4, file: "statement-nov.pdf", file_sha256: "dd", period_start: "2026-11-01", period_end: "2026-11-30", nsf_dates: ["2026-11-03"], nsf_pages: [2] });
++    const after = review({ proposal: proposeFigures([...periods, moved]), periods: [...periods, moved], confirmations: [corrected], reads: sameNsf, emails, first: "Dana", timeZone: "America/Chicago" });
++    expect(after.cards[2]!.numbers[0]!.state.kind).toBe("changed");
++    // the same reads as when it was confirmed: never changed
++    expect(r([conf("avg_monthly_deposits", 8_000_000)], { reads: [...reads, read({ id: 5, vault_document_id: 105, status: "discarded", read_at: null, discarded_at: "2026-11-05T15:00:00Z" })] }).cards[0]!.numbers[0]!.state.kind).toBe(
++      "confirmed",
++    );
+   });
+ });
+ 
+@@ -194,3 +214,25 @@ test("every word on the cards passes the claims check and names no tool", () =>
+   expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+   expect(words.join(" ")).not.toMatch(/\b(?:AI|model|Claude|Anthropic)\b/);
+ });
++
++// Fix round 1 (M5): the pages with no text layer are told where the scan's counts are (NSFs, existing advances), not on Negative days
++test("pages with no text layer are said on the NSFs and Existing advances cards", () => {
++  const scanned = periods.map((p) => ({ ...p, pages_scanned: [1, 2] }));
++  const out = review({ proposal: proposeFigures(scanned), periods: scanned, confirmations: [], reads, emails, first: "Dana", timeZone: "America/Chicago" });
++  const note = "Pages 3–4 of statement-aug.pdf have no text layer: read from the page image only";
++  expect(out.cards[2]!.numbers[0]!.detail).toContain(note);
++  expect(out.cards[4]!.numbers[0]!.detail).toContain(note);
++  expect(out.cards[3]!.numbers[0]!.detail).not.toContain(note);
++});
++
++// Fix round 1 (concern 4): the flags a person has not looked at: every flag before any confirmation; after one, only those of reads saved
++// later (and the ones across files, which such a read can change)
++test("flags to look at: all before a confirmation, then only the ones a later read brings", () => {
++  const rows = [{ read_id: 2, kind: "nsf_not_read", page: 3, detail: "Possible NSF line not read on page 3 (1 on the page, 0 listed)." }];
++  const across = { ...proposal, flags: [{ kind: "accounts_differ" as const, page: null, detail: "More than one account" }] };
++  expect(flagsToLook(across, rows, reads, [])).toBe(2);
++  expect(flagsToLook(across, rows, reads, [conf("nsfs_90d", 1)])).toBe(0); // confirmed after every read
++  const later = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
++  const newRow = { read_id: 4, kind: "tiny_text", page: 1, detail: "Very small text on page 1." };
++  expect(flagsToLook(across, [...rows, newRow], later, [conf("nsfs_90d", 1)])).toBe(2); // the new read's flag and the one across files
++});
+diff --git a/tests/unit/funding/headline.test.ts b/tests/unit/funding/headline.test.ts
+index 7d96e0f9..2757b665 100644
+--- a/tests/unit/funding/headline.test.ts
++++ b/tests/unit/funding/headline.test.ts
+@@ -303,7 +303,7 @@ describe("fix round 1: the rows and lines the review asked for", () => {
+ // EN654 (d): the contact line reads the consent the send gate reads (a text needs the contact's text consent in force)
+ // F1-6b (§17.1's table): the rows that need the reader, the Missing band and the conditions to fund
+ describe("F1-6b: the rows on the new data", () => {
+-  const reader = { unread: 0, toCheck: 6, confirmed: 0, proposed: true, flags: 0 };
++  const reader = { unread: 0, toCheck: 6, toType: 0, confirmed: 0, proposed: true, flags: 0 };
+   test("statements not read: read them next, in Documents and Review, for a person who can read them", () => {
+     for (const phase of ["documents", "review"] as const)
+       expect(said(f({ phase, documents: docs(5, 1, 1), statements: { ...reader, unread: 2, proposed: false, toCheck: 0 } }))).toEqual({
+@@ -318,6 +318,12 @@ describe("F1-6b: the rows on the new data", () => {
+   test("Review, numbers proposed: confirm the ones not yet confirmed", () => {
+     expect(said(f({ phase: "review", statements: reader }))).toEqual({ sentence: "Statements read. Confirm 6 numbers next.", actions: ["review: Review the numbers"] });
+     expect(said(f({ phase: "review", statements: { ...reader, toCheck: 1, confirmed: 5 } })).sentence).toBe("Statements read. Confirm 1 number next.");
++    // fix round 1 (M4): the count is every number not confirmed; with only numbers to type left, it says type
++    expect(said(f({ phase: "review", statements: { ...reader, toCheck: 3, toType: 1, confirmed: 3 } })).sentence).toBe("Statements read. Confirm 3 numbers next.");
++    expect(said(f({ phase: "review", statements: { ...reader, toCheck: 2, toType: 2, confirmed: 4 } }))).toEqual({
++      sentence: "Statements read. Type 2 numbers next.",
++      actions: ["review: Review the numbers"],
++    });
+     expect(said(f({ phase: "review", statements: { ...reader, toCheck: 0, confirmed: 6 } }))).toEqual({
+       sentence: "The statement numbers are in. Find the lenders next.",
+       actions: ["lenders: See who fits"],
+@@ -381,8 +387,9 @@ test("every sentence, fact, action and line passes the claims check", () => {
+     f({ phase: null, status: "lost", stageName: "Not Qualified" }),
+     f({ phase: "lenders", sent: { names: ["Harbor"], firstOn: "2026-11-03" }, declined: ["Harbor"] }),
+     f({ phase: "offers", open: ["Harbor"], offers: [offer("Harbor", { choice: "declined" })] }),
+-    f({ phase: "documents", statements: { unread: 2, toCheck: 0, confirmed: 0, proposed: false, flags: 0 } }),
+-    f({ phase: "review", statements: { unread: 0, toCheck: 3, confirmed: 3, proposed: true, flags: 1 } }),
++    f({ phase: "documents", statements: { unread: 2, toCheck: 0, toType: 0, confirmed: 0, proposed: false, flags: 0 } }),
++    f({ phase: "review", statements: { unread: 0, toCheck: 3, toType: 0, confirmed: 3, proposed: true, flags: 1 } }),
++    f({ phase: "review", statements: { unread: 0, toCheck: 2, toType: 2, confirmed: 4, proposed: true, flags: 0 } }),
+     f({ phase: "funded", chosen: "Harbor", mark: "form", conditions: 2 }),
+     f({ phase: "offers", offers: [offer("Harbor", { netCents: 100, costPerDollar: 0.3 }), offer("Pinecrest", { netCents: 90, costPerDollar: 0.2 })] }),
+   ];
+diff --git a/tests/unit/funding/offer-rows.test.ts b/tests/unit/funding/offer-rows.test.ts
+index f2211b80..510d5194 100644
+--- a/tests/unit/funding/offer-rows.test.ts
++++ b/tests/unit/funding/offer-rows.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from "vitest";
+-import { type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, offerCardRows } from "@/components/funding/deal/offer-rows";
++import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, offerCardRows } from "@/components/funding/deal/offer-rows";
+ import { claimProblems } from "@/lib/funding/claims";
+ 
+ // F1-6b (spec §17.1 phase 5, §17.6 R5, R6, §18.2): an offer card's rows as the lender states them, a number over the lender's own words
+@@ -124,3 +124,17 @@ test("every label and word passes the claims check", () => {
+   const words = [...out.rows.flatMap((r) => [r.label, r.value, r.asStated ?? ""]), ...out.notStated, commissionRow({ rate_bp: 600, basis: "funded_amount" }, 1).asStated!];
+   expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+ });
++
++// Fix round 1 (M7): the fee terms as Mark funded reads them (private.authorization_in_force): the contact's newest fee terms in force,
++// on any deal, so the card and the invoice agree
++test("the agreed fee: the contact's newest fee terms in force, on any deal", () => {
++  const grant = (id: number, at: string, scope: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id, contact_id: 7, opportunity_id: 1, kind: "fee_terms", status: "granted", revokes_id: null, captured_at: at, scope, ...over });
++  const older = grant(1, "2026-10-01T15:00:00Z", { fee_bp: 300, fee_basis: "funded_amount" });
++  const newerOtherDeal = grant(2, "2026-10-05T15:00:00Z", { fee_cents: 150_000 }, { opportunity_id: 2 });
++  expect(agreedFeeScope([older, newerOtherDeal])).toEqual({ fee_cents: 150_000 });
++  const revoked = { ...newerOtherDeal, id: 3, status: "revoked", revokes_id: 2, captured_at: "2026-10-06T15:00:00Z", scope: {} };
++  // FR25: a revocation withdraws every earlier grant of its kind for the contact; a grant after it counts again
++  expect(agreedFeeScope([older, newerOtherDeal, revoked])).toBeNull();
++  expect(agreedFeeScope([older, newerOtherDeal, revoked, grant(4, "2026-10-07T15:00:00Z", { fee_bp: 250, fee_basis: "net_disbursed" })])).toEqual({ fee_bp: 250, fee_basis: "net_disbursed" });
++  expect(agreedFeeScope([{ ...older, kind: "data_sharing" }])).toBeNull();
++});
+diff --git a/tests/unit/funding/route-facts.test.ts b/tests/unit/funding/route-facts.test.ts
+index 294cc213..3b8836e6 100644
+--- a/tests/unit/funding/route-facts.test.ts
++++ b/tests/unit/funding/route-facts.test.ts
+@@ -212,12 +212,13 @@ describe("text consent", () => {
+ // F1-6b (spec §16.4, §17.0, §17.1): the reader's numbers, the conditions to fund, the documents proved by what the file needs, and each
+ // offer's cost per $1
+ describe("F1-6b: the new records", () => {
+-  const reader = { unread: 0, toCheck: 2, confirmed: 4, proposed: true, flags: 0 };
+-  test("Review needs a person while a number is to check, or while a flag stands and the six are not all confirmed", () => {
++  const reader = { unread: 0, toCheck: 2, toType: 0, confirmed: 4, proposed: true, flags: 0 };
++  // fix round 1 (concern 4): `flags` are the ones nobody has looked at (review.ts flagsToLook), so a later read's new flag needs a person
++  // even with all six confirmed
++  test("Review needs a person while a number is to check, or while a flag is new since the last confirmation", () => {
+     expect(r({ statements: reader }).needs.review).toBe(true);
+     expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6 } }).needs.review).toBe(false);
+-    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 5, flags: 1 } }).needs.review).toBe(true);
+-    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6, flags: 1 } }).needs.review).toBe(false);
++    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6, flags: 1 } }).needs.review).toBe(true);
+     expect(r({ statements: null }).needs.review).toBe(false);
+   });
+ 

@@ -113,3 +113,87 @@ The spec now writes to `f1-6b`; F1-6a's tracked screenshots are left as they wer
    conversation (§17.1 allows either); no status-update Send dialog was added.
 9. A React key warning ("Check the render method of `LenderMatchPanel`. It was passed a child from FundingDealView") shows in the dev
    server log; both are F1-6a's code, untouched here; not checked on the base.
+
+---
+
+## Fix round 1 (EN729)
+
+From `d35442f8`, on `feat/lane2-f1-6b`. Review: `task-f1-6b-review.md`. Package: `task-f1-6b-package-fix-1.diff`
+(`git diff d35442f8..HEAD -- . ':!.superpowers' ':!.claude'`).
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| `f75d6832` | test(funding): F1-6b fix round 1 (EN729) failing first: the band's links, one ask for every catalogue item, the minors |
+| `96731cd6` | fix(funding): F1-6b fix round 1 (EN729): the band reads every link, one ask for the catalogue items, the minors |
+| `d9a1a1dd` | test(e2e): F1-6b fix round 1 (EN729): one ask makes one link and one chain, the band's links, M3, M6 |
+
+### Findings
+
+| Item | Closed | How |
+|---|---|---|
+| I1 | Not mine (EN729) | Lane 1's F1-2g; release condition C463. No lane 2 workaround. |
+| I2 | Yes | `bandRequests` (band.ts): the band and `missingItems` read every link of the deal; a request still waiting counts only on an open (`active`) link; one received, accepted or given counts wherever it sits. So a link turned off after its items were accepted never brings them back, and an item asked only on an off or expired link goes back to "Not asked yet" and is asked again, never a Remind the database refuses. One change in `funding-deal-view.tsx` (the old `state !== "off"` filter gone). Unit: `bandRequests` per state and status. E2E: the Documents deal's first link turned off: the accepted statements stay off the band, the received photo ID stays "Received", the articles asked there go back to Ask. F1-6a's own route records keep their portal-parity read (unchanged). |
+| I3 | Yes | `missingBand` returns `askAll` (every catalogue item not asked yet, the identity numbers left out); their cards have no Ask. One band press, "Ask Dana for these N items" (or "this item"): one `createDocumentLink` with every item, one `approveClientMessage("documents_missing")` with all their keys, so one email that counts them ("Documents still missing: 5 of 5") and one reminder chain. The dialog lists the items. Remind per card stays. A lender's condition not asked yet keeps its own Ask: `askClientForStip` puts the stip on the deal's open link (no new link) and approves its own email; folding stips into the one press needs a lane 1 action that asks a stip without approving (the review's carry). Unit: five items in one action, no per-item Ask, nothing left to ask. E2E: on a staff-entered file, "Ask Dana for these 5 items" makes one link with 5 requests and one chain of 4 messages on it, each naming 5 keys; Cancel reminders stops it. |
+| M1 | Yes | `UND_ERR_CONNECT_TIMEOUT` dropped from `NEVER_OPENED`, with the review's `shortcut:` comment; the test now says a connect timeout (APIConnectionTimeoutError, and the old wrapped shape) keeps the estimate. |
+| M2 | Yes | `statement_figures.read_ids` read; a number is "changed" only when the reads saved now differ from its `read_ids` and its proposal moved: from the confirmed value, or for a corrected number from what its own reads proposed then (`proposeFigures` over those reads' periods). Unit: a corrected number after an unrelated read stays confirmed; after a read that moves it, changed; a discarded read leaves it confirmed. |
+| M3 | Yes | A refused confirm also calls `router.refresh()`, so the page loads the new number and its time. E2E: after FN008 the same Confirm works with no reload. |
+| M4 | Yes | `toCheck` is every number not confirmed; `toType` the ones with no proposal. Headline: "Confirm N numbers next", or "Type N numbers next" when only numbers to type are left; the status line and the route count them. |
+| M5 | Yes | "Pages … have no text layer: read from the page image only" on the NSFs and Existing advances cards, not Negative days. |
+| M6 | Yes | The band shows only while the deal is open (a funded or lost file asks nothing more). E2E on the funded deal. |
+| M7 | Yes | `agreedFeeScope` (offer-rows.ts): the contact's newest fee terms grant in force on any deal, as `authorization_in_force` picks it for Mark funded (FR25 for revocations). Unit, with a revocation and a later grant. |
+| M8 | Yes | A Remind for a title-only lender item says in the dialog: "The email lists every open item from the lender on the link." Unit. |
+| M9 | Not mine | Lane 1 (go-live.md). |
+| Concern 4's edge | Yes | `flagsToLook` (review.ts): every flag before any confirmation; after one, only the flags of reads saved later, and the ones across files when such a read exists. Review needs a person while there is one (facts.ts), so a later read's new flag turns it amber even with all six confirmed. Unit. |
+| Concern 6's comment | Yes | `statements.ts` and `review.ts` say at the import that `actions/common.ts` is server code. |
+| Concern 8 | Carried to F1-10 | Not touched. |
+
+My failing-first fee test was wrong on one line: it expected the older fee grant back after a revocation of a newer one, but FR25
+withdraws every earlier grant of the kind. The fix commit corrects that expectation and adds a later grant that counts again.
+
+Files: 18 changed, +401 / −113 (`d35442f8..d9a1a1dd`).
+
+### Tests
+
+- **Failing first (`f75d6832`):** 6 files, **16 failed, 106 passed (122)**: deal-band, deal-review, offer-rows, headline, route-facts,
+  ai/statement. After the fix: own files 57 funding and AI files, **1,265 passed**.
+- **Mutants: 15, all killed**, one per fix: unit X1 (I2: a waiting request only on an open link), X2 and X3 (I3: no per-item Ask on
+  catalogue items; the one action holds them), X4 (M1), X5 and X6 (M2: changed only when the reads changed; a corrected number against
+  its own reads' proposal), X7 and X8 (M4), X9 (M5), X10 (M7), X11 (M8), X12 and X13 (concern 4); e2e (under the lock, the spec run with
+  `--grep`) M3 (no `router.refresh()` after a refused confirm: the same press stays refused) and M6 (the band on a funded deal). Source
+  restored after each; `git status` clean of them.
+- **Whole unit suite (under the lock): 437 files, 10,083 passed, 0 failed.**
+- **Typecheck:** clean (`.next` cleared first). **Lint:** 0 errors, the 2 known warnings in ledger mock files. No migration, no types change.
+- **Setup before the e2e:** db reset of lane 2, `seed:packs`, `demo:seed`, `.next` cleared, port 3000 free.
+- **E2E under the lock, `--workers=1`, on `d9a1a1dd`:** **38 passed, 0 failed, first run, 6.7 min**: funding-deal 16, submissions 12,
+  document-link 9, client-messages 1.
+- **Flakes:** none.
+- **Lock:** waited for lane 1's Merge F1-2f (held from 14:11:39Z); taken 16:39:39Z ("lane2 F1-6b fix 1"), held without a gap through the
+  whole unit suite, the gate run and the two e2e mutants, released 16:53:38Z. Taken again 16:53:50Z–16:56:35Z for one run of the two
+  tests whose screenshots the M6 and M3 mutant runs had overwritten (`funded-*`, `review-*`): 2 passed on the real code. Never touched
+  another's lock.
+- **C420:** the gate run changed `design/built/f1-5a/offers-1440.png` and `offers-390.png` again; restored with `git checkout --`.
+- **Never a real model call or the paid eval.**
+- **Backup:** `origin/feat/lane2-f1-6b` fast-forwarded `d35442f8..d9a1a1dd` (no force).
+- **Screenshots** in `design\built\f1-6b\` replaced from these runs: `send-dialog-1440` now shows "Ask Dana for these 5 items" (5 of 5),
+  `missing-390` the band with the one Ask; `funded-1440` and `funded-390` no longer show a band.
+
+### Left, and why
+
+- **I1** is F1-2g's (lane 1), release condition C463: until then the band still asks for statements and identity numbers the deal holds
+  in the vault, on staff-entered files.
+- **I3's lender conditions** keep their own per-card Ask: lane 1's `askClientForStip` puts the stip on the open link and approves its
+  own email, and no action asks a stip without approving. The review's lane 1 carry (an action that adds items to the deal's open link,
+  and no per-link task while an approved message covers the link) stays open.
+- **Each staff link still adds its "Documents still missing" task** (lane 1's `document_link_create`); the one press now makes one link,
+  so one task, not one per item.
+- **M9** (lane 1), **concern 8** (F1-10).
+
+### Concerns
+
+1. Turning a link off with items still waiting on it sends those items back to "Not asked yet" (so they are asked again on a new link),
+   while F1-6a's route records keep reading the links that are not off, as the portal does. The two reads now differ on purpose: the
+   band says what can still be asked, the route what the client did.
+2. An item received on a link that was then turned off stays "Received · accept it in Documents", and Documents' own list (F1-6a's link
+   panel) still shows it under the turned-off link. Whether Accept works on a request of a turned-off link was not checked here.
