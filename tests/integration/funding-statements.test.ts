@@ -4,8 +4,9 @@
 // (POST with the worker secret) or directly when a test needs its clock. The mock answers each fixture's truth (tests/fixtures/statements).
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
@@ -158,10 +159,23 @@ test("the worker route reads it in memory: one call, the cost added, the summary
   expect(await readStatements({ opportunity_id: dealId, document_ids: [doc] })).toEqual({ ok: true, data: { queued: 1 } });
   const objects = async () => (await admin.storage.from("vault").list(String(clientId), { limit: 1000 })).data?.map((o) => o.name).sort();
   const storedBefore = await objects();
-  const tempBefore = new Set(readdirSync(tmpdir()));
   const usedBefore = await used();
 
-  const response = await worker();
+  // C459 (EN722): the worker runs with this test's own empty temp folder (os.tmpdir() reads TMPDIR, TMP and TEMP on each call), so a temp
+  // file it or anything it calls writes lands there, and another program's files in the machine's temp folder never count
+  const ownTemp = mkdtempSync(join(tmpdir(), "statement-worker-"));
+  const temp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+  Object.assign(process.env, { TMPDIR: ownTemp, TMP: ownTemp, TEMP: ownTemp });
+  let response: Response;
+  try {
+    expect(tmpdir()).toBe(ownTemp);
+    response = await worker();
+  } finally {
+    for (const [key, value] of Object.entries(temp)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
   expect(response.status).toBe(200);
   const [read] = await reads(dealId);
   expect(await response.json()).toEqual({ read: read!.id, outcome: "read" });
@@ -170,9 +184,10 @@ test("the worker route reads it in memory: one call, the cost added, the summary
   expect(await used()).toBe(usedBefore + COST); // ai_usage_add
   const periods = ok(await admin.from("statement_periods").select("opportunity_id, account_last4, period_start, deposits_cents, non_sales_pages, balance_pages").eq("read_id", read!.id), "read the periods");
   expect(periods).toEqual([{ opportunity_id: dealId, account_last4: "1234", period_start: "2026-08-01", deposits_cents: 2_859_738, non_sales_pages: expect.any(Array), balance_pages: expect.any(Array) }]);
-  // plaintext only in memory: Storage holds the same sealed objects, and no new file in the temp folder
+  // plaintext only in memory: Storage holds the same sealed objects, and the worker left no file in its temp folder
   expect(await objects()).toEqual(storedBefore);
-  expect([...readdirSync(tmpdir())].filter((name) => !tempBefore.has(name))).toEqual([]);
+  expect(readdirSync(ownTemp, { recursive: true })).toEqual([]);
+  rmSync(ownTemp, { recursive: true });
   expect(await worker().then((r) => r.json())).toEqual({ read: null }); // nothing more due
 });
 
