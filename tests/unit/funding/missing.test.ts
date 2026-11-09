@@ -99,6 +99,28 @@ test("submissionEnded: declined, withdrawn, or another submission of the file fu
   expect(open.map((s) => submissionEnded(s, open))).toEqual([true, false]);
 });
 
+// Task F1-2g (C463): what the deal's vault holds (deal_items_held, the portal's link_items_held) counts as accepted, whoever put it there and
+// on any link or none; it never adds an item nobody wants, and never satisfies a title-only stip.
+test("C463: an item the deal's vault holds is accepted whatever its links say, and leaves the missing list", () => {
+  const { items, missing } = missingItems(
+    deal({
+      submissions: [sub(1, "Bayview", ["tax_return"])],
+      stips: [stip(10, 1, "tax_return"), stip(11, 1, null, { title: "A menu" })],
+      requests: [
+        { itemKey: "bank_statements", stipId: null, status: "needed" },
+        { itemKey: "owner_id", stipId: null, status: "replace" },
+        { itemKey: "tax_return", stipId: 10, status: "received" },
+      ],
+      held: ["bank_statements", "details", "tax_return", "other", "voided_check"],
+    }),
+  );
+  expect(["bank_statements", "details", "tax_return"].map((k) => at(items, k).state)).toEqual(["accepted", "accepted", "accepted"]);
+  expect(at(items, "owner_id").state).toBe("replace"); // not held: its own request decides
+  expect(items.find((i) => i.stipId === 11)!.state).toBe("not_asked"); // a title-only stip is never held
+  expect(items.some((i) => i.key === "voided_check")).toBe(false); // held, but nobody asked for it
+  expect(missing.map((i) => i.key)).toEqual(["owner_id", "articles", "ein_letter", "operating_agreement", "other"]);
+});
+
 test("the base items follow the product: a product's own items are never base items, and an unknown product still asks the base", () => {
   expect(missingItems(deal({ product: "SBA" })).items.map((i) => i.key)).toEqual(BASE);
   expect(missingItems(deal({ product: null })).items.map((i) => i.key)).toEqual(BASE);

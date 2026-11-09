@@ -11,7 +11,8 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 
 import { approveClientMessage, cancelClientMessages } from "@/lib/actions/client-messages";
 import { askClientForStip, saveStip } from "@/lib/actions/offers";
-import { resolveDocumentLink } from "@/lib/vault/link";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { linkView, resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, tick } from "./engine-fixture";
 
@@ -148,6 +149,30 @@ test("I2: approving an item no open link of the deal asks for is refused, and qu
     error: "No open link of this deal asks for these items. Ask for them on the client's link first.",
   });
   expect(await messages()).toHaveLength(before);
+});
+
+// Task F1-2g (C463, funding spec §14.3): what staff put in the deal's vault counts. A reminder chain already queued for the statements skips
+// at send once staff upload them, and the deal page's read (a member without the vault grant) and the portal's read give the same "held".
+test("C463: a queued reminder skips once staff put the statements in the vault; the deal page and the portal read them as held", async () => {
+  const link = (await messages())[0]!.link_id!;
+  const approved = await approveClientMessage({ opportunity_id: dealId, template: "documents_missing", item_keys: ["bank_statements"], reminders: true });
+  if (!approved.ok) throw new Error(approved.error);
+  const contactId = ok(await admin.from("opportunities").select("contact_id").eq("id", dealId).single(), "read the deal").contact_id!;
+  ok(await admin.from("vault_documents").insert([1, 2, 3].map((n) => ({
+    client_id: clientId, contact_id: contactId, opportunity_id: dealId, class: "bank_statement", file_name: `bank-statement-${90 + n}.pdf`, mime: "application/pdf",
+    size_bytes: 100, status: "stored", source: "staff", storage_path: `${clientId}/${randomUUID()}`,
+  }))).select("id"), "staff upload three statements");
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent).toEqual([]);
+  const chain = (await messages()).filter((m) => m.template === "documents_missing" && m.item_keys.join() === "bank_statements");
+  expect(chain.map((m) => m.status)).toEqual(["skipped", "queued", "queued", "queued"]);
+  expect(chain[0]).toMatchObject({ reason_code: "RECEIVED", task_id: null });
+
+  const staff = await fx.member("staff", [clientId]); // no vault grant
+  expect(await staff.client.rpc("deal_items_held", { p_opportunity_id: dealId })).toMatchObject({ data: ["bank_statements"], error: null });
+  const view = await linkView(scopedDb(admin, clientId), { linkId: link, business: `Approve-${stamp}`, contactId, opportunityId: dealId, timeZone: "America/Chicago" });
+  expect(view.documents.filter((d) => d.title === "Business bank statements").map((d) => d.status)).toEqual(["accepted"]);
 });
 
 test("I16: a member cannot approve the two system emails, by the action or by the function", async () => {

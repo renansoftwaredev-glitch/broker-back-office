@@ -326,6 +326,49 @@ test("portalView gives empty lists and nulls when the reads find nothing (a link
   });
 });
 
+// Task F1-2g (C463, funding spec §14.3): the portal reads what the deal's vault holds (link_items_held, link_portal_view's held) as the deal
+// page and the send do: a request whose item the vault holds reads as accepted, so the client is never asked for it again.
+test("C463: on a deal's link, a request whose item the deal's vault holds shows as accepted; the others keep their status", async () => {
+  const row = (id: number, kind: string, status: string, itemKey: string | null, reason: string | null = null) =>
+    ({ id, kind, status, reason, title: `Request ${id}`, class: "business_document", authorization_kind: null, scope: {}, authorization_texts: null, item_key: itemKey });
+  fake.ok("document_requests.select", [
+    row(21, "document", "needed", "bank_statements"),
+    row(22, "document", "replace", "owner_id", "The page is cut off"),
+    row(23, "document", "received", "tax_return"),
+    row(24, "stip", "needed", "other"),
+    row(25, "document", "needed", "articles"),
+  ]);
+  fake.ok("rpc.link_items_held", ["bank_statements", "owner_id", "tax_return"]);
+  fake.ok("rpc.client_module_on", false);
+  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", contactId: 11, opportunityId: 13, timeZone: "America/Chicago" });
+  expect(view.documents.map((d) => [d.requestId, d.status, d.reason])).toEqual([
+    [21, "accepted", null],
+    [22, "accepted", null],
+    [23, "accepted", null],
+    [24, "needed", null],
+    [25, "needed", null],
+  ]);
+  expect(fake.one("rpc.link_items_held").payload).toEqual({ p_client_id: 7, p_link_id: 3 });
+});
+
+test("C463: a link with no deal asks nothing of the vault; a failed read of it is thrown", async () => {
+  fake.ok("document_requests.select", [{ id: 21, kind: "document", status: "needed", reason: null, title: "A", class: "business_document", authorization_kind: null, scope: {}, authorization_texts: null, item_key: "articles" }]);
+  await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", contactId: 11, opportunityId: null, timeZone: "America/Chicago" });
+  expect(fake.all("rpc.link_items_held")).toEqual([]);
+  fake.fail("rpc.link_items_held", { code: "57014", message: "canceling statement due to statement timeout" });
+  const error = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", contactId: 11, opportunityId: 13, timeZone: "America/Chicago" }).catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: "57014" });
+});
+
+test("C463: the secure details step is done once the deal's vault holds the identity numbers, though the link's request still waits", async () => {
+  fake.ok("document_requests.select", [{ kind: "details", status: "needed" }]);
+  fake.ok("rpc.link_held_boxes", []);
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, held: ["details"] });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).details).toMatchObject({ asked: true, done: true });
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, held: ["bank_statements"] });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).details).toMatchObject({ asked: true, done: false });
+});
+
 // C441 (Task F1-2f, funding spec §12, §13.2, §13.4): what the sign route keeps with the signature is step 5's own text, line by line: the
 // application's words as its PDF prints them (identity numbers only as "on file, ending 1234"), then each box ticked with it in its published
 // words and its scope in words, the e-records box with what it means, and the small print. No blank line, no control character.

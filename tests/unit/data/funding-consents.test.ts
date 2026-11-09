@@ -18,8 +18,12 @@ test("one row per channel and purpose in force, then each authorization with its
     { id: 12, contact_id: 4, opportunity_id: 8, kind: "data_sharing", status: "revoked", revokes_id: 10, captured_at: at(6), scope: {}, text_id: null },
   ]);
   fake.ok("authorization_texts.select", [{ id: 70, version: 2 }, { id: 71, version: 1 }]);
+  fake.ok("contact_dnd.select", [{ channel: "sms" }]);
 
   const card = await loadFundingConsents(fake.client() as never, 7, 4);
+  // F1-2g (F1-6b concern 1): Do not disturb for texts, which the send gate obeys, read here so the deal page's contact line reads one place
+  expect(card.dnd).toBe(true);
+  expect(fake.one("contact_dnd.select").filters).toContainEqual(["match", { client_id: 7, contact_id: 4, channel: "sms" }]);
   expect(card.consents).toEqual([
     { channel: "sms", purpose: "transactional", status: "revoked", since: at(5), source: "stop", evidence: "STOP reply" },
     { channel: "email", purpose: "marketing", status: "granted", since: at(2), source: "form", evidence: null },
@@ -38,6 +42,7 @@ test("a contact with nothing on record has an empty card, and no text is read", 
   const fake = new FakeSupabase();
   fake.ok("consents.select", []);
   fake.ok("authorizations.select", []);
-  expect(await loadFundingConsents(fake.client() as never, 7, 4)).toEqual({ consents: [], authorizations: [] });
+  fake.ok("contact_dnd.select", []);
+  expect(await loadFundingConsents(fake.client() as never, 7, 4)).toEqual({ consents: [], authorizations: [], dnd: false });
   expect(fake.all("authorization_texts.select")).toEqual([]);
 });
