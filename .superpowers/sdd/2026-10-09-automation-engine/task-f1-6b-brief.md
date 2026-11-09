@@ -55,3 +55,7 @@ an e2e changed (C420). Never a real model call or the paid statement eval. Lock,
 `task-f1-6b-package.diff`): exactly as in `LEDGER\task-f1-5-brief.md`'s "Extras at dispatch".
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added (EN717):** Read again stays one file per press. F1-3b's accepted gap (a monthly-limit refusal in the milliseconds between the
+discard and the second request loses that one summary) is only safe while Read again is per file; a "read all again" control needs a
+controller ruling first.
