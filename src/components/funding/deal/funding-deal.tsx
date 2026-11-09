@@ -10,11 +10,12 @@ export type PhaseView = { title: string; status?: ReactNode; figure?: ReactNode;
 // The funding deal page in look C, "The route" (spec §17.1, F1-6a): one column, top to bottom: the header, the stage rail (the stage
 // itself, so staff see when it and the route differ), the headline card with the route, the six phases as numbered stops down a line
 // (open or folded by §17.0's rule), the file so far and More. The page loads the data and builds each phase's content.
-export function FundingDeal({ header, rail, headline, hrefs, current, stops, lines, phases, fileSoFar, more }: {
+export function FundingDeal({ header, rail, headline, hrefs, missing, current, stops, lines, phases, fileSoFar, more }: {
   header: ReactNode;
   rail: ReactNode;
   headline: { sentence: string[]; facts: Part[][]; actions: HeadlineAction[] };
   hrefs: { call: string | null; email: string | null; programs: string };
+  missing: ReactNode; // F1-6b: the Missing band, while the file still needs items (§17.1 item 3)
   current: Phase | null;
   stops: { phase: Phase; state: StopState; open: boolean }[];
   lines: ReturnType<typeof phaseLines>;
@@ -36,6 +37,7 @@ export function FundingDeal({ header, rail, headline, hrefs, current, stops, lin
         hrefs={hrefs}
         route={<Route stops={stops} current={current} lines={Object.fromEntries(stops.map((s) => [s.phase, lineOf(s.phase, s.state, "stop")])) as Record<Phase, string>} />}
       />
+      {missing}
       <ol
         aria-label="The file's phases"
         className="relative mt-11 flex flex-col gap-10 before:absolute before:top-4 before:bottom-4 before:left-[1.3125rem] before:w-0.5 before:bg-border max-md:mt-8 max-md:gap-8 max-md:before:left-[0.9375rem]"

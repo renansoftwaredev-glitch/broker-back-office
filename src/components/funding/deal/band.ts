@@ -1,10 +1,119 @@
-// F1-6b: stub for the failing-first commit.
-const todo = (): never => {
-  throw new Error("not built yet");
-};
+// The funding deal page's Missing band (F1-6b, spec §14.3, §15.2, §17.1 item 3), the approvals Cancel reminders stops, and the application's
+// one record (C433, C428). Pure: the page loads the rows; this reads them. Dates leave as the client's own calendar days.
+import { dayWords } from "@/lib/format";
+import { isItemKey, itemOf } from "@/lib/funding/items";
+import type { WantedItem } from "@/lib/funding/missing";
+import { localDate } from "@/lib/time";
+import type { VaultClass } from "@/lib/vault/files";
+
 export type BandRequest = { itemKey: string | null; stipId: number | null; status: string; createdAt: string; receivedAt: string | null };
-export type AppRequest = { id: number; status: string; signed_at: string | null; sent_by: string | null; contact_id: number | null; signing_signers: { contact_id: number | null; status: string }[] };
-export const missingBand = (..._: unknown[]): { heading: string; cards: { id: string; title: string; line: string; ask: unknown }[] } | null => todo();
-export const waitingApprovals = (..._: unknown[]): { id: number; label: string; line: string }[] => todo();
-export const applicationSignedAt = (..._: unknown[]): string | null => todo();
-export const leftLive = (..._: unknown[]): AppRequest[] => todo();
+export type BandStip = { id: number; itemKey: string | null; status: string }; // the deal's stips not cleared
+// What a card's button sends through the Send dialog (§15.2): a lender's condition asked through its stip (stip_ask_client, then its
+// email); a catalogue item through a link that asks for it, then the documents email; an item already asked, the email again (Remind).
+export type Ask =
+  | { kind: "stip"; stipId: number }
+  | { kind: "document"; key: string; title: string; class: VaultClass }
+  | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string };
+export type BandCard = { id: string; title: string; line: string; ask: Ask | null };
+
+const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+const forWhom = (askedBy: (string | null)[]) => {
+  const names = [...new Set(askedBy.map((by) => by ?? "the application"))];
+  return names.includes("the application") ? ["the application", ...names.filter((n) => n !== "the application")] : names;
+};
+
+/** The band's heading and one card per item still missing (received ones too: a person accepts them); null when nothing is missing. */
+export function missingBand(i: { first: string; missing: WantedItem[]; requests: BandRequest[]; stips: BandStip[]; timeZone: string; canAsk: boolean }): { heading: string; cards: BandCard[] } | null {
+  if (i.missing.length === 0) return null;
+  const day = (iso: string) => dayWords(localDate(new Date(iso), i.timeZone));
+  const parts = forWhom(i.missing.flatMap((m) => m.askedBy));
+  const n = i.missing.length;
+  const heading = `Missing · ${n} ${n === 1 ? "item" : "items"}, ${parts.length === 1 && n > 1 ? "all " : ""}for ${list(parts)}`;
+  const cards = i.missing.map((item): BandCard => {
+    const stips = i.stips.filter((s) => (item.stipId !== null ? s.id === item.stipId : s.itemKey === item.key));
+    // the requests that are this item's, as missing.ts matches them: a title-only stip by its own id, else by key or by its stips
+    const mine = i.requests.filter((r) => (item.stipId !== null ? r.stipId === item.stipId : r.itemKey === item.key || (r.stipId !== null && stips.some((s) => s.id === r.stipId))));
+    const firstAsked = mine.map((r) => r.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    const lastIn = mine.flatMap((r) => (r.status === "received" && r.receivedAt ? [r.receivedAt] : [])).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    const who = `for ${list(forWhom(item.askedBy))}`;
+    const due = item.dueOn ? [`due ${dayWords(item.dueOn)}`] : [];
+    const details = item.key === "details"; // never on a staff link (createDocumentLink refuses it): the client gives them on the application
+    const state =
+      item.state === "received"
+        ? `Received ${lastIn ? `${day(lastIn)} ` : ""}· accept it in Documents`
+        : item.state === "replace"
+          ? "Asked to replace"
+          : item.state === "asked"
+            ? `Asked on ${i.first ? `${i.first}'s` : "the client's"} link${firstAsked ? ` ${day(firstAsked)}` : ""}`
+            : details
+              ? "Not asked yet · given on the online application"
+              : "Not asked yet";
+    const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
+    const stipItem = item.stipId !== null || stips.length > 0;
+    const toAsk = item.stipId ?? stips.find((s) => s.status === "requested")?.id ?? null;
+    const known = isItemKey(item.key) ? itemOf(item.key) : null;
+    const ask: Ask | null =
+      !i.canAsk || item.state === "received"
+        ? null
+        : item.state === "asked" || item.state === "replace"
+          ? { kind: "remind", template: stipItem ? "stip_requested" : "documents_missing", key: item.key }
+          : toAsk !== null
+            ? { kind: "stip", stipId: toAsk }
+            : known?.class // never the identity numbers: they have no class, and a staff link never asks for them
+              ? { kind: "document", key: item.key, title: item.title, class: known.class }
+              : null;
+    return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask };
+  });
+  return { heading, cards };
+}
+
+// ---------------------------------------------------------------- Cancel reminders
+
+const MESSAGE_WORDS: Record<string, string> = {
+  documents_missing: "Documents needed",
+  stip_requested: "A lender's item",
+  application_ready: "Sign your application",
+  offer_ready: "An offer to review",
+  status_update: "A status update",
+};
+export type WaitingRow = { id: number; template: string; approved_at: string | null; due_at: string; item_keys: string[] };
+
+/** The approvals with messages still waiting (client_message_cancel stops one approval's by any of its ids): one each, soonest first. */
+export function waitingApprovals(rows: WaitingRow[], timeZone: string): { id: number; label: string; line: string }[] {
+  const groups = new Map<string, WaitingRow[]>();
+  for (const r of rows) groups.set(`${r.template} ${r.approved_at}`, [...(groups.get(`${r.template} ${r.approved_at}`) ?? []), r]);
+  return [...groups.values()]
+    .map((g) => {
+      const first = g.reduce((a, b) => (b.id < a.id ? b : a));
+      const next = g.map((r) => r.due_at).sort((a, b) => Date.parse(a) - Date.parse(b))[0]!;
+      const what = MESSAGE_WORDS[first.template] ?? "A message";
+      const items = first.item_keys.flatMap((key) => (isItemKey(key) ? [itemOf(key).title] : []));
+      const named = first.template === "documents_missing" || first.template === "stip_requested" ? `: ${items.length > 0 ? items.join(", ") : "every item on the link"}` : "";
+      return { id: first.id, next, label: `${what}${named}`, line: `${g.length} still to go, the next on ${dayWords(localDate(new Date(next), timeZone))}` };
+    })
+    .sort((a, b) => Date.parse(a.next) - Date.parse(b.next) || a.id - b.id)
+    .map(({ id, label, line }) => ({ id, label, line }));
+}
+
+// ---------------------------------------------------------------- the application (C433, C428)
+
+export type AppRequest = {
+  id: number;
+  status: string;
+  signed_at: string | null;
+  sent_by: string | null;
+  contact_id: number | null;
+  signing_signers: { contact_id: number | null; status: string }[];
+};
+const WAITING = ["sent", "viewed", "partly_signed"];
+const signedByContact = (r: AppRequest) => r.status === "signed" && r.signing_signers.some((g) => g.contact_id !== null && g.contact_id === r.contact_id && g.status === "signed");
+
+/** When the deal's contact signed the application (C433): the first signed funding_application request that contact signed, as the portal reads it. */
+export function applicationSignedAt(rows: AppRequest[], contactId: number | null): string | null {
+  if (contactId === null) return null;
+  return rows.filter((r) => r.contact_id === contactId && r.signed_at !== null && signedByContact(r)).map((r) => r.signed_at!).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+}
+
+/** A staff-emailed application still waiting (it reminds every 3 days) though a newer request was signed since (C428): staff void it. */
+export const leftLive = <T extends AppRequest>(rows: T[]): T[] =>
+  rows.filter((r) => r.sent_by !== null && WAITING.includes(r.status) && rows.some((s) => s.status === "signed" && s.id > r.id));

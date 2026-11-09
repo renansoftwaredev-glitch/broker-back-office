@@ -44,7 +44,12 @@ const WORKER = `
 const { parentPort, workerData } = require("node:worker_threads");
 const post = (answer) => parentPort.postMessage(answer);
 (async () => {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  let pdfjs;
+  try {
+    pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  } catch {
+    return post({ refusal: "scanner" }); // F1-6b C457: the checker did not load, told apart from a file that cannot be read
+  }
   const task = pdfjs.getDocument({ data: workerData.bytes, isEvalSupported: false, enableXfa: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
   let doc;
   try {

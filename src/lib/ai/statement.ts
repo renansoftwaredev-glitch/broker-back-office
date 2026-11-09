@@ -206,6 +206,18 @@ export function timeoutUsage(pageCount: number, model: StatementModel = STATEMEN
   return { model, tokens, costMicrocents: aiCostMicrocents(model, tokens) };
 }
 
+// F1-6b C456 (the F1-3b review's M4): a connection that never opened reached no one, so nothing is billed and no estimate is added (an
+// outage cannot use up the monthly limit): refused, no such host, the name not resolved, unreachable, or the connect itself timing out.
+// The codes are Node's and undici's, found anywhere down the error's causes (the SDK wraps fetch's "fetch failed").
+const NEVER_OPENED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+function neverOpened(error: unknown): boolean {
+  for (let e = error, depth = 0; typeof e === "object" && e !== null && depth < 5; e = (e as { cause?: unknown }).cause, depth += 1) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && NEVER_OPENED.has(code)) return true;
+  }
+  return false;
+}
+
 // The schema sent: the zod helper's own, with its integer bounds and $schema note taken out of the descriptions (M12)
 const NOISE = /\s*\{minimum: -?\d+, maximum: \d+\}|\{\$schema: [^}]*\}/g;
 const quiet = (node: unknown): unknown => {
@@ -264,7 +276,8 @@ export async function readStatement(p: { pdf: Uint8Array; pageCount: number; cli
     message = await stream.finalMessage();
   } catch (error) {
     const failed = apiFailure(error);
-    if (failed.code === "AI_NO_ANSWER") throw new AiError("AI_NO_ANSWER", null, null, timeoutUsage(p.pageCount, model));
+    // F1-6b C456: only a call that may have reached the provider (a timeout, an abort, a reset or a dropped stream) can be billed
+    if (failed.code === "AI_NO_ANSWER") throw new AiError("AI_NO_ANSWER", null, null, neverOpened(error) ? null : timeoutUsage(p.pageCount, model));
     throw failed;
   }
   const served = typeof message.model === "string" && message.model ? message.model : model;

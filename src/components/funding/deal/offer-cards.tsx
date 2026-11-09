@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, Hourglass } from "lucide-react";
+import { Eye, Hourglass, Lock } from "lucide-react";
 import { useState } from "react";
 import { cn } from "cn";
 import { Collapsible } from "@/components/collapsible";
@@ -10,9 +10,10 @@ import type { MessageNames } from "@/components/funding/stips-list";
 import { type ChipTone, chipClass } from "@/components/ui/chip";
 import { dayWords } from "@/lib/format";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { comparisonRows, OFFER_WORDS as W } from "@/lib/funding/offers";
+import { OFFER_WORDS as W } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 import { money } from "@/lib/funding/headline";
+import { type CardRow, offerCardRows } from "@/components/funding/deal/offer-rows";
 
 export type CardSubmission = {
   id: number;
@@ -23,20 +24,22 @@ export type CardSubmission = {
   offers: OfferRow[];
 };
 
-// The rows under the large number: every figure the lender states and the computed total cost, in the order a client reads an offer. The
-// net (the large number) and the expiry (in the card's head) are not repeated.
-const HIDDEN: readonly string[] = [LINK_COPY.figureNetDisbursed, LINK_COPY.figureExpires];
-// The page's one money style (fix round 1, EN654 (h)): "$60,000" for a whole amount, cents only when there are some. The figures come
-// from offers.ts's rows as text, so its whole dollars lose their ".00" here.
-const whole = (value: string) => value.replace(/(\$\d[\d,]*)\.00(?!\d)/g, "$1");
-const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
 
-// The offers side by side (spec §17.1 phase 5, on today's offer fields, F1-6a): one card per offer, the lender's net to the client as the
-// large number, then each figure as the lender states it ("not stated" when it does not) and Total cost (computed). An offer not on the
-// client's link yet is dashed, with Edit the figures and Publish to the client (an attached lender disclosure is optional, EN642, and
-// named on the card when there is one). Record an offer, per submission still taking answers, sits under the cards. Three across at
-// 1440 px, stacked on a phone. Publishing shows the client's new link here once, with the message to send.
-export function OfferCards({ submissions, disclosures, names, first }: { submissions: CardSubmission[]; disclosures: Disclosure[]; names: MessageNames; first: string }) {
+// The offers side by side (spec §17.1 phase 5; F1-6a, the new figures F1-6b): one card per offer, the lender's net to the client as the
+// large number, then each figure the lender states (offer-rows.ts: a number over the lender's own words, "as stated"), Total cost
+// (computed) with its cost per $1, and one line for what the lender leaves out; for money-grant holders only, the locked rows Our fee, as
+// agreed and Our commission (`money`, absent for anyone else). An offer not on the client's link yet is dashed, with Edit the figures and
+// Publish to the client (an attached lender disclosure is optional, EN642, and named on the card when there is one). Under the cards, the
+// most cash and the lowest total cost; Record an offer, per submission still taking answers. Three across at 1440 px, stacked on a phone.
+// Publishing shows the client's new link here once, with the message to send.
+export function OfferCards({ submissions, disclosures, names, first, money: moneyRows, comparison }: {
+  submissions: CardSubmission[];
+  disclosures: Disclosure[];
+  names: MessageNames;
+  first: string;
+  money: Record<number, CardRow[]> | null; // by offer id; null: the person has no money grant, so nothing of it reaches the page
+  comparison: string | null; // "Most cash: Harbor, $58,800 · Lowest total cost: Pinecrest, $0.18 per $1"
+}) {
   const [made, setMade] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const who = first || "the client";
@@ -62,10 +65,23 @@ export function OfferCards({ submissions, disclosures, names, first }: { submiss
       ) : (
         <ul aria-label="Offers" className="grid grid-cols-3 items-start gap-4 max-xl:grid-cols-2 max-md:grid-cols-1">
           {cards.map(({ s, offer, label }) => (
-            <OfferCard key={offer.id} label={label} product={s.product} offer={offer} offLink={s.offLink} open={s.open} submissionId={s.id} who={who} disclosures={disclosures} onPublished={published} />
+            <OfferCard
+              key={offer.id}
+              label={label}
+              product={s.product}
+              offer={offer}
+              offLink={s.offLink}
+              open={s.open}
+              submissionId={s.id}
+              who={who}
+              disclosures={disclosures}
+              onPublished={published}
+              money={moneyRows?.[offer.id] ?? null}
+            />
           ))}
         </ul>
       )}
+      <p className="max-w-[80ch] text-sm">{[...(comparison ? [comparison] : []), "Fee and commission rows show only to people with money access."].join(" · ")}</p>
       <p className="meta max-w-[80ch]">{W.computedHint}</p>
       {recording.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -80,7 +96,7 @@ export function OfferCards({ submissions, disclosures, names, first }: { submiss
   );
 }
 
-function OfferCard({ label, product, offer, offLink, open, submissionId, who, disclosures, onPublished }: {
+function OfferCard({ label, product, offer, offLink, open, submissionId, who, disclosures, onPublished, money: moneyRows }: {
   label: string;
   product: string;
   offer: OfferRow;
@@ -90,6 +106,7 @@ function OfferCard({ label, product, offer, offLink, open, submissionId, who, di
   who: string;
   disclosures: Disclosure[];
   onPublished: (done: { link: string | null; unsent: string | null }) => void;
+  money: CardRow[] | null;
 }) {
   const f = offer.figures;
   const waiting = !offer.published;
@@ -103,9 +120,7 @@ function OfferCard({ label, product, offer, offLink, open, submissionId, who, di
           ? [W.turnedDown, "neutral"]
           : [`On ${who}'s link`, "success"];
   // the figures the lender states, then one line for the ones it does not (EN654 (i)); Total cost (computed) stays a row either way
-  const rows = comparisonRows([f]).filter((r) => !HIDDEN.includes(r.label));
-  const stated = rows.filter((r) => r.computed || r.values[0] !== LINK_COPY.notStated);
-  const notStated = rows.filter((r) => !r.computed && r.values[0] === LINK_COPY.notStated).map((r) => lower(r.label));
+  const { rows: stated, notStated } = offerCardRows({ ...NO_STATED, ...offer.stated, ...f });
   return (
     <li>
       <article
@@ -129,14 +144,17 @@ function OfferCard({ label, product, offer, offLink, open, submissionId, who, di
             </dd>
           </div>
           {stated.map((row) => (
-            <div key={row.label} className="flex items-baseline justify-between gap-4 px-4.5 py-1.5 text-sm first-of-type:pt-3 last:pb-3">
-              <dt className="min-w-0 text-muted-foreground">{row.label}</dt>
-              {/* a figure never breaks inside; a lender's long words wrap within the right part */}
-              <dd className="max-w-[60%] shrink-0 text-right font-medium break-words tabular-nums">{whole(row.values[0] ?? LINK_COPY.notComputed)}</dd>
-            </div>
+            <Row key={row.label} row={row} />
           ))}
         </dl>
         {notStated.length > 0 && <p className="meta px-4.5 pb-3">{`Not stated by the lender: ${notStated.join(", ")}.`}</p>}
+        {moneyRows && (
+          <dl aria-label="Money, for people with money access" className="flex flex-col border-t bg-surface-2 pb-1.5">
+            {moneyRows.map((row) => (
+              <Row key={row.label} row={row} locked />
+            ))}
+          </dl>
+        )}
         {(offer.published || (waiting && open)) && (
           <div className="flex flex-col gap-2 border-t px-4.5 pt-3 pb-4 text-[0.8125rem]">
             {offer.published && (
@@ -156,5 +174,25 @@ function OfferCard({ label, product, offer, offLink, open, submissionId, who, di
         )}
       </article>
     </li>
+  );
+}
+
+// The lender's figures the new columns hold (F1-2b), "not stated" while an older offer row has none
+const NO_STATED = { lender_fees_cents: null, payoff_cents: null, term_text: null, factor_rate: null, apr_bp: null, apr_basis: null, holdback_bp: null };
+
+// One figure: its label, the value (a figure never breaks inside; a lender's long words wrap within the right part) and, under it, the
+// lender's own words "as stated" or the terms a computed row rests on. `locked`: a money row (a lock, for money-grant holders only).
+function Row({ row, locked = false }: { row: CardRow; locked?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 px-4.5 py-1.5 text-sm first-of-type:pt-3">
+      <dt className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        {locked && <Lock aria-hidden="true" className="size-3.5 shrink-0" />}
+        {row.label}
+      </dt>
+      <dd className="flex max-w-[60%] shrink-0 flex-col items-end text-right">
+        <span className="font-medium break-words tabular-nums">{row.value}</span>
+        {row.asStated && <span className="meta break-words">{row.asStated}</span>}
+      </dd>
+    </div>
   );
 }

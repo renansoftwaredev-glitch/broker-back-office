@@ -1,7 +1,7 @@
 // The funding deal page's headline card (spec §17.1 item 2, F1-6a): a sentence of two short clauses, the facts line and the next
-// action(s), and each phase's line on the route and when folded, all from today's records. The rows that need data a later task brings
-// (Missing items, Read statements, numbers proposed, the new offer figures, conditions to fund) come with it (F1-6b). Pure; every string
-// passes claimProblems (tests). Dates are calendar days ("YYYY-MM-DD", the client's own), money is integer cents.
+// action(s), and each phase's line on the route and when folded, all from the records. F1-6b adds the rows on the new data: the items still
+// missing (asked in the Missing band), statements not read, numbers to confirm, closing conditions, and the lowest cost in the facts line.
+// Pure; every string passes claimProblems (tests). Dates are calendar days ("YYYY-MM-DD", the client's own), money is integer cents.
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import type { ClientStatus, Phase } from "./phases";
@@ -13,7 +13,12 @@ export type HeadlineOffer = {
   offLink: boolean; // its submission was declined or withdrawn
   choice: string | null; // the client's: accepted or declined
   waitingItems: number; // its submission's conditions still open
+  costPerDollar: number | null; // total cost over the amount, computed (F1-2b's costPerDollar); null without the figures
 };
+
+// The reader's numbers for the headline and the route (F1-6b): statements on the deal not read, numbers with a proposal still to check (or
+// changed since confirmed), numbers confirmed, whether any read proposed numbers, and the "Check this" flags.
+export type ReaderFacts = { unread: number; toCheck: number; confirmed: number; proposed: boolean; flags: number };
 
 export type HeadlineFacts = {
   phase: Phase | null; // dealPhase; null: lost
@@ -41,10 +46,12 @@ export type HeadlineFacts = {
   fundedOn: string | null;
   feeToInvoice: boolean | null; // null: the person has no money access
   textsSince: string | null; // the day the contact's text consent in force was given; null: no texts
+  statements: ReaderFacts | null; // null: the person cannot read them, or no statement is on the deal
+  conditions: number; // the conditions to fund still open on the client's pick (§14.2)
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
-export type ActionKey = "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "invoice_fee" | "call" | "email" | "programs";
+export type ActionKey = "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "invoice_fee" | "call" | "email" | "programs" | "missing" | "application";
 export type HeadlineAction = { key: ActionKey; label: string };
 export type Part = { text: string; strong?: true };
 
@@ -99,6 +106,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
       : [[funded(f.fundedOn)], []];
 
   const mark: HeadlineAction[] = [{ key: "mark_funded", label: "Mark funded" }];
+  if (f.chosen !== null && f.conditions > 0) return [[`${Who} chose ${f.chosen}.`, `Clear ${counted(f.conditions, "closing condition")} next.`], [{ key: "missing", label: `Ask ${who}` }]];
   if (f.chosen !== null)
     return f.mark === "form"
       ? [[`${Who} chose ${f.chosen}.`, "Mark funded when the money lands."], mark]
@@ -137,7 +145,14 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     return [["No lender fits yet.", "Check the file's fields next."], [{ key: "edit", label: "Edit deal" }]];
   }
 
+  // statements are in and nobody read them yet: reading proposes the numbers the review needs (a person with the vault grant only)
+  if ((f.phase === "documents" || f.phase === "review") && f.statements && f.statements.unread > 0) return [["Statements are in.", "Read them next."], [{ key: "review", label: "Read statements" }]];
+
   if (f.phase === "review") {
+    if (f.statements?.proposed)
+      return f.statements.toCheck > 0
+        ? [["Statements read.", `Confirm ${counted(f.statements.toCheck, "number")} next.`], [{ key: "review", label: "Review the numbers" }]]
+        : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
     if (f.numbers === null) return [["Readiness review.", "Work through the checklist next."], [{ key: "review", label: "Open the checklist" }]];
     const left = f.numbers.total - f.numbers.typed;
     if (left > 0) return [[`${counted(left, "number")} to type.`, "Type them from the statements next."], [{ key: "edit", label: "Type the numbers" }]];
@@ -148,12 +163,12 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     const d = counts(f.documents);
     const missing = d.asked - d.accepted - d.received;
     if (d.asked === 0) return [["No documents asked yet.", "Request them next."], [{ key: "documents", label: "Request documents" }]];
-    if (missing > 0) return [[`${counted(missing, "document")} to go.`, `${Who} uploads next.`], [{ key: "documents", label: "Open documents" }]];
+    if (missing > 0) return [[`${counted(missing, "document")} to go.`, `${Who} uploads next.`], [{ key: "missing", label: `Ask ${who}` }]];
     if (d.received > 0) return [[`${counted(d.received, "document")} in.`, "Accept them next."], [{ key: "documents", label: "Check the documents" }]];
     return [["The documents are in.", "Review the file next."], [{ key: "review", label: "Open the review" }]];
   }
 
-  return [["Application started.", `${Who} signs next.`], [{ key: "documents", label: "Request the application" }]];
+  return [["Application started.", `${Who} signs next.`], [{ key: "application", label: "Send the application" }]];
 }
 
 const funded = (on: string | null) => (on ? `Funded ${dayWords(on)}.` : "Funded.");
@@ -164,9 +179,17 @@ function factsLine(f: HeadlineFacts): Part[][] {
   const who = f.first || "the client";
   const most = mostCash(f);
   const items = unpublished(f).find((o) => o.waitingItems > 0);
+  // the lowest total cost per $1 among the offers in hand, once there are two to compare (F1-6b, C412)
+  const priced = inHand(f).filter((o) => o.costPerDollar !== null);
+  const lowest = inHand(f).length > 1 ? priced.reduce<HeadlineOffer | null>((low, o) => (low === null || o.costPerDollar! < low.costPerDollar! ? o : low), null) : null;
+  const cheapest: Part[] = lowest ? (lowest.lender === most?.lender ? [{ text: ", also the lowest cost" }] : [{ text: "; the lowest cost is " }, { text: lowest.lender, strong: true }]) : [];
   return [
     ...(f.amountCents === null || f.amountCents <= 0 ? [] : [[{ text: `${f.business} asked for ` }, { text: money(f.amountCents), strong: true as const }, { text: "." }]]),
-    ...(most ? [[{ text: "The most cash so far is " }, { text: `${money(most.netCents)} from ${most.lender}`, strong: true as const }, { text: "." }]] : []),
+    ...(most
+      ? [[{ text: "The most cash so far is " }, { text: `${money(most.netCents)} from ${most.lender}`, strong: true as const }, ...cheapest, { text: "." }]]
+      : lowest
+        ? [[{ text: "The lowest cost so far is " }, { text: lowest.lender, strong: true as const }, { text: "." }]]
+        : []),
     ...(items ? [[{ text: `${items.lender}'s offer waits on ${counted(items.waitingItems, "item")} from ${who}.` }]] : []),
   ];
 }
@@ -203,12 +226,21 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
       opens: "Opens when the application is signed.",
       passed: d.asked === 0 ? "Passed with nothing asked" : `Passed with ${d.accepted} of ${d.asked} accepted`,
     },
-    review: {
-      stop: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} numbers typed` : "Readiness checklist",
-      folded: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} statement numbers typed.` : "The readiness checklist.",
-      opens: "Opens when the documents are in.",
-      passed: f.numbers ? `Passed with ${f.numbers.typed} of ${f.numbers.total} numbers typed` : "Passed before the checklist was ready",
-    },
+    review: f.statements?.proposed
+      ? {
+          stop: f.statements.toCheck > 0 ? `${counted(f.statements.toCheck, "number")} to check` : `${f.statements.confirmed} of 6 confirmed`,
+          folded: `${f.statements.confirmed} of 6 numbers confirmed from the statements.`,
+          opens: "Opens when the documents are in.",
+          passed: `Passed with ${f.statements.confirmed} of 6 numbers confirmed`,
+        }
+      : f.statements && f.statements.unread > 0
+        ? { stop: "Statements not read yet", folded: "The statements are not read yet.", opens: "Opens when the documents are in.", passed: "Passed with the statements not read" }
+        : {
+            stop: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} numbers typed` : "Readiness checklist",
+            folded: f.numbers ? `${f.numbers.typed} of ${f.numbers.total} statement numbers typed.` : "The readiness checklist.",
+            opens: "Opens when the documents are in.",
+            passed: f.numbers ? `Passed with ${f.numbers.typed} of ${f.numbers.total} numbers typed` : "Passed before the checklist was ready",
+          },
     lenders: {
       stop:
         f.sent.names.length > 0

@@ -11,12 +11,15 @@ import { useSubmit } from "@/components/use-submit";
 import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
 import { dollarsText } from "@/lib/money";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { comparisonRows, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures } from "@/lib/funding/offers";
+import { comparisonRows, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures, type StatedFigures } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
 
+// F1-6b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words in `figures`
+export type StatedNumbers = Pick<StatedFigures, "lender_fees_cents" | "factor_rate" | "holdback_bp" | "term_text"> & { payoff_cents: number | null; apr_bp: number | null; apr_basis: string | null };
 export type OfferRow = {
   id: number;
   figures: OfferFigures;
+  stated?: StatedNumbers;
   basis_amount_cents: number | null;
   published: boolean;
   choice: string | null; // the client's, on the link
@@ -103,6 +106,12 @@ const MONEY = [
   ["total_repayment", "Total repayment or purchased amount", "total_repayment_cents"],
   ["payment", "Payment amount", "payment_cents"],
 ] as const;
+// F1-6b (§17.6 R5): the lender's figures as numbers, each optional: blank is "not stated"
+const STATED_MONEY = [
+  ["lender_fees", "Lender fees", "lender_fees_cents"],
+  ["payoff", "Pays off a current advance", "payoff_cents"],
+] as const;
+const percentText = (bp: number | null | undefined) => (bp == null ? "" : String(bp / 100));
 const TEXT = [
   ["payment_frequency", "Payment frequency", 60],
   ["holdback_text", "Holdback, as stated", 2000],
@@ -119,6 +128,7 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
   const [status, setStatus] = useState("");
   const p = offer ? `offer-${offer.id}-` : `offer-new-${submissionId}-`;
   const f = offer?.figures;
+  const n = offer?.stated;
   const field = (name: string) => ({ id: `${p}${name}`, error: fieldErrors[name] ?? null });
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -143,6 +153,13 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       rate_text: text("rate_text"),
       expires_on: text("expires_on"),
       basis_amount: text("basis_amount"),
+      lender_fees: text("lender_fees"),
+      payoff: text("payoff"),
+      term_text: text("term_text"),
+      factor_rate: text("factor_rate"),
+      apr: text("apr"),
+      apr_basis: text("apr_basis") as "stated" | "estimate" | "",
+      holdback_percent: text("holdback_percent"),
     };
     if (!(await submit(() => saveOffer(input)))) return;
     if (!offer) form.reset();
@@ -166,6 +183,18 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
           <option value="no">No</option>
         </SelectField>
         <TextField label={W.basis} inputMode="decimal" {...field("basis_amount")} defaultValue={dollarsText(offer?.basis_amount_cents ?? null)} hint={W.basisHint} />
+        {STATED_MONEY.map(([name, label, column]) => (
+          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(n?.[column] ?? null)} hint="In dollars" />
+        ))}
+        <TextField label="Term, as the lender states it" {...field("term_text")} defaultValue={n?.term_text ?? ""} maxLength={60} hint="Like 140 business days" />
+        <TextField label="Factor rate" inputMode="decimal" {...field("factor_rate")} defaultValue={n?.factor_rate == null ? "" : String(n.factor_rate)} hint="From 1 to 10, like 1.35" />
+        <TextField label="APR" inputMode="decimal" {...field("apr")} defaultValue={percentText(n?.apr_bp)} hint="As a percent, like 45.99" />
+        <SelectField label="APR, as the lender gives it" {...field("apr_basis")} defaultValue={n?.apr_basis ?? ""}>
+          <option value="">Not stated</option>
+          <option value="stated">Stated by the lender</option>
+          <option value="estimate">An estimate the lender gives</option>
+        </SelectField>
+        <TextField label="Holdback" inputMode="decimal" {...field("holdback_percent")} defaultValue={percentText(n?.holdback_bp)} hint="As a percent, like 12.5" />
       </div>
       {TEXT.map(([name, label, max]) => (
         <TextField key={name} label={label} {...field(name)} defaultValue={f?.[name] ?? ""} maxLength={max} />

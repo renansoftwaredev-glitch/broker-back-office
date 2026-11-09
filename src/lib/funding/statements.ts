@@ -9,6 +9,7 @@
 //   their windows (D49), and the flags across files;
 // - readFailureWords: the plain words for a 413 or a PDF too dense to read.
 import type { ReadPeriod, StatementAnswer } from "@/lib/ai/statement";
+import { CODE_MESSAGES } from "@/lib/actions/common";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { DAY_MS } from "@/lib/time";
@@ -20,8 +21,10 @@ export const MAX_PAGES = 60; // [A] FN006
 export const READ_WORDS = {
   photo: "This file is a photo. Ask for the PDF from the bank's website, or type the numbers.",
   locked: "This PDF is locked with a password. Ask for an unlocked copy.",
-  pages: "This file is over 60 pages. Upload each statement on its own.", // FN006's words (F1-3b adds the code)
+  pages: CODE_MESSAGES.FN006!, // F1-6b C457: FN006's own words, one source
   unreadable: "This file could not be read as it is. Ask for the bank's own PDF download, or upload each month on its own.",
+  // F1-6b C457: the file checker itself did not start (a deployment without pdfjs-dist), which is not the file's fault
+  scanner: "The file check did not start on our side, so nothing was read. Try Read again later; if it keeps happening, tell your account owner.",
 } as const;
 export type ReadRefusal = keyof typeof READ_WORDS;
 

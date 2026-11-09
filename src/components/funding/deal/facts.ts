@@ -2,8 +2,9 @@
 // page loads the rows; this only reads them. Dates come in as stored (timestamps, or "YYYY-MM-DD" for date fields) and leave as the
 // client's own calendar days.
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
-import type { HeadlineFacts } from "@/lib/funding/headline";
-import { OFF_LINK_STATUSES } from "@/lib/funding/offers";
+import type { HeadlineFacts, ReaderFacts } from "@/lib/funding/headline";
+import type { MissingState } from "@/lib/funding/missing";
+import { costPerDollar, OFF_LINK_STATUSES } from "@/lib/funding/offers";
 import { type FileRecords, type Needs, type Phase, phaseNeeds } from "@/lib/funding/phases";
 import { localDate } from "@/lib/time";
 
@@ -16,8 +17,8 @@ export type RouteSubmission = {
   lender: string;
   status: string;
   submitted_at: string | null;
-  stips: { status: string }[];
-  offers: { net_disbursed_cents: number | null; published_at: string | null; client_choice: string | null }[];
+  stips: { status: string; phase?: string }[];
+  offers: { net_disbursed_cents: number | null; published_at: string | null; client_choice: string | null; amount_cents?: number | null; total_repayment_cents?: number | null }[];
 };
 
 export type RouteInput = {
@@ -35,6 +36,9 @@ export type RouteInput = {
   numbers: { typed: number; total: number } | null;
   checklistReady: boolean | null; // personal funding's readiness checklist, every lane ready; null without it
   hub: boolean;
+  application: { signedAt: string | null }; // F1-6b C433: the deal's contact signed the application request (band.ts applicationSignedAt)
+  wanted: { title: string; state: MissingState }[]; // F1-6b: what the file needs (missingItems' items, §14.3)
+  statements: ReaderFacts | null; // F1-6b: the reader's numbers; null for a person who cannot read them, or no statement on the deal
   lenders: { name: string; fits: boolean; declined: boolean; open: boolean }[]; // the joined lenders, best first
   submissions: RouteSubmission[]; // newest first
   mark: "form" | "waiting" | "hidden";
@@ -50,7 +54,6 @@ const cents = (v: unknown) => (Number.isSafeInteger(v) ? (v as number) : null);
 export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs; proved: Record<Phase, boolean>; facts: Omit<HeadlineFacts, "phase" | "status"> } {
   const day = (iso: string) => localDate(new Date(iso), i.timeZone);
   const inForce = i.grants.filter((g) => g.inForce);
-  const application = inForce.find((g) => g.kind === "application");
   const subs = i.submissions;
   const sent = subs.filter((s) => s.submitted_at !== null);
   const offers = subs.flatMap((s) => s.offers.map((o) => ({ s, o })));
@@ -65,23 +68,29 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
     offerPublished: offers.some(({ s, o }) => o.published_at !== null && !OFF_LINK_STATUSES.includes(s.status)),
     submissionSent: sent.length > 0,
     itemsAccepted: asked.length > 0 && asked.every((q) => accept(q.status)),
-    applicationSigned: application !== undefined,
+    applicationSigned: i.application.signedAt !== null,
   };
   return {
     records,
     // what each phase's records prove: the route ticks only these (fix round 1, EN654 (a))
     proved: {
       apply: records.applicationSigned,
-      documents: records.itemsAccepted,
-      review: i.numbers ? i.numbers.total > 0 && i.numbers.typed === i.numbers.total : i.checklistReady === true,
+      // F1-6b (§14.3): every item the file needs accepted, as the portal's "What we still need" reads it
+      documents: i.wanted.length > 0 && i.wanted.every((w) => w.state === "accepted"),
+      // once the reader proposed numbers, a person confirms all six; before that, the numbers typed by hand
+      review: i.statements?.proposed ? i.statements.confirmed === 6 : i.numbers ? i.numbers.total > 0 && i.numbers.typed === i.numbers.total : i.checklistReady === true,
       lenders: records.submissionSent,
       offers: records.offerPublished || records.accepted,
       funded: records.markedFunded,
     },
-    needs: phaseNeeds({
-      requests: asked,
-      submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
-    }),
+    needs: {
+      ...phaseNeeds({
+        requests: asked,
+        submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
+      }),
+      // F1-6b (§17.0): a number to check, or a flag while the six are not all confirmed (a person who confirmed them all has looked)
+      review: i.statements !== null && (i.statements.toCheck > 0 || (i.statements.flags > 0 && i.statements.confirmed < 6)),
+    },
     facts: {
       stageName: i.stage.name,
       first: i.first,
@@ -90,11 +99,11 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       amountCents: cents(i.custom.amount_requested),
       phone: i.phone,
       hasEmail: i.hasEmail,
-      signedOn: application ? day(application.captured_at) : null,
+      signedOn: i.application.signedAt ? day(i.application.signedAt) : null,
       grants: inForce.map((g) => ({ label: g.label, on: day(g.captured_at) })),
       documents: {
-        received: asked.filter((q) => q.status === "received").length,
-        items: asked.map((q) => ({ title: q.title ?? "An item", accepted: accept(q.status) })),
+        received: i.wanted.filter((w) => w.state === "received").length,
+        items: i.wanted.map((w) => ({ title: w.title, accepted: w.state === "accepted" })),
       },
       numbers: i.numbers,
       hub: i.hub,
@@ -111,8 +120,12 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
         offLink: OFF_LINK_STATUSES.includes(s.status),
         choice: o.client_choice,
         waitingItems: CLOSED_STATUSES.includes(s.status) ? 0 : s.stips.filter((t) => t.status !== "cleared").length,
+        costPerDollar: costPerDollar({ amount_cents: o.amount_cents ?? null, total_repayment_cents: o.total_repayment_cents ?? null, net_disbursed_cents: o.net_disbursed_cents })?.value ?? null,
       })),
       chosen: accepted?.lender ?? null,
+      // §14.2: the conditions to fund, the open funding-phase stips of the accepted submission (the client's pick)
+      conditions: accepted?.stips.filter((t) => t.phase === "funding" && t.status !== "cleared").length ?? 0,
+      statements: i.statements,
       mark: i.mark,
       fundedOn: isDay(i.custom.funded_on) ? i.custom.funded_on : null,
       feeToInvoice: i.feeToInvoice,

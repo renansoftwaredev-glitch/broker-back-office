@@ -1,8 +1,14 @@
-import { Banknote, CircleCheck, Hourglass, Mail } from "lucide-react";
+import { Banknote, CircleCheck, ClipboardCheck, FileSignature, Hourglass, Mail } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { type Activity, Details } from "@/components/contact-sections";
+import { type AppRequest, applicationSignedAt, leftLive, missingBand, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
+import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
+import { MissingBand } from "@/components/funding/deal/missing-band";
+import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms } from "@/components/funding/deal/offer-rows";
+import { type ConfirmRow, type FlagRow, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+import { ReviewPanel } from "@/components/funding/deal/review-panel";
 import { FileSoFar } from "@/components/funding/deal/file-so-far";
 import { FundingDeal, type PhaseView } from "@/components/funding/deal/funding-deal";
 import { Panel, Status } from "@/components/funding/deal/node";
@@ -10,11 +16,12 @@ import { type CardSubmission, OfferCards } from "@/components/funding/deal/offer
 import { Figure, More } from "@/components/funding/deal/phase";
 import { type LenderAnswer, LenderMatchPanel, type LenderSubmissions } from "@/components/funding/lender-match-panel";
 import { AuthorizationsGiven, type GrantRow } from "@/components/funding/link-panel";
-import type { Disclosure } from "@/components/funding/offer-form";
+import type { Disclosure, StatedNumbers } from "@/components/funding/offer-form";
 import { StatusUpdateButton } from "@/components/funding/status-update-button";
 import type { MessageNames } from "@/components/funding/stips-list";
 import { type SubmissionRow, SubmissionsPanel } from "@/components/funding/submissions-panel";
 import { type HeaderPanel, RecordHeader } from "@/components/record-header";
+import { VoidButton } from "@/components/signing-buttons";
 import { MoveNextButton } from "@/components/move-next-button";
 import { buttonVariants } from "@/components/ui/button";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
@@ -23,16 +30,49 @@ import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import { MONEY_WORDS } from "@/lib/funding/money";
-import { clocks, declineWords, OFF_LINK_STATUSES } from "@/lib/funding/offers";
+import { missingItems } from "@/lib/funding/missing";
+import { clocks, costPerDollar, declineWords, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
 import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
+import { proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import type { MatchRow, PackageAnswer } from "@/lib/funding/submissions";
 import { localDate } from "@/lib/time";
 
 type Contact = { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
 type Field = { key: string; label: string; type: string };
-type LinkRequest = { kind: string; status: string; title: string | null };
-type LoadedSubmission = RouteSubmission & { lender_id: number; channel: string; decline_code: string | null; decided_at: string | null; offer_at: string | null; funded_at: string | null };
+type LinkRequest = { kind: string; status: string; title: string | null; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null };
+type LoadedSubmission = Omit<RouteSubmission, "stips" | "offers"> & {
+  id: number;
+  product: string;
+  lender_id: number;
+  channel: string;
+  decline_code: string | null;
+  decided_at: string | null;
+  offer_at: string | null;
+  funded_at: string | null;
+  stips: { id: number; title: string; due_on: string | null; status: string; phase?: string }[];
+  offers: (RouteSubmission["offers"][number] & { id: number })[];
+};
+// What the page reads for F1-6b (page.tsx fundingData), with who is looking: the reader's rows only with the vault grant, the fee terms
+// and commission rules only with the money grant.
+export type FundingExtra = {
+  stated: (StatedNumbers & { id: number })[];
+  stips: { id: number; submission_id: number; item_key: string | null; phase: string; title: string; due_on: string | null; status: string }[];
+  waiting: WaitingRow[];
+  footer: string | null;
+  applications: (AppRequest & { sent_at: string | null; created_at: string })[];
+  reader: { reads: ReadRow[]; flags: FlagRow[]; confirmations: ConfirmRow[]; periods: SavedPeriod[] } | null;
+  rules: { lender_id: number; product: string | null; rate_bp: number | null; basis: string | null }[] | null;
+  feeScope: unknown;
+  documents: { id: number; name: string }[]; // the stored bank statements
+  canVault: boolean;
+  money: boolean;
+  userId: string;
+  admin: boolean;
+  emails: Map<string, string>;
+  owner: boolean; // the contact owns part of the business
+  online: boolean; // the deal came from the online application
+};
 
 // The funding deal page in look C (F1-6a, spec §17.1): the page loads the rows and builds the parts both layouts share; this reads the
 // route's records (facts.ts), the route (phases.ts) and the headline (headline.ts) from them and lays out the header, the headline card,
@@ -56,8 +96,9 @@ export function FundingDealView(p: {
   links: { state: string; document_requests: LinkRequest[] }[];
   grants: (GrantRow & { captured_at: string })[] | null; // null: no vault (never on a funding deal)
   hub: boolean;
-  lenders: { id: number; name: string }[];
+  lenders: { id: number; name: string; criteria?: { product: string; required_items: string[] }[] }[];
   submissions: LoadedSubmission[]; // newest first
+  funding: FundingExtra | null;
   submissionRows: SubmissionRow[]; // the same, as the submissions panel shows them
   match: { rows: MatchRow[]; next: string[] | null; product: string | null; card: boolean } | null; // null without the lender hub
   submissionProps: { business: string; answers: PackageAnswer[]; canOpen: boolean; disclosures: Disclosure[]; names: MessageNames };
@@ -98,6 +139,44 @@ export function FundingDealView(p: {
   const joined = p.match?.rows.filter((m) => m.canSubmit) ?? [];
   const lenderName = (id: number) => p.lenders.find((l) => l.id === id)?.name ?? "A lender";
 
+  const x = p.funding;
+  const contactFirst = first;
+  // F1-6b (§14.3): what the file needs, as the portal reads it: the product's items, each live lender's required items and every open stip
+  const linkRequests = p.links.filter((l) => l.state !== "off").flatMap((l) => l.document_requests);
+  const wanted = missingItems({
+    product: typeof custom.product === "string" ? custom.product : null,
+    submissions: p.submissions.map((s) => ({
+      id: s.id,
+      lender: s.lender,
+      status: s.status,
+      requiredItems: (p.lenders.find((l) => l.id === s.lender_id)?.criteria ?? []).filter((c) => c.product === s.product).flatMap((c) => c.required_items),
+    })),
+    stips: (x?.stips ?? []).map((t) => ({ id: t.id, submissionId: t.submission_id, itemKey: t.item_key, title: t.title, phase: t.phase === "funding" ? "funding" : "underwriting", dueOn: t.due_on, status: t.status })),
+    requests: linkRequests.map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status })),
+  });
+  const band = missingBand({
+    first: contactFirst,
+    missing: wanted.missing,
+    requests: linkRequests.map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? p.deal.createdAt, receivedAt: q.received_at ?? null })),
+    stips: (x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status })),
+    timeZone,
+    canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
+  });
+  // the application's one record (C433): the signing request the deal's contact signed; a staff-emailed one a later signature left live (C428)
+  const applications = x?.applications ?? [];
+  const signedAt = applicationSignedAt(applications, p.deal.contactId);
+  const live = leftLive(applications);
+  const waitingSign = applications.filter((r) => r.sent_by !== null && ["sent", "viewed", "partly_signed"].includes(r.status) && !live.includes(r)).at(-1);
+  // the reader (vault grant only): the numbers worked out on this load, the files and their reads, the flags, the database time loaded (C455)
+  const reader = x?.reader && x.canVault && (x.documents.length > 0 || x.reader.reads.length > 0) ? x.reader : null;
+  const proposal = reader ? proposeFigures(reader.periods, { statedMonthlyCents: Number.isSafeInteger(custom.monthly_revenue_stated) ? (custom.monthly_revenue_stated as number) : null }) : null;
+  const reviewed = reader && proposal ? review({ proposal, periods: reader.periods, confirmations: reader.confirmations, reads: reader.reads, emails: x!.emails, first, timeZone }) : null;
+  const files = reader ? statementFiles(x!.documents, reader.reads, timeZone) : [];
+  const flags = reader && proposal ? reviewFlags(proposal, reader.flags, reader.reads, new Map(x!.documents.map((d) => [d.id, d.name]))) : [];
+  const statements = reviewed
+    ? { unread: files.filter((file) => file.state === "unread").length, toCheck: reader!.periods.length > 0 ? reviewed.toCheck : 0, confirmed: reviewed.confirmed, proposed: reader!.periods.length > 0, flags: flags.length }
+    : null;
+
   const { records, needs, proved, facts: f } = routeFacts({
     stage: { name: p.stage?.name ?? "No stage", kind: p.stage?.kind ?? "open" },
     dealStatus: p.deal.status,
@@ -113,6 +192,9 @@ export function FundingDealView(p: {
     numbers: p.pipeline.key === "business_funding" && numberKeys.length > 0 ? { typed: numberKeys.filter((key) => words(key) !== "").length, total: numberKeys.length } : null,
     checklistReady: p.checklistReady,
     hub: p.hub,
+    application: { signedAt },
+    wanted: wanted.items,
+    statements,
     lenders: joined.map((m) => ({ name: m.name, fits: m.result.kind === "fits", declined: m.declined, open: m.openStatus !== null })),
     submissions: p.submissions,
     mark: p.mark,
@@ -126,6 +208,7 @@ export function FundingDealView(p: {
   const lines = phaseLines(hf);
   const top = headline(hf);
   const consent = consentLine({ first, hasContact: f.hasContact, textsSince: f.textsSince });
+  const waiting = waitingApprovals(x?.waiting ?? [], timeZone);
   // the header's button says how a status update goes: by text only with the contact's text consent (EN654 (d), §17.1 item 1)
   const statusUpdate = f.textsSince ? "Send a status update" : "Email a status update";
 
@@ -137,6 +220,36 @@ export function FundingDealView(p: {
   const fundedAmount = Number.isSafeInteger(custom.funded_amount) ? money(custom.funded_amount as number) : "";
   const fundedFacts = shown(["expected_funding_on", "funded_on", "funded_amount", "net_disbursed", "renewal_check_on"]);
   const askFacts = shown(ASK_FIELDS);
+  // F1-6b (§17.1 phase 5): per offer, the agreed fee and the commission estimate, for money-grant holders only (absent for anyone else)
+  const terms = x?.money ? feeTerms(x.feeScope) : null;
+  const ruleFor = (lenderId: number, product: string) => {
+    const rules = (x?.rules ?? []).filter((r) => r.lender_id === lenderId && (r.product === product || r.product === null));
+    return rules.find((r) => r.product === product) ?? rules[0] ?? null;
+  };
+  const moneyRows: Record<number, CardRow[]> | null = x?.money
+    ? Object.fromEntries(
+        p.submissions.flatMap((s) => s.offers.map((o) => [o.id, [feeRow(terms, { amount_cents: o.amount_cents ?? null, net_disbursed_cents: o.net_disbursed_cents }), commissionRow(ruleFor(s.lender_id, s.product), o.amount_cents ?? null)]])),
+      )
+    : null;
+  const comparison = comparisonLine(
+    p.submissions
+      .filter((s) => !OFF_LINK_STATUSES.includes(s.status))
+      .flatMap((s) =>
+        s.offers
+          .filter((o) => o.published_at !== null && o.client_choice !== "declined")
+          .map((o) => ({ lender: s.lender, netCents: o.net_disbursed_cents, costPerDollar: costPerDollar({ amount_cents: o.amount_cents ?? null, total_repayment_cents: o.total_repayment_cents ?? null, net_disbursed_cents: o.net_disbursed_cents })?.value ?? null })),
+      ),
+  );
+  // §14.2: the conditions to fund, the open funding-phase stips of the client's pick
+  const chosenSubmission = p.submissions.find((s) => s.status === "accepted" || s.status === "funded" || s.offers.some((o) => o.client_choice === "accepted"));
+  const conditions = (chosenSubmission?.stips ?? []).filter((t) => t.phase === "funding" && t.status !== "cleared");
+  const applicationWords = signedAt
+    ? `${cap(who)} signed the application on ${dayIn(signedAt, timeZone)}.`
+    : waitingSign
+      ? `Sent ${dayIn(waitingSign.sent_at ?? waitingSign.created_at, timeZone)}, waiting for ${who} to sign.`
+      : "Not sent to sign yet.";
+  const canSend = p.deal.status === "open" && p.deal.contactId !== null;
+
   const cards: CardSubmission[] = p.submissionRows
     .filter((r) => r.sent !== null)
     .map((r) => ({ id: r.id, lender: r.lender, product: r.product, open: !CLOSED_STATUSES.includes(r.status), offLink: OFF_LINK_STATUSES.includes(r.status), offers: r.offers }));
@@ -185,6 +298,29 @@ export function FundingDealView(p: {
           <Panel id="signed" title="What was signed">
             {p.grants ? <AuthorizationsGiven grants={p.grants} /> : <p className="meta">None yet.</p>}
           </Panel>
+          <Panel id="application" title="The application">
+            <p className="text-sm">{applicationWords}</p>
+            {live.map((r) => (
+              <div key={r.id} className="flex flex-col gap-2 rounded-md border border-warning/50 bg-warning-soft/40 px-3 py-2.5 text-sm">
+                <p>
+                  {`An application emailed on ${dayIn(r.sent_at ?? r.created_at, timeZone)} still waits for a signature and reminds ${who} every 3 days, though ${who} signed other answers on ${signedAt ? dayIn(signedAt, timeZone) : "a later day"}. Void it so no reminder goes.`}
+                </p>
+                {p.funding?.admin || r.sent_by === p.funding?.userId ? (
+                  <VoidButton clientId={clientId} requestId={r.id} />
+                ) : (
+                  <p className="meta">
+                    Its sender, an owner or an admin can void it on{" "}
+                    <AppLink href={`/clients/${clientId}/documents/${r.id}`}>its page</AppLink>.
+                  </p>
+                )}
+              </div>
+            ))}
+            {canSend && (
+              <a href="#panel-application" className="self-start text-sm underline underline-offset-4 hover:no-underline">
+                {signedAt ? "Sign again" : "Send the application to sign"}
+              </a>
+            )}
+          </Panel>
           <Panel id="signing" title="Documents for signature">
             {p.parts.signing}
           </Panel>
@@ -208,7 +344,36 @@ export function FundingDealView(p: {
         </div>
       ),
     },
-    review: {
+    review: reviewed
+      ? {
+          title: "What the statements say",
+          status: (
+            <>
+              {/* "Review · 2 to check · 4 of 6 confirmed" (§17.1 phase 3) */}
+              <Status tone={proved.review ? "ok" : "warn"}>{statements?.proposed ? reviewed.status : lines.review.stop}</Status>
+            </>
+          ),
+          figure: statements?.proposed && reviewed.figure ? <Figure value={reviewed.figure.value} words={reviewed.figure.words} /> : undefined,
+          content: (
+            <div className="flex flex-col gap-4">
+              {statements?.proposed && <p className="max-w-[62ch] text-base leading-[1.625rem] max-md:text-[0.9375rem] max-md:leading-6">{reviewed.sentence}</p>}
+              <ReviewPanel opportunityId={p.dealId} files={files} cards={statements?.proposed ? reviewed.cards : []} flags={flags} seenAt={seenAt(reader!.reads)} />
+              <p className="meta">
+                A number can also be typed by hand in{" "}
+                <a href="#panel-edit" className="text-foreground underline underline-offset-4 hover:no-underline">
+                  Edit deal
+                </a>
+                : it is saved as typed, not read.
+              </p>
+              {p.parts.readiness && (
+                <Panel id="readiness" title={READINESS_WORDS.title} bare>
+                  {p.parts.readiness}
+                </Panel>
+              )}
+            </div>
+          ),
+        }
+      : {
       title: f.numbers ? "What the statements say" : "Readiness review",
       status: f.numbers ? (
         <>
@@ -302,7 +467,7 @@ export function FundingDealView(p: {
       ),
       figure: most ? <Figure value={money(most.netCents)} words={`most cash to ${who}, from ${most.lender}`} /> : undefined,
       content: p.match ? (
-        <OfferCards submissions={cards} disclosures={p.submissionProps.disclosures} names={p.submissionProps.names} first={first} />
+        <OfferCards submissions={cards} disclosures={p.submissionProps.disclosures} names={p.submissionProps.names} first={first} money={moneyRows} comparison={comparison} />
       ) : (
         <p className="meta">Offers are recorded from a lender&rsquo;s answer, with the lender hub.</p>
       ),
@@ -319,6 +484,28 @@ export function FundingDealView(p: {
       figure: fundedAmount ? <Figure value={fundedAmount} words="funded, as the lender confirmed it" /> : undefined,
       content: (
         <div className="flex flex-col gap-4">
+          {conditions.length > 0 && (
+            <Panel id="conditions" title="Conditions to fund">
+              <ul aria-label="Conditions to fund" className="flex flex-col">
+                {conditions.map((t) => (
+                  <li key={t.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t py-2 text-sm first:border-t-0">
+                    <span className="flex min-w-0 items-center gap-2 font-medium break-words">
+                      <ClipboardCheck aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      {t.title}
+                    </span>
+                    <span className="meta">{[STIP_STATUS_WORDS[t.status as keyof typeof STIP_STATUS_WORDS] ?? t.status, ...(t.due_on ? [`due ${dayWords(t.due_on)}`] : [])].join(" · ")}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="meta">
+                {`The lender funds once these are cleared. Ask ${who} for them in `}
+                <a href="#missing" className="text-foreground underline underline-offset-4 hover:no-underline">
+                  Missing
+                </a>
+                .
+              </p>
+            </Panel>
+          )}
           {p.mark === "form" && (
             <div className="card flex flex-wrap items-center justify-between gap-3 p-5 max-md:p-4">
               <p className="max-w-[62ch] text-sm">{MONEY_WORDS.markHint}</p>
@@ -353,7 +540,8 @@ export function FundingDealView(p: {
     p.pipeline.name,
     ...(p.deal.name !== title ? [p.deal.name] : []),
     ...[custom.state, custom.industry].filter((v): v is string => typeof v === "string" && v.trim() !== ""),
-    `opened ${dayIn(p.deal.createdAt, timeZone)}`,
+    ...(contact && p.deal.contactId && p.funding?.owner ? [`${contactName(contact)}, owner`] : []),
+    `opened ${dayIn(p.deal.createdAt, timeZone)}${p.funding?.online ? " from the online application" : ""}`,
     `Stage: ${p.stage?.name ?? "No stage"}, day ${p.inStage + 1}`,
   ].join(" · ");
   return (
@@ -382,9 +570,19 @@ export function FundingDealView(p: {
             p.panels.funded,
             p.panels.move,
             p.panels.edit,
+            ...(canSend
+              ? [{ key: "application", label: "Send the application to sign", title: signedAt ? "Sign again" : "Send the application to sign", icon: <FileSignature aria-hidden="true" />, content: <SendApplication opportunityId={p.dealId} state={applicationWords} again={signedAt !== null} /> }]
+              : []),
+            ...(waiting.length > 0 ? [{ key: "reminders", label: "Cancel reminders", title: "Cancel reminders", content: <CancelReminders waiting={waiting} /> }] : []),
           ]}
           menuLabel={`More actions for ${title}`}
-          menu={[...(p.mark === "form" ? [{ label: MONEY_WORDS.markFunded, panel: "funded" }] : []), { label: "Move to another stage", panel: "move" }, { label: "Edit deal", panel: "edit" }]}
+          menu={[
+            ...(p.mark === "form" ? [{ label: MONEY_WORDS.markFunded, panel: "funded" }] : []),
+            { label: "Move to another stage", panel: "move" },
+            { label: "Edit deal", panel: "edit" },
+            ...(canSend ? [{ label: signedAt ? "Sign again" : "Send the application to sign", panel: "application" }] : []),
+            ...(waiting.length > 0 ? [{ label: "Cancel reminders", panel: "reminders" }] : []),
+          ]}
         />
       }
       rail={p.rail}
@@ -395,6 +593,19 @@ export function FundingDealView(p: {
         email: contact?.email && p.deal.contactId ? `/clients/${clientId}/contacts/${p.deal.contactId}?channel=email#panel-message` : null,
         programs: `/clients/${clientId}/funding/programs`,
       }}
+      missing={
+        band &&
+        current !== null && (
+          <MissingBand
+            heading={band.heading}
+            cards={band.cards}
+            to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email } : null}
+            business={p.clientName}
+            footer={x?.footer ?? null}
+            ids={{ client: clientId, contact: p.deal.contactId, opportunity: p.dealId }}
+          />
+        )
+      }
       current={current}
       stops={stops}
       lines={lines}

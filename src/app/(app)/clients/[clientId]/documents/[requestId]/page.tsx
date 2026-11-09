@@ -38,7 +38,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     supabase
       .from("signing_requests")
       .select(
-        "id, title, status, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at)",
+        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at)",
       )
       .match({ client_id: clientId, id })
       .maybeSingle(),
@@ -83,7 +83,8 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     return `${e.email} (signer ${s.position}, before it was handed on)`;
   };
   // Task 87: the sender, owners and admins replace a signer who has not signed while the request is open
-  const canReplace = ["sent", "viewed", "partly_signed"].includes(request.status) && (powers.admin || request.sent_by === userId);
+  // C429 (F1-6b): an application's signer is never replaced: the database refuses it (SG020), so the button is not offered
+  const canReplace = ["sent", "viewed", "partly_signed"].includes(request.status) && (powers.admin || request.sent_by === userId) && request.purpose !== "funding_application";
 
   return (
     <div className="flex min-w-0 flex-col gap-6">

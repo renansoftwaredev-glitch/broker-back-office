@@ -21,7 +21,18 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
       ? hrefs.call
       : key === "email"
         ? hrefs.email
-        : ({ documents: "#phase-documents", review: "#phase-review", lenders: "#phase-lenders", offers: "#phase-offers", edit: "#panel-edit", move: "#panel-move", mark_funded: "#panel-funded", invoice_fee: "#phase-funded" } as const)[key];
+        : ({
+              documents: "#phase-documents",
+              review: "#phase-review",
+              lenders: "#phase-lenders",
+              offers: "#phase-offers",
+              edit: "#panel-edit",
+              move: "#panel-move",
+              mark_funded: "#panel-funded",
+              invoice_fee: "#phase-funded",
+              missing: "#missing",
+              application: "#panel-application",
+            } as const)[key];
   const links = actions.flatMap((a) => {
     const to = href(a.key);
     return to ? [{ ...a, to }] : [];

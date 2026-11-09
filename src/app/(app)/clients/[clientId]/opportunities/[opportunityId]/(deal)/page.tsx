@@ -31,7 +31,10 @@ import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
-import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authorizations";
+import { type AuthKind, givenGrants, inForce, isFundingPack } from "@/lib/funding/authorizations";
+import { loadFundingConsents } from "@/lib/data/funding-consents";
+import { fundingFooter } from "@/lib/funding/footer";
+import { dealPeriods } from "@/lib/funding/statement-server";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
@@ -69,7 +72,7 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
   const [links, texts, targets, all] = await Promise.all([
     supabase
       .from("document_links")
-      .select("id, created_at, expires_at, revoked_at, document_requests(id, kind, position, title, status, reason)")
+      .select("id, created_at, expires_at, revoked_at, source, document_requests(id, kind, position, title, status, reason, item_key, stip_id, created_at, received_at)")
       .match({ ...mine, opportunity_id: dealId })
       .order("created_at", { ascending: false })
       .order("position", { referencedTable: "document_requests" }),
@@ -79,7 +82,7 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
       contactId === null
         ? []
         : rows(
-            await supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+            await supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at, scope").match({ ...mine, contact_id: contactId }),
             "load the authorizations",
           ))(),
   ]);
@@ -92,6 +95,60 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
     kinds: [...new Set(rows(texts, "load the authorization texts").map((t) => t.kind as AuthKind))],
     targets: rows(targets, "load the clients"),
     grants: givenGrants(all, dealId),
+    // F1-6b: the fee the client agreed (FX-0), the newest fee terms in force on this deal or on none; read for money holders only
+    feeScope: all.filter((a) => a.kind === "fee_terms" && (a.opportunity_id === null || a.opportunity_id === dealId) && inForce(a, all)).sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))[0]?.scope ?? null,
+  };
+}
+
+// F1-6b: what the funding deal page reads beyond F1-6a's rows (spec §14.3, §15.2, §16.4, §17.1): the offers' new figures, the stips with
+// their items and phases, the approved messages still waiting (Cancel reminders), the footer the Send dialog shows, the application's
+// signing requests (C433, C428), the contact's consents from F1-1's loader (C414) and Do not disturb, and with the vault grant the
+// reader's rows (row-level security gives anyone else none, G1); with the money grant the commission rules. Each through the member's
+// own session.
+async function fundingData(supabase: Supabase, client: { id: number; name: string }, dealId: number, contactId: number | null, vault: boolean, money: boolean) {
+  const clientId = client.id;
+  const mine = { client_id: clientId };
+  const [stated, stips, waiting, broker, location, applications, consents, dnd, reader, rules] = await Promise.all([
+    supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp").match({ ...mine, opportunity_id: dealId }),
+    supabase.from("submission_stips").select("id, submission_id, item_key, phase, title, due_on, status, submissions!inner(opportunity_id)").match({ ...mine, "submissions.opportunity_id": dealId }).order("id"),
+    supabase.from("client_messages").select("id, template, approved_at, due_at, item_keys").match({ ...mine, opportunity_id: dealId, status: "queued", approval: "person" }).order("id"),
+    supabase.from("broker_profiles").select("legal_name, dba, address, phone").match(mine).maybeSingle(),
+    supabase.from("locations").select("phone").match(mine).order("id").limit(1).maybeSingle(),
+    supabase
+      .from("signing_requests")
+      .select("id, status, signed_at, sent_by, sent_at, contact_id, created_at, signing_signers(contact_id, status)")
+      .match({ ...mine, opportunity_id: dealId, purpose: "funding_application" })
+      .order("id"),
+    contactId === null ? null : loadFundingConsents(supabase, clientId, contactId),
+    contactId === null ? null : supabase.from("contact_dnd").select("channel").match({ ...mine, contact_id: contactId, channel: "sms" }),
+    vault
+      ? Promise.all([
+          supabase.from("statement_reads").select("id, vault_document_id, status, error_code, requested_at, read_at, discarded_at, page_count").match({ ...mine, opportunity_id: dealId }).order("id"),
+          supabase.from("statement_flags").select("read_id, kind, page, detail, statement_reads!inner(opportunity_id)").match({ ...mine, "statement_reads.opportunity_id": dealId }).order("id"),
+          supabase.from("statement_figures").select("key, value, corrected, note, confirmed_by, confirmed_at").match({ ...mine, opportunity_id: dealId }),
+          dealPeriods(supabase, dealId),
+        ])
+      : null,
+    money ? supabase.from("lender_agreements").select("lender_id, lender_commission_rules(product, rate_bp, basis)").match({ ...mine, status: "active" }) : null,
+  ]);
+  return {
+    stated: rows(stated, "load the offers' figures"),
+    stips: rows(stips, "load the conditions"),
+    waiting: rows(waiting, "load the messages waiting"),
+    footer: (() => {
+      const b = row(broker, "load the broker profile");
+      return fundingFooter({ clientName: client.name, legalName: b?.legal_name ?? null, dba: b?.dba ?? null, address: b?.address ?? null, phone: b?.phone ?? null, locationPhone: row(location, "load the business's phone")?.phone ?? null });
+    })(),
+    applications: rows(applications, "load the application"),
+    consents,
+    dnd: dnd ? rows(dnd, "load Do not disturb").length > 0 : false,
+    reader: reader && {
+      reads: rows(reader[0], "load the statement reads"),
+      flags: rows(reader[1], "load the statement flags"),
+      confirmations: rows(reader[2], "load the confirmed numbers"),
+      periods: reader[3],
+    },
+    rules: rules ? rows(rules, "load the commission rules").flatMap((a) => a.lender_commission_rules.map((r) => ({ lender_id: a.lender_id, ...r }))) : null,
   };
 }
 
@@ -123,7 +180,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase
       .from("opportunities")
       .select(
-        "id, name, value_cents, status, closed_at, created_at, stage_entered_at, custom, pipeline_id, stage_id, contact_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone), companies(name)",
+        "id, name, value_cents, status, closed_at, created_at, stage_entered_at, custom, pipeline_id, stage_id, contact_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone, custom), companies(name)",
       )
       .match({ ...mine, id })
       .maybeSingle(),
@@ -179,7 +236,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // The deal's lenders wait only for the plan, the readiness card only for the lenders (its chosen lender), the money only for the powers.
   const powersP = vault ? getClientPowers(clientId) : null;
   const lendersP = vault ? lenderHubP.then((hub) => (hub ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null)) : null;
-  const [lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, textConsent] = await Promise.all([
+  const [lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding] = await Promise.all([
     lenderHubP,
     powersP,
     vault ? getClientTeam(clientId) : [],
@@ -230,20 +287,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           .order("id", { ascending: false })
           .limit(1)
       : null,
-    // the funding deal page's contact line (F1-6a fix round 1, EN654 (d)): the same consent the send gate reads for a status text
-    lenderDeal && deal.contact_id !== null
-      ? Promise.all([
-          supabase
-            .from("consents")
-            .select("status, captured_at")
-            .match({ ...mine, contact_id: deal.contact_id, channel: "sms", purpose: "transactional" })
-            .order("captured_at", { ascending: false })
-            .order("id", { ascending: false })
-            .limit(1)
-            .maybeSingle(),
-          supabase.from("contact_dnd").select("channel").match({ ...mine, contact_id: deal.contact_id, channel: "sms" }),
-        ])
-      : null,
+    // the funding deal page's new data (F1-6b), the contact line's consent from F1-1's loader among it (C414)
+    lenderDeal && powersP ? powersP.then((p) => fundingData(supabase, { id: clientId, name: client.name }, id, deal.contact_id, p.vault, p.money)) : null,
   ]);
   const creditDeal = creditRows ? (rows(creditRows, "load the business credit deal")[0]?.id ?? null) : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -305,6 +350,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     offers: s.offers.map(({ id, basis_amount_cents, published_at, client_choice, disclosure_document_id, no_disclosure_reason, ...figures }) => ({
       id,
       figures,
+      stated: funding?.stated.find((o) => o.id === id),
       basis_amount_cents,
       published: published_at !== null,
       choice: client_choice,
@@ -519,8 +565,11 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   };
 
   if (lenderDeal) {
-    // the funding deal page in look C (F1-6a, spec §17.1); the view reads the route from these rows (fix round 1, review m10)
-    const sms = textConsent ? { consent: row(textConsent[0], "load the text consent") ?? null, dnd: rows(textConsent[1], "load Do not disturb").length > 0 } : { consent: null, dnd: false };
+    // the funding deal page in look C (F1-6a, spec §17.1); the view reads the route from these rows (fix round 1, review m10). The contact
+    // line reads the text consent in force from F1-1's loader (C414), and Do not disturb, which the send gate also refuses a text for (the
+    // loader holds no Do not disturb)
+    const textsInForce = funding?.consents?.consents.find((c) => c.channel === "sms" && c.purpose === "transactional");
+    const sms = { consent: textsInForce ? { status: textsInForce.status, captured_at: textsInForce.since } : null, dnd: funding?.dnd ?? false };
     return (
       <FundingDealView
         clientId={clientId}
@@ -539,10 +588,25 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         custom={custom}
         fields={fieldDefs}
         links={link?.links ?? []}
+        funding={funding && {
+          ...funding,
+          feeScope: powers?.money ? (link?.feeScope ?? null) : null,
+          documents: documents.filter((d) => d.class === "bank_statement" && d.status === "stored").map((d) => ({ id: d.id, name: d.file_name })),
+          canVault: !!powers?.vault,
+          money: !!powers?.money,
+          userId,
+          admin: payPowers.admin,
+          emails,
+          // the contact owns part of the business (pack v18's ownership_percent): the header says "owner" (C412)
+          owner: Number.isSafeInteger((one(deal.contacts)?.custom as Record<string, unknown> | undefined)?.ownership_percent),
+          online: (link?.links ?? []).some((l) => l.source === "online_application"),
+        }}
         grants={link ? link.grants.map((grant) => ({ ...grant, given: when(grant.captured_at) })) : null}
         hub={lenderHub}
         lenders={lenders}
         submissions={submissions.map((s) => ({
+          id: s.id,
+          product: s.product,
           lender: lenders.find((l) => l.id === s.lender_id)?.name ?? "A lender",
           lender_id: s.lender_id,
           status: s.status,
@@ -552,7 +616,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           decided_at: s.decided_at,
           offer_at: s.offer_at,
           funded_at: s.funded_at,
-          stips: s.submission_stips,
+          stips: s.submission_stips.map((t) => ({ ...t, phase: funding?.stips.find((x) => x.id === t.id)?.phase })), // F1-6b: each with its phase
           offers: s.offers,
         }))}
         submissionRows={submissionRows}
