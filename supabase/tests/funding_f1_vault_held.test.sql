@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(24);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -28,7 +28,7 @@ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) 
 insert into contacts (client_id, first_name, email)
   select c.id, v.d, lower(v.d) || '@example.test' from clients c,
   (values ('Staff3'), ('Staff2'), ('Gone'), ('Waits'), ('Okayed'), ('Swapped'), ('Quarter'), ('Twice'), ('Mixed'), ('NotStatement'), ('Numbers'),
-          ('Itin'), ('NoEin'), ('OldEin'), ('Photo'), ('OnContact'), ('Later'), ('Moved'), ('Other')) v (d);
+          ('Itin'), ('NoEin'), ('OldEin'), ('BothIds'), ('Photo'), ('OnContact'), ('Later'), ('Moved'), ('Untyped'), ('Other')) v (d);
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select s.client_id, s.pipeline_id, s.id, k.id, k.first_name from pipeline_stages s join contacts k on k.client_id = s.client_id where k.first_name <> 'Other';
 
@@ -95,7 +95,7 @@ select pg_temp.file('Staff2', 'bank_statement') from generate_series(1, 2);
 select pg_temp.file('Gone', 'bank_statement') from generate_series(1, 2);
 select pg_temp.file('Gone', 'bank_statement', 'staff', 'disposed');
 select pg_temp.file('Gone', 'bank_statement', 'staff', 'pending');
-select pg_temp.make_link(v.d) from (values ('Waits'), ('Okayed'), ('Swapped'), ('Later'), ('Moved')) v (d);
+select pg_temp.make_link(v.d) from (values ('Waits'), ('Okayed'), ('Swapped'), ('Later'), ('Moved'), ('Untyped')) v (d);
 -- Waits: three statements the client sent, each still waiting for a person; Okayed: three accepted, on an old link's untyped requests
 select pg_temp.ask('Waits', n, 'bank_statement', 'bank_statements', 'received', pg_temp.file('Waits', 'bank_statement', 'link')) from generate_series(1, 3) n;
 select pg_temp.ask('Okayed', n, 'bank_statement', null, 'accepted', pg_temp.file('Okayed', 'bank_statement', 'link')) from generate_series(1, 3) n;
@@ -112,6 +112,7 @@ select pg_temp.value('Numbers', k) from unnest(array['ssn', 'dob', 'ein']) k;
 select pg_temp.value('Itin', k) from unnest(array['itin', 'dob', 'ein']) k;
 select pg_temp.value('NoEin', k) from unnest(array['ssn', 'dob', 'account_number']) k;
 select pg_temp.value('OldEin', k, k = 'ein') from unnest(array['ssn', 'dob', 'ein']) k;
+select pg_temp.value('BothIds', k) from unnest(array['ssn', 'itin', 'dob']) k; -- an SSN and an ITIN are one number, so no EIN
 select pg_temp.file('Photo', 'identity'), pg_temp.file('Photo', 'tax_return');
 select pg_temp.file('OnContact', c, 'staff', 'stored', false) from unnest(array['identity', 'tax_return', 'bank_statement', 'bank_statement', 'bank_statement']) c;
 select pg_temp.file('OnContact', 'business_document');
@@ -121,6 +122,9 @@ select pg_temp.ask('Later', 1, 'bank_statement', 'bank_statements', 'needed'), p
 select pg_temp.file('Moved', 'bank_statement') from generate_series(1, 3);
 select pg_temp.ask('Moved', 1, 'bank_statement', 'bank_statements', 'needed');
 update opportunities set contact_id = (select id from contacts where first_name = 'Other') where name = 'Moved';
+-- Untyped: its deal holds three statements; its link asks an owner ID (accepted) and a document with no item key, still waiting
+select pg_temp.file('Untyped', 'bank_statement') from generate_series(1, 3);
+select pg_temp.ask('Untyped', 1, 'identity', 'owner_id', 'accepted'), pg_temp.ask('Untyped', 2, 'business_document', null, 'needed');
 
 -- ---------------------------------------------------------------- grants and the definers' guards
 
@@ -156,8 +160,8 @@ select is(array[pg_temp.held('Okayed'), pg_temp.held('Waits'), pg_temp.held('Swa
 select is(array[pg_temp.held('Quarter'), pg_temp.held('Twice'), pg_temp.held('Mixed'), pg_temp.held('NotStatement')],
   array['Quarter:bank_statements', 'Twice:', 'Mixed:bank_statements', 'NotStatement:'],
   'a read statement counts the months it covers (one file of three months holds, three files of two months do not); one not read yet counts a month; one read as no statement counts none');
-select is(array[pg_temp.held('Numbers'), pg_temp.held('Itin'), pg_temp.held('NoEin'), pg_temp.held('OldEin')],
-  array['Numbers:details', 'Itin:details', 'NoEin:', 'OldEin:'],
+select is(array[pg_temp.held('Numbers'), pg_temp.held('Itin'), pg_temp.held('NoEin'), pg_temp.held('OldEin'), pg_temp.held('BothIds')],
+  array['Numbers:details', 'Itin:details', 'NoEin:', 'OldEin:', 'BothIds:'],
   'the identity numbers hold once the contact has an SSN or ITIN, the date of birth and the EIN, none disposed (the portal''s own done rule)');
 select is(array[pg_temp.held('Photo'), pg_temp.held('OnContact')], array['Photo:owner_id,tax_return', 'OnContact:'],
   'a photo ID and a tax return each hold their item; files on the contact only, or of a class many items share, hold nothing');
@@ -165,6 +169,7 @@ select is(private.funding_items_held(pg_temp.a(), null), '{}'::text[], 'no deal 
 
 -- ---------------------------------------------------------------- the deal page's read: a member learns "held" only
 
+insert into ids select 'staff3', pg_temp.deal('Staff3');
 select pg_temp.as_s();
 select is((select vault from public.client_powers(pg_temp.a())), false, 'S has no vault grant');
 select is(public.deal_items_held(pg_temp.deal('Staff3')) || public.deal_items_held(pg_temp.deal('Numbers')) || public.deal_items_held(pg_temp.deal('Photo')),
@@ -172,7 +177,7 @@ select is(public.deal_items_held(pg_temp.deal('Staff3')) || public.deal_items_he
   'a member without the vault grant reads which items are held, and nothing else: no file name, no value');
 reset role;
 select pg_temp.as_o();
-select throws_ok(format('select public.deal_items_held(%s)', pg_temp.deal('Staff3')), '42501', 'client not found', 'a user who cannot reach the client is refused');
+select throws_ok(format('select public.deal_items_held(%s)', (select id from ids where name = 'staff3')), '42501', 'client not found', 'a user who cannot reach the client is refused');
 select pg_temp.as_s();
 select throws_ok('select public.deal_items_held(-1)', '42501', 'client not found', 'a deal that does not exist is refused the same way');
 reset role;
@@ -208,6 +213,8 @@ select isnt(public.link_portal_view(pg_temp.a(), sha256(convert_to('own-Later', 
 select is(array[public.link_items_held(pg_temp.a(), pg_temp.link('Moved'))::text,
                 public.link_portal_view(pg_temp.a(), sha256(convert_to('own-Moved', 'UTF8'))) ->> 'held'],
   array['{}', '[]'], 'a link whose deal is no longer its contact''s reads nothing held, though the deal holds three statements');
+select is(public.link_portal_view(pg_temp.a(), sha256(convert_to('own-Untyped', 'UTF8'))) #> '{file,items_accepted_at}', 'null'::jsonb,
+  'a request with no item key still waiting keeps the file from every item accepted, whatever the vault holds');
 reset role;
 select pg_temp.as_s();
 select is(public.deal_items_held(pg_temp.deal('Later')), '{bank_statements}'::text[], 'the deal page reads the same answer as the portal and the send');

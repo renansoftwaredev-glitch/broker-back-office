@@ -2,7 +2,8 @@
 // the consent in force (since when, how, the evidence), then every authorization the contact gave, newest first, with its kind, its scope
 // as stored, the version of the text shown, when it was given and when it was revoked (FR25). Read through the member's own session
 // (row-level security). Not a "use server" file: it takes the caller's Supabase client, and an export there would be callable from the
-// browser.
+// browser. Task F1-2g (F1-6b concern 1): also Do not disturb for texts (a contact_dnd row for sms), which the send gate obeys, so the deal
+// page's contact line reads one place.
 import type { Supabase } from "@/lib/actions/common";
 import { consentsInForce } from "@/lib/consents";
 import { AUTH_KIND_LABELS, type AuthKind, inForce } from "@/lib/funding/authorizations";
@@ -25,11 +26,13 @@ export type FundingConsents = { consents: ConsentInForce[]; authorizations: Give
 
 const ORDER = ["sms/transactional", "sms/marketing", "email/transactional", "email/marketing", "voice/transactional", "voice/marketing"];
 
-export async function loadFundingConsents(supabase: Supabase, clientId: number, contactId: number): Promise<FundingConsents> {
+// `dnd` beside the card's own type, so the card and its tests keep their shape
+export async function loadFundingConsents(supabase: Supabase, clientId: number, contactId: number): Promise<FundingConsents & { dnd: boolean }> {
   const mine = { client_id: clientId, contact_id: contactId };
-  const [consentResult, grantResult] = await Promise.all([
+  const [consentResult, grantResult, dndResult] = await Promise.all([
     supabase.from("consents").select("id, channel, purpose, status, source, evidence, captured_at").match(mine),
     supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at, scope, text_id").match(mine),
+    supabase.from("contact_dnd").select("channel").match({ ...mine, channel: "sms" }),
   ]);
   const consents = consentsInForce(rows(consentResult, "load the consents"))
     .sort((a, b) => ORDER.indexOf(`${a.channel}/${a.purpose}`) - ORDER.indexOf(`${b.channel}/${b.purpose}`))
@@ -63,5 +66,6 @@ export async function loadFundingConsents(supabase: Supabase, clientId: number, 
       revokedOn: revokedOn(a),
       inForce: inForce(a, all),
     })),
+    dnd: rows(dndResult, "load Do not disturb").length > 0,
   };
 }

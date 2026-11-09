@@ -5225,6 +5225,9 @@ isOneToOne: false
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
+"deal_items_held":
+{ Args: { "p_opportunity_id": number }; Returns: (string)[]
+                           },
 "deal_mark_funded":
 { Args: { "p_fee_bp"?: number,"p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
                            },
@@ -5721,6 +5724,9 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_token_hash": string }; Returns: {
               "channel": string,"purpose": string,"since": string
             }[]
+                           },
+"link_items_held":
+{ Args: { "p_client_id": number,"p_link_id": number }; Returns: (string)[]
                            },
 "link_new_link_request":
 { Args: { "p_token_hash": string }; Returns: undefined

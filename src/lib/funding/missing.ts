@@ -7,6 +7,9 @@
 //  * missing = wanted minus the items with an accepted document: one accepted upload satisfies an item for every lender that asked for it.
 // A submission that ended (declined, withdrawn, or another submission of the file funded) asks for nothing more: no lender waits for it.
 // A stip with a title only (no item key) is its own item, keyed other and matched by its stip id.
+// Task F1-2g (C463): `held`, the items the deal's vault holds (deal_items_held for the deal page, link_items_held for the portal; the send
+// reads the same rule in SQL), each accepted whatever its links say: staff never ask a client for what they already hold. Optional, so a
+// caller without it reads only the links, as before.
 import { ITEMS, type ItemKey, type ItemPhase, itemOf, itemsFor } from "./items";
 
 export type MissingState = "not_asked" | "asked" | "received" | "accepted" | "replace";
@@ -25,6 +28,7 @@ export type DealItems = {
   submissions: readonly Submission[];
   stips: readonly { id: number; submissionId: number; itemKey: string | null; title: string; phase: "underwriting" | "funding"; dueOn: string | null; status: string }[];
   requests: readonly { itemKey: string | null; stipId: number | null; status: string }[];
+  held?: readonly string[];
 };
 
 /** A submission no lender waits on: declined, withdrawn, or another submission of the same file funded. */
@@ -61,6 +65,7 @@ export function missingItems(deal: DealItems): { items: WantedItem[]; missing: W
     if (stip.dueOn !== null && (item.dueOn === null || stip.dueOn < item.dueOn)) item.dueOn = stip.dueOn;
   }
   for (const item of wanted.values()) {
+    if (item.stipId === null && deal.held?.includes(item.key)) item.state = "accepted"; // a title-only stip is never held
     for (const r of deal.requests) {
       const mine = item.stipId === null ? r.itemKey === item.key || (r.stipId !== null && item.stipIds.includes(r.stipId)) : r.stipId === item.stipId;
       if (mine && RANK[stateOf(r.status)] > RANK[item.state]) item.state = stateOf(r.status);

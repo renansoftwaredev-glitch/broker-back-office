@@ -184,16 +184,18 @@ type RequestRow = {
   scope: unknown;
   authorization_texts: { title: string; body: string } | null;
   submission_stips?: { submissions: { id: number; status: string } } | null; // a stip's submission (C442)
+  item_key?: string | null;
 };
 
 // What the link's page shows, in the order staff asked: titles and statuses (a reason only for "Please replace"), and each authorization's
 // published text with its scope in words; then (Task 25) the published offers of the link's deal, each with whether a disclosure comes
 // first, the lender's figures and the client's choice (never the disclosure itself, its id or the offer's basis amount). Takes the
 // resolved link, whose business name it shows. C442: a stip leaves the page once its submission ended (declined, withdrawn, or another lender
-// funded the file): no lender waits for it (the rule link_portal_view and the send apply in SQL).
+// funded the file): no lender waits for it (the rule link_portal_view and the send apply in SQL). C463 (Task F1-2g): on a deal's link, a
+// request whose item the deal's vault holds (link_items_held, the rule the deal page and the send read) shows as accepted.
 export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business" | "contactId" | "opportunityId" | "timeZone">): Promise<LinkView> {
   const { data, error } = await db
-    .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, authorization_texts(title, body), submission_stips(submissions(id, status))")
+    .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, item_key, authorization_texts(title, body), submission_stips(submissions(id, status))")
     .eq("link_id", link.linkId)
     .order("position");
   if (error) throw failure("read a document link's requests", error.code);
@@ -205,6 +207,13 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
     funded = ((read.data ?? []) as { id: number }[]).map((s) => ({ id: s.id, status: "funded" }));
   }
   const rows = all.filter((r) => !r.submission_stips || !submissionEnded(r.submission_stips.submissions, funded));
+  let held: string[] = [];
+  if (link.opportunityId !== null) {
+    const read = await db.rpc("link_items_held", { p_link_id: link.linkId });
+    if (read.error) throw failure("read what a document link's deal holds", read.error.code);
+    held = read.data ?? [];
+  }
+  const status = (r: RequestRow) => (r.item_key && held.includes(r.item_key) ? "accepted" : r.status) as LinkDocument["status"];
   return {
     business: link.business,
     documents: rows
@@ -212,8 +221,8 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
       .map((r) => ({
         requestId: r.id,
         title: r.title ?? "",
-        status: r.status as LinkDocument["status"],
-        reason: r.status === "replace" ? r.reason : null,
+        status: status(r),
+        reason: status(r) === "replace" ? r.reason : null,
         plainText: r.class === "dispute_letter", // a letter may be plain text (FC49)
       })),
     authorizations: rows
@@ -360,6 +369,7 @@ type RawPortal = {
   items: { request_id: number; item_key: string | null; due_on: string | null; lender: string | null; from_lender: boolean }[];
   signed: { request_id: number; agreed_at: string; version: number; stopped_at: string | null }[];
   applications: { request_id: number; signed_at: string; text: string[] | null }[];
+  held?: string[]; // C463 (Task F1-2g, 20261109165647_funding_f1_vault_held.sql): the items the deal's vault holds
 };
 
 type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
@@ -421,7 +431,7 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     },
     details: {
       asked: details !== undefined,
-      done: details?.status === "done",
+      done: details?.status === "done" || (raw?.held ?? []).includes("details"), // C463: numbers staff typed into the vault count
       onFile: Object.fromEntries(VALUE_KIND_SET.map((k) => [k, onFile.has(k)])) as Record<PortalValueKind, boolean>,
     },
     footer: await loadFundingFooter(db, { name: link.business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null }),
