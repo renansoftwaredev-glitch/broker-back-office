@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type AppRequest, applicationSignedAt, type BandRequest, bandRequests, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
+import { type AppRequest, applicationSignedAt, askAllLabel, type BandRequest, bandRequests, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
 import { claimProblems } from "@/lib/funding/claims";
 import type { WantedItem } from "@/lib/funding/missing";
 
@@ -191,4 +191,25 @@ describe("the requests the band reads (I2)", () => {
 test("a Remind for a title-only lender item says the email lists every open one (M8)", () => {
   expect(band([item({ key: "other", stipId: 9, title: "Letter", state: "asked", askedBy: ["Bayview"] })])!.cards[0]!.note).toBe("The email lists every open item from the lender on the link.");
   expect(band([item({ state: "asked" })])!.cards[0]!.note).toBeNull();
+});
+
+// Fix round 2 (EN731, re-review N1): a lender's condition with no item key, asked on a link that is no longer open: its stip is not
+// "requested" any more, so asking it again is refused. No button; the line says how to ask again.
+test("a title-only condition asked on a link no longer open: no Ask, and the line says how to ask it again (N1)", () => {
+  const condition = item({ key: "other", stipId: 9, title: "Letter explaining the March dip", askedBy: ["Bayview"] });
+  const asked = band([condition], { stips: [{ id: 9, itemKey: null, status: "asked_of_client" }] })!.cards[0]!;
+  expect(asked).toMatchObject({
+    ask: null,
+    line: "Asked on a link that is no longer open · for Bayview · to ask again, set the condition back to Requested in Lenders",
+  });
+  expect(band([condition], { stips: [{ id: 9, itemKey: null, status: "requested" }] })!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 9 });
+});
+
+// Fix round 2 (EN731, re-review N6): the one Ask names its item when it is the only one (WCAG 2.4.6), else counts them
+test("the one Ask's words: the item itself when it is the only one (N6)", () => {
+  const doc = (title: string) => ({ key: "x", title, class: "business_document" as const });
+  expect(askAllLabel("Dana", [doc("Operating agreement")])).toBe("Ask Dana for operating agreement");
+  expect(askAllLabel("Dana", [doc("A photo ID for each owner")])).toBe("Ask Dana for a photo ID for each owner");
+  expect(askAllLabel("", [doc("SBA Form 1919")])).toBe("Ask the client for SBA Form 1919");
+  expect(askAllLabel("Dana", [doc("Operating agreement"), doc("Articles")])).toBe("Ask Dana for these 2 items");
 });

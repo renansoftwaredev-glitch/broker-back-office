@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, offerCardRows } from "@/components/funding/deal/offer-rows";
+import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor, offerCardRows } from "@/components/funding/deal/offer-rows";
 import { claimProblems } from "@/lib/funding/claims";
 
 // F1-6b (spec §17.1 phase 5, §17.6 R5, R6, §18.2): an offer card's rows as the lender states them, a number over the lender's own words
@@ -137,4 +137,18 @@ test("the agreed fee: the contact's newest fee terms in force, on any deal", () 
   expect(agreedFeeScope([older, newerOtherDeal, revoked])).toBeNull();
   expect(agreedFeeScope([older, newerOtherDeal, revoked, grant(4, "2026-10-07T15:00:00Z", { fee_bp: 250, fee_basis: "net_disbursed" })])).toEqual({ fee_bp: 250, fee_basis: "net_disbursed" });
   expect(agreedFeeScope([{ ...older, kind: "data_sharing" }])).toBeNull();
+});
+
+// Fix round 2 (EN731, re-review N5): never a fee where Mark funded bills none: SBA, card products, a lender whose agreement bars an extra
+// client fee (noFeeReason, as deal_mark_funded decides it)
+test("no fee on an offer Mark funded bills none for (N5)", () => {
+  expect(noFeeFor({ product: "SBA", custom: {}, lenderBarsFee: null })).toBe("sba");
+  expect(noFeeFor({ product: "Merchant cash advance", custom: { sba_deal: true }, lenderBarsFee: null })).toBe("sba");
+  expect(noFeeFor({ product: "0% card", custom: {}, lenderBarsFee: null })).toBe("card_product");
+  expect(noFeeFor({ product: "Term loan", custom: { card_product: true }, lenderBarsFee: false })).toBe("card_product");
+  expect(noFeeFor({ product: "Merchant cash advance", custom: {}, lenderBarsFee: true })).toBe("lender_bars_fee");
+  expect(noFeeFor({ product: "Merchant cash advance", custom: {}, lenderBarsFee: null })).toBeNull();
+  expect(feeRow({ bp: 300, basis: "funded_amount" }, figures(), "sba")).toEqual({ label: "Our fee, as agreed", value: "No fee", asStated: "SBA deals carry no automatic fee." });
+  expect(feeRow({ bp: 300, basis: "funded_amount" }, figures(), "lender_bars_fee")).toEqual({ label: "Our fee, as agreed", value: "No fee", asStated: "The lender's agreement bars an extra client fee." });
+  expect(feeRow({ bp: 300, basis: "funded_amount" }, figures(), null).value).toBe("$1,800");
 });

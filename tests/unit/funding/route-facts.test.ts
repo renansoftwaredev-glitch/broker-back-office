@@ -260,3 +260,9 @@ describe("F1-6b: the new records", () => {
     expect(r({}).facts.statements).toBeNull();
   });
 });
+
+// Fix round 2 (EN731, re-review N3): a file received on a link turned off still waits for a person, as the band says
+test("Documents needs a person for a file received on any link, a turned-off one too (N3)", () => {
+  expect(r({ wanted: [{ title: "A photo ID", state: "received" }] }).needs.documents).toBe(true);
+  expect(r({ wanted: [{ title: "A photo ID", state: "accepted" }] }).needs.documents).toBe(false);
+});
