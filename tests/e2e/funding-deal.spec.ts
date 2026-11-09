@@ -23,7 +23,7 @@ const emails = { owner: "e2e-route-owner@example.com", staff: "e2e-route-staff@e
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
 let clientId = 0;
-const deals = { documents: 0, offers: 0, funded: 0, lost: 0, passed: 0, waiting: 0, apply: 0, signed: 0, review: 0, closing: 0 };
+const deals = { documents: 0, offers: 0, funded: 0, lost: 0, passed: 0, waiting: 0, apply: 0, signed: 0, review: 0, closing: 0, fresh: 0 };
 const review = { docs: [] as number[], unread: 0, extra: 0, live: 0 };
 let ownerId = "";
 let docsLink = 0; // the Documents deal's first link
@@ -149,6 +149,10 @@ test.describe.serial("the funding deal page as a route", () => {
     );
 
     ownerId = localQuery<{ id: string }>(`select id from auth.users where email = '${emails.owner}'`)[0]!.id;
+
+    // Fresh (fix round 1, I3): staff-entered in Docs Needed, nothing asked yet
+    deals.fresh = await seedDeal(clientId, { name: "Brightline fresh", stageKey: "docs_needed", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    contact(deals.fresh);
 
     // Apply (F1-6b): nothing signed; the headline sends the application from the header's ⋮
     deals.apply = await seedDeal(clientId, { name: "Brightline new van", stageKey: "new_application", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
@@ -308,6 +312,7 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(await states(page)).toEqual(["passed", "passed", "passed", "passed", "passed", "done"]); // a direct deal: only Funded on record
     const money = phase(page, "Funded").getByRole("region", { name: MONEY_WORDS.section });
     await expect(money).toContainText("StatusTo invoice");
+    await expect(page.getByRole("region", { name: /^Missing · / })).toHaveCount(0); // a funded file asks nothing more (fix round 1, M6)
     await noSideways(page);
     await axe(page);
     await shot(page, "funded-1440");
@@ -375,9 +380,54 @@ test.describe.serial("the funding deal page as a route", () => {
   });
 
   // F1-6b (§17.1 item 3, §15.2): the Missing band; Ask and Remind open the Send dialog, whose Send is the approval; Cancel reminders
-  test("Missing: Ask opens the Send dialog, Send queues the approved email with its reminders, Cancel reminders stops them", async () => {
-    test.setTimeout(120_000); // several saves and reloads; the step-up waits for the next 30-second code
-    const page = await open("owner", deals.documents);
+  test("Missing: one Ask for every item not asked yet makes one link and one email chain; Remind; Cancel reminders; the links that count", async () => {
+    test.setTimeout(120_000); // several saves and reloads
+    // a staff-entered file with nothing asked: its five catalogue items are asked in one press (fix round 1, EN729, I3)
+    const page = await open("owner", deals.fresh);
+    const fresh = page.getByRole("region", { name: "Missing · 6 items, all for the application" });
+    await expect(fresh.getByRole("button", { name: /^Ask Dana: / })).toHaveCount(0); // no Ask per catalogue item
+    await fresh.getByRole("button", { name: "Ask Dana for these 5 items" }).click();
+    const dialog = page.getByRole("dialog", { name: "Ask Dana for these 5 items" });
+    await expect(dialog).toContainText("Dana Whitfield · dana.whitfield@example.com");
+    await expect(dialog).toContainText("Documents still missing: 5 of 5");
+    await expect(dialog.getByRole("list", { name: "The items asked" }).getByRole("listitem")).toHaveText([
+      "Business bank statements, last 3 months, all pages",
+      "A photo ID for each owner",
+      "Articles of organization or incorporation",
+      "The IRS letter with your EIN",
+      "Operating agreement",
+    ]);
+    await expect(dialog).toContainText("You can upload them here: [your link]");
+    await expect(dialog.getByRole("checkbox", { name: "Remind by email on day 1, 3 and 7 until it is uploaded" })).toBeChecked();
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(page);
+    await shot(page, "send-dialog-1440");
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(fresh.getByRole("status")).toContainText("Sent for 5 items. The email goes within the minute, and the reminders on day 1, 3 and 7");
+    // one link asking for the five, one approval: four messages (now and day 1, 3, 7) on that link, each naming all five
+    const links = localQuery<{ id: number; n: number }>(
+      `select l.id, (select count(*)::int from public.document_requests q where q.link_id = l.id) as n from public.document_links l where l.opportunity_id = ${deals.fresh}`,
+    );
+    expect(links.map((l) => l.n)).toEqual([5]);
+    const chain = localQuery<{ n: number; links: number; keys: number; approval: string }>(
+      `select count(*)::int as n, count(distinct link_id)::int as links, min(cardinality(item_keys))::int as keys, min(approval) as approval from public.client_messages where opportunity_id = ${deals.fresh} and template = 'documents_missing' and status = 'queued'`,
+    )[0]!;
+    expect(chain).toEqual({ n: 4, links: 1, keys: 5, approval: "person" });
+    await expect(fresh.getByRole("button", { name: /^Remind: / })).toHaveCount(5); // each asked on the link now
+
+    // Cancel reminders, from the header's ⋮
+    await page.getByRole("button", { name: /^More actions for / }).click();
+    await page.getByRole("menuitem", { name: "Cancel reminders" }).click();
+    const panel = await headerPanel(page, "Cancel reminders");
+    await expect(panel).toContainText("Documents needed: Business bank statements, last 3 months, all pages, A photo ID for each owner");
+    await expect(panel).toContainText("4 still to go");
+    await panel.getByRole("button", { name: /^Cancel reminders: Documents needed: / }).click();
+    await expect(panel.getByRole("status")).toContainText("Cancelled 4 messages");
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deals.fresh} and status = 'cancelled'`)[0]!.n).toBe(4);
+
+    // the Documents deal: one received (no button), the identity numbers (never on a staff link), one asked (Remind), two to ask together
+    await open("owner", deals.documents);
     const band = page.getByRole("region", { name: "Missing · 5 items, all for the application" });
     const cards = band.getByRole("list", { name: "Missing items" }).getByRole("listitem");
     await expect(cards).toHaveCount(5);
@@ -386,34 +436,11 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · given on the online application");
     await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
     await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
-
-    await band.getByRole("button", { name: "Ask Dana: The IRS letter with your EIN" }).click();
-    const dialog = page.getByRole("dialog", { name: "Ask Dana: The IRS letter with your EIN" });
-    await expect(dialog).toContainText("Dana Whitfield · dana.whitfield@example.com");
-    await expect(dialog).toContainText("Documents still missing: 1 of 1");
-    await expect(dialog).toContainText("You can upload them here: [your link]");
-    await expect(dialog.getByRole("checkbox", { name: "Remind by email on day 1, 3 and 7 until it is uploaded" })).toBeChecked();
-    expect(claimProblems(await dialog.innerText())).toEqual([]);
-    await axe(page);
-    await shot(page, "send-dialog-1440");
-    await dialog.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(dialog).toBeHidden();
-    await expect(band.getByRole("status")).toContainText("Sent for The IRS letter with your EIN. The email goes within the minute, and the reminders on day 1, 3 and 7");
-    const queued = localQuery<{ n: number; approval: string; keys: string }>(
-      `select count(*)::int as n, min(approval) as approval, min(item_keys::text) as keys from public.client_messages where opportunity_id = ${deals.documents} and template = 'documents_missing' and status = 'queued'`,
-    )[0]!;
-    expect(queued).toEqual({ n: 4, approval: "person", keys: "{ein_letter}" }); // now and day 1, 3, 7, a person's approval
-    await expect(page.getByRole("button", { name: "Remind: The IRS letter with your EIN" })).toBeVisible(); // asked on a link now
-
-    // Cancel reminders, from the header's ⋮
-    await page.getByRole("button", { name: /^More actions for / }).click();
-    await page.getByRole("menuitem", { name: "Cancel reminders" }).click();
-    const panel = await headerPanel(page, "Cancel reminders");
-    await expect(panel).toContainText("Documents needed: The IRS letter with your EIN");
-    await expect(panel).toContainText("4 still to go");
-    await panel.getByRole("button", { name: "Cancel reminders: Documents needed: The IRS letter with your EIN" }).click();
-    await expect(panel.getByRole("status")).toContainText("Cancelled 4 messages");
-    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deals.documents} and status = 'cancelled'`)[0]!.n).toBe(4);
+    await band.getByRole("button", { name: "Ask Dana for these 2 items" }).click();
+    const two = page.getByRole("dialog", { name: "Ask Dana for these 2 items" });
+    await expect(two).toContainText("Documents still missing: 2 of 2");
+    await two.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(two).toBeHidden();
 
     // a refusal in its own words (FN010): the link that asks for the articles turned off after the page loaded (the new one stays), then Remind
     await page.reload();
@@ -424,6 +451,16 @@ test.describe.serial("the funding deal page as a route", () => {
     await remind.getByRole("button", { name: "Send", exact: true }).click();
     await expect(remind.getByRole("alert")).toHaveText("No open link of this deal asks for these items. Ask for them on the client's link first.");
     await remind.getByRole("button", { name: "Cancel" }).click();
+
+    // fix round 1 (I2): with that link off, its accepted bank statements stay accepted and its received photo ID stays received; the
+    // articles asked only there go back to not asked, to ask again (never a Remind the database refuses)
+    await page.reload();
+    await hydrated(page);
+    await expect(cards.filter({ hasText: "Business bank statements" })).toHaveCount(0);
+    await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
+    await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText("Not asked yet");
+    await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toHaveCount(0);
+    await expect(band.getByRole("button", { name: "Ask Dana for this item" })).toBeVisible();
 
     await open("owner", deals.documents, 390);
     await noSideways(page);
@@ -467,6 +504,11 @@ test.describe.serial("the funding deal page as a route", () => {
     );
     await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
     await expect(cards.nth(0).getByRole("alert")).toHaveText("This number changed since the page loaded. Check it again.");
+    // fix round 1 (M3): the refusal loaded the page again (the new read and its time), so the same press now works, with no reload
+    await expect(async () => {
+      await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
+      await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(2, { timeout: 2_000 }); // the average and the lowest month
+    }).toPass({ timeout: 15_000 });
 
     // Correct, after a reload: another value with a note, recorded as corrected
     await page.reload();
