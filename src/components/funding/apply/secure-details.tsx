@@ -56,7 +56,7 @@ export function SecureDetails({ details }: { details: PortalView["details"] }) {
       const input = form.elements.namedItem(kind);
       if (input instanceof HTMLInputElement) input.value = ""; // never kept on the page
     }
-    setResult({ text: LINK_COPY.choicesSaved, error: false });
+    setResult({ text: LINK_COPY.detailsSavedAll, error: false });
   }
 
   return (

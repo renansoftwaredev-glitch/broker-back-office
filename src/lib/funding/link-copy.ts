@@ -276,6 +276,7 @@ export const LINK_COPY = {
   detailsOnFile: "We already have this on file. Enter it again only if it changed.",
   detailsSaved: "Saved, ending {last4}.",
   detailsSavedDate: "Saved.",
+  detailsSavedAll: "Your numbers were saved.",
   detailsSave: "Save my numbers",
   detailsInvalid: "Check this number.",
   detailsNone: "Enter at least one number.",

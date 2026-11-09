@@ -112,6 +112,15 @@ test.describe.serial("the online application", () => {
       await checked(page, width, "step-1");
       await page.context().close();
     }
+    // §17.7: no sideways scroll at 320 px or at 200% text
+    const narrow = await open(browser, `/apply/${SLUG}`, 320);
+    expect(await fits(narrow)).toBe(true);
+    await narrow.setViewportSize({ width: 640, height: 800 }); // 200% zoom of a 1280 px window
+    await narrow.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    expect(await fits(narrow)).toBe(true);
+    await narrow.context().close();
 
     // nothing typed: each field says what it needs, tied to it, and nothing is sent
     const page = await open(browser, `/apply/${SLUG}`, 390);
@@ -291,6 +300,12 @@ test.describe.serial("the online application", () => {
     await expect(later.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible();
     await expect(later.getByLabel("Amount", { exact: true })).toHaveValue("60,000");
     await checked(later, 1440, "step-3");
+    await later.setViewportSize({ width: 640, height: 800 }); // 200% text on a step's card (§17.7)
+    await later.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    expect(await fits(later)).toBe(true);
+    await shot(later, "step-3-200-percent");
     await later.context().close();
 
     // sign and send: the e-records box first, then the typed name; the page becomes the file
