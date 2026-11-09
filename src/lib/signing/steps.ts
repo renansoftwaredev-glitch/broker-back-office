@@ -3,7 +3,8 @@ import type { createAdminSupabase } from "@/lib/supabase/admin";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { newLinkToken } from "@/lib/proposals/token";
 import { emailsById } from "@/lib/team/users";
-import { DISCLOSURE_VERSION, disclosureSha256, disclosureText } from "./disclosure";
+import { loadFundingContact } from "@/lib/funding/footer";
+import { DISCLOSURE_VERSION, disclosureSha256, disclosureText, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "./disclosure";
 import { dateSignedText, type FieldKind, initialsOf, SIGNED_KINDS } from "./fields";
 import { type SigningLink, signerCode } from "./link";
 import { businessEmail, sendSigningDone, sendSigningTurn } from "./mail";
@@ -84,15 +85,16 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 
 /**
  * The consent box (consent=on): agreement to electronic records for this document, with the disclosure's version and the SHA-256 of its
- * lines as shown (signing_consent). The refusal's code (SG005, or RETRY for one the page has no words for), else null.
+ * lines as shown (signing_consent): the signer link's own (DISCLOSURE_VERSION), or the one the caller showed (the portal's, C448). The
+ * refusal's code (SG005, or RETRY for one the page has no words for), else null.
  */
-export async function consentStep(db: ScopedDb, link: SigningLink, who: Caller): Promise<string | null> {
-  const { replyTo } = await businessEmail(db);
+export async function consentStep(db: ScopedDb, link: SigningLink, who: Caller, shown?: { version: number; lines: string[] }): Promise<string | null> {
+  const disclosure = shown ?? { version: DISCLOSURE_VERSION, lines: disclosureText({ name: link.business, replyTo: (await businessEmail(db)).replyTo }) };
   const { error } = await db.rpc("signing_consent", {
     p_signer_id: link.signerId,
     p_token_hash: link.hash,
-    p_disclosure_version: DISCLOSURE_VERSION,
-    p_disclosure_sha256: bytea(disclosureSha256(disclosureText({ name: link.business, replyTo }))),
+    p_disclosure_version: disclosure.version,
+    p_disclosure_sha256: bytea(disclosureSha256(disclosure.lines)),
     p_ip: who.ip as string,
     p_user_agent: who.userAgent as string,
   });
@@ -100,12 +102,18 @@ export async function consentStep(db: ScopedDb, link: SigningLink, who: Caller):
 }
 
 /**
- * The e-records disclosure the portal's step 5 shows and its consent records (C425; kept with the signed text, C441): its version and its
- * lines for this business, with the reply-to address consentStep reads.
+ * The e-records disclosure the portal's step 5 shows, its consent records and the signed text keeps (C425, C441): the portal's own (C448:
+ * Task F1-2f, PORTAL_DISCLOSURE_VERSION), naming the business's email (the reply-to address signing's emails use) and its phone (the
+ * broker profile's, else the first location's, as the funding footer shows it).
  */
 export async function portalDisclosure(db: ScopedDb, business: string): Promise<{ version: number; lines: string[] }> {
-  const { replyTo } = await businessEmail(db);
-  return { version: DISCLOSURE_VERSION, lines: disclosureText({ name: business, replyTo }) };
+  const location = await db.select("locations", "phone").order("id").limit(1).maybeSingle();
+  if (location.error) throw failure("read the business's phone", location.error.code);
+  const [{ replyTo }, { phone }] = await Promise.all([
+    businessEmail(db),
+    loadFundingContact(db, { name: business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null }),
+  ]);
+  return { version: PORTAL_DISCLOSURE_VERSION, lines: portalDisclosureText({ name: business, email: replyTo, phone: phone ?? "" }) };
 }
 
 export type SignInput = {

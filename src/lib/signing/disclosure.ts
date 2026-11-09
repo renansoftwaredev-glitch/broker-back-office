@@ -20,6 +20,26 @@ export function disclosureText(business: { name: string; replyTo: string }): str
   ];
 }
 
+// Version 3 (Task F1-2f, C448): the portal's own text, for an application signed on the portal's step 5, which has no "Ask for paper instead"
+// and no signer link to stop: the signer asks the business, by the email and phone the text names, for paper before signing, to withdraw
+// or change the email, and for a paper copy after. Same meaning as version 2 otherwise. Version numbers are shared by the two texts, so a
+// recorded version names one text: the next change to either takes the next free number.
+export const PORTAL_DISCLOSURE_VERSION = 3;
+
+export function portalDisclosureText(business: { name: string; email: string; phone: string }): string[] {
+  const email = business.email.trim();
+  const phone = business.phone.trim();
+  const ask = email && phone ? `email ${email} or call ${phone}` : email ? `email ${email}` : phone ? `call ${phone}` : "reply to the email that brought you this link";
+  return [
+    "You can have this application on paper instead of signing it electronically.",
+    `You can change your mind at any time before you sign: do not sign here, and ${ask} to ask for paper instead. There is no fee. ${business.name} will then send you the application on paper.`,
+    "Your agreement covers this application only.",
+    `To withdraw your agreement or to change the email address ${business.name} has for you, ${ask}.`,
+    `After you sign, ${business.name} will give you a paper copy of the signed application free of charge if you ask for one: ${ask}.`,
+    `You need a device with a current web browser, access to the email address ${business.name} has for you, and a way to open and save PDF files.`,
+  ];
+}
+
 // The hex SHA-256 of the lines as shown, one per line.
 export const disclosureSha256 = (lines: string[]): string => createHash("sha256").update(lines.join("\n"), "utf8").digest("hex");
 

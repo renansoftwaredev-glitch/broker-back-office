@@ -33,9 +33,11 @@ export function fundingFooter(f: FooterFacts): string | null {
   const legal = oneLine(f.legalName) || oneLine(f.clientName);
   const dba = oneLine(f.dba);
   const name = dba && dba !== legal ? `${dba}, a trade name of ${legal}` : legal;
-  const phone = formatPhone(f.phone?.trim() || f.locationPhone?.trim() || null);
-  return [name, address, phone].filter(Boolean).join(" · ");
+  return [name, address, fundingPhone(f)].filter(Boolean).join(" · ");
 }
+
+/** The business's phone as its footer shows it: the broker profile's, else the first location's; null with neither (C448, C450). */
+export const fundingPhone = (f: Pick<FooterFacts, "phone" | "locationPhone">): string | null => formatPhone(f.phone?.trim() || f.locationPhone?.trim() || null) || null;
 
 export type Footed = { ok: true; body: string; warn: boolean } | { ok: false; code: "FN001" };
 
@@ -50,10 +52,16 @@ export function footedEmail(body: string, footer: string | null, purpose: string
 
 /** The footer of this client from its broker profile (none saved: null, as with no address). */
 export async function loadFundingFooter(db: ScopedDb, client: { name: string; locationPhone: string | null }): Promise<string | null> {
+  return (await loadFundingContact(db, client)).footer;
+}
+
+/** The footer and the phone it shows, from one read of the broker profile (Task F1-2f: the portal's disclosure, C448; the application page, C450). */
+export async function loadFundingContact(db: ScopedDb, client: { name: string; locationPhone: string | null }): Promise<{ footer: string | null; phone: string | null }> {
   const { data, error } = await db.select("broker_profiles", "legal_name, dba, address, phone").maybeSingle();
   if (error) throw Object.assign(new Error("Could not read the broker profile"), { code: error.code });
   const p = (data ?? {}) as { legal_name?: string | null; dba?: string | null; address?: string | null; phone?: string | null };
-  return fundingFooter({ clientName: client.name, legalName: p.legal_name ?? null, dba: p.dba ?? null, address: p.address ?? null, phone: p.phone ?? null, locationPhone: client.locationPhone });
+  const facts = { clientName: client.name, legalName: p.legal_name ?? null, dba: p.dba ?? null, address: p.address ?? null, phone: p.phone ?? null, locationPhone: client.locationPhone };
+  return { footer: fundingFooter(facts), phone: fundingPhone(facts) };
 }
 
 /**

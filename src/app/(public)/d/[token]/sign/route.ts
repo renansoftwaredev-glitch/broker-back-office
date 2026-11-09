@@ -41,7 +41,8 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 // Sign and send (Task F1-2d, funding spec §12, §14.4, §19; I12, R2), from the portal's step 5: { requestIds (the ticked boxes), eRecords:
 // true, name }. The body cap and the link as the other /d/ routes; an Origin of another site is refused (the page's own posts send
 // "Origin: null" under its no-referrer policy, or none). Every check comes before any write, so a refusal changes nothing (no request, no
-// document, no token): the boxes, the e-records box (signing's own consent, DISCLOSURE_VERSION, the one e-records record), the name; then
+// document, no token): the boxes, the e-records box (signing's own consent to the portal's own disclosure, PORTAL_DISCLOSURE_VERSION since
+// Task F1-2f's C448, the one e-records record), the name; then
 // link_application_sign without a document (hash first: an unsigned request of the same answers is reused, else the document is begun,
 // sealed and stored, then the request made, with no invite email). Then the exact text step 5 showed, kept with the request (Task F1-2f,
 // C441: link_application_text), then the permissions through link_authorize, a signer token the server
@@ -115,7 +116,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     await issueSigningHash(db, made.signer_id!, signer.hash, new Date(Date.now() + DAY + 60_000).toISOString(), made.email!);
     const signing = await resolveSigningLink(admin, signer.token);
     if (!signing || signing.mode !== "open") return refuse("RETRY", 409);
-    const consentRefused = await consentStep(db, signing, who);
+    const consentRefused = await consentStep(db, signing, who, disclosure); // C448: the portal's own disclosure, as step 5 shows it
     if (consentRefused) return refuse(consentRefused, 409);
     const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true });
     if ("error" in signed) return refuse(signed.error, signed.status);

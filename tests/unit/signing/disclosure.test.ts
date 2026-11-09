@@ -70,7 +70,7 @@ test("C448: the portal's disclosure says how to ask for paper, withdraw and get 
   );
   expect(needs).toBe("You need a device with a current web browser, access to the email address Bright Plumbing has for you, and a way to open and save PDF files.");
   // nothing the portal does not offer: no button, no link that stops, no other signer
-  expect(lines.join(" ")).not.toMatch(/Ask for paper instead|link will stop working|Declining|everyone who signs/i);
+  expect(lines.join(" ")).not.toMatch(/"Ask for paper instead"|link will stop working|Declining|everyone who signs/i);
   expect(claimProblems(lines.join("\n"))).toEqual([]);
 });
 
