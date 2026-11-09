@@ -310,7 +310,8 @@ describe("F1-6b: the rows on the new data", () => {
         sentence: "Statements are in. Read them next.",
         actions: ["review: Read statements"],
       });
-    // past Review the file's own row wins
+    // before Documents and past Review the file's own row wins (mutant H1)
+    expect(said(f({ phase: "apply", statements: { ...reader, unread: 2, proposed: false, toCheck: 0 } })).sentence).toBe("Application started. Dana signs next.");
     expect(said(f({ phase: "lenders", fits: ["Harbor"], statements: { ...reader, unread: 2 } })).sentence).toBe("1 lender fits. Send the file next.");
   });
 

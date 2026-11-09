@@ -18,6 +18,9 @@ describe("the heading: how many, and for whom", () => {
     expect(band([item({ askedBy: ["Harbor", "Bayview"] })])!.heading).toBe("Missing · 1 item, for Harbor and Bayview");
     expect(band([item({}), item({ key: "voided_check", askedBy: ["Bayview"] })])!.heading).toBe("Missing · 2 items, for the application and Bayview");
     expect(band([item({}), item({ key: "owner_id" }), item({ key: "articles" })])!.heading).toBe("Missing · 3 items, all for the application");
+    // mutants B1, B2: one item is not "all"; the application comes first whatever the order of the items
+    expect(band([item({})])!.heading).toBe("Missing · 1 item, for the application");
+    expect(band([item({ key: "voided_check", askedBy: ["Bayview"] }), item({})])!.heading).toBe("Missing · 2 items, for the application and Bayview");
   });
 });
 
@@ -73,6 +76,16 @@ describe("Cancel reminders: the approvals still waiting", () => {
       { id: 20, label: "A lender's item: Another document", line: "1 still to go, the next on Nov 7, 2026" },
     ]);
   });
+  test("two approvals of one template are two lines (mutant B9)", () =>
+    expect(
+      waitingApprovals(
+        [
+          { id: 3, template: "documents_missing", approved_at: "2026-11-04T15:00:00Z", due_at: "2026-11-05T15:00:00Z", item_keys: ["articles"] },
+          { id: 7, template: "documents_missing", approved_at: "2026-11-06T15:00:00Z", due_at: "2026-11-07T15:00:00Z", item_keys: ["ein_letter"] },
+        ],
+        "America/Chicago",
+      ).map((w) => w.id),
+    ).toEqual([3, 7]));
   test("every item (no keys) and an application", () =>
     expect(
       waitingApprovals(

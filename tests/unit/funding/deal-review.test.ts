@@ -180,6 +180,8 @@ test("flags: each with its page to open, the file's own flags first", () => {
   const rows = [{ read_id: 2, kind: "nsf_not_read", page: 3, detail: "Possible NSF line not read on page 3 (1 on the page, 0 listed)." }];
   const names = new Map([[102, "statement-sep.pdf"]]);
   const list = reviewFlags({ ...proposal, flags: [{ kind: "accounts_differ", page: null, detail: "More than one account (ending 1234, 9876): check that each belongs to the business." }] }, rows, reads, names);
+  // a discarded read's flags are gone with it (mutant R8)
+  expect(reviewFlags({ ...proposal, flags: [] }, rows, [read({ id: 2, vault_document_id: 102, status: "discarded", read_at: null, discarded_at: "2026-11-03T15:00:00Z" })], names)).toEqual([]);
   expect(list).toEqual([
     { detail: "Possible NSF line not read on page 3 (1 on the page, 0 listed).", open: { documentId: 102, file: "statement-sep.pdf", page: 3 } },
     { detail: "More than one account (ending 1234, 9876): check that each belongs to the business.", open: null },
