@@ -76,3 +76,8 @@ typecheck and lint clean (clear `.next` first); gen:types only your migration. L
   hand back with what they do hold.
 - **C442:** a stip leaves the client's link when its submission ends (declined, withdrawn, or another lender funded), so the portal
   never asks for an item no lender is waiting for. F1-5b drops lender items on a funded file in lane 2 meanwhile.
+
+**Named one-time exception (EN700, C443, test-only):** `tests/integration/payments-authorizenet.test.ts:142` asserts the logs never
+match `\b1111\b` (a card's last four) and fails whenever the test's client gets `clientId` 1111, which appears in a logged code (seen in
+Merge F1-2c's integration run). Change that test only, so no id can ever collide (a last four that no id the run can reach takes, or a
+match on the card digits only in the card's own context); never a looser check that would let a real card number through. Its own commit.
