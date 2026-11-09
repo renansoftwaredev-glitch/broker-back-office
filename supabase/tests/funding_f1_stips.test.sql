@@ -213,7 +213,7 @@ select is((select count(*)::int from client_messages), 0, 'the refusals queued n
 
 select pg_temp.as('44444444-4444-4444-4444-444444444444');
 insert into ids select 'documents', public.client_message_approve((select ask from fx), 'documents_missing',
-                                                                  '{"missing": "9", "stip": "a typed stip", "note": "x"}', '{bank_statements,owner_id}', true);
+                                                                  '{"missing": "9", "stip": "a typed stip", "count": "5", "note": "x"}', '{bank_statements,owner_id}', true);
 reset role;
 select is((select count(*)::int from client_messages), 4, 'a message with reminders is four rows: now, and day 1, 3 and 7');
 select is((select array_agg(round(extract(epoch from m.due_at - m.approved_at) / 86400)::int order by m.id) from client_messages m), array[0, 1, 3, 7],
@@ -224,7 +224,7 @@ select is((select count(*)::int from client_messages m, fx
              and m.assignee_user_id = '11111111-1111-1111-1111-111111111111' and m.opportunity_id = fx.ask and m.contact_id = fx.dana), 4,
   'each holds the person''s approval, the deal''s link, the items, the deal''s contact, and the deal owner for the fallback task');
 select is((select array_agg(distinct m."values"::text) from client_messages m), array['{"note": "x"}'],
-  'I15: only staff-typed values are stored; missing, total and stip are filled at send');
+  'I15: only staff-typed values are stored; missing, total, stip and count are filled at send');
 select is((select count(*)::int from audit_log x, fx where x.action = 'funding.message_approve' and x.client_id = fx.a and x.object_id = fx.ask::text
              and x.actor_user_id = '44444444-4444-4444-4444-444444444444' and x.after ->> 'template' = 'documents_missing'), 1,
   'one audit row for the approval');

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(24);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -121,6 +121,14 @@ select is(pg_temp.replaced('one bank'), 'false,true,true,true',
   'I1: the newer one-item email goes, but its reminders give way to the older "every item" chain that still runs: never two chains');
 select is(pg_temp.replaced('two bank'), 'true,true,true,true', 'I1: the other order: a newer "every item" approval replaces the older one-item chain');
 select is(pg_temp.replaced('two every'), 'false,false,false,false', '... and runs its own: one chain');
+reset role;
+-- the same "every item" message approved again: the newer replaces the older, and its own reminders run (neither stops both)
+select pg_temp.as_s();
+select pg_temp.approve('two every again', 'Two', 'documents_missing', '{}', true);
+reset role;
+set local role service_role;
+select is(pg_temp.replaced('two every') || ' | ' || pg_temp.replaced('two every again'), 'true,true,true,true | false,false,false,false',
+  'I1: an approval of the same items again replaces the older chain and keeps its own: always exactly one chain');
 reset role;
 
 -- M1 (d): Cancel reminders never cancels a message the engine holds right now (its lease is live): its send decides
