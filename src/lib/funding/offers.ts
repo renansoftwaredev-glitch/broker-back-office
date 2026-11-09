@@ -249,6 +249,8 @@ export const OFFER_WORDS = {
   offerLinkOff:
     "The offer is published, but the client's new link could not be made, so it was turned off. Make a document link for this deal: the client sees the offer on it.",
   stipLinkOff: "The condition is asked, but the client's new link could not be made, so it was turned off. Set the condition back to Requested, then ask again.",
+  // F1-2g fix round 1 (M4): several in one press; N1 asks them all again on a new link
+  stipsLinkOff: "The {count} conditions are asked, but the client's new link could not be made, so it was turned off. Press Ask again to send them on a new link.",
 } as const;
 
 // ---------------------------------------------------------------- clocks (carry 10)

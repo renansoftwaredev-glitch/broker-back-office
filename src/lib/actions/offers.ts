@@ -243,7 +243,8 @@ export async function askClientForStips(input: { stip_ids: number[]; reminders?:
     });
     if (error) throw said(error, [...STIP_REFUSALS, ONE_DEAL], "Could not ask the client. Reload the page and try again.", "ask the client");
     const byId = new Map(stips.map((s) => [s.id, s.item_key ?? "other"]));
-    return approved(supabase, await newLinkPath(first!.client_id, made, expires, OFFER_WORDS.stipLinkOff), {
+    const off = OFFER_WORDS.stipsLinkOff.replace("{count}", String(stips.length));
+    return approved(supabase, await newLinkPath(first!.client_id, made, expires, off), {
       opportunity_id: first!.submissions.opportunity_id,
       template: "stip_requested",
       item_keys: [...new Set(data.stip_ids.map((id) => byId.get(id)!))],

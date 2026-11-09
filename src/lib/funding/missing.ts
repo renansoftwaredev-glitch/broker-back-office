@@ -65,7 +65,8 @@ export function missingItems(deal: DealItems): { items: WantedItem[]; missing: W
     if (stip.dueOn !== null && (item.dueOn === null || stip.dueOn < item.dueOn)) item.dueOn = stip.dueOn;
   }
   for (const item of wanted.values()) {
-    if (item.stipId === null && deal.held?.includes(item.key)) item.state = "accepted"; // a title-only stip is never held
+    // a title-only stip is never held; fix round 1 (EN734, I1): nor an item a lender asks as an open condition, which wants a new file
+    if (item.stipId === null && item.stipIds.length === 0 && deal.held?.includes(item.key)) item.state = "accepted";
     for (const r of deal.requests) {
       const mine = item.stipId === null ? r.itemKey === item.key || (r.stipId !== null && item.stipIds.includes(r.stipId)) : r.stipId === item.stipId;
       if (mine && RANK[stateOf(r.status)] > RANK[item.state]) item.state = stateOf(r.status);

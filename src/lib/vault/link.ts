@@ -213,7 +213,8 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
     if (read.error) throw failure("read what a document link's deal holds", read.error.code);
     held = read.data ?? [];
   }
-  const status = (r: RequestRow) => (r.item_key && held.includes(r.item_key) ? "accepted" : r.status) as LinkDocument["status"];
+  // fix round 1 (EN734, I1): never a lender's condition (a request with a stip), which wants a new file
+  const status = (r: RequestRow) => (r.item_key && !r.submission_stips && held.includes(r.item_key) ? "accepted" : r.status) as LinkDocument["status"];
   return {
     business: link.business,
     documents: rows

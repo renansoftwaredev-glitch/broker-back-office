@@ -65,7 +65,7 @@ export const REASON_TEXT: Record<string, string> = {
   NOT_SYSTEM: "only the system sends this message", // Task F1-2a: a system email queued without its mark or its link
   LINK_OFF: "the file's link was turned off before the message went", // Task F1-2a: a system email's link
   // Task F1-2b (funding spec §15.2, I15, FN003): why a person-approved message did not go (skipped) or went to staff
-  RECEIVED: "the client already sent everything it asked for",
+  RECEIVED: "everything it asked for was already in hand", // F1-2g: the client sent it, or staff hold it in the vault
   DEAL_CLOSED: "the deal closed before the message went",
   REPLACED: "another approved message of the same kind already asks for it",
   NOTHING_ASKED: "the link no longer asks for anything this message names",
