@@ -29,9 +29,25 @@ test("C448: the portal's disclosure is version 3 with the reply-to address and t
   expect((await portalDisclosure(db(), "Trifecta Funding")).lines[3]).toBe(
     "To withdraw your agreement or to change the email address Trifecta Funding has for you, email office@example.test or call (305) 555-0199.",
   );
-  fake.ok("locations.select", null);
+});
+
+// Fix round 1 (EN725, review M2): with no connected email account, the broker profile's own email (the one the specialist card shows) is
+// named before any fallback; with no email and no phone at all, the text names no channel
+test("M2: no connected email: the broker profile's email; nothing at all: reach the business the way the link came", async () => {
   fake.ok("connections.select", null);
-  expect((await portalDisclosure(db(), "Trifecta Funding")).lines[3]).toMatch(/, reply to the email that brought you this link\.$/);
+  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: null, email: "desk@example.test" });
+  fake.ok("locations.select", null);
+  expect((await portalDisclosure(db(), "Trifecta Funding")).lines[3]).toBe(
+    "To withdraw your agreement or to change the email address Trifecta Funding has for you, email desk@example.test.",
+  );
+  // a connected account's reply-to address comes first, as signing's own emails use it
+  fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
+  expect((await portalDisclosure(db(), "Trifecta Funding")).lines[3]).toMatch(/, email office@example\.test\.$/);
+  fake.ok("connections.select", null);
+  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: null, email: null });
+  expect((await portalDisclosure(db(), "Trifecta Funding")).lines[3]).toBe(
+    "To withdraw your agreement or to change the email address Trifecta Funding has for you, contact Trifecta Funding the same way you got this link.",
+  );
 });
 
 test("C448: consentStep records the disclosure it is given, its version and SHA-256; with none, signing's own", async () => {

@@ -194,6 +194,36 @@ test("C441: the text step 5 showed is kept for the request before any permission
   expect(lines.indexOf("Share my application")).toBeGreaterThan(lines.indexOf(CERTIFICATION)); // the document first, then the boxes
 });
 
+// Fix round 1 (EN725, review C1): a two-line "What is the money for?" answer with a tab signs: the kept lines are the document's words
+// split on the line break, the tab a space, so the definer's control-character guard never refuses them
+test("C1: a multi-line answer with a tab is kept as the document's lines and signs on", async () => {
+  fake.ok("opportunities.select", { contact_id: 11, custom: { amount_requested: 6_000_000, use_of_funds: "Buy a second oven.\nHire one\tbaker." } });
+  fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+  fake.ok("rpc.link_application_text", null);
+  fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
+  await post(GOOD);
+  const lines = (fake.one("rpc.link_application_text").payload as { p_lines: string[] }).p_lines;
+  expect(lines).toEqual(expect.arrayContaining(["Use of the money: Buy a second oven.", "Hire one baker."]));
+  expect(lines.some((line) => /\p{Cc}/u.test(line))).toBe(false);
+  expect(fake.all("rpc.link_authorize")).not.toEqual([]); // past the text, on to the permissions
+});
+
+// Fix round 1 (EN725, review M1): a box agreed on an earlier try (its permission recorded before a later step failed) is still kept with
+// the text, as step 5 shows it, in the page's order; only a box still needed is agreed again
+test("M1: on a retry the boxes already agreed stay in the kept text, in the page's order; only the needed one is agreed", async () => {
+  fake.ok("document_requests.select", [{ ...BOXES[0]!, status: "done" }, BOXES[1]!, BOXES[2]!]);
+  fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+  fake.ok("rpc.link_application_text", null);
+  fake.ok("rpc.link_authorize", 99);
+  fake.fail("rpc.signing_issue_token", { code: "XX000", message: "stop here" });
+  expect((await post({ ...GOOD, requestIds: [22] })).status).toBe(500);
+  const lines = (fake.one("rpc.link_application_text").payload as { p_lines: string[] }).p_lines;
+  expect(lines.indexOf("Share my application")).toBeGreaterThan(-1);
+  expect(lines.indexOf("Share my application")).toBeLessThan(lines.indexOf("A soft credit check on me"));
+  expect(fake.all("rpc.link_authorize").map((c) => (c.payload as { p_request_id: number }).p_request_id)).toEqual([22]);
+  expect(fake.one("document_requests.select").filters).toContainEqual(["order", "position"]);
+});
+
 test("C441: when the text cannot be kept, nothing is signed: no permission, token, consent or signature", async () => {
   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
   fake.fail("rpc.link_application_text", { code: "CR020", message: "Sensitive number: store it in the vault" });

@@ -23,12 +23,17 @@ vi.mock("@/lib/connectors/email", () => ({
 }));
 
 // every token the server mints, so a test can tell the portal's signer token from the signed copy's (it is never sent)
-const minted = vi.hoisted(() => ({ tokens: [] as string[] }));
+// (fix round 1, M1: `failNext` makes the next mint fail once, as a failure after the permissions were recorded)
+const minted = vi.hoisted(() => ({ tokens: [] as string[], failNext: false }));
 vi.mock("@/lib/proposals/token", async (actual) => {
   const real = await actual<typeof import("@/lib/proposals/token")>();
   return {
     ...real,
     newLinkToken: () => {
+      if (minted.failNext) {
+        minted.failNext = false;
+        throw Object.assign(new Error("mint failed"), { code: "TEST_MINT" });
+      }
       const made = real.newLinkToken();
       minted.tokens.push(made.token);
       return made;
@@ -270,6 +275,30 @@ test("C441: the text the applicant signed is kept with the request and given bac
     { tied: true },
   ]);
   expect(text.join("\n")).not.toMatch(/\d{3}-\d{2}-\d{4}|\d{9}/); // never an identity number in full
+});
+
+// Fix round 1 (EN725, review C1): a two-line "What is the money for?" answer with a tab, as step 3's textarea takes it, signs end to end;
+// the kept text holds it as the document's lines, the tab a space
+test("C1: an application whose use of funds has two lines and a tab signs, and the kept text holds both lines", async () => {
+  const f = await file("Ivy");
+  const custom = ok(await admin.from("opportunities").select("custom").eq("id", f.deal).single(), "read the answers").custom as Record<string, unknown>;
+  ok(await admin.from("opportunities").update({ custom: { ...custom, use_of_funds: "Buy a second oven.\nHire one\tbaker." } }).eq("id", f.deal).select("id"), "two lines");
+  expect(await (await sign(f)).json()).toEqual({ done: "signed" });
+  const view = await portalView(scopedDb(admin, clientId), (await resolveDocumentLink(admin, f.token))!, f.token);
+  expect(view.applications[0]!.text).toEqual(expect.arrayContaining(["Use of the money: Buy a second oven.", "Hire one baker."]));
+});
+
+// Fix round 1 (EN725, review M1): a sign that fails after the permissions were recorded, then succeeds: the kept text still holds both
+// boxes, as step 5 showed them, though the retry agreed none of them again
+test("M1: a retry after a failure that came after the permissions keeps both boxes in the signed text", async () => {
+  const f = await file("Ula");
+  minted.failNext = true; // the signer token, minted right after the permissions
+  expect((await sign(f)).status).toBe(500);
+  expect(await granted(f.contact)).toEqual(["credit_pull", "data_sharing"]);
+  expect(await (await sign(f, { requestIds: [] })).json()).toEqual({ done: "signed" }); // the page again: both boxes now say Agreed
+  const view = await portalView(scopedDb(admin, clientId), (await resolveDocumentLink(admin, f.token))!, f.token);
+  expect(view.applications[0]!.text).toEqual(expect.arrayContaining(["Share my application", "Share my application. Body.", "A soft credit check", "A soft credit check. Body."]));
+  expect((await requestsOf(f.deal)).map((r) => r.status)).toEqual(["signed"]); // the same request, reused
 });
 
 test("staff send the application to sign by email; a portal sign of the same answers reuses it and ends the emailed link (M8)", async () => {

@@ -74,10 +74,22 @@ test("C448: the portal's disclosure says how to ask for paper, withdraw and get 
   expect(claimProblems(lines.join("\n"))).toEqual([]);
 });
 
-test("C448: with only an email or only a phone the text names that one; with neither, the email that brought the link", () => {
+test("C448: with only an email or only a phone the text names that one", () => {
   expect(portalDisclosureText({ ...portal, phone: "" })[3]).toBe("To withdraw your agreement or to change the email address Bright Plumbing has for you, email office@bright.example.");
   expect(portalDisclosureText({ ...portal, email: " " })[1]).toMatch(/do not sign here, and call \(407\) 555-0100 to ask for paper instead\./);
-  expect(portalDisclosureText({ ...portal, email: "", phone: "" })[4]).toMatch(/if you ask for one: reply to the email that brought you this link\.$/);
+});
+
+// Fix round 1 (EN725, review M2): a portal link can come by staff's Copy link, by any channel, so with no email and no phone the text names
+// no channel that may not exist: the applicant reaches the business the way the link reached them
+test("M2: with neither an email nor a phone the text says to reach the business the same way the link came, and claims no email", () => {
+  const lines = portalDisclosureText({ ...portal, email: "", phone: " " });
+  expect(lines[1]).toBe(
+    "You can change your mind at any time before you sign: do not sign here, and contact Bright Plumbing the same way you got this link to ask for paper instead. There is no fee. Bright Plumbing will then send you the application on paper.",
+  );
+  expect(lines[3]).toBe("To withdraw your agreement or to change the email address Bright Plumbing has for you, contact Bright Plumbing the same way you got this link.");
+  expect(lines[4]).toMatch(/if you ask for one: contact Bright Plumbing the same way you got this link\.$/);
+  expect(lines.join(" ")).not.toMatch(/the email that brought you/);
+  expect(claimProblems(lines.join("\n"))).toEqual([]);
 });
 
 // Version numbers are shared by the two texts, so a recorded version names one text: the portal's is 3, and the next change to either takes 4.

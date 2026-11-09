@@ -361,6 +361,31 @@ test("C441: the text kept at sign is step 5's: the application's own words, each
   expect(lines.every((line) => line.trim() !== "" && !/\p{Cc}/u.test(line))).toBe(true);
 });
 
+// Fix round 1 (EN725, review C1): an answer, a box's words or a scope value with a line break or a tab never blocks the signature: every
+// line is split on its line breaks as the PDF does, any other control character becomes a space, and blank lines go
+test("C1: line breaks split every line, a tab or other control character becomes a space, blank lines go", () => {
+  const lines = signedApplicationText(
+    ["Business funding application", "Use of the money: Buy a second oven.\r\nHire one\tbaker.\n\n", "State: FL\r"],
+    [{ title: "Share\tmy application", body: "Send it\u0007 to lenders.", scope: { details: [{ label: "Lenders", value: "Bayview\nHarbor" }], figures: [] } }],
+    ["One line."],
+  );
+  expect(lines).toEqual([
+    "Business funding application",
+    "Use of the money: Buy a second oven.",
+    "Hire one baker.",
+    "State: FL",
+    "Share my application",
+    "Send it  to lenders.",
+    "Lenders: Bayview",
+    "Harbor",
+    LINK_COPY.eRecords,
+    LINK_COPY.eRecordsMore,
+    "One line.",
+    LINK_COPY.smallPrint,
+  ]);
+  expect(lines.every((line) => line.trim() !== "" && !/\p{Cc}/u.test(line))).toBe(true);
+});
+
 test("portalView throws when a link read fails, naming no token", async () => {
   fake.fail("rpc.link_held_boxes", { code: "57014", message: "canceling statement due to statement timeout" });
   const error = await portalView(scopedDb(client(), 7), LINK, TOKEN).catch((e: unknown) => e);
