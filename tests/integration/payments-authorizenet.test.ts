@@ -139,7 +139,9 @@ afterEach(() => {
   const text = JSON.stringify(logged);
   for (const account of anet.accounts.values()) for (const secret of [account.transactionKey, account.signatureKey]) expect(text).not.toContain(secret);
   for (const token of anet.tokens.keys()) expect(text).not.toContain(token);
-  expect(text).not.toMatch(/\/pay\/|XXXX1111|\b1111\b/);
+  // C443: a record's id is no card's last four, so an id field that happens to hold 1111 (a client, invoice or message id: logs carry ids)
+  // is set aside first; the digits anywhere else (a card field, a message, a masked number, a URL) still fail, so no card number passes
+  expect(text.replace(/"(?:id|[A-Za-z]+Id)":"?\d+"?/g, '"<id>":0')).not.toMatch(/\/pay\/|XXXX1111|\b1111\b/);
 });
 afterAll(async () => {
   await fx?.cleanup();
