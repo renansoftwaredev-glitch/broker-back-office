@@ -11,7 +11,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client
 import { POST } from "@/app/(public)/d/[token]/sign/route";
 import { APPLICATION_TITLE, CERTIFICATION } from "@/lib/funding/application-pdf";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { disclosureText } from "@/lib/signing/disclosure";
+import { portalDisclosureText } from "@/lib/signing/disclosure";
 
 const APP = "http://localhost:3100";
 const TOKEN = "Portal_sign_fixture_token".padEnd(43, "0");
@@ -171,6 +171,7 @@ test("a link with no deal, or a deal no longer there, can no longer be signed he
 test("C441: the text step 5 showed is kept for the request before any permission, consent or signature", async () => {
   fake.ok("messaging_settings.select", { email_provider: "gmail" });
   fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
+  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: "+14075550100" });
   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
   fake.ok("rpc.link_application_text", null);
   fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
@@ -187,7 +188,7 @@ test("C441: the text step 5 showed is kept for the request before any permission
   expect(lines).toEqual(expect.arrayContaining(["Share my application", "Send it to business lenders.", "We name each lender first.", "A soft credit check on me"]));
   expect(lines).toContain(`${LINK_COPY.scopeLenderClasses}: Term loan lenders`);
   const at = lines.indexOf(LINK_COPY.eRecords);
-  const disclosure = disclosureText({ name: "Trifecta Funding", replyTo: "office@example.test" });
+  const disclosure = portalDisclosureText({ name: "Trifecta Funding", email: "office@example.test", phone: "(407) 555-0100" }); // C448
   expect(lines.slice(at, at + 2 + disclosure.length)).toEqual([LINK_COPY.eRecords, LINK_COPY.eRecordsMore, ...disclosure]);
   expect(lines.at(-1)).toBe(LINK_COPY.smallPrint);
   expect(lines.indexOf("Share my application")).toBeGreaterThan(lines.indexOf(CERTIFICATION)); // the document first, then the boxes

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { CONSENT_LINE, DISCLOSURE_VERSION, disclosureSha256, disclosureText, EXCLUDED_KINDS } from "@/lib/signing/disclosure";
+import { claimProblems } from "@/lib/funding/claims";
+import { CONSENT_LINE, DISCLOSURE_VERSION, disclosureSha256, disclosureText, EXCLUDED_KINDS, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
 
 const business = { name: "Bright Plumbing", replyTo: "office@bright.example" };
 
@@ -48,3 +49,43 @@ test("the exclusions list names a notary or witness", () => {
 });
 
 const PINNED_V2 = "f1aa735b9976c63af5e22634f2af33f0bc2d1f8dcad31b281ada54416a14be2c";
+
+// C448 (Task F1-2f, EN707): the portal's step 5 has no "Ask for paper instead" and no signer link to stop, so portal signing has its own
+// version, whose words say what the portal offers: ask the business by email or phone (named in the text) for paper before signing, to
+// withdraw or change the email, and for a paper copy after; the same meaning as version 2 for paper, its fee, the scope and what you need.
+const portal = { name: "Bright Plumbing", email: "office@bright.example", phone: "(407) 555-0100" };
+
+test("C448: the portal's disclosure says how to ask for paper, withdraw and get a copy by the business's email and phone; no control the portal lacks", () => {
+  const lines = portalDisclosureText(portal);
+  expect(lines).toHaveLength(6);
+  const [paper, before, scope, contact, copy, needs] = lines as [string, string, string, string, string, string];
+  expect(paper).toBe("You can have this application on paper instead of signing it electronically.");
+  expect(before).toBe(
+    "You can change your mind at any time before you sign: do not sign here, and email office@bright.example or call (407) 555-0100 to ask for paper instead. There is no fee. Bright Plumbing will then send you the application on paper.",
+  );
+  expect(scope).toBe("Your agreement covers this application only.");
+  expect(contact).toBe("To withdraw your agreement or to change the email address Bright Plumbing has for you, email office@bright.example or call (407) 555-0100.");
+  expect(copy).toBe(
+    "After you sign, Bright Plumbing will give you a paper copy of the signed application free of charge if you ask for one: email office@bright.example or call (407) 555-0100.",
+  );
+  expect(needs).toBe("You need a device with a current web browser, access to the email address Bright Plumbing has for you, and a way to open and save PDF files.");
+  // nothing the portal does not offer: no button, no link that stops, no other signer
+  expect(lines.join(" ")).not.toMatch(/Ask for paper instead|link will stop working|Declining|everyone who signs/i);
+  expect(claimProblems(lines.join("\n"))).toEqual([]);
+});
+
+test("C448: with only an email or only a phone the text names that one; with neither, the email that brought the link", () => {
+  expect(portalDisclosureText({ ...portal, phone: "" })[3]).toBe("To withdraw your agreement or to change the email address Bright Plumbing has for you, email office@bright.example.");
+  expect(portalDisclosureText({ ...portal, email: " " })[1]).toMatch(/do not sign here, and call \(407\) 555-0100 to ask for paper instead\./);
+  expect(portalDisclosureText({ ...portal, email: "", phone: "" })[4]).toMatch(/if you ask for one: reply to the email that brought you this link\.$/);
+});
+
+// Version numbers are shared by the two texts, so a recorded version names one text: the portal's is 3, and the next change to either takes 4.
+test("C448: the portal's text is version 3, pinned by its hash; version 2 is unchanged", () => {
+  expect(PORTAL_DISCLOSURE_VERSION).toBe(3);
+  expect(PORTAL_DISCLOSURE_VERSION).not.toBe(DISCLOSURE_VERSION);
+  expect(disclosureSha256(portalDisclosureText({ name: "{business}", email: "{email}", phone: "{phone}" }))).toBe(PINNED_V3);
+  expect(disclosureSha256(disclosureText({ name: "{business}", replyTo: "{replyTo}" }))).toBe(PINNED_V2);
+});
+
+const PINNED_V3 = "1fd3a8601c865e7b2a6a2507768a604ff4041b63f6f488e69f5ce1268b46e9fc";

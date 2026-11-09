@@ -45,7 +45,7 @@ import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applic
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
-import { DISCLOSURE_VERSION, disclosureText } from "@/lib/signing/disclosure";
+import { disclosureSha256, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
 import { resolveSigningLink } from "@/lib/signing/link";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalView, resolveDocumentLink } from "@/lib/vault/link";
@@ -59,6 +59,8 @@ let owner: Member;
 const boxTexts: Record<"data_sharing" | "credit_pull", number> = { data_sharing: 0, credit_pull: 0 };
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+// C448: what the portal's step 5 discloses for this client: its reply-to address and its broker profile's phone
+const PORTAL_LINES = () => portalDisclosureText({ name: `Trifecta Funding ${stamp}`, email: "office@trifecta.example", phone: "(407) 555-0100" });
 const TOKEN = /\/s\/([A-Za-z0-9_-]{43})/;
 // a link token: exactly 43 base64url characters (a SHA-256 in hex is a longer run, so it is not one)
 const ANY_TOKEN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/;
@@ -143,6 +145,7 @@ beforeAll(async () => {
   ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
   ok(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "choose Gmail");
   ok(await admin.from("connections").insert({ client_id: clientId, provider: "google", status: "connected", account_ref: "office@trifecta.example" }).select("id"), "connect Gmail");
+  ok(await admin.from("broker_profiles").insert({ client_id: clientId, phone: "+14075550100" }).select("id"), "the business's phone (C448)");
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "a pipeline").id;
   ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "new_application", name: "New Application", kind: "open", position: 1 }).select("id"), "its first stage");
   for (const [kind, title] of [["data_sharing", "Share my application"], ["credit_pull", "A soft credit check"]] as const) {
@@ -179,7 +182,7 @@ test("a refused sign leaves nothing behind: no request, no document, no permissi
   expect(await application(f.linkId)).toBe("needed");
 });
 
-test("link to signed: signing's request with no invite email, consent at DISCLOSURE_VERSION, the signed copy by its done email", async () => {
+test("link to signed: signing's request with no invite email, consent to the portal's own disclosure (C448), the signed copy by its done email", async () => {
   const f = await file("Dee");
   const sent = mail.sent.length;
   const logged: unknown[] = [];
@@ -197,7 +200,8 @@ test("link to signed: signing's request with no invite email, consent at DISCLOS
   const events = await eventsOf(request!.id);
   expect(events.map((e) => e.kind)).toEqual(["portal", "viewed", "consented", "signed", "email_sent"]);
   expect(events[0]!.email).toBeNull(); // m8: the first event names no address
-  expect((events[2]!.detail as { disclosure_version: number }).disclosure_version).toBe(DISCLOSURE_VERSION);
+  // C448: the portal's own disclosure, its version and the SHA-256 of its lines, which name the business's email and phone
+  expect(events[2]!.detail).toMatchObject({ disclosure_version: PORTAL_DISCLOSURE_VERSION, disclosure_sha256: disclosureSha256(PORTAL_LINES()) });
   // the permissions as the authorizations route records them, and the application ends done
   expect(await granted(f.contact)).toEqual(["credit_pull", "data_sharing"]);
   expect(await application(f.linkId)).toBe("done");
@@ -261,7 +265,7 @@ test("C441: the text the applicant signed is kept with the request and given bac
     ]),
   );
   const at = text.indexOf(LINK_COPY.eRecordsMore);
-  expect(text.slice(at + 1, at + 7)).toEqual(disclosureText({ name: `Trifecta Funding ${stamp}`, replyTo: "office@trifecta.example" }));
+  expect(text.slice(at + 1, at + 7)).toEqual(PORTAL_LINES()); // C448: the portal's own disclosure, as consented
   expect(superuserQuery(`select t.original_sha256 = r.original_sha256 as tied from private.funding_application_texts t join public.signing_requests r on r.id = t.request_id where t.request_id = ${request!.id}`)).toEqual([
     { tied: true },
   ]);
