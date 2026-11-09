@@ -1,0 +1,2610 @@
+diff --git a/docs/go-live.md b/docs/go-live.md
+index 1325d1c1..8b9f18c1 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -133,6 +133,14 @@ select vault.create_secret('https://<app>/api/outreach-worker', 'outreach_worker
+ 
+ While `outreach_worker_url` is missing the job does nothing, and no place or licence record is imported. Each run is a dispatcher over the lead engine's jobs; today it holds one, the import: Overture's places monthly for the areas and trades of Trifecta's own prospecting runs (one area at a time, from Overture's public S3 bucket, read with DuckDB), and the licence files weekly (Florida DBPR construction and electrical, Texas TSBPE, and TDLR through the Texas Open Data Portal, one page a second). California is not imported (deferred). The route declares `maxDuration = 300`, so the Vercel plan must allow a 300-second function. **First staging deploy, with Renan's yes (EN430, runner A):** after the secret is set and a prospecting run in Trifecta's own account names an area, check that Vercel's logs show `POST /api/outreach-worker` answered `200` and that the import loaded DuckDB: `select source, area, trade, release, status, error_code from private.import_chunks order by id;` lists the area's chunks `done`. If the Overture chunks fail with `OVERTURE_READ` (DuckDB's native module or its extensions did not load in the function, or it ran out of memory), stop and ask: the fallback is runner B, the same import run by `npx tsx scripts/import-places.ts` from a monthly GitHub Action (one repository secret), added only then. A licence chunk that fails `IMPORT_HTTP_<status>`, `IMPORT_EMPTY_FILE` or `IMPORT_SHORT_FILE` (fewer than half of the board's rows: a truncated download) keeps last week's rows and is tried again 10 minutes later, three times. A failed chunk is due again a day after its third try; to retry at once after fixing the cause (for example an `OVERTURE_READ` deploy), run `update private.import_chunks set status = 'queued', failures = 0, locked_until = null where status = 'failed';` in the SQL editor. One import runs at a time anywhere (the database's import lease, `private.import_runner`). **If runner B is added**, the job's own Overture chunks must be turned off first (take `overture` out of the import job's sources), or the app keeps claiming and failing them every minute; then re-queue the release's failed Overture chunks as above before the script's first run.
+ 
++The bank-statement reader's worker (job `statement-worker`, every minute; Task F1-3b, funding spec §16) calls `POST /api/statement-worker` with the same `worker_secret` and one more secret. **On staging (funding spec §27, step 2; Renan's step after F1-3b)**, in the SQL editor of the staging project (`uclvrurgjogbrqejpbxr`):
++
++```sql
++select vault.create_secret('https://trifecta-crm.vercel.app/api/statement-worker', 'statement_worker_url');
++```
++
++and check that `ANTHROPIC_API_KEY` is set in Vercel (server only; section 11 (a)). Without the secret, or without the key, no statement is read: a read pressed with **Read statements** waits queued (no key: it fails with "AI not configured"). The job calls the route only while a read is due, so an idle minute costs nothing. Each run reads one file: the checks before the call (at most 20 seconds), then one call of at most 240 seconds; the route declares `maxDuration = 300`, so the Vercel plan must allow a 300-second function. The file is opened in memory only and goes to Anthropic's API alone, as a base64 block (never the Files API); the read's row keeps no content. Check, two minutes after the first press: Vercel's logs show `POST /api/statement-worker` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Statement worker not configured" means `WORKER_SECRET` is not set), and `select status, error_code, model, cost_microcents from public.statement_reads order by id desc limit 1;` shows `read`. A read whose `error_code` is `unreadable` on every file means the deployment cannot open PDFs (the scan's `pdfjs-dist`): stop and ask before telling a client to send a new PDF.
++
+ ## 4. Deleting a client deletes its secrets (hosted check)
+ 
+ When a client is deleted, triggers delete its secrets from `vault.secrets`: its GHL token (`private.delete_ghl_secret`, migration `sync_infra`), and, since the automation engine, each connection's secret (`private.delete_connection_secret`) and each webhook's signing secret (`private.webhook_endpoint_deleted`). Locally the database owner is a superuser; on a hosted project `postgres` is not, so check once that these triggers are allowed to delete from Vault, and again after a release that adds such a trigger (section 9). Run the whole block in the SQL editor; it changes nothing (it ends with `rollback`):
+@@ -405,7 +413,7 @@ Vercel → the project → **Settings** → **Environment Variables** → **Prod
+ | `LINK_TOKEN_SECRET` | Set | Signs the unsubscribe (`/u/`) and review (`/r/`) links, 32 bytes or more. Without it no such link is made; changing it breaks every link already sent, and replies to Resend email sent before it stop arriving in Conversations (Task R6d-3) | Make one (below) |
+ | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Set when Google is offered | The OAuth client (Web) of the Google Cloud project (step (d)) | Google Cloud console → **APIs & Services** → **Credentials** |
+ | `OUTREACH_GOOGLE_CLIENT_ID`, `OUTREACH_GOOGLE_CLIENT_SECRET` | Set when prospecting email is set up | The OAuth client (Web) of the **outreach workspace's own** Internal app (Task R6c-2, the tenancy decision; step (d), "Google, the outreach workspace"), never the main project's. Settings → Sending's **Connect a mailbox** uses it. Without both, Settings → Sending says "Mailboxes cannot be connected yet" and nothing else changes. Server only; never a `NEXT_PUBLIC_` variable | The outreach workspace's Google Cloud project → **APIs & Services** → **Credentials** |
+-| `ANTHROPIC_API_KEY` | Set when the AI add-on is sold | Trifecta's own Anthropic API key: the AI steps (Write a reply with AI, Sort with AI, Summarize with AI) run on it for clients with the AI add-on, each stopped at the client's monthly AI spending cap ($20.00 by default, Sending rules). Without it every AI step fails with "AI not configured" and calls nothing. The audit's assistant-answer sample (Audit Task 11: Claude Haiku 5.5 with web search, about $0.06 an audit) runs on it too, counted against Trifecta's own account's cap; Ruling EN365 raises that account's cap to $50.00 a month (Sending rules, on Trifecta's own account). Without the key the sample is skipped as "not set up". Server only; never a `NEXT_PUBLIC_` variable | Anthropic Console → **API keys** → **Create key** (a workspace for Trifecta CRM, with a monthly spend limit there too) |
++| `ANTHROPIC_API_KEY` | Set when the AI add-on is sold or a funding client reads bank statements | Trifecta's own Anthropic API key: the AI steps (Write a reply with AI, Sort with AI, Summarize with AI) run on it for clients with the AI add-on, each stopped at the client's monthly AI spending cap ($20.00 by default, Sending rules). Without it every AI step fails with "AI not configured" and calls nothing. The audit's assistant-answer sample (Audit Task 11: Claude Haiku 5.5 with web search, about $0.06 an audit) runs on it too, counted against Trifecta's own account's cap; Ruling EN365 raises that account's cap to $50.00 a month (Sending rules, on Trifecta's own account). Without the key the sample is skipped as "not set up". The funding bank-statement reader (Task F1-3b: Claude Sonnet 5.5, at most $1.25 a file) runs on it too, for clients with the lender hub, counted against each funding client's own monthly AI limit; without the key a read fails with "AI not configured". Server only; never a `NEXT_PUBLIC_` variable | Anthropic Console → **API keys** → **Create key** (a workspace for Trifecta CRM, with a monthly spend limit there too) |
+ | `AUDIT_BOT_INFO_URL` | Set before the first live audit | The public page on Trifecta's site that says what the audit's site reader (TrifectaAuditBot) reads and how a site opts out; the reader names it in its agent string, `TrifectaAuditBot/1.0 (+<address>)`. Without it the agent string carries no address | Trifecta's public website (Renan publishes the page) |
+ | `AUDIT_GOOGLE_API_KEY` | Set before the first live audit | The audit's Google key: PageSpeed Insights (the speed check) and Places (Find on Google, Show Google data and the printed report: Text Search Pro, Place Details Enterprise and Text Search Enterprise, counted per agency and month in `business_audit_usage`). Restrict it in the Cloud console to those two APIs and set a budget alert; server only, never a `NEXT_PUBLIC_` variable. Without it the speed check is skipped and the Google parts read "not set up" | The Google Cloud project's Credentials page (Renan) |
+ | `STRIPE_SECRET_KEY` | Set when Stripe is offered | Trifecta's restricted key (`rk_…`) | Stripe → **Developers** → **API keys** → **Create restricted key** (step (d)) |
+@@ -470,6 +478,7 @@ Each job is listed once, `active` = `true`:
+ | `signing-written-sweep` | `11 4 * * *` | Earlier versions of written templates that no request uses leave the vault; their files go at the next `vault-dispose` |
+ | `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows |
+ | `state-deadlines` | `7 * * * *` | Funding clients' state filing deadlines: makes the task and alerts the owners |
++| `statement-worker` | `* * * * *` | Reads the bank statements a person asked to read, one file a run, only while a read is due (section 3; Task F1-3b) |
+ | `subscription-reminders` | `17 * * * *` | Starts the "Subscription charge upcoming" workflows 3 days before a subscription's next charge |
+ | `sync-worker` | `* * * * *` | The GoHighLevel sync |
+ | `vault-dispose` | `23 4 * * *` | Vault disposal (section 3), then the files listed for removal: a removed client's, orphans' and earlier written versions' |
+diff --git a/next.config.ts b/next.config.ts
+index df83964a..4e5d6464 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -117,6 +117,9 @@ const nextConfig: NextConfig = {
+   // Task R6a-2 (EN430): the Overture import's DuckDB is a native module (its platform binding is about 96 MB): never bundled, loaded with
+   // Node's own require, and only inside the import (src/lib/outreach/sources/overture.ts)
+   serverExternalPackages: ["@duckdb/node-api"],
++  // Task F1-3b (C404): the statement worker's scan opens each PDF in a worker thread whose code is a string (src/lib/funding/statement-scan.ts),
++  // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route
++  outputFileTracingIncludes: { "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"] },
+   turbopack: {
+     rules: {
+       "*.css": {
+diff --git a/src/app/api/statement-worker/route.ts b/src/app/api/statement-worker/route.ts
+new file mode 100644
+index 00000000..df3a602a
+--- /dev/null
++++ b/src/app/api/statement-worker/route.ts
+@@ -0,0 +1,30 @@
++import { runStatementWorker } from "@/lib/funding/statement-server";
++import { createAdminSupabase } from "@/lib/supabase/admin";
++import { bearerMatches, failureCode } from "@/lib/sync/worker";
++
++// The bank-statement reader's worker (Task F1-3b; funding spec §16.1 step 4, §19). pg_cron calls it every minute (migration
++// funding_f1_statements, job statement-worker) with `Authorization: Bearer <WORKER_SECRET>`. It is outside the proxy's session check
++// (src/proxy.ts leaves every api/ path out), so the secret is the only thing that guards it, as every worker route. One run reads one file:
++// the checks before the call (20 s at most) and one call of at most 240 s, inside the 300 s here (statement-server.ts WORKER_BUDGET_MS).
++export const maxDuration = 300;
++
++const reply = (error: string, status: number) => Response.json({ error }, { status });
++
++export async function POST(request: Request) {
++  const started = Date.now();
++  // Trimmed as the cron job trims its Vault copy: a trailing newline in the environment variable must not lock the cron out.
++  const secret = process.env.WORKER_SECRET?.trim();
++  if (!secret) return reply("Statement worker not configured", 500); // nothing more: not which variable, not what the caller sent
++  if (!bearerMatches(request.headers.get("authorization"), secret)) return reply("Unauthorized", 401);
++  try {
++    return Response.json(await runStatementWorker({ admin: createAdminSupabase(), started }));
++  } catch (error) {
++    // the code only: never the file, its text or a number (the read's lease ends and the claim takes it again, then fails it, C404)
++    console.error("statement worker failed", { code: failureCode(error) });
++    return reply("Statement worker failed", 500);
++  }
++}
++
++export function GET() {
++  return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: "POST" } });
++}
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index df678a9e..ad61aa3e 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -76,6 +76,13 @@ export const CODE_MESSAGES: Record<string, string> = {
+   // Task F1-2b (funding spec §15.2, §18.4): a message whose template needs the link goes only after a person approves it in the Send dialog
+   // (queueClientMessage says it as NEEDS_APPROVAL; client_messages' {link} check refuses the row)
+   FN003: "This message needs a person's approval before it goes.",
++  // Task F1-3b (funding spec §16, §18.4): the bank-statement reader. FN004 to FN008 from its definers (statement_read_request, the confirm);
++  // FN005 and FN006 are also the codes a failed read keeps (the worker's own checks; FN006's words are READ_WORDS.pages)
++  FN004: "Choose bank statements saved on this deal.",
++  FN005: "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
++  FN006: "This file is over 60 pages. Upload each statement on its own.",
++  FN007: "This file was read 12 times in 30 days. Type the numbers by hand, or try again later.",
++  FN008: "This number changed since the page loaded. Check it again.",
+   // F1-2b fix round 1 (EN704, I2): an approval names items no open link of the deal asks for (client_message_approve)
+   FN010: "No open link of this deal asks for these items. Ask for them on the client's link first.",
+   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
+diff --git a/src/lib/actions/statements.ts b/src/lib/actions/statements.ts
+new file mode 100644
+index 00000000..ad9f4014
+--- /dev/null
++++ b/src/lib/actions/statements.ts
+@@ -0,0 +1,113 @@
++"use server";
++
++// The bank-statement reader's actions (Task F1-3b; funding spec §16.1, §16.4; F1-6b draws the buttons). Each runs with the signed-in member's
++// own session: the definers check the client, the vault grant, a fresh MFA where a file is read, and the lender hub, and log and audit.
++//  * Read statements: every stored bank statement of the deal with no read waiting or done (or the ones chosen); a fresh code first when the
++//    sign-in code is older than 5 minutes (stepUp, as opening a vault file).
++//  * Read again: the read discarded first (its summaries gone), then the file read again (M10). Discard alone.
++//  * Confirm or Correct one of the six numbers: the browser sends only the value, the note and when the page loaded the numbers; the
++//    proposal is worked out again here (proposeFigures over the deal's saved periods), so the audited proposal and the corrected flag never
++//    come from the browser (m6).
++import { z } from "zod";
++import { dealPeriods } from "@/lib/funding/statement-server";
++import { type FigureKey, proposeFigures } from "@/lib/funding/statements";
++import { attempt, begin, dbFailure, fail, recordId, type Supabase } from "./common";
++import type { ActionResult } from "./result";
++
++const VAULT_ONLY = "Only owners, admins and staff with the vault grant can do this.";
++// the definers' 22023 refusals said as they are; any other 22023 gets general words
++const REFUSALS = ["This statement is already read or waiting to be read. Use Read again.", "That number is out of range."];
++const FIGURE_KEYS = ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance", "nsfs_90d", "negative_days_90d", "positions"] as const satisfies readonly FigureKey[];
++
++type Requested = { queued: number } | { stepUp: true };
++
++function refusal(error: { code?: string; message?: string }, what: string) {
++  if (error.code === "CR007") return fail(VAULT_ONLY);
++  if (error.code === "22023" && REFUSALS.includes(error.message ?? "")) return fail(error.message!);
++  return dbFailure(error, what);
++}
++
++async function request(supabase: Supabase, opportunityId: number, documentIds: number[]): Promise<ActionResult<Requested>> {
++  const { data, error } = await supabase.rpc("statement_read_request", { p_opportunity_id: opportunityId, p_document_ids: documentIds });
++  if (error) throw refusal(error, "read the statements");
++  const answer = data as { ok: boolean; code?: string; read_ids?: number[] };
++  if (!answer.ok) {
++    if (answer.code === "STEP_UP") return { ok: true, data: { stepUp: true } };
++    throw fail(VAULT_ONLY);
++  }
++  return { ok: true, data: { queued: answer.read_ids?.length ?? 0 } };
++}
++
++const readSchema = z.object({ opportunity_id: recordId("Choose a deal"), document_ids: z.array(recordId("Choose a statement")).min(1).max(60).optional() });
++
++export async function readStatements(input: { opportunity_id: number; document_ids?: number[] }): Promise<ActionResult<Requested>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(readSchema, input);
++    let ids = data.document_ids;
++    if (!ids) {
++      const [docs, live] = await Promise.all([
++        supabase.from("vault_documents").select("id").eq("opportunity_id", data.opportunity_id).eq("class", "bank_statement").eq("status", "stored"),
++        supabase.from("statement_reads").select("vault_document_id").eq("opportunity_id", data.opportunity_id).in("status", ["queued", "reading", "read"]),
++      ]);
++      if (docs.error) throw dbFailure(docs.error, "read the deal's statements");
++      if (live.error) throw dbFailure(live.error, "read the deal's statements");
++      const read = new Set((live.data ?? []).map((r) => r.vault_document_id));
++      ids = (docs.data ?? []).map((d) => d.id).filter((id) => !read.has(id));
++      if (ids.length === 0) throw fail("Every statement on this deal is read or waiting to be read.");
++    }
++    return request(supabase, data.opportunity_id, ids);
++  });
++}
++
++const readIdSchema = z.object({ read_id: recordId("Choose a statement read") });
++
++async function discard(supabase: Supabase, readId: number) {
++  const { error } = await supabase.rpc("statement_read_discard", { p_read_id: readId });
++  if (error) throw refusal(error, "discard the statement read");
++}
++
++export async function readStatementAgain(input: { read_id: number }): Promise<ActionResult<Requested>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(readIdSchema, input);
++    const { data: read, error } = await supabase.from("statement_reads").select("opportunity_id, vault_document_id").eq("id", data.read_id).maybeSingle();
++    if (error) throw dbFailure(error, "read the statement read");
++    if (!read) throw fail(VAULT_ONLY); // a read is visible only with the vault grant (G1)
++    await discard(supabase, data.read_id);
++    return request(supabase, read.opportunity_id, [read.vault_document_id]);
++  });
++}
++
++export async function discardStatementRead(input: { read_id: number }): Promise<ActionResult<{ discarded: true }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(readIdSchema, input);
++    await discard(supabase, data.read_id);
++    return { ok: true, data: { discarded: true } };
++  });
++}
++
++const confirmSchema = z.object({
++  opportunity_id: recordId("Choose a deal"),
++  key: z.enum(FIGURE_KEYS, { error: "Choose one of the six numbers" }),
++  value: z.int({ error: "Enter a whole number" }).min(-100_000_000_000, "That number is out of range.").max(100_000_000_000, "That number is out of range."),
++  note: z.string().max(500, "Keep the note under 500 characters"),
++  seen_at: z.iso.datetime({ offset: true, error: "Load the page again" }),
++});
++
++export async function confirmStatementFigure(input: { opportunity_id: number; key: string; value: number; note: string; seen_at: string }): Promise<ActionResult<{ confirmed: true }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(confirmSchema, input);
++    // the proposal, worked out again from what this member's session reads (nothing without the vault grant, G1)
++    const proposed = proposeFigures(await dealPeriods(supabase, data.opportunity_id)).figures[data.key].value;
++    const { error } = await supabase.rpc("statement_figure_confirm", {
++      p_opportunity_id: data.opportunity_id,
++      p_key: data.key,
++      p_value: data.value,
++      p_proposed: proposed as number,
++      p_corrected: data.value !== proposed,
++      p_note: data.note,
++      p_seen_at: data.seen_at,
++    });
++    if (error) throw refusal(error, "confirm the number");
++    return { ok: true, data: { confirmed: true } };
++  });
++}
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index a6654074..739386f5 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3983,6 +3983,122 @@ isOneToOne: false
+ isOneToOne: false
+       referencedRelation: "agencies"
+       referencedColumns: ["id"]
++    }
++                  ]
++                },"statement_figures": {
++                  Row: {
++                    "client_id": number,"confirmed_at": string,"confirmed_by": string | null,"corrected": boolean,"created_at": string,"id": number,"key": string,"note": string | null,"opportunity_id": number,"read_ids": (number)[],"updated_at": string,"value": number
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "client_id": number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected": boolean,"created_at"?: string,"id"?: never,"key": string,"note"?: string | null,"opportunity_id": number,"read_ids"?: (number)[],"updated_at"?: string,"value": number
++                  }
++                  Update: {
++                    "client_id"?: number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected"?: boolean,"created_at"?: string,"id"?: never,"key"?: string,"note"?: string | null,"opportunity_id"?: number,"read_ids"?: (number)[],"updated_at"?: string,"value"?: number
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "statement_figures_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "statement_figures_client_id_opportunity_id_fkey"
++      columns: ["client_id","opportunity_id"]
++isOneToOne: false
++      referencedRelation: "opportunities"
++      referencedColumns: ["client_id","id"]
++    }
++                  ]
++                },"statement_flags": {
++                  Row: {
++                    "client_id": number,"created_at": string,"detail": string,"id": number,"kind": string,"page": number | null,"read_id": number,"updated_at": string
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "client_id": number,"created_at"?: string,"detail": string,"id"?: never,"kind": string,"page"?: number | null,"read_id": number,"updated_at"?: string
++                  }
++                  Update: {
++                    "client_id"?: number,"created_at"?: string,"detail"?: string,"id"?: never,"kind"?: string,"page"?: number | null,"read_id"?: number,"updated_at"?: string
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "statement_flags_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "statement_flags_client_id_read_id_fkey"
++      columns: ["client_id","read_id"]
++isOneToOne: false
++      referencedRelation: "statement_reads"
++      referencedColumns: ["client_id","id"]
++    }
++                  ]
++                },"statement_periods": {
++                  Row: {
++                    "account_last4": string | null,"balance_days": number,"balance_pages": (number)[],"balance_sum_cents": number,"beginning_cents": number | null,"beginning_page": number | null,"client_id": number,"created_at": string,"deposits_cents": number | null,"deposits_page": number | null,"ending_cents": number | null,"ending_page": number | null,"id": number,"lowest_balance_cents": number | null,"negative_dates": (string)[],"negative_pages": (number)[],"non_sales_cents": number,"non_sales_pages": (number)[],"nsf_dates": (string)[],"nsf_pages": (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions": NonNullable<Json>,"read_id": number,"unread_pages": (number)[],"updated_at": string,"withdrawals_cents": number | null,"withdrawals_page": number | null
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id": number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions"?: NonNullable<Json>,"read_id": number,"unread_pages"?: (number)[],"updated_at"?: string,"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
++                  }
++                  Update: {
++                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id"?: number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id"?: number,"period_end"?: string,"period_start"?: string,"positions"?: NonNullable<Json>,"read_id"?: number,"unread_pages"?: (number)[],"updated_at"?: string,"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "statement_periods_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "statement_periods_client_id_opportunity_id_fkey"
++      columns: ["client_id","opportunity_id"]
++isOneToOne: false
++      referencedRelation: "opportunities"
++      referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "statement_periods_client_id_read_id_fkey"
++      columns: ["client_id","read_id"]
++isOneToOne: false
++      referencedRelation: "statement_reads"
++      referencedColumns: ["client_id","id"]
++    }
++                  ]
++                },"statement_reads": {
++                  Row: {
++                    "attempts": number,"client_id": number,"cost_estimated": boolean,"cost_microcents": number,"created_at": string,"discarded_at": string | null,"error_code": string | null,"file_sha256": string | null,"id": number,"input_tokens": number,"locked_until": string | null,"lost": number,"model": string | null,"opportunity_id": number,"output_tokens": number,"page_count": number | null,"pages_scanned": (number)[],"read_at": string | null,"reader": string,"requested_at": string,"requested_by": string | null,"status": string,"updated_at": string,"vault_document_id": number
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "attempts"?: number,"client_id": number,"cost_estimated"?: boolean,"cost_microcents"?: number,"created_at"?: string,"discarded_at"?: string | null,"error_code"?: string | null,"file_sha256"?: string | null,"id"?: never,"input_tokens"?: number,"locked_until"?: string | null,"lost"?: number,"model"?: string | null,"opportunity_id": number,"output_tokens"?: number,"page_count"?: number | null,"pages_scanned"?: (number)[],"read_at"?: string | null,"reader"?: string,"requested_at"?: string,"requested_by"?: string | null,"status"?: string,"updated_at"?: string,"vault_document_id": number
++                  }
++                  Update: {
++                    "attempts"?: number,"client_id"?: number,"cost_estimated"?: boolean,"cost_microcents"?: number,"created_at"?: string,"discarded_at"?: string | null,"error_code"?: string | null,"file_sha256"?: string | null,"id"?: never,"input_tokens"?: number,"locked_until"?: string | null,"lost"?: number,"model"?: string | null,"opportunity_id"?: number,"output_tokens"?: number,"page_count"?: number | null,"pages_scanned"?: (number)[],"read_at"?: string | null,"reader"?: string,"requested_at"?: string,"requested_by"?: string | null,"status"?: string,"updated_at"?: string,"vault_document_id"?: number
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "statement_reads_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "statement_reads_client_id_opportunity_id_fkey"
++      columns: ["client_id","opportunity_id"]
++isOneToOne: false
++      referencedRelation: "opportunities"
++      referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "statement_reads_client_id_vault_document_id_fkey"
++      columns: ["client_id","vault_document_id"]
++isOneToOne: false
++      referencedRelation: "vault_documents"
++      referencedColumns: ["client_id","id"]
+     }
+                   ]
+                 },"step_runs": {
+@@ -6525,6 +6641,31 @@ isOneToOne: false
+ "state_setting_save":
+ { Args: { "p_client_id": number,"p_document_id": number,"p_on": boolean,"p_setting": string }; Returns: undefined
+                            },
++"statement_figure_confirm":
++{ Args: { "p_corrected": boolean,"p_key": string,"p_note": string,"p_opportunity_id": number,"p_proposed": number,"p_seen_at": string,"p_value": number }; Returns: undefined
++                           },
++"statement_read_claim":
++{ Args: Record<PropertyKey, never>; Returns: {
++              "attempts": number,"client_id": number,"id": number,"lender_hub": boolean,"opportunity_id": number,"vault_document_id": number
++            }[]
++                           },
++"statement_read_discard":
++{ Args: { "p_read_id": number }; Returns: undefined
++                           },
++"statement_read_fail":
++{ Args: { "p_code": string,"p_read_id": number,"p_retry_at": string,"p_usage": Json }; Returns: boolean
++                           },
++"statement_read_key":
++{ Args: { "p_read_id": number }; Returns: {
++              "class": string,"kek_version": string,"storage_path": string,"wrapped_key": string
++            }[]
++                           },
++"statement_read_request":
++{ Args: { "p_document_ids": (number)[],"p_opportunity_id": number }; Returns: Json
++                           },
++"statement_read_save":
++{ Args: { "p_flags": Json,"p_periods": Json,"p_read_id": number,"p_usage": Json }; Returns: boolean
++                           },
+ "stip_ask_client":
+ { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number
+                            },
+diff --git a/src/lib/funding/hq.ts b/src/lib/funding/hq.ts
+index e6881d83..9989022c 100644
+--- a/src/lib/funding/hq.ts
++++ b/src/lib/funding/hq.ts
+@@ -461,3 +461,69 @@ export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
+   }
+   return out;
+ }
++
++// ---------------------------------------------------------------- Task F1-3b: numbers waiting to be confirmed (the data; F1-10 draws the card)
++
++const FIGURE_COUNT = 6; // the reader's six numbers (statements.ts FigureKey), each with its own Confirm (§16.4)
++const PAGE_ROWS = 1_000; // PostgREST's row limit: the reads come in pages of it, so no client's list is cut short
++
++export type FiguresWaitingDeal = { opportunity_id: number; name: string; waiting: number; since: string };
++type WaitingRead = { opportunity_id: number; name: string; status: string; read_at: string | null; discarded_at: string | null };
++
++/**
++ * The open deals whose statement numbers wait for a person (§16.4, F1-10's card): a deal with a saved read waits while fewer than its six
++ * numbers were confirmed since its newest read was saved or discarded (`since`); `waiting` is how many. The oldest wait first. Pure.
++ */
++export function figuresWaitingFrom(reads: WaitingRead[], figures: { opportunity_id: number; confirmed_at: string }[]): FiguresWaitingDeal[] {
++  const deals = new Map<number, { name: string; live: boolean; at: number; since: string }>();
++  for (const r of reads) {
++    const when = r.status === "discarded" ? r.discarded_at : r.read_at;
++    const at = when ? Date.parse(when) : -Infinity;
++    const deal = deals.get(r.opportunity_id) ?? { name: r.name, live: false, at: -Infinity, since: "" };
++    deals.set(r.opportunity_id, { name: deal.name, live: deal.live || r.status === "read", ...(at > deal.at ? { at, since: when! } : { at: deal.at, since: deal.since }) });
++  }
++  return [...deals]
++    .filter(([, deal]) => deal.live)
++    .map(([opportunity_id, deal]) => ({
++      opportunity_id,
++      name: deal.name,
++      waiting: FIGURE_COUNT - figures.filter((f) => f.opportunity_id === opportunity_id && Date.parse(f.confirmed_at) >= deal.at).length,
++      since: deal.since,
++    }))
++    .filter((deal) => deal.waiting > 0)
++    .sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || a.opportunity_id - b.opportunity_id);
++}
++
++// Every row of a read, page by page.
++async function everyRow<T>(page: (from: number, to: number) => PromiseLike<Rpc>, what: string): Promise<T[]> {
++  const rows: T[] = [];
++  for (let from = 0; ; from += PAGE_ROWS) {
++    const batch = answer<T[]>(await page(from, from + PAGE_ROWS - 1), what);
++    rows.push(...batch);
++    if (batch.length < PAGE_ROWS) return rows;
++  }
++}
++
++/** Funding HQ's numbers waiting to be confirmed, with the caller's client: only a vault holder reads statement rows (G1), so others get none. */
++export async function figuresWaiting(db: SupabaseClient<Database>, clientId: number): Promise<{ files: number; deals: FiguresWaitingDeal[] }> {
++  const [reads, figures] = await Promise.all([
++    everyRow<{ opportunity_id: number; status: string; read_at: string | null; discarded_at: string | null; opportunities: { name: string } }>(
++      (from, to) =>
++        db
++          .from("statement_reads")
++          .select("opportunity_id, status, read_at, discarded_at, opportunities!inner(name, status)")
++          .eq("client_id", clientId)
++          .in("status", ["read", "discarded"])
++          .eq("opportunities.status", "open")
++          .order("id")
++          .range(from, to),
++      "load the statement reads",
++    ),
++    everyRow<{ opportunity_id: number; confirmed_at: string }>(
++      (from, to) => db.from("statement_figures").select("opportunity_id, confirmed_at").eq("client_id", clientId).order("id").range(from, to),
++      "load the confirmed numbers",
++    ),
++  ]);
++  const deals = figuresWaitingFrom(reads.map((r) => ({ ...r, name: r.opportunities.name })), figures);
++  return { files: deals.length, deals };
++}
+diff --git a/src/lib/funding/statement-server.ts b/src/lib/funding/statement-server.ts
+new file mode 100644
+index 00000000..2e505d4f
+--- /dev/null
++++ b/src/lib/funding/statement-server.ts
+@@ -0,0 +1,179 @@
++import "server-only";
++// Task F1-3b (funding spec §16.1 step 4, §16.3, §16.5, §16.6, §18.3; C404): the bank-statement reader's worker. It runs without a user, with
++// the service role the route hands it, one read a run (pg_cron calls the route every minute; runs at once take different reads):
++//  1. statement_read_claim: one due read across clients, leased for 6 minutes (a run that ends with no result goes back once, then fails);
++//  2. statement_read_key: the wrapped key of that read's file only, while it holds the read; the sealed file from the vault bucket, opened in
++//     memory (never written to disk, Storage or a log), as signing's store does;
++//  3. the checks before the call (statement-scan.ts checkPdf: a PDF, not locked, at most 60 pages, the text-layer scan), one scan at a time
++//     in this process (C404: the scan's memory check may measure the whole process);
++//  4. the reader's own block rule (statementReaderBlocked: the lender hub, the monthly AI limit with this file's most, the key);
++//  5. one call (src/lib/ai/statement.ts readStatement, in the time this run has left), its cost added with ai_usage_add right after it,
++//     before anything else (C404); a timed-out call adds its billed estimate (M8);
++//  6. the summary (summarizeRead) saved through statement_read_save, or the read failed through statement_read_fail with its code, its cost
++//     and the retry rule: only a retryable error, tried again 1, 5 and 15 minutes later (§16.3).
++// Logs carry codes and ids only: never a file, page text, number or key (§16.3, §19).
++import type Anthropic from "@anthropic-ai/sdk";
++import type { SupabaseClient } from "@supabase/supabase-js";
++import { readStatement, statementReaderBlocked } from "@/lib/ai/statement";
++import { AiError, type AiUsage } from "@/lib/ai/step";
++import type { Database, Json } from "@/lib/database.types";
++import { scopedDb } from "@/lib/sync/scoped-db";
++import { fromBase64, unseal, VaultCryptoError } from "@/lib/vault/crypto";
++import { documentContext, type VaultClass } from "@/lib/vault/files";
++import { checkPath, openDataKey } from "@/lib/vault/server";
++import { checkPdf, type PdfCheck, SCAN_DEADLINE_MS } from "./statement-scan";
++import { FLAG_WORDS, type Flag, readFailureWords, type SavedPeriod, type StatementPeriod, summarizeRead } from "./statements";
++
++type Admin = SupabaseClient<Database>;
++type Claimed = Database["public"]["Functions"]["statement_read_claim"]["Returns"][number];
++export type WorkerResult = { read: number | null; outcome?: "read" | "retry" | "failed" | "lost" };
++
++export const WORKER_BUDGET_MS = 290_000; // [A] inside the route's 300 s (maxDuration), under the 6-minute lease
++const SAVE_MARGIN_MS = 15_000; // [A] kept after the call for the cost, the summary and the save
++export const RETRY_MINUTES = [1, 5, 15] as const; // [A] §16.3: 3 tries after the first
++
++/** When a read that failed on its `attempts`-th try is tried again: 1, 5 and 15 minutes after the first three tries; null after that. */
++export function retryAt(attempts: number, now = Date.now()): string | null {
++  const wait = RETRY_MINUTES[attempts - 1];
++  return wait === undefined ? null : new Date(now + wait * 60_000).toISOString();
++}
++
++/** The code a failed call leaves on its read: "unreadable" (the plain words, statements.ts READ_WORDS) for a 413 or a too-dense PDF's 400. */
++export const failureCode = (error: AiError): string => (readFailureWords(error) ? "unreadable" : error.code);
++
++// The run's record on the read of a call that was billed: no content, only the model, tokens and cost, and the file's facts
++const record = (usage: AiUsage | null, estimated: boolean, file: { sha256: string; pageCount: number; pagesScanned: number[] }) =>
++  usage && {
++    model: usage.model,
++    input_tokens: usage.tokens.input,
++    output_tokens: usage.tokens.output,
++    cost_microcents: usage.costMicrocents,
++    estimated,
++    file_sha256: file.sha256,
++    page_count: file.pageCount,
++    pages_scanned: file.pagesScanned,
++  };
++
++// One scan at a time in this process (C404): where a Node has no Worker.getHeapStatistics, the scan's memory check measures the process
++let scanning: Promise<unknown> = Promise.resolve();
++function scanOne(bytes: Uint8Array, deadlineMs: number): Promise<PdfCheck> {
++  const run = scanning.then(() => checkPdf(bytes, { deadlineMs }));
++  scanning = run.catch(() => undefined);
++  return run;
++}
++
++// the code only, in the form the route's log reads (sync/worker.ts failureCode): a database message can quote a row
++const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "UNKNOWN"})`);
++
++/** One run: claims one due read and reads it. `started`: when the route began (the run's time is counted from it). */
++export async function runStatementWorker(p: { admin: Admin; client?: Anthropic; started?: number }): Promise<WorkerResult> {
++  const { data, error } = await p.admin.rpc("statement_read_claim");
++  if (error) throw dbError("claim a statement read", error);
++  const read = data?.[0];
++  if (!read) return { read: null };
++  return { read: read.id, outcome: await readOne(p.admin, read, (p.started ?? Date.now()) + WORKER_BUDGET_MS, p.client) };
++}
++
++async function readOne(admin: Admin, read: Claimed, deadline: number, client?: Anthropic): Promise<NonNullable<WorkerResult["outcome"]>> {
++  const db = scopedDb(admin, read.client_id);
++  const fail = async (code: string, run: object | null, retry: string | null) => {
++    const { data, error } = await admin.rpc("statement_read_fail", { p_read_id: read.id, p_code: code, p_usage: run as Json, p_retry_at: retry as string });
++    if (error) throw dbError("fail a statement read", error);
++    return data ? (retry ? "retry" : "failed") : "lost";
++  };
++  const spend = async (usage: AiUsage | null) => {
++    if (!usage || usage.costMicrocents <= 0) return;
++    const { error } = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
++    if (error) console.error("statement read cost not counted", { read: read.id, code: error.code });
++  };
++
++  // the file, in memory only
++  const { data: keys, error: keyError } = await admin.rpc("statement_read_key", { p_read_id: read.id });
++  if (keyError) throw dbError("take a statement's key", keyError);
++  const key = keys?.[0];
++  if (!key) return "lost"; // no longer held: discarded, its lease ended, or the file disposed of
++  checkPath(read.client_id, key.storage_path);
++  const { data: blob, error: storageError } = await admin.storage.from("vault").download(key.storage_path);
++  if (storageError || !blob) return fail("STORAGE", null, retryAt(read.attempts));
++  let bytes: Uint8Array;
++  try {
++    const dataKey = await openDataKey(fromBase64(key.wrapped_key), key.kek_version);
++    bytes = await unseal(dataKey, new Uint8Array(await blob.arrayBuffer()), documentContext(read.vault_document_id, key.class as VaultClass));
++  } catch (caught) {
++    if (!(caught instanceof VaultCryptoError)) throw caught;
++    return fail("VAULT_KEY", null, null); // a wrapped key that does not open this file: tampered with, or the wrong KEK
++  }
++
++  // the checks before the call: no spend when they fail
++  const check = await scanOne(bytes, Math.max(0, Math.min(SCAN_DEADLINE_MS, deadline - Date.now() - SAVE_MARGIN_MS)));
++  if (!check.ok) return fail(check.refusal === "pages" ? "FN006" : check.refusal, null, null);
++  const scanned = check.scan.filter((page) => page.text).map((page) => page.page);
++  const file = { sha256: check.sha256, pageCount: check.pageCount, pagesScanned: scanned };
++  const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
++  if (factsError) throw dbError("read the AI limit", factsError);
++  const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
++  const blocked = statementReaderBlocked({ lenderHub: read.lender_hub, pages: check.pageCount, used_microcents: limit?.used_microcents ?? 0, cap_cents: limit?.cap_cents ?? 0 }, client);
++  if (blocked) return fail(blocked, null, null);
++
++  let result;
++  try {
++    result = await readStatement({ pdf: bytes, pageCount: check.pageCount, client, timeoutMs: deadline - Date.now() - SAVE_MARGIN_MS });
++  } catch (caught) {
++    if (!(caught instanceof AiError)) throw caught;
++    await spend(caught.usage);
++    const estimated = caught.code === "AI_NO_ANSWER" && caught.usage !== null;
++    return fail(failureCode(caught), record(caught.usage, estimated, file), caught.retryable ? retryAt(read.attempts) : null);
++  }
++  await spend(result.usage); // C404: the cost first, before the summary or the save
++
++  const summary = summarizeRead(result.answer, check);
++  const { data: elsewhere, error: shaError } = await db
++    .select("statement_reads", "id")
++    .eq("file_sha256", `\\x${check.sha256}`)
++    .eq("status", "read")
++    .neq("opportunity_id", read.opportunity_id)
++    .limit(1);
++  if (shaError) throw dbError("look for the same file", shaError);
++  const flags: Flag[] = [
++    ...summary.flags,
++    ...((elsewhere ?? []).length ? [{ kind: "same_file" as const, page: null, detail: `${FLAG_WORDS.same_file}: this file was also read on another deal of this client.` }] : []),
++  ];
++  const { data: saved, error: saveError } = await admin.rpc("statement_read_save", {
++    p_read_id: read.id,
++    p_periods: summary.periods as unknown as Json,
++    p_flags: flags as unknown as Json,
++    p_usage: record(result.usage, false, { ...file, pagesScanned: summary.pages_scanned }) as Json,
++  });
++  if (saveError) throw dbError("save a statement read", saveError);
++  return saved ? "read" : "lost";
++}
++
++type ReadRow = { id: number; file_sha256: string; page_count: number; pages_scanned: number[]; vault_document_id: number };
++// statement_periods' columns as StatementPeriod names them, and the read
++const PERIOD_COLUMNS =
++  "read_id, account_last4, period_start, period_end, beginning_cents, beginning_page, ending_cents, ending_page, deposits_cents, deposits_page, " +
++  "withdrawals_cents, withdrawals_page, non_sales_cents, non_sales_pages, balance_sum_cents, balance_days, balance_pages, lowest_balance_cents, " +
++  "nsf_dates, nsf_pages, negative_dates, negative_pages, positions, unread_pages";
++
++/**
++ * Every saved period of a deal with its read (proposeFigures' input: the six numbers are worked out from these each time, I5), read with
++ * the caller's client: a member's session reads them only with the vault grant (G1). The file's name is the vault document's.
++ */
++export async function dealPeriods(db: Admin, opportunityId: number): Promise<SavedPeriod[]> {
++  const { data: reads, error } = await db.from("statement_reads").select("id, file_sha256, page_count, pages_scanned, vault_document_id").eq("opportunity_id", opportunityId).eq("status", "read");
++  if (error) throw dbError("read the statement reads", error);
++  const list = (reads ?? []) as ReadRow[];
++  if (list.length === 0) return [];
++  const [periods, docs] = await Promise.all([
++    db.from("statement_periods").select(PERIOD_COLUMNS).eq("opportunity_id", opportunityId).in("read_id", list.map((r) => r.id)).order("id"),
++    db.from("vault_documents").select("id, file_name").in("id", list.map((r) => r.vault_document_id)),
++  ]);
++  if (periods.error) throw dbError("read the statement periods", periods.error);
++  if (docs.error) throw dbError("read the statements' names", docs.error);
++  const byRead = new Map(list.map((r) => [r.id, r]));
++  const names = new Map((docs.data ?? []).map((d) => [d.id, d.file_name]));
++  return ((periods.data ?? []) as unknown as (StatementPeriod & { read_id: number })[]).map((period) => {
++    const r = byRead.get(period.read_id)!;
++    return { ...period, file: names.get(r.vault_document_id) ?? "", file_sha256: r.file_sha256, page_count: r.page_count, pages_scanned: r.pages_scanned };
++  });
++}
+diff --git a/supabase/migrations/20261109055929_funding_f1_statements.sql b/supabase/migrations/20261109055929_funding_f1_statements.sql
+new file mode 100644
+index 00000000..8091a41c
+--- /dev/null
++++ b/supabase/migrations/20261109055929_funding_f1_statements.sql
+@@ -0,0 +1,523 @@
++-- Task F1-3b (funding spec revision 1.7 §16, §18.3, §18.4, §18.5, §19; ruling EN713): the bank-statement reader's data. No transaction line
++-- is stored (I6) and the six numbers are worked out when a page reads them, never stored as proposals (I5): src/lib/funding/statements.ts.
++--  * statement_reads (one per file read: no content, only who asked, when, the run's model, tokens, cost and codes), statement_periods (one
++--    summary per statement period, with balance_pages for the average daily balance's label, F1-3a's StatementPeriod, C404),
++--    statement_flags (the "Check this" flags) and statement_figures (the confirmations only). RLS: select for private.vault_client_ids()
++--    (G1); no API role writes them, the service role included: the definers below do.
++--  * Members: statement_read_request (Read statements: the vault grant, MFA verified in the last 5 minutes and the lender hub, as a vault
++--    open; each file a stored bank statement of the deal; each file's machine_read logged first, G2), statement_figure_confirm (the deal's
++--    lock, FN008, CR033's funded lock, the deal's field) and statement_read_discard (Read again discards first, M10).
++--  * The worker (service role only): statement_read_claim (one read, skip locked, a 6-minute lease; a run that ends with no result goes back
++--    once, then fails with the "could not be read" words, C404), statement_read_key (the wrapped key of the read it holds only),
++--    statement_read_save (only that read's rows, under the deal's lock) and statement_read_fail (the retry rule: a retry time only for a
++--    try of the first 3 after the first one, §16.3).
++--  * vault_access_log: machine_read joins the action list (re-created from its newest, 20261015185740_partner_carries_fixes.sql). The reason
++--    list (review, submission, client_request, other) needs no new value; a new check holds every machine_read to the reason review and a
++--    person. public.vault_open_bursts counts only download and reveal, so machine reads stay out of the 20-an-hour alert (M12) unchanged.
++--  * Retention (§18.5): a statement disposed of takes its reads' periods and flags, and its reads become discarded; confirmed numbers stay.
++--  * pg_cron statement-worker every minute: POST to the Vault secret statement_worker_url with the worker secret, as the audit worker.
++-- Codes: FN004 (not a stored bank statement of this deal), FN005 (the month's AI limit), FN007 (12 reads of a file in 30 days [A]), FN008
++-- (a read of the deal saved or discarded after the page loaded); CODE_MESSAGES holds their words.
++
++-- ---------------------------------------------------------------- tables
++
++create table public.statement_reads (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  opportunity_id bigint not null,
++  vault_document_id bigint not null,
++  reader text not null default 'claude_v1' check (reader in ('claude_v1')), -- the vendor slot (§16.9)
++  status text not null default 'queued' check (status in ('queued', 'reading', 'read', 'failed', 'discarded')),
++  requested_by uuid, -- no foreign key: the record outlives the account
++  requested_at timestamptz not null default now(),
++  attempts int not null default 0 check (attempts >= 0), -- claims of this read
++  lost int not null default 0 check (lost >= 0), -- claims whose run ended with no result (C404)
++  locked_until timestamptz, -- reading: the lease; queued: not before (a retry)
++  file_sha256 bytea check (octet_length(file_sha256) = 32),
++  page_count int check (page_count between 1 and 60),
++  pages_scanned int[] not null default '{}',
++  model text check (char_length(model) <= 100),
++  input_tokens bigint not null default 0 check (input_tokens >= 0),
++  output_tokens bigint not null default 0 check (output_tokens >= 0),
++  cost_microcents bigint not null default 0 check (cost_microcents >= 0),
++  cost_estimated boolean not null default false, -- a timed-out call's billed estimate (M8)
++  error_code text check (error_code ~ '^[A-Za-z0-9_]{1,40}$'),
++  read_at timestamptz,
++  discarded_at timestamptz,
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  constraint statement_reads_client_id_id_key unique (client_id, id),
++  constraint statement_reads_read_check check (status <> 'read' or read_at is not null),
++  constraint statement_reads_discarded_check check ((status = 'discarded') = (discarded_at is not null)),
++  foreign key (client_id, opportunity_id) references public.opportunities (client_id, id) on delete cascade,
++  -- ponytail: a stored statement's row is deleted only with its client (disposal keeps the row), so cascade loses no run record
++  foreign key (client_id, vault_document_id) references public.vault_documents (client_id, id) on delete cascade
++);
++-- Read again discards first (M10): one live read per file and reader
++create unique index statement_reads_live_idx on public.statement_reads (client_id, vault_document_id, reader) where status in ('queued', 'reading', 'read');
++create index statement_reads_deal_idx on public.statement_reads (client_id, opportunity_id);
++create index statement_reads_document_idx on public.statement_reads (client_id, vault_document_id, requested_at); -- FN007
++create index statement_reads_due_idx on public.statement_reads (id) where status in ('queued', 'reading'); -- the claim and the cron
++create index statement_reads_sha_idx on public.statement_reads (client_id, file_sha256) where status = 'read'; -- Same file twice
++
++create table public.statement_periods (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  read_id bigint not null,
++  opportunity_id bigint not null,
++  account_last4 text check (account_last4 ~ '^[0-9]{4}$'),
++  period_start date not null,
++  period_end date not null,
++  beginning_cents bigint, -- the printed totals: null when not printed
++  beginning_page int check (beginning_page >= 1),
++  ending_cents bigint,
++  ending_page int check (ending_page >= 1),
++  deposits_cents bigint,
++  deposits_page int check (deposits_page >= 1),
++  withdrawals_cents bigint,
++  withdrawals_page int check (withdrawals_page >= 1),
++  non_sales_cents bigint not null default 0,
++  non_sales_pages int[] not null default '{}',
++  balance_sum_cents bigint not null default 0,
++  balance_days int not null default 0 check (balance_days between 0 and 62),
++  balance_pages int[] not null default '{}',
++  lowest_balance_cents bigint,
++  nsf_dates date[] not null default '{}', -- dates only, no amounts or descriptions (I6); each with its page at the same index
++  nsf_pages int[] not null default '{}',
++  negative_dates date[] not null default '{}',
++  negative_pages int[] not null default '{}',
++  positions jsonb not null default '[]' check (jsonb_typeof(positions) = 'array' and jsonb_array_length(positions) <= 20),
++  unread_pages int[] not null default '{}',
++  created_at timestamptz not null default now(),
++  constraint statement_periods_dates_check check (period_start <= period_end and period_end - period_start < 62),
++  constraint statement_periods_printed_check check (greatest(abs(beginning_cents), abs(ending_cents), deposits_cents, withdrawals_cents) <= 100000000000
++                                                   and least(deposits_cents, withdrawals_cents, 0) = 0),
++  constraint statement_periods_nsf_check check (cardinality(nsf_dates) = cardinality(nsf_pages)),
++  constraint statement_periods_negative_check check (cardinality(negative_dates) = cardinality(negative_pages)),
++  foreign key (client_id, read_id) references public.statement_reads (client_id, id) on delete cascade,
++  foreign key (client_id, opportunity_id) references public.opportunities (client_id, id) on delete cascade
++);
++create index statement_periods_read_idx on public.statement_periods (client_id, read_id);
++create index statement_periods_deal_idx on public.statement_periods (client_id, opportunity_id);
++
++-- FlagKind in src/lib/funding/statements.ts (§16.5 and F1-3a's fix rounds)
++create table public.statement_flags (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  read_id bigint not null,
++  kind text not null check (kind in ('totals_mismatch', 'totals_missing', 'balance_mismatch', 'nsf_not_read', 'lender_not_read', 'tiny_text',
++                                     'instruction_text', 'file_changed', 'same_file', 'accounts_differ', 'months_gap', 'pages_not_read',
++                                     'not_statement', 'non_sales_exceed', 'account_missing', 'same_day_payments')),
++  page int check (page between 1 and 60),
++  detail text not null check (char_length(detail) between 1 and 500),
++  created_at timestamptz not null default now(),
++  foreign key (client_id, read_id) references public.statement_reads (client_id, id) on delete cascade
++);
++create index statement_flags_read_idx on public.statement_flags (client_id, read_id);
++
++create table public.statement_figures (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  opportunity_id bigint not null,
++  key text not null check (key in ('avg_monthly_deposits', 'lowest_monthly_deposits', 'avg_daily_balance', 'nsfs_90d', 'negative_days_90d', 'positions')),
++  value bigint not null,
++  corrected boolean not null,
++  note text check (char_length(note) <= 500),
++  read_ids bigint[] not null default '{}', -- the saved reads the number rests on
++  confirmed_by uuid, -- no foreign key: the record outlives the account
++  confirmed_at timestamptz not null default now(),
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  constraint statement_figures_deal_key unique (client_id, opportunity_id, key),
++  foreign key (client_id, opportunity_id) references public.opportunities (client_id, id) on delete cascade
++);
++
++create trigger set_updated_at before update on public.statement_reads for each row execute function private.set_updated_at();
++create trigger set_updated_at before update on public.statement_figures for each row execute function private.set_updated_at();
++
++alter table public.statement_reads enable row level security;
++alter table public.statement_periods enable row level security;
++alter table public.statement_flags enable row level security;
++alter table public.statement_figures enable row level security;
++revoke all on public.statement_reads, public.statement_periods, public.statement_flags, public.statement_figures from public, anon, authenticated, service_role;
++grant select on public.statement_reads, public.statement_periods, public.statement_flags, public.statement_figures to authenticated, service_role;
++-- G1: figures and flags for vault holders only (the policies run as the caller)
++create policy statement_reads_select on public.statement_reads for select to authenticated
++  using (client_id = any (array(select private.vault_client_ids())));
++create policy statement_periods_select on public.statement_periods for select to authenticated
++  using (client_id = any (array(select private.vault_client_ids())));
++create policy statement_flags_select on public.statement_flags for select to authenticated
++  using (client_id = any (array(select private.vault_client_ids())));
++create policy statement_figures_select on public.statement_figures for select to authenticated
++  using (client_id = any (array(select private.vault_client_ids())));
++
++-- ---------------------------------------------------------------- the vault log
++
++-- As 20261015185740_partner_carries_fixes.sql, with machine_read (the reader's read of a file a person asked for, §16.1)
++alter table public.vault_access_log drop constraint vault_access_log_action_check;
++alter table public.vault_access_log add constraint vault_access_log_action_check
++  check (action in ('view', 'download', 'reveal', 'upload', 'replace', 'dispose', 'failed_attempt', 'legal_hold', 'confirm', 'machine_read'));
++alter table public.vault_access_log add constraint vault_access_log_machine_read_check
++  check (action <> 'machine_read' or (reason is not distinct from 'review' and user_id is not null));
++
++-- ---------------------------------------------------------------- Read statements (members)
++
++-- Read statements (§16.1 step 3): every file a stored bank statement of this deal (FN004), on a client with the lender hub (PL001), in
++-- reach. Then as a vault open: without the vault grant NO_ACCESS, without MFA verified in the last 5 minutes STEP_UP (the browser asks for a
++-- code and presses again), each file's attempt logged and kept. Then the month's AI limit (FN005), no live read of a file (Read again
++-- discards it first), at most 12 reads of a file in 30 days (FN007 [A]). Each file's machine_read is logged (the person, the reason review)
++-- before its read is queued; one audit row for the press. Answers {ok, code} or {ok, read_ids}.
++create function public.statement_read_request(p_opportunity_id bigint, p_document_ids bigint[]) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_deal public.opportunities;
++  v_ids bigint[] := array(select distinct d from unnest(p_document_ids) d where d is not null order by d);
++  v_refusal text;
++  v_reads bigint[];
++begin
++  select * into v_deal from public.opportunities o where o.id = p_opportunity_id;
++  perform private.require_client_access(v_deal.client_id); -- null (no such deal) is refused like a client out of reach
++  perform private.require_module(v_deal.client_id, 'lender_hub');
++  if cardinality(v_ids) = 0 or cardinality(v_ids) > 60 or array_position(p_document_ids, null) is not null
++     or (select count(*) from public.vault_documents d
++         where d.client_id = v_deal.client_id and d.opportunity_id = v_deal.id and d.id = any (v_ids) and d.class = 'bank_statement'
++           and d.status = 'stored') <> cardinality(v_ids) then
++    raise exception 'Choose bank statements saved on this deal.' using errcode = 'FN004';
++  end if;
++
++  v_refusal := case when v_deal.client_id not in (select private.vault_client_ids()) then 'NO_ACCESS'
++                    when not private.mfa_fresh() then 'STEP_UP' end;
++  if v_refusal is not null then
++    insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason, refusal)
++    select v_deal.client_id, (select auth.uid()), 'document', d, 'failed_attempt', case when v_refusal = 'STEP_UP' then 'review' end, v_refusal
++    from unnest(v_ids) d;
++    return jsonb_build_object('ok', false, 'code', v_refusal);
++  end if;
++
++  -- the backstop the worker checks again with the file's own most (statementReaderBlocked)
++  if coalesce((select u.cost_microcents from public.ai_usage u where u.client_id = v_deal.client_id and u.month = private.usage_month(v_deal.client_id)), 0)
++     >= coalesce((select m.ai_monthly_cap_cents from public.messaging_settings m where m.client_id = v_deal.client_id), 2000)::bigint * 1000000 then
++    raise exception 'The monthly AI limit for this client is reached.' using errcode = 'FN005';
++  end if;
++  if exists (select 1 from public.statement_reads r
++             where r.client_id = v_deal.client_id and r.vault_document_id = any (v_ids) and r.status in ('queued', 'reading', 'read')) then
++    raise exception 'This statement is already read or waiting to be read. Use Read again.' using errcode = '22023';
++  end if;
++  if exists (select 1 from unnest(v_ids) d
++             where (select count(*) from public.statement_reads r
++                    where r.client_id = v_deal.client_id and r.vault_document_id = d and r.requested_at > now() - interval '30 days') >= 12) then
++    raise exception 'This file was read 12 times in 30 days.' using errcode = 'FN007';
++  end if;
++
++  insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason)
++  select v_deal.client_id, (select auth.uid()), 'document', d, 'machine_read', 'review' from unnest(v_ids) d;
++  with made as (
++    insert into public.statement_reads (client_id, opportunity_id, vault_document_id, requested_by)
++    select v_deal.client_id, v_deal.id, d, (select auth.uid()) from unnest(v_ids) d
++    returning id
++  )
++  select array_agg(m.id order by m.id) into v_reads from made m;
++  perform private.audit((select c.agency_id from public.clients c where c.id = v_deal.client_id), v_deal.client_id, 'statement.read_requested',
++                        'opportunity', v_deal.id::text, null, jsonb_build_object('document_ids', v_ids, 'read_ids', v_reads), (select auth.uid()));
++  return jsonb_build_object('ok', true, 'read_ids', to_jsonb(v_reads));
++end;
++$$;
++
++-- Read again's first half, and a discard on its own (M10): the read's periods and flags deleted and the read discarded, under the deal's
++-- lock (a confirm after it is refused with FN008). The vault grant is enough: nothing is opened. A discarded read stays as it is.
++create function public.statement_read_discard(p_read_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_read public.statement_reads;
++begin
++  select * into v_read from public.statement_reads r where r.id = p_read_id;
++  perform private.require_client_access(v_read.client_id);
++  if v_read.client_id not in (select private.vault_client_ids()) then
++    raise exception 'Only owners, admins and staff with the vault grant discard a statement read.' using errcode = 'CR007';
++  end if;
++  perform 1 from public.opportunities o where o.client_id = v_read.client_id and o.id = v_read.opportunity_id for update;
++  select * into v_read from public.statement_reads r where r.id = p_read_id for update;
++  if v_read.status = 'discarded' then
++    return;
++  end if;
++  delete from public.statement_periods p where p.client_id = v_read.client_id and p.read_id = v_read.id;
++  delete from public.statement_flags f where f.client_id = v_read.client_id and f.read_id = v_read.id;
++  update public.statement_reads r set status = 'discarded', discarded_at = clock_timestamp(), locked_until = null where r.id = v_read.id;
++  perform private.audit((select c.agency_id from public.clients c where c.id = v_read.client_id), v_read.client_id, 'statement.read_discarded',
++                        'statement_read', v_read.id::text, jsonb_build_object('status', v_read.status), jsonb_build_object('status', 'discarded'),
++                        (select auth.uid()));
++end;
++$$;
++
++-- Confirm or Correct one of the six numbers (§16.4): the vault grant (CR007), the lender hub, a number of the six within its bounds, a note
++-- with no identity number (CR020). Under the deal's lock (the worker's save takes it too): refused on a funded deal (CR033, as
++-- private.lock_funded_figures decides funded) and when a read of the deal was saved or discarded after p_seen_at (FN008). Then the one
++-- statement_figures row of the deal and number, the deal's field, and an audit row with the proposal the server worked out (m6).
++create function public.statement_figure_confirm(p_opportunity_id bigint, p_key text, p_value bigint, p_proposed bigint, p_corrected boolean,
++                                                p_note text, p_seen_at timestamptz) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_deal public.opportunities;
++  v_note text := nullif(btrim(p_note), '');
++begin
++  select * into v_deal from public.opportunities o where o.id = p_opportunity_id;
++  perform private.require_client_access(v_deal.client_id);
++  if v_deal.client_id not in (select private.vault_client_ids()) then
++    raise exception 'Only owners, admins and staff with the vault grant confirm the statement numbers.' using errcode = 'CR007';
++  end if;
++  perform private.require_module(v_deal.client_id, 'lender_hub');
++  if p_key is null or p_key not in ('avg_monthly_deposits', 'lowest_monthly_deposits', 'avg_daily_balance', 'nsfs_90d', 'negative_days_90d', 'positions') then
++    raise exception 'not one of the six statement numbers' using errcode = '22023';
++  end if;
++  if p_value is null or p_corrected is null or p_seen_at is null
++     or (p_key in ('avg_monthly_deposits', 'lowest_monthly_deposits', 'avg_daily_balance') and abs(p_value) > 100000000000)
++     or (p_key in ('nsfs_90d', 'negative_days_90d', 'positions') and p_value not between 0 and 10000) then
++    raise exception 'That number is out of range.' using errcode = '22023';
++  end if;
++  if v_note is not null and (char_length(v_note) > 500 or private.sensitive_kind(v_note) is not null) then
++    raise exception 'Sensitive number: store it in the vault' using errcode = 'CR020';
++  end if;
++
++  select * into v_deal from public.opportunities o where o.id = p_opportunity_id for update;
++  if exists (select 1 from public.commissions m where m.client_id = v_deal.client_id and m.opportunity_id = v_deal.id)
++     or exists (select 1 from public.deal_fees f where f.client_id = v_deal.client_id and f.opportunity_id = v_deal.id) then
++    raise exception 'The funding figures are locked once the deal is marked funded.' using errcode = 'CR033';
++  end if;
++  if exists (select 1 from public.statement_reads r
++             where r.client_id = v_deal.client_id and r.opportunity_id = v_deal.id and (r.read_at > p_seen_at or r.discarded_at > p_seen_at)) then
++    raise exception 'This number changed since the page loaded. Check it again.' using errcode = 'FN008';
++  end if;
++
++  insert into public.statement_figures as f (client_id, opportunity_id, key, value, corrected, note, read_ids, confirmed_by, confirmed_at)
++  values (v_deal.client_id, v_deal.id, p_key, p_value, p_corrected, v_note,
++          array(select r.id from public.statement_reads r where r.client_id = v_deal.client_id and r.opportunity_id = v_deal.id and r.status = 'read' order by r.id),
++          (select auth.uid()), clock_timestamp())
++  on conflict (client_id, opportunity_id, key) do update
++    set value = excluded.value, corrected = excluded.corrected, note = excluded.note, read_ids = excluded.read_ids,
++        confirmed_by = excluded.confirmed_by, confirmed_at = excluded.confirmed_at;
++  update public.opportunities o set custom = o.custom || jsonb_build_object(p_key, p_value) where o.id = v_deal.id;
++  perform private.audit((select c.agency_id from public.clients c where c.id = v_deal.client_id), v_deal.client_id, 'statement.figure_confirmed',
++                        'opportunity', v_deal.id::text, jsonb_build_object(p_key, v_deal.custom -> p_key),
++                        jsonb_build_object(p_key, p_value, 'proposed', p_proposed, 'corrected', p_corrected, 'note', v_note), (select auth.uid()));
++end;
++$$;
++
++revoke execute on function public.statement_read_request(bigint, bigint[]), public.statement_read_discard(bigint),
++  public.statement_figure_confirm(bigint, text, bigint, bigint, boolean, text, timestamptz) from public, anon, service_role;
++grant execute on function public.statement_read_request(bigint, bigint[]), public.statement_read_discard(bigint),
++  public.statement_figure_confirm(bigint, text, bigint, bigint, boolean, text, timestamptz) to authenticated;
++
++-- ---------------------------------------------------------------- the worker (service role)
++
++-- One due read across clients (by design, as business_audit_claim), never a client in Deleted: queued, and past its retry time. Claimed
++-- with skip locked, so runs at once take different reads, for a 6-minute lease (longer than the route's 300 s, so a read never runs twice
++-- at once) and counted a try. First, a read whose lease ran out while reading (its run ended with no result) goes back to the queue once;
++-- the second time it fails with the "could not be read" words (C404: a file that kills the worker is not claimed forever).
++create function public.statement_read_claim()
++returns table (id bigint, client_id bigint, opportunity_id bigint, vault_document_id bigint, attempts int, lender_hub boolean)
++language plpgsql security definer set search_path = ''
++as $$
++#variable_conflict use_column
++begin
++  update public.statement_reads r
++  set lost = r.lost + 1, locked_until = null,
++      status = case when r.lost >= 1 then 'failed' else 'queued' end,
++      error_code = case when r.lost >= 1 then 'unreadable' else r.error_code end
++  where r.status = 'reading' and r.locked_until < now();
++
++  return query
++  with due as (
++    select r.id
++    from public.statement_reads r
++    join public.clients c on c.id = r.client_id
++    where r.status = 'queued' and (r.locked_until is null or r.locked_until <= now()) and c.deleted_at is null
++    order by r.id
++    limit 1
++    for update of r skip locked
++  )
++  update public.statement_reads r set status = 'reading', locked_until = now() + interval '6 minutes', attempts = r.attempts + 1
++  from due d
++  where r.id = d.id
++  returning r.id, r.client_id, r.opportunity_id, r.vault_document_id, r.attempts, private.client_has_module(r.client_id, 'lender_hub');
++end;
++$$;
++
++-- The wrapped key of the file of the read the worker holds (reading, lease running), and only while the file is stored: the worker unseals
++-- the file in memory with it (§16.6). Nothing for any other read.
++create function public.statement_read_key(p_read_id bigint)
++returns table (storage_path text, wrapped_key text, kek_version text, class text)
++language sql stable security definer set search_path = ''
++as $$
++  select d.storage_path, encode(s.wrapped_key, 'base64'), s.kek_version, d.class
++  from public.statement_reads r
++  join public.vault_documents d on d.client_id = r.client_id and d.id = r.vault_document_id
++  join private.vault_secrets s on s.document_id = d.id
++  where r.id = p_read_id and r.status = 'reading' and r.locked_until > now() and d.status = 'stored';
++$$;
++
++-- The run's record on the read (no content): the model, the tokens and cost added (every try's), a billed estimate marked, the file's
++-- SHA-256 (hex), page count and the pages its text layer covered.
++create function private.statement_read_record(p_read_id bigint, p_usage jsonb) returns void
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if p_usage is null then
++    return;
++  end if;
++  if jsonb_typeof(p_usage) <> 'object' then
++    raise exception 'the run''s record is an object' using errcode = '22023';
++  end if;
++  update public.statement_reads r
++  set model = coalesce(p_usage ->> 'model', r.model),
++      input_tokens = r.input_tokens + coalesce((p_usage ->> 'input_tokens')::bigint, 0),
++      output_tokens = r.output_tokens + coalesce((p_usage ->> 'output_tokens')::bigint, 0),
++      cost_microcents = r.cost_microcents + coalesce((p_usage ->> 'cost_microcents')::bigint, 0),
++      cost_estimated = r.cost_estimated or coalesce((p_usage ->> 'estimated')::boolean, false),
++      file_sha256 = coalesce(decode(p_usage ->> 'file_sha256', 'hex'), r.file_sha256),
++      page_count = coalesce((p_usage ->> 'page_count')::int, r.page_count),
++      pages_scanned = case when jsonb_typeof(p_usage -> 'pages_scanned') = 'array'
++                           then array(select e::int from jsonb_array_elements_text(p_usage -> 'pages_scanned') e) else r.pages_scanned end
++  where r.id = p_read_id;
++end;
++$$;
++
++-- The held read's summary (§16.2): its own periods and flags only, under the deal's lock (statement_figure_confirm and
++-- statement_read_discard take it too, so a confirm after this save is refused with FN008, I5). False when the read is no longer held
++-- (discarded, lease ended): nothing is written.
++create function public.statement_read_save(p_read_id bigint, p_periods jsonb, p_flags jsonb, p_usage jsonb) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_read public.statement_reads;
++begin
++  if jsonb_typeof(p_periods) is distinct from 'array' or jsonb_array_length(p_periods) > 24
++     or jsonb_typeof(p_flags) is distinct from 'array' or jsonb_array_length(p_flags) > 500 then
++    raise exception 'periods and flags are lists' using errcode = '22023';
++  end if;
++  select * into v_read from public.statement_reads r where r.id = p_read_id;
++  if not found then
++    return false;
++  end if;
++  perform 1 from public.opportunities o where o.client_id = v_read.client_id and o.id = v_read.opportunity_id for update;
++  select * into v_read from public.statement_reads r where r.id = p_read_id for update;
++  if v_read.status <> 'reading' or v_read.locked_until <= now() then
++    return false;
++  end if;
++
++  insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, beginning_cents, beginning_page,
++                                        ending_cents, ending_page, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, non_sales_cents,
++                                        non_sales_pages, balance_sum_cents, balance_days, balance_pages, lowest_balance_cents, nsf_dates, nsf_pages,
++                                        negative_dates, negative_pages, positions, unread_pages)
++  select v_read.client_id, v_read.id, v_read.opportunity_id, x.account_last4, x.period_start, x.period_end, x.beginning_cents, x.beginning_page,
++         x.ending_cents, x.ending_page, x.deposits_cents, x.deposits_page, x.withdrawals_cents, x.withdrawals_page, coalesce(x.non_sales_cents, 0),
++         coalesce(x.non_sales_pages, '{}'), coalesce(x.balance_sum_cents, 0), coalesce(x.balance_days, 0), coalesce(x.balance_pages, '{}'),
++         x.lowest_balance_cents, coalesce(x.nsf_dates, '{}'), coalesce(x.nsf_pages, '{}'), coalesce(x.negative_dates, '{}'),
++         coalesce(x.negative_pages, '{}'), coalesce(x.positions, '[]'), coalesce(x.unread_pages, '{}')
++  from jsonb_to_recordset(p_periods) as x (account_last4 text, period_start date, period_end date, beginning_cents bigint, beginning_page int,
++                                           ending_cents bigint, ending_page int, deposits_cents bigint, deposits_page int, withdrawals_cents bigint,
++                                           withdrawals_page int, non_sales_cents bigint, non_sales_pages int[], balance_sum_cents bigint,
++                                           balance_days int, balance_pages int[], lowest_balance_cents bigint, nsf_dates date[], nsf_pages int[],
++                                           negative_dates date[], negative_pages int[], positions jsonb, unread_pages int[]);
++  insert into public.statement_flags (client_id, read_id, kind, page, detail)
++  select v_read.client_id, v_read.id, x.kind, x.page, x.detail from jsonb_to_recordset(p_flags) as x (kind text, page int, detail text);
++  perform private.statement_read_record(v_read.id, p_usage);
++  update public.statement_reads r set status = 'read', read_at = clock_timestamp(), locked_until = null, error_code = null where r.id = v_read.id;
++  return true;
++end;
++$$;
++
++-- The held read failed with its code (a plain word: an AiError code, a refusal of the checks before the call, FN005, FN006, PL001...) and
++-- the run's record. p_retry_at (the worker's retry rule: only a retryable error, at 1, 5 and 15 minutes) queues it again for that time, only
++-- for one of the first 3 tries after the first (attempts 1 to 3) and within the hour; otherwise the read fails. False when the read is not
++-- held.
++create function public.statement_read_fail(p_read_id bigint, p_code text, p_usage jsonb, p_retry_at timestamptz) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_read public.statement_reads;
++begin
++  if p_code is null or p_code !~ '^[A-Za-z0-9_]{1,40}$' then
++    raise exception 'a code is a plain word' using errcode = '22023';
++  end if;
++  select * into v_read from public.statement_reads r where r.id = p_read_id for update;
++  if not found or v_read.status <> 'reading' or v_read.locked_until <= now() then
++    return false;
++  end if;
++  perform private.statement_read_record(v_read.id, p_usage);
++  if p_retry_at is not null and v_read.attempts <= 3 and p_retry_at > now() and p_retry_at <= now() + interval '1 hour' then
++    update public.statement_reads r set status = 'queued', locked_until = p_retry_at, error_code = p_code where r.id = v_read.id;
++  else
++    update public.statement_reads r set status = 'failed', locked_until = null, error_code = p_code where r.id = v_read.id;
++  end if;
++  return true;
++end;
++$$;
++
++revoke execute on function public.statement_read_claim(), public.statement_read_key(bigint), public.statement_read_save(bigint, jsonb, jsonb, jsonb),
++  public.statement_read_fail(bigint, text, jsonb, timestamptz) from public, anon, authenticated;
++grant execute on function public.statement_read_claim(), public.statement_read_key(bigint), public.statement_read_save(bigint, jsonb, jsonb, jsonb),
++  public.statement_read_fail(bigint, text, jsonb, timestamptz) to service_role;
++revoke execute on function private.statement_read_record(bigint, jsonb) from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- retention (§18.5)
++
++-- A statement disposed of (vault_documents.status becomes disposed): its reads' periods and flags are deleted and its reads discarded, under
++-- their deals' locks; confirmed numbers stay with the deal, as hand-typed review fields do (M10).
++create function private.statement_reads_disposed() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  perform 1 from public.opportunities o
++  where o.client_id = new.client_id
++    and o.id in (select r.opportunity_id from public.statement_reads r where r.client_id = new.client_id and r.vault_document_id = new.id)
++  order by o.id
++  for update;
++  delete from public.statement_periods p using public.statement_reads r
++  where r.client_id = new.client_id and r.vault_document_id = new.id and p.client_id = r.client_id and p.read_id = r.id;
++  delete from public.statement_flags f using public.statement_reads r
++  where r.client_id = new.client_id and r.vault_document_id = new.id and f.client_id = r.client_id and f.read_id = r.id;
++  update public.statement_reads r set status = 'discarded', discarded_at = clock_timestamp(), locked_until = null
++  where r.client_id = new.client_id and r.vault_document_id = new.id and r.status <> 'discarded';
++  return null;
++end;
++$$;
++revoke execute on function private.statement_reads_disposed() from public, anon, authenticated, service_role;
++
++create trigger statement_reads_disposed after update of status on public.vault_documents
++  for each row when (new.status = 'disposed' and old.status is distinct from 'disposed') execute function private.statement_reads_disposed();
++
++-- ---------------------------------------------------------------- the cron job
++
++-- The audit worker's pattern (Vault statement_worker_url and worker_secret, trimmed), every minute as statement-worker. Nothing is called
++-- while no read is due (a queued read past its retry time, or a run whose lease ran out), so an idle minute wakes no function.
++create function private.call_statement_worker() returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_url text;
++  v_secret text;
++begin
++  if not exists (select 1 from public.statement_reads r
++                 where (r.status = 'queued' and (r.locked_until is null or r.locked_until <= now()))
++                    or (r.status = 'reading' and r.locked_until < now())) then
++    return null;
++  end if;
++  select btrim(d.decrypted_secret, E' \t\r\n') into v_url from vault.decrypted_secrets d where d.name = 'statement_worker_url';
++  select btrim(d.decrypted_secret, E' \t\r\n') into v_secret from vault.decrypted_secrets d where d.name = 'worker_secret';
++  if coalesce(v_url, '') = '' or coalesce(v_secret, '') = '' then
++    return null;
++  end if;
++  return net.http_post(
++    url := v_url,
++    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_secret),
++    body := '{}'::jsonb,
++    timeout_milliseconds := 300000);
++end;
++$$;
++revoke execute on function private.call_statement_worker() from public, anon, authenticated, service_role;
++
++-- Scheduling a name that exists replaces its schedule, so this can be applied again safely.
++select cron.schedule('statement-worker', '* * * * *', 'select private.call_statement_worker()');
+diff --git a/supabase/migrations/20261109063049_funding_f1_statements_stamps.sql b/supabase/migrations/20261109063049_funding_f1_statements_stamps.sql
+new file mode 100644
+index 00000000..dad3aeb5
+--- /dev/null
++++ b/supabase/migrations/20261109063049_funding_f1_statements_stamps.sql
+@@ -0,0 +1,7 @@
++-- Task F1-3b: 20261109055929_funding_f1_statements.sql stays as committed. Every public table carries created_at, updated_at and the
++-- set_updated_at trigger (supabase/tests/schema.test.sql's catalogue guard); statement_periods and statement_flags were made without
++-- updated_at, so they gain it here. Nothing else changes: both stay written only by the reader's definers.
++alter table public.statement_periods add column updated_at timestamptz not null default now();
++alter table public.statement_flags add column updated_at timestamptz not null default now();
++create trigger set_updated_at before update on public.statement_periods for each row execute function private.set_updated_at();
++create trigger set_updated_at before update on public.statement_flags for each row execute function private.set_updated_at();
+diff --git a/supabase/tests/access.test.sql b/supabase/tests/access.test.sql
+index 64a0546a..2c556b38 100644
+--- a/supabase/tests/access.test.sql
++++ b/supabase/tests/access.test.sql
+@@ -73,6 +73,14 @@ insert into vault_values (client_id, contact_id, kind, last4) select client_id,
+ -- Task F1-2a: a number given on the portal, waiting for review (C1): the vault grant's, so owners and admins read it, staff do not
+ insert into vault_value_reviews (client_id, contact_id, kind, last4, ciphertext, wrapped_key, kek_version) select client_id, id, 'ssn', '1234', '', '', 'v1' from contacts;
+ insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
++-- Task F1-3b: the bank-statement reader (written by its definers only): a read of each client's statement, its period, a flag and a
++-- confirmed number
++insert into statement_reads (client_id, opportunity_id, vault_document_id)
++  select d.client_id, (select o.id from opportunities o where o.client_id = d.client_id order by o.id limit 1), d.id from vault_documents d;
++insert into statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
++  select client_id, id, opportunity_id, '2026-08-01', '2026-08-31' from statement_reads;
++insert into statement_flags (client_id, read_id, kind, detail) select client_id, id, 'tiny_text', 'Very small text on page 1.' from statement_reads;
++insert into statement_figures (client_id, opportunity_id, key, value, corrected) select client_id, opportunity_id, 'nsfs_90d', 0, false from statement_reads;
+ -- consent records: a text per client, then an authorization under it
+ insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+   select id, 'data_sharing', 'Sharing', 'Text', sha256('Text'::bytea), '11111111-1111-1111-1111-111111111111' from clients;
+@@ -374,7 +382,8 @@ $$;
+ create function pg_temp.admin_only() returns text[] language sql as $$
+   select coalesce(array_agg(t order by t collate "C"), '{}')
+   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
+-                    'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews']) t
++                    'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
++                    'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads']) t -- F1-3b: the vault grant's (G1)
+   where to_regclass('public.' || t) is not null
+ $$;
+ 
+diff --git a/supabase/tests/funding_statements.test.sql b/supabase/tests/funding_statements.test.sql
+new file mode 100644
+index 00000000..3e658c20
+--- /dev/null
++++ b/supabase/tests/funding_statements.test.sql
+@@ -0,0 +1,455 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(110);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
++-- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task F1-3b (funding spec revision 1.7 §16, §18.3, §18.4, §18.5; I5, I6, M10, M12, G1, G2): the bank-statement reader's data. The four
++-- tables under G1 (vault holders read, nobody writes but the definers); Read statements (statement_read_request: the vault grant, a fresh
++-- MFA and the lender hub, each file a stored bank statement of the deal, logged as machine_read before anything is queued); the worker's
++-- claim (one at a time, a 6-minute lease, a lost run back once then failed), key, save and fail (the retry rule); Read again's discard;
++-- the confirm (FN008, the funded lock, the deal's field); retention on disposal; machine_read outside the hourly alert; the cron job.
++-- Fixtures (superuser; rolled back at the end). Agency 1: clients A (funding, an internal plan: the lender hub) and N (funding, no plan:
++-- no lender hub). Agency 2: client C. A's deals: Ask (statements s1, s2, s3 stored, tx a tax return, pend a statement still uploading) and
++-- Other (statement so). N's deal Nfile (statement ns). C's deal Cfile (statement cs).
++-- M = owner of agency 1   S = staff on A and N, no vault grant   G = staff on A and N with the vault grant on both   X = owner of agency 2
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'),
++  ('22222222-2222-2222-2222-222222222222'),
++  ('44444444-4444-4444-4444-444444444444'),
++  ('66666666-6666-6666-6666-666666666666');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
++               ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
++    on v.n = a.name;
++insert into clients (agency_id, name, pack_key, timezone)
++  select a.id, v.n, 'funding', 'America/Chicago' from agencies a
++  join (values ('agency-1', 'A'), ('agency-1', 'N'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
++insert into client_plans (client_id, internal) select id, true from clients where name in ('A', 'C');
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, v.u::uuid from clients c
++  join (values ('A', '44444444-4444-4444-4444-444444444444'), ('N', '44444444-4444-4444-4444-444444444444'),
++               ('A', '66666666-6666-6666-6666-666666666666'), ('N', '66666666-6666-6666-6666-666666666666')) v (n, u) on v.n = c.name;
++insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'vault' from clients where name in ('A', 'N');
++insert into contacts (client_id, first_name)
++  select c.id, v.f from clients c join (values ('A', 'Dana'), ('A', 'Eli'), ('N', 'Nia'), ('C', 'Cy')) v (n, f) on v.n = c.name;
++insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
++  select client_id, id, 'new_application', 'New Application', 10, 'open' from pipelines;
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
++  select s.client_id, s.pipeline_id, s.id, k.id, v.d
++  from pipeline_stages s
++  join contacts k on k.client_id = s.client_id
++  join (values ('Dana', 'Ask'), ('Eli', 'Other'), ('Nia', 'Nfile'), ('Cy', 'Cfile')) v (f, d) on v.f = k.first_name;
++insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
++  select o.client_id, o.contact_id, o.id, v.class, v.f, 'application/pdf', 1000, v.st, 'staff', '2026-10-01', o.client_id || '/' || gen_random_uuid()
++  from opportunities o
++  join (values ('Ask', 'bank-statement-1.pdf', 'bank_statement', 'stored'), ('Ask', 'bank-statement-2.pdf', 'bank_statement', 'stored'), ('Ask', 'bank-statement-3.pdf', 'bank_statement', 'stored'),
++               ('Ask', 'tax-return-1.pdf', 'tax_return', 'stored'), ('Ask', 'bank-statement-4.pdf', 'bank_statement', 'pending'), ('Other', 'bank-statement-5.pdf', 'bank_statement', 'stored'),
++               ('Nfile', 'bank-statement-6.pdf', 'bank_statement', 'stored'), ('Cfile', 'bank-statement-7.pdf', 'bank_statement', 'stored')) v (d, f, class, st) on v.d = o.name
++  order by v.f; -- ids in file order: s1 < s2 < s3
++insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01aa', 'v1' from vault_documents;
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'N') as n, (select id from clients where name = 'C') as c,
++       (select id from opportunities where name = 'Ask') as ask, (select id from opportunities where name = 'Other') as other,
++       (select id from opportunities where name = 'Nfile') as nfile, (select id from opportunities where name = 'Cfile') as cfile,
++       (select id from vault_documents where file_name = 'bank-statement-1.pdf') as s1, (select id from vault_documents where file_name = 'bank-statement-2.pdf') as s2,
++       (select id from vault_documents where file_name = 'bank-statement-3.pdf') as s3, (select id from vault_documents where file_name = 'tax-return-1.pdf') as tx,
++       (select id from vault_documents where file_name = 'bank-statement-4.pdf') as pend, (select id from vault_documents where file_name = 'bank-statement-5.pdf') as so,
++       (select id from vault_documents where file_name = 'bank-statement-6.pdf') as ns, (select id from vault_documents where file_name = 'bank-statement-7.pdf') as cs,
++       (select storage_path from vault_documents where file_name = 'bank-statement-1.pdf') as s1_path;
++grant select on fx to authenticated, service_role;
++create temp table claimed (id bigint, client_id bigint, opportunity_id bigint, vault_document_id bigint, attempts int, lender_hub boolean);
++create temp table ids (name text primary key, id bigint);
++grant select, insert, delete on claimed, ids to authenticated, service_role;
++
++-- as(user, mfa_age): aal2 claims whose amr says TOTP was verified mfa_age seconds ago, and role authenticated
++create function pg_temp.as(p_user uuid, p_mfa_age int default 60) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2', 'amr', json_build_array(
++    json_build_object('method', 'totp', 'timestamp', extract(epoch from now())::bigint - p_mfa_age),
++    json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++create function pg_temp.svc() returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', '{"role": "service_role"}', true);
++  perform set_config('role', 'service_role', true);
++end $$;
++-- claim(): the worker's claim, kept in `claimed`; the read it took (null when none)
++create function pg_temp.claim() returns bigint language plpgsql as $$
++declare v_id bigint;
++begin
++  delete from claimed;
++  insert into claimed select * from public.statement_read_claim();
++  select id into v_id from claimed;
++  return v_id;
++end $$;
++-- whether a definer takes the deal's row lock before it writes (one session cannot wait on itself: the integration test races a confirm
++-- against a save in flight, tests/integration/funding-statements.test.ts)
++create function pg_temp.locks_deal(p_fn regprocedure) returns boolean language sql as $$
++  select pg_get_functiondef(p_fn) ~ 'from public\.opportunities o where [^;]* for update;'
++$$;
++create function pg_temp.id(p_name text) returns bigint language sql stable as $$ select id from ids where name = p_name $$;
++-- one saved period (a summary as the worker sends it) and one flag
++create function pg_temp.periods() returns jsonb language sql as $$
++  select '[{"account_last4": "1234", "period_start": "2026-08-01", "period_end": "2026-08-31", "beginning_cents": 1250000, "beginning_page": 1,
++            "ending_cents": 3059287, "ending_page": 1, "deposits_cents": 2859738, "deposits_page": 1, "withdrawals_cents": 1050451,
++            "withdrawals_page": 1, "non_sales_cents": 500000, "non_sales_pages": [2], "balance_sum_cents": 30000000, "balance_days": 20,
++            "balance_pages": [1, 2], "lowest_balance_cents": 1054791, "nsf_dates": ["2026-08-12"], "nsf_pages": [2], "negative_dates": [],
++            "negative_pages": [], "positions": [], "unread_pages": []}]'::jsonb
++$$;
++create function pg_temp.usage(p_cost bigint default 6200000, p_estimated boolean default false) returns jsonb language sql as $$
++  select jsonb_build_object('model', 'claude-sonnet-5-5', 'input_tokens', 16000, 'output_tokens', 3000, 'cost_microcents', p_cost, 'estimated', p_estimated,
++                            'file_sha256', repeat('ab', 32), 'page_count', 2, 'pages_scanned', '[1, 2]'::jsonb)
++$$;
++grant execute on all functions in schema pg_temp to authenticated, service_role;
++
++-- ---------------------------------------------------------------- 1. grants: members request, confirm and discard; the worker the rest
++
++select is((select string_agg(f || ':' || r, ', ' order by f, r)
++           from unnest(array['public.statement_read_request(bigint, bigint[])', 'public.statement_figure_confirm(bigint, text, bigint, bigint, boolean, text, timestamptz)',
++                             'public.statement_read_discard(bigint)']) f,
++                unnest(array['anon', 'authenticated', 'service_role']) r
++           where has_function_privilege(r, f, 'execute') <> (r = 'authenticated')), null,
++  'request, confirm and discard: members only (no anon, no service role)');
++select is((select string_agg(f || ':' || r, ', ' order by f, r)
++           from unnest(array['public.statement_read_claim()', 'public.statement_read_key(bigint)', 'public.statement_read_save(bigint, jsonb, jsonb, jsonb)',
++                             'public.statement_read_fail(bigint, text, jsonb, timestamptz)']) f,
++                unnest(array['anon', 'authenticated', 'service_role']) r
++           where has_function_privilege(r, f, 'execute') <> (r = 'service_role')), null,
++  'claim, key, save and fail: the service role only, never a member');
++select is((select string_agg(p.proname || ':' || r, ', ' order by p.proname, r)
++           from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
++           where p.pronamespace = 'private'::regnamespace and p.proname like '%statement%' and has_function_privilege(r, p.oid, 'execute')), null,
++  'the private helpers: no API role');
++select is((select count(*)::int from pg_proc p
++           where p.proname like 'statement%' and p.pronamespace = 'public'::regnamespace
++             and (not p.prosecdef or not coalesce(p.proconfig, '{}') @> array['search_path=""'])), 0,
++  'every public statement definer: security definer with search_path ''''');
++select is((select string_agg(t || ':' || r || ':' || pv, ', ' order by t, r, pv)
++           from unnest(array['statement_reads', 'statement_periods', 'statement_flags', 'statement_figures']) t,
++                unnest(array['anon', 'authenticated', 'service_role']) r,
++                unnest(array['insert', 'update', 'delete']) pv
++           where has_table_privilege(r, 'public.' || t, pv)), null,
++  'no API role writes the four tables (definers only)');
++select ok((select bool_and(c.relrowsecurity) from pg_class c where c.oid in ('public.statement_reads'::regclass, 'public.statement_periods'::regclass,
++                                                                             'public.statement_flags'::regclass, 'public.statement_figures'::regclass)),
++  'row-level security on all four');
++
++-- ---------------------------------------------------------------- 2. Read statements (statement_read_request, §16.1)
++
++-- S: no vault grant. Refused, and the attempt logged for each file
++select pg_temp.as('44444444-4444-4444-4444-444444444444');
++select is(public.statement_read_request((select ask from fx), array[(select s1 from fx), (select s2 from fx)]), '{"ok": false, "code": "NO_ACCESS"}'::jsonb,
++  'no vault grant: NO_ACCESS');
++reset role;
++select is((select string_agg(l.user_id || ':' || l.action || ':' || coalesce(l.reason, '-') || ':' || l.refusal, ',' order by l.item_id)
++           from vault_access_log l where l.client_id = (select a from fx) and l.item_id in ((select s1 from fx), (select s2 from fx))),
++  '44444444-4444-4444-4444-444444444444:failed_attempt:-:NO_ACCESS,44444444-4444-4444-4444-444444444444:failed_attempt:-:NO_ACCESS',
++  'and each file''s attempt is logged (G2)');
++select is((select count(*)::int from statement_reads), 0, 'nothing queued');
++
++-- G with MFA verified 10 minutes ago: asked for a fresh code, logged with the reason
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
++select is(public.statement_read_request((select ask from fx), array[(select s1 from fx)]), '{"ok": false, "code": "STEP_UP"}'::jsonb,
++  'no fresh MFA: STEP_UP');
++reset role;
++select is((select concat(l.action, ':', l.reason, ':', l.refusal) from vault_access_log l order by l.id desc limit 1), 'failed_attempt:review:STEP_UP',
++  'logged with the reason review');
++
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select nfile from fx), (select ns from fx)), 'PL001', null,
++  'a client without the lender hub: PL001');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select ask from fx), (select so from fx)), 'FN004', null,
++  'a statement of another deal: FN004');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select ask from fx), (select tx from fx)), 'FN004', null,
++  'a file that is no bank statement: FN004');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select ask from fx), (select pend from fx)), 'FN004', null,
++  'a statement still uploading: FN004');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select ask from fx), (select cs from fx)), 'FN004', null,
++  'another client''s statement: FN004');
++select throws_ok(format('select public.statement_read_request(%s, ''{}'')', (select ask from fx)), 'FN004', null, 'no file: FN004');
++select throws_ok(format('select public.statement_read_request(%s, null)', (select ask from fx)), 'FN004', null, 'null: FN004');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select cfile from fx), (select cs from fx)), '42501', null,
++  'another agency''s deal: out of reach');
++
++-- FN005: the month's AI use at the limit ($20.00 by default)
++reset role;
++insert into ai_usage (client_id, month, cost_microcents, calls) values ((select a from fx), private.usage_month((select a from fx)), 2000000000, 1);
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select ask from fx), (select s1 from fx)), 'FN005', null,
++  'the monthly AI limit reached: FN005');
++reset role;
++update ai_usage set cost_microcents = 1999999999 where client_id = (select a from fx);
++
++-- G, fresh: two reads queued, each file's machine_read logged first, one audit row for the press
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select is(jsonb_array_length(public.statement_read_request((select ask from fx), array[(select s2 from fx), (select s1 from fx), (select s1 from fx)]) -> 'read_ids'), 2,
++  'G queues one read per file (a file named twice counts once)');
++reset role;
++insert into ids select 's1', id from statement_reads where vault_document_id = (select s1 from fx);
++insert into ids select 's2', id from statement_reads where vault_document_id = (select s2 from fx);
++select is((select string_agg(concat(r.status, ':', r.reader, ':', r.requested_by, ':', r.attempts, ':', r.opportunity_id = (select ask from fx)), ',' order by r.id)
++           from statement_reads r),
++  'queued:claude_v1:66666666-6666-6666-6666-666666666666:0:t,queued:claude_v1:66666666-6666-6666-6666-666666666666:0:t', 'both queued for G''s deal');
++select is((select string_agg(concat(l.user_id, ':', l.action, ':', l.reason, ':', l.refusal is null), ',' order by l.item_id)
++           from vault_access_log l where l.action = 'machine_read' and l.client_id = (select a from fx)), -- the log outlives deleted clients
++  '66666666-6666-6666-6666-666666666666:machine_read:review:t,66666666-6666-6666-6666-666666666666:machine_read:review:t',
++  'one machine_read per file, reason review, G as the actor');
++select is((select count(*)::int from audit_log where action = 'statement.read_requested' and object_id = (select ask from fx)::text), 1, 'one audit row for the press');
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select ask from fx), (select s1 from fx)), '22023',
++  'This statement is already read or waiting to be read. Use Read again.', 'a file with a live read is refused: Read again discards it first');
++
++-- FN007: twelve reads of one file in 30 days
++reset role;
++insert into statement_reads (client_id, opportunity_id, vault_document_id, status, discarded_at, requested_at)
++  select (select a from fx), (select ask from fx), (select s3 from fx), 'discarded', now(), now() - interval '29 days' from generate_series(1, 12);
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select public.statement_read_request(%s, array[%s])', (select ask from fx), (select s3 from fx)), 'FN007', null,
++  'the thirteenth read of a file in 30 days: FN007');
++reset role;
++update statement_reads set requested_at = now() - interval '31 days' where vault_document_id = (select s3 from fx);
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select is(public.statement_read_request((select ask from fx), array[(select s3 from fx)]) ->> 'ok', 'true', 'reads older than 30 days do not count');
++reset role;
++insert into ids select 's3', id from statement_reads where vault_document_id = (select s3 from fx) and status = 'queued';
++
++-- ---------------------------------------------------------------- 3. G1: vault holders read, nobody else
++
++reset role;
++insert into statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
++  values ((select a from fx), pg_temp.id('s3'), (select ask from fx), '2026-07-01', '2026-07-31');
++insert into statement_flags (client_id, read_id, kind, detail) values ((select a from fx), pg_temp.id('s3'), 'tiny_text', 'Very small text on page 1.');
++insert into statement_figures (client_id, opportunity_id, key, value, corrected) values ((select a from fx), (select other from fx), 'positions', 1, false);
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select is((select concat((select count(*) from statement_reads), ':', (select count(*) from statement_periods), ':', (select count(*) from statement_flags), ':',
++                         (select count(*) from statement_figures))), '15:1:1:1', 'G (the vault grant) reads all four');
++select pg_temp.as('11111111-1111-1111-1111-111111111111');
++select is((select count(*)::int from statement_figures), 1, 'the owner too');
++select pg_temp.as('44444444-4444-4444-4444-444444444444');
++select is((select concat((select count(*) from statement_reads), ':', (select count(*) from statement_periods), ':', (select count(*) from statement_flags), ':',
++                         (select count(*) from statement_figures))), '0:0:0:0', 'S (no vault grant) reads none');
++select pg_temp.as('22222222-2222-2222-2222-222222222222');
++select is((select count(*)::int from statement_reads), 0, 'another agency reads none');
++select pg_temp.as('11111111-1111-1111-1111-111111111111');
++select throws_ok(format('insert into statement_figures (client_id, opportunity_id, key, value, corrected) values (%s, %s, ''nsfs_90d'', 1, false)',
++                        (select a from fx), (select ask from fx)), '42501', null, 'no member writes a figure');
++select throws_ok('update statement_reads set status = ''read''', '42501', null, 'or changes a read');
++select throws_ok('delete from statement_periods', '42501', null, 'or deletes a period');
++reset role;
++delete from statement_periods where read_id = pg_temp.id('s3');
++delete from statement_flags where read_id = pg_temp.id('s3');
++delete from statement_figures;
++
++-- ---------------------------------------------------------------- 4. the worker: claim, key, save, fail
++
++select pg_temp.as('11111111-1111-1111-1111-111111111111');
++select throws_ok('select * from public.statement_read_claim()', '42501', null, 'a member cannot claim');
++select throws_ok(format('select * from public.statement_read_key(%s)', pg_temp.id('s1')), '42501', null, 'or take a key');
++select throws_ok(format('select public.statement_read_save(%s, ''[]'', ''[]'', ''{}'')', pg_temp.id('s1')), '42501', null, 'or save');
++select throws_ok(format('select public.statement_read_fail(%s, ''X'', null, null)', pg_temp.id('s1')), '42501', null, 'or fail a read');
++
++select pg_temp.svc();
++select is((select count(*)::int from public.statement_read_key(pg_temp.id('s1'))), 0, 'no key for a read not claimed');
++select is(pg_temp.claim(), pg_temp.id('s1'), 'the claim takes the oldest queued read');
++select is((select concat(c.client_id = (select a from fx), ':', c.opportunity_id = (select ask from fx), ':', c.vault_document_id = (select s1 from fx), ':', c.attempts, ':', c.lender_hub)
++           from claimed c), 't:t:t:1:t', 'with its client, deal, file, tries and the lender hub');
++select is((select concat(r.status, ':', r.locked_until between now() + interval '359 seconds' and now() + interval '361 seconds') from statement_reads r where r.id = pg_temp.id('s1')),
++  'reading:t', 'a 6-minute lease');
++select is((select concat(k.storage_path = (select s1_path from fx), ':', k.wrapped_key, ':', k.kek_version, ':', k.class) from public.statement_read_key(pg_temp.id('s1')) k),
++  't:Aao=:v1:bank_statement', 'the key, for the read it holds');
++select is(pg_temp.claim(), pg_temp.id('s2'), 'one at a time: the next claim takes the next read');
++select is(pg_temp.claim(), pg_temp.id('s3'), 'and the next');
++select is(pg_temp.claim(), null, 'then none');
++select ok(pg_get_functiondef('public.statement_read_claim()'::regprocedure) ~* 'for update of r skip locked', 'claims skip a read another run is taking');
++
++-- fail: a retryable error goes back to the queue at the time given; a read not held is not touched
++select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_HTTP_529', pg_temp.usage(0), now() + interval '1 minute'), true, 'a retryable failure');
++select is((select concat(r.status, ':', r.error_code, ':', r.locked_until = now() + interval '1 minute', ':', r.model, ':', r.input_tokens) from statement_reads r
++           where r.id = pg_temp.id('s2')), 'queued:AI_HTTP_529:t:claude-sonnet-5-5:16000', 'is queued again for its time, the usage kept');
++select is(pg_temp.claim(), null, 'and not claimed before that time');
++select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_HTTP_529', null, null), false, 'a read not held cannot be failed');
++reset role;
++update statement_reads set locked_until = now() - interval '1 second' where id = pg_temp.id('s2');
++select pg_temp.svc();
++select is(pg_temp.claim(), pg_temp.id('s2'), 'once its time comes, the read is claimed again');
++select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_NO_ANSWER', pg_temp.usage(125700000, true), now() + interval '5 minutes'), true, 'a timed-out call');
++select is((select concat(r.status, ':', r.attempts, ':', r.cost_microcents, ':', r.cost_estimated) from statement_reads r where r.id = pg_temp.id('s2')),
++  'queued:2:125700000:t', 'its billed estimate kept and marked estimated (M8)');
++reset role;
++update statement_reads set locked_until = null, attempts = 3 where id = pg_temp.id('s2');
++select pg_temp.svc();
++select is(pg_temp.claim(), pg_temp.id('s2'), 'the fourth try');
++select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_HTTP_529', null, now() + interval '15 minutes'), true, 'fails retryably');
++select is((select concat(r.status, ':', r.locked_until is null) from statement_reads r where r.id = pg_temp.id('s2')), 'failed:t',
++  'and fails for good: 3 tries after the first, no more');
++select throws_ok(format('select public.statement_read_fail(%s, ''not a code!'', null, null)', pg_temp.id('s3')), '22023', null, 'a code is a plain word');
++select is(public.statement_read_fail(pg_temp.id('s3'), 'photo', null, null), true, 'a refusal');
++select is((select concat(r.status, ':', r.error_code) from statement_reads r where r.id = pg_temp.id('s3')), 'failed:photo', 'fails at once, with no retry time');
++
++-- save: only the read held, its own rows, under the deal's lock
++select is(public.statement_read_save(pg_temp.id('s1'), pg_temp.periods(), '[{"kind": "tiny_text", "page": 2, "detail": "Very small text on page 2."}]', pg_temp.usage()), true,
++  'the held read is saved');
++select ok(pg_temp.locks_deal('public.statement_read_save(bigint, jsonb, jsonb, jsonb)'), 'under the deal''s lock (I5: saves and confirms of one deal take turns)');
++select is((select concat(r.status, ':', r.read_at is not null, ':', r.locked_until is null, ':', r.page_count, ':', r.pages_scanned, ':', r.cost_microcents, ':',
++                         r.file_sha256 = decode(repeat('ab', 32), 'hex'))
++           from statement_reads r where r.id = pg_temp.id('s1')), 'read:t:t:2:{1,2}:6200000:t', 'read, with the file''s facts and the cost');
++select is((select concat(p.opportunity_id = (select ask from fx), ':', p.account_last4, ':', p.deposits_cents, ':', p.non_sales_pages, ':', p.balance_pages, ':', p.nsf_dates)
++           from statement_periods p where p.read_id = pg_temp.id('s1')), 't:1234:2859738:{2}:{1,2}:{2026-08-12}', 'its period, as sent');
++select is((select concat(f.kind, ':', f.page, ':', f.detail) from statement_flags f where f.read_id = pg_temp.id('s1')), 'tiny_text:2:Very small text on page 2.',
++  'its flag');
++select is(public.statement_read_save(pg_temp.id('s1'), pg_temp.periods(), '[]', pg_temp.usage()), false, 'a read already saved is not saved again');
++select is(public.statement_read_save(pg_temp.id('s3'), pg_temp.periods(), '[]', pg_temp.usage()), false, 'nor a failed one');
++select is((select count(*)::int from statement_periods), 1, 'nothing more written');
++select throws_ok(format('select public.statement_read_save(%s, %L, ''[]'', %L)', pg_temp.id('s1'), '{}', pg_temp.usage()), '22023', null,
++  'periods are a list');
++
++-- a run that ends with no result: its lease runs out, the read goes back once, then fails with the plain words (C404)
++reset role;
++insert into statement_reads (client_id, opportunity_id, vault_document_id, status, attempts, locked_until)
++  values ((select a from fx), (select other from fx), (select so from fx), 'reading', 1, now() - interval '1 second');
++insert into ids select 'so', id from statement_reads where vault_document_id = (select so from fx);
++select pg_temp.svc();
++select is(pg_temp.claim(), pg_temp.id('so'), 'a read whose run was lost is claimed again');
++reset role;
++update statement_reads set locked_until = now() - interval '1 second' where id = pg_temp.id('so');
++select pg_temp.svc();
++select is(pg_temp.claim(), null, 'lost a second time, it is not claimed again');
++select is((select concat(r.status, ':', r.error_code, ':', r.lost) from statement_reads r where r.id = pg_temp.id('so')), 'failed:unreadable:2',
++  'it fails with the "could not be read" words');
++select is((select count(*)::int from public.statement_read_key(pg_temp.id('so'))), 0, 'and no key is given for it');
++
++-- a deleted client's read is never claimed
++reset role;
++insert into statement_reads (client_id, opportunity_id, vault_document_id) values ((select n from fx), (select nfile from fx), (select ns from fx));
++update clients set deleted_at = now() where id = (select n from fx);
++select pg_temp.svc();
++select is(pg_temp.claim(), null, 'a client in Deleted: never claimed');
++reset role;
++update clients set deleted_at = null where id = (select n from fx);
++delete from statement_reads where client_id = (select n from fx);
++
++-- ---------------------------------------------------------------- 5. confirm (statement_figure_confirm, §16.4)
++
++select pg_temp.as('44444444-4444-4444-4444-444444444444');
++select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', 1, 1, false, null, now())', (select ask from fx)), 'CR007', null,
++  'no vault grant: refused');
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
++select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', 1, 1, false, null, ''%s'')', (select ask from fx), now() - interval '1 hour'), 'FN008',
++  'This number changed since the page loaded. Check it again.', 'a read saved after the page loaded: FN008 (I5)');
++select throws_ok(format('select public.statement_figure_confirm(%s, ''fraud_score'', 1, 1, false, null, clock_timestamp())', (select ask from fx)), '22023', null,
++  'not one of the six numbers');
++select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', -1, 1, true, null, clock_timestamp())', (select ask from fx)), '22023', null,
++  'a count below zero');
++select throws_ok(format('select public.statement_figure_confirm(%s, ''avg_monthly_deposits'', 100000000001, 1, true, null, clock_timestamp())', (select ask from fx)), '22023', null,
++  'an amount past $1,000,000,000');
++select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', 1, 1, false, ''SSN 123-45-6789'', clock_timestamp())', (select ask from fx)), 'CR020', null,
++  'a note with an identity number');
++select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', 1, 1, false, null, clock_timestamp())', (select nfile from fx)), 'PL001', null,
++  'a client without the lender hub');
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
++select is(public.statement_figure_confirm((select other from fx), 'positions', 2, 1, true, 'Two lenders on the statement', clock_timestamp())::text, '',
++  'G confirms a number with a stale MFA (the vault grant is enough)');
++select ok(pg_temp.locks_deal('public.statement_figure_confirm(bigint, text, bigint, bigint, boolean, text, timestamptz)'), 'under the deal''s lock, as the save');
++select lives_ok(format('select public.statement_figure_confirm(%s, ''avg_monthly_deposits'', 2359738, 2359738, false, null, clock_timestamp())', (select ask from fx)),
++  'a confirm after the page loaded the newest read');
++select lives_ok(format('select public.statement_figure_confirm(%s, ''avg_monthly_deposits'', 2400000, 2359738, true, ''Bank PDF shows more'', clock_timestamp())', (select ask from fx)),
++  'and a correction of it');
++reset role;
++select is((select concat(f.value, ':', f.corrected, ':', f.note, ':', f.read_ids = array[pg_temp.id('s1')], ':', f.confirmed_by) from statement_figures f
++           where f.opportunity_id = (select ask from fx) and f.key = 'avg_monthly_deposits'),
++  '2400000:t:Bank PDF shows more:t:66666666-6666-6666-6666-666666666666', 'one row per deal and number, with the reads it rests on');
++select is((select concat(o.custom -> 'avg_monthly_deposits', ':', (select o2.custom -> 'positions' from opportunities o2 where o2.id = (select other from fx)))
++           from opportunities o where o.id = (select ask from fx)), '2400000:2', 'the deal''s fields hold the confirmed numbers');
++select is((select string_agg(concat(a.before, ' > ', a.after), ' | ' order by a.id) from audit_log a
++           where a.action = 'statement.figure_confirmed' and a.object_id = (select ask from fx)::text),
++  '{"avg_monthly_deposits": null} > {"note": null, "proposed": 2359738, "corrected": false, "avg_monthly_deposits": 2359738} | '
++  '{"avg_monthly_deposits": 2359738} > {"note": "Bank PDF shows more", "proposed": 2359738, "corrected": true, "avg_monthly_deposits": 2400000}',
++  'each confirm audited with the proposal the server worked out');
++insert into lenders (client_id, name, class, status) values ((select a from fx), 'Bayview', 'term', 'active');
++insert into commissions (client_id, opportunity_id, lender_id) select (select a from fx), (select ask from fx), id from lenders;
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', 1, 1, false, null, clock_timestamp())', (select ask from fx)), 'CR033', null,
++  'a funded deal: CR033''s lock');
++reset role;
++delete from commissions;
++select ok(pg_temp.locks_deal('public.statement_read_discard(bigint)'), 'a discard takes the deal''s lock too');
++
++-- ---------------------------------------------------------------- 6. Read again: discard first (statement_read_discard, M10)
++
++select pg_temp.as('44444444-4444-4444-4444-444444444444');
++select throws_ok(format('select public.statement_read_discard(%s)', pg_temp.id('s1')), 'CR007', null, 'no vault grant: refused');
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
++select lives_ok(format('select public.statement_read_discard(%s)', pg_temp.id('s1')), 'G discards the read (the vault grant is enough)');
++reset role;
++select is((select concat(r.status, ':', r.discarded_at is not null, ':', (select count(*) from statement_periods p where p.read_id = r.id), ':',
++                         (select count(*) from statement_flags f where f.read_id = r.id)) from statement_reads r where r.id = pg_temp.id('s1')),
++  'discarded:t:0:0', 'its periods and flags deleted');
++select is((select count(*)::int from audit_log where action = 'statement.read_discarded'), 1, 'audited');
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
++select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', 1, 1, false, null, ''%s'')', (select ask from fx), now()), 'FN008', null,
++  'a discard after the page loaded: FN008 too');
++select lives_ok(format('select public.statement_read_discard(%s)', pg_temp.id('s1')), 'discarding again changes nothing');
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select is(public.statement_read_request((select ask from fx), array[(select s1 from fx)]) ->> 'ok', 'true', 'then the file is read again');
++reset role;
++select is((select string_agg(r.status, ',' order by r.id) from statement_reads r where r.vault_document_id = (select s1 from fx)), 'discarded,queued',
++  'the earlier read stays, discarded');
++
++-- ---------------------------------------------------------------- 7. retention: a disposed statement takes its summaries (§18.5)
++
++insert into ids select 's1b', id from statement_reads where vault_document_id = (select s1 from fx) and status = 'queued';
++select pg_temp.svc();
++select is(pg_temp.claim(), pg_temp.id('s1b'), 'the new read claimed');
++select is(public.statement_read_save((select id from claimed), pg_temp.periods(), '[{"kind": "tiny_text", "page": 1, "detail": "Very small text on page 1."}]', pg_temp.usage()),
++  true, 'and saved');
++reset role;
++update vault_documents set status = 'disposed', disposed_at = now() where id = (select s1 from fx);
++select is((select concat(count(*) filter (where r.status = 'discarded'), ':', count(*)) from statement_reads r where r.vault_document_id = (select s1 from fx)), '2:2',
++  'the disposed statement''s reads are discarded');
++select is((select count(*)::int from statement_periods p join statement_reads r on r.id = p.read_id where r.vault_document_id = (select s1 from fx)), 0,
++  'its periods deleted');
++select is((select count(*)::int from statement_flags f join statement_reads r on r.id = f.read_id where r.vault_document_id = (select s1 from fx)), 0,
++  'its flags deleted');
++select is((select count(*)::int from statement_figures where opportunity_id = (select ask from fx)), 1, 'the confirmed numbers stay with the deal');
++
++-- ---------------------------------------------------------------- 8. machine_read: logged, never in the hourly alert (M12)
++
++select throws_ok(format('insert into vault_access_log (client_id, user_id, item_kind, item_id, action) values (%s, ''66666666-6666-6666-6666-666666666666'', ''document'', %s, ''machine_read'')',
++                        (select a from fx), (select s2 from fx)), '23514', null, 'a machine read always has the reason review');
++select throws_ok(format('insert into vault_access_log (client_id, item_kind, item_id, action, reason) values (%s, ''document'', %s, ''machine_read'', ''review'')',
++                        (select a from fx), (select s2 from fx)), '23514', null, 'and a person');
++insert into vault_access_log (client_id, user_id, item_kind, item_id, action, reason)
++  select (select a from fx), '66666666-6666-6666-6666-666666666666', 'document', (select s2 from fx), 'machine_read', 'review' from generate_series(1, 30);
++select pg_temp.as('11111111-1111-1111-1111-111111111111');
++select is((select count(*)::int from public.vault_open_bursts((select a from fx)) b where b.user_id = '66666666-6666-6666-6666-666666666666'), 0,
++  '30 machine reads in an hour raise no alert');
++reset role;
++insert into vault_access_log (client_id, user_id, item_kind, item_id, action, reason)
++  select (select a from fx), '66666666-6666-6666-6666-666666666666', 'document', (select s2 from fx), 'download', 'review' from generate_series(1, 21);
++select pg_temp.as('11111111-1111-1111-1111-111111111111');
++select is((select b.opens from public.vault_open_bursts((select a from fx)) b where b.user_id = '66666666-6666-6666-6666-666666666666'), 21,
++  'while 21 downloads do, counted without the machine reads');
++reset role;
++
++-- ---------------------------------------------------------------- 9. the cron job
++
++select is((select concat(j.schedule, ':', j.command) from cron.job j where j.jobname = 'statement-worker'), '* * * * *:select private.call_statement_worker()',
++  'statement-worker runs every minute');
++select ok(pg_get_functiondef('private.call_statement_worker()'::regprocedure) ~ 'statement_worker_url' and pg_get_functiondef('private.call_statement_worker()'::regprocedure) ~ 'worker_secret',
++  'with the vault secrets statement_worker_url and worker_secret');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/rls.test.sql b/supabase/tests/rls.test.sql
+index 73b95635..c3659547 100644
+--- a/supabase/tests/rls.test.sql
++++ b/supabase/tests/rls.test.sql
+@@ -79,6 +79,14 @@ insert into vault_values (client_id, contact_id, kind, last4) select client_id,
+ -- Task F1-2a: a number given on the portal, waiting for review (C1)
+ insert into vault_value_reviews (client_id, contact_id, kind, last4, ciphertext, wrapped_key, kek_version) select client_id, id, 'ssn', '1234', '', '', 'v1' from contacts;
+ insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
++-- Task F1-3b: the bank-statement reader (written by its definers only): a read of each client's statement, its period, a flag and a
++-- confirmed number
++insert into statement_reads (client_id, opportunity_id, vault_document_id)
++  select d.client_id, (select o.id from opportunities o where o.client_id = d.client_id order by o.id limit 1), d.id from vault_documents d;
++insert into statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
++  select client_id, id, opportunity_id, '2026-08-01', '2026-08-31' from statement_reads;
++insert into statement_flags (client_id, read_id, kind, detail) select client_id, id, 'tiny_text', 'Very small text on page 1.' from statement_reads;
++insert into statement_figures (client_id, opportunity_id, key, value, corrected) select client_id, opportunity_id, 'nsfs_90d', 0, false from statement_reads;
+ -- consent records (published by owners; authorizations written by definer functions only): a text, then an authorization under it
+ insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+   select id, 'data_sharing', 'Sharing', 'Text', sha256('Text'::bytea), '11111111-1111-1111-1111-111111111111' from clients;
+@@ -646,6 +654,7 @@ select is(
+                                  'number_port_steps', -- RXd-4: written by its definers only
+                                  'business_audit_interviews', -- AR-1: written by its definers only
+                                  'vault_value_reviews', -- F1-2a: written by link_vault_value_set and vault_value_review_decide only
++                                 'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
+                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
+               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
+               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
+diff --git a/supabase/tests/schema.test.sql b/supabase/tests/schema.test.sql
+index 16d825a9..d9f80ca9 100644
+--- a/supabase/tests/schema.test.sql
++++ b/supabase/tests/schema.test.sql
+@@ -158,7 +158,8 @@ select is(
+                                  'receptionist_knowledge', -- RXc-1: written by its definers only, the service role included
+                                  'receptionist_gaps', -- RXc-2: written by its definers only, the service role included
+                                  'number_port_steps', -- RXd-4: written by its definers only, the service role included
+-                                 'business_audit_interviews') -- AR-1: written by its definers only, the service role included
++                                 'business_audit_interviews', -- AR-1: written by its definers only, the service role included
++                                 'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures') -- F1-3b: written by the reader's definers only, the service role included
+                 then 'authenticated:SELECT,service_role:SELECT'
+               when c.relname in ('receptionist_sessions', -- RXa-1 fix m8: members read every column but key_sha256, turns and caller_sha256
+                                  'vault_value_reviews') -- F1-2a: members read every column but the sealed ones (C1, §13.4)
+@@ -210,7 +211,7 @@ select is(
+                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+             end),
+-  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, enrollment_jobs, phone_numbers, contact_dnd, calls, call_transcripts, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores, score_events, connect_invites, coupon_redemptions, recurring_invoices, subscriptions, conversations, scheduled_messages, conversation_notes, client_business_hours, client_ai_replies, conversation_suggestions, the calendars tables (services, availability_schedules, availability_rules, availability_overrides, calendars, calendar_members, calendar_busy, calendar_groups, person_google, booking_payments, appointment_series, appointment_statuses, appointments) and the audit tables (business_audits and its checks, evidence, findings, tests, observations, opt-outs and Google usage) and the lead engine tables (outbound_runs, outbound_leads, lead_facts, lead_signals, outbound_seen, outreach_checks, linkedin_notes, sender_domains, sender_mailboxes) (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications, payment_settings and coupons (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; connections read by members on every column but hook_key (Task 92), written by server code; registrations read and deleted by members, who write them through column grants that leave out done_by and done_at (Task 92-9), and conversation_stars too (a star''s conversation only, R4a-1), and snippets (never who made one, R4a-2), and user_call_settings (a person''s own row, R4b-1) and user_alert_settings (a person''s own row, never their checked cell, R5c-4), and appointment_lists (a person''s own saved lists, R5d-4); appointments read-only for members (R5a-3: written through the calendar functions); receptionist_settings, receptionist_knowledge, receptionist_gaps, number_port_steps and business_audit_interviews select-only for authenticated and service_role (RXc-1, RXc-2, RXd-4, AR-1: only their definers write them), and receptionist_sessions read by members on every column but key_sha256, turns and caller_sha256 and select-only for service_role (RXa-1: only definers write them), and vault_value_reviews too on every column but ciphertext, wrapped_key and kek_version (F1-2a); anon nothing');
++  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, enrollment_jobs, phone_numbers, contact_dnd, calls, call_transcripts, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores, score_events, connect_invites, coupon_redemptions, recurring_invoices, subscriptions, conversations, scheduled_messages, conversation_notes, client_business_hours, client_ai_replies, conversation_suggestions, the calendars tables (services, availability_schedules, availability_rules, availability_overrides, calendars, calendar_members, calendar_busy, calendar_groups, person_google, booking_payments, appointment_series, appointment_statuses, appointments) and the audit tables (business_audits and its checks, evidence, findings, tests, observations, opt-outs and Google usage) and the lead engine tables (outbound_runs, outbound_leads, lead_facts, lead_signals, outbound_seen, outreach_checks, linkedin_notes, sender_domains, sender_mailboxes) (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications, payment_settings and coupons (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; connections read by members on every column but hook_key (Task 92), written by server code; registrations read and deleted by members, who write them through column grants that leave out done_by and done_at (Task 92-9), and conversation_stars too (a star''s conversation only, R4a-1), and snippets (never who made one, R4a-2), and user_call_settings (a person''s own row, R4b-1) and user_alert_settings (a person''s own row, never their checked cell, R5c-4), and appointment_lists (a person''s own saved lists, R5d-4); appointments read-only for members (R5a-3: written through the calendar functions); receptionist_settings, receptionist_knowledge, receptionist_gaps, number_port_steps, business_audit_interviews and the four statement reader tables select-only for authenticated and service_role (RXc-1, RXc-2, RXd-4, AR-1, F1-3b: only their definers write them), and receptionist_sessions read by members on every column but key_sha256, turns and caller_sha256 and select-only for service_role (RXa-1: only definers write them), and vault_value_reviews too on every column but ciphertext, wrapped_key and kek_version (F1-2a); anon nothing');
+ select is(
+   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
+   false, 'private schema is closed to API roles');
+diff --git a/tests/integration/funding-statements.test.ts b/tests/integration/funding-statements.test.ts
+new file mode 100644
+index 00000000..11db7cd0
+--- /dev/null
++++ b/tests/integration/funding-statements.test.ts
+@@ -0,0 +1,336 @@
++// Task F1-3b (funding spec §16, §18.3, §21's integration line): the bank-statement reader end to end against the local Supabase, its Storage
++// and the Claude mock (ANTHROPIC_BASE_URL, a test-only key: no test reaches Anthropic or spends money). Statements are uploaded sealed, as the
++// vault panel does; Read statements, Read again, discard and confirm run as signed-in members (TOTP, aal2); the worker runs through its route
++// (POST with the worker secret) or directly when a test needs its clock. The mock answers each fixture's truth (tests/fixtures/statements).
++import { execFile } from "node:child_process";
++import { randomBytes } from "node:crypto";
++import { readdirSync, readFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { promisify } from "node:util";
++import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
++
++process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // this run's own KEK unless the environment has one
++
++const session = vi.hoisted(() => ({ client: null as unknown }));
++vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
++
++import { GET, POST } from "@/app/api/statement-worker/route";
++import { CODE_MESSAGES } from "@/lib/actions/common";
++import { confirmStatementFigure, discardStatementRead, readStatementAgain, readStatements } from "@/lib/actions/statements";
++import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
++import { aiCostMicrocents } from "@/lib/ai/prices";
++import { timeoutUsage } from "@/lib/ai/statement";
++import { figuresWaiting } from "@/lib/funding/hq";
++import { dealPeriods, runStatementWorker, WORKER_BUDGET_MS } from "@/lib/funding/statement-server";
++import { proposeFigures } from "@/lib/funding/statements";
++import { fromBase64, seal } from "@/lib/vault/crypto";
++import { documentContext } from "@/lib/vault/files";
++import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
++import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
++
++const SECRET = "statement-worker-secret-for-tests-0123456789";
++const DIR = "tests/fixtures/statements";
++const USAGE = { input_tokens: 15_000, output_tokens: 2_000 };
++const COST = aiCostMicrocents("claude-sonnet-5-5", { input: USAGE.input_tokens, output: USAGE.output_tokens });
++const admin = localAdmin();
++const paths: string[] = [];
++let fx: Fixture;
++let clientId = 0;
++let pipelineId = 0;
++let stageId = 0;
++let contactId = 0;
++let claude: AnthropicMock;
++let staff: Member;
++
++// every fixture's truth by its PDF, as the mock finds it in the request
++const truths = new Map<string, unknown>();
++for (const file of readdirSync(DIR).filter((f) => f.endsWith(".json"))) {
++  const truth = JSON.parse(readFileSync(`${DIR}/${file}`, "utf8")) as { file: string; answer?: unknown };
++  if (truth.answer) truths.set(readFileSync(`${DIR}/${truth.file}`).toString("base64"), truth.answer);
++}
++type Sent = { messages: { content: { source?: { data?: string } }[] }[] };
++const answer = (body: Record<string, unknown>, stop_reason = "end_turn") => ({
++  status: 200,
++  body: {
++    id: "msg_statement",
++    type: "message",
++    role: "assistant",
++    model: body.model,
++    content: [{ type: "text", text: JSON.stringify(truths.get((body as Sent).messages[0]?.content[0]?.source?.data ?? "") ?? {}) }],
++    stop_reason,
++    stop_sequence: null,
++    usage: USAGE,
++  },
++});
++
++const as = (member: Member) => {
++  session.client = member.client;
++};
++// a member signed in and verified just now (MFA fresh for 5 minutes: each press gets its own)
++const freshOwner = async () => {
++  const owner = await fx.owner();
++  as(owner);
++  return owner;
++};
++
++async function deal(name: string): Promise<number> {
++  return ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipelineId, stage_id: stageId, contact_id: contactId, name }).select("id").single(), "make a deal").id;
++}
++
++// A statement uploaded as the vault panel does: begun, sealed under its row, put through the signed URL, finished.
++async function upload(member: Member, opportunityId: number, fixture: string): Promise<number> {
++  as(member);
++  const plain = new Uint8Array(readFileSync(`${DIR}/${fixture}`));
++  const begun = await beginVaultUpload({ client_id: clientId, contact_id: contactId, opportunity_id: opportunityId, class: "bank_statement", mime: "application/pdf", size: plain.length });
++  if (!begun.ok) throw new Error(begun.error);
++  paths.push(begun.data.path);
++  const sealed = await seal(fromBase64(begun.data.key), plain, documentContext(begun.data.id, "bank_statement"));
++  const put = await member.client.storage.from("vault").uploadToSignedUrl(begun.data.path, begun.data.uploadToken, sealed, { contentType: "application/octet-stream" });
++  if (put.error) throw new Error(`upload: ${put.error.message}`);
++  const done = await finishVaultUpload({ id: begun.data.id });
++  if (!done.ok) throw new Error(done.error);
++  return begun.data.id;
++}
++
++const reads = async (opportunityId: number) =>
++  ok(await admin.from("statement_reads").select("id, vault_document_id, status, error_code, attempts, locked_until, model, input_tokens, cost_microcents, cost_estimated, page_count").eq("opportunity_id", opportunityId).order("id"), "read the reads");
++const used = async () => (await admin.from("ai_usage").select("cost_microcents").eq("client_id", clientId).maybeSingle()).data?.cost_microcents ?? 0;
++const worker = (secret: string | null = SECRET) =>
++  POST(new Request("http://localhost/api/statement-worker", { method: "POST", headers: secret ? { authorization: `Bearer ${secret}` } : {} }));
++
++beforeAll(async () => {
++  claude = await startAnthropicMock();
++  fx = await Fixture.create(admin);
++  clientId = (await fx.client(`Statements ${Date.now()}`, { connect: false })).id;
++  ok(await admin.from("clients").update({ pack_key: "funding", timezone: "UTC" }).eq("id", clientId).select("id"), "put the client on the funding pack");
++  await fx.ownAccount(clientId); // every module, the lender hub among them
++  pipelineId = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make a pipeline").id;
++  stageId = ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipelineId, key: "underwriting", name: "Underwriting", position: 1, kind: "open" }).select("id").single(), "make a stage").id;
++  contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Dana" }).select("id").single(), "make a contact").id;
++  staff = await fx.member("staff", [clientId]); // no vault grant
++});
++afterAll(async () => {
++  if (paths.length > 0) await admin.storage.from("vault").remove(paths);
++  await fx?.cleanup();
++  await claude?.close();
++});
++beforeEach(async () => {
++  vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
++  vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-a-real-one");
++  vi.stubEnv("WORKER_SECRET", SECRET);
++  claude.reply = (body) => answer(body);
++  claude.requests.length = 0;
++  // reads another test or run left due would take the claim: set them aside (local database only; no API role writes the reads)
++  superuserExec("update public.statement_reads set status = 'failed', error_code = 'TEST_SET_ASIDE', locked_until = null where status in ('queued', 'reading')");
++});
++afterEach(() => {
++  vi.unstubAllEnvs();
++});
++
++test("Read statements queues each unread statement of the deal as a logged machine read; without the vault grant nothing is queued", async () => {
++  const dealId = await deal("Bakery");
++  const owner = await freshOwner();
++  const doc = await upload(owner, dealId, "basic-table.pdf");
++
++  as(staff);
++  expect(await readStatements({ opportunity_id: dealId })).toEqual({ ok: false, error: "Only owners, admins and staff with the vault grant can do this." });
++  as(await freshOwner());
++  expect(await readStatements({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: 1 } });
++  expect(await readStatements({ opportunity_id: dealId })).toEqual({ ok: false, error: "Every statement on this deal is read or waiting to be read." });
++  expect((await reads(dealId)).map((r) => [r.vault_document_id, r.status])).toEqual([[doc, "queued"]]);
++  const log = ok(await admin.from("vault_access_log").select("action, reason, refusal").eq("item_id", doc).eq("item_kind", "document").order("id"), "read the log");
++  expect(log).toEqual([
++    { action: "upload", reason: null, refusal: null },
++    { action: "failed_attempt", reason: null, refusal: "NO_ACCESS" },
++    { action: "machine_read", reason: "review", refusal: null },
++  ]);
++});
++
++test("the worker route reads it in memory: one call, the cost added, the summary saved, nothing written to Storage or disk", async () => {
++  expect((await worker(null)).status).toBe(401);
++  expect((await worker("wrong-secret")).status).toBe(401);
++  expect(GET().status).toBe(405);
++
++  const dealId = await deal("Florist");
++  const owner = await freshOwner();
++  const doc = await upload(owner, dealId, "basic-table.pdf");
++  as(await freshOwner());
++  expect(await readStatements({ opportunity_id: dealId, document_ids: [doc] })).toEqual({ ok: true, data: { queued: 1 } });
++  const objects = async () => (await admin.storage.from("vault").list(String(clientId), { limit: 1000 })).data?.map((o) => o.name).sort();
++  const storedBefore = await objects();
++  const tempBefore = new Set(readdirSync(tmpdir()));
++  const usedBefore = await used();
++
++  const response = await worker();
++  expect(response.status).toBe(200);
++  const [read] = await reads(dealId);
++  expect(await response.json()).toEqual({ read: read!.id, outcome: "read" });
++  expect(read).toMatchObject({ status: "read", error_code: null, model: "claude-sonnet-5-5", input_tokens: 15_000, cost_microcents: COST, cost_estimated: false, page_count: 2 });
++  expect(claude.requests).toEqual([{ model: "claude-sonnet-5-5" }]);
++  expect(await used()).toBe(usedBefore + COST); // ai_usage_add
++  const periods = ok(await admin.from("statement_periods").select("opportunity_id, account_last4, period_start, deposits_cents, non_sales_pages, balance_pages").eq("read_id", read!.id), "read the periods");
++  expect(periods).toEqual([{ opportunity_id: dealId, account_last4: "1234", period_start: "2026-08-01", deposits_cents: 2_859_738, non_sales_pages: expect.any(Array), balance_pages: expect.any(Array) }]);
++  // plaintext only in memory: Storage holds the same sealed objects, and no new file in the temp folder
++  expect(await objects()).toEqual(storedBefore);
++  expect([...readdirSync(tmpdir())].filter((name) => !tempBefore.has(name))).toEqual([]);
++  expect(await worker().then((r) => r.json())).toEqual({ read: null }); // nothing more due
++});
++
++test("a refusal fails the read with its cost kept; a 413 with the plain words; an overloaded model is tried again a minute later", async () => {
++  const dealId = await deal("Bistro");
++  const owner = await freshOwner();
++  const docs = [await upload(owner, dealId, "basic-running.pdf"), await upload(owner, dealId, "no-totals.pdf"), await upload(owner, dealId, "fee-schedule.pdf")];
++  as(await freshOwner());
++  expect(await readStatements({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: 3 } });
++
++  const usedBefore = await used();
++  claude.reply = (body) => answer(body, "refusal");
++  expect((await worker()).status).toBe(200);
++  claude.reply = () => ({ status: 413, body: { type: "error", error: { type: "request_too_large", message: "Request exceeds the maximum allowed number of bytes." } } });
++  expect((await worker()).status).toBe(200);
++  claude.reply = () => ({ status: 529, body: { type: "error", error: { type: "overloaded_error", message: "Overloaded" } } });
++  const before = Date.now();
++  expect((await worker()).status).toBe(200);
++
++  const [refused, tooLarge, overloaded] = await reads(dealId);
++  expect(refused).toMatchObject({ vault_document_id: docs[0], status: "failed", error_code: "AI_REFUSED", cost_microcents: COST });
++  expect(tooLarge).toMatchObject({ vault_document_id: docs[1], status: "failed", error_code: "unreadable", cost_microcents: 0 });
++  expect(overloaded).toMatchObject({ vault_document_id: docs[2], status: "queued", error_code: "AI_HTTP_529", attempts: 1 });
++  expect(Date.parse(overloaded!.locked_until!)).toBeGreaterThanOrEqual(before + 60_000 - 1_000);
++  expect(Date.parse(overloaded!.locked_until!)).toBeLessThanOrEqual(Date.now() + 60_000 + 1_000);
++  expect(await used()).toBe(usedBefore + COST);
++  expect(await worker().then((r) => r.json())).toEqual({ read: null }); // not before its minute
++});
++
++test("a call with no answer within the worker's time adds the billed estimate and is tried again (M8)", async () => {
++  const dealId = await deal("Bakehouse");
++  const owner = await freshOwner();
++  await upload(owner, dealId, "basic-table.pdf");
++  as(await freshOwner());
++  await readStatements({ opportunity_id: dealId });
++  claude.reply = async (body) => {
++    await new Promise((resolve) => setTimeout(resolve, 9_000));
++    return answer(body);
++  };
++  const usedBefore = await used();
++  // the run started long ago: about 5 seconds are left for the call
++  expect(await runStatementWorker({ admin, started: Date.now() - (WORKER_BUDGET_MS - 20_000) })).toMatchObject({ outcome: "retry" });
++  const estimate = timeoutUsage(2);
++  expect((await reads(dealId))[0]).toMatchObject({ status: "queued", error_code: "AI_NO_ANSWER", cost_microcents: estimate.costMicrocents, cost_estimated: true });
++  expect(await used()).toBe(usedBefore + estimate.costMicrocents);
++}, 40_000);
++
++test("a confirm waits for a save of the same deal in flight, then is refused with FN008 (I5)", async () => {
++  const dealId = await deal("Deli");
++  const owner = await freshOwner();
++  await upload(owner, dealId, "basic-table.pdf");
++  as(await freshOwner());
++  await readStatements({ opportunity_id: dealId });
++  expect((await worker()).status).toBe(200);
++  await new Promise((resolve) => setTimeout(resolve, 50));
++  const seenAt = new Date().toISOString(); // the page loads the numbers of the first read
++  await upload(owner, dealId, "basic-running.pdf");
++  as(await freshOwner());
++  await readStatements({ opportunity_id: dealId });
++  const claimed = ok(await admin.rpc("statement_read_claim"), "claim the second read");
++  expect(claimed).toHaveLength(1);
++
++  // the worker's save of the second read, held open for 6 seconds after it takes the deal's lock (the confirm then starts within it, and
++  // waits under PostgREST's 8-second statement limit). No periods and no run record: the save writes no row whose foreign key would lock
++  // the deal by itself, so only its own lock can make the confirm wait
++  const save = promisify(execFile)(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json",
++    `do $$ begin perform public.statement_read_save(${claimed[0]!.id}, '[]', '[]', null); perform pg_sleep(6); end $$`]);
++  const inFlight = () => (superuserQuery("select count(*)::int as n from pg_stat_activity where state = 'active' and query like '%pg_sleep(6)%' and pid <> pg_backend_pid()") as { n: number }[])[0]!.n;
++  let held = 0;
++  for (let i = 0; i < 40 && held === 0; i += 1) {
++    held = inFlight();
++    if (held === 0) await new Promise((resolve) => setTimeout(resolve, 100));
++  }
++  expect(held).toBe(1);
++  const proposed = proposeFigures(await dealPeriods(admin, dealId)).figures.nsfs_90d.value!;
++  expect(await confirmStatementFigure({ opportunity_id: dealId, key: "nsfs_90d", value: proposed, note: "", seen_at: seenAt })).toEqual({ ok: false, error: CODE_MESSAGES.FN008 });
++  await save;
++  expect((await reads(dealId)).map((r) => r.status)).toEqual(["read", "read"]);
++}, 40_000);
++
++test("confirm works the proposal out on the server: the browser's corrected flag and proposal are ignored (m6)", async () => {
++  const dealId = await deal("Garage");
++  const owner = await freshOwner();
++  await upload(owner, dealId, "basic-table.pdf");
++  as(await freshOwner());
++  await readStatements({ opportunity_id: dealId });
++  expect((await worker()).status).toBe(200);
++  const proposal = proposeFigures(await dealPeriods(admin, dealId)).figures.avg_monthly_deposits.value!;
++  expect(proposal).toBeGreaterThan(0);
++
++  as(staff);
++  expect(await confirmStatementFigure({ opportunity_id: dealId, key: "avg_monthly_deposits", value: proposal, note: "", seen_at: new Date().toISOString() })).toEqual({
++    ok: false,
++    error: "Only owners, admins and staff with the vault grant can do this.",
++  });
++  as(owner);
++  const browser = { corrected: true, proposed: 1 } as object; // what a tampered page might add
++  expect(await confirmStatementFigure({ opportunity_id: dealId, key: "avg_monthly_deposits", value: proposal, note: "", seen_at: new Date().toISOString(), ...browser })).toEqual({ ok: true, data: { confirmed: true } });
++  expect(await confirmStatementFigure({ opportunity_id: dealId, key: "nsfs_90d", value: 4, note: "Two more on page 3", seen_at: new Date().toISOString(), ...browser })).toEqual({ ok: true, data: { confirmed: true } });
++  const figures = ok(await admin.from("statement_figures").select("key, value, corrected, note").eq("opportunity_id", dealId).order("key"), "read the figures");
++  expect(figures).toEqual([
++    { key: "avg_monthly_deposits", value: proposal, corrected: false, note: null },
++    { key: "nsfs_90d", value: 4, corrected: true, note: "Two more on page 3" },
++  ]);
++  const audits = ok(await admin.from("audit_log").select("after").eq("action", "statement.figure_confirmed").eq("object_id", String(dealId)).order("id"), "read the audit");
++  expect(audits.map((a) => (a.after as { proposed: number }).proposed)).toEqual([proposal, proposeFigures(await dealPeriods(admin, dealId)).figures.nsfs_90d.value]);
++  const custom = ok(await admin.from("opportunities").select("custom").eq("id", dealId).single(), "read the deal").custom as Record<string, unknown>;
++  expect([custom.avg_monthly_deposits, custom.nsfs_90d]).toEqual([proposal, 4]);
++
++  // Funding HQ's numbers waiting: four of the six still wait on this deal; a member without the vault grant reads none
++  const waiting = await figuresWaiting(owner.client, clientId);
++  expect(waiting.deals.find((d) => d.opportunity_id === dealId)).toMatchObject({ name: "Garage", waiting: 4 });
++  expect(waiting.files).toBe(waiting.deals.length);
++  expect(await figuresWaiting(staff.client, clientId)).toEqual({ files: 0, deals: [] });
++});
++
++test("three reads of one deal saved at once give the same numbers as saved one by one", async () => {
++  const owner = await freshOwner();
++  const files = ["basic-table.pdf", "three-months.pdf", "two-accounts.pdf"];
++  const together = await deal("Together");
++  for (const file of files) await upload(owner, together, file);
++  as(await freshOwner());
++  expect(await readStatements({ opportunity_id: together })).toEqual({ ok: true, data: { queued: 3 } });
++  const runs = await Promise.all([0, 1, 2].map(() => runStatementWorker({ admin })));
++  expect(runs.map((r) => r.outcome)).toEqual(["read", "read", "read"]);
++
++  const alone = await deal("One by one");
++  for (const file of files) await upload(owner, alone, file);
++  as(await freshOwner());
++  expect(await readStatements({ opportunity_id: alone })).toEqual({ ok: true, data: { queued: 3 } });
++  for (let i = 0; i < 3; i += 1) expect((await runStatementWorker({ admin })).outcome).toBe("read");
++
++  const numbers = async (dealId: number) => Object.values(proposeFigures(await dealPeriods(admin, dealId)).figures).map((f) => [f.key, f.value]);
++  expect(await numbers(together)).toEqual(await numbers(alone));
++  expect((await numbers(together)).every(([, value]) => value !== null)).toBe(true);
++  // the same files on another deal of the client: each later read carries "Same file twice" (the client-wide SHA-256 check)
++  const later = ok(await admin.from("statement_flags").select("kind, detail").in("read_id", (await reads(alone)).map((r) => r.id)).eq("kind", "same_file"), "read the flags");
++  expect(later).toHaveLength(3);
++}, 60_000);
++
++test("Read again discards the earlier read first (its summaries gone), then queues the file again; discard alone", async () => {
++  const dealId = await deal("Cafe");
++  const owner = await freshOwner();
++  const doc = await upload(owner, dealId, "basic-table.pdf");
++  as(await freshOwner());
++  await readStatements({ opportunity_id: dealId });
++  expect((await worker()).status).toBe(200);
++  const [first] = await reads(dealId);
++  expect((await dealPeriods(admin, dealId)).length).toBe(1);
++
++  as(staff);
++  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: false, error: "Only owners, admins and staff with the vault grant can do this." });
++  as(await freshOwner());
++  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: true, data: { queued: 1 } });
++  expect((await reads(dealId)).map((r) => [r.vault_document_id, r.status])).toEqual([[doc, "discarded"], [doc, "queued"]]);
++  expect(await dealPeriods(admin, dealId)).toEqual([]);
++
++  const [, second] = await reads(dealId);
++  expect(await discardStatementRead({ read_id: second!.id })).toEqual({ ok: true, data: { discarded: true } });
++  expect((await reads(dealId)).map((r) => r.status)).toEqual(["discarded", "discarded"]);
++});
+diff --git a/tests/integration/mocks/anthropic.ts b/tests/integration/mocks/anthropic.ts
+index 4e839109..a728b4e1 100644
+--- a/tests/integration/mocks/anthropic.ts
++++ b/tests/integration/mocks/anthropic.ts
+@@ -18,6 +18,25 @@ export type AnthropicMock = {
+   close(): Promise<void>;
+ };
+ 
++type StreamedMessage = { content: { type: string; text?: string }[]; stop_reason: string; usage: { input_tokens: number; output_tokens: number } } & Record<string, unknown>;
++
++// A message as the Messages API streams it: message_start (no content yet), one start, delta and stop per text block, the stop reason and
++// output tokens in message_delta, then message_stop.
++function streamed(message: StreamedMessage): string {
++  const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
++  const { content, stop_reason, usage, ...rest } = message;
++  return [
++    event("message_start", { message: { ...rest, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: usage.input_tokens, output_tokens: 1 } } }),
++    ...content.flatMap((block, index) => [
++      event("content_block_start", { index, content_block: { type: "text", text: "" } }),
++      event("content_block_delta", { index, delta: { type: "text_delta", text: block.text ?? "" } }),
++      event("content_block_stop", { index }),
++    ]),
++    event("message_delta", { delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }),
++    event("message_stop", {}),
++  ].join("");
++}
++
+ export async function startAnthropicMock({ port = 0, keepBodies = false }: { port?: number; keepBodies?: boolean } = {}): Promise<AnthropicMock> {
+   const holder: { server?: Server } = {};
+   const mock: AnthropicMock = {
+@@ -40,23 +59,24 @@ export async function startAnthropicMock({ port = 0, keepBodies = false }: { por
+     mock.requests.push({ model: body.model });
+     if (keepBodies) mock.bodies.push(raw);
+     const own = (await mock.reply?.(body as Record<string, unknown>)) ?? null;
+-    if (own) {
+-      response.writeHead(own.status, { "content-type": "application/json" });
+-      return void response.end(JSON.stringify(own.body));
++    const message = own?.body ?? {
++      id: `msg_${mock.requests.length}`,
++      type: "message",
++      role: "assistant",
++      model: body.model,
++      content: [{ type: "text", text: JSON.stringify(mock.answer) }],
++      stop_reason: "end_turn",
++      stop_sequence: null,
++      usage: { input_tokens: 900, output_tokens: 60 },
++    };
++    const status = own?.status ?? 200;
++    // Task F1-3b: a streamed call (the statement reader's) gets a 200's message as server-sent events; an error status stays plain JSON
++    if ((body as { stream?: unknown }).stream === true && status === 200) {
++      response.writeHead(200, { "content-type": "text/event-stream" });
++      return void response.end(streamed(message as StreamedMessage));
+     }
+-    response.writeHead(200, { "content-type": "application/json" });
+-    response.end(
+-      JSON.stringify({
+-        id: `msg_${mock.requests.length}`,
+-        type: "message",
+-        role: "assistant",
+-        model: body.model,
+-        content: [{ type: "text", text: JSON.stringify(mock.answer) }],
+-        stop_reason: "end_turn",
+-        stop_sequence: null,
+-        usage: { input_tokens: 900, output_tokens: 60 },
+-      }),
+-    );
++    response.writeHead(status, { "content-type": "application/json" });
++    response.end(JSON.stringify(message));
+   });
+   await new Promise<void>((resolve) => holder.server!.listen(port, "127.0.0.1", resolve));
+   mock.url = `http://127.0.0.1:${(holder.server.address() as AddressInfo).port}`;
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index 3ed11159..1cb22238 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -135,6 +135,13 @@ const ALLOWED = [
+   // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
+   // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS
+   "src/app/api/outreach-worker/route.ts",
++  // Task F1-3b (funding spec §16.1, §19): the statement worker runs without a user (pg_cron, the worker secret). Its route hands the service
++  // role to statement-server.ts, which claims across clients (statement_read_claim, as business_audit_claim) and reaches the read it holds only
++  // through that read's own definers (statement_read_key, statement_read_save, statement_read_fail: each refuses a read not held) and the vault
++  // bucket's download of its file (after checkPath); the cost and the same-file check go through scopedDb; pinned in
++  // STATEMENT_WORKER_DIRECT_CALLS. The actions (src/lib/actions/statements.ts) act as the member and never hold it.
++  "src/app/api/statement-worker/route.ts",
++  "src/lib/funding/statement-server.ts",
+   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
+   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
+   "src/lib/actions/winback.ts",
+@@ -469,6 +476,23 @@ test("the audit worker calls the service-role client directly only for the claim
+   }
+ });
+ 
++// Task F1-3b: the statement worker's service-role uses, pinned as the audit worker's are. The cost and the same-file check go through scopedDb.
++const STATEMENT_WORKER_DIRECT_CALLS = [
++  "src/lib/funding/statement-server.ts: handed to readOne", // the one claimed read, below
++  "src/lib/funding/statement-server.ts: rpc statement_read_claim", // the due read across clients (a lease each; never a client in Deleted)
++  "src/lib/funding/statement-server.ts: rpc statement_read_fail", // the held read only (the definer refuses any other)
++  "src/lib/funding/statement-server.ts: rpc statement_read_key", // the held read's wrapped key only
++  "src/lib/funding/statement-server.ts: rpc statement_read_save", // the held read's own rows only, under its deal's lock
++  "src/lib/funding/statement-server.ts: storage (not a literal name)", // the held read's file from the vault bucket, after checkPath
++];
++
++test("the statement worker calls the service-role client directly only for the claim, the held read's definers and its file", () => {
++  const files = ["src/app/api/statement-worker/route.ts", "src/lib/funding/statement-server.ts"];
++  expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(STATEMENT_WORKER_DIRECT_CALLS);
++  // the actions act as the member (row-level security and the definers' own checks), never with the service role
++  expect(SERVICE_ROLE.test(readFileSync("src/lib/actions/statements.ts", "utf8"))).toBe(false);
++});
++
+ // Task RXc-2: the knowledge gaps' one writer, receptionist_gap_add (service role only, revoked from members), is named in one place, gaps.ts's
+ // noteGap, through the scopedDb its caller hands in (Auto-pilot's own client's; a call's session's, RXa-3b's driver); the definer checks the
+ // session and its generation, or the text, of that client again. No new direct call on the service-role client.
+diff --git a/tests/unit/funding/figures-waiting.test.ts b/tests/unit/funding/figures-waiting.test.ts
+new file mode 100644
+index 00000000..930a8bd5
+--- /dev/null
++++ b/tests/unit/funding/figures-waiting.test.ts
+@@ -0,0 +1,39 @@
++import { expect, test } from "vitest";
++import { figuresWaitingFrom } from "@/lib/funding/hq";
++
++// Task F1-3b (funding spec §17.6, F1-10's card): Funding HQ's "numbers waiting to be confirmed", the data only. A deal waits while it has a
++// saved statement read and fewer than its six numbers were confirmed since its newest read was saved or discarded.
++
++const read = (opportunity_id: number, read_at: string, over: Partial<{ status: string; discarded_at: string | null; name: string }> = {}) => ({
++  opportunity_id,
++  name: `Deal ${opportunity_id}`,
++  status: "read",
++  read_at,
++  discarded_at: null,
++  ...over,
++});
++const confirmed = (opportunity_id: number, confirmed_at: string, times = 1) => Array.from({ length: times }, () => ({ opportunity_id, confirmed_at }));
++
++test("a deal with a saved read and nothing confirmed waits for all six numbers", () => {
++  expect(figuresWaitingFrom([read(1, "2026-11-02T10:00:00+00:00")], [])).toEqual([{ opportunity_id: 1, name: "Deal 1", waiting: 6, since: "2026-11-02T10:00:00+00:00" }]);
++});
++
++test("numbers confirmed after the newest read count; all six confirmed: not waiting", () => {
++  const reads = [read(1, "2026-11-02T10:00:00+00:00"), read(1, "2026-11-03T10:00:00+00:00")];
++  expect(figuresWaitingFrom(reads, confirmed(1, "2026-11-03T11:00:00+00:00", 4))).toEqual([{ opportunity_id: 1, name: "Deal 1", waiting: 2, since: "2026-11-03T10:00:00+00:00" }]);
++  expect(figuresWaitingFrom(reads, confirmed(1, "2026-11-03T11:00:00+00:00", 6))).toEqual([]);
++});
++
++test("a newer read or a discard after the confirms makes the deal wait again", () => {
++  const confirms = confirmed(1, "2026-11-03T11:00:00+00:00", 6);
++  expect(figuresWaitingFrom([read(1, "2026-11-02T10:00:00+00:00"), read(1, "2026-11-04T10:00:00+00:00")], confirms)).toMatchObject([{ waiting: 6 }]);
++  const discarded = read(1, "2026-11-02T09:00:00+00:00", { status: "discarded", discarded_at: "2026-11-05T08:00:00+00:00" });
++  expect(figuresWaitingFrom([read(1, "2026-11-02T10:00:00+00:00"), discarded], confirms)).toEqual([
++    { opportunity_id: 1, name: "Deal 1", waiting: 6, since: "2026-11-05T08:00:00+00:00" },
++  ]);
++});
++
++test("a deal whose reads are all discarded has nothing to confirm; the oldest wait comes first", () => {
++  const gone = read(2, "2026-11-01T10:00:00+00:00", { status: "discarded", discarded_at: "2026-11-02T10:00:00+00:00" });
++  expect(figuresWaitingFrom([read(3, "2026-11-06T10:00:00+00:00"), gone, read(1, "2026-11-04T10:00:00+00:00")], []).map((d) => d.opportunity_id)).toEqual([1, 3]);
++});
+diff --git a/tests/unit/funding/statement-server-scan.test.ts b/tests/unit/funding/statement-server-scan.test.ts
+new file mode 100644
+index 00000000..4055991d
+--- /dev/null
++++ b/tests/unit/funding/statement-server-scan.test.ts
+@@ -0,0 +1,42 @@
++// Task F1-3b (C404): one scan at a time in a process. Where a Node has no Worker.getHeapStatistics, the scan's memory check measures the whole
++// process, so two scans at once would stop each other; the worker queues them. The scan is a slow stand-in here that records overlaps.
++import { readFileSync } from "node:fs";
++import type Anthropic from "@anthropic-ai/sdk";
++import type { SupabaseClient } from "@supabase/supabase-js";
++import { expect, test, vi } from "vitest";
++import type { Database } from "@/lib/database.types";
++
++const scans = vi.hoisted(() => ({ running: 0, most: 0 }));
++vi.mock("@/lib/funding/statement-scan", () => ({
++  SCAN_DEADLINE_MS: 20_000,
++  checkPdf: async () => {
++    scans.running += 1;
++    scans.most = Math.max(scans.most, scans.running);
++    await new Promise((resolve) => setTimeout(resolve, 50));
++    scans.running -= 1;
++    return { ok: false, refusal: "photo", words: "" };
++  },
++}));
++
++import { seal, toBase64 } from "@/lib/vault/crypto";
++import { documentContext } from "@/lib/vault/files";
++import { newWrappedKey } from "@/lib/vault/server";
++import { runStatementWorker } from "@/lib/funding/statement-server";
++
++process.env.VAULT_KEK_V1 ??= Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");
++
++test("two runs in one process scan one file at a time", async () => {
++  const { dataKey, wrapped, version } = await newWrappedKey();
++  const sealed = await seal(dataKey, new Uint8Array(readFileSync("tests/fixtures/statements/basic-table.pdf")), documentContext(11, "bank_statement"));
++  const admin = {
++    rpc: async (name: string) => {
++      if (name === "statement_read_claim") return { data: [{ id: 7, client_id: 3, opportunity_id: 9, vault_document_id: 11, attempts: 1, lender_hub: true }], error: null };
++      if (name === "statement_read_key") return { data: [{ storage_path: "3/00000000-0000-0000-0000-000000000000", wrapped_key: toBase64(wrapped), kek_version: version, class: "bank_statement" }], error: null };
++      return { data: true, error: null };
++    },
++    storage: { from: () => ({ download: async () => ({ data: new Blob([new Uint8Array(sealed)]), error: null }) }) },
++  } as unknown as SupabaseClient<Database>;
++  const runs = await Promise.all([1, 2, 3].map(() => runStatementWorker({ admin, client: {} as Anthropic })));
++  expect(runs.map((r) => r.outcome)).toEqual(["failed", "failed", "failed"]);
++  expect(scans.most).toBe(1);
++});
+diff --git a/tests/unit/funding/statement-server.test.ts b/tests/unit/funding/statement-server.test.ts
+new file mode 100644
+index 00000000..19906262
+--- /dev/null
++++ b/tests/unit/funding/statement-server.test.ts
+@@ -0,0 +1,313 @@
++// Task F1-3b (funding spec §16.1 step 4, §16.3, §16.5, §16.6, §18.4; C404): the statement worker's steps with a mocked model and a fake
++// database (no key, no network, no Supabase): the claim, the held read's key, the file unsealed in memory, the checks before the call, the
++// reader's block rule, one call, the cost added right after it, the summary saved, or the read failed with its code, its cost and the
++// retry rule (only retryable errors, 3 tries at 1, 5 and 15 minutes). The SQL side is supabase/tests/funding_statements.test.sql.
++import { randomUUID } from "node:crypto";
++import { readFileSync } from "node:fs";
++import type Anthropic from "@anthropic-ai/sdk";
++import { APIError } from "@anthropic-ai/sdk";
++import type { SupabaseClient } from "@supabase/supabase-js";
++import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
++import { aiCostMicrocents } from "@/lib/ai/prices";
++import { checkAnswer, STATEMENT_TIMEOUT_MS, timeoutUsage } from "@/lib/ai/statement";
++import { AiError } from "@/lib/ai/step";
++import { CODE_MESSAGES } from "@/lib/actions/common";
++import type { Database } from "@/lib/database.types";
++import { checkPdf } from "@/lib/funding/statement-scan";
++import { failureCode, RETRY_MINUTES, retryAt, runStatementWorker } from "@/lib/funding/statement-server";
++import { READ_WORDS, summarizeRead } from "@/lib/funding/statements";
++import { seal, toBase64 } from "@/lib/vault/crypto";
++import { documentContext } from "@/lib/vault/files";
++import { newWrappedKey } from "@/lib/vault/server";
++
++process.env.VAULT_KEK_V1 ??= Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");
++
++const DIR = "tests/fixtures/statements";
++const fixture = (name: string) => new Uint8Array(readFileSync(`${DIR}/${name}`));
++const truth = (name: string) => JSON.parse(readFileSync(`${DIR}/${name}.json`, "utf8")) as { answer: unknown; pages: number };
++const CLIENT = 3;
++const DOC = 11;
++const READ = { id: 7, client_id: CLIENT, opportunity_id: 9, vault_document_id: DOC, attempts: 1, lender_hub: true };
++const MINUTE = 60_000;
++
++afterEach(() => {
++  vi.restoreAllMocks();
++});
++
++// ---------------------------------------------------------------- fakes
++
++type Call = { name: string; args?: unknown };
++type Fake = {
++  read?: Partial<typeof READ> | null;
++  file?: Uint8Array;
++  key?: "gone" | "bad";
++  facts?: { used_microcents: number; cap_cents: number };
++  elsewhere?: { id: number }[];
++  storageDown?: boolean;
++};
++
++let sealedKey: { dataKey: Uint8Array; wrapped: Uint8Array; version: string };
++beforeAll(async () => {
++  sealedKey = await newWrappedKey();
++});
++
++// The service-role client as the worker uses it: rpc, one table read (the same file on another deal) and the vault bucket's download.
++async function fakeAdmin(fake: Fake = {}) {
++  const calls: Call[] = [];
++  const file = fake.file ?? fixture("basic-table.pdf");
++  const sealed = await seal(sealedKey.dataKey, file, documentContext(fake.key === "bad" ? DOC + 1 : DOC, "bank_statement"));
++  const key = { storage_path: `${CLIENT}/${randomUUID()}`, wrapped_key: toBase64(sealedKey.wrapped), kek_version: sealedKey.version, class: "bank_statement" };
++  const rpc = async (name: string, args: Record<string, unknown>) => {
++    calls.push({ name, args });
++    if (name === "statement_read_claim") return { data: fake.read === null ? [] : [{ ...READ, ...fake.read }], error: null };
++    if (name === "statement_read_key") return { data: fake.key === "gone" ? [] : [key], error: null };
++    if (name === "ai_step_facts") return { data: fake.facts ?? { used_microcents: 0, cap_cents: 2000 }, error: null };
++    if (name === "ai_usage_add") return { data: 1, error: null };
++    if (name === "statement_read_save" || name === "statement_read_fail") return { data: true, error: null };
++    throw new Error(`unexpected rpc ${name}`);
++  };
++  const chain: object = new Proxy(
++    {},
++    {
++      get: (_target, prop) =>
++        prop === "then"
++          ? (resolve: (value: unknown) => void) => {
++              calls.push({ name: "read statement_reads" });
++              resolve({ data: fake.elsewhere ?? [], error: null });
++            }
++          : () => chain,
++    },
++  );
++  const admin = {
++    rpc,
++    from: (table: string) => {
++      calls.push({ name: `from ${table}` });
++      return chain;
++    },
++    storage: {
++      from: (bucket: string) => ({
++        download: async (path: string) => {
++          calls.push({ name: `download ${bucket}`, args: path === key.storage_path });
++          return fake.storageDown ? { data: null, error: { status: 503 } } : { data: new Blob([new Uint8Array(sealed)]), error: null };
++        },
++      }),
++    },
++  };
++  return { admin: admin as unknown as SupabaseClient<Database>, calls, names: () => calls.map((c) => c.name), arg: (name: string) => calls.find((c) => c.name === name)?.args as Record<string, unknown> };
++}
++
++type Body = { model: string; max_tokens: number; messages: { content: { type: string; source?: { data: string } }[] }[] };
++// The model: answers `answer` (or throws), recording what it was sent
++function fakeModel(answer: (body: Body) => unknown | Promise<unknown>) {
++  const sent: { body: Body; options: { timeout: number; maxRetries: number } }[] = [];
++  const client = {
++    beta: {
++      messages: {
++        stream: (body: Body, options: { timeout: number; maxRetries: number }) => {
++          sent.push({ body, options });
++          return { finalMessage: async () => answer(body) };
++        },
++      },
++    },
++  } as unknown as Anthropic;
++  return { client, sent };
++}
++const usage = { input_tokens: 17_000, output_tokens: 2_500 };
++const answered = (answer: unknown, stop_reason = "end_turn") => ({ model: "claude-sonnet-5-5", stop_reason, content: [{ type: "text", text: JSON.stringify(answer) }], usage });
++const costOf = aiCostMicrocents("claude-sonnet-5-5", { input: usage.input_tokens, output: usage.output_tokens });
++
++// ---------------------------------------------------------------- the retry rule and the codes
++
++describe("the retry rule (§16.3: only retryable errors, 3 tries at 1, 5 and 15 minutes)", () => {
++  it("waits 1, 5 and 15 minutes after the first, second and third try, then stops", () => {
++    const now = Date.parse("2026-11-09T12:00:00Z");
++    expect(RETRY_MINUTES).toEqual([1, 5, 15]);
++    expect([1, 2, 3, 4].map((attempts) => retryAt(attempts, now))).toEqual([
++      new Date(now + 1 * MINUTE).toISOString(),
++      new Date(now + 5 * MINUTE).toISOString(),
++      new Date(now + 15 * MINUTE).toISOString(),
++      null,
++    ]);
++    expect(retryAt(0, now)).toBeNull();
++  });
++
++  it("keeps the plain words' code for a file the API would not take, else the error's code", () => {
++    expect(failureCode(new AiError("AI_HTTP_413", 413))).toBe("unreadable");
++    expect(failureCode(new AiError("AI_HTTP_400", 400))).toBe("unreadable");
++    expect(failureCode(new AiError("AI_REFUSED"))).toBe("AI_REFUSED");
++    expect(failureCode(new AiError("AI_HTTP_529", 529))).toBe("AI_HTTP_529");
++  });
++
++  it("CODE_MESSAGES holds FN004 to FN008 in the spec's words (§18.4), FN006 as the reader's own refusal", () => {
++    expect([CODE_MESSAGES.FN004, CODE_MESSAGES.FN005, CODE_MESSAGES.FN006, CODE_MESSAGES.FN007, CODE_MESSAGES.FN008]).toEqual([
++      "Choose bank statements saved on this deal.",
++      "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
++      "This file is over 60 pages. Upload each statement on its own.",
++      "This file was read 12 times in 30 days. Type the numbers by hand, or try again later.",
++      "This number changed since the page loaded. Check it again.",
++    ]);
++    expect(CODE_MESSAGES.FN006).toBe(READ_WORDS.pages);
++    expect(CODE_MESSAGES.FN010).toBe("No open link of this deal asks for these items. Ask for them on the client's link first."); // F1-2b's, untouched
++  });
++});
++
++// ---------------------------------------------------------------- the worker
++
++describe("runStatementWorker", () => {
++  it("does nothing when no read is due", async () => {
++    const db = await fakeAdmin({ read: null });
++    expect(await runStatementWorker({ admin: db.admin })).toEqual({ read: null });
++    expect(db.names()).toEqual(["statement_read_claim"]);
++  });
++
++  it("reads a held statement in memory: one call, the cost added right after it, then only the summary saved", async () => {
++    const log = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn"), vi.spyOn(console, "info")];
++    const db = await fakeAdmin();
++    const model = fakeModel(() => answered(truth("basic-table").answer));
++    expect(await runStatementWorker({ admin: db.admin, client: model.client })).toEqual({ read: 7, outcome: "read" });
++    expect(db.names()).toEqual([
++      "statement_read_claim",
++      "statement_read_key",
++      "download vault",
++      "ai_step_facts",
++      "ai_usage_add", // C404: before any summary
++      "from statement_reads",
++      "read statement_reads",
++      "statement_read_save",
++    ]);
++    expect(db.arg("statement_read_key")).toEqual({ p_read_id: 7 });
++    expect(db.arg("download vault")).toBe(true); // the path the key gave
++    expect(db.arg("ai_usage_add")).toEqual({ p_client_id: CLIENT, p_model: "claude-sonnet-5-5", p_cost: costOf });
++    // one call: the plain PDF as a base64 document block before the text, at most 240 s, no SDK retries (§16.3)
++    expect(model.sent).toHaveLength(1);
++    const { body, options } = model.sent[0]!;
++    expect(body.model).toBe("claude-sonnet-5-5");
++    expect(body.messages[0]!.content.map((c) => c.type)).toEqual(["document", "text"]);
++    expect(Buffer.from(body.messages[0]!.content[0]!.source!.data, "base64")).toEqual(Buffer.from(fixture("basic-table.pdf")));
++    expect(options.maxRetries).toBe(0);
++    expect(options.timeout).toBeGreaterThan(200_000);
++    expect(options.timeout).toBeLessThanOrEqual(STATEMENT_TIMEOUT_MS);
++    // the summary, as summarizeRead makes it from the checked answer and the file's checks
++    const check = await checkPdf(fixture("basic-table.pdf"));
++    if (!check.ok) throw new Error("the fixture should read");
++    const summary = summarizeRead(checkAnswer(truth("basic-table").answer, check.pageCount)!, check);
++    expect(db.arg("statement_read_save")).toEqual({
++      p_read_id: 7,
++      p_periods: summary.periods,
++      p_flags: summary.flags,
++      p_usage: { model: "claude-sonnet-5-5", input_tokens: 17_000, output_tokens: 2_500, cost_microcents: costOf, estimated: false, file_sha256: check.sha256, page_count: 2, pages_scanned: [1, 2] },
++    });
++    for (const spy of log) expect(spy).not.toHaveBeenCalled(); // nothing logged (§16.3)
++  });
++
++  it("flags the same file read on another deal of the client (§16.5 Same file twice)", async () => {
++    const db = await fakeAdmin({ elsewhere: [{ id: 3 }] });
++    await runStatementWorker({ admin: db.admin, client: fakeModel(() => answered(truth("basic-table").answer)).client });
++    expect((db.arg("statement_read_save").p_flags as { kind: string }[]).filter((f) => f.kind === "same_file")).toEqual([
++      { kind: "same_file", page: null, detail: "Same file twice: this file was also read on another deal of this client." },
++    ]);
++  });
++
++  it("a refusal fails the read with its cost kept, never retried", async () => {
++    const db = await fakeAdmin();
++    expect(await runStatementWorker({ admin: db.admin, client: fakeModel(() => answered({}, "refusal")).client })).toEqual({ read: 7, outcome: "failed" });
++    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "ai_usage_add", "statement_read_fail"]);
++    expect(db.arg("ai_usage_add")).toEqual({ p_client_id: CLIENT, p_model: "claude-sonnet-5-5", p_cost: costOf });
++    expect(db.arg("statement_read_fail")).toMatchObject({ p_read_id: 7, p_code: "AI_REFUSED", p_retry_at: null, p_usage: { cost_microcents: costOf, estimated: false, page_count: 2 } });
++  });
++
++  it("an answer that fails the checks fails the read with its cost (no retry)", async () => {
++    const db = await fakeAdmin();
++    await runStatementWorker({ admin: db.admin, client: fakeModel(() => answered({ is_bank_statement: true, unreadable_pages: [9], periods: [] })).client });
++    expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "AI_BAD_OUTPUT", p_retry_at: null, p_usage: { cost_microcents: costOf } });
++  });
++
++  it("a retryable error is tried again 1 minute later, and not after the fourth try", async () => {
++    const overloaded = () => {
++      throw new APIError(529, { type: "error", error: { type: "overloaded_error" } }, "overloaded", new Headers());
++    };
++    const before = Date.now();
++    const db = await fakeAdmin();
++    expect(await runStatementWorker({ admin: db.admin, client: fakeModel(overloaded).client })).toEqual({ read: 7, outcome: "retry" });
++    const at = Date.parse(db.arg("statement_read_fail").p_retry_at as string);
++    expect(at).toBeGreaterThanOrEqual(before + MINUTE);
++    expect(at).toBeLessThanOrEqual(Date.now() + MINUTE);
++    expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "AI_HTTP_529", p_usage: null });
++    expect(db.names()).not.toContain("ai_usage_add"); // an overloaded answer bills nothing
++
++    const last = await fakeAdmin({ read: { attempts: 4 } });
++    expect(await runStatementWorker({ admin: last.admin, client: fakeModel(overloaded).client })).toEqual({ read: 7, outcome: "failed" });
++    expect(last.arg("statement_read_fail")).toMatchObject({ p_code: "AI_HTTP_529", p_retry_at: null });
++  });
++
++  it("a call with no answer adds the billed estimate (pages x 7,784 + the prompt in, 32,000 out) and is retried (M8)", async () => {
++    const db = await fakeAdmin();
++    const result = await runStatementWorker({
++      admin: db.admin,
++      client: fakeModel(() => {
++        throw new Error("socket hang up");
++      }).client,
++    });
++    expect(result).toEqual({ read: 7, outcome: "retry" });
++    const estimate = timeoutUsage(2);
++    expect(db.arg("ai_usage_add")).toEqual({ p_client_id: CLIENT, p_model: "claude-sonnet-5-5", p_cost: estimate.costMicrocents });
++    expect(db.arg("statement_read_fail")).toMatchObject({
++      p_code: "AI_NO_ANSWER",
++      p_usage: { model: "claude-sonnet-5-5", input_tokens: estimate.tokens.input, output_tokens: 32_000, cost_microcents: estimate.costMicrocents, estimated: true },
++    });
++  });
++
++  it("a 413 fails the read with the plain words' code, not retried", async () => {
++    const db = await fakeAdmin();
++    await runStatementWorker({
++      admin: db.admin,
++      client: fakeModel(() => {
++        throw new APIError(413, { type: "error", error: { type: "request_too_large" } }, "too large", new Headers());
++      }).client,
++    });
++    expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "unreadable", p_retry_at: null, p_usage: null });
++  });
++
++  it.each([
++    ["a photo", { file: fixture("photo.png") }, "photo"],
++    ["a locked PDF", { file: fixture("locked.pdf") }, "locked"],
++    ["over 60 pages (FN006)", { file: fixture("over-60.pdf") }, "FN006"],
++    ["the monthly AI limit (FN005, this file's most counted)", { facts: { used_microcents: 2000 * 1_000_000 - 1, cap_cents: 2000 } }, "FN005"],
++    ["no lender hub", { read: { lender_hub: false } }, "PL001"],
++  ] as const)("refuses %s before any call", async (_what, fake, code) => {
++    const db = await fakeAdmin(fake as Fake);
++    const model = fakeModel(() => answered(truth("basic-table").answer));
++    expect(await runStatementWorker({ admin: db.admin, client: model.client })).toEqual({ read: 7, outcome: "failed" });
++    expect(model.sent).toHaveLength(0);
++    expect(db.names()).not.toContain("ai_usage_add");
++    expect(db.arg("statement_read_fail")).toMatchObject({ p_code: code, p_retry_at: null });
++  });
++
++  it("stops when the read is no longer held (no key): nothing downloaded or written", async () => {
++    const db = await fakeAdmin({ key: "gone" });
++    expect(await runStatementWorker({ admin: db.admin })).toEqual({ read: 7, outcome: "lost" });
++    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key"]);
++  });
++
++  it("a file store that does not answer is tried again; a key that does not open the file is not", async () => {
++    const down = await fakeAdmin({ storageDown: true });
++    expect(await runStatementWorker({ admin: down.admin })).toEqual({ read: 7, outcome: "retry" });
++    expect(down.arg("statement_read_fail")).toMatchObject({ p_code: "STORAGE" });
++    const bad = await fakeAdmin({ key: "bad" });
++    expect(await runStatementWorker({ admin: bad.admin })).toEqual({ read: 7, outcome: "failed" });
++    expect(bad.arg("statement_read_fail")).toMatchObject({ p_code: "VAULT_KEY", p_retry_at: null });
++  });
++
++  it("the test-only base URL refuses to start in production: nothing is called (§16.3)", async () => {
++    vi.stubEnv("NODE_ENV", "production");
++    vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
++    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
++    const db = await fakeAdmin();
++    try {
++      expect(await runStatementWorker({ admin: db.admin })).toEqual({ read: 7, outcome: "failed" });
++    } finally {
++      vi.unstubAllEnvs();
++    }
++    expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "AI_NOT_CONFIGURED", p_retry_at: null });
++  });
++});
+diff --git a/tests/unit/proxy-matcher.test.ts b/tests/unit/proxy-matcher.test.ts
+index 702b811c..b77957fa 100644
+--- a/tests/unit/proxy-matcher.test.ts
++++ b/tests/unit/proxy-matcher.test.ts
+@@ -86,6 +86,7 @@ test.each([
+   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
+   "/api/audit-worker", // the audit worker: pg_cron calls it with the worker secret (Audit Task 7)
+   "/api/outreach-worker", // the outreach worker: pg_cron calls it with the worker secret (Task R6a-2)
++  "/api/statement-worker", // the statement worker: pg_cron calls it with the worker secret (Task F1-3b)
+   "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
+   "/api/hooks/twilio/status",
+   "/api/hooks/twilio/voice/out",
+@@ -132,6 +133,7 @@ const API_ROUTES: Record<string, boolean> = {
+   "/api/engine": false, // pg_cron, with the worker secret
+   "/api/audit-worker": false, // pg_cron, with the worker secret (Audit Task 7)
+   "/api/outreach-worker": false, // pg_cron, with the worker secret (Task R6a-2)
++  "/api/statement-worker": false, // pg_cron, with the worker secret (Task F1-3b)
+   "/api/worker": false,
+   "/api/vault/dispose": false,
+   "/api/errors": false, // browser error reports, also from the public link pages
