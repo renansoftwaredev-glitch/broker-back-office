@@ -6,7 +6,7 @@
 // holds them equal).
 import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
-import { fold } from "@/lib/proposals/modules";
+import { fold } from "@/lib/fold"; // import-free: the browser code gets no module registry (C449)
 import { findSensitive } from "./sensitive";
 
 export const INTAKE_FORM_VERSION = 1;

@@ -1,6 +1,7 @@
 // Which Trifecta modules a proposal may count. Only `live` modules are priced or counted as replaced; a planned module is shown
 // as planned or hidden (spec §6). This file is imported by client components, so it must not touch the file system: the check
 // that a live entry's evidence is real lives in module-evidence.ts.
+import { fold } from "@/lib/fold";
 
 export const MODULE_KEYS = Object.freeze([
   "crm", "automations", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations",
@@ -76,15 +77,10 @@ export const MODULES: ModuleRegistry = Object.freeze(registry);
 export const TEXT_BACK_CLEARED = true;
 export const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold.";
 
-// Text is normalised before it is matched, so a lookalike cannot slip through: NFKC (non-breaking and fullwidth hyphens become
-// plain ones), then every default-ignorable code point is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel
-// separator, zero-width and directional marks, bidi embeddings, overrides and isolates, the Arabic letter mark, invisible operators,
-// variation selectors, byte order mark, Hangul fillers, tag characters), then every dash is read as "-", then lower case. All written
-// as escapes, so none is hidden in this source.
+// Text is normalised before it is matched, so a lookalike cannot slip through: `fold` (src/lib/fold.ts: NFKC, invisible code points
+// deleted, every dash read as "-"; moved there in Task F1-2f, C449, so browser code takes it without this registry), then lower case.
 // `fold` is every step but the last, for a match that must keep case (the funding claims check reads "AI" in capitals).
-const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu;
-const DASHES = /[\u058A\u05BE\u2010-\u2015\u2212\u2E3A\u2E3B\u301C\u30A0\uFE58\uFE63\uFF0D]/g;
-export const fold = (text: string): string => text.normalize("NFKC").replace(INVISIBLE, "").replace(DASHES, "-");
+export { fold };
 export const normalise = (text: string): string => fold(text).toLowerCase();
 
 // "text-back", "textback", "text_back", "text/back", "texted back", "texts back", "texting back", and "text" then up to three
