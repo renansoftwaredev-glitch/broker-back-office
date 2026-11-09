@@ -5,12 +5,12 @@ import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { caller, issueSigningHash, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
 import { bytea, putSealed, removeSigned } from "@/lib/signing/store";
-import { consentStep, signStep } from "@/lib/signing/steps";
+import { consentStep, portalDisclosure, signStep } from "@/lib/signing/steps";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { describeScope, linkNotFound, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
+import { describeScope, linkNotFound, linkReply, linkRoute, signedApplicationText, smallBody } from "@/lib/vault/link";
 import { newWrappedKey } from "@/lib/vault/server";
 
 export const maxDuration = 60; // composing, sealing, stamping and storing two PDFs
@@ -34,7 +34,7 @@ const WORDS: Record<string, string> = {
 };
 const refuse = (error: string, status: number) => linkReply({ error, message: WORDS[error] ?? WORDS.RETRY }, status);
 
-type Box = { id: number; kind: string; status: string; authorization_kind: string | null; scope: unknown };
+type Box = { id: number; kind: string; status: string; authorization_kind: string | null; scope: unknown; authorization_texts: { title: string; body: string } | null };
 type Signed = { request_id: number | null; signer_id?: number; email?: string; reused?: boolean };
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
 
@@ -43,7 +43,8 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 // "Origin: null" under its no-referrer policy, or none). Every check comes before any write, so a refusal changes nothing (no request, no
 // document, no token): the boxes, the e-records box (signing's own consent, DISCLOSURE_VERSION, the one e-records record), the name; then
 // link_application_sign without a document (hash first: an unsigned request of the same answers is reused, else the document is begun,
-// sealed and stored, then the request made, with no invite email). Then the permissions through link_authorize, a signer token the server
+// sealed and stored, then the request made, with no invite email). Then the exact text step 5 showed, kept with the request (Task F1-2f,
+// C441: link_application_text), then the permissions through link_authorize, a signer token the server
 // mints and never sends, logs or stores in the clear (its hash, 1 day: signing_issue_token's shortest, R2), and signing's own consent and
 // sign steps with it: the applicant never leaves the page, signing's done email sends the signed copy, and the link's application ends done
 // (the database's trigger). Answers { done: "signed" } or { error, message }.
@@ -61,12 +62,16 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (!name || name.length > 200 || CONTROL.test(name)) return refuse("NAME", 400);
     if (link.opportunityId === null) return refuse("CLOSED", 409); // EN674 M7: a link with no deal has no application to sign
 
-    const { data, error } = await db.select("document_requests", "id, kind, status, authorization_kind, scope").eq("link_id", link.linkId).in("kind", ["authorization", "application"]);
+    const { data, error } = await db
+      .select("document_requests", "id, kind, status, authorization_kind, scope, authorization_texts(title, body)")
+      .eq("link_id", link.linkId)
+      .in("kind", ["authorization", "application"]);
     if (error) throw failure("read the link's boxes", error.code);
     const boxes = ((data ?? []) as Box[]).filter((b) => b.kind === "authorization" && BOXES.includes(b.authorization_kind ?? ""));
     const ticked = new Set(parsed.data.requestIds);
     const needed = boxes.filter((b) => b.status === "needed");
-    if (needed.some((b) => !ticked.has(b.id) || !describeScope(b.scope, b.authorization_kind)) || [...ticked].some((id) => !boxes.some((b) => b.id === id))) {
+    // a box the page cannot say in full, or shows no words for (C441: its words are kept with the signature), is never signed with
+    if (needed.some((b) => !ticked.has(b.id) || !describeScope(b.scope, b.authorization_kind) || !b.authorization_texts) || [...ticked].some((id) => !boxes.some((b) => b.id === id))) {
       return refuse("BOXES", 400);
     }
 
@@ -89,6 +94,16 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       if (answer.error || made.reused) await removeSigned(db, admin, documentId);
       if (answer.error) return refused(answer.error);
     }
+
+    // C441: the exact text step 5 showed, kept for this request before any permission, consent or signature, so none stands without it
+    const disclosure = await portalDisclosure(db, link.business);
+    const lines = signedApplicationText(
+      doc.text,
+      needed.map((b) => ({ ...b.authorization_texts!, scope: describeScope(b.scope, b.authorization_kind)! })),
+      disclosure.lines,
+    );
+    const { error: keptError } = await db.rpc("link_application_text", { p_token_hash: tokenHash(token), p_request_id: made.request_id!, p_lines: lines });
+    if (keptError) throw failure("keep the text signed", keptError.code);
 
     const who = caller(request);
     for (const box of needed) {

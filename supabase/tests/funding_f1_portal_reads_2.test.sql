@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(29);
+select plan(31);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -18,7 +18,8 @@ end $$;
 -- What you signed can offer View on the application's card. Fixtures (superuser; rolled back at the end): agency 1 with owner M. Client F
 -- (funding) has the business funding pipeline and these contacts, each with an open deal and a live portal link asking the application
 -- (own hash 'own-<file>'):
---   dee: signs in this file through the portal's own steps (link_application_sign, then the text kept, then signed);
+--   dee: signs in this file through the portal's own steps (link_application_sign, then the text kept, then signed); she has a second
+--        file (Dee2) with its own link and request;
 --   ann: another applicant who signed with her own text (none of it is Dee's to read);
 --   kim: an application signed before this task (no text kept), and a second one whose signer is not her (never listed).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
@@ -34,6 +35,9 @@ insert into contacts (client_id, first_name, last_name, email)
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select k.client_id, p.id, s.id, k.id, k.first_name || '-file' from contacts k
   join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id;
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name) -- Dee's second funding file, with its own link
+  select k.client_id, p.id, s.id, k.id, 'Dee2-file' from contacts k
+  join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id where k.first_name = 'Dee';
 insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at, source)
   select o.client_id, o.contact_id, o.id, sha256(convert_to('own-' || o.name, 'UTF8')), now() + interval '14 days', now(), 'online_application'
   from opportunities o;
@@ -68,7 +72,8 @@ $$;
 set local role service_role;
 create temp table rq as
 select pg_temp.request('Dee-file', 'dee answers') as dee, pg_temp.request('Ann-file', 'ann answers') as ann,
-       pg_temp.request('Kim-file', 'kim answers') as kim, pg_temp.request('Kim-file', 'kim answers 2') as kim2;
+       pg_temp.request('Kim-file', 'kim answers') as kim, pg_temp.request('Kim-file', 'kim answers 2') as kim2,
+       pg_temp.request('Dee2-file', 'dee second file') as dee_other;
 reset role;
 grant select on rq to service_role;
 
@@ -95,6 +100,8 @@ select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['
 select throws_ok($$select pg_temp.keep('Never-file', (select dee from rq), array['x'])$$, '22023', 'link not found', 'a hash never issued is not found');
 select throws_ok($$select pg_temp.keep('Dee-file', (select ann from rq), array['x'])$$, '22023', 'not this link''s application to sign',
   'another applicant''s request is not this link''s');
+select throws_ok($$select pg_temp.keep('Dee-file', (select dee_other from rq), array['x'])$$, '22023', 'not this link''s application to sign',
+  'nor is the same applicant''s request on another file');
 select throws_ok($$select pg_temp.keep('Dee-file', null, array['x'])$$, '22023', 'not this link''s application to sign', 'nor is no request');
 select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array[]::text[])$$, '22023', 'not a text', 'an empty text is refused');
 select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['Legal name: Dee LLC', null])$$, '22023', 'not a text', 'so is a missing line');
@@ -103,6 +110,13 @@ select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['
 select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['SSN: 123-45-6789'])$$, 'CR020', null,
   '§13.4: an identity number is never kept (only the last 4 the document prints)');
 select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['Card 4111 1111 1111 1111'])$$, 'CR020', null, 'nor a card number');
+create temp table rq2 as select pg_temp.request('Dee-file', 'dee answers, an older try') as old;
+reset role;
+update signing_signers set status = 'expired' where request_id = (select old from rq2);
+update signing_requests set status = 'expired' where id = (select old from rq2);
+set local role service_role;
+select throws_ok($$select pg_temp.keep('Dee-file', (select old from rq2), array['x'])$$, '22023', 'not this link''s application to sign',
+  'nor is a request of this link no longer open (expired)');
 reset role;
 select is((select count(*)::int from private.funding_application_texts), 0, 'the refusals kept nothing');
 

@@ -99,6 +99,15 @@ export async function consentStep(db: ScopedDb, link: SigningLink, who: Caller):
   return error ? (signerCode(error) ?? "RETRY") : null;
 }
 
+/**
+ * The e-records disclosure the portal's step 5 shows and its consent records (C425; kept with the signed text, C441): its version and its
+ * lines for this business, with the reply-to address consentStep reads.
+ */
+export async function portalDisclosure(db: ScopedDb, business: string): Promise<{ version: number; lines: string[] }> {
+  const { replyTo } = await businessEmail(db);
+  return { version: DISCLOSURE_VERSION, lines: disclosureText({ name: business, replyTo }) };
+}
+
 export type SignInput = {
   name: string; // checked by the caller: 1 to 200 characters, no control character
   method: "typed" | "drawn";

@@ -475,7 +475,8 @@ test("the steps line: Agree counts only the boxes the client can agree to; Choos
   expect(stepsOf({ documents: [], authorizations: [given, blocked], offers: [] })).toEqual([agree(true)]);
   expect(stepsOf({ documents: [], authorizations: [{ ...given, done: false }, blocked], offers: [] })).toEqual([agree(false)]);
 
-  const offer = (id: number, choice: OfferView["choice"], expired = false): OfferView => ({ id, lender: `Lender ${id} (Demo)`, hasDisclosure: false, figures: [], choice, expired });
+  const none = { lenderFeesCents: null, payoffCents: null, termText: null, factorRate: null, aprBp: null, aprBasis: null, holdbackBp: null };
+  const offer = (id: number, choice: OfferView["choice"], expired = false): OfferView => ({ id, lender: `Lender ${id} (Demo)`, hasDisclosure: false, figures: [], stated: none, choice, expired });
   const offers = (list: OfferView[]) => stepsOf({ documents: [], authorizations: [], offers: list });
   expect(offers([offer(1, null)])).toEqual([choose(false)]);
   expect(offers([offer(1, "accepted"), offer(2, null)])).toEqual([choose(true)]); // chosen

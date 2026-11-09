@@ -8,7 +8,7 @@ import { loadFundingFooter } from "@/lib/funding/footer";
 import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { submissionEnded } from "@/lib/funding/missing";
-import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
+import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView, STATED_COLUMNS } from "@/lib/funding/offers";
 import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
 import { formatMoney } from "@/lib/format";
 import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
@@ -230,8 +230,8 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
   };
 }
 
-const OFFER_COLUMNS =
-  "id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name), opportunities!inner(contact_id))";
+// C445 (Task F1-2f): with F1-2b's figures as the lender states them (STATED_COLUMNS); never basis_amount_cents or a commission (money grant)
+const OFFER_COLUMNS = `id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, ${STATED_COLUMNS.join(", ")}, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name), opportunities!inner(contact_id))`;
 type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { status: string; lenders: { name: string } } };
 
 // The published offers of the deal that are still the client's to see, oldest first, in full: only while the deal is still the link's
@@ -321,6 +321,9 @@ export type PortalView = {
   // each document or condition the link asks: `lender` only once the contact authorized that lender (§13.5), `fromLender` either way
   items: { requestId: number; itemKey: string | null; dueOn: string | null; lender: string | null; fromLender: boolean }[];
   signed: { requestId: number; agreedAt: string; version: number; stoppedAt: string | null }[]; // each permission given on the link (What you signed); C440: when it stopped, null while in force
+  // C441 (Task F1-2f): each application the link's contact signed, oldest first, with the exact text kept at sign (View on What you signed's
+  // card), or null for one signed before that task (no View)
+  applications: { requestId: number; signedAt: string; text: string[] | null }[];
 };
 type OnRecord = { status: "granted" | "revoked"; since: string } | null;
 // Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
@@ -337,7 +340,8 @@ export type PortalFile = {
   itemsAcceptedAt: string | null; // every item on the link accepted: when the last one was
   fundedOn: string | null;
 };
-// link_portal_view's answer, as the migration builds it (20261108083845_funding_f1_held_read.sql; C440: 20261108235609_funding_f1_signed_stopped.sql)
+// link_portal_view's answer, as the migration builds it (20261108083845_funding_f1_held_read.sql; C440: 20261108235609_funding_f1_signed_stopped.sql;
+// C441: 20261109110024_funding_f1_signed_text.sql)
 type RawFile = Omit<PortalFile, "stageOrder" | "acceptedLender" | "firstSentAt" | "signedAt" | "itemsAcceptedAt" | "fundedOn"> & {
   stage_order: PortalFile["stageOrder"];
   accepted_lender: string | null;
@@ -355,6 +359,7 @@ type RawPortal = {
   file: RawFile | null;
   items: { request_id: number; item_key: string | null; due_on: string | null; lender: string | null; from_lender: boolean }[];
   signed: { request_id: number; agreed_at: string; version: number; stopped_at: string | null }[];
+  applications: { request_id: number; signed_at: string; text: string[] | null }[];
 };
 
 type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
@@ -441,7 +446,29 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     },
     items: (raw?.items ?? []).map((i) => ({ requestId: i.request_id, itemKey: i.item_key, dueOn: i.due_on, lender: i.lender, fromLender: i.from_lender })),
     signed: (raw?.signed ?? []).map((s) => ({ requestId: s.request_id, agreedAt: s.agreed_at, version: s.version, stoppedAt: s.stopped_at })),
+    applications: (raw?.applications ?? []).map((a) => ({ requestId: a.request_id, signedAt: a.signed_at, text: a.text })),
   };
+}
+
+/**
+ * C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the exact text step 5 shows, line by line, as the sign route keeps it with the
+ * signature (link_application_text): the application's own words as its PDF prints them (`document`: identity numbers only as their last 4),
+ * then each box ticked with it in its published words (a body's line breaks as lines; no blank line) and its scope in words, then the
+ * e-records box, What this means and the disclosure consentStep hashes, then the small print.
+ */
+export function signedApplicationText(document: string[], boxes: { title: string; body: string; scope: ScopeView }[], disclosure: string[]): string[] {
+  return [
+    ...document,
+    ...boxes.flatMap((box) => [
+      box.title,
+      ...box.body.split(/\r?\n/).filter((line) => line.trim() !== ""),
+      ...[...box.scope.details, ...box.scope.figures].map((line) => `${line.label}: ${line.value}`),
+    ]),
+    LINK_COPY.eRecords,
+    LINK_COPY.eRecordsMore,
+    ...disclosure,
+    LINK_COPY.smallPrint,
+  ];
 }
 
 // The answers of steps 2 and 3, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers.

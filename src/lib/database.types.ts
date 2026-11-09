@@ -5694,6 +5694,9 @@ isOneToOne: false
 "link_application_sign":
 { Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_sha256": string,"p_token_hash": string }; Returns: Json
                            },
+"link_application_text":
+{ Args: { "p_client_id": number,"p_lines": (string)[],"p_request_id": number,"p_token_hash": string }; Returns: undefined
+                           },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
                            },

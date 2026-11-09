@@ -91,25 +91,49 @@ export function comparisonRows(offers: OfferFigures[]): { label: string; values:
   ];
 }
 
+// C445 (Task F1-2f): F1-2b's figures as the lender states them (§17.6 R5), as the client may see them (§13.5), for the portal's offer cards
+// (F1-10): raw, never worked out, null when not stated. Never a commission or the offer's basis amount (money grant).
+export const STATED_COLUMNS = ["lender_fees_cents", "payoff_cents", "term_text", "factor_rate", "apr_bp", "apr_basis", "holdback_bp"] as const;
+type StatedRow = Partial<Pick<Tables<"offers">, (typeof STATED_COLUMNS)[number]>>;
+export type OfferStated = {
+  lenderFeesCents: number | null;
+  payoffCents: number | null;
+  termText: string | null;
+  factorRate: number | null;
+  aprBp: number | null;
+  aprBasis: "stated" | "estimate" | null; // as the lender's offer or disclosure says
+  holdbackBp: number | null;
+};
+
 // `expired`: past its expiry date in the client's time zone (fix round 1, M8): the page says so, and the link takes no choice on it.
 export type OfferView = {
   id: number;
   lender: string;
   hasDisclosure: boolean;
   figures: { label: string; value: string }[];
+  stated: OfferStated;
   choice: "accepted" | "declined" | null;
   expired: boolean;
 };
 
 // A published offer as the link page shows it.
 export function offerView(
-  o: OfferFigures & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null; expired: boolean },
+  o: OfferFigures & StatedRow & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null; expired: boolean },
 ): OfferView {
   return {
     id: o.id,
     lender: o.lender,
     hasDisclosure: o.disclosure_document_id !== null,
     figures: comparisonRows([o]).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
+    stated: {
+      lenderFeesCents: o.lender_fees_cents ?? null,
+      payoffCents: o.payoff_cents ?? null,
+      termText: o.term_text ?? null,
+      factorRate: o.factor_rate ?? null,
+      aprBp: o.apr_bp ?? null,
+      aprBasis: o.apr_basis === "stated" || o.apr_basis === "estimate" ? o.apr_basis : null,
+      holdbackBp: o.holdback_bp ?? null,
+    },
     choice: o.client_choice === "accepted" || o.client_choice === "declined" ? o.client_choice : null,
     expired: o.expired,
   };
