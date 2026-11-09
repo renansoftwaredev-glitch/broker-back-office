@@ -261,5 +261,72 @@ fast-forwarded from 6eac5f91 to 6d150e0e (no force). Package: `task-f1-2b-packag
 - **The two spec failures, ruled on by you.** Neither failure ran a test of the change: the first stopped in global setup, the second on
   the missing pack seed. Read literally, EN704's "fails alone twice" is met. I rerun after fixing my setup instead of stopping.
 - **FN010** is a new code; FN009 was skipped on purpose (see I2). The spec's §18.4 table does not list it yet.
-- **I1, one chain at a time.** A newer one-item approval's reminders give way only while the older chain still has queued rows. After the
-  older chain's last reminder, the newer one's later reminders go, so the client is never left with no reminder.
+- **I1, no item without a chain** (corrected in fix round 2, RR-M2: "one chain at a time" was wrong for lists that overlap). A newer one-item
+  approval's reminders give way only while the older chain still has queued rows. After the older chain's last reminder, the newer one's
+  later reminders go, so the client is never left with no reminder. Two lists that overlap, neither containing the other, both run and may
+  both remind about the shared item. Since fix round 2 the rule applies per link, and only to a live chain.
+
+## Fix round 2 (EN706)
+
+From `task-f1-2b-rereview.md`. One new migration, `20261109030309_funding_f1_stips_fix_2.sql` (from `migration new`); the committed
+migrations are untouched. It re-creates `client_message_items` and `client_message_approve` from their newest bodies (20261109020516),
+with every guard kept. The new head is 250bd243 (the controller's ledger commit on top of my 860cd57b). `origin/feat/lane1-f1-2b` was
+fast-forwarded from 6d150e0e to 250bd243 (no force). Package: `task-f1-2b-package-fix-2.diff` (`git diff 68c2188e..HEAD`, minus
+`.superpowers` and `.claude`): 2 files, +348.
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| 16e0a986 | test(funding): F1-2b fix round 2 failing tests (EN706) |
+| 860cd57b | fix(funding): F1-2b fix round 2 (EN706): chains per link, give way only to a live chain |
+
+### Findings
+
+| Finding | Closed | How |
+|---|---|---|
+| RR-I1 | Yes | The cover rule compares messages on the same link only: `n.link_id = m.link_id` in the replaced test and `o.link_id = m.link_id` in the give-way test. "Every item" means every item on its own link. pgTAP (new `funding_f1_stips_fix2.test.sql`): bank statements by name on the older link, then "every item" on the newer; the other order; and two title-only stips on two links. Each chain keeps its own item, and none is replaced or gives way. One killed mutant for each link condition (G1, G2). Offers were not made deal-wide (the reviewer's optional point). |
+| RR-M1 | Yes | A reminder gives way only to an older chain that is still live: a queued row, and no newer, not cancelled approval on its link covers it. pgTAP covers the reviewer's three-approval case: A {bank, owner} with reminders; B the same again without reminders, so A is replaced, and B's email is sent; then C {bank} with reminders. C's reminders all go. Killed mutant G3. |
+| RR-M2 | Yes (accepted, no logic change) | The code comment in the new migration now says what holds. Two overlapping lists (neither containing the other) both run and may both remind about the shared item; no item is left without a chain. The report's wording below says the same. My fix round 1 note ("one chain at a time") was wrong for overlapping lists. |
+| RR-M3 | Yes | For "every item", the approval takes the newest open link that asks for an item and still waits for one (`private.client_message_link_waits`, new). "The client already sent everything" is raised only when open links ask for items but none of them waits; with no link asking at all it stays FN010. Naming items keeps today's rule: the newest open link that asks for them all, and "already sent" if none of them waits there. pgTAP: the reviewer's case (the newer link's owner ID received, the older link's bank statements needed) puts "every item" on the older link, and its email asks for the bank statements; once those arrive too, it is refused. Killed mutants G4 (the wait condition) and G5 (the every-item "already sent" branch). |
+
+### Failing first
+
+- **`funding_f1_stips_fix2`:** 5 passed, 4 failed (2, 4, 7, 9). The RR-M3 approval was refused with "already sent", which aborted the file
+  before its last 4 cases.
+
+### After the fix
+
+- **pgTAP:** `funding_f1_stips_fix2` 13/13, `funding_f1_stips_fix` 24/24, `funding_f1_stips` 77/77, `funding_f1_reads` 64/64.
+- **Types:** unchanged.
+- **TypeScript:** no change.
+
+### Mutants
+
+- **SQL: 68 of 70 killed**, every mutant re-run with approve and items pointed at round 2's bodies. That is the first review's S and C
+  mutants, fix round 1's F1 to F19, and round 2's G1 to G5 (G4 by an abort: "every item" is refused where it should go).
+- **Two equivalent survivors:**
+  - **S4** (approve's own MFA check): `accessible_client_ids` already requires aal2.
+  - **F4** (dropping "strictly broader" from the give-way test): now equivalent. If the newer message covers the older one, the newer is a
+    not cancelled approval on the same link that covers the older, so RR-M1's liveness rule already says the older is not live. I left
+    the clause in place.
+- **TypeScript:** not re-run, since nothing changed (fix round 1: 37 of 37).
+
+### Scoped gate
+
+- **db reset of lane 1 (03:06Z), then `seed:packs`** (14 packs).
+- **test:db, 24 files, 1,704 tests: PASS.** Every funding, money, lender and client-message pgTAP file (now including
+  `funding_f1_stips_fix2`), plus access, document_links, link_tokens, rls, schema and sensitive_guard.
+- **Typecheck** clean (`.next` cleared). **Lint:** 0 errors (the 2 warnings are in ledger mock files). **gen:types:** no change.
+- **Under the lock, held without a gap from 03:08:20Z to 03:14:04Z as "lane1 F1-2b fix 2":**
+  - **Whole unit suite, once:** 425 files, **9,858 of 9,858 passed**.
+  - **Integration, the 12 files:** **104 of 104 passed**.
+  - **`submissions.spec.ts` alone, `--workers=1`** (after `.next` cleared, port 3100 free and packs seeded): **12 passed (2.7 min)**, on
+    the first run.
+- **Flakes:** none. No screenshot changed.
+
+### The cover rule, as it now stands (for the controller)
+
+On one link, a newer approval that covers a chain replaces it, and a reminder gives way to an older live chain that covers it more broadly.
+So an item covered by a broader chain is not asked twice. Two lists that overlap both run. No item on any link is ever left without a
+chain, and a chain on one link never affects another link's chain.
