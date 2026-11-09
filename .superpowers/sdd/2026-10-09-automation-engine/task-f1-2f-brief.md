@@ -55,3 +55,7 @@ as in `LEDGER\task-f1-2d-brief.md`'s "Extras at dispatch".
   fails if a server-only list reaches a client module.
 - **C450:** `intakePage` returns the business phone (when set), so "Too many tries" can say "call us at (phone)" per §11.5; lane 2
   uses it later.
+- **C452 (from F1-4's re-review N2):** step 2 sends the page's own record for a question with no held box, so an opt-out made elsewhere
+  while the page is open (the unsubscribe link, another tab, staff) can be granted again by step 2's save. `link_preferences_set`
+  takes null as "leave as it is"; pgTAP for an opt-out made between page load and save. Lane 2's one-line follow-up (send null for a
+  question the applicant did not touch) goes with F1-10.

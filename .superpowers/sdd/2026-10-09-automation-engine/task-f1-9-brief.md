@@ -53,3 +53,14 @@ green; the WHOLE unit suite once and funding-hq, funding-money, navigation and h
 commits, report (`task-f1-9-report.md`, `task-f1-9-package.diff`): exactly as in `LEDGER\task-f1-5-brief.md`'s "Extras at dispatch".
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added (C451, lane 2's own test file):** `tests/unit/funding/statement-scan.test.ts`'s timing checks ("a small file whose stream inflates
+to 512 MB is refused quickly" at 5,000 ms, "where the worker cannot report its memory…" at 10,000 ms, "the file was changed after it was
+made") time out in nearly every whole unit run under game load (EN688) and pass alone. Make them load-proof without making them
+meaningless: assert the refusal and its reason, and bound time by a generous limit (or by bytes read / memory reached) that a loaded
+machine meets; keep one check that a runaway stream is stopped. Its own commit.
+
+**Added (C453, from F1-4's re-review N3):** the staff form `FUND/apply` (F1-4) stops on a client's own required custom field after the
+company is saved: the refusal marks no field and leaves an orphan company. F1-9's New deal is the first link to that form, so fix it
+here: ask the client's required custom fields on the staff form (or validate them before anything is saved), with the error tied to the
+field; a test for a client with one required custom field.
