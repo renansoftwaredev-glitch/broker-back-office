@@ -85,3 +85,11 @@ test("where: the deal for a document on a deal, else the contact, else the busin
 test("every word the screen adds passes the claims check", () => {
   expect(claimProblems(Object.values(ACCESS_WORDS).join("\n"))).toEqual([]);
 });
+
+// Task F1-3b fix round 1 (EN716, M1): the reader's read of a file a person asked for, in plain words that name no AI, tool or vendor
+test("a statement read (machine_read) shows in plain words", () => {
+  const read = words({ action: "machine_read" });
+  expect(read.action).toBe("Statement read");
+  expect(read.reason).toBe("Review");
+  expect(claimProblems(read.action)).toEqual([]);
+});

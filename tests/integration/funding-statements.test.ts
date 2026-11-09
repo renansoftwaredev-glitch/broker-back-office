@@ -248,7 +248,9 @@ test("a confirm waits for a save of the same deal in flight, then is refused wit
   }
   expect(held).toBe(1);
   const proposed = proposeFigures(await dealPeriods(admin, dealId)).figures.nsfs_90d.value!;
+  const started = Date.now();
   expect(await confirmStatementFigure({ opportunity_id: dealId, key: "nsfs_90d", value: proposed, note: "", seen_at: seenAt })).toEqual({ ok: false, error: CODE_MESSAGES.FN008 });
+  expect(Date.now() - started).toBeGreaterThan(1_000); // it waited for the save (a confirm that starts after the save ends proves nothing)
   await save;
   expect((await reads(dealId)).map((r) => r.status)).toEqual(["read", "read"]);
 }, 40_000);
@@ -333,4 +335,67 @@ test("Read again discards the earlier read first (its summaries gone), then queu
   const [, second] = await reads(dealId);
   expect(await discardStatementRead({ read_id: second!.id })).toEqual({ ok: true, data: { discarded: true } });
   expect((await reads(dealId)).map((r) => r.status)).toEqual(["discarded", "discarded"]);
+});
+
+// Fix round 1 (EN716, I1): Read again asks for the new read first, and discards the earlier read only when the answer is "already read". A
+// refusal leaves the earlier read, its periods and its flags as they were.
+test("a refused Read again keeps the earlier read: a stale code, the monthly limit, 12 reads in 30 days, no lender hub", async () => {
+  const dealId = await deal("Bakery again");
+  const owner = await freshOwner();
+  const doc = await upload(owner, dealId, "doctored.pdf");
+  as(await freshOwner());
+  await readStatements({ opportunity_id: dealId });
+  expect((await worker()).status).toBe(200);
+  const [first] = await reads(dealId);
+  const earlier = async () => ({
+    status: (await reads(dealId)).find((r) => r.id === first!.id)!.status,
+    periods: ok(await admin.from("statement_periods").select("id").eq("read_id", first!.id), "read the periods").length,
+    flags: ok(await admin.from("statement_flags").select("id").eq("read_id", first!.id), "read the flags").length,
+  });
+  const saved = await earlier();
+  expect(saved.status).toBe("read");
+  expect(saved.periods).toBeGreaterThan(0);
+  expect(saved.flags).toBeGreaterThan(0);
+
+  // a sign-in code older than 5 minutes: the database answers STEP_UP (supabase/tests/funding_statements_fix.test.sql); here a session
+  // that gets that answer, so only the action's order is tested
+  const fresh = await freshOwner();
+  session.client = new Proxy(fresh.client, {
+    get: (target, prop) =>
+      prop === "rpc"
+        ? (name: string, args: unknown) =>
+            name === "statement_read_request" ? Promise.resolve({ data: { ok: false, code: "STEP_UP" }, error: null }) : target.rpc(name as never, args as never)
+        : Reflect.get(target, prop),
+  });
+  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: true, data: { stepUp: true } });
+  expect(await earlier()).toEqual(saved);
+
+  // the month's AI limit (FN005)
+  as(fresh);
+  superuserExec(`insert into public.ai_usage (client_id, month, cost_microcents, calls) values (${clientId}, private.usage_month(${clientId}), 2000000000, 1)
+                 on conflict (client_id, month) do update set cost_microcents = 2000000000`);
+  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: false, error: CODE_MESSAGES.FN005 });
+  expect(await earlier()).toEqual(saved);
+  superuserExec(`update public.ai_usage set cost_microcents = 0 where client_id = ${clientId}`);
+
+  // 12 reads of the file in 30 days, the earlier one among them (FN007)
+  superuserExec(`insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, discarded_at, requested_at)
+                 select ${clientId}, ${dealId}, ${doc}, 'discarded', now(), now() - interval '1 day' from generate_series(1, 11)`);
+  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: false, error: CODE_MESSAGES.FN007 });
+  expect(await earlier()).toEqual(saved);
+  superuserExec(`delete from public.statement_reads where vault_document_id = ${doc} and status = 'discarded'`);
+
+  // the lender hub turned off (PL001)
+  ok(await admin.from("client_plans").update({ internal: false }).eq("client_id", clientId).select("client_id"), "turn the lender hub off");
+  try {
+    expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: false, error: CODE_MESSAGES.PL001 });
+    expect(await earlier()).toEqual(saved);
+  } finally {
+    ok(await admin.from("client_plans").update({ internal: true }).eq("client_id", clientId).select("client_id"), "turn the lender hub on");
+  }
+
+  // nothing in the way: the earlier read is discarded, then the file queued again
+  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: true, data: { queued: 1 } });
+  expect(await earlier()).toEqual({ status: "discarded", periods: 0, flags: 0 });
+  expect((await reads(dealId)).map((r) => [r.vault_document_id, r.status])).toEqual([[doc, "discarded"], [doc, "queued"]]);
 });
