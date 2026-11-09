@@ -45,7 +45,7 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
           {
             label: "Funding",
             items: [
-              { href: `${base}/funding`, label: "Funding HQ", icon: ChartNoAxesCombined },
+              { href: `${base}/funding`, label: "Funding HQ", icon: ChartNoAxesCombined, also: [`${base}/funding/apply`] }, // F1-4: New application
               { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, below: true, module: "lender_hub" as const },
               { href: `${base}/funding/programs`, label: "Programs", icon: Compass, below: true, module: "lender_hub" as const },
               { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, below: true, module: "lender_hub" as const },

@@ -226,7 +226,7 @@ export const LINK_COPY = {
   sendFailed: "Your answers were not sent. Please try again.",
   checkEmailTitle: "Check your email",
   checkEmailBody: "If we can continue your application, a link is on its way. It can take a few minutes, and it may land in spam.",
-  tooMany: "Too many tries. Please call us at {phone}.",
+  tooMany: "Too many tries. Please try again in an hour, or call us at the number below.",
   tooManyLater: "Too many tries. Please try again in an hour.",
   saveLater: "Save and finish later",
   saveLaterHint: "Your answers are saved each time you choose Continue.",

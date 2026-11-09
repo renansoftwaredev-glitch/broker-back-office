@@ -7,22 +7,19 @@ import { textOf } from "../actions/fake-supabase";
 
 // The public page of the online application, /apply/<booking slug> (Task F1-4, funding spec §11.1, §11.4, §11.5, §17.4, §20; EN662, C417,
 // EN673 (5)): the intro and step 1 with one submit and no Save and finish later; "Check your email" for every submit, the same words
-// whatever happened; too many tries; a page that is not a funding client's is the 404. The intake reads are lane 1's, stood in for here.
-const reads = vi.hoisted(() => ({ page: true as boolean, phone: "+13125550100" as string | null }));
+// whatever happened; too many tries; a page that is not a funding client's is the 404. The intake reads are lane 1's, stood in for here: the
+// page reads nothing else (no service-role client, tests/unit/admin-client-guard.test.ts).
+const reads = vi.hoisted(() => ({ page: true as boolean, footer: "Trifecta Funding LLC · 1 Main St, Chicago, IL 60601 · (312) 555-0100" as string | null }));
 vi.mock("@/lib/funding/intake-server", () => ({
   intakePage: async () =>
     reads.page
       ? {
           business: "Trifecta Funding",
           summary: { lenders: 0, minMonths: null, maxMinMonths: null, minMonthlyRevenueCents: null, minScore: null, minMaxPositions: null, excludedStates: [], excludedIndustries: [] },
-          footer: "Trifecta Funding LLC · 1 Main St, Chicago, IL 60601 · (312) 555-0100",
+          footer: reads.footer,
         }
       : null,
 }));
-vi.mock("@/lib/supabase/admin", () => {
-  const chain = { select: () => chain, eq: () => chain, order: () => chain, maybeSingle: async () => ({ data: { locations: [{ phone: reads.phone }] }, error: null }) };
-  return { createAdminSupabase: () => ({ from: () => chain }) };
-});
 vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
@@ -37,7 +34,7 @@ const render = async (query: Record<string, string> = {}) =>
 
 beforeEach(() => {
   reads.page = true;
-  reads.phone = "+13125550100";
+  reads.footer = "Trifecta Funding LLC · 1 Main St, Chicago, IL 60601 · (312) 555-0100";
 });
 
 test("the intro in §20's words, then step 1 About you: one form that posts to the send route, with its fields and the two optional boxes", async () => {
@@ -86,12 +83,15 @@ test("EN662, EN673 (5): after any submit the page says only Check your email, in
   expect(html).not.toContain("/d/");
 });
 
-test("§11.5: past the limit, too many tries and the number to call; with no number, try again later", async () => {
-  expect(textOf(await render({ busy: "1" }))).toContain("Too many tries. Please call us at (312) 555-0100.");
-  reads.phone = null;
+test("§11.5: past the limit, too many tries and the number to call, which is the footer's; with no footer, try again later", async () => {
   const text = textOf(await render({ busy: "1" }));
-  expect(text).toContain("Too many tries. Please try again in an hour.");
-  expect(text).not.toContain("Check your email");
+  expect(text).toContain("Too many tries. Please try again in an hour, or call us at the number below.");
+  expect(text).toContain("(312) 555-0100");
+  reads.footer = null;
+  const none = textOf(await render({ busy: "1" }));
+  expect(none).toContain("Too many tries. Please try again in an hour.");
+  expect(none).not.toContain("call us");
+  expect(none).not.toContain("Check your email");
 });
 
 test("a page that is not a funding client's is the 404", async () => {

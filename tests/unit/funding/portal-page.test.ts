@@ -36,8 +36,15 @@ vi.mock("@/lib/supabase/admin", () => {
 });
 const SUMMARY = vi.hoisted(() => ({ lenders: 1, minMonths: 6, maxMinMonths: 6, minMonthlyRevenueCents: null, minScore: null, minMaxPositions: null, excludedStates: [], excludedIndustries: [] }));
 vi.mock("@/lib/funding/intake-server", () => ({ intakePage: async (slug: string) => (slug === "example-plumbing" ? { business: "Example Plumbing", summary: SUMMARY, footer: null } : null) }));
-vi.mock("@/lib/signing/mail", () => ({ businessEmail: async () => ({ sender: null, replyTo: "office@example.com" }) }));
-vi.mock("@/lib/sync/scoped-db", () => ({ scopedDb: () => ({}) }));
+// the client's email connection, which names the reply-to address in the e-records disclosure (C425)
+vi.mock("@/lib/sync/scoped-db", () => {
+  const rows: Record<string, unknown> = { messaging_settings: { email_provider: "resend" }, connections: { status: "connected", account_ref: "office@example.com" } };
+  const select = (table: string) => {
+    const chain = { eq: () => chain, maybeSingle: async () => ({ data: rows[table] ?? null, error: null }) };
+    return chain;
+  };
+  return { scopedDb: () => ({ select }) };
+});
 vi.mock("@/lib/vault/link", () => ({
   resolveDocumentLink: async () => ({ linkId: 1, clientId: 7, contactId: 3, opportunityId: 5, business: "Example Plumbing", timeZone: "America/Chicago" }),
   linkView: async () => ({ business: "Example Plumbing", documents: reads.documents, authorizations: reads.authorizations, offers: [] }),

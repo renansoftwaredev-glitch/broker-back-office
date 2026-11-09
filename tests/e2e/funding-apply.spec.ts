@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
@@ -298,8 +299,14 @@ test.describe.serial("the online application", () => {
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.getByText("Tick the box to agree to use electronic records and signatures for this application.")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await page.getByRole("checkbox", { name: "I agree to use electronic records and signatures for this application." }).check();
+    const shown = await page.locator("#sign-disclosure li").allTextContents();
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
+    // C425: the lines the page showed are the ones signing recorded the consent to (their SHA-256), the reply-to address included
+    expect(shown.join(" ")).toContain(`reply to office@${DOMAIN}`);
+    expect(localQuery(`select detail ->> 'disclosure_sha256' as sha from public.signing_events where client_id = ${clientId} and kind = 'consented'`)).toEqual([
+      { sha: createHash("sha256").update(shown.join("\n"), "utf8").digest("hex") },
+    ]);
     expect(
       localQuery(
         `select r.status from public.document_requests r join public.document_links l on l.id = r.link_id join public.contacts c on c.id = l.contact_id
