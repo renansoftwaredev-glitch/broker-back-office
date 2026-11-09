@@ -14,7 +14,25 @@ export type Ask =
   | { kind: "stip"; stipId: number }
   | { kind: "document"; key: string; title: string; class: VaultClass }
   | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string };
-export type BandCard = { id: string; title: string; line: string; ask: Ask | null };
+// `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link)
+export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null };
+// Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
+// email that counts them ("5 of 5"); never one link and one email chain per item
+export type AskAll = { documents: { key: string; title: string; class: VaultClass }[] };
+
+const GIVEN = ["received", "accepted", "done"];
+type LinkRow = { state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
+/**
+ * The requests the band and missingItems read (fix round 1, EN729, I2): every request of an open link; on a link turned off or expired,
+ * only the ones received, accepted or given, which are on the deal wherever they sit. One still waiting there is not asked any more: no
+ * Remind can reach it (the approval needs an open link that asks), so the item goes back to not asked and is asked again on a new link.
+ */
+export const bandRequests = (links: LinkRow[]): BandRequest[] =>
+  links.flatMap((l) =>
+    l.document_requests
+      .filter((q) => l.state === "active" || GIVEN.includes(q.status))
+      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null })),
+  );
 
 const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 const forWhom = (askedBy: (string | null)[]) => {
@@ -23,7 +41,11 @@ const forWhom = (askedBy: (string | null)[]) => {
 };
 
 /** The band's heading and one card per item still missing (received ones too: a person accepts them); null when nothing is missing. */
-export function missingBand(i: { first: string; missing: WantedItem[]; requests: BandRequest[]; stips: BandStip[]; timeZone: string; canAsk: boolean }): { heading: string; cards: BandCard[] } | null {
+export function missingBand(i: { first: string; missing: WantedItem[]; requests: BandRequest[]; stips: BandStip[]; timeZone: string; canAsk: boolean }): {
+  heading: string;
+  cards: BandCard[];
+  askAll: AskAll | null;
+} | null {
   if (i.missing.length === 0) return null;
   const day = (iso: string) => dayWords(localDate(new Date(iso), i.timeZone));
   const parts = forWhom(i.missing.flatMap((m) => m.askedBy));
@@ -33,7 +55,7 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     const stips = i.stips.filter((s) => (item.stipId !== null ? s.id === item.stipId : s.itemKey === item.key));
     // the requests that are this item's, as missing.ts matches them: a title-only stip by its own id, else by key or by its stips
     const mine = i.requests.filter((r) => (item.stipId !== null ? r.stipId === item.stipId : r.itemKey === item.key || (r.stipId !== null && stips.some((s) => s.id === r.stipId))));
-    const firstAsked = mine.map((r) => r.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    const firstAsked = mine.flatMap((r) => (r.createdAt ? [r.createdAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
     const lastIn = mine.flatMap((r) => (r.status === "received" && r.receivedAt ? [r.receivedAt] : [])).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
     const who = `for ${list(forWhom(item.askedBy))}`;
     const due = item.dueOn ? [`due ${dayWords(item.dueOn)}`] : [];
@@ -62,9 +84,16 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
             : known?.class // never the identity numbers: they have no class, and a staff link never asks for them
               ? { kind: "document", key: item.key, title: item.title, class: known.class }
               : null;
-    return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask };
+    const note = ask?.kind === "remind" && ask.key === "other" ? "The email lists every open item from the lender on the link." : null;
+    return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note };
   });
-  return { heading, cards };
+  // the catalogue items are asked all together (I3): their cards hold no button of their own
+  const documents = cards.flatMap((c) => (c.ask?.kind === "document" ? [{ key: c.ask.key, title: c.ask.title, class: c.ask.class }] : []));
+  return {
+    heading,
+    cards: cards.map((c) => (c.ask?.kind === "document" ? { ...c, ask: null } : c)),
+    askAll: documents.length > 0 ? { documents } : null,
+  };
 }
 
 // ---------------------------------------------------------------- Cancel reminders

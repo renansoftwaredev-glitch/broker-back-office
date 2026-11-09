@@ -133,6 +133,8 @@ test("the agreed fee: the contact's newest fee terms in force, on any deal", () 
   const newerOtherDeal = grant(2, "2026-10-05T15:00:00Z", { fee_cents: 150_000 }, { opportunity_id: 2 });
   expect(agreedFeeScope([older, newerOtherDeal])).toEqual({ fee_cents: 150_000 });
   const revoked = { ...newerOtherDeal, id: 3, status: "revoked", revokes_id: 2, captured_at: "2026-10-06T15:00:00Z", scope: {} };
-  expect(agreedFeeScope([older, newerOtherDeal, revoked])).toEqual({ fee_bp: 300, fee_basis: "funded_amount" });
+  // FR25: a revocation withdraws every earlier grant of its kind for the contact; a grant after it counts again
+  expect(agreedFeeScope([older, newerOtherDeal, revoked])).toBeNull();
+  expect(agreedFeeScope([older, newerOtherDeal, revoked, grant(4, "2026-10-07T15:00:00Z", { fee_bp: 250, fee_basis: "net_disbursed" })])).toEqual({ fee_bp: 250, fee_basis: "net_disbursed" });
   expect(agreedFeeScope([{ ...older, kind: "data_sharing" }])).toBeNull();
 });

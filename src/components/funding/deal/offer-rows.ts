@@ -1,6 +1,7 @@
 // An offer card's rows on the funding deal page (F1-6b, spec §17.1 phase 5, §17.6 R5, R6, §18.2): each figure as the lender states it, a
 // number over the lender's own words ("as stated", M9), the total cost computed with its cost per $1, one line for what the lender leaves
 // out, and for money-grant holders only the fee as agreed and the commission estimate (the view leaves both out for anyone else). Pure.
+import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
 import { feeCents } from "@/lib/funding/money";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { commissionEstimate, computedTotalCost, costPerDollar, numberOverText, type OfferFigures } from "@/lib/funding/offers";
@@ -61,6 +62,15 @@ export function feeTerms(scope: unknown): FeeTerms | null {
   if (Number.isSafeInteger(amount) && (amount as number) >= 0 && bp === undefined && basis === undefined) return { cents: amount as number };
   if (Number.isSafeInteger(bp) && (bp as number) >= 0 && (bp as number) <= 5000 && (basis === "funded_amount" || basis === "net_disbursed")) return { bp: bp as number, basis };
   return null;
+}
+
+/**
+ * The fee terms Mark funded bills (fix round 1, M7): private.authorization_in_force's pick, the contact's newest fee terms grant in force
+ * on any of its deals (captured last, then the higher id); null when none is.
+ */
+export function agreedFeeScope(rows: (AuthorizationRow & { scope: unknown })[]): unknown {
+  const live = rows.filter((a) => a.kind === "fee_terms" && inForce(a, rows));
+  return live.sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at) || b.id - a.id)[0]?.scope ?? null;
 }
 
 /** "Our fee, as agreed": the agreed fee worked out on this offer (a percent of its amount, or of what it pays out), or the amount agreed. */

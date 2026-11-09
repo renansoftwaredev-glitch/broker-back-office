@@ -9,7 +9,7 @@
 //   their windows (D49), and the flags across files;
 // - readFailureWords: the plain words for a 413 or a PDF too dense to read.
 import type { ReadPeriod, StatementAnswer } from "@/lib/ai/statement";
-import { CODE_MESSAGES } from "@/lib/actions/common";
+import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): keep this file out of client components
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { DAY_MS } from "@/lib/time";

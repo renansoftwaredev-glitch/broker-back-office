@@ -202,7 +202,11 @@ function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityI
     setError(null);
     try {
       const done = await confirmStatementFigure({ opportunity_id: opportunityId, key: n.key, value, note, seen_at: seenAt! });
-      if (!done.ok) return setError(done.fieldErrors?.value ?? done.error);
+      if (!done.ok) {
+        setError(done.fieldErrors?.value ?? done.error);
+        router.refresh(); // FN008: the page loads the new number and its time, so the next press can work (fix round 1, M3)
+        return;
+      }
       setCorrecting(false);
       router.refresh();
     } catch {

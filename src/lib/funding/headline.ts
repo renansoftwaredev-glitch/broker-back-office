@@ -18,7 +18,9 @@ export type HeadlineOffer = {
 
 // The reader's numbers for the headline and the route (F1-6b): statements on the deal not read, numbers with a proposal still to check (or
 // changed since confirmed), numbers confirmed, whether any read proposed numbers, and the "Check this" flags.
-export type ReaderFacts = { unread: number; toCheck: number; confirmed: number; proposed: boolean; flags: number };
+// Fix round 1 (M4, concern 4): `toCheck` is every number not confirmed, `toType` those with no number from the statements; `flags` the ones
+// nobody has looked at since the last confirmation.
+export type ReaderFacts = { unread: number; toCheck: number; toType: number; confirmed: number; proposed: boolean; flags: number };
 
 export type HeadlineFacts = {
   phase: Phase | null; // dealPhase; null: lost
@@ -151,7 +153,10 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   if (f.phase === "review") {
     if (f.statements?.proposed)
       return f.statements.toCheck > 0
-        ? [["Statements read.", `Confirm ${counted(f.statements.toCheck, "number")} next.`], [{ key: "review", label: "Review the numbers" }]]
+        ? [
+            ["Statements read.", `${f.statements.toCheck === f.statements.toType ? "Type" : "Confirm"} ${counted(f.statements.toCheck, "number")} next.`],
+            [{ key: "review", label: "Review the numbers" }],
+          ]
         : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
     if (f.numbers === null) return [["Readiness review.", "Work through the checklist next."], [{ key: "review", label: "Open the checklist" }]];
     const left = f.numbers.total - f.numbers.typed;

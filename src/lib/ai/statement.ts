@@ -207,9 +207,11 @@ export function timeoutUsage(pageCount: number, model: StatementModel = STATEMEN
 }
 
 // F1-6b C456 (the F1-3b review's M4): a connection that never opened reached no one, so nothing is billed and no estimate is added (an
-// outage cannot use up the monthly limit): refused, no such host, the name not resolved, unreachable, or the connect itself timing out.
-// The codes are Node's and undici's, found anywhere down the error's causes (the SDK wraps fetch's "fetch failed").
-const NEVER_OPENED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+// outage cannot use up the monthly limit): refused, no such host, the name not resolved, or unreachable. The codes are Node's, found
+// anywhere down the error's causes (the SDK wraps fetch's "fetch failed").
+// shortcut: a connect timeout still charges the estimate (the SDK throws it as APIConnectionTimeoutError and drops its cause, fix round 1
+// M1); upgrade with our own fetch or dispatcher if outages eat the limit
+const NEVER_OPENED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
 function neverOpened(error: unknown): boolean {
   for (let e = error, depth = 0; typeof e === "object" && e !== null && depth < 5; e = (e as { cause?: unknown }).cause, depth += 1) {
     const code = (e as { code?: unknown }).code;

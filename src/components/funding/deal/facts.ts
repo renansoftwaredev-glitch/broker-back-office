@@ -88,8 +88,8 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
         requests: asked,
         submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
       }),
-      // F1-6b (§17.0): a number to check, or a flag while the six are not all confirmed (a person who confirmed them all has looked)
-      review: i.statements !== null && (i.statements.toCheck > 0 || (i.statements.flags > 0 && i.statements.confirmed < 6)),
+      // F1-6b (§17.0): a number to check, or a flag nobody has looked at since the last confirmation (fix round 1, concern 4)
+      review: i.statements !== null && (i.statements.toCheck > 0 || i.statements.flags > 0),
     },
     facts: {
       stageName: i.stage.name,

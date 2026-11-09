@@ -2,12 +2,12 @@ import { Banknote, CircleCheck, ClipboardCheck, FileSignature, Hourglass, Mail }
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { type Activity, Details } from "@/components/contact-sections";
-import { type AppRequest, applicationSignedAt, leftLive, missingBand, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
+import { type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBand, type WaitingRow, waitingApprovals } from "@/components/funding/deal/band";
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
 import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
 import { MissingBand } from "@/components/funding/deal/missing-band";
 import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms } from "@/components/funding/deal/offer-rows";
-import { type ConfirmRow, type FlagRow, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+import { type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
 import { ReviewPanel } from "@/components/funding/deal/review-panel";
 import { FileSoFar } from "@/components/funding/deal/file-so-far";
 import { FundingDeal, type PhaseView } from "@/components/funding/deal/funding-deal";
@@ -140,9 +140,9 @@ export function FundingDealView(p: {
   const lenderName = (id: number) => p.lenders.find((l) => l.id === id)?.name ?? "A lender";
 
   const x = p.funding;
-  const contactFirst = first;
-  // F1-6b (§14.3): what the file needs, as the portal reads it: the product's items, each live lender's required items and every open stip
-  const linkRequests = p.links.filter((l) => l.state !== "off").flatMap((l) => l.document_requests);
+  // F1-6b (§14.3): what the file needs, as the portal reads it: the product's items, each live lender's required items and every open stip.
+  // Fix round 1 (EN729, I2): from every link of the deal, a request still waiting only on an open link (bandRequests).
+  const asked = bandRequests(p.links);
   const wanted = missingItems({
     product: typeof custom.product === "string" ? custom.product : null,
     submissions: p.submissions.map((s) => ({
@@ -152,12 +152,12 @@ export function FundingDealView(p: {
       requiredItems: (p.lenders.find((l) => l.id === s.lender_id)?.criteria ?? []).filter((c) => c.product === s.product).flatMap((c) => c.required_items),
     })),
     stips: (x?.stips ?? []).map((t) => ({ id: t.id, submissionId: t.submission_id, itemKey: t.item_key, title: t.title, phase: t.phase === "funding" ? "funding" : "underwriting", dueOn: t.due_on, status: t.status })),
-    requests: linkRequests.map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status })),
+    requests: asked,
   });
   const band = missingBand({
-    first: contactFirst,
+    first,
     missing: wanted.missing,
-    requests: linkRequests.map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? p.deal.createdAt, receivedAt: q.received_at ?? null })),
+    requests: asked,
     stips: (x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status })),
     timeZone,
     canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
@@ -173,8 +173,16 @@ export function FundingDealView(p: {
   const reviewed = reader && proposal ? review({ proposal, periods: reader.periods, confirmations: reader.confirmations, reads: reader.reads, emails: x!.emails, first, timeZone }) : null;
   const files = reader ? statementFiles(x!.documents, reader.reads, timeZone) : [];
   const flags = reader && proposal ? reviewFlags(proposal, reader.flags, reader.reads, new Map(x!.documents.map((d) => [d.id, d.name]))) : [];
+  const proposed = (reader?.periods.length ?? 0) > 0;
   const statements = reviewed
-    ? { unread: files.filter((file) => file.state === "unread").length, toCheck: reader!.periods.length > 0 ? reviewed.toCheck : 0, confirmed: reviewed.confirmed, proposed: reader!.periods.length > 0, flags: flags.length }
+    ? {
+        unread: files.filter((file) => file.state === "unread").length,
+        toCheck: proposed ? reviewed.toCheck : 0,
+        toType: proposed ? reviewed.toType : 0,
+        confirmed: reviewed.confirmed,
+        proposed,
+        flags: flagsToLook(proposal!, reader!.flags, reader!.reads, reader!.confirmations), // the ones nobody has looked at (concern 4)
+      }
     : null;
 
   const { records, needs, proved, facts: f } = routeFacts({
@@ -594,11 +602,13 @@ export function FundingDealView(p: {
         programs: `/clients/${clientId}/funding/programs`,
       }}
       missing={
+        // while the deal is open: a funded or lost file asks nothing more (fix round 1, M6)
         band &&
-        current !== null && (
+        p.deal.status === "open" && (
           <MissingBand
             heading={band.heading}
             cards={band.cards}
+            askAll={band.askAll}
             to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email } : null}
             business={p.clientName}
             footer={x?.footer ?? null}

@@ -31,7 +31,8 @@ import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
-import { type AuthKind, givenGrants, inForce, isFundingPack } from "@/lib/funding/authorizations";
+import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authorizations";
+import { agreedFeeScope } from "@/components/funding/deal/offer-rows";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { fundingFooter } from "@/lib/funding/footer";
 import { dealPeriods } from "@/lib/funding/statement-server";
@@ -95,8 +96,9 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
     kinds: [...new Set(rows(texts, "load the authorization texts").map((t) => t.kind as AuthKind))],
     targets: rows(targets, "load the clients"),
     grants: givenGrants(all, dealId),
-    // F1-6b: the fee the client agreed (FX-0), the newest fee terms in force on this deal or on none; read for money holders only
-    feeScope: all.filter((a) => a.kind === "fee_terms" && (a.opportunity_id === null || a.opportunity_id === dealId) && inForce(a, all)).sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))[0]?.scope ?? null,
+    // F1-6b: the fee the client agreed (FX-0) as Mark funded bills it, the contact's newest fee terms in force (fix round 1, M7); shown to
+    // money holders only
+    feeScope: agreedFeeScope(all),
   };
 }
 
@@ -125,7 +127,7 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
       ? Promise.all([
           supabase.from("statement_reads").select("id, vault_document_id, status, error_code, requested_at, read_at, discarded_at, page_count").match({ ...mine, opportunity_id: dealId }).order("id"),
           supabase.from("statement_flags").select("read_id, kind, page, detail, statement_reads!inner(opportunity_id)").match({ ...mine, "statement_reads.opportunity_id": dealId }).order("id"),
-          supabase.from("statement_figures").select("key, value, corrected, note, confirmed_by, confirmed_at").match({ ...mine, opportunity_id: dealId }),
+          supabase.from("statement_figures").select("key, value, corrected, note, confirmed_by, confirmed_at, read_ids").match({ ...mine, opportunity_id: dealId }),
           dealPeriods(supabase, dealId),
         ])
       : null,

@@ -2,15 +2,16 @@
 // on every load, each with its source pages (a count with nothing found names the pages scanned), and whether a person confirmed it, it
 // needs a check, or a newer read changed it; the statements' files and their reads; the "Check this" flags with the page to open. Pure:
 // the page loads the rows (only a vault-grant holder reads any, G1). Staff words, no tool names.
-import { CODE_MESSAGES } from "@/lib/actions/common";
+import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): this file is the server view's only
 import { dayWords } from "@/lib/format";
 import { cap, money } from "@/lib/funding/headline";
-import { type FigureKey, type Proposal, pageRanges, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
+import { type FigureKey, type Proposal, pageRanges, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
 import { localDate } from "@/lib/time";
 
 export type ReadRow = { id: number; vault_document_id: number; status: string; error_code: string | null; requested_at: string; read_at: string | null; discarded_at: string | null; page_count: number | null };
 export type FlagRow = { read_id: number; kind: string; page: number | null; detail: string };
-export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string };
+// read_ids: the reads saved on the deal when the number was confirmed (statement_figure_confirm)
+export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string; read_ids: number[] };
 export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "changed"; words: string } | { kind: "none" };
 export type ReviewNumber = { key: FigureKey; label: string; value: string; proposed: number | null; input: "money" | "count"; source: string | null; detail: string[]; state: NumberState };
 export type ReviewCard = { id: string; title: string; numbers: ReviewNumber[] };
@@ -50,6 +51,17 @@ export function statementFiles(files: { id: number; name: string }[], reads: Rea
   });
 }
 
+/**
+ * The flags nobody has looked at yet (fix round 1, concern 4): every flag before any number is confirmed; after a confirmation, only the
+ * flags of reads saved later, and the ones across files (which such a read can change). Review needs a person while there is one.
+ */
+export function flagsToLook(p: Proposal, rows: FlagRow[], reads: ReadRow[], confirmations: ConfirmRow[]): number {
+  const saved = reads.filter((r) => r.status === "read" && r.read_at !== null);
+  const lastLook = confirmations.reduce<number | null>((t, c) => (t === null || time(c.confirmed_at) > t ? time(c.confirmed_at) : t), null);
+  const fresh = lastLook === null ? saved : saved.filter((r) => time(r.read_at!) > lastLook);
+  return rows.filter((f) => fresh.some((r) => r.id === f.read_id)).length + (fresh.length > 0 ? p.flags.length : 0);
+}
+
 /** The flags to check: each read's own (with its page to open in its file), then the ones across files. */
 export function reviewFlags(p: Proposal, rows: FlagRow[], reads: ReadRow[], names: Map<number, string>): { detail: string; open: { documentId: number; file: string; page: number } | null }[] {
   const own = rows.flatMap((f) => {
@@ -63,7 +75,8 @@ export function reviewFlags(p: Proposal, rows: FlagRow[], reads: ReadRow[], name
 
 export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirmations: ConfirmRow[]; reads: ReadRow[]; emails: Map<string, string>; first: string; timeZone: string }): {
   cards: ReviewCard[];
-  toCheck: number;
+  toCheck: number; // every number not confirmed (M4)
+  toType: number; // of those, the ones with no number from the statements: Correct types them
   confirmed: number;
   status: string;
   sentence: string;
@@ -90,19 +103,25 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     ],
     lowest_monthly_deposits: p.figures.lowest_monthly_deposits.sources[0] ? [month(p.figures.lowest_monthly_deposits.sources[0].month)] : [],
     avg_daily_balance: statements(p.figures.avg_daily_balance.periods),
-    nsfs_90d: [...counted(datesIn((q) => q.nsf_dates)), ...days(p.figures.nsfs_90d.days)],
-    negative_days_90d: [...counted(datesIn((q) => q.negative_dates)), ...days(p.figures.negative_days_90d.days), ...noText],
+    // the pages with no text layer, where the scan counts lines: NSFs and lender payments (M5)
+    nsfs_90d: [...counted(datesIn((q) => q.nsf_dates)), ...days(p.figures.nsfs_90d.days), ...noText],
+    negative_days_90d: [...counted(datesIn((q) => q.negative_dates)), ...days(p.figures.negative_days_90d.days)],
     positions: [
       ...p.open_positions.map((o) => `${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} to ${o.payee}`),
       ...p.stacking.map((s) => `Possible stacking: a new position started ${dayWords(s.first_date)}`),
+      ...noText,
     ],
   };
-  const changedAfter = (at: string) => i.reads.some((r) => (r.read_at !== null && time(r.read_at) > time(at)) || (r.discarded_at !== null && time(r.discarded_at) > time(at)));
+  // fix round 1 (M2): a number changed only when the reads it rests on changed (a read saved or discarded since, read_ids), and the
+  // proposal moved with them: from the confirmed value, or, for a corrected one, from what the reads behind it proposed then
+  const now = i.reads.filter((r) => r.status === "read").map((r) => r.id).sort((a, b) => a - b);
+  const sameReads = (ids: number[]) => ids.length === now.length && [...ids].sort((a, b) => a - b).every((id, n) => id === now[n]);
+  const proposedThen = (key: FigureKey, ids: number[]) => proposeFigures(periods.filter((q) => ids.includes(q.read_id))).figures[key].value;
   const number = (key: FigureKey, label: string): ReviewNumber => {
     const figure = p.figures[key];
     const proposed = figure.value;
     const c = i.confirmations.find((x) => x.key === key);
-    const changed = c !== undefined && proposed !== null && proposed !== c.value && changedAfter(c.confirmed_at);
+    const changed = c !== undefined && proposed !== null && !sameReads(c.read_ids) && proposed !== (c.corrected ? proposedThen(key, c.read_ids) : c.value);
     const state: NumberState =
       c === undefined
         ? proposed === null ? { kind: "none" } : { kind: "check" }
@@ -131,8 +150,9 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     { id: "positions", title: "Existing advances", numbers: [number("positions", "Open advances")] },
   ];
   const all = cards.flatMap((c) => c.numbers);
-  const toCheck = all.filter((n) => n.state.kind === "check" || n.state.kind === "changed").length;
   const confirmed = all.filter((n) => n.state.kind === "confirmed").length;
+  const toCheck = all.length - confirmed;
+  const toType = all.filter((n) => n.state.kind === "none").length;
   const read = new Set(periods.map((q) => q.read_id)).size;
   const Who = cap(i.first || "the client");
   const revenue = all[0]!;
@@ -143,6 +163,7 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
   return {
     cards,
     toCheck,
+    toType,
     confirmed,
     status: `${toCheck} to check · ${confirmed} of 6 confirmed`,
     sentence: [
