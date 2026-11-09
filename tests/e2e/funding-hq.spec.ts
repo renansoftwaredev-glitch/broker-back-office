@@ -1,12 +1,16 @@
+import { mkdirSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
-import { FEES_COLLECTED_LABEL } from "../../src/lib/funding/hq";
+import { INTAKE_WORDS } from "../../src/lib/funding/intake";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMarkFunded, openMore, openMoveForm, openPhase, PDF, phase } from "./helpers";
+import {
+  axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMarkFunded, openMore, openMoveForm, openPhase,
+  PAGE_LOAD_MS, PDF, phase,
+} from "./helpers";
 import {
   assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal,
   seedFundingLenders, signedUp, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
@@ -19,6 +23,10 @@ import {
 // the package check, the disclosure opened before the choice (FR48), the client's choice before the lender's acceptance (FR47), accepted
 // before funded (FR46b) and the funded figures locked once marked (FR50). The authorizations are removed as the superuser before the
 // client is (FR26); no step sets a legal hold (FR22).
+// F1-9 (funding spec §17.2, rewritten): Funding HQ as a route on F1-2c's reads: the month's sentence (dollars for a money holder, a count
+// for everyone else), the facts and each stop's line, All processors, the needs-you cards (the stuck file the one Agency HQ names),
+// commissions by month and the scorecard's money columns hidden without the grant (absent from the HTML and the RSC payload), the
+// scorecard's period, New deal to the staff form with a client's own required field (C453), and the page at 390 px, 200% text and axe.
 const CLIENT = "E2E Funding HQ";
 const CREDIT = "E2E Funding HQ Credit";
 const PLAIN = "E2E Funding HQ Plain";
@@ -33,10 +41,11 @@ const TEXTS = { e_records: { title: "Electronic records", body: "I agree to get 
 const KINDS = ["e_records", "data_sharing", "credit_pull", "application", "fee_terms"] as const;
 // FX-0 (FR59): the fee consent names the fee, which only a money holder sets: S asks for the other four, Dave for the fee terms
 const STAFF_KINDS = KINDS.filter((kind) => kind !== "fee_terms");
-// money a staff member without the grant must never receive, as words or as data (FR49, carry 2)
+// money a staff member without the grant must never receive, as words or as data (FR49, carry 2; F1-9: the funded dollars, the commissions
+// by month, the fees to invoice, the scorecard's money columns and the late commission, as words or as the reads' keys)
 const MONEY_MARKERS = [
-  "Fees invoiced", FEES_COLLECTED_LABEL, "Fees outstanding", "Commissions expected", "Commissions received", "Commissions late", "$5,000", "fees_outstanding_cents",
-  "commissions_expected_cents", "hasFees",
+  "Commissions, promised and paid", "Fees to invoice", "Commission promised", "$50,000", "$5,000", "funded_cents", "promised_cents", "paid_cents", "late_commissions",
+  "to_invoice", "owes a",
 ];
 // the vault alert line's own words (Funding HQ's Needs you), which a staff member without the vault power must never receive
 const VAULT_MARKERS = ["Vault alert", "21 vault opens", "More than 20 in one hour is flagged"];
@@ -45,7 +54,25 @@ let creditId = 0;
 let plainId = 0;
 let dealId = 0;
 let lenderId = 0;
+let stalledId = 0;
 let today = "";
+const FIELD_CO = "Fieldcheck Bakery LLC";
+// F1-9's screenshots: the ledger's design record, never staged
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-9";
+async function shot(page: Page, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+// "November": the month of the client's today (America/Chicago)
+const monthName = () => new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(new Date(`${today.slice(0, 7)}-01T12:00:00Z`));
+const businessFunding = () => localQuery<{ id: number }>(`select id from public.pipelines where client_id = ${clientId} and key = 'business_funding'`)[0]!.id;
+const userId = (email: string) => localQuery<{ id: string }>(`select id::text from auth.users where email = '${email}'`)[0]!.id;
+// F1-9: the headline card (the month's sentence is its heading), a stop of the route, and a lender's row of the scorecard
+const headline = (page: Page) => page.getByRole("region", { name: /funded (so far|yet) in/ });
+const stop = (page: Page, phaseName: string) => page.getByRole("list", { name: "Open files by phase" }).getByRole("link", { name: new RegExp(`^Phase \\d of 6, ${phaseName}\\b`) });
+const scoreRow = (page: Page, lender: string) =>
+  page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${lender.replace(/[()]/g, "\\$&")}`) }) });
 
 async function open(who: keyof typeof emails, path: string) {
   const page = pages[who]!;
@@ -67,7 +94,6 @@ const sentItem = (page: Page, status: string) =>
     .filter({ has: page.getByText(new RegExp(`^${status} ·`)) });
 const block = (page: Page, item: ReturnType<typeof sentItem>, summary: string) =>
   item.locator("details", { has: page.locator("summary", { hasText: new RegExp(`^${summary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
-const tile = (page: Page, name: string) => page.getByRole("region", { name: "Numbers" }).getByRole("link", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\$]/g, "\\$&")}\\. `) });
 
 async function openRows(page: Page) {
   const closed = lenders(page).locator("details:not([open])", { has: page.locator("summary", { hasText: /^(Answer, conditions, withdraw|Send the package)$/ }) });
@@ -123,7 +149,7 @@ test.describe.serial("Funding HQ", () => {
     for (const email of Object.values(emails)) await deleteUserByEmail(email);
   });
 
-  test("Dave's path: application, link upload and authorizations, matching, package, submission, offer with its disclosure, funded, and the HQ tiles", async ({
+  test("Dave's path: application, link upload and authorizations, matching, package, submission, offer with its disclosure, funded, and Funding HQ's sentence, commissions and scorecard", async ({
     browser,
   }) => {
     test.setTimeout(5 * 60_000);
@@ -336,38 +362,35 @@ test.describe.serial("Funding HQ", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
     await expect(nav.getByRole("link", { name: "Funding HQ", exact: true })).toHaveAttribute("aria-current", "page");
     await hydrated(page);
-    await expect(tile(page, "Funded this month $50,000")).toHaveAttribute("href", `${hqPath()}#funded`);
-    await expect(tile(page, "Fees outstanding $5,000")).toBeVisible();
-    await expect(tile(page, "Funded this year $50,000")).toBeVisible();
-    await expect(tile(page, "Complete documents within 7 days, links made this month 1 of 1")).toBeVisible();
-    // Task 98-3a: at most four full-size tiles; the fifth figure is on the small Also line, still a link named by its figure; a 0 (fees
-    // invoiced this month, though a fee exists) is named on the Nothing yet line, never a $0 tile
-    const numbers = page.getByRole("region", { name: "Numbers" });
-    await expect(numbers.locator('[data-slot="tile"]')).toHaveCount(4);
-    await expect(tile(page, "Median days from application to funded, this year Same day")).toBeVisible();
-    await expect(numbers.getByRole("link", { name: /^Fees invoiced/ })).toHaveCount(0);
-    await expect(numbers.getByText(/^Nothing yet: /)).toContainText("Fees invoiced, this month");
-    expect(await numbers.innerText()).not.toMatch(/\$0(?![\d,.])/);
-    const fundedFile = page.getByRole("table", { name: "Files funded this year" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: DEAL }) });
-    await expect(fundedFile.getByRole("link", { name: DEAL })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${dealId}`);
-    await expect(fundedFile).toContainText("$50,000");
+    // F1-9 (§17.2): the month in one sentence, in dollars for a money holder; the funded file is no longer open, so the route counts none
+    await expect(page.getByRole("heading", { level: 2, name: `$50,000 funded so far in ${monthName()}.` })).toBeVisible();
+    await expect(headline(page)).toContainText("No files are open.");
+    await expect(stop(page, "Funded")).toContainText("None open; 1 funded this month");
+    await expect(stop(page, "Funded")).toHaveAttribute("href", `/clients/${clientId}/pipelines?pipeline=${businessFunding()}&phase=funded`);
+    // commissions by the month the file funded, and the fee still to invoice (10% of the net disbursed)
+    const ledger = page.getByRole("table", { name: /^Commissions by the month the files funded/ });
+    await expect(ledger.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${monthName()}`) }) })).toContainText("$50,000");
+    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("Fees to invoice from January: $5,000");
+    // the scorecard: components only, the money columns for a money holder
+    const example = scoreRow(page, EXAMPLE);
+    await expect(example).toContainText("100%");
+    await expect(example).toContainText("1 of 1");
+    await expect(example).toContainText("$50,000");
+    await expect(example).toContainText("1 file");
+    await expect(page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toBeVisible();
     await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: /^Open the file/ })).toHaveCount(0); // no file is stuck
-    const scorecard = page.getByRole("table", { name: /^Lender scorecard/ });
-    const example = scorecard.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${EXAMPLE.replace(/[()]/g, "\\$&")}`) }) });
-    await expect(example.getByRole("rowheader")).toHaveText(`${EXAMPLE}Active`);
-    await expect(example.getByRole("cell")).toHaveText(["1", "1 of 1 (100%)", "1 of 1 (100%)", "1 of 1 (100%)", "0", "0 days", "0 days", "0", "none"], { useInnerText: true });
     await axe(page);
   });
 
-  test("staff without the money grant sees no money tiles, and the Agency HQ shows Funding files stuck", async () => {
+  test("staff without the money grant: counts, never dollars; the stuck file is the one Agency HQ names, with the same reason", async () => {
     // a file 10 days in Docs Needed, and a burst of 21 vault opens by Dave this hour (as the superuser: the log is append-only)
-    const stalled = await seedDeal(clientId, {
+    stalledId = await seedDeal(clientId, {
       name: STALLED, stageKey: "docs_needed", pipelineKey: "business_funding", company: "Acme Bakery Two LLC", contactFirst: "Robin", contactLast: "Slow",
       ownerEmail: emails.owner, custom: {},
     });
     // noon on the Chicago calendar day 10 days back, so a daylight-saving change cannot make the gap 9 or 11 days
     localQuery(
-      `update public.opportunities set created_at = ((now() at time zone 'America/Chicago')::date - 10 + time '12:00') at time zone 'America/Chicago' where id = ${stalled} returning id`,
+      `update public.opportunities set created_at = ((now() at time zone 'America/Chicago')::date - 10 + time '12:00') at time zone 'America/Chicago' where id = ${stalledId} returning id`,
     );
     localQuery(
       `insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason) select ${clientId}, u.id, 'document', 1, 'download', 'review' from auth.users u cross join generate_series(1, 21) where u.email = '${emails.owner}' returning id`,
@@ -375,35 +398,145 @@ test.describe.serial("Funding HQ", () => {
 
     const staff = await open("staff", hqPath());
     await expect(staff.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
-    await expect(tile(staff, "Funded this month $50,000")).toBeVisible(); // the files' own figures, which every member reads
-    await expect(staff.getByRole("region", { name: "Numbers" }).getByRole("link")).toHaveCount(4);
-    // Task 98-3a: the stuck file is a line of Needs you, first on the page, with one button to the file
+    // the sentence counts for a member without the money grant; the facts name the stuck file's days in its stage (C437)
+    await expect(staff.getByRole("heading", { level: 2, name: `1 file funded so far in ${monthName()}.` })).toBeVisible();
+    await expect(headline(staff)).toContainText("1 file is open. One has sat 10 days in Docs Needed.");
+    await expect(stop(staff, "Documents")).toContainText("1 stuck, 10 days");
+    await expect(stop(staff, "Documents")).toHaveAccessibleName(/^Phase 2 of 6, Documents, needs you: 1 open file/);
+    // the stuck file is a card of Needs you, with one button to the file
     const needs = staff.getByRole("region", { name: /^Needs you/ });
     const stuck = needs.getByRole("listitem").filter({ hasText: STALLED });
-    await expect(stuck).toContainText("10 days in Docs Needed");
-    await expect(stuck.getByRole("link", { name: `Open the file: Docs Needed, ${STALLED}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalled}`);
+    await expect(stuck).toContainText("10 days in Docs Needed.");
+    await expect(stuck.getByRole("link", { name: `Open the file: Docs Needed, ${STALLED}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalledId}`);
     await expect(needs.getByText("Vault alert", { exact: true })).toHaveCount(0);
-    // carry 2: no money in the HTML or in the RSC payload, as Task 27's review probe read them
+    // no money section, and the scorecard without its money columns (absent, not blank)
+    await expect(staff.getByRole("region", { name: "Commissions, promised and paid" })).toHaveCount(0);
+    await expect(staff.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toHaveCount(0);
+    await expect(scoreRow(staff, EXAMPLE)).toContainText("1 file");
+    await shot(staff, "hq-staff-1440");
+    // carry 2: no money in the HTML or in the RSC payload
     const flight = (page: Page) => page.evaluate(async (url) => (await fetch(url, { headers: { RSC: "1" } })).text(), hqPath());
     for (const body of [await staff.content(), await flight(staff)]) {
       expect(body).toContain(STALLED); // the fetch worked
       for (const marker of MONEY_MARKERS) expect(body, marker).not.toContain(marker);
-      // the vault alert is the owners' and admins' (98-3 review m4: these markers are the line's own words, so the check can fail)
       for (const marker of VAULT_MARKERS) expect(body, marker).not.toContain(marker);
     }
 
     // Dave (positive control): the money and the vault alert, with who, when and how many, and nothing about what was opened
     const owner = await open("owner", hqPath());
-    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Fees outstanding", "$5,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
+    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Commissions, promised and paid", "$50,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
     const alert = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Vault alert" });
     await expect(alert).toContainText(new RegExp(`${emails.owner.replace(/[.]/g, "\\.")}21 vault opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T\\. More than 20 in one hour is flagged\\.`));
     await expect(alert.getByRole("link", { name: /^Open the vault log/ })).toHaveAttribute("href", `/clients/${clientId}/settings/vault-log`);
+    await shot(owner, "hq-money-1440");
 
-    // the Agency HQ flags the client for staff, who still see no money there
+    // Agency HQ flags the client for staff, who still see no money there, and names the same file with the same reason (§17.2, F1-2c parity)
     const hq = await open("staff", "/hq");
     const row = hq.getByRole("row").filter({ has: hq.getByRole("rowheader", { name: CLIENT }) });
     await expect(row).toContainText("Funding files stuck");
+    await expect(hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: CLIENT })).toContainText(`${STALLED}: 10 days in Docs Needed.`);
     await expect(hq.getByRole("link", { name: /^Monthly recurring revenue/ })).toHaveCount(0);
+  });
+
+  test("All processors: one owner's route, sentence, stuck file and needs; the money and the scorecard stay client-wide", async () => {
+    localQuery(`update public.opportunities o set owner_user_id = u.id from auth.users u where u.email = '${emails.staff}' and o.id = ${dealId} returning o.id`); // the funded file is S's; the stalled one Dave's
+    const page = await open("owner", hqPath());
+    const processor = page.getByRole("combobox", { name: "Processor" });
+    await expect(processor).toHaveValue("");
+    await processor.selectOption({ label: emails.staff });
+    await expect(page).toHaveURL(/[?&]owner=[0-9a-f-]{36}/);
+    await expect(page.getByRole("heading", { level: 2, name: `$50,000 funded so far in ${monthName()}.` })).toBeVisible();
+    await expect(headline(page)).toContainText("No files are open.");
+    await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: STALLED })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("$50,000"); // client-wide
+    await expect(scoreRow(page, EXAMPLE)).toContainText("1 of 1");
+    await shot(page, "hq-money-processor-1440");
+
+    await page.getByRole("combobox", { name: "Processor" }).selectOption({ label: emails.owner });
+    await expect(page.getByRole("heading", { level: 2, name: `Nothing funded yet in ${monthName()}.` })).toBeVisible();
+    await expect(headline(page)).toContainText("1 file is open. One has sat 10 days in Docs Needed.");
+    await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: STALLED })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("$50,000"); // still client-wide
+
+    // each stop opens the deals board at that phase's stages
+    await stop(page, "Documents").click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/pipelines\\?pipeline=${businessFunding()}&phase=documents$`));
+    await expect(page.getByText("Showing the Documents phase", { exact: false })).toBeVisible();
+    await expect(page.getByText(STALLED, { exact: true })).toBeVisible();
+    await expect(page.getByText(DEAL, { exact: true })).toHaveCount(0); // funded: another phase
+
+    // staff, with the processor set too
+    const staff = await open("staff", `${hqPath()}?owner=${userId(emails.owner)}`);
+    await expect(staff.getByRole("heading", { level: 2, name: `Nothing funded yet in ${monthName()}.` })).toBeVisible();
+    await expect(staff.getByRole("combobox", { name: "Processor" })).toHaveValue(userId(emails.owner));
+    await shot(staff, "hq-staff-processor-1440");
+    // an id that is no user id is All processors
+    const odd = await open("owner", `${hqPath()}?owner=not-a-user`);
+    await expect(odd.getByRole("combobox", { name: "Processor" })).toHaveValue("");
+  });
+
+  test("the scorecard's period: Jan 1 to today by default, another period by its dates, a period that cannot be read said so", async () => {
+    const page = await open("owner", hqPath());
+    const card = page.getByRole("region", { name: "Lender scorecard" });
+    await expect(card).toContainText("Jan 1 – ");
+    await card.getByLabel("From").fill("2025-01-01");
+    await card.getByLabel("To", { exact: true }).fill("2025-12-31");
+    await expect(page).toHaveURL(/from=2025-01-01&to=2025-12-31/);
+    await expect(card).toContainText("Jan 1 – Dec 31, 2025");
+    await expect(scoreRow(page, EXAMPLE)).toContainText("No submissions");
+    await page.goto(`${hqPath()}?from=2025-12-31&to=2025-01-01`);
+    await hydrated(page);
+    await expect(card.getByRole("status")).toHaveText("Those dates could not be read as a period, so the scorecard shows Jan 1 to today.");
+    await expect(scoreRow(page, EXAMPLE)).toContainText("1 of 1");
+    await axe(page);
+  });
+
+  test("C453: New deal opens the staff form, which asks the client's own required field and saves nothing until it is answered", async () => {
+    localQuery(
+      `insert into public.field_definitions (client_id, object, key, label, type, options, required, position)
+       values (${clientId}, 'opportunity', 'lead_source', 'Lead source', 'dropdown', '["Phone", "Partner"]', true, 999) returning id`,
+    );
+    const page = await open("owner", hqPath());
+    await page.getByRole("link", { name: "New deal" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/funding/apply$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("New application");
+    await hydrated(page);
+    await page.getByLabel("First name", { exact: true }).fill("Robin");
+    await page.getByLabel("Last name", { exact: true }).fill("Fieldcheck");
+    await page.getByLabel("Email", { exact: true }).fill("robin.fieldcheck@example.com");
+    await page.getByLabel("Phone", { exact: true }).fill("(312) 555-0145");
+    await page.getByLabel("Share of the business").fill("100");
+    await page.getByLabel("Legal business name").fill(FIELD_CO);
+    await page.getByLabel("Kind of business").selectOption("LLC");
+    await page.getByLabel("Industry", { exact: true }).fill("Bakery");
+    await page.getByLabel("State", { exact: true }).selectOption("IL");
+    await page.getByLabel("Month", { exact: true }).selectOption("01");
+    await page.getByLabel("Year", { exact: true }).fill("2020");
+    await page.getByLabel("Average monthly sales").fill("15,000");
+    await page.getByRole("radio", { name: "No" }).check();
+    await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
+    await page.getByLabel("Amount", { exact: true }).fill("40,000");
+    await page.getByLabel("What the money is for").fill("A new oven");
+    await page.getByLabel("Kind of funding").selectOption("Term loan");
+    await page.getByLabel(INTAKE_WORDS.businessPurpose).check();
+    const source = page.getByLabel("Lead source (required)");
+    await page.getByRole("button", { name: "Save the application" }).click();
+    await expect(source).toHaveAttribute("aria-invalid", "true");
+    await expect(source).toBeFocused();
+    await expect(source).toHaveAccessibleDescription("Required");
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.companies where client_id = ${clientId} and name = '${FIELD_CO}'`)).toEqual([{ n: 0 }]);
+    await shot(page, "staff-form-required-field-1440");
+    await axe(page);
+    await source.selectOption("Phone");
+    await page.getByRole("button", { name: "Save the application" }).click();
+    await expect(page).toHaveURL(/\/clients\/\d+\/opportunities\/\d+$/, { timeout: PAGE_LOAD_MS });
+    const made = Number(new URL(page.url()).pathname.split("/").at(-1));
+    expect(
+      localQuery<{ source: string; companies: number }>(
+        `select o.custom ->> 'lead_source' as source, (select count(*)::int from public.companies where client_id = ${clientId} and name = '${FIELD_CO}') as companies from public.opportunities o where o.id = ${made}`,
+      ),
+    ).toEqual([{ source: "Phone", companies: 1 }]);
+    localQuery(`delete from public.field_definitions where client_id = ${clientId} and key = 'lead_source' returning id`);
   });
 
   test("Funding HQ is a 404 for any client not on the funding pack, and only funding clients list it", async () => {
@@ -415,20 +548,42 @@ test.describe.serial("Funding HQ", () => {
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Funding HQ" })).toHaveCount(1);
   });
 
-  test("Funding HQ at 375 px has no sideways scroll and scores no axe violation", async () => {
-    const page = pages.owner!;
-    await page.setViewportSize({ width: 375, height: 812 });
-    await open("owner", hqPath());
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
-    // Task 98-3a: the scorecard's rows stack on a phone, so its card does not scroll either
-    const card = page.getByRole("table", { name: /^Lender scorecard/ }).locator("..");
-    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth), "the scorecard fits its card").toBe(true);
-    await expect(page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("row").first()).toHaveCSS("display", "flex");
-    await axe(page);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await open("owner", hqPath());
-    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth), "the scorecard fits 1440 px without a cut column").toBe(true);
-    await axe(page);
+  test("at 390 px no sideways scroll, the route down the card and phone actions 44 px; 200% text fits; every control 24 px; axe at 390 and 1440", async () => {
+    test.setTimeout(240_000);
+    for (const who of ["owner", "staff"] as const) {
+      const page = pages[who]!;
+      for (const [suffix, path] of [["", hqPath()], ["-processor", `${hqPath()}?owner=${userId(emails.owner)}`]] as const) {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await open(who, path);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
+        expect(await fits(page), `${who}${suffix} at 390 px`).toBe(true);
+        // the route is a list down the card
+        const [first, second] = [await stop(page, "Apply").boundingBox(), await stop(page, "Documents").boundingBox()];
+        expect(second!.y, "the stops go down the card").toBeGreaterThanOrEqual(first!.y + first!.height - 1);
+        for (const action of [page.getByRole("link", { name: "New deal" }), page.getByRole("button", { name: /^Start the application/ })]) {
+          if (await action.count()) expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+        await shot(page, `hq-${who === "owner" ? "money" : "staff"}${suffix}-390`);
+        if (!suffix) await axe(page);
+      }
+      // 200% text at a 640 px window (a 1280 px window zoomed): the page still fits
+      await page.setViewportSize({ width: 640, height: 800 });
+      await open(who, hqPath());
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "200%";
+      });
+      expect(await fits(page), `${who} at 200% text`).toBe(true);
+      if (who === "owner") await shot(page, "hq-money-200-percent");
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(who, hqPath());
+      expect(await fits(page), `${who} at 1440 px`).toBe(true);
+      // every control is at least 24 px (WCAG 2.5.8)
+      for (const control of await page.locator("main").locator("a, button, select, input:not([type=hidden])").all()) {
+        if (!(await control.isVisible())) continue;
+        const box = (await control.boundingBox())!;
+        expect(Math.min(box.width, box.height), await control.evaluate((el) => el.outerHTML.slice(0, 120))).toBeGreaterThanOrEqual(24);
+      }
+      await axe(page);
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type StaffValues, staffFacts, staffPlan, staffRecords } from "@/components/funding/apply/staff";
+import { askedFields, askedName, customErrorKey, type StaffFields, type StaffValues, staffCustom, staffFacts, staffPlan, staffRecords } from "@/components/funding/apply/staff";
+import type { FieldDef } from "@/lib/fields/form";
 import { matchLenders } from "@/lib/funding/match";
 
 // The staff form, FUND/apply (Task F1-4, funding spec §11.1, §11.2, §11.3): the same questions for a file taken by phone, checked by the
@@ -114,5 +115,83 @@ describe("a second press", () => {
     if (!before.ok) throw new Error("valid");
     expect(staffPlan({ company: { id: 1, saved: before.company }, contact: { id: 2, saved: before.contact } }, records)).toEqual({ company: "update", contact: "update" });
     expect(staffPlan({ company: { id: 1, saved: records.company }, contact: { id: 2, saved: before.contact } }, records)).toEqual({ company: "keep", contact: "update" });
+  });
+});
+
+// C453 (F1-4 re-review N3): a client's own required custom fields stopped the staff form after the company was saved, with no field marked.
+// The form now asks each required field it does not fill itself and checks every record's fields as the actions do, before anything is saved.
+describe("C453: the client's own required fields", () => {
+  const records = staffRecords(VALUES, TODAY);
+  if (!records.ok) throw new Error("the fixture's answers are valid");
+  const def = (key: string, type: string, required = false, options: string[] = []) => ({ key, label: key.replaceAll("_", " "), type, options, required });
+  // the funding pack's deal and contact fields (packs/overlays/funding.json), none required, plus the client's own
+  const PACK_DEAL = [
+    def("product", "dropdown", false, ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Merchant cash advance"]),
+    def("amount_requested", "money"), def("use_of_funds", "text"), def("needed_by", "date"), def("business_started_on", "date"),
+    def("entity_type", "dropdown", false, ["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"]),
+    def("state", "dropdown", false, ["FL", "TX"]), def("industry", "text"), def("months_in_business", "number"), def("monthly_revenue_stated", "money"),
+    def("credit_range_stated", "dropdown", false, ["Under 550", "550-599", "600-649", "650-699", "700-749", "750 and up"]), def("existing_advances", "number"),
+  ];
+  const PACK_CONTACT = [def("purpose_of_funds", "dropdown", false, ["Business", "Personal"]), def("ownership_percent", "number")];
+  const fields = (extra: { company?: FieldDef[]; contact?: FieldDef[]; deal?: FieldDef[] } = {}): StaffFields => ({
+    company: extra.company ?? [],
+    contact: [...PACK_CONTACT, ...(extra.contact ?? [])],
+    deal: [...PACK_DEAL, ...(extra.deal ?? [])],
+  });
+  const none = { company: {}, contact: {}, deal: {} };
+
+  test("the form asks a client's own required field of each record, never one it fills itself or an optional one", () => {
+    const own = fields({
+      company: [def("dnb_number", "text", true)],
+      contact: [def("ownership_percent", "number", true), def("referred_by", "text", true), def("nickname", "text")],
+      deal: [def("lead_source", "dropdown", true, ["Phone", "Partner"]), def("needed_by", "date", true)],
+    });
+    const asked = askedFields(own);
+    expect(Object.fromEntries(Object.entries(asked).map(([record, list]) => [record, list.map((d) => d.key)]))).toEqual({
+      company: ["dnb_number"],
+      contact: ["referred_by"],
+      deal: ["lead_source"], // needed_by is the form's own question
+    });
+    expect(askedName("deal", "lead_source")).toBe("deal-custom.lead_source");
+  });
+
+  test("an asked field left empty stops the save before anything is saved, its error on that field", () => {
+    const own = fields({ deal: [def("lead_source", "dropdown", true, ["Phone", "Partner"])] });
+    expect(staffCustom(own, records, none)).toEqual({ ok: false, fieldErrors: { "deal-custom.lead_source": "Required" } });
+    expect(staffCustom(own, records, { ...none, deal: { lead_source: "Fax" } })).toEqual({
+      ok: false,
+      fieldErrors: { "deal-custom.lead_source": "Must be one of: Phone, Partner" },
+    });
+  });
+
+  test("answered, each record carries what the form fills and the asked answers, nothing else", () => {
+    const own = fields({ company: [def("dnb_number", "text", true)], contact: [def("referred_by", "text", true)], deal: [def("lead_source", "dropdown", true, ["Phone"])] });
+    const custom = staffCustom(own, records, {
+      company: { dnb_number: "12-345-6789" },
+      contact: { referred_by: "Ana", ownership_percent: "1" }, // a value for a field the form fills is not taken from an asked input
+      deal: { lead_source: "Phone", amount_requested: "1" },
+    });
+    expect(custom).toEqual({
+      ok: true,
+      company: { dnb_number: "12-345-6789" },
+      contact: { ...records.contact.custom, referred_by: "Ana" },
+      deal: { ...records.deal.custom, lead_source: "Phone" },
+    });
+  });
+
+  test("a required field the form fills but staff left empty is marked on the form's own question", () => {
+    const requiring = (key: string): StaffFields => ({ ...fields(), deal: fields().deal.map((d) => (d.key === key ? { ...d, required: true } : d)) });
+    expect(staffCustom(requiring("needed_by"), records, none)).toEqual({ ok: false, fieldErrors: { needed_by: "Required" } }); // the pack's, made required
+    const product = requiring("product");
+    const unsure = staffRecords({ ...VALUES, kind: "Not sure" }, TODAY);
+    if (!unsure.ok) throw new Error("valid");
+    expect(staffCustom(product, unsure, none)).toEqual({ ok: false, fieldErrors: { kind: "Required" } });
+  });
+
+  test("an action's refusal of a client's field is keyed the same way", () => {
+    expect(customErrorKey("deal", "lead_source")).toBe("deal-custom.lead_source");
+    expect(customErrorKey("deal", "amount_requested")).toBe("amount");
+    expect(customErrorKey("contact", "ownership_percent")).toBe("ownership_percent");
+    expect(customErrorKey("company", "dnb_number")).toBe("company-custom.dnb_number");
   });
 });
