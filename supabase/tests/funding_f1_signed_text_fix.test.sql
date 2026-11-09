@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(7);
+select plan(8);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -64,6 +64,10 @@ update vault_documents set retain_until = current_date - 1
 where id in ((select original_document_id from signing_requests where id = (select dee from rq)), (select signed_document_id from signing_requests where id = (select kim from rq)));
 
 select is((select count(*)::int from private.funding_application_texts), 3, 'three texts kept, one per signed application');
+select is((select string_agg(p.oid::regprocedure::text || ':' || r, ', ') from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
+           where p.pronamespace = 'private'::regnamespace and p.proname = 'funding_application_text_disposed'
+             and (has_function_privilege(r, p.oid, 'execute') or not (p.prosecdef and p.proconfig = array['search_path=""']))),
+  null, 'the disposal trigger is a definer with an empty search_path, and no API role''s');
 
 -- ---------------------------------------------------------------- the vault's disposal takes the text with the application's copies
 

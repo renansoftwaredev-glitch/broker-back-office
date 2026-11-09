@@ -103,17 +103,18 @@ export async function consentStep(db: ScopedDb, link: SigningLink, who: Caller, 
 
 /**
  * The e-records disclosure the portal's step 5 shows, its consent records and the signed text keeps (C425, C441): the portal's own (C448:
- * Task F1-2f, PORTAL_DISCLOSURE_VERSION), naming the business's email (the reply-to address signing's emails use) and its phone (the
- * broker profile's, else the first location's, as the funding footer shows it).
+ * Task F1-2f, PORTAL_DISCLOSURE_VERSION), naming the business's email (the reply-to address signing's emails use, else the broker
+ * profile's own) and its phone (the broker profile's, else the first location's, as the funding footer shows it).
  */
 export async function portalDisclosure(db: ScopedDb, business: string): Promise<{ version: number; lines: string[] }> {
   const location = await db.select("locations", "phone").order("id").limit(1).maybeSingle();
   if (location.error) throw failure("read the business's phone", location.error.code);
-  const [{ replyTo }, { phone }] = await Promise.all([
+  const [{ replyTo }, { phone, email }] = await Promise.all([
     businessEmail(db),
     loadFundingContact(db, { name: business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null }),
   ]);
-  return { version: PORTAL_DISCLOSURE_VERSION, lines: portalDisclosureText({ name: business, email: replyTo, phone: phone ?? "" }) };
+  // fix round 1 (M2): with no connected email account, the broker profile's own email (the one the portal's specialist card shows)
+  return { version: PORTAL_DISCLOSURE_VERSION, lines: portalDisclosureText({ name: business, email: replyTo || email || "", phone: phone ?? "" }) };
 }
 
 export type SignInput = {

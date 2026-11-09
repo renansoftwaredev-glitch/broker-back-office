@@ -66,7 +66,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     const { data, error } = await db
       .select("document_requests", "id, kind, status, authorization_kind, scope, authorization_texts(title, body)")
       .eq("link_id", link.linkId)
-      .in("kind", ["authorization", "application"]);
+      .in("kind", ["authorization", "application"])
+      .order("position"); // step 5's order
     if (error) throw failure("read the link's boxes", error.code);
     const boxes = ((data ?? []) as Box[]).filter((b) => b.kind === "authorization" && BOXES.includes(b.authorization_kind ?? ""));
     const ticked = new Set(parsed.data.requestIds);
@@ -96,11 +97,12 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       if (answer.error) return refused(answer.error);
     }
 
-    // C441: the exact text step 5 showed, kept for this request before any permission, consent or signature, so none stands without it
+    // C441: the exact text step 5 showed, kept for this request before any permission, consent or signature, so none stands without it;
+    // fix round 1 (M1): every sign box the page shows, a box agreed on an earlier try (its permission recorded before a later step failed) too
     const disclosure = await portalDisclosure(db, link.business);
     const lines = signedApplicationText(
       doc.text,
-      needed.map((b) => ({ ...b.authorization_texts!, scope: describeScope(b.scope, b.authorization_kind)! })),
+      boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, scope: describeScope(b.scope, b.authorization_kind) }] : [])),
       disclosure.lines,
     );
     const { error: keptError } = await db.rpc("link_application_text", { p_token_hash: tokenHash(token), p_request_id: made.request_id!, p_lines: lines });

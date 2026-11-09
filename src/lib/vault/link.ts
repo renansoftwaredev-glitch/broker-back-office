@@ -453,22 +453,21 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
 /**
  * C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the exact text step 5 shows, line by line, as the sign route keeps it with the
  * signature (link_application_text): the application's own words as its PDF prints them (`document`: identity numbers only as their last 4),
- * then each box ticked with it in its published words (a body's line breaks as lines; no blank line) and its scope in words, then the
- * e-records box, What this means and the disclosure consentStep hashes, then the small print.
+ * then each sign box step 5 shows (agreed now or on an earlier try, fix round 1 M1) in its published words and its scope in words when it
+ * has one, then the e-records box, What this means and the disclosure consentStep hashes, then the small print. Fix round 1 (C1): every
+ * line is split on its line breaks, as the PDF does (an answer typed on two lines), any other control character becomes a space, and blank
+ * lines go, so no answer's own characters ever stop the signature.
  */
-export function signedApplicationText(document: string[], boxes: { title: string; body: string; scope: ScopeView }[], disclosure: string[]): string[] {
-  return [
+export function signedApplicationText(document: string[], boxes: { title: string; body: string; scope: ScopeView | null }[], disclosure: string[]): string[] {
+  const lines = [
     ...document,
-    ...boxes.flatMap((box) => [
-      box.title,
-      ...box.body.split(/\r?\n/).filter((line) => line.trim() !== ""),
-      ...[...box.scope.details, ...box.scope.figures].map((line) => `${line.label}: ${line.value}`),
-    ]),
+    ...boxes.flatMap((box) => [box.title, box.body, ...[...(box.scope?.details ?? []), ...(box.scope?.figures ?? [])].map((line) => `${line.label}: ${line.value}`)]),
     LINK_COPY.eRecords,
     LINK_COPY.eRecordsMore,
     ...disclosure,
     LINK_COPY.smallPrint,
   ];
+  return lines.flatMap((text) => text.split(/\r\n|\r|\n/)).map((line) => line.replace(/\p{Cc}/gu, " ")).filter((line) => line.trim() !== "");
 }
 
 // The answers of steps 2 and 3, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers.

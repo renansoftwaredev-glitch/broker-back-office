@@ -55,13 +55,19 @@ export async function loadFundingFooter(db: ScopedDb, client: { name: string; lo
   return (await loadFundingContact(db, client)).footer;
 }
 
-/** The footer and the phone it shows, from one read of the broker profile (Task F1-2f: the portal's disclosure, C448; the application page, C450). */
-export async function loadFundingContact(db: ScopedDb, client: { name: string; locationPhone: string | null }): Promise<{ footer: string | null; phone: string | null }> {
-  const { data, error } = await db.select("broker_profiles", "legal_name, dba, address, phone").maybeSingle();
+/**
+ * The footer, the phone it shows and the broker profile's own email, from one read of the broker profile (Task F1-2f: the portal's
+ * disclosure, C448 and fix round 1 M2; the application page, C450).
+ */
+export async function loadFundingContact(
+  db: ScopedDb,
+  client: { name: string; locationPhone: string | null },
+): Promise<{ footer: string | null; phone: string | null; email: string | null }> {
+  const { data, error } = await db.select("broker_profiles", "legal_name, dba, address, phone, email").maybeSingle();
   if (error) throw Object.assign(new Error("Could not read the broker profile"), { code: error.code });
-  const p = (data ?? {}) as { legal_name?: string | null; dba?: string | null; address?: string | null; phone?: string | null };
+  const p = (data ?? {}) as { legal_name?: string | null; dba?: string | null; address?: string | null; phone?: string | null; email?: string | null };
   const facts = { clientName: client.name, legalName: p.legal_name ?? null, dba: p.dba ?? null, address: p.address ?? null, phone: p.phone ?? null, locationPhone: client.locationPhone };
-  return { footer: fundingFooter(facts), phone: fundingPhone(facts) };
+  return { footer: fundingFooter(facts), phone: fundingPhone(facts), email: p.email?.trim() || null };
 }
 
 /**

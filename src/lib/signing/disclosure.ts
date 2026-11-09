@@ -29,7 +29,8 @@ export const PORTAL_DISCLOSURE_VERSION = 3;
 export function portalDisclosureText(business: { name: string; email: string; phone: string }): string[] {
   const email = business.email.trim();
   const phone = business.phone.trim();
-  const ask = email && phone ? `email ${email} or call ${phone}` : email ? `email ${email}` : phone ? `call ${phone}` : "reply to the email that brought you this link";
+  // with neither (fix round 1, M2): a portal link may come by staff's Copy link, by any channel, so the text names none that may not exist
+  const ask = email && phone ? `email ${email} or call ${phone}` : email ? `email ${email}` : phone ? `call ${phone}` : `contact ${business.name} the same way you got this link`;
   return [
     "You can have this application on paper instead of signing it electronically.",
     `You can change your mind at any time before you sign: do not sign here, and ${ask} to ask for paper instead. There is no fee. ${business.name} will then send you the application on paper.`,
