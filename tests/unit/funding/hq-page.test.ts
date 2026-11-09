@@ -33,8 +33,8 @@ const ROUTE: HqRoute = {
   needs: { new_applications: 0, message_fallbacks: 0, broker_address_missing: false, renewals: [], renewals_older: 0 },
 };
 // what the route gives a member without the money grant: no dollars funded, no late commission (absent, never null)
-const { late_commissions: _late, ...countsOnly } = ROUTE;
-const STAFF: HqRoute = { ...countsOnly, money: false, funded_month: { files: 3 } };
+const STAFF: HqRoute = { ...ROUTE, money: false, funded_month: { files: 3 } };
+delete STAFF.late_commissions;
 const text = (parts: Part[][]) => parts.map((line) => line.map((p) => p.text).join("")).join(" ");
 
 describe("the address: the scorecard's period and All processors", () => {
@@ -134,6 +134,8 @@ describe("the header and the headline card", () => {
     expect(phaseLine(phase({ phase: "funded", files: 1, oldest_days: 1, stages: stages(["closing", "Closing", 1]) }), 3)).toBe("1 closing; 3 funded this month");
     expect(phaseLine(phase({ phase: "funded" }), 1)).toBe("None open; 1 funded this month");
     expect(phaseLine(phase({ phase: "review" }), 0)).toBe("None open");
+    // a file that moved in today has no "oldest 0 days": its stage says where it is
+    expect(phaseLine(phase({ phase: "apply", files: 1, oldest_days: 0, stages: stages(["new_application", "New Application", 1]) }), 0)).toBe("1 new");
     // a stage a client added keeps its own name
     expect(phaseLine(phase({ phase: "lenders", files: 3, stages: stages(["matching", "Matching", 1], ["waiting_on_bank", "Waiting on bank", 2]) }), 0)).toBe(
       "1 matching, 2 waiting on bank",
@@ -175,11 +177,21 @@ describe("commissions, promised and paid (money grant)", () => {
       [87, 69],
       [32, 0],
     ]);
-    expect(ledgerRows({ months: [month({ month: "2026-01" })], to_invoice: { files: 0, cents: 0 } }, TODAY)[0]!.bars).toEqual({ promised: 0, paid: 0 });
+    expect(ledgerRows({ months: [month({ month: "2026-01", files: 1, funded_cents: 100 })], to_invoice: { files: 0, cents: 0 } }, TODAY)[0]!.bars).toEqual({ promised: 0, paid: 0 });
+  });
+
+  test("the months before the first with a file or a figure are left out; a quiet month after it stays; none at all is no rows", () => {
+    const year = ledgerRows({ months: [month({ month: "2026-01" }), month({ month: "2026-02" }), ...MONEY.months.slice(0, 1), month({ month: "2026-09" }), ...MONEY.months.slice(3)], to_invoice: MONEY.to_invoice }, TODAY);
+    expect(year.map((r) => [r.label, r.funded])).toEqual([
+      ["August", "$310,000"],
+      ["September", "$0"],
+      ["November", "$142,500"],
+    ]);
+    expect(ledgerRows({ months: [month({ month: "2026-01" }), month({ month: "2026-02" })], to_invoice: { files: 0, cents: 0 } }, TODAY)).toEqual([]);
   });
 
   test("a month with only unstated commissions says so; a period over two years names them", () => {
-    const rows = ledgerRows({ months: [month({ month: "2025-12", not_stated: 2 }), month({ month: "2026-01" })], to_invoice: { files: 0, cents: 0 } }, TODAY);
+    const rows = ledgerRows({ months: [month({ month: "2025-12", not_stated: 2 }), month({ month: "2026-01", files: 1, funded_cents: 100 })], to_invoice: { files: 0, cents: 0 } }, TODAY);
     expect(rows.map((r) => [r.label, r.promised, r.promisedNotes])).toEqual([
       ["December 2025", "Not stated", []],
       ["January 2026", "$0", []],

@@ -1,12 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { FundingNumbers, LenderScorecard, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
+import { FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEES_COLLECTED_LABEL, fundingNeeds, type LenderStat, scorecardRows } from "@/lib/funding/hq";
+import { FEES_COLLECTED_LABEL, fundingNeeds } from "@/lib/funding/hq";
 
 // The Funding HQ panels (Funding Task 29, carries 3-6; Task 98-3a): at most four tiles named by their figure, an empty one in a small
-// "Nothing yet" line (never a $0 tile), the scorecard as a data list with column headers and no combined score, and nothing that names a tool.
+// "Nothing yet" line (never a $0 tile), and nothing that names a tool. (F1-9: the lender scorecard is the route's, src/components/funding/hq/.)
 const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const empty = { fundedMonthCents: 0, fundedYearCents: 0, completeDocs7d: { complete: 0, total: 0 }, medianDaysToFund: null };
 const tiles = { fundedMonthCents: 5_000_000, fundedYearCents: 12_000_000, completeDocs7d: { complete: 3, total: 5 }, medianDaysToFund: 0 };
@@ -79,48 +79,6 @@ describe("numberCells", () => {
     const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: [fees[0]!] }));
     expect(html).toContain('aria-label="Fees outstanding $5,000. Go to the files funded this year; that list does not itemize this figure"');
     expect(claimProblems(textOf(html))).toEqual([]);
-  });
-});
-
-const stat = (over: Partial<LenderStat>): LenderStat => ({
-  lender_id: 1, name: "Example Capital", status: "active", has_active_agreement: true, submitted: 5, approved: 3, offers: 2, funded: 1, withdrawn: 0,
-  median_days_to_decision: 2, median_days_to_funding: 6.5, stips_per_deal: 1.4, decline_codes: { credit: 1 }, last_contact_on: null, next_review_on: null,
-  volume_minimum_cents: null, funded_30d_cents: 0, open_commissions: 987_654, ...over,
-});
-
-describe("LenderScorecard", () => {
-  const html = renderToStaticMarkup(
-    createElement(LenderScorecard, {
-      clientId: 7,
-      period: "from Jan 1, 2026 to Oct 10, 2026",
-      rows: scorecardRows([
-        stat({}),
-        stat({ lender_id: 2, name: "Old Lender", status: "offboarded", submitted: 0, approved: 0, offers: 0, funded: 0, open_commissions: 1 }),
-        stat({ lender_id: 3, name: "Quiet Lender", submitted: 0, approved: 0, offers: 0, funded: 0, withdrawn: 0, stips_per_deal: null, decline_codes: {} }),
-      ]),
-    }),
-  );
-
-  it("is a data list with a caption, column headers and a row header per lender", () => {
-    expect(html).toContain('class="data-table data-list"');
-    expect(html).toMatch(/<caption[^>]*>Lender scorecard, submissions sent from Jan 1, 2026 to Oct 10, 2026<\/caption>/);
-    expect(html.match(/role="columnheader"/g)).toHaveLength(10);
-    expect(html.match(/role="rowheader"/g)).toHaveLength(3);
-  });
-
-  it("shows components with their counts, the status words under the name, and never a score or the open commissions", () => {
-    const text = textOf(html);
-    expect(text).toContain("3 of 5 (60%)");
-    expect(text).toContain("Offboarded: records kept");
-    expect(text).not.toMatch(/score|rank|grade|987|654/i);
-    expect(claimProblems(text)).toEqual([]);
-  });
-
-  it("a lender with no submissions in the period says so once, across its row", () => {
-    const quiet = html.slice(html.indexOf("Quiet Lender"));
-    expect(quiet.match(/colSpan="9"|colspan="9"/g)).toHaveLength(1);
-    expect(textOf(quiet).match(/No submissions in this period/g)).toHaveLength(1);
-    expect(textOf(quiet)).not.toContain("no submissions");
   });
 });
 

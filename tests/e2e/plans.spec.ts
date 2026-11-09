@@ -725,7 +725,7 @@ test.describe.serial("plans and entitlements", () => {
     });
     await seedDealMoney(lenderClient, dealId, lenderId);
     const sections = (page: Page) => ({
-      lenders: page.getByRole("heading", { level: 2, name: "Lenders", exact: true }), // Funding HQ's
+      lenders: page.getByRole("heading", { level: 2, name: "Lender scorecard", exact: true }), // Funding HQ's (F1-9: the route's scorecard)
       // F1-6a: the deal page is the route; its Lenders phase holds the lender list with the hub, a line without it
       dealLenders: phase(page, "Lenders").getByText("Only lenders you have joined are listed."),
       noHub: phase(page, "Lenders").getByText("The lender hub is not on this client’s plan", { exact: false }),
@@ -763,8 +763,8 @@ test.describe.serial("plans and entitlements", () => {
     for (const shown of [s.dealLenders, s.markFunded, s.money, s.fee, s.commission]) await expect(shown).toBeVisible();
     await page.goto(`/clients/${lenderClient}/funding`);
     for (const shown of [s.lenders, s.upkeep, s.stuck]) await expect(shown).toBeVisible();
-    // each commission figure is named: a tile or an Also link when it has a value, the Nothing yet line when it is 0 (Task 98-3a)
-    for (const label of COMMISSION_TILES) await expect(page.getByRole("region", { name: "Numbers" })).toContainText(label);
+    // F1-9: with the hub Funding HQ is the route; an owner holds the money grant, so the commissions by month show
+    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toBeVisible();
   });
 
   test("without the lender hub an owner marks a funding deal Funded with no lender, and gets its fee line on the deal and in Funding HQ", async ({ page }) => {

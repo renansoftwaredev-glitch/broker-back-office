@@ -1,0 +1,273 @@
+// Funding HQ in words (Task F1-9, funding spec §17.2): the scorecard's period and All processors read from the address, the header's time,
+// the headline's sentence and facts, each stop's line, the commissions by month, the renewals and the scorecard's rows, from the reads F1-2c
+// built (src/lib/funding/hq.ts). Pure. Money is words only where the read gave it: funding_hq_route and funding_scorecard leave the money
+// keys out for a member without the money grant (absent, never null), and so does every function here.
+import { plural } from "@/lib/format";
+import type { Part } from "@/lib/funding/headline";
+import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds } from "@/lib/funding/hq";
+import { dayWords } from "@/lib/funding/lenders";
+import { usd } from "@/lib/proposals/figure";
+import { addDays, cityOf, daysBetween } from "@/lib/time";
+
+// The page's fixed words (each passes the claims check).
+export const HQ_WORDS = {
+  routeLabel: "Open files by phase",
+  processor: "Processor",
+  allProcessors: "All processors",
+  formerMember: "Someone no longer on this client",
+  newDeal: "New deal",
+  needs: "Needs you",
+  money: "Commissions, promised and paid",
+  moneyLead: "By the month the files funded, this year. Promised comes from each lender agreement and stays an estimate until paid.",
+  moneyCaption: "Commissions by the month the files funded",
+  moneyNone: "No file funded this year yet.",
+  promised: "Promised",
+  paid: "Paid",
+  renewals: "Renewals coming due",
+  renewalsLead: "Funded files whose renewal check is due within 30 days, or was due in the last 90.",
+  renewalsEmpty: "No renewal check is due in the next 30 days.",
+  scorecard: "Lender scorecard",
+  scorecardLead: "Submissions sent in the period. Each part on its own, never one combined score.",
+  from: "From",
+  to: "To",
+  periodRefused: "Those dates could not be read as a period, so the scorecard shows Jan 1 to today.",
+  noLenders: "No lender to show yet. Lenders you add show here.",
+  moneyHidden: "Commission columns show only to people with money access.",
+  joinLead: "Its entry gates match your broker profile.",
+  join: "Start the application",
+  joinNone: "No program is open to you now. Programs says what each one still needs.",
+  noHub: "The route, the commissions and the lender scorecard come with the lender hub, which is not on this client's plan.",
+} as const;
+
+// ---------------------------------------------------------------- the address
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+// a real calendar day: "2025-02-30" rolls over to March, "2025-13-01" is no date at all
+function isDay(text: string): boolean {
+  const day = new Date(`${text}T00:00:00Z`);
+  return DAY.test(text) && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
+}
+const MAX_PERIOD_DAYS = 3_660; // the reads' own cap (private.funding_hq_period)
+
+/** The scorecard's period from the address: Jan 1 to today when none is given; one the reads would refuse falls back to that and says so. */
+export function hqPeriod(from: string | undefined, to: string | undefined, today: string): { from: string; to: string; refused: boolean } {
+  const fallback = { from: `${today.slice(0, 4)}-01-01`, to: today };
+  if (!from && !to) return { ...fallback, refused: false };
+  if (from && to && isDay(from) && isDay(to) && from <= to && daysBetween(from, to) <= MAX_PERIOD_DAYS) return { from, to, refused: false };
+  return { ...fallback, refused: true };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** All processors' choice from the address: a user id, else nobody (every owner). */
+export const hqOwner = (raw: string | undefined): string | null => (raw && UUID.test(raw) ? raw : null);
+
+const shortDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+/** "Jan 1 – Nov 9, 2026"; the year on both ends when they differ. */
+export function periodWords({ from, to }: { from: string; to: string }): string {
+  return from.slice(0, 4) === to.slice(0, 4) ? `${shortDay.format(new Date(from))} – ${dayWords(to)}` : `${dayWords(from)} – ${dayWords(to)}`;
+}
+
+// ---------------------------------------------------------------- the header and the headline card
+
+/** "Nov 6, 2026, 9:40 AM · New York time": now on the client's calendar and clock. */
+export const asOfWords = (now: Date, timeZone: string): string =>
+  `${new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone }).format(now)} · ${cityOf(timeZone)} time`;
+
+const monthFormat = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
+const monthName = (yearMonth: string) => monthFormat.format(new Date(`${yearMonth.slice(0, 7)}-01T12:00:00Z`));
+
+/** The month in one sentence (§17.2 item 2, R8): dollars for money-grant holders, a count for everyone else. */
+export function headlineSentence(route: HqRoute): string {
+  const { files, cents } = route.funded_month;
+  const month = monthName(route.today);
+  if (files === 0) return `Nothing funded yet in ${month}.`;
+  return cents !== undefined && cents > 0 ? `${usd(cents)} funded so far in ${month}.` : `${plural(files, "file")} funded so far in ${month}.`;
+}
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/**
+ * The facts line, from the route only, a part with no data left out: the open files and the dollars asked; the oldest stuck file (C437:
+ * "has sat N days in <stage>" only when the stage is among its reasons, else the needs-you card's words for its first reason); the newest
+ * late commission, which the route gives money-grant holders only.
+ */
+export function headlineFacts(clientId: number, route: HqRoute): Part[][] {
+  const { files, asked_cents: asked } = route.open;
+  const lines: Part[][] = [
+    files === 0
+      ? [{ text: "No files are open." }]
+      : [
+          { text: plural(files, "file"), strong: true },
+          { text: ` ${files === 1 ? "is" : "are"} open` },
+          ...(asked > 0 ? [{ text: " with " }, { text: usd(asked), strong: true as const }, { text: " asked" }] : []),
+          { text: "." },
+        ],
+  ];
+  const oldest = route.stuck.oldest;
+  if (oldest) {
+    const lead = route.stuck.files === 1 ? "One" : `${route.stuck.files} are stuck. The oldest`;
+    if (oldest.reasons.includes("stage") && oldest.days !== null) {
+      lines.push([{ text: `${lead} has sat ${plural(oldest.days, "day")} in ${oldest.stage}.` }]);
+    } else {
+      // the stuck card's sentence leads with its reasons, joined by ". " (hqNeeds); its first is the one to say here
+      const card = hqNeeds(clientId, route).find((item) => item.kind === "funding_stuck");
+      const why = card?.sentence.split(". ")[0]?.replace(/\.$/, "");
+      if (why) lines.push([{ text: `${lead} is stuck: ${lowerFirst(why)}.` }]);
+    }
+  }
+  const late = route.late_commissions?.newest;
+  if (late) {
+    lines.push([
+      { text: `${late.lender} owes a ` },
+      { text: usd(late.cents), strong: true },
+      { text: ` commission, late since ${dayWords(addDays(late.late_on, 1))}.` },
+    ]);
+  }
+  return lines;
+}
+
+// A stage's files in a stop's line ("3 new, 2 pre-qualified"); a stage a client added keeps its own name.
+const STAGE_WORDS: Record<string, string> = {
+  new_application: "new",
+  pre_qualified: "pre-qualified",
+  docs_needed: "waiting on documents",
+  docs_complete: "documents in",
+  in_review: "in review",
+  readiness_review: "in review",
+  matching: "matching",
+  submitted: "sent",
+  soft_pull_shopping: "shopping",
+  client_confirmed: "confirmed",
+  applied: "applied",
+  decisions_in: "choosing",
+  offer_accepted: "accepted",
+  closing: "closing",
+};
+
+/**
+ * A stop's line on the route (MC: "3 new, 2 pre-qualified" · "1 stuck, 9 days" · "oldest 3 days" · "1 closing; 3 funded this month"): its
+ * stuck files and the most days a file has sat in its stage; else its stages' files when it spans more than one; else its oldest file. Funded
+ * adds this month's funded files (the route's funded_month, so it follows All processors too).
+ */
+export function phaseLine(p: HqRoute["phases"][number], fundedThisMonth: number): string {
+  const stages = () => p.stages.map((s) => `${s.files} ${STAGE_WORDS[s.key] ?? lowerFirst(s.name)}`).join(", ");
+  const line =
+    p.files === 0
+      ? "None open"
+      : p.stuck > 0
+        ? `${p.stuck} stuck${p.oldest_days === null ? "" : `, ${plural(p.oldest_days, "day")}`}`
+        : p.stages.length > 1 || p.phase === "funded" || p.oldest_days === 0
+          ? stages()
+          : p.oldest_days === null
+            ? plural(p.files, "file")
+            : `oldest ${plural(p.oldest_days, "day")}`;
+  return p.phase === "funded" ? `${line}; ${fundedThisMonth} funded this month` : line;
+}
+
+// ---------------------------------------------------------------- commissions, promised and paid (money grant)
+
+export type LedgerRow = {
+  month: string; // YYYY-MM
+  label: string; // "November", or "December 2025" when the period spans two years
+  note: string | null; // "so far" for the current month
+  funded: string;
+  files: number;
+  promised: string;
+  promisedNotes: string[];
+  paid: string;
+  paidNotes: { text: string; late: boolean }[];
+  bars: { promised: number; paid: number }; // widths in % of the largest figure of the period
+};
+
+/**
+ * One row a month (§17.2 item 4): funded; promised, an estimate until paid, "not stated" where an agreement states none; paid, and what is
+ * late, clawed back or not due. The months before the first with a file or a figure are left out (none at all: no rows), so January's
+ * zeros do not fill November's table; an empty month after it stays, as a month with nothing funded.
+ */
+export function ledgerRows(money: HqMoney, today: string): LedgerRow[] {
+  const empty = (m: HqMoney["months"][number]) =>
+    m.files === 0 && m.promised_cents === 0 && m.not_stated === 0 && m.paid_cents === 0 && m.late_cents === 0 && m.clawback_cents === 0 && m.not_due_cents === 0;
+  const first = money.months.findIndex((m) => !empty(m));
+  const months = first === -1 ? [] : money.months.slice(first);
+  const years = new Set(months.map((m) => m.month.slice(0, 4)));
+  const top = Math.max(0, ...months.flatMap((m) => [m.promised_cents, m.paid_cents]));
+  const width = (cents: number) => (top === 0 ? 0 : Math.round((100 * cents) / top));
+  return months.map((m) => {
+    const unstatedOnly = m.promised_cents === 0 && m.not_stated > 0;
+    const paidNotes = [
+      ...(m.promised_cents > 0 && m.paid_cents >= m.promised_cents && m.late_cents === 0 && m.clawback_cents === 0 ? [{ text: "all", late: false }] : []),
+      ...(m.clawback_cents > 0 ? [{ text: `${usd(m.clawback_cents)} clawback`, late: false }] : []),
+      ...(m.late_cents > 0 ? [{ text: `${usd(m.late_cents)} late`, late: true }] : []),
+      ...(m.not_due_cents > 0 ? [{ text: `${usd(m.not_due_cents)} not due yet`, late: false }] : []),
+    ];
+    return {
+      month: m.month,
+      label: years.size > 1 ? `${monthName(m.month)} ${m.month.slice(0, 4)}` : monthName(m.month),
+      note: m.month === today.slice(0, 7) ? "so far" : null,
+      funded: usd(m.funded_cents),
+      files: m.files,
+      promised: unstatedOnly ? "Not stated" : usd(m.promised_cents),
+      promisedNotes: unstatedOnly ? [] : [...(m.promised_cents > m.paid_cents ? ["estimate"] : []), ...(m.not_stated > 0 ? [`${m.not_stated} not stated`] : [])],
+      paid: usd(m.paid_cents),
+      paidNotes,
+      bars: { promised: width(m.promised_cents), paid: width(m.paid_cents) },
+    };
+  });
+}
+
+/** "Fees to invoice from January: $4,275": the fee lines of the period's funded files still To invoice. */
+export const feesLine = (money: HqMoney, from: string): string =>
+  `Fees to invoice from ${monthName(from)}: ${money.to_invoice.files === 0 ? "none" : usd(money.to_invoice.cents)}`;
+
+// ---------------------------------------------------------------- renewals coming due
+
+/** "Check Nov 10, 2026", or "Check was due Nov 3, 2026" once the day has passed. */
+export const renewalWhen = (checkOn: string, today: string): string => (checkOn < today ? `Check was due ${dayWords(checkOn)}` : `Check ${dayWords(checkOn)}`);
+
+/** The checks the route counts but does not list (more than 90 days past due [A], F1-2c's window). */
+export const olderLine = (n: number): string | null => (n === 0 ? null : `and ${plural(n, "older check")}, more than 90 days past due`);
+
+// ---------------------------------------------------------------- the lender scorecard
+
+export type ScoreRow = {
+  lenderId: number;
+  name: string;
+  rate: string; // "63%", or "No submissions"
+  rateOf: string | null; // "15 of 24"
+  ratePercent: number;
+  days: string; // the median days from sent to the lender's decision
+  funded: string; // "11 files"
+  money?: { funded: string; promised: string; paid: string; lateOrShort: { text: string; late: boolean }[]; clawbacks: string };
+};
+
+/** The scorecard's rows (§17.2 item 6): components only, never a combined score; `money` only where the read gave the money keys. */
+export function scoreRows(card: HqScorecard): ScoreRow[] {
+  return card.lenders.map((l) => {
+    const percent = l.sent === 0 ? 0 : Math.round((100 * l.approved) / l.sent);
+    const median = l.median_days_to_decision;
+    const row: ScoreRow = {
+      lenderId: l.lender_id,
+      name: l.name,
+      rate: l.sent === 0 ? "No submissions" : `${percent}%`,
+      rateOf: l.sent === 0 ? null : `${l.approved} of ${l.sent}`,
+      ratePercent: percent,
+      days: median === null ? "No decisions yet" : `${+median.toFixed(1)} ${median === 1 ? "day" : "days"}`,
+      funded: l.funded_files === 0 ? "None" : plural(l.funded_files, "file"),
+    };
+    if (l.funded_cents === undefined) return row;
+    const promised = l.promised_cents ?? 0;
+    return {
+      ...row,
+      money: {
+        funded: usd(l.funded_cents),
+        promised: promised === 0 && (l.not_stated ?? 0) > 0 ? "Not stated" : usd(promised),
+        paid: usd(l.paid_cents ?? 0),
+        lateOrShort: [
+          ...((l.late_cents ?? 0) > 0 ? [{ text: `${usd(l.late_cents!)} late`, late: true }] : []),
+          ...((l.short_cents ?? 0) > 0 ? [{ text: `${usd(l.short_cents!)} short`, late: true }] : []),
+        ],
+        clawbacks: (l.clawback_cents ?? 0) > 0 ? usd(l.clawback_cents!) : "None",
+      },
+    };
+  });
+}

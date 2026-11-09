@@ -2,39 +2,44 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { AttentionList, type AttentionLine } from "@/components/attention-list";
 import { DeadlineButtons, DeadlineSaid, DeadlineStatus, NotApplying } from "@/components/funding/deadlines";
-import { type FundedFile, FundingNumbers, FundedFiles, LenderScorecard, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
-import { NewDealDialog } from "@/components/new-deal-dialog";
-import { PageHeader } from "@/components/page-header";
-import { fundingFiles } from "@/lib/data/lenders";
-import { getClient, getClientPowers, one, parseId, row, rows } from "@/lib/data/load";
+import { Commissions } from "@/components/funding/hq/commissions";
+import { HqHeader } from "@/components/funding/hq/header";
+import { HqHeadline } from "@/components/funding/hq/headline";
+import { NextLender } from "@/components/funding/hq/next-lender";
+import { Renewals } from "@/components/funding/hq/renewals";
+import { Scorecard } from "@/components/funding/hq/scorecard";
+import { asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, periodWords, scoreRows } from "@/components/funding/hq/words";
+import { type FundedFile, FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
+import { fundingFiles, loadBroker } from "@/lib/data/lenders";
+import { getClient, getClientPowers, one, param, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { toFieldDefs } from "@/lib/fields/form";
+import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
-import { type FundingFile, fundingNeeds, fundingTiles, type LenderStat, scorecardRows, type StuckReason, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
-import { dayWords } from "@/lib/funding/lenders";
+import { type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+import { dayWords, readGates } from "@/lib/funding/lenders";
+import { rankPrograms } from "@/lib/funding/programs";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, daysBetween, localDate } from "@/lib/time";
 import { ACCESS_WORDS } from "@/lib/vault/access-log";
-import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Funding HQ" };
 
-// The stuck reasons that come from the lender hub's records: a submission with no decision, an overdue stip, an expiring offer.
-const LENDER_REASONS: StuckReason[] = ["no_decision", "stip", "offer_expiring"];
-
-// A funding client's Funding HQ (Funding Task 29, spec §9.3; Task 98-3a). First what needs someone: for owners and admins a vault alert,
-// then the state deadlines not yet done (engine Task 90, marked done here by owners and admins), the stuck files and upkeep. Then at most
-// four numbers, the lender scorecard and this year's funded files. "New deal" starts a business funding file. Funding clients only; any
-// other client gets a 404. Every figure is read through row-level security for the viewer:
-//  * The fee and commission figures are loaded only for holders of the money power (FR49), so nobody else's page or RSC payload can
-//    carry them, whatever the database would answer.
-//  * Vault alerts are loaded only for owners and admins (the log's own policy says the same).
-//  * Funding HQ is the funding pack's; its lender scorecard, the upkeep lines (lenders and the broker profile's insurance), the commission
-//    figures and the stuck reasons that come from submissions (no decision, a stip overdue, an offer expiring) are the lender hub's, read
-//    and shown only when the client's plan holds it (plans spec §9.4).
-// The generated types mark every column of the funding RPCs non-null; the rows are read as the hand-written types of hq.ts.
-export default async function FundingHqPage({ params }: PageProps<"/clients/[clientId]/funding">) {
+// A funding client's Funding HQ (Task F1-9, funding spec §17.2: MC's screen 2, "The route"; Funding Task 29 and Task 98-3a before it).
+// Funding clients only; any other client gets a 404. With the lender hub on the plan, top to bottom:
+//  * the header: the date and time on the client's calendar, All processors (`?owner=`: the route, the sentence, the stuck lines and the
+//    needs follow one deal owner; the commissions and the scorecard stay client-wide) and New deal (the staff form, FUND/apply);
+//  * the headline card: the month's sentence (dollars for money-grant holders, a count for everyone else), the facts line and the route,
+//    counted in SQL over every open file (funding_hq_route; F1-2c);
+//  * Needs you: a vault alert (owners and admins), today's state deadlines with Mark as done (unchanged: spec §5 keeps them, and Agency
+//    HQ's "Open deadlines" links here), then hqNeeds's cards in §17.2's order, then lender upkeep (existing);
+//  * "Commissions, promised and paid" (funding_hq_money, this year, read only for holders of the money grant) beside "Renewals coming due";
+//  * the lender scorecard over its period (`?from=&to=`, default Jan 1 to today; funding_scorecard leaves the money keys out for anyone
+//    without the money grant) with "Next lender to join".
+// Each read is made once per request (C438); the route answers every stuck rule itself, so funding_files is not read on this path.
+// Without the lender hub the three reads refuse (PL001), so the page keeps its earlier panels from funding_files: the needs, the numbers
+// and this year's funded files, the stuck files with every reason stuckReasons gives (as Agency HQ counts them).
+export default async function FundingHqPage({ params, searchParams }: PageProps<"/clients/[clientId]/funding">) {
   const id = parseId((await params).clientId);
   // The viewer's powers need only the id: read beside the client, not after it (Task 99, fix round 1). Awaited below; a client of another
   // pack returns first.
@@ -42,119 +47,56 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
   powersRead.catch(() => {});
   const client = await getClient(id);
   if (client.pack_key !== "funding") notFound();
+  const query = await searchParams;
   const now = new Date();
   const today = localDate(now, client.timezone);
   const yearStart = `${today.slice(0, 4)}-01-01`;
-  const monthStart = `${today.slice(0, 7)}-01`;
   const supabase = await createServerSupabase();
-  const [powers, lenderHub] = await Promise.all([powersRead, moduleOn(id, "lender_hub")]);
   const mine = { client_id: id };
+  const [powers, lenderHub] = await Promise.all([powersRead, moduleOn(id, "lender_hub")]);
 
-  const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team, deadlineRows, skippedRows, stageRows, fieldRows] = await Promise.all([
-    // the files the page reads: open ones (stuck), funded this year (tiles, list), and links made since the day before this month began
-    // (the documents tile puts each link on the client's calendar itself). The day before keeps any zone's first of the month in. Every
-    // one of them, in pages under the API's 1,000-row cap (C399).
-    fundingFiles(supabase, id, yearStart, addDays(monthStart, -1)),
-    lenderHub ? supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }) : null,
-    lenderHub ? supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle() : null,
-    powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
-    powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
-    powers.money ? supabase.from("commissions").select("id", { count: "exact", head: true }).match(mine) : null,
+  // What both paths read: the vault alerts (owners and admins), the team (who opened the vault, who said a deadline does not apply, the
+  // processors) and the state deadlines.
+  const shared = Promise.all([
     powers.admin ? supabase.rpc("vault_open_bursts", { p_client_id: id }) : null,
-    getClientTeam(id), // the vault alerts (owners and admins) and who said a deadline does not apply (everyone, C32)
+    getClientTeam(id),
     supabase.rpc("state_deadlines_due", { p_client_id: id }),
     supabase.rpc("state_deadlines_skipped", { p_client_id: id }),
-    // New deal (the header's primary action): the business funding pipeline's open stages and the deal fields, as the board's New deal
-    supabase.from("pipeline_stages").select("id, name, pipelines!inner(id, name, key)").match({ ...mine, kind: "open", "pipelines.key": "business_funding" }).order("position").order("id"),
-    supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
   ]);
-  const files = fileRows as FundingFile[];
-  const stats = statRows ? (rows(statRows, "load the lender figures") as unknown as LenderStat[]) : []; // decline_codes is typed Json
-  const insurance = profile ? (row(profile, "load the broker profile")?.insurance_expires_on ?? null) : null;
+  shared.catch(() => {});
 
-  let money: MoneyFigures | null = null;
-  if (moneyRows && fees && commissions) {
-    const [m] = rows(moneyRows, "load the fee and commission figures");
-    row(fees, "count the fee lines"); // a failed count is an error page, as any failed query
-    row(commissions, "count the commission lines");
-    if (m) money = { ...m, hasFees: (fees.count ?? 0) > 0, hasCommissions: (commissions.count ?? 0) > 0 };
-  }
-
-  const stuck = files
-    .map((f) => ({ f, reasons: stuckReasons(f, now).flatMap((r) => (lenderHub || !LENDER_REASONS.includes(r.reason) ? [r.text] : [])) }))
-    .filter(({ reasons }) => reasons.length > 0)
-    .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id) // oldest in its stage first
-    .map(({ f, reasons }) => ({ id: f.opportunity_id, name: f.name, stage: f.stage_name, reasons }));
-  const funded: FundedFile[] = files
-    .filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart)
-    .sort((a, b) => b.funded_on!.localeCompare(a.funded_on!) || b.opportunity_id - a.opportunity_id)
-    .map((f) => ({
-      id: f.opportunity_id,
-      name: f.name,
-      cents: f.funded_cents!,
-      fundedOn: dayWords(f.funded_on!),
-      days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!),
-    }));
-  const emails = new Map(team.map((m) => [m.userId, m.email]));
-  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }));
-  const who = (userId: string | null) => (userId && emails.get(userId)) || "a former team member";
-  const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) =>
-    skippedLine(r, { canMark: powers.admin, named: false, who, timeZone: client.timezone }),
-  );
-  const others = fundingNeeds(id, {
-    stuck,
-    upkeep: lenderHub ? upkeepAlerts(stats, { insurance_expires_on: insurance }, today) : [],
-    bursts: bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : [],
-    timeZone: client.timezone,
-  });
-  // The state deadlines (past due first) come after a vault alert and before the stuck files: they are dates the law sets.
-  const deadlineLines: AttentionLine[] = deadlines
-    .toSorted((a, b) => Number(b.pastDue) - Number(a.pastDue))
-    .map((line) => ({
-      key: `deadline-${line.state}-${line.kind}`,
-      kind: "deadline",
-      tone: line.pastDue ? "danger" : "warning",
-      who: "State deadline",
-      title: line.pastDue ? `Past due. ${line.text}` : line.text,
-      sentence: line.appliesTo ?? "",
-      note: (
-        <a href={line.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline">
-          Official source for {line.stateName} (opens in a new tab)
-        </a>
-      ),
-      controls: line.canMark ? <DeadlineButtons line={line} /> : undefined,
-      action: null,
-    }));
-  const needs: AttentionLine[] = [
-    ...others.filter((line) => line.kind === "vault_alert"),
-    ...deadlineLines,
-    ...others.filter((line) => line.kind !== "vault_alert"),
-  ];
-  const stages = rows(stageRows, "load the business funding stages");
-  const pipeline = one(stages[0]?.pipelines);
-
-  return (
-    <div className="flex min-w-0 flex-col gap-7">
-      <PageHeader
-        title="Funding HQ"
-        intro={INTROS.fundingHq}
-        meta={`As of ${dayWords(today)}, in ${client.name}’s time zone.`}
-        actions={
-          pipeline && (
-            <NewDealDialog
-              clientId={id}
-              pipeline={{ pipelineId: pipeline.id, pipeline: pipeline.name, stages: stages.map((s) => ({ id: s.id, name: s.name })) }}
-              fields={toFieldDefs(rows(fieldRows, "load the deal fields"))}
-            />
-          )
-        }
-      />
+  // Needs you, as today: a vault alert first, then the state deadlines (past due first, with their own buttons), then `others`.
+  async function needsList(others: AttentionLine[], empty: string) {
+    const [bursts, team, deadlineRows, skippedRows] = await shared;
+    const emails = new Map(team.map((m) => [m.userId, m.email]));
+    const who = (userId: string | null) => (userId && emails.get(userId)) || "a former team member";
+    const vault = fundingNeeds(id, { stuck: [], upkeep: [], bursts: bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : [], timeZone: client.timezone });
+    const deadlines: AttentionLine[] = rows(deadlineRows, "load the state deadlines")
+      .map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }))
+      .toSorted((a, b) => Number(b.pastDue) - Number(a.pastDue))
+      .map((line) => ({
+        key: `deadline-${line.state}-${line.kind}`,
+        kind: "deadline",
+        tone: line.pastDue ? "danger" : "warning",
+        who: "State deadline",
+        title: line.pastDue ? `Past due. ${line.text}` : line.text,
+        sentence: line.appliesTo ?? "",
+        note: (
+          <a href={line.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline">
+            Official source for {line.stateName} (opens in a new tab)
+          </a>
+        ),
+        controls: line.canMark ? <DeadlineButtons line={line} /> : undefined,
+        action: null,
+      }));
+    const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) => skippedLine(r, { canMark: powers.admin, named: false, who, timeZone: client.timezone }));
+    return (
       <DeadlineStatus headingId="needs-heading">
         <AttentionList
           id="needs"
           anchor="needs"
-          title="Needs you"
-          items={needs}
+          title={HQ_WORDS.needs}
+          items={[...vault, ...deadlines, ...others]}
           status={<DeadlineSaid />}
           // owners and admins: the full vault access log (Task 36, FR58), whether or not an alert is open
           aside={
@@ -164,13 +106,105 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
               </AppLink>
             )
           }
-          empty={`Nothing needs you today: no state deadline is due${lenderHub ? ", no file is stuck and no lender needs upkeep." : " and no file is stuck."}`}
+          empty={empty}
           footer={skipped.length > 0 && <NotApplying skipped={skipped} />}
         />
       </DeadlineStatus>
-      <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, lenderHub)} />
-      {lenderHub && <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />}
-      <FundedFiles clientId={id} files={funded} />
+    );
+  }
+
+  const asOf = asOfWords(now, client.timezone);
+  if (!lenderHub) {
+    // Without the lender hub: the files the page reads (open ones for the stuck lines, funded this year, links made since the day before
+    // this month began, every one of them in pages under the API's 1,000-row cap, C399) and, for money holders, the fee figures.
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const [fileRows, moneyRows, fees] = await Promise.all([
+      fundingFiles(supabase, id, yearStart, addDays(monthStart, -1)),
+      powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
+      powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
+    ]);
+    const files = fileRows as FundingFile[]; // the generated types mark every column of funding_files non-null
+    let money: MoneyFigures | null = null;
+    if (moneyRows && fees) {
+      const [m] = rows(moneyRows, "load the fee figures");
+      row(fees, "count the fee lines"); // a failed count is an error page, as any failed query
+      if (m) money = { ...m, hasFees: (fees.count ?? 0) > 0, hasCommissions: false };
+    }
+    // every stuck reason, as Agency HQ counts a file stuck (F1-9 (i)), oldest in its stage first
+    const stuck: AttentionLine[] = files
+      .map((f) => ({ f, reasons: stuckReasons(f, now).map((r) => r.text) }))
+      .filter(({ reasons }) => reasons.length > 0)
+      .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id)
+      .flatMap(({ f, reasons }) => fundingNeeds(id, { stuck: [{ id: f.opportunity_id, name: f.name, stage: f.stage_name, reasons }], upkeep: [], bursts: [], timeZone: client.timezone }));
+    const funded: FundedFile[] = files
+      .filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart)
+      .sort((a, b) => b.funded_on!.localeCompare(a.funded_on!) || b.opportunity_id - a.opportunity_id)
+      .map((f) => ({ id: f.opportunity_id, name: f.name, cents: f.funded_cents!, fundedOn: dayWords(f.funded_on!), days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!) }));
+    return (
+      <div className="flex min-w-0 flex-col gap-7">
+        <HqHeader clientId={id} asOf={asOf} owner={null} team={null} period={null} />
+        <p className="meta -mt-4">{HQ_WORDS.noHub}</p>
+        {await needsList(stuck, "Nothing needs you today: no state deadline is due and no file is stuck.")}
+        <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, false)} />
+        <FundedFiles clientId={id} files={funded} />
+      </div>
+    );
+  }
+
+  const owner = hqOwner(param(query.owner));
+  const asked = { from: param(query.from), to: param(query.to) };
+  const period = hqPeriod(asked.from, asked.to, today);
+  const [route, card, money, statRows, profile, programRows, broker, pipelineRow, [, team]] = await Promise.all([
+    hqRoute(supabase, id, owner),
+    hqScorecard(supabase, id, period.from, period.to),
+    powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
+    // lender upkeep (existing): the active lenders' contact and review dates and volume, and the broker's insurance
+    supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }),
+    supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle(),
+    // Next lender to join: the programs, by their entry gates against the broker's computed figures (as Programs groups them)
+    supabase.from("lender_programs").select("id, name, gates, products, opportunity_id, lenders!lender_programs_client_id_lender_id_fkey(name, status)").match(mine).order("name"),
+    loadBroker(supabase, id, today),
+    supabase.from("pipelines").select("id").match({ ...mine, key: "business_funding" }).maybeSingle(),
+    shared,
+  ]);
+  const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
+  const upkeep = fundingNeeds(id, {
+    stuck: [],
+    upkeep: upkeepAlerts(stats, { insurance_expires_on: row(profile, "load the broker profile")?.insurance_expires_on ?? null }, today),
+    bursts: [],
+    timeZone: client.timezone,
+  });
+  const ranked = rankPrograms(
+    rows(programRows, "load the programs").map((p) => ({ ...p, lender: one(p.lenders), gates: readGates(p.gates) })),
+    broker.figures,
+    [...FUNDING_PRODUCTS],
+  );
+  // the first Open now program whose application is not started, with a lender not joined yet
+  const joinable = ranked.open.filter((p) => p.opportunity_id === null && p.lender?.status !== "active");
+  const next = joinable[0] ? { id: joinable[0].id, name: joinable[0].name, lender: joinable[0].lender?.name ?? joinable[0].name } : null;
+  const pipelineId = row(pipelineRow, "load the business funding pipeline")?.id ?? null;
+  const boardHref = (phase: string) => `/clients/${id}/pipelines?${pipelineId === null ? "" : `pipeline=${pipelineId}&`}phase=${phase}`;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-7">
+      <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
+      <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route)} route={route} boardHref={boardHref} />
+      {await needsList([...hqNeeds(id, route), ...upkeep], "Nothing needs you today: no state deadline is due, no file is stuck and no lender needs upkeep.")}
+      <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
+        {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}
+        <Renewals clientId={id} route={route} />
+      </div>
+      <Scorecard
+        clientId={id}
+        rows={scoreRows(card)}
+        period={periodWords(period)}
+        from={period.from}
+        to={period.to}
+        asked={Boolean(asked.from || asked.to)}
+        refused={period.refused}
+        owner={owner}
+        join={<NextLender clientId={id} program={next} more={Math.max(0, joinable.length - 1)} />}
+      />
     </div>
   );
 }

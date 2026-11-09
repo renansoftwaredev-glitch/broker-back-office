@@ -434,7 +434,7 @@ test.describe.serial("Funding HQ", () => {
     const hq = await open("staff", "/hq");
     const row = hq.getByRole("row").filter({ has: hq.getByRole("rowheader", { name: CLIENT }) });
     await expect(row).toContainText("Funding files stuck");
-    await expect(hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: CLIENT })).toContainText(`${STALLED}: 10 days in Docs Needed.`);
+    await expect(hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: CLIENT }).filter({ hasText: STALLED })).toContainText(`${STALLED}: 10 days in Docs Needed.`);
     await expect(hq.getByRole("link", { name: /^Monthly recurring revenue/ })).toHaveCount(0);
   });
 
@@ -486,7 +486,7 @@ test.describe.serial("Funding HQ", () => {
     await expect(scoreRow(page, EXAMPLE)).toContainText("No submissions");
     await page.goto(`${hqPath()}?from=2025-12-31&to=2025-01-01`);
     await hydrated(page);
-    await expect(card.getByRole("status")).toHaveText("Those dates could not be read as a period, so the scorecard shows Jan 1 to today.");
+    await expect(page.getByRole("form", { name: "Scorecard period" }).getByRole("status")).toHaveText("Those dates could not be read as a period, so the scorecard shows Jan 1 to today.");
     await expect(scoreRow(page, EXAMPLE)).toContainText("1 of 1");
     await axe(page);
   });
@@ -577,9 +577,10 @@ test.describe.serial("Funding HQ", () => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await open(who, hqPath());
       expect(await fits(page), `${who} at 1440 px`).toBe(true);
-      // every control is at least 24 px (WCAG 2.5.8)
+      // every control is at least 24 px (WCAG 2.5.8); a link inline in a line of text is the rule's own exception (a deadline's source, a
+      // scorecard row's name, whose row is the target)
       for (const control of await page.locator("main").locator("a, button, select, input:not([type=hidden])").all()) {
-        if (!(await control.isVisible())) continue;
+        if (!(await control.isVisible()) || (await control.evaluate((el) => getComputedStyle(el).display === "inline"))) continue;
         const box = (await control.boundingBox())!;
         expect(Math.min(box.width, box.height), await control.evaluate((el) => el.outerHTML.slice(0, 120))).toBeGreaterThanOrEqual(24);
       }

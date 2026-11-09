@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { StaffApplyForm } from "@/components/funding/apply/staff-form";
 import { PageHeader } from "@/components/page-header";
 import { getClient, parseId, row, rows } from "@/lib/data/load";
+import { toFieldDefs } from "@/lib/fields/form";
 import { intakePage } from "@/lib/funding/intake-server";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { LenderForMatch, LenderStatus } from "@/lib/funding/match";
@@ -15,17 +16,25 @@ export const metadata = { title: LINK_COPY.staffTitle };
 // funding pack's. It reads, through row-level security for the viewer, the business funding pipeline's New Application stage and, with the
 // lender hub on the plan, the client's lenders with their criteria and agreements (each in or out as the deal page matches them); §11.3's
 // summary comes from the same read as the public page (funding_intake_view, by the client's booking slug; numbers and words only), after
-// getClient has shown the viewer reaches this client. The form saves through the members' own actions.
+// getClient has shown the viewer reaches this client. The form saves through the members' own actions. C453: the client's field
+// definitions of the company, the contact and the deal, so the form asks the required ones it does not fill and checks them all first.
 export default async function StaffApplyPage({ params }: PageProps<"/clients/[clientId]/funding/apply">) {
   const id = parseId((await params).clientId);
   const client = await getClient(id);
   if (client.pack_key !== "funding") notFound();
   const supabase = await createServerSupabase();
-  const [stageRead, slugRead, hub] = await Promise.all([
+  const [stageRead, slugRead, hub, fieldRead] = await Promise.all([
     supabase.from("pipeline_stages").select("id, pipeline_id, pipelines!inner(key)").match({ client_id: id, key: "new_application", kind: "open", "pipelines.key": "business_funding" }).maybeSingle(),
     supabase.from("clients").select("booking_slug").eq("id", id).maybeSingle(),
     moduleOn(id, "lender_hub"),
+    supabase.from("field_definitions").select("object, key, label, type, options, required").eq("client_id", id).in("object", ["company", "contact", "opportunity"]).order("position"),
   ]);
+  const defs = rows(fieldRead, "load the custom fields");
+  const fields = {
+    company: toFieldDefs(defs.filter((d) => d.object === "company")),
+    contact: toFieldDefs(defs.filter((d) => d.object === "contact")),
+    deal: toFieldDefs(defs.filter((d) => d.object === "opportunity")),
+  };
   const stage = row(stageRead, "load the New Application stage");
   const slug = row(slugRead, "load the client")?.booking_slug ?? null;
   const lenders: LenderForMatch[] = hub
@@ -44,7 +53,7 @@ export default async function StaffApplyPage({ params }: PageProps<"/clients/[cl
     <div className="flex flex-col gap-6">
       <PageHeader title={LINK_COPY.staffTitle} intro={LINK_COPY.staffLead} back={{ href: `/clients/${id}/funding`, label: "Funding HQ" }} />
       {stage ? (
-        <StaffApplyForm clientId={id} pipelineId={stage.pipeline_id} stageId={stage.id} lenders={lenders} summary={summary} todayIso={localDate(new Date(), client.timezone)} />
+        <StaffApplyForm clientId={id} pipelineId={stage.pipeline_id} stageId={stage.id} lenders={lenders} summary={summary} todayIso={localDate(new Date(), client.timezone)} fields={fields} />
       ) : (
         <p>{LINK_COPY.staffNoStage}</p>
       )}

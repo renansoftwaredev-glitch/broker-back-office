@@ -11,6 +11,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
 import { toFieldDefs } from "@/lib/fields/form";
 import { formatMoney } from "@/lib/format";
+import { fileStagePhase, isRoutePipeline, type Phase, PHASE_NAMES, PHASES } from "@/lib/funding/phases";
 import { positiveInt } from "@/lib/ids";
 import { ownerInitials } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -29,6 +30,8 @@ const VIEWS = [
 
 // One pipeline at a time, as a board or a list. The pipeline and the view are ids and words, so they live in the URL. `?mine=1` (Home's
 // "Deals waiting on you", Task 96 review M7): the list of the viewer's own open deals in every pipeline, the same set Home counts.
+// `?phase=` (Funding HQ's route, Task F1-9): on a funding pipeline, only the stages of that phase of the route (phases.ts, as the route counts
+// them: a stage the client added takes the phase of the nearest named one before it), with a line that says so and a way back to every stage.
 export default async function PipelinesPage({ params, searchParams }: PageProps<"/clients/[clientId]/pipelines">) {
   const clientId = parseId((await params).clientId);
   const query = await searchParams;
@@ -41,8 +44,8 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   const board = (pipelineId: number) =>
     Promise.all([
       userId
-        ? supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id")
-        : supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
+        ? supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id")
+        : supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
       supabase
         .from("opportunities")
         .select("id, name, value_cents, status, stage_id, stage_entered_at, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
@@ -62,7 +65,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   ]);
   sideReads.catch(() => {}); // awaited below; a client with no pipeline returns first
   const [pipelineRows, early] = await Promise.all([
-    supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
+    supabase.from("pipelines").select("id, key, name").eq("client_id", clientId).order("position").order("id"),
     wanted === null ? null : board(wanted),
   ]);
   const pipelines = rows(pipelineRows, "load the pipelines");
@@ -77,8 +80,12 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   }
 
   const [[stageRows, dealRows], [team, fieldRows]] = await Promise.all([early && pipeline.id === wanted ? early : board(pipeline.id), sideReads]);
-  const stages = rows(stageRows, "load the stages");
-  const found = rows(dealRows, "load the opportunities");
+  const all = rows(stageRows, "load the stages");
+  const asked = param(query.phase);
+  const phase = !mine && isRoutePipeline(pipeline.key) && (PHASES as readonly string[]).includes(asked) ? (asked as Phase) : null;
+  const stages = phase === null ? all : all.filter((s) => fileStagePhase(pipeline.key, s.key, s.kind, all) === phase);
+  const inPhase = new Set(stages.map((s) => s.id));
+  const found = rows(dealRows, "load the opportunities").filter((deal) => phase === null || inPhase.has(deal.stage_id));
   // the owner by email from the client's team (Task 86); one who has left the client is named as such
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const ownerOf = (user: string | null) => (user ? (emails.get(user) ?? "Someone no longer on this client") : null);
@@ -87,9 +94,9 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
     return { ...deal, contact: contact ? contactName(contact) : null, owner: ownerOf(deal.owner_user_id) };
   });
   const stageName = new Map(stages.map((s) => [s.id, s.name]));
-  const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}`;
+  const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}${phase ? `&phase=${phase}` : ""}`;
   // New deal starts in an open stage of the pipeline shown (on "Your open deals", the first pipeline's)
-  const openStages = stages.filter((s) => s.pipeline_id === pipeline.id).filter((s) => s.kind === "open");
+  const openStages = all.filter((s) => s.pipeline_id === pipeline.id).filter((s) => s.kind === "open");
   const newDeal = openStages.length > 0 && (
     <NewDealDialog
       clientId={clientId}
@@ -136,11 +143,17 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           Your open deals, in every pipeline. <AppLink href={base}>Show every deal</AppLink>
         </p>
       )}
+      {phase && (
+        <p className="text-sm">
+          {`Showing the ${PHASE_NAMES[phase]} phase: ${stages.map((s) => s.name).join(", ")}. `}
+          <AppLink href={`${base}?pipeline=${pipeline.id}${list ? "&view=list" : ""}`}>Show every stage</AppLink>
+        </p>
+      )}
       {list && found.length > DEAL_LIMIT && <p className="meta">Showing the newest {DEAL_LIMIT} deals.</p>}
 
       {deals.length === 0 ? (
-        <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : "No deals in this pipeline yet"}>
-          {mine ? "Deals you own show here while they are open." : "Add one with New deal."}
+        <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : phase ? "No deals in this phase" : "No deals in this pipeline yet"}>
+          {mine ? "Deals you own show here while they are open." : phase ? "Show every stage to see the rest of the pipeline." : "Add one with New deal."}
         </EmptyState>
       ) : list ? (
         <div className="overflow-x-auto">

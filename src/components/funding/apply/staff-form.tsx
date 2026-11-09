@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
+import { CustomFieldInput } from "@/components/custom-field-input";
 import { Button } from "@/components/ui/button";
 import { createCompany, updateCompany } from "@/lib/actions/companies";
 import { createContact, updateContact } from "@/lib/actions/contacts";
@@ -10,7 +11,7 @@ import type { IntakeSummary } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { type LenderForMatch, matchLenders } from "@/lib/funding/match";
 import { AboutFields, BusinessFields, focusFirstInvalid, NeedFields } from "./fields";
-import { type StaffSaved, type StaffValues, staffFacts, staffPlan, staffRecords } from "./staff";
+import { askedFields, askedName, customErrorKey, type StaffFields, type StaffRecord, type StaffSaved, type StaffValues, staffCustom, staffFacts, staffPlan, staffRecords } from "./staff";
 import { answerNotes, moneyCents } from "./steps";
 
 // Nothing typed yet: every answer empty, so each lender says what it is still missing.
@@ -47,11 +48,24 @@ function read(form: HTMLFormElement): StaffValues {
   };
 }
 
+// C453: what staff typed in each record's asked fields (a multi-select as its ticked values), by the field's key.
+function readAsked(form: HTMLFormElement, asked: StaffFields): Record<StaffRecord, Record<string, unknown>> {
+  const data = new FormData(form);
+  const record = (r: StaffRecord) => Object.fromEntries(asked[r].map((d) => [d.key, d.type === "multi-select" ? data.getAll(askedName(r, d.key)) : (data.get(askedName(r, d.key)) ?? "")]));
+  return { company: record("company"), contact: record("contact"), deal: record("deal") };
+}
+
+// An action's field errors as the form's: the client's own fields ("custom.<key>") marked on the field they belong to (C453).
+const actionErrors = (record: StaffRecord, errors: Record<string, string> = {}) =>
+  Object.fromEntries(Object.entries(errors).map(([key, message]) => [key.startsWith("custom.") ? customErrorKey(record, key.slice("custom.".length)) : key, message]));
+
 /**
  * The staff form, FUND/apply (Task F1-4, funding spec §11.1, §11.3): the online application's questions for a file taken by phone, with the
  * same notes and, beside them, each lender the client works with in or out on its first failing rule (the deal page's matching words). No
  * rate limit and nothing sent to the applicant. Save makes the company, the contact and a business funding deal at New Application through
  * the members' own actions; a part already saved is not made again on a second press, and edits made since are saved on it (EN707 M4).
+ * C453: the client's own required fields of the company, the contact and the deal that the form does not fill are asked in the card of
+ * their record, and every record's fields are checked as the actions check them before anything is saved, each refusal on its field.
  */
 export function StaffApplyForm({
   clientId,
@@ -60,6 +74,7 @@ export function StaffApplyForm({
   lenders,
   summary,
   todayIso,
+  fields,
 }: {
   clientId: number;
   pipelineId: number;
@@ -67,6 +82,7 @@ export function StaffApplyForm({
   lenders: LenderForMatch[];
   summary: IntakeSummary | null;
   todayIso: string;
+  fields: StaffFields;
 }) {
   const router = useRouter();
   const today = new Date(`${todayIso}T12:00:00Z`);
@@ -76,6 +92,9 @@ export function StaffApplyForm({
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
   const made = useRef<StaffSaved>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const asked = askedFields(fields);
+  const askedInputs = (record: StaffRecord) =>
+    asked[record].map((def) => <CustomFieldInput key={def.key} def={def} idPrefix={`${record}-`} error={errors[askedName(record, def.key)]} />);
 
   const notes = answerNotes(
     summary,
@@ -94,13 +113,21 @@ export function StaffApplyForm({
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const typed = read(event.currentTarget);
-    const records = staffRecords(typed, today);
-    if (!records.ok) {
-      setErrors(records.fieldErrors);
+    const checked = staffRecords(typed, today);
+    // C453: the client's own fields of every record are checked here too, so nothing is saved before all of them pass
+    const custom = checked.ok ? staffCustom(fields, checked, readAsked(event.currentTarget, asked)) : null;
+    if (!checked.ok || !custom?.ok) {
+      setErrors(!checked.ok ? checked.fieldErrors : custom && !custom.ok ? custom.fieldErrors : {});
       setResult({ text: LINK_COPY.fixFields, error: true });
       queueMicrotask(() => focusFirstInvalid(formRef.current));
       return;
     }
+    const records = {
+      ...checked,
+      company: { ...checked.company, custom: custom.company },
+      contact: { ...checked.contact, custom: custom.contact },
+      deal: { ...checked.deal, custom: custom.deal },
+    };
     setBusy(true);
     setErrors({});
     setResult({ text: LINK_COPY.staffSaving, error: false });
@@ -116,7 +143,10 @@ export function StaffApplyForm({
         plan.company === "create"
           ? await createCompany({ client_id: clientId, ...records.company })
           : await updateCompany({ client_id: clientId, id: made.current.company!.id, ...records.company });
-      if (!company.ok) return stop(company.error, company.fieldErrors?.name ? { legal_name: company.fieldErrors.name } : {});
+      if (!company.ok) {
+        const { name, ...others } = company.fieldErrors ?? {};
+        return stop(company.error, { ...actionErrors("company", others), ...(name ? { legal_name: name } : {}) });
+      }
       made.current.company = { id: company.data.id, saved: records.company };
     }
     const companyId = made.current.company!.id;
@@ -125,7 +155,7 @@ export function StaffApplyForm({
         plan.contact === "create"
           ? await createContact({ client_id: clientId, company_id: companyId, ...records.contact })
           : await updateContact({ client_id: clientId, id: made.current.contact!.id, company_id: companyId, ...records.contact });
-      if (!contact.ok) return stop(LINK_COPY.staffPartlyCompany.replace("{words}", contact.error), contact.fieldErrors ?? {});
+      if (!contact.ok) return stop(LINK_COPY.staffPartlyCompany.replace("{words}", contact.error), actionErrors("contact", contact.fieldErrors));
       made.current.contact = { id: contact.data.id, saved: records.contact };
     }
     const deal = await createOpportunity({
@@ -137,7 +167,7 @@ export function StaffApplyForm({
       company_id: companyId,
       custom: records.deal.custom,
     });
-    if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error));
+    if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error), actionErrors("deal", deal.fieldErrors));
     setResult({ text: LINK_COPY.staffSaved, error: false });
     router.push(`/clients/${clientId}/opportunities/${deal.data.id}`);
   }
@@ -159,18 +189,21 @@ export function StaffApplyForm({
             {LINK_COPY.staffAbout}
           </h2>
           <AboutFields prefix="s" errors={errors} shareLabel={LINK_COPY.staffShare} shareHint={LINK_COPY.staffShareHint} callLine={false} />
+          {askedInputs("contact")}
         </section>
         <section aria-labelledby="staff-business" className={CARD}>
           <h2 id="staff-business" className="section-title">
             {LINK_COPY.staffBusiness}
           </h2>
           <BusinessFields prefix="s" values={{}} errors={shown} notes={notes} dba={false} />
+          {askedInputs("company")}
         </section>
         <section aria-labelledby="staff-need" className={CARD}>
           <h2 id="staff-need" className="section-title">
             {LINK_COPY.staffNeed}
           </h2>
           <NeedFields prefix="s" values={{}} errors={shown} todayIso={todayIso} purpose={LINK_COPY.staffPurpose} />
+          {askedInputs("deal")}
         </section>
         <div className="flex flex-col gap-2">
           <p role="status" className={result?.error ? "text-sm font-medium text-destructive" : "text-sm font-medium"}>

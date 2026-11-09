@@ -1,6 +1,8 @@
 // The staff form's pure pieces (Task F1-4, funding spec §11.1, §11.2): the answers checked by the online application's own schemas, then
 // shaped as the records the members' actions save (a contact with its share, a company with the legal name, a business funding deal with
 // the pack's fields; money as dollars, which the field check turns into cents), and the facts the lender match reads. Client-safe.
+import type { FieldDef } from "@/lib/fields/form";
+import { validateCustom } from "@/lib/fields/validate";
 import { FUNDING_KINDS, monthsInBusiness, step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { DealFacts } from "@/lib/funding/match";
@@ -30,9 +32,9 @@ export type StaffValues = {
 export type StaffRecords =
   | {
       ok: true;
-      contact: { first_name: string; last_name: string; email: string; phone: string; custom: { ownership_percent: number; purpose_of_funds: "Business" } };
-      company: { name: string };
-      deal: { name: string; custom: Record<string, string | number> };
+      contact: { first_name: string; last_name: string; email: string; phone: string; custom: Record<string, unknown> };
+      company: { name: string; custom?: Record<string, unknown> };
+      deal: { name: string; custom: Record<string, unknown> };
     }
   | { ok: false; fieldErrors: Record<string, string> };
 
@@ -126,4 +128,55 @@ export function staffFacts(v: StaffValues, today = new Date()): DealFacts {
     openSubmissionLenderIds: [],
     declinedLenderIds: [],
   };
+}
+
+// ---------------------------------------------------------------- C453: the client's own required fields
+
+/** The client's field definitions of each record the form saves. */
+export type StaffFields = { company: FieldDef[]; contact: FieldDef[]; deal: FieldDef[] };
+export type StaffRecord = keyof StaffFields;
+type Ok = Extract<StaffRecords, { ok: true }>;
+
+// The custom fields the form fills itself, each with the question it comes from (the key a refusal of it is marked on).
+const FILLED: Record<StaffRecord, Record<string, string | null>> = {
+  company: {},
+  contact: { ownership_percent: "ownership_percent", purpose_of_funds: null },
+  deal: {
+    entity_type: "entity_type", industry: "industry", state: "state", business_started_on: "started", months_in_business: "started",
+    monthly_revenue_stated: "monthly_sales", existing_advances: "existing_advances", credit_range_stated: "credit_range", amount_requested: "amount",
+    use_of_funds: "use_of_funds", needed_by: "needed_by", product: "kind",
+  },
+};
+
+/** The input name of a client's own field asked on the form, and the key its refusal is marked under: "deal-custom.lead_source". */
+export const askedName = (record: StaffRecord, key: string) => `${record}-custom.${key}`;
+
+/** The form's key for a refusal of a record's custom field (the actions' `custom.<key>`): the question that fills it, else the asked input. */
+export const customErrorKey = (record: StaffRecord, key: string): string => (Object.hasOwn(FILLED[record], key) && FILLED[record][key]) || askedName(record, key);
+
+/** C453: the client's own required fields of each record that the form does not fill itself: the form asks them. */
+export function askedFields(fields: StaffFields): StaffFields {
+  const asked = (record: StaffRecord) => fields[record].filter((d) => d.required && !Object.hasOwn(FILLED[record], d.key));
+  return { company: asked("company"), contact: asked("contact"), deal: asked("deal") };
+}
+
+/**
+ * C453: each record's custom values, what the form fills and then the asked fields' answers (only theirs), checked as the actions check
+ * them (validateCustom, every definition of the record) before anything is saved, so no refusal comes after the company is made. Each
+ * refusal is keyed by the field it belongs to. The values go to the actions as typed; they convert them.
+ */
+export function staffCustom(
+  fields: StaffFields,
+  records: Ok,
+  typed: Record<StaffRecord, Record<string, unknown>>,
+): { ok: true; company: Record<string, unknown>; contact: Record<string, unknown>; deal: Record<string, unknown> } | { ok: false; fieldErrors: Record<string, string> } {
+  const asked = askedFields(fields);
+  const answers = (record: StaffRecord) => Object.fromEntries(asked[record].flatMap((d) => (Object.hasOwn(typed[record], d.key) ? [[d.key, typed[record][d.key]]] : [])));
+  const values = { company: answers("company"), contact: { ...records.contact.custom, ...answers("contact") }, deal: { ...records.deal.custom, ...answers("deal") } };
+  const fieldErrors: Record<string, string> = {};
+  for (const record of ["company", "contact", "deal"] as const) {
+    const checked = validateCustom(fields[record], values[record]);
+    if (!checked.ok) for (const [key, message] of Object.entries(checked.errors)) fieldErrors[customErrorKey(record, key)] ??= message;
+  }
+  return Object.keys(fieldErrors).length > 0 ? { ok: false, fieldErrors } : { ok: true, ...values };
 }
