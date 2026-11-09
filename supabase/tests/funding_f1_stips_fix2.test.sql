@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(13);
+select plan(21);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -27,13 +27,14 @@ insert into clients (agency_id, name, pack_key, timezone) select id, 'A', 'fundi
 insert into client_plans (client_id, internal) select id, true from clients;
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients;
 insert into contacts (client_id, first_name, email)
-  select c.id, v.f, lower(v.f) || '@example.test' from clients c, (values ('Ada'), ('Bo'), ('Cy'), ('Dot'), ('Eve')) v (f);
+  select c.id, v.f, lower(v.f) || '@example.test' from clients c, (values ('Ada'), ('Bo'), ('Cy'), ('Dot'), ('Eve'), ('Fay'), ('Gus'), ('Hal'), ('Ivy')) v (f);
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'submitted', 'Submitted', 70, 'open' from pipelines;
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
   select s.client_id, s.pipeline_id, s.id, k.id, v.d
   from pipeline_stages s join contacts k on k.client_id = s.client_id
-  join (values ('Ada', 'Cross'), ('Bo', 'Back'), ('Cy', 'Titles'), ('Dot', 'Live'), ('Eve', 'Wait')) v (f, d) on v.f = k.first_name;
+  join (values ('Ada', 'Cross'), ('Bo', 'Back'), ('Cy', 'Titles'), ('Dot', 'Live'), ('Eve', 'Wait'),
+               ('Fay', 'Ids1'), ('Gus', 'Ids2'), ('Hal', 'Spread'), ('Ivy', 'Gone')) v (f, d) on v.f = k.first_name;
 insert into lenders (client_id, name, class, status) select id, 'Bayview', 'term', 'active' from clients;
 insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
   select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l;
@@ -57,13 +58,17 @@ $$;
 select pg_temp.make_link(v.d, v.n, v.ago)
 from (values ('Cross', 'Cross-old', interval '1 hour'), ('Cross', 'Cross-new', interval '0'), ('Back', 'Back-old', interval '1 hour'),
              ('Back', 'Back-new', interval '0'), ('Titles', 'Titles-old', interval '1 hour'), ('Live', 'Live', interval '0'),
-             ('Wait', 'Wait-old', interval '1 hour'), ('Wait', 'Wait-new', interval '0')) v (d, n, ago);
+             ('Wait', 'Wait-old', interval '1 hour'), ('Wait', 'Wait-new', interval '0'),
+             ('Ids1', 'Ids1', interval '0'), ('Ids2', 'Ids2', interval '0'), ('Spread', 'Spread-old', interval '1 hour'), ('Gone', 'Gone', interval '0')) v (d, n, ago);
 select pg_temp.ask(v.l, v.pos, v.kind, v.t, v.st, v.k)
 from (values ('Cross-old', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Cross-new', 1, 'document', 'An owner ID', 'needed', 'owner_id'),
              ('Back-old', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Back-new', 1, 'document', 'An owner ID', 'needed', 'owner_id'),
              ('Titles-old', 1, 'stip', 'A menu', 'needed', 'other'),
              ('Live', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Live', 2, 'document', 'An owner ID', 'needed', 'owner_id'),
-             ('Wait-old', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Wait-new', 1, 'document', 'An owner ID', 'received', 'owner_id'))
+             ('Wait-old', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Wait-new', 1, 'document', 'An owner ID', 'received', 'owner_id'),
+             ('Ids1', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Ids2', 1, 'document', 'Bank statements', 'needed', 'bank_statements'),
+             ('Spread-old', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Spread-old', 2, 'document', 'An owner ID', 'needed', 'owner_id'),
+             ('Gone', 1, 'document', 'Bank statements', 'needed', 'bank_statements'), ('Gone', 2, 'document', 'An owner ID', 'needed', 'owner_id'))
   v (l, pos, kind, t, st, k);
 
 create temp table ids (name text primary key, id bigint);
@@ -165,6 +170,64 @@ select throws_ok($$select pg_temp.approve('wait again', 'Wait', 'documents_missi
   'RR-M3: "already sent" only once no open link of the deal waits for anything');
 select throws_ok($$select pg_temp.approve('wait owner', 'Wait', 'documents_missing', '{owner_id}')$$, '22023',
   'The client already sent everything this message asks for.', 'naming items keeps today''s rule: the newest link that asks them, all received');
+reset role;
+
+-- ---------------------------------------------------------------- RR2-I1: "every item" never covers the identity numbers it never asks
+
+-- Ids1 and Ids2: a link waiting for the bank statements and the identity numbers (the secure step, kind details). "Every item" reads
+-- documents and stips only, so it must never replace, or take the reminders of, a chain that names the identity numbers.
+insert into document_requests (client_id, link_id, kind, position, status, item_key)
+  select l.client_id, l.id, 'details', 2, 'needed', 'details' from document_links l where l.id in (pg_temp.link('Ids1'), pg_temp.link('Ids2'));
+select pg_temp.as_s();
+select pg_temp.approve('ids1 every', 'Ids1', 'documents_missing', '{}', true);
+select pg_temp.approve('ids1 details', 'Ids1', 'documents_missing', '{details}', true);
+select pg_temp.approve('ids2 details', 'Ids2', 'documents_missing', '{details}', true);
+select pg_temp.approve('ids2 every', 'Ids2', 'documents_missing', '{}', true);
+reset role;
+set local role service_role;
+select is(pg_temp.keys(pg_temp.id('ids1 every')) || ' | ' || pg_temp.keys(pg_temp.id('ids1 details')), 'bank_statements:needed | details:needed',
+  '"every item" asks the bank statements; the identity numbers are asked only by name');
+select is(pg_temp.replaced('ids1 details'), 'false,false,false,false',
+  'RR2-I1: the identity numbers'' reminders never give way to an older "every item" chain, which never asks for them');
+select is(pg_temp.replaced('ids2 details'), 'false,false,false,false',
+  'RR2-I1, the other order: a newer "every item" chain never replaces the identity numbers'' chain');
+select is(pg_temp.replaced('ids1 every') || ' | ' || pg_temp.replaced('ids2 every'), 'false,false,false,false | false,false,false,false',
+  'RR2-I1: and each "every item" chain runs for the bank statements');
+reset role;
+
+-- ---------------------------------------------------------------- RR2-M1: the "still live" test reads the same link and no cancelled approval
+
+-- Spread: "every item" with reminders on the only link (bank statements, owner ID); later a newer link asking the articles gets its own
+-- "every item"; then the bank statements by name on the first link. The first link's "every item" chain is still live there (the newer
+-- chain is on another link), so the bank statements' reminders give way to it.
+select pg_temp.as_s();
+select pg_temp.approve('spread every', 'Spread', 'documents_missing', '{}', true);
+reset role;
+select pg_temp.make_link('Spread', 'Spread-new', interval '0');
+select pg_temp.ask('Spread-new', 1, 'document', 'Articles', 'needed', 'articles');
+select pg_temp.as_s();
+select pg_temp.approve('spread every new', 'Spread', 'documents_missing', '{}', true);
+select pg_temp.approve('spread bank', 'Spread', 'documents_missing', '{bank_statements}', true);
+reset role;
+select is((select array[link_id = pg_temp.link('Spread-old'), (select link_id from client_messages where id = pg_temp.id('spread every new')) = pg_temp.link('Spread-new'),
+                        (select link_id from client_messages where id = pg_temp.id('spread bank')) = pg_temp.link('Spread-old')]
+           from client_messages where id = pg_temp.id('spread every')), array[true, true, true], 'the two "every item" chains on two links, the bank statements on the first');
+set local role service_role;
+select is(pg_temp.replaced('spread bank'), 'false,true,true,true',
+  'RR2-M1: the first link''s "every item" chain is live (a newer chain on another link does not end it), so the bank statements'' reminders give way to it');
+reset role;
+
+-- Gone: A asks the bank statements and the owner ID with reminders; B asks the same again with reminders, then staff cancel B; then C asks
+-- the bank statements alone with reminders. B was cancelled, so A is live again and C's reminders give way to it.
+select pg_temp.as_s();
+select pg_temp.approve('gone a', 'Gone', 'documents_missing', '{bank_statements,owner_id}', true);
+select pg_temp.approve('gone b', 'Gone', 'documents_missing', '{bank_statements,owner_id}', true);
+select is(client_message_cancel(pg_temp.id('gone b')), 4, 'B and its reminders are cancelled before any went');
+select pg_temp.approve('gone c', 'Gone', 'documents_missing', '{bank_statements}', true);
+reset role;
+set local role service_role;
+select is(pg_temp.replaced('gone a') || ' | ' || pg_temp.replaced('gone c'), 'false,false,false,false | false,true,true,true',
+  'RR2-M1: a cancelled approval ends no chain: A runs again, and C''s reminders give way to it');
 reset role;
 
 select * from finish();
