@@ -303,7 +303,7 @@ describe("fix round 1: the rows and lines the review asked for", () => {
 // EN654 (d): the contact line reads the consent the send gate reads (a text needs the contact's text consent in force)
 // F1-6b (§17.1's table): the rows that need the reader, the Missing band and the conditions to fund
 describe("F1-6b: the rows on the new data", () => {
-  const reader = { unread: 0, toCheck: 6, confirmed: 0, proposed: true, flags: 0 };
+  const reader = { unread: 0, toCheck: 6, toType: 0, confirmed: 0, proposed: true, flags: 0 };
   test("statements not read: read them next, in Documents and Review, for a person who can read them", () => {
     for (const phase of ["documents", "review"] as const)
       expect(said(f({ phase, documents: docs(5, 1, 1), statements: { ...reader, unread: 2, proposed: false, toCheck: 0 } }))).toEqual({
@@ -318,6 +318,12 @@ describe("F1-6b: the rows on the new data", () => {
   test("Review, numbers proposed: confirm the ones not yet confirmed", () => {
     expect(said(f({ phase: "review", statements: reader }))).toEqual({ sentence: "Statements read. Confirm 6 numbers next.", actions: ["review: Review the numbers"] });
     expect(said(f({ phase: "review", statements: { ...reader, toCheck: 1, confirmed: 5 } })).sentence).toBe("Statements read. Confirm 1 number next.");
+    // fix round 1 (M4): the count is every number not confirmed; with only numbers to type left, it says type
+    expect(said(f({ phase: "review", statements: { ...reader, toCheck: 3, toType: 1, confirmed: 3 } })).sentence).toBe("Statements read. Confirm 3 numbers next.");
+    expect(said(f({ phase: "review", statements: { ...reader, toCheck: 2, toType: 2, confirmed: 4 } }))).toEqual({
+      sentence: "Statements read. Type 2 numbers next.",
+      actions: ["review: Review the numbers"],
+    });
     expect(said(f({ phase: "review", statements: { ...reader, toCheck: 0, confirmed: 6 } }))).toEqual({
       sentence: "The statement numbers are in. Find the lenders next.",
       actions: ["lenders: See who fits"],
@@ -381,8 +387,9 @@ test("every sentence, fact, action and line passes the claims check", () => {
     f({ phase: null, status: "lost", stageName: "Not Qualified" }),
     f({ phase: "lenders", sent: { names: ["Harbor"], firstOn: "2026-11-03" }, declined: ["Harbor"] }),
     f({ phase: "offers", open: ["Harbor"], offers: [offer("Harbor", { choice: "declined" })] }),
-    f({ phase: "documents", statements: { unread: 2, toCheck: 0, confirmed: 0, proposed: false, flags: 0 } }),
-    f({ phase: "review", statements: { unread: 0, toCheck: 3, confirmed: 3, proposed: true, flags: 1 } }),
+    f({ phase: "documents", statements: { unread: 2, toCheck: 0, toType: 0, confirmed: 0, proposed: false, flags: 0 } }),
+    f({ phase: "review", statements: { unread: 0, toCheck: 3, toType: 0, confirmed: 3, proposed: true, flags: 1 } }),
+    f({ phase: "review", statements: { unread: 0, toCheck: 2, toType: 2, confirmed: 4, proposed: true, flags: 0 } }),
     f({ phase: "funded", chosen: "Harbor", mark: "form", conditions: 2 }),
     f({ phase: "offers", offers: [offer("Harbor", { netCents: 100, costPerDollar: 0.3 }), offer("Pinecrest", { netCents: 90, costPerDollar: 0.2 })] }),
   ];

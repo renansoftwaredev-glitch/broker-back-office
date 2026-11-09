@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type ConfirmRow, type ReadRow, readFailure, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+import { type ConfirmRow, flagsToLook, type ReadRow, readFailure, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import { proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
@@ -47,7 +47,7 @@ const periods = [
 const read = (over: Partial<ReadRow>): ReadRow => ({ id: 1, vault_document_id: 101, status: "read", error_code: null, requested_at: "2026-11-02T14:00:00Z", read_at: "2026-11-02T15:00:00.123456+00:00", discarded_at: null, page_count: 4, ...over });
 const reads = [read({}), read({ id: 2, vault_document_id: 102 }), read({ id: 3, vault_document_id: 103, read_at: "2026-11-02T15:00:01.5+00:00" })];
 const proposal = proposeFigures(periods, { statedMonthlyCents: 10_000_000 });
-const conf = (key: string, value: number, at = "2026-11-03T15:00:00Z", over: Partial<ConfirmRow> = {}): ConfirmRow => ({ key, value, corrected: false, note: null, confirmed_by: "u1", confirmed_at: at, ...over });
+const conf = (key: string, value: number, at = "2026-11-03T15:00:00Z", over: Partial<ConfirmRow> = {}): ConfirmRow => ({ key, value, corrected: false, note: null, confirmed_by: "u1", confirmed_at: at, read_ids: [1, 2, 3], ...over });
 const emails = new Map([["u1", "maya@example.com"]]);
 const r = (confirmations: ConfirmRow[] = [], over: Partial<Parameters<typeof review>[0]> = {}) =>
   review({ proposal, periods, confirmations, reads, emails, first: "Dana", timeZone: "America/Chicago", ...over });
@@ -115,7 +115,7 @@ describe("confirmed, needs a check, changed since it was confirmed", () => {
     const out = r([conf("avg_monthly_deposits", 8_000_000, "2026-11-03T15:00:00Z", { corrected: true }), conf("nsfs_90d", 1)]);
     const average = out.cards[0]!.numbers[0]!;
     expect(average).toMatchObject({ value: "$80,000", state: { kind: "confirmed", words: "Confirmed by maya@example.com, Nov 3, 2026 · corrected" } });
-    expect(out).toMatchObject({ toCheck: 4, confirmed: 2 });
+    expect(out).toMatchObject({ toCheck: 4, toType: 0, confirmed: 2 });
   });
 
   test("a newer read changed it: the new number beside the confirmed one, and it needs a check again", () => {
@@ -128,10 +128,30 @@ describe("confirmed, needs a check, changed since it was confirmed", () => {
     expect(r([conf("avg_monthly_deposits", 8_000_000)]).cards[0]!.numbers[0]!.state.kind).toBe("confirmed");
   });
 
-  test("no number from the statements: nothing to check, and Correct types it", () => {
+  // fix round 1 (M4): a number with no proposal is still not confirmed: it counts, as one to type
+  test("no number from the statements: each still to check, as one to type with Correct", () => {
     const empty = review({ proposal: proposeFigures([]), periods: [], confirmations: [], reads: [], emails, first: "Dana", timeZone: "America/Chicago" });
     expect(empty.cards[0]!.numbers[0]).toMatchObject({ value: "None proposed", proposed: null, state: { kind: "none" } });
-    expect(empty.toCheck).toBe(0);
+    expect(empty).toMatchObject({ toCheck: 6, toType: 6, status: "6 to check · 0 of 6 confirmed" });
+    const typed = review({ proposal: proposeFigures([]), periods: [], confirmations: [conf("nsfs_90d", 2, "2026-11-03T15:00:00Z", { corrected: true, read_ids: [] })], reads: [], emails, first: "Dana", timeZone: "America/Chicago" });
+    expect(typed).toMatchObject({ toCheck: 5, toType: 5, confirmed: 1 });
+  });
+
+  // fix round 1 (M2): "changed" only when the reads behind the number changed; a corrected number stays confirmed after a read that does
+  // not move its proposal
+  test("a corrected number after an unrelated read stays confirmed; after a read that moves its proposal it changed", () => {
+    const sameNsf = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
+    const extra = period({ read_id: 4, file: "statement-jul.pdf", file_sha256: "dd", period_start: "2026-07-01", period_end: "2026-07-31" });
+    const corrected = conf("nsfs_90d", 2, "2026-11-03T15:00:00Z", { corrected: true });
+    const out = review({ proposal: proposeFigures([...periods, extra]), periods: [...periods, extra], confirmations: [corrected], reads: sameNsf, emails, first: "Dana", timeZone: "America/Chicago" });
+    expect(out.cards[2]!.numbers[0]).toMatchObject({ value: "2", state: { kind: "confirmed" } });
+    const moved = period({ read_id: 4, file: "statement-nov.pdf", file_sha256: "dd", period_start: "2026-11-01", period_end: "2026-11-30", nsf_dates: ["2026-11-03"], nsf_pages: [2] });
+    const after = review({ proposal: proposeFigures([...periods, moved]), periods: [...periods, moved], confirmations: [corrected], reads: sameNsf, emails, first: "Dana", timeZone: "America/Chicago" });
+    expect(after.cards[2]!.numbers[0]!.state.kind).toBe("changed");
+    // the same reads as when it was confirmed: never changed
+    expect(r([conf("avg_monthly_deposits", 8_000_000)], { reads: [...reads, read({ id: 5, vault_document_id: 105, status: "discarded", read_at: null, discarded_at: "2026-11-05T15:00:00Z" })] }).cards[0]!.numbers[0]!.state.kind).toBe(
+      "confirmed",
+    );
   });
 });
 
@@ -193,4 +213,26 @@ test("every word on the cards passes the claims check and names no tool", () => 
   const words = [out.sentence, out.status, out.figure!.words, ...out.cards.flatMap((c) => [c.title, ...c.numbers.flatMap((n) => [n.label, n.value, n.source ?? "", ...n.detail, "words" in n.state ? n.state.words : ""])])];
   expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
   expect(words.join(" ")).not.toMatch(/\b(?:AI|model|Claude|Anthropic)\b/);
+});
+
+// Fix round 1 (M5): the pages with no text layer are told where the scan's counts are (NSFs, existing advances), not on Negative days
+test("pages with no text layer are said on the NSFs and Existing advances cards", () => {
+  const scanned = periods.map((p) => ({ ...p, pages_scanned: [1, 2] }));
+  const out = review({ proposal: proposeFigures(scanned), periods: scanned, confirmations: [], reads, emails, first: "Dana", timeZone: "America/Chicago" });
+  const note = "Pages 3–4 of statement-aug.pdf have no text layer: read from the page image only";
+  expect(out.cards[2]!.numbers[0]!.detail).toContain(note);
+  expect(out.cards[4]!.numbers[0]!.detail).toContain(note);
+  expect(out.cards[3]!.numbers[0]!.detail).not.toContain(note);
+});
+
+// Fix round 1 (concern 4): the flags a person has not looked at: every flag before any confirmation; after one, only those of reads saved
+// later (and the ones across files, which such a read can change)
+test("flags to look at: all before a confirmation, then only the ones a later read brings", () => {
+  const rows = [{ read_id: 2, kind: "nsf_not_read", page: 3, detail: "Possible NSF line not read on page 3 (1 on the page, 0 listed)." }];
+  const across = { ...proposal, flags: [{ kind: "accounts_differ" as const, page: null, detail: "More than one account" }] };
+  expect(flagsToLook(across, rows, reads, [])).toBe(2);
+  expect(flagsToLook(across, rows, reads, [conf("nsfs_90d", 1)])).toBe(0); // confirmed after every read
+  const later = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
+  const newRow = { read_id: 4, kind: "tiny_text", page: 1, detail: "Very small text on page 1." };
+  expect(flagsToLook(across, [...rows, newRow], later, [conf("nsfs_90d", 1)])).toBe(2); // the new read's flag and the one across files
 });

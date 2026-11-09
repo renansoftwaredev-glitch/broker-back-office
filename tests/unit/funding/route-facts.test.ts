@@ -212,12 +212,13 @@ describe("text consent", () => {
 // F1-6b (spec §16.4, §17.0, §17.1): the reader's numbers, the conditions to fund, the documents proved by what the file needs, and each
 // offer's cost per $1
 describe("F1-6b: the new records", () => {
-  const reader = { unread: 0, toCheck: 2, confirmed: 4, proposed: true, flags: 0 };
-  test("Review needs a person while a number is to check, or while a flag stands and the six are not all confirmed", () => {
+  const reader = { unread: 0, toCheck: 2, toType: 0, confirmed: 4, proposed: true, flags: 0 };
+  // fix round 1 (concern 4): `flags` are the ones nobody has looked at (review.ts flagsToLook), so a later read's new flag needs a person
+  // even with all six confirmed
+  test("Review needs a person while a number is to check, or while a flag is new since the last confirmation", () => {
     expect(r({ statements: reader }).needs.review).toBe(true);
     expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6 } }).needs.review).toBe(false);
-    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 5, flags: 1 } }).needs.review).toBe(true);
-    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6, flags: 1 } }).needs.review).toBe(false);
+    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6, flags: 1 } }).needs.review).toBe(true);
     expect(r({ statements: null }).needs.review).toBe(false);
   });
 

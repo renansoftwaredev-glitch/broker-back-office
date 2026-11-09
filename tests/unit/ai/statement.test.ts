@@ -1,7 +1,7 @@
 // Task F1-3a (funding spec §16.3, §16.6, §16.7, §21): the reader's call with a mocked client (no key, no network): its request, the
 // reader's own block rule, the output checks, every failure with its cost kept, and the billed estimate for a call with no answer (M8).
 import type Anthropic from "@anthropic-ai/sdk";
-import { APIConnectionError, APIError, APIUserAbortError } from "@anthropic-ai/sdk";
+import { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import {
@@ -274,13 +274,14 @@ describe("readStatement: the call (§16.3)", () => {
   // timing out) reached no one and is billed nothing: no estimate, so a network outage cannot use up the monthly limit. Still retryable.
   it("a call that never reached the provider adds no estimate; one that may have reached it keeps the estimate", async () => {
     const opened = (code: string) => new APIConnectionError({ message: "Connection error.", cause: Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) }) });
-    for (const code of ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]) {
+    for (const code of ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]) {
       const error = await failure(read(fake({ fail: opened(code) }).client, 3));
       expect(error, code).toMatchObject({ code: "AI_NO_ANSWER", status: null, usage: null });
       expect(error!.retryable, code).toBe(true);
     }
     // a reset after the request went, a dropped stream, our own time limit: the provider may have billed it
-    for (const fail of [opened("ECONNRESET"), opened("UND_ERR_SOCKET"), new APIUserAbortError(), new Error("socket hang up")]) {
+    // fix round 1 (M1): the SDK throws a connect timeout as APIConnectionTimeoutError with no cause, so it keeps the estimate (on the safe side)
+    for (const fail of [opened("ECONNRESET"), opened("UND_ERR_SOCKET"), opened("UND_ERR_CONNECT_TIMEOUT"), new APIConnectionTimeoutError(), new APIUserAbortError(), new Error("socket hang up")]) {
       expect((await failure(read(fake({ fail }).client, 3)))!.usage).toEqual(timeoutUsage(3));
     }
   });

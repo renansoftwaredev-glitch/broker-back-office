@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type AppRequest, applicationSignedAt, type BandRequest, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
+import { type AppRequest, applicationSignedAt, type BandRequest, bandRequests, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
 import { claimProblems } from "@/lib/funding/claims";
 import type { WantedItem } from "@/lib/funding/missing";
 
@@ -46,11 +46,11 @@ describe("each card's line", () => {
 });
 
 describe("what Ask and Remind send (§15.2)", () => {
-  test("not asked: a lender's condition is asked through its stip; a catalogue item through a link and the documents email", () => {
+  test("not asked: a lender's condition is asked through its stip; catalogue items only all together (fix round 1, I3)", () => {
     expect(band([item({ key: "other", stipId: 9, askedBy: ["Bayview"] })])!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 9 });
     const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client" }, { id: 5, itemKey: "voided_check", status: "requested" }];
     expect(band([item({ key: "voided_check", askedBy: ["Bayview"] })], { stips })!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 5 });
-    expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toEqual({ kind: "document", key: "articles", title: "Articles", class: "business_document" });
+    expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toBeNull();
   });
   test("asked: Remind, the stip email for a lender's condition, else the documents email", () => {
     expect(band([item({ state: "asked" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "documents_missing", key: "bank_statements" });
@@ -61,7 +61,10 @@ describe("what Ask and Remind send (§15.2)", () => {
       key: "voided_check",
     });
   });
-  test("nobody to ask (no contact, or no lender hub): no button", () => expect(band([item({}), item({ state: "asked" })], { canAsk: false })!.cards.map((c) => c.ask)).toEqual([null, null]));
+  test("nobody to ask (no contact, or no lender hub): no button", () => {
+    expect(band([item({}), item({ state: "asked" })], { canAsk: false })!.cards.map((c) => c.ask)).toEqual([null, null]);
+    expect(band([item({}), item({ key: "articles", title: "Articles" })], { canAsk: false })!.askAll).toBeNull();
+  });
 });
 
 describe("Cancel reminders: the approvals still waiting", () => {
@@ -129,4 +132,63 @@ test("every line and heading passes the claims check", () => {
   const b = band([item({ askedBy: ["Bayview"], dueOn: "2026-11-07" }), item({ key: "details", title: "Your identity numbers (secure)" }), item({ state: "received" })]);
   const words = [b!.heading, ...b!.cards.map((c) => c.line)];
   expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+});
+
+// Fix round 1 (EN729, review I3): the catalogue items not asked yet are asked in one press, one link, one approval and one email that
+// counts them all; never one link and one email chain per item. Lender conditions keep their own Ask (their stip on the open link).
+describe("Ask for every catalogue item not asked yet, in one press (I3)", () => {
+  test("five not asked: one action holding all five, in the catalogue's order; the identity numbers and the asked ones left out", () => {
+    const out = band([
+      item({ key: "bank_statements", title: "Business bank statements" }),
+      item({ key: "owner_id", title: "A photo ID" }),
+      item({ key: "details", title: "Your identity numbers (secure)" }),
+      item({ key: "articles", title: "Articles" }),
+      item({ key: "ein_letter", title: "EIN letter" }),
+      item({ key: "operating_agreement", title: "Operating agreement" }),
+      item({ key: "tax_return", title: "Tax return", state: "asked" }),
+      item({ key: "other", stipId: 9, title: "Letter", askedBy: ["Bayview"] }),
+    ])!;
+    expect(out.askAll).toEqual({
+      documents: [
+        { key: "bank_statements", title: "Business bank statements", class: "bank_statement" },
+        { key: "owner_id", title: "A photo ID", class: "identity" },
+        { key: "articles", title: "Articles", class: "business_document" },
+        { key: "ein_letter", title: "EIN letter", class: "business_document" },
+        { key: "operating_agreement", title: "Operating agreement", class: "business_document" },
+      ],
+    });
+    expect(out.cards.filter((c) => c.ask !== null).map((c) => c.ask!.kind)).toEqual(["remind", "stip"]);
+  });
+  test("nothing of the catalogue left to ask: no action", () => expect(band([item({ state: "asked" }), item({ key: "details" })])!.askAll).toBeNull());
+});
+
+// Fix round 1 (EN729, review I2): what the band reads from the deal's links. A request still waiting on a link that is turned off or
+// expired is no longer asked (no Remind can reach it, so the item is asked again); one received, accepted or given counts wherever it is.
+describe("the requests the band reads (I2)", () => {
+  const q = (status: string, itemKey = "bank_statements") => ({ kind: "document", title: null, status, item_key: itemKey, stip_id: null, created_at: "2026-11-04T15:00:00Z", received_at: null });
+  test("an open link's requests all count; an off or expired link's only once received, accepted or given", () => {
+    const links = [
+      { state: "active", document_requests: [q("needed", "articles"), q("replace", "owner_id")] },
+      { state: "off", document_requests: [q("accepted"), q("needed", "ein_letter"), q("received", "tax_return")] },
+      { state: "expired", document_requests: [q("needed", "operating_agreement"), q("done", "details"), q("replace", "voided_check")] },
+    ];
+    expect(bandRequests(links).map((r) => [r.itemKey, r.status])).toEqual([
+      ["articles", "needed"],
+      ["owner_id", "replace"],
+      ["bank_statements", "accepted"],
+      ["tax_return", "received"],
+      ["details", "done"],
+    ]);
+  });
+  test("an item accepted on a link turned off is not missing; one asked only on an expired link is not asked (Ask, never a refused Remind)", () => {
+    const wanted = [item({ state: "accepted" }), item({ key: "articles", title: "Articles", state: "not_asked" })];
+    expect(band(wanted.filter((w) => w.state !== "accepted"))!.cards.map((c) => c.line)).toEqual(["Not asked yet · for the application"]);
+    expect(band([item({ key: "articles", title: "Articles" })])!.askAll!.documents.map((d) => d.key)).toEqual(["articles"]);
+  });
+});
+
+// Fix round 1 (EN729, review M8): a Remind for a lender's title-only item: the email names every open title-only item on the link
+test("a Remind for a title-only lender item says the email lists every open one (M8)", () => {
+  expect(band([item({ key: "other", stipId: 9, title: "Letter", state: "asked", askedBy: ["Bayview"] })])!.cards[0]!.note).toBe("The email lists every open item from the lender on the link.");
+  expect(band([item({ state: "asked" })])!.cards[0]!.note).toBeNull();
 });

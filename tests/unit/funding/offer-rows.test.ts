@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, offerCardRows } from "@/components/funding/deal/offer-rows";
+import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, offerCardRows } from "@/components/funding/deal/offer-rows";
 import { claimProblems } from "@/lib/funding/claims";
 
 // F1-6b (spec §17.1 phase 5, §17.6 R5, R6, §18.2): an offer card's rows as the lender states them, a number over the lender's own words
@@ -123,4 +123,16 @@ test("every label and word passes the claims check", () => {
   const out = offerCardRows(figures({ apr_bp: 4599, apr_basis: "estimate", lender_fees_cents: 1, factor_rate: 1.2, holdback_bp: 10 }));
   const words = [...out.rows.flatMap((r) => [r.label, r.value, r.asStated ?? ""]), ...out.notStated, commissionRow({ rate_bp: 600, basis: "funded_amount" }, 1).asStated!];
   expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+});
+
+// Fix round 1 (M7): the fee terms as Mark funded reads them (private.authorization_in_force): the contact's newest fee terms in force,
+// on any deal, so the card and the invoice agree
+test("the agreed fee: the contact's newest fee terms in force, on any deal", () => {
+  const grant = (id: number, at: string, scope: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id, contact_id: 7, opportunity_id: 1, kind: "fee_terms", status: "granted", revokes_id: null, captured_at: at, scope, ...over });
+  const older = grant(1, "2026-10-01T15:00:00Z", { fee_bp: 300, fee_basis: "funded_amount" });
+  const newerOtherDeal = grant(2, "2026-10-05T15:00:00Z", { fee_cents: 150_000 }, { opportunity_id: 2 });
+  expect(agreedFeeScope([older, newerOtherDeal])).toEqual({ fee_cents: 150_000 });
+  const revoked = { ...newerOtherDeal, id: 3, status: "revoked", revokes_id: 2, captured_at: "2026-10-06T15:00:00Z", scope: {} };
+  expect(agreedFeeScope([older, newerOtherDeal, revoked])).toEqual({ fee_bp: 300, fee_basis: "funded_amount" });
+  expect(agreedFeeScope([{ ...older, kind: "data_sharing" }])).toBeNull();
 });
