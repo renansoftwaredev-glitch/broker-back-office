@@ -7,6 +7,7 @@ import type { HoursRange } from "@/lib/conversations/hours";
 import { loadFundingFooter } from "@/lib/funding/footer";
 import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
+import { submissionEnded } from "@/lib/funding/missing";
 import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
 import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
 import { formatMoney } from "@/lib/format";
@@ -182,19 +183,28 @@ type RequestRow = {
   authorization_kind: string | null;
   scope: unknown;
   authorization_texts: { title: string; body: string } | null;
+  submission_stips?: { submissions: { id: number; status: string } } | null; // a stip's submission (C442)
 };
 
 // What the link's page shows, in the order staff asked: titles and statuses (a reason only for "Please replace"), and each authorization's
 // published text with its scope in words; then (Task 25) the published offers of the link's deal, each with whether a disclosure comes
 // first, the lender's figures and the client's choice (never the disclosure itself, its id or the offer's basis amount). Takes the
-// resolved link, whose business name it shows.
+// resolved link, whose business name it shows. C442: a stip leaves the page once its submission ended (declined, withdrawn, or another lender
+// funded the file): no lender waits for it (the rule link_portal_view and the send apply in SQL).
 export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business" | "contactId" | "opportunityId" | "timeZone">): Promise<LinkView> {
   const { data, error } = await db
-    .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, authorization_texts(title, body)")
+    .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, authorization_texts(title, body), submission_stips(submissions(id, status))")
     .eq("link_id", link.linkId)
     .order("position");
   if (error) throw failure("read a document link's requests", error.code);
-  const rows = (data ?? []) as RequestRow[];
+  const all = (data ?? []) as unknown as RequestRow[];
+  let funded: { id: number; status: string }[] = [];
+  if (link.opportunityId !== null && all.some((r) => r.submission_stips)) {
+    const read = await db.select("submissions", "id").eq("opportunity_id", link.opportunityId).eq("status", "funded");
+    if (read.error) throw failure("read a document link's submissions", read.error.code);
+    funded = ((read.data ?? []) as { id: number }[]).map((s) => ({ id: s.id, status: "funded" }));
+  }
+  const rows = all.filter((r) => !r.submission_stips || !submissionEnded(r.submission_stips.submissions, funded));
   return {
     business: link.business,
     documents: rows
