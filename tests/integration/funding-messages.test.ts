@@ -10,7 +10,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
 import { approveClientMessage, cancelClientMessages } from "@/lib/actions/client-messages";
-import { askClientForStip, saveStip } from "@/lib/actions/offers";
+import { askClientForStip, askClientForStips, saveStip } from "@/lib/actions/offers";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { linkView, resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
@@ -173,6 +173,26 @@ test("C463: a queued reminder skips once staff put the statements in the vault; 
   expect(await staff.client.rpc("deal_items_held", { p_opportunity_id: dealId })).toMatchObject({ data: ["bank_statements"], error: null });
   const view = await linkView(scopedDb(admin, clientId), { linkId: link, business: `Approve-${stamp}`, contactId, opportunityId: dealId, timeZone: "America/Chicago" });
   expect(view.documents.filter((d) => d.title === "Business bank statements").map((d) => d.status)).toEqual(["accepted"]);
+});
+
+// Task F1-2g, C464 (ruling EN731; task-f1-6b-rereview.md N2): a lender's conditions asked in one press go on one link under one approval,
+// so the client gets one email that counts them, not one email per condition.
+test("C464: three conditions asked in one press: one link, one email chain, one email that counts all three", async () => {
+  const before = await messages();
+  const stips = ok(await admin.from("submission_stips").insert([
+    { client_id: clientId, submission_id: submissionId, title: "A letter from your landlord", item_key: "landlord_letter", phase: "funding" },
+    { client_id: clientId, submission_id: submissionId, title: "A payoff letter", item_key: "payoff_letter", phase: "funding" },
+    { client_id: clientId, submission_id: submissionId, title: "A letter about the March dip", item_key: null, phase: "underwriting" },
+  ]).select("id").order("id"), "Harbor asks three more").map((s) => s.id);
+  expect(await askClientForStips({ stip_ids: stips })).toEqual({ ok: true, data: { link: null, unsent: null } }); // the deal's open link
+  const added = (await messages()).filter((m) => !before.some((b) => b.id === m.id));
+  expect(added.map((m) => [m.template, m.status, m.item_keys])).toEqual(
+    Array.from({ length: 4 }, () => ["stip_requested", "queued", ["landlord_letter", "payoff_letter", "other"]]),
+  );
+  expect(new Set(added.map((m) => m.link_id))).toEqual(new Set([before[0]!.link_id]));
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => m.subject)).toEqual([`Approve-${stamp} needs 3 more items: A letter from your landlord, A payoff letter, A letter about the March dip`]);
 });
 
 test("I16: a member cannot approve the two system emails, by the action or by the function", async () => {

@@ -22,7 +22,7 @@ import { POST as offersRoute } from "@/app/(public)/d/[token]/offers/route";
 import { SubmissionsPanel, type SubmissionRow } from "@/components/funding/submissions-panel";
 import { openDataKey } from "@/lib/vault/server";
 import { LinkPage } from "@/components/funding/link-page";
-import { askClientForStip, deleteStip, publishOffer, saveOffer, saveStip, setSubmissionStatus } from "@/lib/actions/offers";
+import { askClientForStip, askClientForStips, deleteStip, publishOffer, saveOffer, saveStip, setSubmissionStatus } from "@/lib/actions/offers";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import {
@@ -367,6 +367,69 @@ describe("askClientForStip", () => {
     fake.ok("rpc.stip_ask_client", null);
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: OFFER_WORDS.unsent });
     expect(OFFER_WORDS.unsent).toMatch(/^It is on the client's link, but the email to them could not be queued/);
+  });
+});
+
+// Task F1-2g, C464 (ruling EN731; task-f1-6b-rereview.md N2): several of a deal's lender conditions asked in one press: one link (made in
+// the same call when the deal has none), one approval for all their items, so one email chain counts them all.
+describe("askClientForStips", () => {
+  const stip = (id: number, title: string, item_key: string | null, opportunity_id = 21) => ({ id, client_id: 7, title, item_key, submissions: { opportunity_id } });
+  const three = [stip(5, "A voided business check", "voided_check"), stip(6, "A letter from your landlord", "landlord_letter"), stip(8, "A letter about the March dip", null), stip(9, "A menu", null)];
+
+  test("one press asks every condition on one link and approves one email for all their items, with its reminders", async () => {
+    fake.ok("submission_stips.select", three);
+    funding();
+    fake.ok("rpc.stips_ask_client", null);
+    fake.ok("rpc.client_message_approve", 40);
+    expect(await askClientForStips({ stip_ids: [5, 6, 8, 9] })).toEqual({ ok: true, data: { link: null, unsent: null } });
+    expect(fake.one("submission_stips.select").filters).toContainEqual(["in", "id", [5, 6, 8, 9]]);
+    const asked = fake.one("rpc.stips_ask_client").payload as Record<string, unknown>;
+    expect(asked).toMatchObject({ p_stip_ids: [5, 6, 8, 9] });
+    expect(Date.parse(String(asked.p_expires_at)) - Date.now()).toBeGreaterThan(13 * 86_400_000);
+    expect(fake.all("rpc.stip_ask_client")).toEqual([]);
+    expect(fake.one("rpc.client_message_approve").payload).toEqual({
+      p_opportunity_id: 21, p_template: "stip_requested", p_values: {}, p_item_keys: ["voided_check", "landlord_letter", "other"], p_reminders: true,
+    });
+  });
+
+  test("with no open link one is made and issued before the one approval; reminders off when the member turns them off", async () => {
+    fake.ok("submission_stips.select", three.slice(0, 2));
+    funding();
+    fake.ok("rpc.stips_ask_client", 77);
+    fake.ok("rpc.client_message_approve", 40);
+    const result = await askClientForStips({ stip_ids: [5, 6], reminders: false });
+    if (!result.ok || !result.data.link) throw new Error("expected a new link");
+    expect(fake.calls.map((c) => c.key).filter((k) => k.startsWith("rpc.") && k !== "rpc.client_entitlements")).toEqual([
+      "rpc.stips_ask_client", "rpc.document_link_issue_token", "rpc.client_message_approve",
+    ]);
+    expect(fake.one("rpc.client_message_approve").payload).toMatchObject({ p_item_keys: ["voided_check", "landlord_letter"], p_reminders: false });
+  });
+
+  test("conditions of two deals, one not found, or a title the client may not read are refused before anything is asked", async () => {
+    funding();
+    fake.ok("submission_stips.select", [three[0], stip(6, "A letter from your landlord", "landlord_letter", 22)]);
+    expect(await askClientForStips({ stip_ids: [5, 6] })).toEqual({ ok: false, error: "Ask for one deal's conditions at a time." });
+    fake.ok("submission_stips.select", [three[0]]);
+    expect(await askClientForStips({ stip_ids: [5, 6] })).toEqual({ ok: false, error: "Condition not found." });
+    fake.ok("submission_stips.select", [three[0], stip(6, "The report from our AI", null)]);
+    expect(await askClientForStips({ stip_ids: [5, 6] })).toEqual({ ok: false, error: 'The client reads this title. "AI" names a tool. Client copy names only the business.' });
+    for (const stip_ids of [[], [5, 5], Array.from({ length: 21 }, (_, i) => i + 1)]) {
+      expect(await askClientForStips({ stip_ids }), JSON.stringify(stip_ids)).toMatchObject({ ok: false, fieldErrors: { stip_ids: expect.any(String) } });
+    }
+    expect(fake.all("rpc.stips_ask_client")).toEqual([]);
+    expect(fake.all("rpc.client_message_approve")).toEqual([]);
+  });
+
+  test("its refusals are said in words, as asking one is", async () => {
+    fake.ok("submission_stips.select", three);
+    funding();
+    for (const words of ["This condition was already asked of the client.", OFFER_WORDS.closedSubmission, "Ask for one deal's conditions at a time."]) {
+      fake.fail("rpc.stips_ask_client", failure("22023", words));
+      expect(await askClientForStips({ stip_ids: [5, 6, 8, 9] })).toEqual({ ok: false, error: words });
+    }
+    fake.fail("rpc.stips_ask_client", failure("22023", "something else"));
+    expect(await askClientForStips({ stip_ids: [5, 6, 8, 9] })).toEqual({ ok: false, error: "Could not ask the client. Reload the page and try again." });
+    expect(fake.all("rpc.client_message_approve")).toEqual([]);
   });
 });
 
