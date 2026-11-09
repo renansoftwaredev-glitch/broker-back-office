@@ -462,14 +462,68 @@ export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
   return out;
 }
 
-// Task F1-3b: stub for the failing-first commit.
+// ---------------------------------------------------------------- Task F1-3b: numbers waiting to be confirmed (the data; F1-10 draws the card)
+
+const FIGURE_COUNT = 6; // the reader's six numbers (statements.ts FigureKey), each with its own Confirm (§16.4)
+const PAGE_ROWS = 1_000; // PostgREST's row limit: the reads come in pages of it, so no client's list is cut short
+
 export type FiguresWaitingDeal = { opportunity_id: number; name: string; waiting: number; since: string };
-export function figuresWaitingFrom(
-  _reads: { opportunity_id: number; name: string; status: string; read_at: string | null; discarded_at: string | null }[],
-  _figures: { opportunity_id: number; confirmed_at: string }[],
-): FiguresWaitingDeal[] {
-  throw new Error("not built");
+type WaitingRead = { opportunity_id: number; name: string; status: string; read_at: string | null; discarded_at: string | null };
+
+/**
+ * The open deals whose statement numbers wait for a person (§16.4, F1-10's card): a deal with a saved read waits while fewer than its six
+ * numbers were confirmed since its newest read was saved or discarded (`since`); `waiting` is how many. The oldest wait first. Pure.
+ */
+export function figuresWaitingFrom(reads: WaitingRead[], figures: { opportunity_id: number; confirmed_at: string }[]): FiguresWaitingDeal[] {
+  const deals = new Map<number, { name: string; live: boolean; at: number; since: string }>();
+  for (const r of reads) {
+    const when = r.status === "discarded" ? r.discarded_at : r.read_at;
+    const at = when ? Date.parse(when) : -Infinity;
+    const deal = deals.get(r.opportunity_id) ?? { name: r.name, live: false, at: -Infinity, since: "" };
+    deals.set(r.opportunity_id, { name: deal.name, live: deal.live || r.status === "read", ...(at > deal.at ? { at, since: when! } : { at: deal.at, since: deal.since }) });
+  }
+  return [...deals]
+    .filter(([, deal]) => deal.live)
+    .map(([opportunity_id, deal]) => ({
+      opportunity_id,
+      name: deal.name,
+      waiting: FIGURE_COUNT - figures.filter((f) => f.opportunity_id === opportunity_id && Date.parse(f.confirmed_at) >= deal.at).length,
+      since: deal.since,
+    }))
+    .filter((deal) => deal.waiting > 0)
+    .sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || a.opportunity_id - b.opportunity_id);
 }
-export async function figuresWaiting(_db: SupabaseClient<Database>, _clientId: number): Promise<{ files: number; deals: FiguresWaitingDeal[] }> {
-  throw new Error("not built");
+
+// Every row of a read, page by page.
+async function everyRow<T>(page: (from: number, to: number) => PromiseLike<Rpc>, what: string): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_ROWS) {
+    const batch = answer<T[]>(await page(from, from + PAGE_ROWS - 1), what);
+    rows.push(...batch);
+    if (batch.length < PAGE_ROWS) return rows;
+  }
+}
+
+/** Funding HQ's numbers waiting to be confirmed, with the caller's client: only a vault holder reads statement rows (G1), so others get none. */
+export async function figuresWaiting(db: SupabaseClient<Database>, clientId: number): Promise<{ files: number; deals: FiguresWaitingDeal[] }> {
+  const [reads, figures] = await Promise.all([
+    everyRow<{ opportunity_id: number; status: string; read_at: string | null; discarded_at: string | null; opportunities: { name: string } }>(
+      (from, to) =>
+        db
+          .from("statement_reads")
+          .select("opportunity_id, status, read_at, discarded_at, opportunities!inner(name, status)")
+          .eq("client_id", clientId)
+          .in("status", ["read", "discarded"])
+          .eq("opportunities.status", "open")
+          .order("id")
+          .range(from, to),
+      "load the statement reads",
+    ),
+    everyRow<{ opportunity_id: number; confirmed_at: string }>(
+      (from, to) => db.from("statement_figures").select("opportunity_id, confirmed_at").eq("client_id", clientId).order("id").range(from, to),
+      "load the confirmed numbers",
+    ),
+  ]);
+  const deals = figuresWaitingFrom(reads.map((r) => ({ ...r, name: r.opportunities.name })), figures);
+  return { files: deals.length, deals };
 }

@@ -25,7 +25,7 @@ import { dealPeriods, runStatementWorker, WORKER_BUDGET_MS } from "@/lib/funding
 import { proposeFigures } from "@/lib/funding/statements";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 
 const SECRET = "statement-worker-secret-for-tests-0123456789";
@@ -120,8 +120,8 @@ beforeEach(async () => {
   vi.stubEnv("WORKER_SECRET", SECRET);
   claude.reply = (body) => answer(body);
   claude.requests.length = 0;
-  // reads another run left due would take the claim: set them aside (local database only)
-  ok(await admin.from("statement_reads").update({ status: "failed", error_code: "TEST_SET_ASIDE", locked_until: null }).neq("client_id", clientId).in("status", ["queued", "reading"]).select("id"), "set aside");
+  // reads another test or run left due would take the claim: set them aside (local database only; no API role writes the reads)
+  superuserExec("update public.statement_reads set status = 'failed', error_code = 'TEST_SET_ASIDE', locked_until = null where status in ('queued', 'reading')");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -301,6 +301,9 @@ test("three reads of one deal saved at once give the same numbers as saved one b
   const numbers = async (dealId: number) => Object.values(proposeFigures(await dealPeriods(admin, dealId)).figures).map((f) => [f.key, f.value]);
   expect(await numbers(together)).toEqual(await numbers(alone));
   expect((await numbers(together)).every(([, value]) => value !== null)).toBe(true);
+  // the same files on another deal of the client: each later read carries "Same file twice" (the client-wide SHA-256 check)
+  const later = ok(await admin.from("statement_flags").select("kind, detail").in("read_id", (await reads(alone)).map((r) => r.id)).eq("kind", "same_file"), "read the flags");
+  expect(later).toHaveLength(3);
 }, 60_000);
 
 test("Read again discards the earlier read first (its summaries gone), then queues the file again; discard alone", async () => {

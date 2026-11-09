@@ -88,7 +88,7 @@ async function fakeAdmin(fake: Fake = {}) {
       from: (bucket: string) => ({
         download: async (path: string) => {
           calls.push({ name: `download ${bucket}`, args: path === key.storage_path });
-          return fake.storageDown ? { data: null, error: { status: 503 } } : { data: new Blob([sealed]), error: null };
+          return fake.storageDown ? { data: null, error: { status: 503 } } : { data: new Blob([new Uint8Array(sealed)]), error: null };
         },
       }),
     },
@@ -180,7 +180,7 @@ describe("runStatementWorker", () => {
     expect(db.arg("ai_usage_add")).toEqual({ p_client_id: CLIENT, p_model: "claude-sonnet-5-5", p_cost: costOf });
     // one call: the plain PDF as a base64 document block before the text, at most 240 s, no SDK retries (§16.3)
     expect(model.sent).toHaveLength(1);
-    const [{ body, options }] = model.sent;
+    const { body, options } = model.sent[0]!;
     expect(body.model).toBe("claude-sonnet-5-5");
     expect(body.messages[0]!.content.map((c) => c.type)).toEqual(["document", "text"]);
     expect(Buffer.from(body.messages[0]!.content[0]!.source!.data, "base64")).toEqual(Buffer.from(fixture("basic-table.pdf")));

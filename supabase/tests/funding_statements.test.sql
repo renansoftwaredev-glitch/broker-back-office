@@ -55,7 +55,8 @@ insert into vault_documents (client_id, contact_id, opportunity_id, class, file_
   from opportunities o
   join (values ('Ask', 'bank-statement-1.pdf', 'bank_statement', 'stored'), ('Ask', 'bank-statement-2.pdf', 'bank_statement', 'stored'), ('Ask', 'bank-statement-3.pdf', 'bank_statement', 'stored'),
                ('Ask', 'tax-return-1.pdf', 'tax_return', 'stored'), ('Ask', 'bank-statement-4.pdf', 'bank_statement', 'pending'), ('Other', 'bank-statement-5.pdf', 'bank_statement', 'stored'),
-               ('Nfile', 'bank-statement-6.pdf', 'bank_statement', 'stored'), ('Cfile', 'bank-statement-7.pdf', 'bank_statement', 'stored')) v (d, f, class, st) on v.d = o.name;
+               ('Nfile', 'bank-statement-6.pdf', 'bank_statement', 'stored'), ('Cfile', 'bank-statement-7.pdf', 'bank_statement', 'stored')) v (d, f, class, st) on v.d = o.name
+  order by v.f; -- ids in file order: s1 < s2 < s3
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01aa', 'v1' from vault_documents;
 
 create temp table fx as
@@ -134,7 +135,7 @@ select is((select string_agg(p.proname || ':' || r, ', ' order by p.proname, r)
   'the private helpers: no API role');
 select is((select count(*)::int from pg_proc p
            where p.proname like 'statement%' and p.pronamespace = 'public'::regnamespace
-             and (not p.prosecdef or not coalesce(p.proconfig, '{}') @> '{search_path=""}')), 0,
+             and (not p.prosecdef or not coalesce(p.proconfig, '{}') @> array['search_path=""'])), 0,
   'every public statement definer: security definer with search_path ''''');
 select is((select string_agg(t || ':' || r || ':' || pv, ', ' order by t, r, pv)
            from unnest(array['statement_reads', 'statement_periods', 'statement_flags', 'statement_figures']) t,
@@ -201,10 +202,10 @@ insert into ids select 's1', id from statement_reads where vault_document_id = (
 insert into ids select 's2', id from statement_reads where vault_document_id = (select s2 from fx);
 select is((select string_agg(concat(r.status, ':', r.reader, ':', r.requested_by, ':', r.attempts, ':', r.opportunity_id = (select ask from fx)), ',' order by r.id)
            from statement_reads r),
-  'queued:claude_v1:66666666-6666-6666-6666-666666666666:0:true,queued:claude_v1:66666666-6666-6666-6666-666666666666:0:true', 'both queued for G''s deal');
+  'queued:claude_v1:66666666-6666-6666-6666-666666666666:0:t,queued:claude_v1:66666666-6666-6666-6666-666666666666:0:t', 'both queued for G''s deal');
 select is((select string_agg(concat(l.user_id, ':', l.action, ':', l.reason, ':', l.refusal is null), ',' order by l.item_id)
            from vault_access_log l where l.action = 'machine_read'),
-  '66666666-6666-6666-6666-666666666666:machine_read:review:true,66666666-6666-6666-6666-666666666666:machine_read:review:true',
+  '66666666-6666-6666-6666-666666666666:machine_read:review:t,66666666-6666-6666-6666-666666666666:machine_read:review:t',
   'one machine_read per file, reason review, G as the actor');
 select is((select count(*)::int from audit_log where action = 'statement.read_requested' and object_id = (select ask from fx)::text), 1, 'one audit row for the press');
 select pg_temp.as('66666666-6666-6666-6666-666666666666');
@@ -264,11 +265,11 @@ select pg_temp.svc();
 select is((select count(*)::int from public.statement_read_key(pg_temp.id('s1'))), 0, 'no key for a read not claimed');
 select is(pg_temp.claim(), pg_temp.id('s1'), 'the claim takes the oldest queued read');
 select is((select concat(c.client_id = (select a from fx), ':', c.opportunity_id = (select ask from fx), ':', c.vault_document_id = (select s1 from fx), ':', c.attempts, ':', c.lender_hub)
-           from claimed c), 'true:true:true:1:true', 'with its client, deal, file, tries and the lender hub');
+           from claimed c), 't:t:t:1:t', 'with its client, deal, file, tries and the lender hub');
 select is((select concat(r.status, ':', r.locked_until between now() + interval '359 seconds' and now() + interval '361 seconds') from statement_reads r where r.id = pg_temp.id('s1')),
-  'reading:true', 'a 6-minute lease');
+  'reading:t', 'a 6-minute lease');
 select is((select concat(k.storage_path = (select s1_path from fx), ':', k.wrapped_key, ':', k.kek_version, ':', k.class) from public.statement_read_key(pg_temp.id('s1')) k),
-  'true:Aao=:v1:bank_statement', 'the key, for the read it holds');
+  't:Aao=:v1:bank_statement', 'the key, for the read it holds');
 select is(pg_temp.claim(), pg_temp.id('s2'), 'one at a time: the next claim takes the next read');
 select is(pg_temp.claim(), pg_temp.id('s3'), 'and the next');
 select is(pg_temp.claim(), null, 'then none');
@@ -277,7 +278,7 @@ select ok(pg_get_functiondef('public.statement_read_claim()'::regprocedure) ~* '
 -- fail: a retryable error goes back to the queue at the time given; a read not held is not touched
 select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_HTTP_529', pg_temp.usage(0), now() + interval '1 minute'), true, 'a retryable failure');
 select is((select concat(r.status, ':', r.error_code, ':', r.locked_until = now() + interval '1 minute', ':', r.model, ':', r.input_tokens) from statement_reads r
-           where r.id = pg_temp.id('s2')), 'queued:AI_HTTP_529:true:claude-sonnet-5-5:16000', 'is queued again for its time, the usage kept');
+           where r.id = pg_temp.id('s2')), 'queued:AI_HTTP_529:t:claude-sonnet-5-5:16000', 'is queued again for its time, the usage kept');
 select is(pg_temp.claim(), null, 'and not claimed before that time');
 select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_HTTP_529', null, null), false, 'a read not held cannot be failed');
 reset role;
@@ -286,13 +287,13 @@ select pg_temp.svc();
 select is(pg_temp.claim(), pg_temp.id('s2'), 'once its time comes, the read is claimed again');
 select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_NO_ANSWER', pg_temp.usage(125700000, true), now() + interval '5 minutes'), true, 'a timed-out call');
 select is((select concat(r.status, ':', r.attempts, ':', r.cost_microcents, ':', r.cost_estimated) from statement_reads r where r.id = pg_temp.id('s2')),
-  'queued:2:125700000:true', 'its billed estimate kept and marked estimated (M8)');
+  'queued:2:125700000:t', 'its billed estimate kept and marked estimated (M8)');
 reset role;
 update statement_reads set locked_until = null, attempts = 3 where id = pg_temp.id('s2');
 select pg_temp.svc();
 select is(pg_temp.claim(), pg_temp.id('s2'), 'the fourth try');
 select is(public.statement_read_fail(pg_temp.id('s2'), 'AI_HTTP_529', null, now() + interval '15 minutes'), true, 'fails retryably');
-select is((select concat(r.status, ':', r.locked_until is null) from statement_reads r where r.id = pg_temp.id('s2')), 'failed:true',
+select is((select concat(r.status, ':', r.locked_until is null) from statement_reads r where r.id = pg_temp.id('s2')), 'failed:t',
   'and fails for good: 3 tries after the first, no more');
 select throws_ok(format('select public.statement_read_fail(%s, ''not a code!'', null, null)', pg_temp.id('s3')), '22023', null, 'a code is a plain word');
 select is(public.statement_read_fail(pg_temp.id('s3'), 'photo', null, null), true, 'a refusal');
@@ -304,9 +305,9 @@ select is(public.statement_read_save(pg_temp.id('s1'), pg_temp.periods(), '[{"ki
 select ok(pg_temp.locks_deal('public.statement_read_save(bigint, jsonb, jsonb, jsonb)'), 'under the deal''s lock (I5: saves and confirms of one deal take turns)');
 select is((select concat(r.status, ':', r.read_at is not null, ':', r.locked_until is null, ':', r.page_count, ':', r.pages_scanned, ':', r.cost_microcents, ':',
                          r.file_sha256 = decode(repeat('ab', 32), 'hex'))
-           from statement_reads r where r.id = pg_temp.id('s1')), 'read:true:true:2:{1,2}:6200000:true', 'read, with the file''s facts and the cost');
+           from statement_reads r where r.id = pg_temp.id('s1')), 'read:t:t:2:{1,2}:6200000:t', 'read, with the file''s facts and the cost');
 select is((select concat(p.opportunity_id = (select ask from fx), ':', p.account_last4, ':', p.deposits_cents, ':', p.non_sales_pages, ':', p.balance_pages, ':', p.nsf_dates)
-           from statement_periods p where p.read_id = pg_temp.id('s1')), 'true:1234:2859738:{2}:{1,2}:{2026-08-12}', 'its period, as sent');
+           from statement_periods p where p.read_id = pg_temp.id('s1')), 't:1234:2859738:{2}:{1,2}:{2026-08-12}', 'its period, as sent');
 select is((select concat(f.kind, ':', f.page, ':', f.detail) from statement_flags f where f.read_id = pg_temp.id('s1')), 'tiny_text:2:Very small text on page 2.',
   'its flag');
 select is(public.statement_read_save(pg_temp.id('s1'), pg_temp.periods(), '[]', pg_temp.usage()), false, 'a read already saved is not saved again');
@@ -369,7 +370,7 @@ select lives_ok(format('select public.statement_figure_confirm(%s, ''avg_monthly
 reset role;
 select is((select concat(f.value, ':', f.corrected, ':', f.note, ':', f.read_ids = array[pg_temp.id('s1')], ':', f.confirmed_by) from statement_figures f
            where f.opportunity_id = (select ask from fx) and f.key = 'avg_monthly_deposits'),
-  '2400000:true:Bank PDF shows more:true:66666666-6666-6666-6666-666666666666', 'one row per deal and number, with the reads it rests on');
+  '2400000:t:Bank PDF shows more:t:66666666-6666-6666-6666-666666666666', 'one row per deal and number, with the reads it rests on');
 select is((select concat(o.custom -> 'avg_monthly_deposits', ':', (select o2.custom -> 'positions' from opportunities o2 where o2.id = (select other from fx)))
            from opportunities o where o.id = (select ask from fx)), '2400000:2', 'the deal''s fields hold the confirmed numbers');
 select is((select string_agg(concat(a.before, ' > ', a.after), ' | ' order by a.id) from audit_log a
@@ -395,7 +396,7 @@ select lives_ok(format('select public.statement_read_discard(%s)', pg_temp.id('s
 reset role;
 select is((select concat(r.status, ':', r.discarded_at is not null, ':', (select count(*) from statement_periods p where p.read_id = r.id), ':',
                          (select count(*) from statement_flags f where f.read_id = r.id)) from statement_reads r where r.id = pg_temp.id('s1')),
-  'discarded:true:0:0', 'its periods and flags deleted');
+  'discarded:t:0:0', 'its periods and flags deleted');
 select is((select count(*)::int from audit_log where action = 'statement.read_discarded'), 1, 'audited');
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
 select throws_ok(format('select public.statement_figure_confirm(%s, ''nsfs_90d'', 1, 1, false, null, ''%s'')', (select ask from fx), now()), 'FN008', null,
@@ -409,8 +410,9 @@ select is((select string_agg(r.status, ',' order by r.id) from statement_reads r
 
 -- ---------------------------------------------------------------- 7. retention: a disposed statement takes its summaries (§18.5)
 
+insert into ids select 's1b', id from statement_reads where vault_document_id = (select s1 from fx) and status = 'queued';
 select pg_temp.svc();
-select is(pg_temp.claim(), (select r.id from statement_reads r where r.vault_document_id = (select s1 from fx) and r.status = 'queued'), 'the new read claimed');
+select is(pg_temp.claim(), pg_temp.id('s1b'), 'the new read claimed');
 select is(public.statement_read_save((select id from claimed), pg_temp.periods(), '[{"kind": "tiny_text", "page": 1, "detail": "Very small text on page 1."}]', pg_temp.usage()),
   true, 'and saved');
 reset role;

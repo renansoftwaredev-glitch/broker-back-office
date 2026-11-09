@@ -3985,6 +3985,122 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"statement_figures": {
+                  Row: {
+                    "client_id": number,"confirmed_at": string,"confirmed_by": string | null,"corrected": boolean,"created_at": string,"id": number,"key": string,"note": string | null,"opportunity_id": number,"read_ids": (number)[],"updated_at": string,"value": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected": boolean,"created_at"?: string,"id"?: never,"key": string,"note"?: string | null,"opportunity_id": number,"read_ids"?: (number)[],"updated_at"?: string,"value": number
+                  }
+                  Update: {
+                    "client_id"?: number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected"?: boolean,"created_at"?: string,"id"?: never,"key"?: string,"note"?: string | null,"opportunity_id"?: number,"read_ids"?: (number)[],"updated_at"?: string,"value"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "statement_figures_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "statement_figures_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"statement_flags": {
+                  Row: {
+                    "client_id": number,"created_at": string,"detail": string,"id": number,"kind": string,"page": number | null,"read_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"detail": string,"id"?: never,"kind": string,"page"?: number | null,"read_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"detail"?: string,"id"?: never,"kind"?: string,"page"?: number | null,"read_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "statement_flags_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "statement_flags_client_id_read_id_fkey"
+      columns: ["client_id","read_id"]
+isOneToOne: false
+      referencedRelation: "statement_reads"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"statement_periods": {
+                  Row: {
+                    "account_last4": string | null,"balance_days": number,"balance_pages": (number)[],"balance_sum_cents": number,"beginning_cents": number | null,"beginning_page": number | null,"client_id": number,"created_at": string,"deposits_cents": number | null,"deposits_page": number | null,"ending_cents": number | null,"ending_page": number | null,"id": number,"lowest_balance_cents": number | null,"negative_dates": (string)[],"negative_pages": (number)[],"non_sales_cents": number,"non_sales_pages": (number)[],"nsf_dates": (string)[],"nsf_pages": (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions": NonNullable<Json>,"read_id": number,"unread_pages": (number)[],"withdrawals_cents": number | null,"withdrawals_page": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id": number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions"?: NonNullable<Json>,"read_id": number,"unread_pages"?: (number)[],"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
+                  }
+                  Update: {
+                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id"?: number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id"?: number,"period_end"?: string,"period_start"?: string,"positions"?: NonNullable<Json>,"read_id"?: number,"unread_pages"?: (number)[],"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "statement_periods_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "statement_periods_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "statement_periods_client_id_read_id_fkey"
+      columns: ["client_id","read_id"]
+isOneToOne: false
+      referencedRelation: "statement_reads"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"statement_reads": {
+                  Row: {
+                    "attempts": number,"client_id": number,"cost_estimated": boolean,"cost_microcents": number,"created_at": string,"discarded_at": string | null,"error_code": string | null,"file_sha256": string | null,"id": number,"input_tokens": number,"locked_until": string | null,"lost": number,"model": string | null,"opportunity_id": number,"output_tokens": number,"page_count": number | null,"pages_scanned": (number)[],"read_at": string | null,"reader": string,"requested_at": string,"requested_by": string | null,"status": string,"updated_at": string,"vault_document_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempts"?: number,"client_id": number,"cost_estimated"?: boolean,"cost_microcents"?: number,"created_at"?: string,"discarded_at"?: string | null,"error_code"?: string | null,"file_sha256"?: string | null,"id"?: never,"input_tokens"?: number,"locked_until"?: string | null,"lost"?: number,"model"?: string | null,"opportunity_id": number,"output_tokens"?: number,"page_count"?: number | null,"pages_scanned"?: (number)[],"read_at"?: string | null,"reader"?: string,"requested_at"?: string,"requested_by"?: string | null,"status"?: string,"updated_at"?: string,"vault_document_id": number
+                  }
+                  Update: {
+                    "attempts"?: number,"client_id"?: number,"cost_estimated"?: boolean,"cost_microcents"?: number,"created_at"?: string,"discarded_at"?: string | null,"error_code"?: string | null,"file_sha256"?: string | null,"id"?: never,"input_tokens"?: number,"locked_until"?: string | null,"lost"?: number,"model"?: string | null,"opportunity_id"?: number,"output_tokens"?: number,"page_count"?: number | null,"pages_scanned"?: (number)[],"read_at"?: string | null,"reader"?: string,"requested_at"?: string,"requested_by"?: string | null,"status"?: string,"updated_at"?: string,"vault_document_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "statement_reads_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "statement_reads_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "statement_reads_client_id_vault_document_id_fkey"
+      columns: ["client_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"step_runs": {
                   Row: {
                     "attempt": number,"client_id": number,"created_at": string,"enrollment_id": number,"error_code": string | null,"id": number,"lease_until": string | null,"message_id": number | null,"node_id": string,"provider": string | null,"provider_ref": string | null,"status": string,"tag_when_sent": string | null,"updated_at": string,"visit_no": number
@@ -6524,6 +6640,31 @@ isOneToOne: false
                            },
 "state_setting_save":
 { Args: { "p_client_id": number,"p_document_id": number,"p_on": boolean,"p_setting": string }; Returns: undefined
+                           },
+"statement_figure_confirm":
+{ Args: { "p_corrected": boolean,"p_key": string,"p_note": string,"p_opportunity_id": number,"p_proposed": number,"p_seen_at": string,"p_value": number }; Returns: undefined
+                           },
+"statement_read_claim":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "attempts": number,"client_id": number,"id": number,"lender_hub": boolean,"opportunity_id": number,"vault_document_id": number
+            }[]
+                           },
+"statement_read_discard":
+{ Args: { "p_read_id": number }; Returns: undefined
+                           },
+"statement_read_fail":
+{ Args: { "p_code": string,"p_read_id": number,"p_retry_at": string,"p_usage": Json }; Returns: boolean
+                           },
+"statement_read_key":
+{ Args: { "p_read_id": number }; Returns: {
+              "class": string,"kek_version": string,"storage_path": string,"wrapped_key": string
+            }[]
+                           },
+"statement_read_request":
+{ Args: { "p_document_ids": (number)[],"p_opportunity_id": number }; Returns: Json
+                           },
+"statement_read_save":
+{ Args: { "p_flags": Json,"p_periods": Json,"p_read_id": number,"p_usage": Json }; Returns: boolean
                            },
 "stip_ask_client":
 { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number

@@ -117,6 +117,9 @@ const nextConfig: NextConfig = {
   // Task R6a-2 (EN430): the Overture import's DuckDB is a native module (its platform binding is about 96 MB): never bundled, loaded with
   // Node's own require, and only inside the import (src/lib/outreach/sources/overture.ts)
   serverExternalPackages: ["@duckdb/node-api"],
+  // Task F1-3b (C404): the statement worker's scan opens each PDF in a worker thread whose code is a string (src/lib/funding/statement-scan.ts),
+  // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route
+  outputFileTracingIncludes: { "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"] },
   turbopack: {
     rules: {
       "*.css": {

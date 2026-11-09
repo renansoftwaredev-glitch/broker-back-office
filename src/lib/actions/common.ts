@@ -76,6 +76,13 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task F1-2b (funding spec §15.2, §18.4): a message whose template needs the link goes only after a person approves it in the Send dialog
   // (queueClientMessage says it as NEEDS_APPROVAL; client_messages' {link} check refuses the row)
   FN003: "This message needs a person's approval before it goes.",
+  // Task F1-3b (funding spec §16, §18.4): the bank-statement reader. FN004 to FN008 from its definers (statement_read_request, the confirm);
+  // FN005 and FN006 are also the codes a failed read keeps (the worker's own checks; FN006's words are READ_WORDS.pages)
+  FN004: "Choose bank statements saved on this deal.",
+  FN005: "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
+  FN006: "This file is over 60 pages. Upload each statement on its own.",
+  FN007: "This file was read 12 times in 30 days. Type the numbers by hand, or try again later.",
+  FN008: "This number changed since the page loaded. Check it again.",
   // F1-2b fix round 1 (EN704, I2): an approval names items no open link of the deal asks for (client_message_approve)
   FN010: "No open link of this deal asks for these items. Ask for them on the client's link first.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
