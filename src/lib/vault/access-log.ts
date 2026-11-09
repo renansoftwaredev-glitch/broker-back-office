@@ -49,6 +49,7 @@ const ACTIONS: Record<string, string> = {
   dispose: "Disposed of",
   legal_hold: "Legal hold changed",
   confirm: "Confirmed as the partner's", // a partner typed the number already on file (Task 92-6 fix round 1, I1)
+  machine_read: "Statement read", // the bank-statement reader read a file a person asked it to (Task F1-3b fix round 1, EN716 M1)
 };
 const REFUSALS: Record<string, string> = {
   NO_ACCESS: "no vault access",

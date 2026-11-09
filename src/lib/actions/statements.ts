@@ -4,7 +4,9 @@
 // own session: the definers check the client, the vault grant, a fresh MFA where a file is read, and the lender hub, and log and audit.
 //  * Read statements: every stored bank statement of the deal with no read waiting or done (or the ones chosen); a fresh code first when the
 //    sign-in code is older than 5 minutes (stepUp, as opening a vault file).
-//  * Read again: the read discarded first (its summaries gone), then the file read again (M10). Discard alone.
+//  * Read again: the file asked for first; only when the answer is "already read" is the earlier read discarded (its summaries gone) and
+//    the file asked for again (M10). Any other refusal (a stale code, FN005, FN007, PL001) leaves the earlier read as it was (fix round 1,
+//    EN716 I1: the definer answers "already read" last). Discard alone.
 //  * Confirm or Correct one of the six numbers: the browser sends only the value, the note and when the page loaded the numbers; the
 //    proposal is worked out again here (proposeFigures over the deal's saved periods), so the audited proposal and the corrected flag never
 //    come from the browser (m6).
@@ -16,7 +18,8 @@ import type { ActionResult } from "./result";
 
 const VAULT_ONLY = "Only owners, admins and staff with the vault grant can do this.";
 // the definers' 22023 refusals said as they are; any other 22023 gets general words
-const REFUSALS = ["This statement is already read or waiting to be read. Use Read again.", "That number is out of range."];
+const ALREADY_READ = "This statement is already read or waiting to be read. Use Read again.";
+const REFUSALS = [ALREADY_READ, "That number is out of range."];
 const FIGURE_KEYS = ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance", "nsfs_90d", "negative_days_90d", "positions"] as const satisfies readonly FigureKey[];
 
 type Requested = { queued: number } | { stepUp: true };
@@ -27,8 +30,13 @@ function refusal(error: { code?: string; message?: string }, what: string) {
   return dbFailure(error, what);
 }
 
-async function request(supabase: Supabase, opportunityId: number, documentIds: number[]): Promise<ActionResult<Requested>> {
+// `again`: Read again's earlier read, discarded only when the answer is "already read", then the file asked for once more
+async function request(supabase: Supabase, opportunityId: number, documentIds: number[], again?: number): Promise<ActionResult<Requested>> {
   const { data, error } = await supabase.rpc("statement_read_request", { p_opportunity_id: opportunityId, p_document_ids: documentIds });
+  if (error && again !== undefined && error.code === "22023" && error.message === ALREADY_READ) {
+    await discard(supabase, again);
+    return request(supabase, opportunityId, documentIds);
+  }
   if (error) throw refusal(error, "read the statements");
   const answer = data as { ok: boolean; code?: string; read_ids?: number[] };
   if (!answer.ok) {
@@ -72,8 +80,7 @@ export async function readStatementAgain(input: { read_id: number }): Promise<Ac
     const { data: read, error } = await supabase.from("statement_reads").select("opportunity_id, vault_document_id").eq("id", data.read_id).maybeSingle();
     if (error) throw dbFailure(error, "read the statement read");
     if (!read) throw fail(VAULT_ONLY); // a read is visible only with the vault grant (G1)
-    await discard(supabase, data.read_id);
-    return request(supabase, read.opportunity_id, [read.vault_document_id]);
+    return request(supabase, read.opportunity_id, [read.vault_document_id], data.read_id);
   });
 }
 
