@@ -273,4 +273,108 @@ Totals: SQL 16 of 17 killed, 1 equivalent; TS 24 of 24 killed. Not mutated (stru
    text fields too.
 7. **Disclosure contacts.** The email is the connected account's reply-to (as version 2), not the broker profile's email the specialist
    card shows; the phone is the footer's. With neither set the text falls back to "reply to the email that brought you this link", as
-   version 2 does.
+   version 2 does. (Changed in fix round 1, M2: see below.)
+
+## Fix round 1 (EN725)
+
+Same implementer, lane 1, from `cb7ccb10` (the ledger commits `43a121dd`, `095f6f04` and `562c0cd4` landed on the branch first). Read
+`task-f1-2f-review.md` in full. Before any run: `supabase db reset --local` (exit 0), then `seed:packs` (14 packs).
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| `877e16c7` | test(funding): F1-2f fix round 1 (EN725) failing first: multi-line answers sign, agreed boxes kept, the disclosure's contacts, the kept text's clock |
+| `e3f50c57` | fix(funding): F1-2f fix round 1 (EN725): multi-line answers sign, agreed boxes kept, the disclosure's contacts, the kept text's clock |
+| `787c84ee` | test(funding): F1-2f fix round 1: the footer test's read pin names the broker profile's email |
+
+Package: `task-f1-2f-package-fix-1.diff` (`git diff cb7ccb10..HEAD -- . ':!.superpowers' ':!.claude'`): 13 files, +264 -27. One new
+migration, `20261109132545_funding_f1_signed_text_fix.sql`; no committed migration edited. Backup `origin/feat/lane1-f1-2f` fast-forwarded
+`cb7ccb10..787c84ee`, no force.
+
+### Each item
+
+- **C1 (Critical), closed.** `signedApplicationText` (`src/lib/vault/link.ts`) now splits every line it is given (the document's lines,
+  each box's title and body, each scope line) on `\r\n`, `\r` or `\n`, as the PDF does, turns any other control character into a space, and
+  drops blank lines. `link_application_text`'s control-character refusal stays as the guard. Reproduced first end to end: before the fix,
+  signing with "Buy a second oven.\nHire one\tbaker." as the use of funds answered `{ error: "Try again" }`. Now it signs, and
+  `portalView` gives back "Use of the money: Buy a second oven." and "Hire one baker." as two lines. Tests: unit `link.test.ts`
+  (document line with CRLF and a trailing blank, a lone CR, a tab in a title, a bell in a body, a newline in a scope value), unit
+  `sign-route.test.ts` (through the route), integration `funding-signing.test.ts` (end to end).
+- **M1, closed.** The route builds the kept text from every sign box step 5 shows (`boxes`, done or needed, with published words), in
+  the page's order: its read now has `.order("position")`, as `linkView` does. A done box's scope may not be sayable, so the scope is
+  optional in `signedApplicationText`. Only a still-needed box is agreed again. Tests:
+  - unit `sign-route.test.ts`: box 21 done, box 22 needed; the text holds both in order; only 22 goes to `link_authorize`; the read
+    orders by position;
+  - integration `funding-signing.test.ts`: the first sign fails right after the permissions (the signer token's mint is made to throw
+    once). The second sign, from the page as it now shows (no box to tick), signs the same reused request. Both boxes' words are in
+    the kept text.
+- **M2, closed.** `portalDisclosure` names the connected account's reply-to address, else the broker profile's own email (`loadFundingContact`
+  now reads `email` in its single broker-profile read). With no email and no phone at all, the text says "contact {business} the same way
+  you got this link". That is true for a link staff copied and for an emailed one, and names no email that may never have come. It stays
+  version 3: nothing has recorded the old fallback outside tests, and the pinned hash, which has both contacts, is unchanged. Unit cases per
+  branch: both, email only, phone only (`disclosure.test.ts`); broker email when no account is connected, the connected address first,
+  nothing at all (`portal-disclosure.test.ts`); the old words absent; the claims check passes.
+- **M3, closed.** Trigger `funding_application_text_disposed` after update of status on `vault_documents`. When a funding application's
+  original or signed copy becomes disposed (the vault's daily disposal, `vault_mark_disposed`), its kept text is deleted, as F1-3b's
+  `statement_reads_disposed` does for a statement. The text so keeps the PDFs' clock (identity's date, 2 years after the close), and a
+  legal hold on them holds it too. The function is a security definer with `search_path = ''`, revoked from every API role. pgTAP
+  `funding_f1_signed_text_fix.test.sql` (new, 8):
+  - disposing of Dee's original takes her text;
+  - disposing of Kim's separate signed copy takes hers;
+  - Ann's, not due, stays;
+  - disposing of an unrelated bank statement keeps the texts;
+  - the trigger's grants and form.
+
+### Failing first (`877e16c7`, after db reset and seed:packs)
+
+Unit `link.test.ts` 1 of 29, `sign-route.test.ts` 2 of 13, `disclosure.test.ts` 1 of 8, `portal-disclosure.test.ts` 1 of 3 failed;
+integration `funding-signing.test.ts` 2 of 9 failed (C1's "Try again", M1's missing boxes); pgTAP `funding_f1_signed_text_fix` 4 of 7
+failed. Fixture fixes before that run: vault file names matching `class-n.pdf`, and a disposable document's date set after its insert, since
+the retention trigger sets it on insert. After the fix, one pgTAP check (the trigger's grants and form) was added as a guard (plan 8).
+
+### Mutants (each alone, the file put back; all killed)
+
+| # | Mutant | Killed by |
+|---|---|---|
+| X1 | C1: only box bodies split again, the document's lines as they are | unit link (1) |
+| X1i | the same, end to end | integration funding-signing (1) |
+| X2 | C1: a tab or other control character kept | unit link (1) |
+| X3 | M1: only the boxes still needed are kept | unit sign-route (1) |
+| X3i | the same, end to end | integration funding-signing (1) |
+| X4 | M2: the broker profile's email not tried | unit portal-disclosure (1) |
+| X5 | M2: the fallback claims an email brought the link | unit disclosure (1) |
+| D1 | M3: the disposal trigger dropped | pgTAP tests 5 to 8 |
+| D2 | M3: only the original counts (a disposed signed copy leaves the text) | pgTAP tests 6 to 8 |
+| D3 | M3: any disposed document deletes every text of the client | pgTAP tests 7, 8 |
+
+A baseline run of the SQL harness with no change passed 8/8.
+
+### Scoped gate (EN688)
+
+| Run | Result |
+|---|---|
+| test:db, 40 files: every funding, signing, vault and link file plus access, authorizations, document_links, link_tokens, rls, schema | 40 files, 2,286 tests, PASS |
+| whole unit, run 1 under the lock (13:30:08Z-13:31:29Z) | 434 files, 10,011 passed, 3 failed: `footer.test.ts` "the footer is read from the client's broker profile" (red from this round: its pin of the columns read lacked `email`; failed alone too; fixed in `787c84ee`), and two `statement-scan.test.ts` memory tests (6,296 ms and 25,139 ms; the file passed 27/27 alone at 13:31:33Z) |
+| whole unit, run 2 under the lock (13:32:06Z-13:33:02Z) | 434 files, 10,013 passed, 1 failed: `statement-scan.test.ts` "where the worker cannot report its memory, the process's own growth stops it" (21,994 ms); the file passed 27/27 alone at 13:33:07Z |
+| integration under the lock (13:33:23Z-13:35:18Z): document-link, funding-hq-files, funding-hq-reads, funding-intake, funding-messages, funding-money, funding-signing, funding-statements, offers, partner-documents, signing, signing-bulk, signing-fields, signing-handoff, signing-signers, signing-staff, signing-write, vault | 18 files, **126/126** |
+| typecheck (`.next` cleared), after the last commit | exit 0 |
+| lint | 0 errors, the 2 known warnings in untracked `.superpowers` mocks |
+| gen:types | no change (the trigger function is in schema private); nothing to commit |
+
+Lock "lane1 F1-2f fix 1 2026-11-09T13:30:05Z", taken with noclobber (free), held without a gap, removed (mine) at 13:35:21Z.
+
+**Flakes (EN688):**
+
+| Test | Failed | Alone |
+|---|---|---|
+| `statement-scan.test.ts` "a small file whose stream inflates to 512 MB is refused quickly, by the worker's own memory" | run 1, 6,296 ms against its 5 s limit, about 13:31Z | 27/27 at 13:31:33Z |
+| `statement-scan.test.ts` "where the worker cannot report its memory, the process's own growth stops it" | run 1 (25,139 ms) and run 2 (21,994 ms), about 13:31Z and 13:33Z | 27/27 at 13:31:33Z and 13:33:07Z |
+
+These are C451's known timing tests. Its fix landed on feat with Merge F1-9, after this branch's base `06fb78c3`, so this branch still has
+the old timings.
+
+**Red found and fixed:** `footer.test.ts`'s read pin, crossed by M2 (as F1-4's gate found its guards), fixed in its own commit and
+followed by the whole unit run 2.
+
+**Not run:** the whole test:db, the whole integration suite, build, any e2e.
