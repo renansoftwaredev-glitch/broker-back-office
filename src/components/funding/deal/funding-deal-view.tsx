@@ -6,7 +6,7 @@ import { type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBa
 import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
 import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
 import { MissingBand } from "@/components/funding/deal/missing-band";
-import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms } from "@/components/funding/deal/offer-rows";
+import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor } from "@/components/funding/deal/offer-rows";
 import { type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
 import { ReviewPanel } from "@/components/funding/deal/review-panel";
 import { FileSoFar } from "@/components/funding/deal/file-so-far";
@@ -63,6 +63,7 @@ export type FundingExtra = {
   applications: (AppRequest & { sent_at: string | null; created_at: string })[];
   reader: { reads: ReadRow[]; flags: FlagRow[]; confirmations: ConfirmRow[]; periods: SavedPeriod[] } | null;
   rules: { lender_id: number; product: string | null; rate_bp: number | null; basis: string | null }[] | null;
+  barsFee: Record<number, boolean> | null; // by lender: every active agreement bars an extra client fee (money grant only)
   feeScope: unknown;
   documents: { id: number; name: string }[]; // the stored bank statements
   canVault: boolean;
@@ -236,7 +237,15 @@ export function FundingDealView(p: {
   };
   const moneyRows: Record<number, CardRow[]> | null = x?.money
     ? Object.fromEntries(
-        p.submissions.flatMap((s) => s.offers.map((o) => [o.id, [feeRow(terms, { amount_cents: o.amount_cents ?? null, net_disbursed_cents: o.net_disbursed_cents }), commissionRow(ruleFor(s.lender_id, s.product), o.amount_cents ?? null)]])),
+        p.submissions.flatMap((s) =>
+          s.offers.map((o) => [
+            o.id,
+            [
+              feeRow(terms, { amount_cents: o.amount_cents ?? null, net_disbursed_cents: o.net_disbursed_cents }, noFeeFor({ product: s.product, custom, lenderBarsFee: x.barsFee?.[s.lender_id] ?? null })),
+              commissionRow(ruleFor(s.lender_id, s.product), o.amount_cents ?? null),
+            ],
+          ]),
+        ),
       )
     : null;
   const comparison = comparisonLine(

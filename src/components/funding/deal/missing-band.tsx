@@ -4,7 +4,7 @@ import { Bell, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Modal, openModal } from "@/components/calendars/shared";
-import type { AskAll, BandCard } from "@/components/funding/deal/band";
+import { type AskAll, askAllLabel, type BandCard } from "@/components/funding/deal/band";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { approveClientMessage } from "@/lib/actions/client-messages";
@@ -42,7 +42,6 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const who = to?.first || "the client";
-  const many = (n: number) => (n === 1 ? "this item" : `these ${n} items`);
 
   const card = sending?.kind === "card" ? sending.card : null;
   const ask = card?.ask ?? null;
@@ -53,7 +52,7 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
     sending && template
       ? renderTemplate(template, { first_name: to?.first || "there", business, link: "[your link]", missing: String(n), total: String(n), stip: card?.title ?? "", count: "1" })
       : null;
-  const title = sending?.kind === "all" ? `Ask ${who} for ${many(n)}` : card ? `${ask?.kind === "remind" ? "Remind" : "Ask"} ${who}: ${card.title}` : "Send";
+  const title = sending?.kind === "all" ? askAllLabel(to?.first ?? "", sending.documents) : card ? `${ask?.kind === "remind" ? "Remind" : "Ask"} ${who}: ${card.title}` : "Send";
 
   function open(next: Sending) {
     setSending(next);
@@ -107,7 +106,7 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
         {askAll && to && (
           <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "all", documents: askAll.documents })}>
             <Send aria-hidden="true" />
-            {`Ask ${who} for ${many(askAll.documents.length)}`}
+            {askAllLabel(to.first, askAll.documents)}
           </Button>
         )}
       </div>

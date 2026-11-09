@@ -2,7 +2,8 @@
 // number over the lender's own words ("as stated", M9), the total cost computed with its cost per $1, one line for what the lender leaves
 // out, and for money-grant holders only the fee as agreed and the commission estimate (the view leaves both out for anyone else). Pure.
 import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
-import { feeCents } from "@/lib/funding/money";
+import { feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason } from "@/lib/funding/money";
+import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { commissionEstimate, computedTotalCost, costPerDollar, numberOverText, type OfferFigures } from "@/lib/funding/offers";
 import { money } from "@/lib/funding/headline";
@@ -73,9 +74,25 @@ export function agreedFeeScope(rows: (AuthorizationRow & { scope: unknown })[]):
   return live.sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at) || b.id - a.id)[0]?.scope ?? null;
 }
 
+/**
+ * Why Mark funded would bill no fee for this offer (fix round 2, EN731, N5), as deal_mark_funded decides it: an SBA deal (its product, or
+ * the deal's sba_deal field), a card product (its product, or the deal's card_product field), or a lender whose every active agreement bars
+ * an extra client fee; null when it bills one. The offer's submission is sent, so "never submitted" cannot apply.
+ */
+export function noFeeFor(d: { product: string; custom: Record<string, unknown>; lenderBarsFee: boolean | null }): Exclude<NoFeeReason, "no_fee_agreed"> | null {
+  return noFeeReason({
+    submitted: true,
+    sba: d.product === "SBA" || d.custom.sba_deal === true,
+    card: CARD_PRODUCTS.includes(d.product) || d.custom.card_product === true,
+    lenderBarsFee: d.lenderBarsFee,
+  });
+}
+
 /** "Our fee, as agreed": the agreed fee worked out on this offer (a percent of its amount, or of what it pays out), or the amount agreed. */
-export function feeRow(terms: FeeTerms | null, f: Pick<CardFigures, "amount_cents" | "net_disbursed_cents">): CardRow {
+export function feeRow(terms: FeeTerms | null, f: Pick<CardFigures, "amount_cents" | "net_disbursed_cents">, noFee: NoFeeReason | null = null): CardRow {
   const label = "Our fee, as agreed";
+  // never a fee Mark funded will not bill (N5): "No fee", with its reason ("SBA deals carry no automatic fee.")
+  if (noFee !== null) return { label, value: "No fee", asStated: NO_FEE_TEXT[noFee].replace(/^No fee line: (.)/, (_, c: string) => c.toUpperCase()) };
   if (terms === null) return { label, value: "No fee agreed", asStated: null };
   if ("cents" in terms) return { label, value: money(terms.cents), asStated: "an amount" };
   const base = terms.basis === "funded_amount" ? f.amount_cents : f.net_disbursed_cents;

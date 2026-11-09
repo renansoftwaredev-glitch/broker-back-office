@@ -88,6 +88,8 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
         requests: asked,
         submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
       }),
+      // fix round 2 (EN731, N3): a file received on any link waits for a person, a turned-off link's too, as the band says
+      documents: phaseNeeds({ requests: asked, submissions: [] }).documents || i.wanted.some((w) => w.state === "received"),
       // F1-6b (§17.0): a number to check, or a flag nobody has looked at since the last confirmation (fix round 1, concern 4)
       review: i.statements !== null && (i.statements.toCheck > 0 || i.statements.flags > 0),
     },

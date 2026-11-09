@@ -131,7 +131,7 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
           dealPeriods(supabase, dealId),
         ])
       : null,
-    money ? supabase.from("lender_agreements").select("lender_id, lender_commission_rules(product, rate_bp, basis)").match({ ...mine, status: "active" }) : null,
+    money ? supabase.from("lender_agreements").select("lender_id, extra_client_fee_allowed, lender_commission_rules(product, rate_bp, basis)").match({ ...mine, status: "active" }) : null,
   ]);
   return {
     stated: rows(stated, "load the offers' figures"),
@@ -151,6 +151,12 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
       periods: reader[3],
     },
     rules: rules ? rows(rules, "load the commission rules").flatMap((a) => a.lender_commission_rules.map((r) => ({ lender_id: a.lender_id, ...r }))) : null,
+    // fix round 2 (N5): as deal_mark_funded reads it, a lender bars the fee when every active agreement says no extra client fee
+    barsFee: rules
+      ? Object.fromEntries(
+          [...new Set(rows(rules, "load the agreements").map((a) => a.lender_id))].map((id) => [id, rows(rules, "load the agreements").filter((a) => a.lender_id === id).every((a) => a.extra_client_fee_allowed === false)]),
+        )
+      : null,
   };
 }
 

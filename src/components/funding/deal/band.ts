@@ -60,6 +60,9 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     const who = `for ${list(forWhom(item.askedBy))}`;
     const due = item.dueOn ? [`due ${dayWords(item.dueOn)}`] : [];
     const details = item.key === "details"; // never on a staff link (createDocumentLink refuses it): the client gives them on the application
+    // fix round 2 (EN731, N1): a lender's condition with no item key, asked on a link no longer open: its stip is past "requested", so asking
+    // it again is refused (stip_ask_client); staff set it back to Requested first
+    const dead = item.stipId !== null && item.state === "not_asked" && stips.some((s) => s.status !== "requested");
     const state =
       item.state === "received"
         ? `Received ${lastIn ? `${day(lastIn)} ` : ""}· accept it in Documents`
@@ -69,13 +72,15 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
             ? `Asked on ${i.first ? `${i.first}'s` : "the client's"} link${firstAsked ? ` ${day(firstAsked)}` : ""}`
             : details
               ? "Not asked yet · given on the online application"
-              : "Not asked yet";
-    const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
+              : dead
+                ? "Asked on a link that is no longer open"
+                : "Not asked yet";
+    const line = details && item.state === "not_asked" ? state : [state, who, ...due, ...(dead ? ["to ask again, set the condition back to Requested in Lenders"] : [])].join(" · ");
     const stipItem = item.stipId !== null || stips.length > 0;
     const toAsk = item.stipId ?? stips.find((s) => s.status === "requested")?.id ?? null;
     const known = isItemKey(item.key) ? itemOf(item.key) : null;
     const ask: Ask | null =
-      !i.canAsk || item.state === "received"
+      !i.canAsk || item.state === "received" || dead
         ? null
         : item.state === "asked" || item.state === "replace"
           ? { kind: "remind", template: stipItem ? "stip_requested" : "documents_missing", key: item.key }
@@ -94,6 +99,18 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     cards: cards.map((c) => (c.ask?.kind === "document" ? { ...c, ask: null } : c)),
     askAll: documents.length > 0 ? { documents } : null,
   };
+}
+
+/**
+ * The one Ask's words (fix round 2, EN731, N6): the item itself when it is the only one ("Ask Dana for operating agreement"), so the
+ * button says what it asks for (WCAG 2.4.6), else how many ("Ask Dana for these 5 items").
+ */
+export function askAllLabel(first: string, documents: AskAll["documents"]): string {
+  const who = first || "the client";
+  const only = documents.length === 1 ? documents[0]!.title : null;
+  // a title's first letter in lower case, unless its first word is an abbreviation ("SBA Form 1919")
+  const lower = (t: string) => (/^[A-Z]{2,}\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
+  return `Ask ${who} for ${only !== null ? lower(only) : `these ${documents.length} items`}`;
 }
 
 // ---------------------------------------------------------------- Cancel reminders
