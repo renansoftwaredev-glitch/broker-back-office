@@ -42,3 +42,16 @@ first); gen:types only your migration. Lock, never-rules, commits, report (`task
 as in `LEDGER\task-f1-2d-brief.md`'s "Extras at dispatch".
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added after F1-4's review (EN707):**
+- **C448 (release condition: before feat goes to staging or main):** step 5 shows exactly `disclosureText` (C425), and that text tells a
+  portal signer to choose "Ask for paper instead" and that "this link will stop working", but the portal has no such control or route.
+  Give portal signing its own disclosure version whose words match what the portal offers (for example how to ask for paper copies and
+  how to withdraw consent by contacting the business, with the business's email and phone), recorded and hashed like today's; old
+  signatures keep their recorded text. If a paper request route is the better answer, stop and hand back with the choice. Lane 2 shows
+  the new text (F1-10, or a small lane 2 follow-up).
+- **C449:** `intake.ts` pulls `modules.ts` and `sensitive.ts` (their word lists) into every `/d/` and `/apply` browser script. Split
+  what the browser needs (the schema and the notes, §11.2, §11.3) from the server-only lists so the word-list guard holds; a test that
+  fails if a server-only list reaches a client module.
+- **C450:** `intakePage` returns the business phone (when set), so "Too many tries" can say "call us at (phone)" per §11.5; lane 2
+  uses it later.
