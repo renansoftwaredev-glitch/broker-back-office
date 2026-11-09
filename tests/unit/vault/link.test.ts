@@ -12,6 +12,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client
 
 import { POST as authorize } from "@/app/(public)/d/[token]/authorizations/route";
 import { POST as beginUpload } from "@/app/(public)/d/[token]/files/route";
+import { POST as preferences } from "@/app/(public)/d/[token]/preferences/route";
 import { LinkPage } from "@/components/funding/link-page";
 import type { Database } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
@@ -639,6 +640,21 @@ test("the link page's browser code reaches none of the modules that hold the too
   // the guard itself: it does find them from the files that use them, through re-exports and relative paths
   expect([...reached("src/lib/funding/templates.ts")]).toEqual(expect.arrayContaining(["src/lib/funding/claims.ts", "src/lib/proposals/modules.ts"]));
   expect([...reached("src/lib/funding/sensitive.ts")]).toContain("src/lib/funding/itin.ts");
+});
+
+// C452 (Task F1-2f, F1-4 re-review N2): the preferences save takes null for a question left as it is (step 2 sends null for a question with
+// no held box), so an opt-out made elsewhere while the page is open is never answered again; a value that is neither is Not found
+test("C452: the preferences route passes null on as leave it as it is; anything but yes, no or null is refused", async () => {
+  const save = (body: unknown) => preferences(posted("/preferences", JSON.stringify(body)), { params: Promise.resolve({ token: TOKEN }) });
+  fake.ok("rpc.document_link_resolve", [LIVE]);
+  fake.ok("rpc.link_preferences_set", null);
+  expect(await (await save({ emailMarketing: null, texts: false })).json()).toEqual({ ok: true });
+  expect(fake.one("rpc.link_preferences_set").payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_email_marketing: null, p_texts: false });
+  fake.calls = [];
+  for (const body of [{ emailMarketing: "yes", texts: false }, { texts: false }, { emailMarketing: true, texts: 0 }]) {
+    expect((await save(body)).status, JSON.stringify(body)).toBe(404);
+  }
+  expect(fake.all("rpc.link_preferences_set")).toEqual([]);
 });
 
 // C449 (Task F1-2f, F1-4 review M2): the browser code of the private link (/d/) and of the online application (/apply) reaches neither

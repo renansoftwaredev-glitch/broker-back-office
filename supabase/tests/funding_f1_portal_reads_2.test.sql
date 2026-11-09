@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(37);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -174,6 +174,36 @@ set local role service_role;
 select is(pg_temp.view('Kim-file') -> 'applications', '[]'::jsonb, 'only while the deal is still the link contact''s');
 select is(public.link_portal_view((select f from fx), pg_temp.h('own-Never')), null, 'a dead link reads nothing');
 reset role;
+
+-- ---------------------------------------------------------------- C452: null leaves a choice as it is
+-- Ann agreed to marketing email (staff, a day ago) and holds the texts and calls boxes from step 1 on her link. Her step 2 is open; then she
+-- opts out of marketing email elsewhere (the unsubscribe link writes a revoked row, a minute ago); then step 2 saves its preferences with
+-- the email question it never asked left as null, and unticks texts. The opt-out stands: nothing grants marketing email again.
+insert into consents (client_id, contact_id, channel, purpose, status, source, evidence, captured_at)
+  select f, ann, 'email', 'marketing', 'granted', 'staff', 'staff note', now() - interval '1 day' from fx;
+insert into private.funding_intake_held_consents (client_id, contact_id, link_id, channel, purpose, evidence, created_at)
+  select l.client_id, l.contact_id, l.id, v.ch, v.pu, 'online application form v1', now() - interval '2 hours'
+  from document_links l, (values ('sms', 'transactional'), ('voice', 'marketing')) v (ch, pu) where l.token_hash = pg_temp.h('own-Ann-file');
+insert into consents (client_id, contact_id, channel, purpose, status, source, evidence, captured_at)
+  select f, ann, 'email', 'marketing', 'revoked', 'unsubscribe', 'unsubscribe link', now() - interval '1 minute' from fx;
+create function pg_temp.newest(p_channel text, p_purpose text) returns text language sql as $$
+  select string_agg(status || ':' || source, ',' order by captured_at desc, id desc) from consents
+  where contact_id = (select ann from fx) and channel = p_channel and purpose = p_purpose
+$$;
+
+set local role service_role;
+select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), null, false)$$,
+  'C452: the save takes null for a question left as it is');
+reset role;
+select is(pg_temp.newest('email', 'marketing'), 'revoked:unsubscribe,granted:staff', 'the opt-out made after the page loaded stands: no new marketing grant');
+select is(pg_temp.newest('sms', 'transactional') || '|' || coalesce(pg_temp.newest('voice', 'marketing'), 'none'), 'revoked:portal|none',
+  'the answered question is written; the calls box goes with the email answer, so it is left as it is too');
+set local role service_role;
+select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), null, null)$$, 'both null: nothing to change');
+select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), true, null)$$, 'a yes asked for is still written');
+reset role;
+select is(pg_temp.newest('email', 'marketing') || '|' || pg_temp.newest('sms', 'transactional'), 'granted:portal,revoked:unsubscribe,granted:staff|revoked:portal',
+  'only the answered question moves; both null wrote nothing');
 
 select * from finish();
 rollback;
