@@ -51,3 +51,11 @@ dispatch".
 
 **Added (C458, from F1-9's re-review R1):** an e2e step on Funding HQ's no-hub page signed in as a member without the money grant,
 checking no funded dollar reaches the HTML or the RSC payload (today only an owner signs in there, so a `money={true}` mutant survives).
+
+**Added (EN724):**
+- **C460 (release condition: before feat goes to staging or main):** step 5 never shows the certification sentence ("…true and complete
+  to the best of my knowledge.") or the owners and identity lines that the signed PDF carries, so a signer agrees to words the page did
+  not show. Step 5 shows them as the PDF does (identity numbers masked as the page masks them), and View (C441) then shows nothing the
+  page did not. A unit test compares the page's lines with the kept text's.
+- **C462:** "number over text" on the portal's offer cards: pair `OfferView.stated` (F1-2f) with the existing display rows by label, or
+  stop and hand back if lane 1 must give the raw text fields.

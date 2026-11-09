@@ -1,0 +1,1649 @@
+diff --git a/src/app/(public)/d/[token]/preferences/route.ts b/src/app/(public)/d/[token]/preferences/route.ts
+index a33f6db5..3c2e449f 100644
+--- a/src/app/(public)/d/[token]/preferences/route.ts
++++ b/src/app/(public)/d/[token]/preferences/route.ts
+@@ -2,10 +2,11 @@ import { z } from "zod";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { linkNotFound, linkReply, linkRoute, savePreferences, smallBody } from "@/lib/vault/link";
+ 
+-const prefs = z.object({ emailMarketing: z.boolean(), texts: z.boolean() });
++const prefs = z.object({ emailMarketing: z.boolean().nullable(), texts: z.boolean().nullable() });
+ 
+ // Email and text preferences (Task F1-2a, funding spec §7, §13.2): other funding options by email, and status texts, on or off; each change
+-// is a consent row from the portal (link_preferences_set). Answers { ok }; a dead link is Not found.
++// is a consent row from the portal (link_preferences_set). Null leaves that question as it is (Task F1-2f, C452: step 2 sends null for a
++// question it did not ask, so an opt-out made elsewhere stands). Answers { ok }; a dead link is Not found.
+ export async function POST(request: Request, { params }: RouteContext<"/d/[token]/preferences">) {
+   if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
+   const { token } = await params;
+diff --git a/src/app/(public)/d/[token]/sign/route.ts b/src/app/(public)/d/[token]/sign/route.ts
+index 5cde14d7..d0707256 100644
+--- a/src/app/(public)/d/[token]/sign/route.ts
++++ b/src/app/(public)/d/[token]/sign/route.ts
+@@ -5,12 +5,12 @@ import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
+ import { newLinkToken, tokenHash } from "@/lib/proposals/token";
+ import { caller, issueSigningHash, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
+ import { bytea, putSealed, removeSigned } from "@/lib/signing/store";
+-import { consentStep, signStep } from "@/lib/signing/steps";
++import { consentStep, portalDisclosure, signStep } from "@/lib/signing/steps";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { seal } from "@/lib/vault/crypto";
+ import { documentContext } from "@/lib/vault/files";
+-import { describeScope, linkNotFound, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
++import { describeScope, linkNotFound, linkReply, linkRoute, signedApplicationText, smallBody } from "@/lib/vault/link";
+ import { newWrappedKey } from "@/lib/vault/server";
+ 
+ export const maxDuration = 60; // composing, sealing, stamping and storing two PDFs
+@@ -34,16 +34,18 @@ const WORDS: Record<string, string> = {
+ };
+ const refuse = (error: string, status: number) => linkReply({ error, message: WORDS[error] ?? WORDS.RETRY }, status);
+ 
+-type Box = { id: number; kind: string; status: string; authorization_kind: string | null; scope: unknown };
++type Box = { id: number; kind: string; status: string; authorization_kind: string | null; scope: unknown; authorization_texts: { title: string; body: string } | null };
+ type Signed = { request_id: number | null; signer_id?: number; email?: string; reused?: boolean };
+ const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
+ 
+ // Sign and send (Task F1-2d, funding spec §12, §14.4, §19; I12, R2), from the portal's step 5: { requestIds (the ticked boxes), eRecords:
+ // true, name }. The body cap and the link as the other /d/ routes; an Origin of another site is refused (the page's own posts send
+ // "Origin: null" under its no-referrer policy, or none). Every check comes before any write, so a refusal changes nothing (no request, no
+-// document, no token): the boxes, the e-records box (signing's own consent, DISCLOSURE_VERSION, the one e-records record), the name; then
++// document, no token): the boxes, the e-records box (signing's own consent to the portal's own disclosure, PORTAL_DISCLOSURE_VERSION since
++// Task F1-2f's C448, the one e-records record), the name; then
+ // link_application_sign without a document (hash first: an unsigned request of the same answers is reused, else the document is begun,
+-// sealed and stored, then the request made, with no invite email). Then the permissions through link_authorize, a signer token the server
++// sealed and stored, then the request made, with no invite email). Then the exact text step 5 showed, kept with the request (Task F1-2f,
++// C441: link_application_text), then the permissions through link_authorize, a signer token the server
+ // mints and never sends, logs or stores in the clear (its hash, 1 day: signing_issue_token's shortest, R2), and signing's own consent and
+ // sign steps with it: the applicant never leaves the page, signing's done email sends the signed copy, and the link's application ends done
+ // (the database's trigger). Answers { done: "signed" } or { error, message }.
+@@ -61,12 +63,16 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
+     if (!name || name.length > 200 || CONTROL.test(name)) return refuse("NAME", 400);
+     if (link.opportunityId === null) return refuse("CLOSED", 409); // EN674 M7: a link with no deal has no application to sign
+ 
+-    const { data, error } = await db.select("document_requests", "id, kind, status, authorization_kind, scope").eq("link_id", link.linkId).in("kind", ["authorization", "application"]);
++    const { data, error } = await db
++      .select("document_requests", "id, kind, status, authorization_kind, scope, authorization_texts(title, body)")
++      .eq("link_id", link.linkId)
++      .in("kind", ["authorization", "application"]);
+     if (error) throw failure("read the link's boxes", error.code);
+     const boxes = ((data ?? []) as Box[]).filter((b) => b.kind === "authorization" && BOXES.includes(b.authorization_kind ?? ""));
+     const ticked = new Set(parsed.data.requestIds);
+     const needed = boxes.filter((b) => b.status === "needed");
+-    if (needed.some((b) => !ticked.has(b.id) || !describeScope(b.scope, b.authorization_kind)) || [...ticked].some((id) => !boxes.some((b) => b.id === id))) {
++    // a box the page cannot say in full, or shows no words for (C441: its words are kept with the signature), is never signed with
++    if (needed.some((b) => !ticked.has(b.id) || !describeScope(b.scope, b.authorization_kind) || !b.authorization_texts) || [...ticked].some((id) => !boxes.some((b) => b.id === id))) {
+       return refuse("BOXES", 400);
+     }
+ 
+@@ -90,6 +96,16 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
+       if (answer.error) return refused(answer.error);
+     }
+ 
++    // C441: the exact text step 5 showed, kept for this request before any permission, consent or signature, so none stands without it
++    const disclosure = await portalDisclosure(db, link.business);
++    const lines = signedApplicationText(
++      doc.text,
++      needed.map((b) => ({ ...b.authorization_texts!, scope: describeScope(b.scope, b.authorization_kind)! })),
++      disclosure.lines,
++    );
++    const { error: keptError } = await db.rpc("link_application_text", { p_token_hash: tokenHash(token), p_request_id: made.request_id!, p_lines: lines });
++    if (keptError) throw failure("keep the text signed", keptError.code);
++
+     const who = caller(request);
+     for (const box of needed) {
+       const { error: grantError } = await db.rpc("link_authorize", { p_token_hash: tokenHash(token), p_request_id: box.id, p_ip: who.ip as string, p_user_agent: who.userAgent as string });
+@@ -100,7 +116,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
+     await issueSigningHash(db, made.signer_id!, signer.hash, new Date(Date.now() + DAY + 60_000).toISOString(), made.email!);
+     const signing = await resolveSigningLink(admin, signer.token);
+     if (!signing || signing.mode !== "open") return refuse("RETRY", 409);
+-    const consentRefused = await consentStep(db, signing, who);
++    const consentRefused = await consentStep(db, signing, who, disclosure); // C448: the portal's own disclosure, as step 5 shows it
+     if (consentRefused) return refuse(consentRefused, 409);
+     const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true });
+     if ("error" in signed) return refuse(signed.error, signed.status);
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 739386f5..d8e7b59a 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -5694,6 +5694,9 @@ isOneToOne: false
+ "link_application_sign":
+ { Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_sha256": string,"p_token_hash": string }; Returns: Json
+                            },
++"link_application_text":
++{ Args: { "p_client_id": number,"p_lines": (string)[],"p_request_id": number,"p_token_hash": string }; Returns: undefined
++                           },
+ "link_authorize":
+ { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
+                            },
+diff --git a/src/lib/fold.ts b/src/lib/fold.ts
+new file mode 100644
+index 00000000..305d37c6
+--- /dev/null
++++ b/src/lib/fold.ts
+@@ -0,0 +1,9 @@
++// Text is folded before it is matched, so a lookalike cannot slip through: NFKC (non-breaking and fullwidth hyphens become plain ones),
++// then every default-ignorable code point is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel separator, zero-width and
++// directional marks, bidi embeddings, overrides and isolates, the Arabic letter mark, invisible operators, variation selectors, byte order
++// mark, Hangul fillers, tag characters), then every dash is read as "-". All written as escapes, so none is hidden in this source.
++// Import-free (Task F1-2f, C449), so the application's browser code (intake.ts) takes it without proposals/modules.ts' registry, which
++// re-exports it with normalise (fold, then lower case).
++const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu;
++const DASHES = /[֊־‐-―−⸺⸻〜゠﹘﹣－]/g;
++export const fold = (text: string): string => text.normalize("NFKC").replace(INVISIBLE, "").replace(DASHES, "-");
+diff --git a/src/lib/funding/application-server.ts b/src/lib/funding/application-server.ts
+index f5286679..2faeca83 100644
+--- a/src/lib/funding/application-server.ts
++++ b/src/lib/funding/application-server.ts
+@@ -1,7 +1,7 @@
+ import "server-only";
+ import { createHash } from "node:crypto";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+-import { type ApplicationContact, applicationAnswers, applicationPdf } from "./application-pdf";
++import { type ApplicationContact, applicationAnswers, applicationPdf, applicationText } from "./application-pdf";
+ 
+ // The application's answers as the deal holds them now, read through the client's scopedDb (Task F1-2d): the portal's sign route, the
+ // staff send and the deal page's read all read them the same way, so the same answers make the same document whoever asks (the last 4 of
+@@ -11,8 +11,12 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
+ const CONTACT = "id, first_name, last_name, email, phone, custom, company_id";
+ type ContactRow = ApplicationContact & { company_id: number | null };
+ 
+-/** The deal's application as a PDF, with the hex SHA-256 of its bytes and its page count. */
+-export async function composeApplication(db: ScopedDb, opportunityId: number, business: string): Promise<{ bytes: Uint8Array; sha256: string; pages: number }> {
++/** The deal's application as a PDF, with the hex SHA-256 of its bytes, its page count and its words line by line (C441: the text kept at sign). */
++export async function composeApplication(
++  db: ScopedDb,
++  opportunityId: number,
++  business: string,
++): Promise<{ bytes: Uint8Array; sha256: string; pages: number; text: string[] }> {
+   const deal = await db.select("opportunities", "contact_id, custom").eq("id", opportunityId).maybeSingle();
+   if (deal.error || !deal.data) throw failure("read the application's deal", deal.error?.code ?? "NOT_FOUND");
+   const { contact_id: contactId, custom } = deal.data as { contact_id: number | null; custom: Record<string, unknown> | null };
+@@ -38,5 +42,5 @@ export async function composeApplication(db: ScopedDb, opportunityId: number, bu
+   if (values.error) throw failure("read the numbers on file", values.error.code);
+   const answers = applicationAnswers({ deal: { custom }, applicant: person, company, others, values: (values.data ?? []) as { contact_id: number; kind: string; last4: string }[] });
+   const { bytes, pages } = await applicationPdf(answers, business);
+-  return { bytes, sha256: createHash("sha256").update(bytes).digest("hex"), pages };
++  return { bytes, sha256: createHash("sha256").update(bytes).digest("hex"), pages, text: applicationText(answers, business) };
+ }
+diff --git a/src/lib/funding/footer.ts b/src/lib/funding/footer.ts
+index 86ee4279..7a56fc3b 100644
+--- a/src/lib/funding/footer.ts
++++ b/src/lib/funding/footer.ts
+@@ -33,10 +33,12 @@ export function fundingFooter(f: FooterFacts): string | null {
+   const legal = oneLine(f.legalName) || oneLine(f.clientName);
+   const dba = oneLine(f.dba);
+   const name = dba && dba !== legal ? `${dba}, a trade name of ${legal}` : legal;
+-  const phone = formatPhone(f.phone?.trim() || f.locationPhone?.trim() || null);
+-  return [name, address, phone].filter(Boolean).join(" · ");
++  return [name, address, fundingPhone(f)].filter(Boolean).join(" · ");
+ }
+ 
++/** The business's phone as its footer shows it: the broker profile's, else the first location's; null with neither (C448, C450). */
++export const fundingPhone = (f: Pick<FooterFacts, "phone" | "locationPhone">): string | null => formatPhone(f.phone?.trim() || f.locationPhone?.trim() || null) || null;
++
+ export type Footed = { ok: true; body: string; warn: boolean } | { ok: false; code: "FN001" };
+ 
+ /**
+@@ -50,10 +52,16 @@ export function footedEmail(body: string, footer: string | null, purpose: string
+ 
+ /** The footer of this client from its broker profile (none saved: null, as with no address). */
+ export async function loadFundingFooter(db: ScopedDb, client: { name: string; locationPhone: string | null }): Promise<string | null> {
++  return (await loadFundingContact(db, client)).footer;
++}
++
++/** The footer and the phone it shows, from one read of the broker profile (Task F1-2f: the portal's disclosure, C448; the application page, C450). */
++export async function loadFundingContact(db: ScopedDb, client: { name: string; locationPhone: string | null }): Promise<{ footer: string | null; phone: string | null }> {
+   const { data, error } = await db.select("broker_profiles", "legal_name, dba, address, phone").maybeSingle();
+   if (error) throw Object.assign(new Error("Could not read the broker profile"), { code: error.code });
+   const p = (data ?? {}) as { legal_name?: string | null; dba?: string | null; address?: string | null; phone?: string | null };
+-  return fundingFooter({ clientName: client.name, legalName: p.legal_name ?? null, dba: p.dba ?? null, address: p.address ?? null, phone: p.phone ?? null, locationPhone: client.locationPhone });
++  const facts = { clientName: client.name, legalName: p.legal_name ?? null, dba: p.dba ?? null, address: p.address ?? null, phone: p.phone ?? null, locationPhone: client.locationPhone };
++  return { footer: fundingFooter(facts), phone: fundingPhone(facts) };
+ }
+ 
+ /**
+diff --git a/src/lib/funding/intake-server.ts b/src/lib/funding/intake-server.ts
+index 1c8cedbb..cdabb970 100644
+--- a/src/lib/funding/intake-server.ts
++++ b/src/lib/funding/intake-server.ts
+@@ -7,7 +7,7 @@ import "server-only";
+ import { createHash } from "node:crypto";
+ import { isIPv4, isIPv6 } from "node:net";
+ import type { Json } from "@/lib/database.types";
+-import { loadFundingFooter } from "@/lib/funding/footer";
++import { loadFundingContact } from "@/lib/funding/footer";
+ import { INTAKE_FORM_VERSION, type IntakeSummary, intakeFormText, step1Schema } from "@/lib/funding/intake";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+@@ -15,7 +15,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
+ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+ const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
+ 
+-export type IntakePage = { business: string; summary: IntakeSummary; footer: string | null };
++// `phone`: the business's, as its footer shows it (the broker profile's, else the first location's), for "Too many tries" (§11.5, C450)
++export type IntakePage = { business: string; summary: IntakeSummary; footer: string | null; phone: string | null };
+ 
+ /** The page's facts, or null when /apply/<slug> is not a funding client's (the page is a 404). */
+ export async function intakePage(slug: string): Promise<IntakePage | null> {
+@@ -31,8 +32,8 @@ export async function intakePage(slug: string): Promise<IntakePage | null> {
+   const db = scopedDb(admin, client.id);
+   const location = await db.select("locations", "phone").order("id").limit(1).maybeSingle();
+   if (location.error) throw failure("read the business's phone", location.error.code);
+-  const footer = await loadFundingFooter(db, { name: view.business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null });
+-  return { ...view, footer };
++  const { footer, phone } = await loadFundingContact(db, { name: view.business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null });
++  return { ...view, footer, phone };
+ }
+ 
+ /**
+diff --git a/src/lib/funding/intake.ts b/src/lib/funding/intake.ts
+index c7c259d1..b0e99e65 100644
+--- a/src/lib/funding/intake.ts
++++ b/src/lib/funding/intake.ts
+@@ -6,7 +6,7 @@
+ // holds them equal).
+ import { z } from "zod";
+ import { normalizePhone } from "@/lib/contacts/phone";
+-import { fold } from "@/lib/proposals/modules";
++import { fold } from "@/lib/fold"; // import-free: the browser code gets no module registry (C449)
+ import { findSensitive } from "./sensitive";
+ 
+ export const INTAKE_FORM_VERSION = 1;
+diff --git a/src/lib/funding/offers.ts b/src/lib/funding/offers.ts
+index b515047c..b1bb5e3f 100644
+--- a/src/lib/funding/offers.ts
++++ b/src/lib/funding/offers.ts
+@@ -91,25 +91,49 @@ export function comparisonRows(offers: OfferFigures[]): { label: string; values:
+   ];
+ }
+ 
++// C445 (Task F1-2f): F1-2b's figures as the lender states them (§17.6 R5), as the client may see them (§13.5), for the portal's offer cards
++// (F1-10): raw, never worked out, null when not stated. Never a commission or the offer's basis amount (money grant).
++export const STATED_COLUMNS = ["lender_fees_cents", "payoff_cents", "term_text", "factor_rate", "apr_bp", "apr_basis", "holdback_bp"] as const;
++type StatedRow = Partial<Pick<Tables<"offers">, (typeof STATED_COLUMNS)[number]>>;
++export type OfferStated = {
++  lenderFeesCents: number | null;
++  payoffCents: number | null;
++  termText: string | null;
++  factorRate: number | null;
++  aprBp: number | null;
++  aprBasis: "stated" | "estimate" | null; // as the lender's offer or disclosure says
++  holdbackBp: number | null;
++};
++
+ // `expired`: past its expiry date in the client's time zone (fix round 1, M8): the page says so, and the link takes no choice on it.
+ export type OfferView = {
+   id: number;
+   lender: string;
+   hasDisclosure: boolean;
+   figures: { label: string; value: string }[];
++  stated: OfferStated;
+   choice: "accepted" | "declined" | null;
+   expired: boolean;
+ };
+ 
+ // A published offer as the link page shows it.
+ export function offerView(
+-  o: OfferFigures & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null; expired: boolean },
++  o: OfferFigures & StatedRow & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null; expired: boolean },
+ ): OfferView {
+   return {
+     id: o.id,
+     lender: o.lender,
+     hasDisclosure: o.disclosure_document_id !== null,
+     figures: comparisonRows([o]).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
++    stated: {
++      lenderFeesCents: o.lender_fees_cents ?? null,
++      payoffCents: o.payoff_cents ?? null,
++      termText: o.term_text ?? null,
++      factorRate: o.factor_rate ?? null,
++      aprBp: o.apr_bp ?? null,
++      aprBasis: o.apr_basis === "stated" || o.apr_basis === "estimate" ? o.apr_basis : null,
++      holdbackBp: o.holdback_bp ?? null,
++    },
+     choice: o.client_choice === "accepted" || o.client_choice === "declined" ? o.client_choice : null,
+     expired: o.expired,
+   };
+diff --git a/src/lib/proposals/modules.ts b/src/lib/proposals/modules.ts
+index a59b1194..b27906bc 100644
+--- a/src/lib/proposals/modules.ts
++++ b/src/lib/proposals/modules.ts
+@@ -1,6 +1,7 @@
+ // Which Trifecta modules a proposal may count. Only `live` modules are priced or counted as replaced; a planned module is shown
+ // as planned or hidden (spec §6). This file is imported by client components, so it must not touch the file system: the check
+ // that a live entry's evidence is real lives in module-evidence.ts.
++import { fold } from "@/lib/fold";
+ 
+ export const MODULE_KEYS = Object.freeze([
+   "crm", "automations", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations",
+@@ -76,15 +77,10 @@ export const MODULES: ModuleRegistry = Object.freeze(registry);
+ export const TEXT_BACK_CLEARED = true;
+ export const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold.";
+ 
+-// Text is normalised before it is matched, so a lookalike cannot slip through: NFKC (non-breaking and fullwidth hyphens become
+-// plain ones), then every default-ignorable code point is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel
+-// separator, zero-width and directional marks, bidi embeddings, overrides and isolates, the Arabic letter mark, invisible operators,
+-// variation selectors, byte order mark, Hangul fillers, tag characters), then every dash is read as "-", then lower case. All written
+-// as escapes, so none is hidden in this source.
++// Text is normalised before it is matched, so a lookalike cannot slip through: `fold` (src/lib/fold.ts: NFKC, invisible code points
++// deleted, every dash read as "-"; moved there in Task F1-2f, C449, so browser code takes it without this registry), then lower case.
+ // `fold` is every step but the last, for a match that must keep case (the funding claims check reads "AI" in capitals).
+-const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu;
+-const DASHES = /[\u058A\u05BE\u2010-\u2015\u2212\u2E3A\u2E3B\u301C\u30A0\uFE58\uFE63\uFF0D]/g;
+-export const fold = (text: string): string => text.normalize("NFKC").replace(INVISIBLE, "").replace(DASHES, "-");
++export { fold };
+ export const normalise = (text: string): string => fold(text).toLowerCase();
+ 
+ // "text-back", "textback", "text_back", "text/back", "texted back", "texts back", "texting back", and "text" then up to three
+diff --git a/src/lib/signing/disclosure.ts b/src/lib/signing/disclosure.ts
+index c521fed9..ff447404 100644
+--- a/src/lib/signing/disclosure.ts
++++ b/src/lib/signing/disclosure.ts
+@@ -20,6 +20,26 @@ export function disclosureText(business: { name: string; replyTo: string }): str
+   ];
+ }
+ 
++// Version 3 (Task F1-2f, C448): the portal's own text, for an application signed on the portal's step 5, which has no "Ask for paper instead"
++// and no signer link to stop: the signer asks the business, by the email and phone the text names, for paper before signing, to withdraw
++// or change the email, and for a paper copy after. Same meaning as version 2 otherwise. Version numbers are shared by the two texts, so a
++// recorded version names one text: the next change to either takes the next free number.
++export const PORTAL_DISCLOSURE_VERSION = 3;
++
++export function portalDisclosureText(business: { name: string; email: string; phone: string }): string[] {
++  const email = business.email.trim();
++  const phone = business.phone.trim();
++  const ask = email && phone ? `email ${email} or call ${phone}` : email ? `email ${email}` : phone ? `call ${phone}` : "reply to the email that brought you this link";
++  return [
++    "You can have this application on paper instead of signing it electronically.",
++    `You can change your mind at any time before you sign: do not sign here, and ${ask} to ask for paper instead. There is no fee. ${business.name} will then send you the application on paper.`,
++    "Your agreement covers this application only.",
++    `To withdraw your agreement or to change the email address ${business.name} has for you, ${ask}.`,
++    `After you sign, ${business.name} will give you a paper copy of the signed application free of charge if you ask for one: ${ask}.`,
++    `You need a device with a current web browser, access to the email address ${business.name} has for you, and a way to open and save PDF files.`,
++  ];
++}
++
+ // The hex SHA-256 of the lines as shown, one per line.
+ export const disclosureSha256 = (lines: string[]): string => createHash("sha256").update(lines.join("\n"), "utf8").digest("hex");
+ 
+diff --git a/src/lib/signing/steps.ts b/src/lib/signing/steps.ts
+index a4177b9b..73e14851 100644
+--- a/src/lib/signing/steps.ts
++++ b/src/lib/signing/steps.ts
+@@ -3,7 +3,8 @@ import type { createAdminSupabase } from "@/lib/supabase/admin";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { newLinkToken } from "@/lib/proposals/token";
+ import { emailsById } from "@/lib/team/users";
+-import { DISCLOSURE_VERSION, disclosureSha256, disclosureText } from "./disclosure";
++import { loadFundingContact } from "@/lib/funding/footer";
++import { DISCLOSURE_VERSION, disclosureSha256, disclosureText, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "./disclosure";
+ import { dateSignedText, type FieldKind, initialsOf, SIGNED_KINDS } from "./fields";
+ import { type SigningLink, signerCode } from "./link";
+ import { businessEmail, sendSigningDone, sendSigningTurn } from "./mail";
+@@ -84,21 +85,37 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
+ 
+ /**
+  * The consent box (consent=on): agreement to electronic records for this document, with the disclosure's version and the SHA-256 of its
+- * lines as shown (signing_consent). The refusal's code (SG005, or RETRY for one the page has no words for), else null.
++ * lines as shown (signing_consent): the signer link's own (DISCLOSURE_VERSION), or the one the caller showed (the portal's, C448). The
++ * refusal's code (SG005, or RETRY for one the page has no words for), else null.
+  */
+-export async function consentStep(db: ScopedDb, link: SigningLink, who: Caller): Promise<string | null> {
+-  const { replyTo } = await businessEmail(db);
++export async function consentStep(db: ScopedDb, link: SigningLink, who: Caller, shown?: { version: number; lines: string[] }): Promise<string | null> {
++  const disclosure = shown ?? { version: DISCLOSURE_VERSION, lines: disclosureText({ name: link.business, replyTo: (await businessEmail(db)).replyTo }) };
+   const { error } = await db.rpc("signing_consent", {
+     p_signer_id: link.signerId,
+     p_token_hash: link.hash,
+-    p_disclosure_version: DISCLOSURE_VERSION,
+-    p_disclosure_sha256: bytea(disclosureSha256(disclosureText({ name: link.business, replyTo }))),
++    p_disclosure_version: disclosure.version,
++    p_disclosure_sha256: bytea(disclosureSha256(disclosure.lines)),
+     p_ip: who.ip as string,
+     p_user_agent: who.userAgent as string,
+   });
+   return error ? (signerCode(error) ?? "RETRY") : null;
+ }
+ 
++/**
++ * The e-records disclosure the portal's step 5 shows, its consent records and the signed text keeps (C425, C441): the portal's own (C448:
++ * Task F1-2f, PORTAL_DISCLOSURE_VERSION), naming the business's email (the reply-to address signing's emails use) and its phone (the
++ * broker profile's, else the first location's, as the funding footer shows it).
++ */
++export async function portalDisclosure(db: ScopedDb, business: string): Promise<{ version: number; lines: string[] }> {
++  const location = await db.select("locations", "phone").order("id").limit(1).maybeSingle();
++  if (location.error) throw failure("read the business's phone", location.error.code);
++  const [{ replyTo }, { phone }] = await Promise.all([
++    businessEmail(db),
++    loadFundingContact(db, { name: business, locationPhone: (location.data as { phone: string | null } | null)?.phone ?? null }),
++  ]);
++  return { version: PORTAL_DISCLOSURE_VERSION, lines: portalDisclosureText({ name: business, email: replyTo, phone: phone ?? "" }) };
++}
++
+ export type SignInput = {
+   name: string; // checked by the caller: 1 to 200 characters, no control character
+   method: "typed" | "drawn";
+diff --git a/src/lib/vault/link.ts b/src/lib/vault/link.ts
+index 7de8e2dd..cae1cf68 100644
+--- a/src/lib/vault/link.ts
++++ b/src/lib/vault/link.ts
+@@ -8,7 +8,7 @@ import { loadFundingFooter } from "@/lib/funding/footer";
+ import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+ import { submissionEnded } from "@/lib/funding/missing";
+-import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
++import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView, STATED_COLUMNS } from "@/lib/funding/offers";
+ import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
+ import { formatMoney } from "@/lib/format";
+ import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
+@@ -230,8 +230,8 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
+   };
+ }
+ 
+-const OFFER_COLUMNS =
+-  "id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name), opportunities!inner(contact_id))";
++// C445 (Task F1-2f): with F1-2b's figures as the lender states them (STATED_COLUMNS); never basis_amount_cents or a commission (money grant)
++const OFFER_COLUMNS = `id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, ${STATED_COLUMNS.join(", ")}, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name), opportunities!inner(contact_id))`;
+ type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { status: string; lenders: { name: string } } };
+ 
+ // The published offers of the deal that are still the client's to see, oldest first, in full: only while the deal is still the link's
+@@ -321,6 +321,9 @@ export type PortalView = {
+   // each document or condition the link asks: `lender` only once the contact authorized that lender (§13.5), `fromLender` either way
+   items: { requestId: number; itemKey: string | null; dueOn: string | null; lender: string | null; fromLender: boolean }[];
+   signed: { requestId: number; agreedAt: string; version: number; stoppedAt: string | null }[]; // each permission given on the link (What you signed); C440: when it stopped, null while in force
++  // C441 (Task F1-2f): each application the link's contact signed, oldest first, with the exact text kept at sign (View on What you signed's
++  // card), or null for one signed before that task (no View)
++  applications: { requestId: number; signedAt: string; text: string[] | null }[];
+ };
+ type OnRecord = { status: "granted" | "revoked"; since: string } | null;
+ // Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
+@@ -337,7 +340,8 @@ export type PortalFile = {
+   itemsAcceptedAt: string | null; // every item on the link accepted: when the last one was
+   fundedOn: string | null;
+ };
+-// link_portal_view's answer, as the migration builds it (20261108083845_funding_f1_held_read.sql; C440: 20261108235609_funding_f1_signed_stopped.sql)
++// link_portal_view's answer, as the migration builds it (20261108083845_funding_f1_held_read.sql; C440: 20261108235609_funding_f1_signed_stopped.sql;
++// C441: 20261109110024_funding_f1_signed_text.sql)
+ type RawFile = Omit<PortalFile, "stageOrder" | "acceptedLender" | "firstSentAt" | "signedAt" | "itemsAcceptedAt" | "fundedOn"> & {
+   stage_order: PortalFile["stageOrder"];
+   accepted_lender: string | null;
+@@ -355,6 +359,7 @@ type RawPortal = {
+   file: RawFile | null;
+   items: { request_id: number; item_key: string | null; due_on: string | null; lender: string | null; from_lender: boolean }[];
+   signed: { request_id: number; agreed_at: string; version: number; stopped_at: string | null }[];
++  applications: { request_id: number; signed_at: string; text: string[] | null }[];
+ };
+ 
+ type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
+@@ -441,9 +446,31 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
+     },
+     items: (raw?.items ?? []).map((i) => ({ requestId: i.request_id, itemKey: i.item_key, dueOn: i.due_on, lender: i.lender, fromLender: i.from_lender })),
+     signed: (raw?.signed ?? []).map((s) => ({ requestId: s.request_id, agreedAt: s.agreed_at, version: s.version, stoppedAt: s.stopped_at })),
++    applications: (raw?.applications ?? []).map((a) => ({ requestId: a.request_id, signedAt: a.signed_at, text: a.text })),
+   };
+ }
+ 
++/**
++ * C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the exact text step 5 shows, line by line, as the sign route keeps it with the
++ * signature (link_application_text): the application's own words as its PDF prints them (`document`: identity numbers only as their last 4),
++ * then each box ticked with it in its published words (a body's line breaks as lines; no blank line) and its scope in words, then the
++ * e-records box, What this means and the disclosure consentStep hashes, then the small print.
++ */
++export function signedApplicationText(document: string[], boxes: { title: string; body: string; scope: ScopeView }[], disclosure: string[]): string[] {
++  return [
++    ...document,
++    ...boxes.flatMap((box) => [
++      box.title,
++      ...box.body.split(/\r?\n/).filter((line) => line.trim() !== ""),
++      ...[...box.scope.details, ...box.scope.figures].map((line) => `${line.label}: ${line.value}`),
++    ]),
++    LINK_COPY.eRecords,
++    LINK_COPY.eRecordsMore,
++    ...disclosure,
++    LINK_COPY.smallPrint,
++  ];
++}
++
+ // The answers of steps 2 and 3, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers.
+ // "invalid" with each field's message; "closed" when the link asks for no application, it is signed, the file is closed or the client
+ // attested figures that would change (CR021). Nothing here logs an answer.
+@@ -512,8 +539,13 @@ export async function closeFile(db: ScopedDb, token: string): Promise<boolean> {
+   if (error) throw failure("close a file", error.code);
+   return true;
+ }
+-export async function savePreferences(db: ScopedDb, token: string, prefs: { emailMarketing: boolean; texts: boolean }): Promise<boolean> {
+-  const { error } = await db.rpc("link_preferences_set", { p_token_hash: tokenHash(token), p_email_marketing: prefs.emailMarketing, p_texts: prefs.texts });
++// null: leave that question as it is (C452)
++export async function savePreferences(db: ScopedDb, token: string, prefs: { emailMarketing: boolean | null; texts: boolean | null }): Promise<boolean> {
++  const { error } = await db.rpc("link_preferences_set", {
++    p_token_hash: tokenHash(token),
++    p_email_marketing: prefs.emailMarketing as boolean, // the generated types know no null argument; the definer takes it (C452)
++    p_texts: prefs.texts as boolean,
++  });
+   if (error?.code === "22023") return false;
+   if (error) throw failure("save the preferences", error.code);
+   return true;
+diff --git a/supabase/migrations/20261109110024_funding_f1_signed_text.sql b/supabase/migrations/20261109110024_funding_f1_signed_text.sql
+new file mode 100644
+index 00000000..5e29a5df
+--- /dev/null
++++ b/supabase/migrations/20261109110024_funding_f1_signed_text.sql
+@@ -0,0 +1,193 @@
++-- Task F1-2f (portal reads 2; funding spec §12, §13.2, §13.4, §13.5; ruling EN702, carry C441): the exact text the applicant signs on the
++-- portal's step 5 is kept at sign time and given back to the portal's What you signed, so the application's card can offer View. F1-2d's
++-- records hold only the PDFs' ids, their SHA-256s, the page count and the date, and §13.2 forbids showing a stored file.
++--  * private.funding_application_texts: one row per application request the portal signs: the lines step 5 showed, as the sign route
++--    composed them (the application's own words as its PDF prints them, each box ticked with it in its published words and its scope in
++--    words, the e-records box with its disclosure, the small print), tied to the request and its PDF's SHA-256. Never the deal's current
++--    fields (it is kept from what was composed for the signature), never an identity number in full (the document prints only a last 4;
++--    a sensitive number is refused, CR020). In schema private and revoked from every API role and the service role: only
++--    link_application_text writes it, only link_portal_view reads it.
++--  * public.link_application_text(p_client_id, p_token_hash, p_request_id, p_lines) (service role): the sign route keeps the text of the
++--    request link_application_sign just made or reused, before any permission, consent or signature is written, so no signature stands
++--    without its text. The link through private.document_link_take and private.link_application_check like every link definer (§19); the
++--    request must be this link's own unsigned application request (its deal, its contact the one signer). A later try of the same unsigned
++--    request (a reuse) keeps that try's text.
++--  * private.funding_application_text_frozen: once the request is signed its text never changes, whoever writes (a trigger on update).
++--    Deletes are left to the cascade from the request and the client.
++--  * public.link_portal_view re-created from its body in 20261109000100_funding_f1_stip_off_link.sql, every guard kept (the one link check, the
++--    deal only while it is still the link contact's, the lender hub, C440, C442), plus `applications`: each application of the deal signed by
++--    the link's contact (the rule `file.signed_at` uses), oldest first, with its text or null for one signed before this task (no View).
++
++-- ---------------------------------------------------------------- the kept text
++
++create table private.funding_application_texts (
++  client_id bigint not null,
++  request_id bigint not null,
++  original_sha256 bytea not null check (octet_length(original_sha256) = 32), -- the PDF signed (signing_requests.original_sha256)
++  lines text[] not null check (cardinality(lines) between 1 and 1000 and array_position(lines, null) is null),
++  kept_at timestamptz not null default now(),
++  primary key (client_id, request_id),
++  foreign key (client_id, request_id) references public.signing_requests (client_id, id) on delete cascade
++);
++revoke all on private.funding_application_texts from public, anon, authenticated, service_role;
++
++create function private.funding_application_text_frozen() returns trigger
++language plpgsql set search_path = ''
++as $$
++begin
++  if exists (select 1 from public.signing_requests r where r.client_id = old.client_id and r.id = old.request_id and r.status = 'signed') then
++    raise exception 'a signed application''s text never changes' using errcode = '22023';
++  end if;
++  return new;
++end;
++$$;
++revoke execute on function private.funding_application_text_frozen() from public, anon, authenticated, service_role;
++create trigger frozen before update on private.funding_application_texts for each row execute function private.funding_application_text_frozen();
++
++create function public.link_application_text(p_client_id bigint, p_token_hash bytea, p_request_id bigint, p_lines text[]) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_link public.document_links := private.document_link_take(p_client_id, p_token_hash);
++  v_deal public.opportunities := private.link_application_check(p_client_id, v_link);
++  v_request public.signing_requests;
++begin
++  -- the link's own unsigned application request: its deal, its contact, and that contact its one signer (link_application_sign's request)
++  select r.* into v_request from public.signing_requests r
++  where r.client_id = p_client_id and r.id = p_request_id and r.opportunity_id = v_deal.id and r.contact_id = v_link.contact_id
++    and r.purpose = 'funding_application' and r.status in ('sent', 'viewed')
++    and exists (select 1 from public.signing_signers x where x.request_id = r.id and x.position = 1 and x.contact_id = v_link.contact_id)
++    and not exists (select 1 from public.signing_signers y where y.request_id = r.id and y.position > 1)
++  for update;
++  if not found then
++    raise exception 'not this link''s application to sign' using errcode = '22023';
++  end if;
++  if coalesce(cardinality(p_lines), 0) not between 1 and 1000
++     or exists (select 1 from unnest(p_lines) l where l is null or char_length(l) not between 1 and 20000 or l ~ '[[:cntrl:]]')
++     or (select sum(char_length(l)) from unnest(p_lines) l) > 200000 then
++    raise exception 'not a text' using errcode = '22023';
++  end if;
++  if private.sensitive_kind(array_to_string(p_lines, E'\n')) is not null then -- §13.4: only the last 4 the document prints
++    raise exception 'Sensitive number: store it in the vault' using errcode = 'CR020';
++  end if;
++  insert into private.funding_application_texts (client_id, request_id, original_sha256, lines)
++  values (p_client_id, v_request.id, v_request.original_sha256, p_lines)
++  on conflict (client_id, request_id) do update set lines = excluded.lines, kept_at = now();
++end;
++$$;
++revoke execute on function public.link_application_text(bigint, bytea, bigint, text[]) from public, anon, authenticated;
++grant execute on function public.link_application_text(bigint, bytea, bigint, text[]) to service_role;
++
++-- ---------------------------------------------------------------- the portal's view gives it back
++
++create or replace function public.link_portal_view(p_client_id bigint, p_token_hash bytea) returns jsonb
++language plpgsql stable security definer set search_path = ''
++as $$
++declare
++  v_link public.document_links := private.document_link_by_token(p_client_id, p_token_hash);
++  v_deal public.opportunities;
++  v_broker public.broker_profiles;
++  v_hub boolean;
++  v_file jsonb;
++  v_applications jsonb := '[]';
++begin
++  if v_link.id is null then
++    return null;
++  end if;
++  v_hub := private.client_has_module(p_client_id, 'lender_hub');
++  select * into v_broker from public.broker_profiles b where b.client_id = p_client_id;
++  -- the deal only while it is still the link's contact's (as the link's offers, final review M1)
++  select * into v_deal from public.opportunities o
++  where o.client_id = p_client_id and o.id = v_link.opportunity_id and o.contact_id = v_link.contact_id;
++  if v_deal.id is not null then
++    select jsonb_build_object(
++      'pipeline', p.key,
++      'stage', (select jsonb_build_object('key', s.key, 'kind', s.kind) from public.pipeline_stages s where s.client_id = p_client_id and s.id = v_deal.stage_id),
++      'stage_order', coalesce((select jsonb_agg(jsonb_build_object('key', s.key, 'kind', s.kind) order by s.position, s.id)
++                               from public.pipeline_stages s where s.client_id = p_client_id and s.pipeline_id = v_deal.pipeline_id), '[]'),
++      'status', v_deal.status,
++      'accepted', v_hub and exists (select 1 from public.submissions u
++                                    where u.client_id = p_client_id and u.opportunity_id = v_deal.id and u.status in ('accepted', 'funded')),
++      'accepted_lender', case when v_hub then
++        (select private.link_lender_name(p_client_id, v_link.contact_id, u.lender_id) from public.submissions u
++         where u.client_id = p_client_id and u.opportunity_id = v_deal.id and u.status in ('accepted', 'funded') order by u.id desc limit 1) end,
++      'sent', case when v_hub then
++        (select count(*) from public.submissions u where u.client_id = p_client_id and u.opportunity_id = v_deal.id and u.submitted_at is not null) else 0 end,
++      'first_sent_at', case when v_hub then
++        (select min(u.submitted_at) from public.submissions u where u.client_id = p_client_id and u.opportunity_id = v_deal.id) end,
++      -- the application request signed by the applicant (F1-2d: only their own signature ends the link's step)
++      'signed_at', (select min(r.signed_at) from public.signing_requests r
++                    where r.client_id = p_client_id and r.opportunity_id = v_deal.id and r.contact_id = v_link.contact_id
++                      and r.purpose = 'funding_application' and r.status = 'signed'
++                      and exists (select 1 from public.signing_signers g where g.request_id = r.id and g.contact_id = r.contact_id and g.status = 'signed')),
++      -- every item the link asks (documents, conditions, permissions; as the deal page counts them) accepted: when the last one was
++      'items_accepted_at', (select max(q.updated_at) from public.document_requests q
++                            where q.client_id = p_client_id and q.link_id = v_link.id and q.kind in ('document', 'stip', 'authorization')
++                              and private.funding_stip_asked(p_client_id, q.stip_id) -- C442
++                            having count(*) > 0 and bool_and(q.status in ('accepted', 'done'))),
++      'funded_on', case when v_deal.custom ->> 'funded_on' ~ '^\d{4}-\d{2}-\d{2}$' then v_deal.custom ->> 'funded_on' end)
++    into v_file
++    from public.pipelines p where p.client_id = p_client_id and p.id = v_deal.pipeline_id;
++    -- C441: each application the applicant signed (signed_at's rule), with the exact text kept at sign, or null for one signed before
++    v_applications := coalesce((select jsonb_agg(jsonb_build_object('request_id', r.id, 'signed_at', r.signed_at, 'text', to_jsonb(t.lines))
++                                                 order by r.signed_at, r.id)
++                                from public.signing_requests r
++                                left join private.funding_application_texts t on t.client_id = r.client_id and t.request_id = r.id
++                                where r.client_id = p_client_id and r.opportunity_id = v_deal.id and r.contact_id = v_link.contact_id
++                                  and r.purpose = 'funding_application' and r.status = 'signed'
++                                  and exists (select 1 from public.signing_signers g where g.request_id = r.id and g.contact_id = r.contact_id and g.status = 'signed')),
++                               '[]');
++  end if;
++
++  return jsonb_build_object(
++    'pack', (select c.pack_key from public.clients c where c.id = p_client_id),
++    -- C430: the two choices the preferences page saves, as on record (the newest row of each), so the form shows them
++    'consents', jsonb_build_object(
++      'email_marketing', (select jsonb_build_object('status', k.status, 'since', k.captured_at) from public.consents k
++                          where k.client_id = p_client_id and k.contact_id = v_link.contact_id and k.channel = 'email' and k.purpose = 'marketing'
++                          order by k.captured_at desc, k.id desc limit 1),
++      'texts', (select jsonb_build_object('status', k.status, 'since', k.captured_at) from public.consents k
++                where k.client_id = p_client_id and k.contact_id = v_link.contact_id and k.channel = 'sms' and k.purpose = 'transactional'
++                order by k.captured_at desc, k.id desc limit 1)),
++    -- the deal owner's name (never their sign-in address), the broker profile's phone and email, the business hours (§17.6 R7)
++    'specialist', jsonb_build_object(
++      'name', case when v_deal.id is not null then
++        (select left(nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''), 200) from auth.users u where u.id = v_deal.owner_user_id) end,
++      'phone', v_broker.phone,
++      'email', v_broker.email,
++      'hours', coalesce((select jsonb_agg(jsonb_build_object('weekday', h.weekday, 'opens', to_char(h.opens, 'HH24:MI'), 'closes', to_char(h.closes, 'HH24:MI'))
++                                          order by h.weekday, h.opens)
++                         from public.client_business_hours h where h.client_id = p_client_id), '[]')),
++    'logo_url', (select s.logo_url from public.payment_settings s where s.client_id = p_client_id and s.logo_url ~ '^https://\S+$'), -- as /b/ shows it
++    'privacy_url', case when v_broker.privacy_policy_url ~* '^https?://\S+$' then v_broker.privacy_policy_url end,
++    'file', v_file,
++    -- (g) each document or condition the link asks: its key, its due date, and the lender that asked, named only once authorized
++    'items', coalesce((select jsonb_agg(jsonb_build_object(
++                                'request_id', q.id, 'item_key', q.item_key, 'due_on', st.due_on,
++                                'lender', case when v_hub then private.link_lender_name(p_client_id, v_link.contact_id, u.lender_id) end,
++                                'from_lender', u.id is not null)
++                              order by q.position, q.id)
++                       from public.document_requests q
++                       left join public.submission_stips st on st.client_id = q.client_id and st.id = q.stip_id
++                       left join public.submissions u on u.client_id = st.client_id and u.id = st.submission_id
++                       where q.client_id = p_client_id and q.link_id = v_link.id and q.kind in ('document', 'stip')
++                         and private.funding_stip_asked(p_client_id, q.stip_id)), '[]'), -- C442
++    -- (h) each permission given on the link: when the contact agreed, and the version of the text agreed; C440: when it stopped (null while in
++    -- force), by private.authorization_in_force's rule: the first revocation naming it, or of its kind for that contact captured after it
++    'signed', coalesce((select jsonb_agg(jsonb_build_object('request_id', q.id, 'agreed_at', a.captured_at, 'version', t.version,
++                                                            'stopped_at', (select min(r.captured_at) from public.authorizations r
++                                                                           where r.client_id = a.client_id and r.status = 'revoked'
++                                                                             and (r.revokes_id = a.id
++                                                                                  or (r.contact_id = a.contact_id and r.kind = a.kind
++                                                                                      and r.captured_at > a.captured_at))))
++                                         order by q.position, q.id)
++                        from public.document_requests q
++                        join public.authorizations a on a.client_id = q.client_id and a.id = q.authorization_id
++                                                     and a.contact_id = v_link.contact_id and a.status = 'granted'
++                        join public.authorization_texts t on t.client_id = a.client_id and t.id = a.text_id
++                        where q.client_id = p_client_id and q.link_id = v_link.id and q.kind = 'authorization' and q.status = 'done'), '[]'),
++    'applications', v_applications);
++end;
++$$;
++revoke execute on function public.link_portal_view(bigint, bytea) from public, anon, authenticated;
++grant execute on function public.link_portal_view(bigint, bytea) to service_role;
+diff --git a/supabase/migrations/20261109111847_funding_f1_preferences_keep.sql b/supabase/migrations/20261109111847_funding_f1_preferences_keep.sql
+new file mode 100644
+index 00000000..fcae21db
+--- /dev/null
++++ b/supabase/migrations/20261109111847_funding_f1_preferences_keep.sql
+@@ -0,0 +1,34 @@
++-- Task F1-2f (carry C452, from F1-4's re-review N2; ruling EN710): the portal's email and text preferences save takes null as "leave it as it
++-- is". Step 2 posts the preferences for the held boxes it shows, and today must also answer a question it never asked (one with no held
++-- box) with the page's own record, so an opt-out made elsewhere while the page is open (the unsubscribe link, another tab, staff on the
++-- consent card) can be granted again by that save. With null, nothing is written for that question; lane 2's step 2 sends null for a
++-- question the applicant did not touch (its one line goes with F1-10).
++--  * public.link_preferences_set re-created from its body in 20261108091750_funding_f1_held_read_fix.sql, every guard kept (the one link
++--    check through private.document_link_take, a row only where the newest row in force says otherwise, source "portal", the held calls box
++--    revoked with a no to other funding options), except the refusal of a null answer: a null answer writes nothing for its question, and
++--    the calls box follows the email answer, so it is left as it is too. Same signature and grants.
++
++create or replace function public.link_preferences_set(p_client_id bigint, p_token_hash bytea, p_email_marketing boolean, p_texts boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_link public.document_links := private.document_link_take(p_client_id, p_token_hash);
++  x record;
++begin
++  for x in select * from (values ('email', 'marketing', p_email_marketing), ('sms', 'transactional', p_texts), ('voice', 'marketing', false)) v (channel, purpose, wanted)
++           where (v.channel <> 'voice' and v.wanted is not null) -- C452: null leaves the question as it is
++              or (v.channel = 'voice' and not p_email_marketing
++                  and exists (select 1 from private.funding_intake_held_consents h
++                              where h.client_id = p_client_id and h.link_id = v_link.id and h.contact_id = v_link.contact_id
++                                and h.channel = 'voice' and h.purpose = 'marketing')) loop
++    if (select k.status from public.consents k
++        where k.client_id = p_client_id and k.contact_id = v_link.contact_id and k.channel = x.channel and k.purpose = x.purpose
++        order by k.captured_at desc, k.id desc limit 1) is distinct from (case when x.wanted then 'granted' else 'revoked' end) then
++      insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
++      values (p_client_id, v_link.contact_id, x.channel, x.purpose, case when x.wanted then 'granted' else 'revoked' end, 'portal', 'portal preferences, link #' || v_link.id);
++    end if;
++  end loop;
++end;
++$$;
++revoke execute on function public.link_preferences_set(bigint, bytea, boolean, boolean) from public, anon, authenticated;
++grant execute on function public.link_preferences_set(bigint, bytea, boolean, boolean) to service_role;
+diff --git a/supabase/tests/funding_f1_portal_reads_2.test.sql b/supabase/tests/funding_f1_portal_reads_2.test.sql
+new file mode 100644
+index 00000000..93debb78
+--- /dev/null
++++ b/supabase/tests/funding_f1_portal_reads_2.test.sql
+@@ -0,0 +1,215 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(39);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task F1-2f (portal reads 2; funding spec §12, §13.2, §13.4, §13.5; EN702, C441): the exact text the applicant signs on the portal's
++-- step 5 is kept at sign time (link_application_text, before any signature) and given back by link_portal_view under `applications`, so
++-- What you signed can offer View on the application's card. Fixtures (superuser; rolled back at the end): agency 1 with owner M. Client F
++-- (funding) has the business funding pipeline and these contacts, each with an open deal and a live portal link asking the application
++-- (own hash 'own-<file>'):
++--   dee: signs in this file through the portal's own steps (link_application_sign, then the text kept, then signed); she has a second
++--        file (Dee2) with its own link and request;
++--   ann: another applicant who signed with her own text (none of it is Dee's to read);
++--   kim: an application signed before this task (no text kept), and a second one whose signer is not her (never listed).
++insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
++insert into clients (agency_id, name, timezone, pack_key, created_at)
++  select a.id, 'F', 'America/New_York', 'funding', now() - interval '400 days' from agencies a;
++insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
++  select p.client_id, p.id, 'new_application', 'New Application', 1, 'open' from pipelines p;
++insert into contacts (client_id, first_name, last_name, email)
++  select c.id, v.f, 'Test', lower(v.f) || '@example.test' from clients c, (values ('Dee'), ('Ann'), ('Kim')) v (f);
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
++  select k.client_id, p.id, s.id, k.id, k.first_name || '-file' from contacts k
++  join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id;
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name) -- Dee's second funding file, with its own link
++  select k.client_id, p.id, s.id, k.id, 'Dee2-file' from contacts k
++  join pipelines p on p.client_id = k.client_id join pipeline_stages s on s.pipeline_id = p.id where k.first_name = 'Dee';
++insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at, source)
++  select o.client_id, o.contact_id, o.id, sha256(convert_to('own-' || o.name, 'UTF8')), now() + interval '14 days', now(), 'online_application'
++  from opportunities o;
++insert into document_requests (client_id, link_id, kind, position, title)
++  select l.client_id, l.id, 'application', 1, 'Review and sign your application' from document_links l;
++
++create temp table fx as
++select (select id from clients where name = 'F') as f, (select id from contacts where first_name = 'Ann') as ann;
++grant select on fx to service_role;
++
++create function pg_temp.h(p text) returns bytea language sql immutable as $$ select sha256(convert_to(p, 'UTF8')) $$;
++-- an application request made through the portal's own steps (the document begun, then the request), as the sign route makes it
++create function pg_temp.request(p_file text, p_answers text) returns bigint language sql as $$
++  select (public.link_application_sign((select f from fx), pg_temp.h('own-' || p_file),
++            (select id from public.link_application_document_begin((select f from fx), pg_temp.h('own-' || p_file), 1000, '\x01', 'v1')),
++            sha256(convert_to(p_answers, 'UTF8')), 2) ->> 'request_id')::bigint
++$$;
++create function pg_temp.keep(p_file text, p_request bigint, p_lines text[], p_client bigint default null) returns void language sql as $$
++  select public.link_application_text(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_request, p_lines)
++$$;
++create function pg_temp.view(p_file text) returns jsonb language sql as $$
++  select public.link_portal_view((select f from fx), pg_temp.h('own-' || p_file))
++$$;
++grant execute on all functions in schema pg_temp to service_role;
++-- the signature as signing_complete leaves it (superuser): the signer and the request signed
++create function pg_temp.signed(p_request bigint, p_at timestamptz) returns void language sql as $$
++  update public.signing_signers set status = 'signed', signed_name = 'Test', method = 'typed', signed_at = p_at where request_id = p_request;
++  update public.signing_requests set status = 'signed', signed_at = p_at, signed_document_id = original_document_id, signed_sha256 = sha256('s'::bytea)
++  where id = p_request;
++$$;
++
++set local role service_role;
++create temp table rq as
++select pg_temp.request('Dee-file', 'dee answers') as dee, pg_temp.request('Ann-file', 'ann answers') as ann,
++       pg_temp.request('Kim-file', 'kim answers') as kim, pg_temp.request('Kim-file', 'kim answers 2') as kim2,
++       pg_temp.request('Dee2-file', 'dee second file') as dee_other;
++reset role;
++grant select on rq to service_role;
++
++-- ---------------------------------------------------------------- the table and the definer: no API role writes or reads the text
++
++select is((select string_agg(r || ':' || p, ',') from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['select', 'insert', 'update', 'delete']) p
++           where has_table_privilege(r, 'private.funding_application_texts', p)),
++  null, 'the kept text is no API role''s, the service role included: only its definer writes it and link_portal_view reads it');
++select is((select string_agg(r || ':' || has_function_privilege(r, 'public.link_application_text(bigint, bytea, bigint, text[])', 'execute'), ',' order by r)
++           from unnest(array['anon', 'authenticated', 'service_role']) r),
++  'anon:false,authenticated:false,service_role:true', 'the definer is the service role''s only');
++select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
++           where p.proname = 'link_application_text' and not (p.prosecdef and p.proconfig = array['search_path=""'])),
++  null, 'a definer with an empty search_path');
++select is((select string_agg(p.oid::regprocedure::text || ':' || r, ', ') from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
++           where p.pronamespace = 'private'::regnamespace and p.proname = 'funding_application_text_frozen' and has_function_privilege(r, p.oid, 'execute')),
++  null, 'the trigger that freezes a signed text is no API role''s');
++
++-- ---------------------------------------------------------------- refusals: nothing is written
++
++set local role service_role;
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['x'], (select f from fx) + 1000)$$, '22023', 'link not found',
++  'another client''s id with this token is not found');
++select throws_ok($$select pg_temp.keep('Never-file', (select dee from rq), array['x'])$$, '22023', 'link not found', 'a hash never issued is not found');
++select throws_ok($$select pg_temp.keep('Dee-file', (select ann from rq), array['x'])$$, '22023', 'not this link''s application to sign',
++  'another applicant''s request is not this link''s');
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee_other from rq), array['x'])$$, '22023', 'not this link''s application to sign',
++  'nor is the same applicant''s request on another file');
++select throws_ok($$select pg_temp.keep('Dee-file', null, array['x'])$$, '22023', 'not this link''s application to sign', 'nor is no request');
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array[]::text[])$$, '22023', 'not a text', 'an empty text is refused');
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['Legal name: Dee LLC', null])$$, '22023', 'not a text', 'so is a missing line');
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['Legal name: Dee' || chr(7) || ' LLC'])$$, '22023', 'not a text',
++  'and a control character');
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['SSN: 123-45-6789'])$$, 'CR020', null,
++  '§13.4: an identity number is never kept (only the last 4 the document prints)');
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['Card 4111 1111 1111 1111'])$$, 'CR020', null, 'nor a card number');
++create temp table rq2 as select pg_temp.request('Dee-file', 'dee answers, an older try') as old;
++reset role;
++update signing_signers set status = 'expired' where request_id = (select old from rq2);
++update signing_requests set status = 'expired' where id = (select old from rq2);
++set local role service_role;
++select throws_ok($$select pg_temp.keep('Dee-file', (select old from rq2), array['x'])$$, '22023', 'not this link''s application to sign',
++  'nor is a request of this link no longer open (expired)');
++reset role;
++select is((select count(*)::int from private.funding_application_texts), 0, 'the refusals kept nothing');
++
++-- ---------------------------------------------------------------- kept before the signature, replaced while unsigned, frozen once signed
++
++set local role service_role;
++select lives_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['Business funding application', 'EIN: on file, ending 1234', 'first try'])$$,
++  'the route keeps the text of the request it is about to sign');
++select lives_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['Business funding application', 'EIN: on file, ending 1234', 'What this means'])$$,
++  'a later try of the same unsigned request (reused) keeps that try''s text');
++select lives_ok($$select pg_temp.keep('Ann-file', (select ann from rq), array['Ann''s application'])$$, 'Ann keeps hers on her own link');
++reset role;
++select is((select array_agg(request_id || ':' || array_to_string(lines, '|') order by request_id) from private.funding_application_texts),
++  (select array[dee || ':Business funding application|EIN: on file, ending 1234|What this means', ann || ':Ann''s application'] from rq),
++  'one text per request, the newest try''s');
++select is((select t.original_sha256 = r.original_sha256 and t.client_id = r.client_id from private.funding_application_texts t
++           join signing_requests r on r.id = t.request_id where t.request_id = (select dee from rq)),
++  true, 'tied to its request and the SHA-256 of the PDF signed');
++
++select pg_temp.signed((select dee from rq), now() - interval '2 hours');
++select pg_temp.signed((select ann from rq), now() - interval '3 hours');
++select pg_temp.signed((select kim from rq), now() - interval '5 days'); -- signed before this task: nothing kept
++update signing_signers set contact_id = null where request_id = (select kim2 from rq); -- its signer is not Kim (as a deleted contact leaves it)
++select pg_temp.signed((select kim2 from rq), now() - interval '1 day');
++
++set local role service_role;
++select throws_ok($$select pg_temp.keep('Dee-file', (select dee from rq), array['changed after'])$$, '22023', 'already signed',
++  'once signed the definer keeps nothing more');
++reset role;
++select throws_ok($$update private.funding_application_texts set lines = array['changed after'] where request_id = (select dee from rq)$$,
++  '22023', 'a signed application''s text never changes', 'and no writer changes it after, whoever it is');
++select throws_ok($$update private.funding_application_texts set request_id = (select kim from rq) where request_id = (select ann from rq)$$,
++  '22023', 'a signed application''s text never changes', 'nor moves it to another request');
++
++-- ---------------------------------------------------------------- link_portal_view: each signed application with its text, or null
++
++set local role service_role;
++select is(pg_temp.view('Dee-file') -> 'applications',
++  (select jsonb_build_array(jsonb_build_object('request_id', dee, 'signed_at', now() - interval '2 hours',
++                                               'text', jsonb_build_array('Business funding application', 'EIN: on file, ending 1234', 'What this means')))
++   from rq),
++  '(b) the signed application with the exact text kept at sign');
++select is(pg_temp.view('Kim-file') -> 'applications',
++  (select jsonb_build_array(jsonb_build_object('request_id', kim, 'signed_at', now() - interval '5 days', 'text', null)) from rq),
++  '(b) a signature from before this task has no text (no View); a request someone else signed is not listed');
++select is(pg_temp.view('Ann-file') -> 'applications' -> 0 -> 'text', '["Ann''s application"]'::jsonb, 'Ann reads her own text');
++select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Dee-file') -> 'applications') a where a::text ~ 'Ann'), 0,
++  'and none of it reaches Dee''s link');
++select is(pg_temp.view('Dee-file') -> 'file' ->> 'signed_at', (pg_temp.view('Dee-file') -> 'applications' -> 0 ->> 'signed_at'),
++  'the card''s date is the file''s signed date');
++reset role;
++-- a deal staff gave to another contact shows that contact's link nothing of it
++update opportunities set contact_id = (select ann from fx) where name = 'Kim-file';
++set local role service_role;
++select is(pg_temp.view('Kim-file') -> 'applications', '[]'::jsonb, 'only while the deal is still the link contact''s');
++select is(public.link_portal_view((select f from fx), pg_temp.h('own-Never')), null, 'a dead link reads nothing');
++reset role;
++
++-- ---------------------------------------------------------------- C452: null leaves a choice as it is
++-- Ann agreed to marketing email (staff, a day ago) and holds the texts and calls boxes from step 1 on her link. Her step 2 is open; then she
++-- opts out of marketing email elsewhere (the unsubscribe link writes a revoked row, a minute ago); then step 2 saves its preferences with
++-- the email question it never asked left as null, and unticks texts. The opt-out stands: nothing grants marketing email again.
++insert into consents (client_id, contact_id, channel, purpose, status, source, evidence, captured_at)
++  select f, ann, 'email', 'marketing', 'granted', 'staff', 'staff note', now() - interval '1 day' from fx;
++insert into private.funding_intake_held_consents (client_id, contact_id, link_id, channel, purpose, evidence, created_at)
++  select l.client_id, l.contact_id, l.id, v.ch, v.pu, 'online application form v1', now() - interval '2 hours'
++  from document_links l, (values ('sms', 'transactional'), ('voice', 'marketing')) v (ch, pu) where l.token_hash = pg_temp.h('own-Ann-file');
++insert into consents (client_id, contact_id, channel, purpose, status, source, evidence, captured_at)
++  select f, ann, 'email', 'marketing', 'revoked', 'unsubscribe', 'unsubscribe link', now() - interval '1 minute' from fx;
++create function pg_temp.newest(p_channel text, p_purpose text) returns text language sql as $$
++  select string_agg(status || ':' || source, ',' order by captured_at desc, id desc) from consents
++  where contact_id = (select ann from fx) and channel = p_channel and purpose = p_purpose
++$$;
++
++set local role service_role;
++select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), null, false)$$,
++  'C452: the save takes null for a question left as it is');
++reset role;
++select is(pg_temp.newest('email', 'marketing'), 'revoked:unsubscribe,granted:staff', 'the opt-out made after the page loaded stands: no new marketing grant');
++select is(pg_temp.newest('sms', 'transactional') || '|' || coalesce(pg_temp.newest('voice', 'marketing'), 'none'), 'revoked:portal|none',
++  'the answered question is written; the calls box goes with the email answer, so it is left as it is too');
++set local role service_role;
++select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), null, null)$$, 'both null: nothing to change');
++select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), true, null)$$, 'a yes asked for is still written');
++reset role;
++select is(pg_temp.newest('email', 'marketing') || '|' || pg_temp.newest('sms', 'transactional'), 'granted:portal,revoked:unsubscribe,granted:staff|revoked:portal',
++  'only the answered question moves; both null wrote nothing');
++-- and a null never reads as a no: the marketing email just agreed stays agreed when only texts are answered
++set local role service_role;
++select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), null, true)$$, 'texts answered, email left as it is');
++reset role;
++select is(split_part(pg_temp.newest('email', 'marketing'), ',', 1) || '|' || split_part(pg_temp.newest('sms', 'transactional'), ',', 1), 'granted:portal|granted:portal',
++  'a question left null is never written as a no');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/funding_f1_reads.test.sql b/supabase/tests/funding_f1_reads.test.sql
+index 146633eb..52ef1729 100644
+--- a/supabase/tests/funding_f1_reads.test.sql
++++ b/supabase/tests/funding_f1_reads.test.sql
+@@ -157,7 +157,7 @@ select is(pg_temp.view('never-issued'), null, 'and of a hash never issued');
+ -- ---------------------------------------------------------------- (j), (f): pack, consents on record, the header and the specialist card
+ 
+ select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.view('own-Dee')) k),
+-  array['consents', 'file', 'items', 'logo_url', 'pack', 'privacy_url', 'signed', 'specialist'], 'the view''s keys, and nothing else');
++  array['applications', 'consents', 'file', 'items', 'logo_url', 'pack', 'privacy_url', 'signed', 'specialist'], 'the view''s keys, and nothing else');
+ select is(pg_temp.view('own-Dee') ->> 'pack', 'funding', '(j) the client''s pack');
+ select is(pg_temp.view('own-Dee') -> 'consents' -> 'texts' ->> 'status', 'revoked', '(j) texts on record: the newest row, revoked by the save above');
+ select is((pg_temp.view('own-Dee') -> 'consents' -> 'email_marketing') - 'since', '{"status": "granted"}', '(j) email marketing on record, Dee''s (M1: not Ann''s newer no)');
+diff --git a/tests/integration/funding-intake.test.ts b/tests/integration/funding-intake.test.ts
+index 0e2caa1c..6071b609 100644
+--- a/tests/integration/funding-intake.test.ts
++++ b/tests/integration/funding-intake.test.ts
+@@ -15,6 +15,7 @@ import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
+ import { POST as detailsRoute } from "@/app/(public)/d/[token]/details/route";
+ import { POST as newLinkRoute } from "@/app/(public)/d/[token]/new-link/route";
+ import { POST as preferencesRoute } from "@/app/(public)/d/[token]/preferences/route";
++import { intakePage } from "@/lib/funding/intake-server";
+ import { clientPhase, fileStagePhase } from "@/lib/funding/phases";
+ import { fromBase64, unseal } from "@/lib/vault/crypto";
+ import { valueContext } from "@/lib/vault/files";
+@@ -74,6 +75,11 @@ afterAll(async () => {
+   vi.unstubAllEnvs();
+ });
+ 
++// C450 (Task F1-2f, §11.5): the page's facts carry the business's phone, so "Too many tries" can say "call us at (phone)"
++test("C450: the application page's facts carry the business's phone, as its footer shows it", async () => {
++  expect(await intakePage(slug)).toMatchObject({ business: `Intake-${stamp}`, footer: FOOTER, phone: "(407) 555-0100" });
++});
++
+ test("EN662: a new person is told to check their email; the continue email goes to the typed address, and its token opens the portal", async () => {
+   const response = await step1(PERSON);
+   expect([response.status, response.headers.get("location"), response.headers.get("cache-control")]).toEqual([303, `/apply/${slug}?sent=1`, "no-store"]);
+diff --git a/tests/integration/funding-signing.test.ts b/tests/integration/funding-signing.test.ts
+index 4e0f92fd..9b2ce13c 100644
+--- a/tests/integration/funding-signing.test.ts
++++ b/tests/integration/funding-signing.test.ts
+@@ -42,9 +42,13 @@ import { GET as documentRoute } from "@/app/(public)/s/[token]/document/route";
+ import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
+ import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
+ import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applications";
++import { CERTIFICATION } from "@/lib/funding/application-pdf";
++import { LINK_COPY } from "@/lib/funding/link-copy";
+ import { newLinkToken, tokenHash } from "@/lib/proposals/token";
+-import { DISCLOSURE_VERSION } from "@/lib/signing/disclosure";
++import { disclosureSha256, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
+ import { resolveSigningLink } from "@/lib/signing/link";
++import { scopedDb } from "@/lib/sync/scoped-db";
++import { portalView, resolveDocumentLink } from "@/lib/vault/link";
+ 
+ const APP = "http://localhost:3100";
+ const admin = localAdmin();
+@@ -55,6 +59,8 @@ let owner: Member;
+ const boxTexts: Record<"data_sharing" | "credit_pull", number> = { data_sharing: 0, credit_pull: 0 };
+ 
+ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
++// C448: what the portal's step 5 discloses for this client: its reply-to address and its broker profile's phone
++const PORTAL_LINES = () => portalDisclosureText({ name: `Trifecta Funding ${stamp}`, email: "office@trifecta.example", phone: "(407) 555-0100" });
+ const TOKEN = /\/s\/([A-Za-z0-9_-]{43})/;
+ // a link token: exactly 43 base64url characters (a SHA-256 in hex is a longer run, so it is not one)
+ const ANY_TOKEN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/;
+@@ -139,6 +145,7 @@ beforeAll(async () => {
+   ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+   ok(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "choose Gmail");
+   ok(await admin.from("connections").insert({ client_id: clientId, provider: "google", status: "connected", account_ref: "office@trifecta.example" }).select("id"), "connect Gmail");
++  ok(await admin.from("broker_profiles").insert({ client_id: clientId, phone: "+14075550100" }).select("id"), "the business's phone (C448)");
+   const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "a pipeline").id;
+   ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "new_application", name: "New Application", kind: "open", position: 1 }).select("id"), "its first stage");
+   for (const [kind, title] of [["data_sharing", "Share my application"], ["credit_pull", "A soft credit check"]] as const) {
+@@ -175,7 +182,7 @@ test("a refused sign leaves nothing behind: no request, no document, no permissi
+   expect(await application(f.linkId)).toBe("needed");
+ });
+ 
+-test("link to signed: signing's request with no invite email, consent at DISCLOSURE_VERSION, the signed copy by its done email", async () => {
++test("link to signed: signing's request with no invite email, consent to the portal's own disclosure (C448), the signed copy by its done email", async () => {
+   const f = await file("Dee");
+   const sent = mail.sent.length;
+   const logged: unknown[] = [];
+@@ -193,7 +200,8 @@ test("link to signed: signing's request with no invite email, consent at DISCLOS
+   const events = await eventsOf(request!.id);
+   expect(events.map((e) => e.kind)).toEqual(["portal", "viewed", "consented", "signed", "email_sent"]);
+   expect(events[0]!.email).toBeNull(); // m8: the first event names no address
+-  expect((events[2]!.detail as { disclosure_version: number }).disclosure_version).toBe(DISCLOSURE_VERSION);
++  // C448: the portal's own disclosure, its version and the SHA-256 of its lines, which name the business's email and phone
++  expect(events[2]!.detail).toMatchObject({ disclosure_version: PORTAL_DISCLOSURE_VERSION, disclosure_sha256: disclosureSha256(PORTAL_LINES()) });
+   // the permissions as the authorizations route records them, and the application ends done
+   expect(await granted(f.contact)).toEqual(["credit_pull", "data_sharing"]);
+   expect(await application(f.linkId)).toBe("done");
+@@ -229,6 +237,41 @@ test("link to signed: signing's request with no invite email, consent at DISCLOS
+   expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // the original and the signed copy, nothing else
+ });
+ 
++// C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the text step 5 showed is kept with the request and its PDF's SHA-256 at sign time,
++// and the portal's view gives it back for What you signed's View: the application's own words, each box signed with it, the e-records box
++// with its disclosure, the small print
++test("C441: the text the applicant signed is kept with the request and given back to the portal's What you signed", async () => {
++  const f = await file("Kay");
++  expect(await (await sign(f)).json()).toEqual({ done: "signed" });
++  const [request] = await requestsOf(f.deal);
++  const link = (await resolveDocumentLink(admin, f.token))!;
++  const view = await portalView(scopedDb(admin, clientId), link, f.token);
++  expect(view.applications.map((a) => a.requestId)).toEqual([request!.id]);
++  const text = view.applications[0]!.text!;
++  expect(text[0]).toBe("Business funding application");
++  expect(text).toEqual(
++    expect.arrayContaining([
++      "Legal name: Kay Bakery LLC",
++      "Amount: $60,000.00",
++      "Use of the money: A second oven",
++      CERTIFICATION,
++      "Share my application",
++      "Share my application. Body.",
++      `${LINK_COPY.scopeLenderClasses}: Term loan lenders`,
++      "A soft credit check",
++      "A soft credit check. Body.",
++      LINK_COPY.eRecords,
++      LINK_COPY.smallPrint,
++    ]),
++  );
++  const at = text.indexOf(LINK_COPY.eRecordsMore);
++  expect(text.slice(at + 1, at + 7)).toEqual(PORTAL_LINES()); // C448: the portal's own disclosure, as consented
++  expect(superuserQuery(`select t.original_sha256 = r.original_sha256 as tied from private.funding_application_texts t join public.signing_requests r on r.id = t.request_id where t.request_id = ${request!.id}`)).toEqual([
++    { tied: true },
++  ]);
++  expect(text.join("\n")).not.toMatch(/\d{3}-\d{2}-\d{4}|\d{9}/); // never an identity number in full
++});
++
+ test("staff send the application to sign by email; a portal sign of the same answers reuses it and ends the emailed link (M8)", async () => {
+   const f = await file("Sam");
+   session.client = owner.client;
+diff --git a/tests/integration/funding-statements.test.ts b/tests/integration/funding-statements.test.ts
+index 7a66375a..b5c02698 100644
+--- a/tests/integration/funding-statements.test.ts
++++ b/tests/integration/funding-statements.test.ts
+@@ -4,8 +4,9 @@
+ // (POST with the worker secret) or directly when a test needs its clock. The mock answers each fixture's truth (tests/fixtures/statements).
+ import { execFile } from "node:child_process";
+ import { randomBytes } from "node:crypto";
+-import { readdirSync, readFileSync } from "node:fs";
++import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
++import { join } from "node:path";
+ import { promisify } from "node:util";
+ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+ 
+@@ -158,10 +159,23 @@ test("the worker route reads it in memory: one call, the cost added, the summary
+   expect(await readStatements({ opportunity_id: dealId, document_ids: [doc] })).toEqual({ ok: true, data: { queued: 1 } });
+   const objects = async () => (await admin.storage.from("vault").list(String(clientId), { limit: 1000 })).data?.map((o) => o.name).sort();
+   const storedBefore = await objects();
+-  const tempBefore = new Set(readdirSync(tmpdir()));
+   const usedBefore = await used();
+ 
+-  const response = await worker();
++  // C459 (EN722): the worker runs with this test's own empty temp folder (os.tmpdir() reads TMPDIR, TMP and TEMP on each call), so a temp
++  // file it or anything it calls writes lands there, and another program's files in the machine's temp folder never count
++  const ownTemp = mkdtempSync(join(tmpdir(), "statement-worker-"));
++  const temp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
++  Object.assign(process.env, { TMPDIR: ownTemp, TMP: ownTemp, TEMP: ownTemp });
++  let response: Response;
++  try {
++    expect(tmpdir()).toBe(ownTemp);
++    response = await worker();
++  } finally {
++    for (const [key, value] of Object.entries(temp)) {
++      if (value === undefined) delete process.env[key];
++      else process.env[key] = value;
++    }
++  }
+   expect(response.status).toBe(200);
+   const [read] = await reads(dealId);
+   expect(await response.json()).toEqual({ read: read!.id, outcome: "read" });
+@@ -170,9 +184,10 @@ test("the worker route reads it in memory: one call, the cost added, the summary
+   expect(await used()).toBe(usedBefore + COST); // ai_usage_add
+   const periods = ok(await admin.from("statement_periods").select("opportunity_id, account_last4, period_start, deposits_cents, non_sales_pages, balance_pages").eq("read_id", read!.id), "read the periods");
+   expect(periods).toEqual([{ opportunity_id: dealId, account_last4: "1234", period_start: "2026-08-01", deposits_cents: 2_859_738, non_sales_pages: expect.any(Array), balance_pages: expect.any(Array) }]);
+-  // plaintext only in memory: Storage holds the same sealed objects, and no new file in the temp folder
++  // plaintext only in memory: Storage holds the same sealed objects, and the worker left no file in its temp folder
+   expect(await objects()).toEqual(storedBefore);
+-  expect([...readdirSync(tmpdir())].filter((name) => !tempBefore.has(name))).toEqual([]);
++  expect(readdirSync(ownTemp, { recursive: true })).toEqual([]);
++  rmSync(ownTemp, { recursive: true });
+   expect(await worker().then((r) => r.json())).toEqual({ read: null }); // nothing more due
+ });
+ 
+diff --git a/tests/integration/offers.test.ts b/tests/integration/offers.test.ts
+index 73f28d8d..2de7471b 100644
+--- a/tests/integration/offers.test.ts
++++ b/tests/integration/offers.test.ts
+@@ -138,6 +138,46 @@ test("a link shows and chooses no offer once its deal belongs to another contact
+   expect(ok(await admin.from("offers").select("client_choice").eq("id", offer.id).single(), "read the offer").client_choice).toBeNull();
+ });
+ 
++// C445 (Task F1-2f, funding spec §13.2, §13.5, §17.6 R5): the link's offer read carries F1-2b's figures as the lender states them, read from
++// the offer's own columns (for F1-10's cards); the offer's basis amount and any commission never reach the link
++test("C445: the link's offers carry the lender's stated figures: fees, payoff, the term as stated, factor, APR with its basis, holdback", async () => {
++  const { id, submission } = await deal("Fay");
++  const offer = ok(
++    await admin
++      .from("offers")
++      .insert({
++        client_id: clientId,
++        submission_id: submission,
++        opportunity_id: id,
++        amount_cents: 2_000_000,
++        basis_amount_cents: 2_345_600,
++        lender_fees_cents: 150_000,
++        payoff_cents: 900_000,
++        term_text: "140 business days",
++        factor_rate: 1.35,
++        apr_bp: 4_550,
++        apr_basis: "stated",
++        holdback_bp: 1_250,
++      })
++      .select("id")
++      .single(),
++    "record the offer",
++  );
++  const published = await owner.rpc("offer_publish", {
++    p_offer_id: offer.id,
++    p_disclosure_document_id: null as unknown as number,
++    p_no_disclosure_reason: null as unknown as string,
++    p_expires_at: expires(),
++  });
++  expect(published.error).toBeNull();
++  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires()))!.slice(3);
++  const offers = (await linkView(scopedDb(admin, clientId), (await resolveDocumentLink(admin, token))!)).offers;
++  expect(offers.map((o) => [o.id, o.stated])).toEqual([
++    [offer.id, { lenderFeesCents: 150_000, payoffCents: 900_000, termText: "140 business days", factorRate: 1.35, aprBp: 4_550, aprBasis: "stated", holdbackBp: 1_250 }],
++  ]);
++  expect(JSON.stringify(offers)).not.toMatch(/2345600|23,456|basis_amount|commission/i);
++});
++
+ // Ruling PL17: the link follows the client's lender hub. On Starter with no add-on the link lists no offer and the choice is refused with
+ // PL001; with the add-on the offer is back; as an own account (this file's setting, restored at the end) the client chooses it.
+ test("without the lender hub the link lists no offer and refuses the choice; the add-on or an own account brings it back", async () => {
+diff --git a/tests/unit/funding/intake-server.test.ts b/tests/unit/funding/intake-server.test.ts
+index f9d0e298..42f84020 100644
+--- a/tests/unit/funding/intake-server.test.ts
++++ b/tests/unit/funding/intake-server.test.ts
+@@ -1,7 +1,33 @@
+ // The online application's per-IP limit key (Task F1-2a fix round 1, EN661 m-5): an IPv6 caller is counted by its /64, since one
+ // household or server gets a whole /64 and can rotate within it for free; IPv4 and anything that is not an address stay as given.
+-import { expect, test } from "vitest";
+-import { ipLimitKey } from "@/lib/funding/intake-server";
++import { expect, test, vi } from "vitest";
++import { FakeSupabase } from "../actions/fake-supabase";
++
++const admin = vi.hoisted(() => ({ client: null as unknown }));
++vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
++
++import { intakePage, ipLimitKey } from "@/lib/funding/intake-server";
++
++// C450 (Task F1-2f, funding spec §11.5): the page's facts carry the business's phone, as its footer shows it (the broker profile's, else the
++// first location's, formatted), so "Too many tries" can say "call us at (phone)"; null with neither
++test("C450: intakePage gives the business's phone: the broker profile's, else the first location's, else none", async () => {
++  const fake = new FakeSupabase();
++  admin.client = fake.client();
++  fake.ok("rpc.funding_intake_view", { business: "Example Plumbing", summary: { lenders: 0 } });
++  fake.ok("clients.select", { id: 7 });
++  fake.ok("locations.select", { phone: "+13055550199" });
++  fake.ok("broker_profiles.select", { legal_name: "Example Plumbing LLC", dba: null, address: "100 Example St, Orlando, FL 32801", phone: "+14075550100" });
++  expect(await intakePage("example-plumbing")).toMatchObject({
++    business: "Example Plumbing",
++    footer: "Example Plumbing LLC · 100 Example St, Orlando, FL 32801 · (407) 555-0100",
++    phone: "(407) 555-0100",
++  });
++  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: null });
++  expect(await intakePage("example-plumbing")).toMatchObject({ footer: null, phone: "(305) 555-0199" }); // no address: no footer, the phone still
++  fake.ok("locations.select", null);
++  expect((await intakePage("example-plumbing"))!.phone).toBeNull();
++  expect(fake.all("broker_profiles.select")).toHaveLength(3); // one read of the broker profile per page
++});
+ 
+ test("an IPv6 address is keyed by its /64, however it is written", () => {
+   const block = "2001:db8:1:2::/64";
+diff --git a/tests/unit/funding/offers.test.ts b/tests/unit/funding/offers.test.ts
+index 71cfcdc9..4c0ecbea 100644
+--- a/tests/unit/funding/offers.test.ts
++++ b/tests/unit/funding/offers.test.ts
+@@ -140,6 +140,27 @@ test("offerView: the lender, whether a disclosure comes first, the figures in or
+   });
+ });
+ 
++// C445 (Task F1-2f, funding spec §13.2, §13.5, §17.6 R5): the client's offer carries F1-2b's figures as the lender states them, for F1-10's
++// cards: lender fees, the payoff of a current advance, the term as stated, the factor, the APR with its basis, the holdback. Raw, as stated;
++// none worked out, and nothing of the commission or the offer's basis amount (money grant).
++const STATED = { lender_fees_cents: 150_000, payoff_cents: 2_000_000, term_text: "140 business days", factor_rate: 1.2, apr_bp: 4_550, apr_basis: "estimate", holdback_bp: 1_000 };
++const NOT_STATED = { lenderFeesCents: null, payoffCents: null, termText: null, factorRate: null, aprBp: null, aprBasis: null, holdbackBp: null };
++
++test("C445: offerView carries the lender's stated figures; an offer stating none has them all null", () => {
++  expect(offerView({ ...MCA, ...STATED, id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated).toEqual({
++    lenderFeesCents: 150_000,
++    payoffCents: 2_000_000,
++    termText: "140 business days",
++    factorRate: 1.2,
++    aprBp: 4_550,
++    aprBasis: "estimate",
++    holdbackBp: 1_000,
++  });
++  expect(offerView({ ...MCA, id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated).toEqual(NOT_STATED);
++  // an APR basis the database would refuse is not passed on as one
++  expect(offerView({ ...MCA, ...STATED, apr_basis: "market", id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated.aprBasis).toBeNull();
++});
++
+ // ---------------------------------------------------------------- clocks (carry 10)
+ 
+ test("clocks: submit to decision and offer to funded in whole days from the stored times; a closed span never reads today", () => {
+@@ -540,6 +561,19 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
+   expect(adminFake.all("offers.select")).toEqual([]); // a link with no deal has no offers
+ });
+ 
++test("C445: linkView.offers carry the lender's stated figures, and nothing of the commission or the basis amount", async () => {
++  adminFake.reset();
++  adminFake.ok("document_requests.select", []);
++  adminFake.ok("rpc.client_module_on", true);
++  adminFake.ok("offers.select", [row(9, MCA, STATED), row(10, NONE)]);
++  const view = await linkView(scopedDb(asAdmin(), 7), LINK);
++  expect(view.offers.map((o) => o.stated)).toEqual([
++    { lenderFeesCents: 150_000, payoffCents: 2_000_000, termText: "140 business days", factorRate: 1.2, aprBp: 4_550, aprBasis: "estimate", holdbackBp: 1_000 },
++    NOT_STATED,
++  ]);
++  expect(JSON.stringify(view.offers)).not.toMatch(/commission|basis_amount|_cents|_bp/);
++});
++
+ test("PL17: without the lender hub the link lists no offer and reads none; a failed plan read fails the page, never shows them", async () => {
+   adminFake.reset();
+   adminFake.ok("document_requests.select", []);
+diff --git a/tests/unit/funding/sign-route.test.ts b/tests/unit/funding/sign-route.test.ts
+index 06690eef..bf10853b 100644
+--- a/tests/unit/funding/sign-route.test.ts
++++ b/tests/unit/funding/sign-route.test.ts
+@@ -9,15 +9,18 @@ const admin = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
+ 
+ import { POST } from "@/app/(public)/d/[token]/sign/route";
++import { APPLICATION_TITLE, CERTIFICATION } from "@/lib/funding/application-pdf";
++import { LINK_COPY } from "@/lib/funding/link-copy";
++import { portalDisclosureText } from "@/lib/signing/disclosure";
+ 
+ const APP = "http://localhost:3100";
+ const TOKEN = "Portal_sign_fixture_token".padEnd(43, "0");
+ const fake = new FakeSupabase();
+ const LIVE = { link_id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, business: "Trifecta Funding", timezone: "America/New_York" };
+ const BOXES = [
+-  { id: 21, kind: "authorization", status: "needed", authorization_kind: "data_sharing", scope: { lender_classes: ["Term loan lenders"] } },
+-  { id: 22, kind: "authorization", status: "needed", authorization_kind: "credit_pull", scope: { pull_type: "soft" } },
+-  { id: 23, kind: "application", status: "needed", authorization_kind: null, scope: {} },
++  { id: 21, kind: "authorization", status: "needed", authorization_kind: "data_sharing", scope: { lender_classes: ["Term loan lenders"] }, authorization_texts: { title: "Share my application", body: "Send it to business lenders.\n\nWe name each lender first." } },
++  { id: 22, kind: "authorization", status: "needed", authorization_kind: "credit_pull", scope: { pull_type: "soft" }, authorization_texts: { title: "A soft credit check on me", body: "It does not change my credit score." } },
++  { id: 23, kind: "application", status: "needed", authorization_kind: null, scope: {}, authorization_texts: null },
+ ];
+ const GOOD = { requestIds: [21, 22], eRecords: true, name: "Dee Test" };
+ 
+@@ -160,3 +163,46 @@ test("a link with no deal, or a deal no longer there, can no longer be signed he
+     expect(fake.all("rpc.link_application_sign")).toEqual([]);
+   }
+ });
++
++// C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the exact text step 5 showed is kept for the request it signs before any permission,
++// consent or signature is written, so no signature stands without it; when it cannot be kept nothing is signed. It is the application's own
++// words (the PDF's, identity numbers only as their last 4), each box ticked with it in its published words and scope, the e-records box with
++// the disclosure consentStep hashes, and the small print.
++test("C441: the text step 5 showed is kept for the request before any permission, consent or signature", async () => {
++  fake.ok("messaging_settings.select", { email_provider: "gmail" });
++  fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
++  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: "+14075550100" });
++  fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
++  fake.ok("rpc.link_application_text", null);
++  fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
++  expect((await post(GOOD)).status).toBe(500);
++  const keys = fake.calls.map((c) => c.key);
++  expect(keys.indexOf("rpc.link_application_text")).toBeGreaterThan(-1);
++  expect(keys.indexOf("rpc.link_application_text")).toBeLessThan(keys.indexOf("rpc.link_authorize"));
++  const kept = fake.one("rpc.link_application_text").payload as { p_request_id: number; p_token_hash: string; p_lines: string[] };
++  expect(kept.p_request_id).toBe(5);
++  const lines = kept.p_lines;
++  expect(lines[0]).toBe(APPLICATION_TITLE);
++  expect(lines).toContain("Amount: $60,000.00"); // the deal's answer as the document prints it
++  expect(lines).toContain(CERTIFICATION);
++  expect(lines).toEqual(expect.arrayContaining(["Share my application", "Send it to business lenders.", "We name each lender first.", "A soft credit check on me"]));
++  expect(lines).toContain(`${LINK_COPY.scopeLenderClasses}: Term loan lenders`);
++  const at = lines.indexOf(LINK_COPY.eRecords);
++  const disclosure = portalDisclosureText({ name: "Trifecta Funding", email: "office@example.test", phone: "(407) 555-0100" }); // C448
++  expect(lines.slice(at, at + 2 + disclosure.length)).toEqual([LINK_COPY.eRecords, LINK_COPY.eRecordsMore, ...disclosure]);
++  expect(lines.at(-1)).toBe(LINK_COPY.smallPrint);
++  expect(lines.indexOf("Share my application")).toBeGreaterThan(lines.indexOf(CERTIFICATION)); // the document first, then the boxes
++});
++
++test("C441: when the text cannot be kept, nothing is signed: no permission, token, consent or signature", async () => {
++  fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
++  fake.fail("rpc.link_application_text", { code: "CR020", message: "Sensitive number: store it in the vault" });
++  expect((await post(GOOD)).status).toBe(500);
++  expect(fake.calls.filter((c) => /^rpc\.(link_authorize|signing_issue_token|signing_consent|signing_complete)$/.test(c.key))).toEqual([]);
++});
++
++test("C441: a box with no published words is never signed with (the page cannot show it, so nothing could keep it)", async () => {
++  fake.ok("document_requests.select", [{ ...BOXES[0]!, authorization_texts: null }, BOXES[1]!, BOXES[2]!]);
++  expect(((await (await post(GOOD)).json()) as { error: string }).error).toBe("BOXES");
++  expect(writes()).toEqual([]);
++});
+diff --git a/tests/unit/signing/disclosure.test.ts b/tests/unit/signing/disclosure.test.ts
+index f10e9e12..d31e558f 100644
+--- a/tests/unit/signing/disclosure.test.ts
++++ b/tests/unit/signing/disclosure.test.ts
+@@ -1,5 +1,6 @@
+ import { expect, test } from "vitest";
+-import { CONSENT_LINE, DISCLOSURE_VERSION, disclosureSha256, disclosureText, EXCLUDED_KINDS } from "@/lib/signing/disclosure";
++import { claimProblems } from "@/lib/funding/claims";
++import { CONSENT_LINE, DISCLOSURE_VERSION, disclosureSha256, disclosureText, EXCLUDED_KINDS, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
+ 
+ const business = { name: "Bright Plumbing", replyTo: "office@bright.example" };
+ 
+@@ -48,3 +49,43 @@ test("the exclusions list names a notary or witness", () => {
+ });
+ 
+ const PINNED_V2 = "f1aa735b9976c63af5e22634f2af33f0bc2d1f8dcad31b281ada54416a14be2c";
++
++// C448 (Task F1-2f, EN707): the portal's step 5 has no "Ask for paper instead" and no signer link to stop, so portal signing has its own
++// version, whose words say what the portal offers: ask the business by email or phone (named in the text) for paper before signing, to
++// withdraw or change the email, and for a paper copy after; the same meaning as version 2 for paper, its fee, the scope and what you need.
++const portal = { name: "Bright Plumbing", email: "office@bright.example", phone: "(407) 555-0100" };
++
++test("C448: the portal's disclosure says how to ask for paper, withdraw and get a copy by the business's email and phone; no control the portal lacks", () => {
++  const lines = portalDisclosureText(portal);
++  expect(lines).toHaveLength(6);
++  const [paper, before, scope, contact, copy, needs] = lines as [string, string, string, string, string, string];
++  expect(paper).toBe("You can have this application on paper instead of signing it electronically.");
++  expect(before).toBe(
++    "You can change your mind at any time before you sign: do not sign here, and email office@bright.example or call (407) 555-0100 to ask for paper instead. There is no fee. Bright Plumbing will then send you the application on paper.",
++  );
++  expect(scope).toBe("Your agreement covers this application only.");
++  expect(contact).toBe("To withdraw your agreement or to change the email address Bright Plumbing has for you, email office@bright.example or call (407) 555-0100.");
++  expect(copy).toBe(
++    "After you sign, Bright Plumbing will give you a paper copy of the signed application free of charge if you ask for one: email office@bright.example or call (407) 555-0100.",
++  );
++  expect(needs).toBe("You need a device with a current web browser, access to the email address Bright Plumbing has for you, and a way to open and save PDF files.");
++  // nothing the portal does not offer: no button, no link that stops, no other signer
++  expect(lines.join(" ")).not.toMatch(/"Ask for paper instead"|link will stop working|Declining|everyone who signs/i);
++  expect(claimProblems(lines.join("\n"))).toEqual([]);
++});
++
++test("C448: with only an email or only a phone the text names that one; with neither, the email that brought the link", () => {
++  expect(portalDisclosureText({ ...portal, phone: "" })[3]).toBe("To withdraw your agreement or to change the email address Bright Plumbing has for you, email office@bright.example.");
++  expect(portalDisclosureText({ ...portal, email: " " })[1]).toMatch(/do not sign here, and call \(407\) 555-0100 to ask for paper instead\./);
++  expect(portalDisclosureText({ ...portal, email: "", phone: "" })[4]).toMatch(/if you ask for one: reply to the email that brought you this link\.$/);
++});
++
++// Version numbers are shared by the two texts, so a recorded version names one text: the portal's is 3, and the next change to either takes 4.
++test("C448: the portal's text is version 3, pinned by its hash; version 2 is unchanged", () => {
++  expect(PORTAL_DISCLOSURE_VERSION).toBe(3);
++  expect(PORTAL_DISCLOSURE_VERSION).not.toBe(DISCLOSURE_VERSION);
++  expect(disclosureSha256(portalDisclosureText({ name: "{business}", email: "{email}", phone: "{phone}" }))).toBe(PINNED_V3);
++  expect(disclosureSha256(disclosureText({ name: "{business}", replyTo: "{replyTo}" }))).toBe(PINNED_V2);
++});
++
++const PINNED_V3 = "1fd3a8601c865e7b2a6a2507768a604ff4041b63f6f488e69f5ce1268b46e9fc";
+diff --git a/tests/unit/signing/portal-disclosure.test.ts b/tests/unit/signing/portal-disclosure.test.ts
+new file mode 100644
+index 00000000..7fba1aef
+--- /dev/null
++++ b/tests/unit/signing/portal-disclosure.test.ts
+@@ -0,0 +1,49 @@
++import type { SupabaseClient } from "@supabase/supabase-js";
++import { beforeEach, expect, test } from "vitest";
++import type { Database } from "@/lib/database.types";
++import { DISCLOSURE_VERSION, disclosureSha256, disclosureText, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
++import type { SigningLink } from "@/lib/signing/link";
++import { consentStep, portalDisclosure } from "@/lib/signing/steps";
++import { scopedDb } from "@/lib/sync/scoped-db";
++import { FakeSupabase } from "../actions/fake-supabase";
++
++// C448 (Task F1-2f, EN707): portal signing records its own disclosure: its version and the SHA-256 of the lines step 5 shows, which name
++// the business's email (the reply-to address signing's emails use) and its phone (the broker profile's, else the first location's, as the
++// funding footer shows it). The signer link (/s/) keeps signing's own text.
++const fake = new FakeSupabase();
++const db = () => scopedDb(fake.client() as unknown as SupabaseClient<Database>, 7);
++beforeEach(() => {
++  fake.reset();
++  fake.ok("messaging_settings.select", { email_provider: "gmail" });
++  fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
++});
++
++test("C448: the portal's disclosure is version 3 with the reply-to address and the broker profile's phone, else the first location's", async () => {
++  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: "+14075550100" });
++  fake.ok("locations.select", { phone: "+13055550199" });
++  expect(await portalDisclosure(db(), "Trifecta Funding")).toEqual({
++    version: PORTAL_DISCLOSURE_VERSION,
++    lines: portalDisclosureText({ name: "Trifecta Funding", email: "office@example.test", phone: "(407) 555-0100" }),
++  });
++  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: null });
++  expect((await portalDisclosure(db(), "Trifecta Funding")).lines[3]).toBe(
++    "To withdraw your agreement or to change the email address Trifecta Funding has for you, email office@example.test or call (305) 555-0199.",
++  );
++  fake.ok("locations.select", null);
++  fake.ok("connections.select", null);
++  expect((await portalDisclosure(db(), "Trifecta Funding")).lines[3]).toMatch(/, reply to the email that brought you this link\.$/);
++});
++
++test("C448: consentStep records the disclosure it is given, its version and SHA-256; with none, signing's own", async () => {
++  const link = { signerId: 6, hash: "\\x01", business: "Trifecta Funding" } as unknown as SigningLink;
++  const who = { ip: "203.0.113.9", userAgent: "Portal" };
++  const lines = portalDisclosureText({ name: "Trifecta Funding", email: "office@example.test", phone: "" });
++  expect(await consentStep(db(), link, who, { version: PORTAL_DISCLOSURE_VERSION, lines })).toBeNull();
++  expect(fake.one("rpc.signing_consent").payload).toMatchObject({ p_disclosure_version: 3, p_disclosure_sha256: `\\x${disclosureSha256(lines)}` });
++  fake.calls = [];
++  expect(await consentStep(db(), link, who)).toBeNull();
++  expect(fake.one("rpc.signing_consent").payload).toMatchObject({
++    p_disclosure_version: DISCLOSURE_VERSION,
++    p_disclosure_sha256: `\\x${disclosureSha256(disclosureText({ name: "Trifecta Funding", replyTo: "office@example.test" }))}`,
++  });
++});
+diff --git a/tests/unit/vault/link.test.ts b/tests/unit/vault/link.test.ts
+index 281c8142..9f78f4b0 100644
+--- a/tests/unit/vault/link.test.ts
++++ b/tests/unit/vault/link.test.ts
+@@ -12,6 +12,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client
+ 
+ import { POST as authorize } from "@/app/(public)/d/[token]/authorizations/route";
+ import { POST as beginUpload } from "@/app/(public)/d/[token]/files/route";
++import { POST as preferences } from "@/app/(public)/d/[token]/preferences/route";
+ import { LinkPage } from "@/components/funding/link-page";
+ import type { Database } from "@/lib/database.types";
+ import { claimProblems } from "@/lib/funding/claims";
+@@ -19,7 +20,7 @@ import { LINK_COPY } from "@/lib/funding/templates";
+ import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
+ import { tokenHash } from "@/lib/proposals/token";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+-import { describeScope, documentLinkPath, type LinkView, linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
++import { describeScope, documentLinkPath, type LinkView, linkView, portalView, resolveDocumentLink, signedApplicationText } from "@/lib/vault/link";
+ import type { OfferView } from "@/lib/funding/offers";
+ import type { SupabaseClient } from "@supabase/supabase-js";
+ 
+@@ -251,6 +252,11 @@ const FILE_VIEW = {
+     { request_id: 24, agreed_at: "2026-10-30T14:01:00+00:00", version: 2, stopped_at: null },
+     { request_id: 25, agreed_at: "2026-10-30T14:02:00+00:00", version: 1, stopped_at: "2026-11-05T09:00:00+00:00" },
+   ],
++  // C441 (Task F1-2f): the application signed with the text kept at sign, and one signed before that task (no text, so no View)
++  applications: [
++    { request_id: 30, signed_at: "2026-10-30T14:00:00+00:00", text: ["Business funding application", "EIN: on file, ending 1234"] },
++    { request_id: 31, signed_at: "2026-10-01T10:00:00+00:00", text: null },
++  ],
+ };
+ 
+ test("portalView maps the held boxes and the file view, read by the token's hash for the link's client", async () => {
+@@ -292,6 +298,10 @@ test("portalView maps the held boxes and the file view, read by the token's hash
+       { requestId: 24, agreedAt: "2026-10-30T14:01:00+00:00", version: 2, stoppedAt: null },
+       { requestId: 25, agreedAt: "2026-10-30T14:02:00+00:00", version: 1, stoppedAt: "2026-11-05T09:00:00+00:00" },
+     ],
++    applications: [
++      { requestId: 30, signedAt: "2026-10-30T14:00:00+00:00", text: ["Business funding application", "EIN: on file, ending 1234"] },
++      { requestId: 31, signedAt: "2026-10-01T10:00:00+00:00", text: null },
++    ],
+   });
+   for (const read of ["rpc.link_held_boxes", "rpc.link_portal_view"]) {
+     expect(fake.one(read).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN) });
+@@ -312,9 +322,45 @@ test("portalView gives empty lists and nulls when the reads find nothing (a link
+     file: null,
+     items: [],
+     signed: [],
++    applications: [],
+   });
+ });
+ 
++// C441 (Task F1-2f, funding spec §12, §13.2, §13.4): what the sign route keeps with the signature is step 5's own text, line by line: the
++// application's words as its PDF prints them (identity numbers only as "on file, ending 1234"), then each box ticked with it in its published
++// words and its scope in words, the e-records box with what it means, and the small print. No blank line, no control character.
++test("C441: the text kept at sign is step 5's: the application's own words, each box ticked with it, the e-records box and what it means, the small print", () => {
++  const lines = signedApplicationText(
++    ["Business funding application", "EIN: on file, ending 1234"],
++    [
++      {
++        title: "Share my application",
++        body: "Send it, with my bank statements, to business lenders.\r\n\nTrifecta names each lender to me first.",
++        scope: { details: [{ label: "Kinds of lenders", value: "Term loan lenders" }], figures: [{ label: "Monthly revenue you stated", value: "$42,000.00" }] },
++      },
++      { title: "A soft credit check on me", body: "It does not change my credit score.", scope: { details: [], figures: [] } },
++    ],
++    ["You can have this application on paper.", "Your agreement covers this application only."],
++  );
++  expect(lines).toEqual([
++    "Business funding application",
++    "EIN: on file, ending 1234",
++    "Share my application",
++    "Send it, with my bank statements, to business lenders.",
++    "Trifecta names each lender to me first.",
++    "Kinds of lenders: Term loan lenders",
++    "Monthly revenue you stated: $42,000.00",
++    "A soft credit check on me",
++    "It does not change my credit score.",
++    LINK_COPY.eRecords,
++    LINK_COPY.eRecordsMore,
++    "You can have this application on paper.",
++    "Your agreement covers this application only.",
++    LINK_COPY.smallPrint,
++  ]);
++  expect(lines.every((line) => line.trim() !== "" && !/\p{Cc}/u.test(line))).toBe(true);
++});
++
+ test("portalView throws when a link read fails, naming no token", async () => {
+   fake.fail("rpc.link_held_boxes", { code: "57014", message: "canceling statement due to statement timeout" });
+   const error = await portalView(scopedDb(client(), 7), LINK, TOKEN).catch((e: unknown) => e);
+@@ -430,7 +476,8 @@ test("the steps line: Agree counts only the boxes the client can agree to; Choos
+   expect(stepsOf({ documents: [], authorizations: [given, blocked], offers: [] })).toEqual([agree(true)]);
+   expect(stepsOf({ documents: [], authorizations: [{ ...given, done: false }, blocked], offers: [] })).toEqual([agree(false)]);
+ 
+-  const offer = (id: number, choice: OfferView["choice"], expired = false): OfferView => ({ id, lender: `Lender ${id} (Demo)`, hasDisclosure: false, figures: [], choice, expired });
++  const none = { lenderFeesCents: null, payoffCents: null, termText: null, factorRate: null, aprBp: null, aprBasis: null, holdbackBp: null };
++  const offer = (id: number, choice: OfferView["choice"], expired = false): OfferView => ({ id, lender: `Lender ${id} (Demo)`, hasDisclosure: false, figures: [], stated: none, choice, expired });
+   const offers = (list: OfferView[]) => stepsOf({ documents: [], authorizations: [], offers: list });
+   expect(offers([offer(1, null)])).toEqual([choose(false)]);
+   expect(offers([offer(1, "accepted"), offer(2, null)])).toEqual([choose(true)]); // chosen
+@@ -595,6 +642,47 @@ test("the link page's browser code reaches none of the modules that hold the too
+   expect([...reached("src/lib/funding/sensitive.ts")]).toContain("src/lib/funding/itin.ts");
+ });
+ 
++// C452 (Task F1-2f, F1-4 re-review N2): the preferences save takes null for a question left as it is (step 2 sends null for a question with
++// no held box), so an opt-out made elsewhere while the page is open is never answered again; a value that is neither is Not found
++test("C452: the preferences route passes null on as leave it as it is; anything but yes, no or null is refused", async () => {
++  const save = (body: unknown) => preferences(posted("/preferences", JSON.stringify(body)), { params: Promise.resolve({ token: TOKEN }) });
++  fake.ok("rpc.document_link_resolve", [LIVE]);
++  fake.ok("rpc.link_preferences_set", null);
++  expect(await (await save({ emailMarketing: null, texts: false })).json()).toEqual({ ok: true });
++  expect(fake.one("rpc.link_preferences_set").payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_email_marketing: null, p_texts: false });
++  fake.calls = [];
++  for (const body of [{ emailMarketing: "yes", texts: false }, { texts: false }, { emailMarketing: true, texts: 0 }]) {
++    expect((await save(body)).status, JSON.stringify(body)).toBe(404);
++  }
++  expect(fake.all("rpc.link_preferences_set")).toEqual([]);
++});
++
++// C449 (Task F1-2f, F1-4 review M2): the browser code of the private link (/d/) and of the online application (/apply) reaches neither
++// server-only list: the module registry (modules.ts: product, roadmap and evidence words) nor the tool words (claims.ts). It does need the
++// steps' schemas and notes (intake.ts, §11.2, §11.3) with their own refusal of identity and card numbers (sensitive.ts: patterns the server
++// and the database run too, which the forms' messages rely on), so `fold` lives in an import-free module of its own.
++const SERVER_ONLY_LISTS = ["src/lib/funding/claims.ts", "src/lib/proposals/modules.ts"];
++const isClient = (file: string) => /^\s*["']use client["']/.test(readFileSync(file, "utf8"));
++
++test("C449: no client module of the /d/ or /apply pages reaches the module registry or the tool words", () => {
++  const pages = ["src/app/(public)/d/[token]/page.tsx", "src/app/(public)/d/[token]/error.tsx", "src/app/(public)/apply/[client]/page.tsx"];
++  const clients = [...new Set(pages.flatMap((page) => [...reached(page)]))].filter(isClient).sort();
++  // the walk finds the pages' client modules: the application's steps, the link page, the portal's footer
++  expect(clients).toEqual(
++    expect.arrayContaining([
++      "src/components/funding/apply/step-one.tsx",
++      "src/components/funding/apply/application-steps.tsx",
++      "src/components/funding/apply/sign-step.tsx",
++      "src/components/funding/link-page.tsx",
++      "src/components/funding/portal-footer.tsx",
++    ]),
++  );
++  for (const client of clients) expect([...reached(client)].filter((f) => SERVER_ONLY_LISTS.includes(f)), client).toEqual([]);
++  // the guard itself: the schemas still reach their sensitive-number check, and claims.ts still reaches fold through modules.ts' re-export
++  expect([...reached("src/components/funding/apply/step-one.tsx")]).toContain("src/lib/funding/sensitive.ts");
++  expect([...reached("src/lib/funding/claims.ts")]).toContain("src/lib/proposals/modules.ts");
++});
++
+ // C442: a stip leaves the client's link when its submission ends (declined, withdrawn, or another lender funded the file), so the page never
+ // asks for an item no lender is waiting for; the funded lender's own conditions stay
+ test("C442: linkView leaves out a stip whose submission ended; the funded lender's stip stays", async () => {
