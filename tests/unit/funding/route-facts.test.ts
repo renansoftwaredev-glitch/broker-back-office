@@ -19,6 +19,9 @@ const base: RouteInput = {
   numbers: { typed: 6, total: 6 },
   checklistReady: null,
   hub: true,
+  application: { signedAt: null },
+  wanted: [],
+  statements: null,
   lenders: [],
   submissions: [],
   mark: "hidden",
@@ -76,10 +79,11 @@ describe("the records (§13.3)", () => {
     expect(r({ requests: [] }).records.itemsAccepted).toBe(false);
   });
 
-  test("the application signed: its authorization in force", () => {
-    expect(r({ grants: [grant("application")] }).records.applicationSigned).toBe(true);
-    expect(r({ grants: [grant("application", false)] }).records.applicationSigned).toBe(false);
-    expect(r({ grants: [grant("data_sharing")] }).records.applicationSigned).toBe(false);
+  // F1-6b C433: one source, the signing request (as the portal reads it); an application authorization proves nothing any more
+  test("the application signed: the signed application request's time", () => {
+    expect(r({ application: { signedAt: "2026-10-31T03:00:00Z" } }).records.applicationSigned).toBe(true);
+    expect(r({ grants: [grant("application")] }).records.applicationSigned).toBe(false);
+    expect(r({}).records.applicationSigned).toBe(false);
   });
 });
 
@@ -89,8 +93,9 @@ describe("what each phase proves (EN654 (a), review I3)", () => {
   });
   test("each phase by its own record", () => {
     const all = r({
-      grants: [grant("application")],
+      application: { signedAt: "2026-10-30T15:00:00Z" },
       requests: [{ kind: "document", status: "accepted", title: "Bank statements" }],
+      wanted: [{ title: "Bank statements", state: "accepted" }],
       numbers: { typed: 6, total: 6 },
       submissions: [sub("Harbor", { status: "offer", offers: [offer()] })],
       dealStatus: "won",
@@ -106,18 +111,25 @@ describe("what each phase proves (EN654 (a), review I3)", () => {
 });
 
 describe("the headline's facts", () => {
-  test("documents: offers on the link are left out, each item with whether it is accepted (I1)", () => {
+  // F1-6b (§14.3): the deal page's documents are what the file needs (missingItems), as the portal's "What we still need" reads them
+  test("documents: the items the file needs, each with whether it is accepted, the ones received counted", () => {
     const { documents } = r({
-      requests: [
-        { kind: "document", status: "accepted", title: "Bank statements" },
-        { kind: "document", status: "received", title: "Photo ID" },
-        { kind: "offer", status: "needed", title: null },
-        { kind: "authorization", status: "done", title: "Sharing your file" },
+      requests: [{ kind: "document", status: "accepted", title: "An old item with no key" }],
+      wanted: [
+        { title: "Bank statements", state: "accepted" },
+        { title: "Photo ID", state: "received" },
+        { title: "Articles", state: "asked" },
+        { title: "EIN letter", state: "not_asked" },
       ],
     }).facts;
     expect(documents).toEqual({
       received: 1,
-      items: [{ title: "Bank statements", accepted: true }, { title: "Photo ID", accepted: false }, { title: "Sharing your file", accepted: true }],
+      items: [
+        { title: "Bank statements", accepted: true },
+        { title: "Photo ID", accepted: false },
+        { title: "Articles", accepted: false },
+        { title: "EIN letter", accepted: false },
+      ],
     });
   });
 
@@ -172,9 +184,13 @@ describe("the headline's facts", () => {
     expect(r({ custom: { funded_on: "soon", amount_requested: "lots" } }).facts).toMatchObject({ fundedOn: null, amountCents: null });
   });
 
-  test("the authorizations in force, newest first, as days; the signing day", () => {
-    const facts = r({ grants: [grant("application", true, "2026-10-31T03:00:00Z"), grant("texts", false), grant("fee_terms", true, "2026-10-29T15:00:00Z")] }).facts;
+  test("the authorizations in force, newest first, as days; the signing day from the signing request (C433)", () => {
+    const facts = r({
+      application: { signedAt: "2026-10-31T03:00:00Z" },
+      grants: [grant("application", true, "2026-10-31T03:00:00Z"), grant("texts", false), grant("fee_terms", true, "2026-10-29T15:00:00Z")],
+    }).facts;
     expect(facts.signedOn).toBe("2026-10-30");
+    expect(r({ grants: [grant("application")] }).facts.signedOn).toBeNull();
     expect(facts.grants).toEqual([{ label: "application", on: "2026-10-30" }, { label: "fee_terms", on: "2026-10-29" }]);
   });
 });
@@ -191,4 +207,55 @@ describe("text consent", () => {
     expect(r({}).facts.textsSince).toBeNull();
   });
   test("no contact", () => expect(r({ hasContact: false }).facts.hasContact).toBe(false));
+});
+
+// F1-6b (spec §16.4, §17.0, §17.1): the reader's numbers, the conditions to fund, the documents proved by what the file needs, and each
+// offer's cost per $1
+describe("F1-6b: the new records", () => {
+  const reader = { unread: 0, toCheck: 2, confirmed: 4, proposed: true, flags: 0 };
+  test("Review needs a person while a number is to check, or while a flag stands and the six are not all confirmed", () => {
+    expect(r({ statements: reader }).needs.review).toBe(true);
+    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6 } }).needs.review).toBe(false);
+    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 5, flags: 1 } }).needs.review).toBe(true);
+    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6, flags: 1 } }).needs.review).toBe(false);
+    expect(r({ statements: null }).needs.review).toBe(false);
+  });
+
+  test("Review is proved by the six confirmed once the reader has read; before that by the typed numbers", () => {
+    expect(r({ statements: { ...reader, toCheck: 0, confirmed: 6 } }).proved.review).toBe(true);
+    expect(r({ statements: reader, numbers: { typed: 6, total: 6 } }).proved.review).toBe(false);
+    expect(r({ statements: { ...reader, proposed: false }, numbers: { typed: 6, total: 6 } }).proved.review).toBe(true);
+  });
+
+  test("Documents is proved when every item the file needs is accepted", () => {
+    expect(r({ wanted: [{ title: "Bank statements", state: "accepted" }] }).proved.documents).toBe(true);
+    expect(r({ wanted: [{ title: "Bank statements", state: "accepted" }, { title: "Photo ID", state: "received" }] }).proved.documents).toBe(false);
+    expect(r({ wanted: [] }).proved.documents).toBe(false);
+  });
+
+  test("conditions to fund: the open funding-phase stips of the accepted submission only", () => {
+    const stips = [
+      { status: "requested", phase: "funding" },
+      { status: "cleared", phase: "funding" },
+      { status: "asked_of_client", phase: "underwriting" },
+      { status: "received", phase: "funding" },
+    ];
+    expect(r({ submissions: [sub("Harbor", { status: "accepted", stips })] }).facts.conditions).toBe(2);
+    expect(r({ submissions: [sub("Harbor", { status: "stips_requested", stips })] }).facts.conditions).toBe(0);
+  });
+
+  test("each offer's cost per $1, computed from the lender's amount, payback and net; null without them", () => {
+    const facts = r({
+      submissions: [
+        sub("Harbor", { status: "offer", offers: [offer({ amount_cents: 6_000_000, total_repayment_cents: 7_920_000, net_disbursed_cents: 5_880_000 })] }),
+        sub("Pinecrest", { status: "offer", offers: [offer({ amount_cents: null, total_repayment_cents: 7_000_000 })] }),
+      ],
+    }).facts;
+    expect(facts.offers.map((o) => o.costPerDollar)).toEqual([0.34, null]);
+  });
+
+  test("the reader's facts reach the headline as they are", () => {
+    expect(r({ statements: reader }).facts.statements).toEqual(reader);
+    expect(r({}).facts.statements).toBeNull();
+  });
 });

@@ -1,0 +1,119 @@
+import { describe, expect, test } from "vitest";
+import { type AppRequest, applicationSignedAt, type BandRequest, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
+import { claimProblems } from "@/lib/funding/claims";
+import type { WantedItem } from "@/lib/funding/missing";
+
+// F1-6b (spec §14.3, §15.2, §17.1 item 3): the Missing band's heading and cards, what Ask and Remind send, the approvals Cancel reminders
+// stops, and the application's one record (C433) with the staff request a portal sign left live (C428). The client is in Chicago.
+
+const item = (over: Partial<WantedItem>): WantedItem => ({ key: "bank_statements", stipId: null, title: "Business bank statements", phase: "application", askedBy: [null], state: "not_asked", dueOn: null, ...over });
+const req = (over: Partial<BandRequest>): BandRequest => ({ itemKey: "bank_statements", stipId: null, status: "needed", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, ...over });
+const band = (missing: WantedItem[], over: Partial<Parameters<typeof missingBand>[0]> = {}) =>
+  missingBand({ first: "Dana", missing, requests: [], stips: [], timeZone: "America/Chicago", canAsk: true, ...over });
+
+describe("the heading: how many, and for whom", () => {
+  test("nothing missing: no band", () => expect(band([])).toBeNull());
+  test("one asker for every item; several; Trifecta's own items are the application's", () => {
+    expect(band([item({ askedBy: ["Bayview"] }), item({ key: "voided_check", askedBy: ["Bayview"] })])!.heading).toBe("Missing · 2 items, all for Bayview");
+    expect(band([item({ askedBy: ["Harbor", "Bayview"] })])!.heading).toBe("Missing · 1 item, for Harbor and Bayview");
+    expect(band([item({}), item({ key: "voided_check", askedBy: ["Bayview"] })])!.heading).toBe("Missing · 2 items, for the application and Bayview");
+    expect(band([item({}), item({ key: "owner_id" }), item({ key: "articles" })])!.heading).toBe("Missing · 3 items, all for the application");
+  });
+});
+
+describe("each card's line", () => {
+  test("not asked yet, for whom, and its due date", () =>
+    expect(band([item({ askedBy: ["Bayview"], dueOn: "2026-11-07" })])!.cards[0]!.line).toBe("Not asked yet · for Bayview · due Nov 7, 2026"));
+  test("asked on the link, the first ask's day in the client's zone", () => {
+    const requests = [req({ createdAt: "2026-11-05T03:00:00Z" }), req({ createdAt: "2026-11-06T15:00:00Z" })];
+    expect(band([item({ state: "asked", dueOn: "2026-11-07" })], { requests })!.cards[0]!.line).toBe("Asked on Dana's link Nov 4, 2026 · for the application · due Nov 7, 2026");
+    expect(band([item({ state: "asked" })], { requests, first: "" })!.cards[0]!.line).toBe("Asked on the client's link Nov 4, 2026 · for the application");
+  });
+  test("asked to replace; received, to accept; a title-only stip matched by its own id", () => {
+    expect(band([item({ state: "replace" })], { requests: [req({ status: "replace" })] })!.cards[0]!.line).toBe("Asked to replace · for the application");
+    const received = band([item({ state: "received" })], { requests: [req({ status: "received", receivedAt: "2026-11-06T15:00:00Z" })] })!.cards[0]!;
+    expect(received).toMatchObject({ line: "Received Nov 6, 2026 · accept it in Documents · for the application", ask: null });
+    const other = band([item({ key: "other", stipId: 9, title: "Letter from the landlord", askedBy: ["Bayview"], state: "asked" })], {
+      requests: [req({ itemKey: "other", stipId: 8, createdAt: "2026-11-01T15:00:00Z" }), req({ itemKey: "other", stipId: 9 })],
+    })!.cards[0]!;
+    expect(other).toMatchObject({ id: "other:9", title: "Letter from the landlord", line: "Asked on Dana's link Nov 4, 2026 · for Bayview" });
+  });
+  test("the identity numbers are never asked on a staff link: no Ask, and the line says where they are given", () =>
+    expect(band([item({ key: "details", title: "Your identity numbers (secure)" })])!.cards[0]).toMatchObject({ line: "Not asked yet · given on the online application", ask: null }));
+});
+
+describe("what Ask and Remind send (§15.2)", () => {
+  test("not asked: a lender's condition is asked through its stip; a catalogue item through a link and the documents email", () => {
+    expect(band([item({ key: "other", stipId: 9, askedBy: ["Bayview"] })])!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 9 });
+    const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client" }, { id: 5, itemKey: "voided_check", status: "requested" }];
+    expect(band([item({ key: "voided_check", askedBy: ["Bayview"] })], { stips })!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 5 });
+    expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toEqual({ kind: "document", key: "articles", title: "Articles", class: "business_document" });
+  });
+  test("asked: Remind, the stip email for a lender's condition, else the documents email", () => {
+    expect(band([item({ state: "asked" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "documents_missing", key: "bank_statements" });
+    expect(band([item({ key: "other", stipId: 9, state: "replace" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "stip_requested", key: "other" });
+    expect(band([item({ key: "voided_check", state: "asked" })], { stips: [{ id: 5, itemKey: "voided_check", status: "asked_of_client" }] })!.cards[0]!.ask).toEqual({
+      kind: "remind",
+      template: "stip_requested",
+      key: "voided_check",
+    });
+  });
+  test("nobody to ask (no contact, or no lender hub): no button", () => expect(band([item({}), item({ state: "asked" })], { canAsk: false })!.cards.map((c) => c.ask)).toEqual([null, null]));
+});
+
+describe("Cancel reminders: the approvals still waiting", () => {
+  test("one per approval, its first row's id, how many still go and the next day", () => {
+    const rows = [
+      { id: 12, template: "documents_missing", approved_at: "2026-11-04T15:00:00Z", due_at: "2026-11-08T03:00:00Z", item_keys: ["bank_statements"] },
+      { id: 11, template: "documents_missing", approved_at: "2026-11-04T15:00:00Z", due_at: "2026-11-05T15:00:00Z", item_keys: ["bank_statements"] },
+      { id: 20, template: "stip_requested", approved_at: "2026-11-06T15:00:00Z", due_at: "2026-11-07T15:00:00Z", item_keys: ["other"] },
+    ];
+    expect(waitingApprovals(rows, "America/Chicago")).toEqual([
+      { id: 11, label: "Documents needed: Business bank statements, last 3 months, all pages", line: "2 still to go, the next on Nov 5, 2026" },
+      { id: 20, label: "A lender's item: Another document", line: "1 still to go, the next on Nov 7, 2026" },
+    ]);
+  });
+  test("every item (no keys) and an application", () =>
+    expect(
+      waitingApprovals(
+        [
+          { id: 3, template: "documents_missing", approved_at: "2026-11-04T15:00:00Z", due_at: "2026-11-05T15:00:00Z", item_keys: [] },
+          { id: 4, template: "application_ready", approved_at: "2026-11-04T16:00:00Z", due_at: "2026-11-05T15:00:00Z", item_keys: [] },
+        ],
+        "America/Chicago",
+      ).map((w) => w.label),
+    ).toEqual(["Documents needed: every item on the link", "Sign your application"]));
+});
+
+describe("the application's one record (C433) and a staff request left live (C428)", () => {
+  const signed = (over: Partial<AppRequest>): AppRequest => ({
+    id: 2,
+    status: "signed",
+    signed_at: "2026-11-03T15:00:00Z",
+    sent_by: null,
+    contact_id: 7,
+    signing_signers: [{ contact_id: 7, status: "signed" }],
+    ...over,
+  });
+  test("signed: the first signed request of the deal's contact, signed by that contact", () => {
+    expect(applicationSignedAt([signed({}), signed({ id: 3, signed_at: "2026-11-05T15:00:00Z" })], 7)).toBe("2026-11-03T15:00:00Z");
+    expect(applicationSignedAt([signed({ contact_id: 8, signing_signers: [{ contact_id: 8, status: "signed" }] })], 7)).toBeNull();
+    expect(applicationSignedAt([signed({ signing_signers: [{ contact_id: 9, status: "signed" }] })], 7)).toBeNull();
+    expect(applicationSignedAt([signed({ status: "sent", signed_at: null })], 7)).toBeNull();
+    expect(applicationSignedAt([signed({})], null)).toBeNull();
+  });
+  test("left live: a staff-emailed request still waiting, older than a signed one", () => {
+    const emailed = signed({ id: 1, status: "sent", signed_at: null, sent_by: "user-1", signing_signers: [{ contact_id: 7, status: "sent" }] });
+    expect(leftLive([emailed, signed({})]).map((r) => r.id)).toEqual([1]);
+    expect(leftLive([emailed])).toEqual([]); // nothing signed: it is the one waiting
+    expect(leftLive([{ ...emailed, id: 5 }, signed({})])).toEqual([]); // newer than the signature: a new send
+    expect(leftLive([{ ...emailed, sent_by: null }, signed({})])).toEqual([]); // the portal's own, emailed to nobody
+    expect(leftLive([{ ...emailed, status: "voided" }, signed({})])).toEqual([]);
+  });
+});
+
+test("every line and heading passes the claims check", () => {
+  const b = band([item({ askedBy: ["Bayview"], dueOn: "2026-11-07" }), item({ key: "details", title: "Your identity numbers (secure)" }), item({ state: "received" })]);
+  const words = [b!.heading, ...b!.cards.map((c) => c.line)];
+  expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+});

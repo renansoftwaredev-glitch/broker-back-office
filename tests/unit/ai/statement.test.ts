@@ -270,6 +270,21 @@ describe("readStatement: the call (§16.3)", () => {
     expect(timeoutUsage(2, "claude-haiku-5-5")).toEqual({ model: "claude-haiku-5-5", tokens: haiku, costMicrocents: aiCostMicrocents("claude-haiku-5-5", haiku) });
   });
 
+  // F1-6b C456 (F1-3b review M4): a connection that never opened (refused, no such host, the name not resolved, unreachable, the connect
+  // timing out) reached no one and is billed nothing: no estimate, so a network outage cannot use up the monthly limit. Still retryable.
+  it("a call that never reached the provider adds no estimate; one that may have reached it keeps the estimate", async () => {
+    const opened = (code: string) => new APIConnectionError({ message: "Connection error.", cause: Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) }) });
+    for (const code of ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]) {
+      const error = await failure(read(fake({ fail: opened(code) }).client, 3));
+      expect(error, code).toMatchObject({ code: "AI_NO_ANSWER", status: null, usage: null });
+      expect(error!.retryable, code).toBe(true);
+    }
+    // a reset after the request went, a dropped stream, our own time limit: the provider may have billed it
+    for (const fail of [opened("ECONNRESET"), opened("UND_ERR_SOCKET"), new APIUserAbortError(), new Error("socket hang up")]) {
+      expect((await failure(read(fake({ fail }).client, 3)))!.usage).toEqual(timeoutUsage(3));
+    }
+  });
+
   it("with no key and no client, nothing is called", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     expect((await failure(readStatement({ pdf: PDF, pageCount: 1 })))!.code).toBe("AI_NOT_CONFIGURED");

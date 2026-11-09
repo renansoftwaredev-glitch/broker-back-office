@@ -1,0 +1,126 @@
+import { describe, expect, test } from "vitest";
+import { type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, offerCardRows } from "@/components/funding/deal/offer-rows";
+import { claimProblems } from "@/lib/funding/claims";
+
+// F1-6b (spec §17.1 phase 5, §17.6 R5, R6, §18.2): an offer card's rows as the lender states them, a number over the lender's own words
+// ("as stated"), the computed total cost with its cost per $1, one line for what the lender leaves out, the fee and commission rows for
+// money-grant holders, and the line under the cards.
+
+const figures = (over: Partial<CardFigures> = {}): CardFigures => ({
+  amount_cents: 6_000_000,
+  net_disbursed_cents: 5_880_000,
+  total_repayment_cents: 7_920_000,
+  term_months: 7,
+  payment_cents: 56_571,
+  payment_frequency: "each business day",
+  fees_text: null,
+  prepayment_text: null,
+  personal_guarantee: null,
+  collateral_text: null,
+  holdback_text: "None, fixed payment",
+  rate_text: "1.32 factor",
+  expires_on: "2026-11-11",
+  lender_fees_cents: null,
+  payoff_cents: null,
+  term_text: null,
+  factor_rate: null,
+  apr_bp: null,
+  apr_basis: null,
+  holdback_bp: null,
+  ...over,
+});
+const said = (f: CardFigures) => {
+  const out = offerCardRows(f);
+  return { rows: out.rows.map((r) => `${r.label}: ${r.value}${r.asStated ? ` (${r.asStated})` : ""}`), notStated: out.notStated };
+};
+
+describe("the rows", () => {
+  test("today's figures: the stated ones in a client's reading order, the total cost with its cost per $1, the rest in one line", () =>
+    expect(said(figures())).toEqual({
+      rows: [
+        "Amount: $60,000",
+        "Total payback: $79,200",
+        "Payment: $565.71 · each business day",
+        "Term: 7 months",
+        "Rate or factor: 1.32 factor",
+        "Holdback: None, fixed payment",
+        "Total cost (computed): $20,400 · $0.34 per $1",
+      ],
+      notStated: ["fees", "APR", "paying early", "personal guarantee", "collateral or lien (UCC)"],
+    }));
+
+  test("the new figures: the number shows, the lender's words go under it as stated; payoff only when stated", () =>
+    expect(
+      said(
+        figures({
+          lender_fees_cents: 120_000,
+          fees_text: "Origination 2%",
+          payoff_cents: 840_000,
+          factor_rate: 1.32,
+          term_text: "140 business days",
+          apr_bp: 4599,
+          apr_basis: "estimate",
+          holdback_bp: 1250,
+          holdback_text: "12.5% of card sales",
+          prepayment_text: "No discount for paying early",
+          personal_guarantee: true,
+        }),
+      ).rows,
+    ).toEqual([
+      "Amount: $60,000",
+      "Lender fees: $1,200 (as stated: Origination 2%)",
+      "Pays off current advance: $8,400",
+      "Total payback: $79,200",
+      "Payment: $565.71 · each business day",
+      "Term: 7 months (as stated: 140 business days)",
+      "Factor: 1.32 (as stated: 1.32 factor)",
+      "APR estimate, as stated: 45.99%",
+      "Holdback: 12.5% (as stated: 12.5% of card sales)",
+      "Paying early: No discount for paying early",
+      "Personal guarantee: Yes",
+      "Total cost (computed): $20,400 · $0.34 per $1",
+    ]));
+
+  test("an APR the lender states; a total cost it does not allow", () => {
+    expect(said(figures({ apr_bp: 3500, apr_basis: "stated" })).rows).toContain("APR: 35%");
+    expect(said(figures({ net_disbursed_cents: null })).rows.at(-1)).toBe("Total cost (computed): cannot be worked out: a figure it needs is not stated");
+    expect(said(figures({ amount_cents: null })).rows.at(-1)).toBe("Total cost (computed): $20,400");
+  });
+});
+
+describe("the fee and commission rows (money grant only; the view leaves them out for others)", () => {
+  test("the agreed fee from the client's fee terms, on this offer", () => {
+    expect(feeTerms({ fee_bp: 300, fee_basis: "funded_amount" })).toEqual({ bp: 300, basis: "funded_amount" });
+    expect(feeTerms({ fee_cents: 150_000 })).toEqual({ cents: 150_000 });
+    expect(feeTerms({ fee_bp: 9000, fee_basis: "funded_amount" })).toBeNull(); // more than 50%: not a fee the scope check allows
+    expect(feeTerms({})).toBeNull();
+    expect(feeRow({ bp: 300, basis: "funded_amount" }, figures())).toEqual({ label: "Our fee, as agreed", value: "$1,800", asStated: "3% of the amount funded" });
+    expect(feeRow({ bp: 250, basis: "net_disbursed" }, figures())).toEqual({ label: "Our fee, as agreed", value: "$1,470", asStated: "2.5% of the net disbursed" });
+    expect(feeRow({ cents: 150_000 }, figures())).toEqual({ label: "Our fee, as agreed", value: "$1,500", asStated: "an amount" });
+    expect(feeRow({ bp: 300, basis: "funded_amount" }, figures({ amount_cents: null })).value).toBe("cannot be worked out: the lender does not state the amount");
+    expect(feeRow(null, figures())).toEqual({ label: "Our fee, as agreed", value: "No fee agreed", asStated: null });
+  });
+
+  test("our commission: an estimate from the agreement's rule, else not stated", () => {
+    expect(commissionRow({ rate_bp: 600, basis: "funded_amount" }, 6_000_000)).toEqual({ label: "Our commission", value: "$3,600", asStated: "estimate, 6 points" });
+    expect(commissionRow({ rate_bp: 100, basis: "funded_amount" }, 6_000_000).asStated).toBe("estimate, 1 point");
+    expect(commissionRow({ rate_bp: 600, basis: "payback" }, 6_000_000)).toEqual({ label: "Our commission", value: "not stated", asStated: null });
+    expect(commissionRow(null, 6_000_000).value).toBe("not stated");
+  });
+});
+
+test("under the cards: the most cash and the lowest total cost", () => {
+  const offers = [
+    { lender: "Harbor", netCents: 5_880_000, costPerDollar: 0.34 },
+    { lender: "Pinecrest", netCents: 4_900_000, costPerDollar: 0.18 },
+  ];
+  expect(comparisonLine(offers)).toBe("Most cash: Harbor, $58,800 · Lowest total cost: Pinecrest, $0.18 per $1");
+  expect(comparisonLine([{ lender: "Harbor", netCents: null, costPerDollar: 0.3 }])).toBe("Lowest total cost: Harbor, $0.30 per $1");
+  expect(comparisonLine([])).toBeNull();
+});
+
+test("every label and word passes the claims check", () => {
+  const out = offerCardRows(figures({ apr_bp: 4599, apr_basis: "estimate", lender_fees_cents: 1, factor_rate: 1.2, holdback_bp: 10 }));
+  const words = [...out.rows.flatMap((r) => [r.label, r.value, r.asStated ?? ""]), ...out.notStated, commissionRow({ rate_bp: 600, basis: "funded_amount" }, 1).asStated!];
+  expect(words.flatMap((w) => claimProblems(w))).toEqual([]);
+});

@@ -6,16 +6,18 @@ import { createDeflate, deflateSync } from "node:zlib";
 import { PDFDocument, PDFName, PDFRawStream, PDFString, rgb, StandardFonts } from "@pdfme/pdf-lib";
 import { describe, expect, it, vi } from "vitest";
 import { checkPdf, SCAN_DEADLINE_MS } from "@/lib/funding/statement-scan";
-import { FUNDER_NAMES, lineMatches, MAX_PAGES } from "@/lib/funding/statements";
+import { FUNDER_NAMES, lineMatches, MAX_PAGES, READ_WORDS } from "@/lib/funding/statements";
 
 // Fix round 2 (EN649 M-9, I-1): the real Worker, watched: the options each scan's worker gets, how many were terminated, and (for the
 // fallback case) a worker without getHeapStatistics.
-const watch = vi.hoisted(() => ({ options: [] as Record<string, unknown>[], terminated: 0, noHeapStatistics: false }));
+// F1-6b C457: `breakImport` points the worker's pdfjs-dist import at a file that does not exist, as a deployment without it would be.
+const watch = vi.hoisted(() => ({ options: [] as Record<string, unknown>[], terminated: 0, noHeapStatistics: false, breakImport: false, codes: [] as string[] }));
 vi.mock("node:worker_threads", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:worker_threads")>();
   class Watched extends real.Worker {
     constructor(code: string, options: Record<string, unknown>) {
-      super(code, options);
+      watch.codes.push(code);
+      super(watch.breakImport ? code.replace("pdfjs-dist/legacy/build/pdf.mjs", "pdfjs-dist/legacy/build/not-there.mjs") : code, options);
       watch.options.push(options);
       if (watch.noHeapStatistics) Object.defineProperty(this, "getHeapStatistics", { value: undefined });
     }
@@ -94,6 +96,20 @@ describe("checkPdf: the checks before the call (§16.5)", { timeout: LOADED_MS }
     const sixty = await ok(await pdfOf(Array.from({ length: 60 }, (_, i) => ({ lines: [`Page ${i + 1}`] }))));
     expect(sixty.pageCount).toBe(60);
     expect(sixty.scan).toHaveLength(60);
+  });
+
+  // F1-6b C457: a scanner that cannot load is not the file's fault: its own refusal and words, never "could not be read"
+  it("pdfjs-dist failing to load is told apart from a file that could not be read", async () => {
+    const good = await pdfOf([{ lines: ["Page 1"] }]);
+    watch.breakImport = true;
+    try {
+      expect(await checkPdf(good)).toEqual({ ok: false, refusal: "scanner", words: READ_WORDS.scanner });
+    } finally {
+      watch.breakImport = false;
+    }
+    expect(watch.codes.at(-1)).toContain("pdfjs-dist/legacy/build/pdf.mjs"); // the import the mock broke is the worker's own
+    expect(READ_WORDS.scanner).not.toBe(READ_WORDS.unreadable);
+    expect((await checkPdf(good)).ok).toBe(true);
   });
 
   it("a PDF that cannot be opened gets the plain words for a file that could not be read", async () => {

@@ -33,6 +33,8 @@ const base: HeadlineFacts = {
   fundedOn: null,
   feeToInvoice: null,
   textsSince: null,
+  statements: null,
+  conditions: 0,
 };
 const f = (over: Partial<HeadlineFacts>): HeadlineFacts => ({ ...base, ...over });
 // `asked` items, the first `accepted` of them accepted, and `received` files in to look at
@@ -47,6 +49,7 @@ const offer = (lender: string, over: Partial<HeadlineFacts["offers"][number]> = 
   offLink: false,
   choice: null,
   waitingItems: 0,
+  costPerDollar: null,
   ...over,
 });
 const said = (facts: HeadlineFacts) => {
@@ -58,12 +61,13 @@ describe("the sentence and its actions, one row at a time", () => {
   test("Apply, not signed", () =>
     expect(said(f({ phase: "apply", stageName: "New Application" }))).toEqual({
       sentence: "Application started. Dana signs next.",
-      actions: ["documents: Request the application"],
+      actions: ["application: Send the application"],
     }));
 
   test("Documents: none asked, some to go, some in to accept", () => {
     expect(said(f({}))).toEqual({ sentence: "No documents asked yet. Request them next.", actions: ["documents: Request documents"] });
-    expect(said(f({ documents: docs(5, 1, 1) })).sentence).toBe("3 documents to go. Dana uploads next.");
+    // F1-6b: the items still to come are asked in the Missing band's Send dialog
+    expect(said(f({ documents: docs(5, 1, 1) }))).toEqual({ sentence: "3 documents to go. Dana uploads next.", actions: ["missing: Ask Dana"] });
     expect(said(f({ documents: docs(2, 0, 1) })).sentence).toBe("1 document to go. Dana uploads next.");
     expect(said(f({ documents: docs(3, 1, 2) }))).toEqual({
       sentence: "2 documents in. Accept them next.",
@@ -297,6 +301,59 @@ describe("fix round 1: the rows and lines the review asked for", () => {
 });
 
 // EN654 (d): the contact line reads the consent the send gate reads (a text needs the contact's text consent in force)
+// F1-6b (§17.1's table): the rows that need the reader, the Missing band and the conditions to fund
+describe("F1-6b: the rows on the new data", () => {
+  const reader = { unread: 0, toCheck: 6, confirmed: 0, proposed: true, flags: 0 };
+  test("statements not read: read them next, in Documents and Review, for a person who can read them", () => {
+    for (const phase of ["documents", "review"] as const)
+      expect(said(f({ phase, documents: docs(5, 1, 1), statements: { ...reader, unread: 2, proposed: false, toCheck: 0 } }))).toEqual({
+        sentence: "Statements are in. Read them next.",
+        actions: ["review: Read statements"],
+      });
+    // past Review the file's own row wins
+    expect(said(f({ phase: "lenders", fits: ["Harbor"], statements: { ...reader, unread: 2 } })).sentence).toBe("1 lender fits. Send the file next.");
+  });
+
+  test("Review, numbers proposed: confirm the ones not yet confirmed", () => {
+    expect(said(f({ phase: "review", statements: reader }))).toEqual({ sentence: "Statements read. Confirm 6 numbers next.", actions: ["review: Review the numbers"] });
+    expect(said(f({ phase: "review", statements: { ...reader, toCheck: 1, confirmed: 5 } })).sentence).toBe("Statements read. Confirm 1 number next.");
+    expect(said(f({ phase: "review", statements: { ...reader, toCheck: 0, confirmed: 6 } }))).toEqual({
+      sentence: "The statement numbers are in. Find the lenders next.",
+      actions: ["lenders: See who fits"],
+    });
+  });
+
+  test("the client chose, with closing conditions open: clear them next", () => {
+    expect(said(f({ phase: "funded", status: "closing", chosen: "Harbor", mark: "form", conditions: 2 }))).toEqual({
+      sentence: "Dana chose Harbor. Clear 2 closing conditions next.",
+      actions: ["missing: Ask Dana"],
+    });
+    expect(said(f({ phase: "offers", status: "closing", chosen: "Harbor", conditions: 1 })).sentence).toBe("Dana chose Harbor. Clear 1 closing condition next.");
+  });
+
+  test("Review's line on the route: the numbers to check, then how many are confirmed", () => {
+    expect(phaseLines(f({ statements: { ...reader, toCheck: 2, confirmed: 4 } })).review).toMatchObject({
+      stop: "2 numbers to check",
+      folded: "4 of 6 numbers confirmed from the statements.",
+      passed: "Passed with 4 of 6 numbers confirmed",
+    });
+    expect(phaseLines(f({ statements: { ...reader, toCheck: 0, confirmed: 6 } })).review.stop).toBe("6 of 6 confirmed");
+    expect(phaseLines(f({ statements: { ...reader, unread: 3, proposed: false, toCheck: 0 } })).review.stop).toBe("Statements not read yet");
+  });
+
+  test("the facts line names the lowest cost per $1 among the offers in hand", () => {
+    const offers = [offer("Harbor", { netCents: 5_880_000, costPerDollar: 0.34 }), offer("Pinecrest", { netCents: 4_900_000, costPerDollar: 0.18 }), offer("Bayview", { published: false, costPerDollar: 0.05 })];
+    expect(factsText(headline(f({ phase: "offers", offers })).facts)).toBe(
+      "Brightline Plumbing LLC asked for $60,000. The most cash so far is $58,800 from Harbor; the lowest cost is Pinecrest.",
+    );
+    // one offer in hand: no "lowest" to speak of; none with a cost: no clause
+    expect(factsText(headline(f({ phase: "offers", offers: [offers[0]!] })).facts)).toBe("Brightline Plumbing LLC asked for $60,000. The most cash so far is $58,800 from Harbor.");
+    expect(factsText(headline(f({ phase: "offers", offers: offers.map((o) => ({ ...o, costPerDollar: null })) })).facts)).toBe(
+      "Brightline Plumbing LLC asked for $60,000. The most cash so far is $58,800 from Harbor.",
+    );
+  });
+});
+
 describe("the contact line", () => {
   test("text consent in force, none, and no contact", () => {
     expect(consentLine({ first: "Dana", hasContact: true, textsSince: "2026-10-30" })).toBe("Status updates may also go by text: Dana agreed on Oct 30, 2026.");
@@ -323,6 +380,10 @@ test("every sentence, fact, action and line passes the claims check", () => {
     f({ phase: null, status: "lost", stageName: "Not Qualified" }),
     f({ phase: "lenders", sent: { names: ["Harbor"], firstOn: "2026-11-03" }, declined: ["Harbor"] }),
     f({ phase: "offers", open: ["Harbor"], offers: [offer("Harbor", { choice: "declined" })] }),
+    f({ phase: "documents", statements: { unread: 2, toCheck: 0, confirmed: 0, proposed: false, flags: 0 } }),
+    f({ phase: "review", statements: { unread: 0, toCheck: 3, confirmed: 3, proposed: true, flags: 1 } }),
+    f({ phase: "funded", chosen: "Harbor", mark: "form", conditions: 2 }),
+    f({ phase: "offers", offers: [offer("Harbor", { netCents: 100, costPerDollar: 0.3 }), offer("Pinecrest", { netCents: 90, costPerDollar: 0.2 })] }),
   ];
   for (const c of cases) {
     const h = headline(c);
