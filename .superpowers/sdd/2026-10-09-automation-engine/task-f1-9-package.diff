@@ -1,0 +1,2467 @@
+diff --git a/src/app/(app)/clients/[clientId]/funding/(hq)/loading.tsx b/src/app/(app)/clients/[clientId]/funding/(hq)/loading.tsx
+index 4edc647b..7e9f718e 100644
+--- a/src/app/(app)/clients/[clientId]/funding/(hq)/loading.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/(hq)/loading.tsx
+@@ -1,13 +1,14 @@
+-import { Block, PageSkeleton, Rows, Tiles } from "@/components/page-skeleton";
++import { Block, PageSkeleton, Rows } from "@/components/page-skeleton";
+ import { INTROS } from "@/lib/page-intros";
+ 
+-// Task 99: shown the moment a link to this page is clicked, in its own layout, while its data loads.
++// Task 99: shown the moment a link to this page is clicked, in its own layout, while its data loads. F1-9: the headline card with the
++// route, Needs you, then the scorecard.
+ export default function Loading() {
+   return (
+     <PageSkeleton label="Funding HQ" title="Funding HQ" intro={INTROS.fundingHq} meta actions>
+-      <Block lines={3} />
+-      <Tiles />
+-      <Rows rows={5} />
++      <Block lines={5} />
++      <Rows rows={3} />
++      <Block lines={4} />
+     </PageSkeleton>
+   );
+ }
+diff --git a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx b/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
+index 8a3f5a7b..a49ca1d3 100644
+--- a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
+@@ -2,39 +2,44 @@ import { notFound } from "next/navigation";
+ import { AppLink } from "@/components/app-link";
+ import { AttentionList, type AttentionLine } from "@/components/attention-list";
+ import { DeadlineButtons, DeadlineSaid, DeadlineStatus, NotApplying } from "@/components/funding/deadlines";
+-import { type FundedFile, FundingNumbers, FundedFiles, LenderScorecard, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
+-import { NewDealDialog } from "@/components/new-deal-dialog";
+-import { PageHeader } from "@/components/page-header";
+-import { fundingFiles } from "@/lib/data/lenders";
+-import { getClient, getClientPowers, one, parseId, row, rows } from "@/lib/data/load";
++import { Commissions } from "@/components/funding/hq/commissions";
++import { HqHeader } from "@/components/funding/hq/header";
++import { HqHeadline } from "@/components/funding/hq/headline";
++import { NextLender } from "@/components/funding/hq/next-lender";
++import { Renewals } from "@/components/funding/hq/renewals";
++import { Scorecard } from "@/components/funding/hq/scorecard";
++import { asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, periodWords, scoreRows } from "@/components/funding/hq/words";
++import { type FundedFile, FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
++import { fundingFiles, loadBroker } from "@/lib/data/lenders";
++import { getClient, getClientPowers, one, param, parseId, row, rows } from "@/lib/data/load";
+ import { getClientTeam } from "@/lib/data/team";
+-import { toFieldDefs } from "@/lib/fields/form";
++import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
+ import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
+-import { type FundingFile, fundingNeeds, fundingTiles, type LenderStat, scorecardRows, type StuckReason, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+-import { dayWords } from "@/lib/funding/lenders";
++import { type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
++import { dayWords, readGates } from "@/lib/funding/lenders";
++import { rankPrograms } from "@/lib/funding/programs";
+ import { moduleOn } from "@/lib/plans/entitlements";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { addDays, daysBetween, localDate } from "@/lib/time";
+ import { ACCESS_WORDS } from "@/lib/vault/access-log";
+-import { INTROS } from "@/lib/page-intros";
+ 
+ export const metadata = { title: "Funding HQ" };
+ 
+-// The stuck reasons that come from the lender hub's records: a submission with no decision, an overdue stip, an expiring offer.
+-const LENDER_REASONS: StuckReason[] = ["no_decision", "stip", "offer_expiring"];
+-
+-// A funding client's Funding HQ (Funding Task 29, spec §9.3; Task 98-3a). First what needs someone: for owners and admins a vault alert,
+-// then the state deadlines not yet done (engine Task 90, marked done here by owners and admins), the stuck files and upkeep. Then at most
+-// four numbers, the lender scorecard and this year's funded files. "New deal" starts a business funding file. Funding clients only; any
+-// other client gets a 404. Every figure is read through row-level security for the viewer:
+-//  * The fee and commission figures are loaded only for holders of the money power (FR49), so nobody else's page or RSC payload can
+-//    carry them, whatever the database would answer.
+-//  * Vault alerts are loaded only for owners and admins (the log's own policy says the same).
+-//  * Funding HQ is the funding pack's; its lender scorecard, the upkeep lines (lenders and the broker profile's insurance), the commission
+-//    figures and the stuck reasons that come from submissions (no decision, a stip overdue, an offer expiring) are the lender hub's, read
+-//    and shown only when the client's plan holds it (plans spec §9.4).
+-// The generated types mark every column of the funding RPCs non-null; the rows are read as the hand-written types of hq.ts.
+-export default async function FundingHqPage({ params }: PageProps<"/clients/[clientId]/funding">) {
++// A funding client's Funding HQ (Task F1-9, funding spec §17.2: MC's screen 2, "The route"; Funding Task 29 and Task 98-3a before it).
++// Funding clients only; any other client gets a 404. With the lender hub on the plan, top to bottom:
++//  * the header: the date and time on the client's calendar, All processors (`?owner=`: the route, the sentence, the stuck lines and the
++//    needs follow one deal owner; the commissions and the scorecard stay client-wide) and New deal (the staff form, FUND/apply);
++//  * the headline card: the month's sentence (dollars for money-grant holders, a count for everyone else), the facts line and the route,
++//    counted in SQL over every open file (funding_hq_route; F1-2c);
++//  * Needs you: a vault alert (owners and admins), today's state deadlines with Mark as done (unchanged: spec §5 keeps them, and Agency
++//    HQ's "Open deadlines" links here), then hqNeeds's cards in §17.2's order, then lender upkeep (existing);
++//  * "Commissions, promised and paid" (funding_hq_money, this year, read only for holders of the money grant) beside "Renewals coming due";
++//  * the lender scorecard over its period (`?from=&to=`, default Jan 1 to today; funding_scorecard leaves the money keys out for anyone
++//    without the money grant) with "Next lender to join".
++// Each read is made once per request (C438); the route answers every stuck rule itself, so funding_files is not read on this path.
++// Without the lender hub the three reads refuse (PL001), so the page keeps its earlier panels from funding_files: the needs, the numbers
++// and this year's funded files, the stuck files with every reason stuckReasons gives (as Agency HQ counts them).
++export default async function FundingHqPage({ params, searchParams }: PageProps<"/clients/[clientId]/funding">) {
+   const id = parseId((await params).clientId);
+   // The viewer's powers need only the id: read beside the client, not after it (Task 99, fix round 1). Awaited below; a client of another
+   // pack returns first.
+@@ -42,119 +47,56 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
+   powersRead.catch(() => {});
+   const client = await getClient(id);
+   if (client.pack_key !== "funding") notFound();
++  const query = await searchParams;
+   const now = new Date();
+   const today = localDate(now, client.timezone);
+   const yearStart = `${today.slice(0, 4)}-01-01`;
+-  const monthStart = `${today.slice(0, 7)}-01`;
+   const supabase = await createServerSupabase();
+-  const [powers, lenderHub] = await Promise.all([powersRead, moduleOn(id, "lender_hub")]);
+   const mine = { client_id: id };
++  const [powers, lenderHub] = await Promise.all([powersRead, moduleOn(id, "lender_hub")]);
+ 
+-  const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team, deadlineRows, skippedRows, stageRows, fieldRows] = await Promise.all([
+-    // the files the page reads: open ones (stuck), funded this year (tiles, list), and links made since the day before this month began
+-    // (the documents tile puts each link on the client's calendar itself). The day before keeps any zone's first of the month in. Every
+-    // one of them, in pages under the API's 1,000-row cap (C399).
+-    fundingFiles(supabase, id, yearStart, addDays(monthStart, -1)),
+-    lenderHub ? supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }) : null,
+-    lenderHub ? supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle() : null,
+-    powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
+-    powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
+-    powers.money ? supabase.from("commissions").select("id", { count: "exact", head: true }).match(mine) : null,
++  // What both paths read: the vault alerts (owners and admins), the team (who opened the vault, who said a deadline does not apply, the
++  // processors) and the state deadlines.
++  const shared = Promise.all([
+     powers.admin ? supabase.rpc("vault_open_bursts", { p_client_id: id }) : null,
+-    getClientTeam(id), // the vault alerts (owners and admins) and who said a deadline does not apply (everyone, C32)
++    getClientTeam(id),
+     supabase.rpc("state_deadlines_due", { p_client_id: id }),
+     supabase.rpc("state_deadlines_skipped", { p_client_id: id }),
+-    // New deal (the header's primary action): the business funding pipeline's open stages and the deal fields, as the board's New deal
+-    supabase.from("pipeline_stages").select("id, name, pipelines!inner(id, name, key)").match({ ...mine, kind: "open", "pipelines.key": "business_funding" }).order("position").order("id"),
+-    supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
+   ]);
+-  const files = fileRows as FundingFile[];
+-  const stats = statRows ? (rows(statRows, "load the lender figures") as unknown as LenderStat[]) : []; // decline_codes is typed Json
+-  const insurance = profile ? (row(profile, "load the broker profile")?.insurance_expires_on ?? null) : null;
+-
+-  let money: MoneyFigures | null = null;
+-  if (moneyRows && fees && commissions) {
+-    const [m] = rows(moneyRows, "load the fee and commission figures");
+-    row(fees, "count the fee lines"); // a failed count is an error page, as any failed query
+-    row(commissions, "count the commission lines");
+-    if (m) money = { ...m, hasFees: (fees.count ?? 0) > 0, hasCommissions: (commissions.count ?? 0) > 0 };
+-  }
+-
+-  const stuck = files
+-    .map((f) => ({ f, reasons: stuckReasons(f, now).flatMap((r) => (lenderHub || !LENDER_REASONS.includes(r.reason) ? [r.text] : [])) }))
+-    .filter(({ reasons }) => reasons.length > 0)
+-    .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id) // oldest in its stage first
+-    .map(({ f, reasons }) => ({ id: f.opportunity_id, name: f.name, stage: f.stage_name, reasons }));
+-  const funded: FundedFile[] = files
+-    .filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart)
+-    .sort((a, b) => b.funded_on!.localeCompare(a.funded_on!) || b.opportunity_id - a.opportunity_id)
+-    .map((f) => ({
+-      id: f.opportunity_id,
+-      name: f.name,
+-      cents: f.funded_cents!,
+-      fundedOn: dayWords(f.funded_on!),
+-      days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!),
+-    }));
+-  const emails = new Map(team.map((m) => [m.userId, m.email]));
+-  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }));
+-  const who = (userId: string | null) => (userId && emails.get(userId)) || "a former team member";
+-  const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) =>
+-    skippedLine(r, { canMark: powers.admin, named: false, who, timeZone: client.timezone }),
+-  );
+-  const others = fundingNeeds(id, {
+-    stuck,
+-    upkeep: lenderHub ? upkeepAlerts(stats, { insurance_expires_on: insurance }, today) : [],
+-    bursts: bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : [],
+-    timeZone: client.timezone,
+-  });
+-  // The state deadlines (past due first) come after a vault alert and before the stuck files: they are dates the law sets.
+-  const deadlineLines: AttentionLine[] = deadlines
+-    .toSorted((a, b) => Number(b.pastDue) - Number(a.pastDue))
+-    .map((line) => ({
+-      key: `deadline-${line.state}-${line.kind}`,
+-      kind: "deadline",
+-      tone: line.pastDue ? "danger" : "warning",
+-      who: "State deadline",
+-      title: line.pastDue ? `Past due. ${line.text}` : line.text,
+-      sentence: line.appliesTo ?? "",
+-      note: (
+-        <a href={line.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline">
+-          Official source for {line.stateName} (opens in a new tab)
+-        </a>
+-      ),
+-      controls: line.canMark ? <DeadlineButtons line={line} /> : undefined,
+-      action: null,
+-    }));
+-  const needs: AttentionLine[] = [
+-    ...others.filter((line) => line.kind === "vault_alert"),
+-    ...deadlineLines,
+-    ...others.filter((line) => line.kind !== "vault_alert"),
+-  ];
+-  const stages = rows(stageRows, "load the business funding stages");
+-  const pipeline = one(stages[0]?.pipelines);
++  shared.catch(() => {});
+ 
+-  return (
+-    <div className="flex min-w-0 flex-col gap-7">
+-      <PageHeader
+-        title="Funding HQ"
+-        intro={INTROS.fundingHq}
+-        meta={`As of ${dayWords(today)}, in ${client.name}’s time zone.`}
+-        actions={
+-          pipeline && (
+-            <NewDealDialog
+-              clientId={id}
+-              pipeline={{ pipelineId: pipeline.id, pipeline: pipeline.name, stages: stages.map((s) => ({ id: s.id, name: s.name })) }}
+-              fields={toFieldDefs(rows(fieldRows, "load the deal fields"))}
+-            />
+-          )
+-        }
+-      />
++  // Needs you, as today: a vault alert first, then the state deadlines (past due first, with their own buttons), then `others`.
++  async function needsList(others: AttentionLine[], empty: string) {
++    const [bursts, team, deadlineRows, skippedRows] = await shared;
++    const emails = new Map(team.map((m) => [m.userId, m.email]));
++    const who = (userId: string | null) => (userId && emails.get(userId)) || "a former team member";
++    const vault = fundingNeeds(id, { stuck: [], upkeep: [], bursts: bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : [], timeZone: client.timezone });
++    const deadlines: AttentionLine[] = rows(deadlineRows, "load the state deadlines")
++      .map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }))
++      .toSorted((a, b) => Number(b.pastDue) - Number(a.pastDue))
++      .map((line) => ({
++        key: `deadline-${line.state}-${line.kind}`,
++        kind: "deadline",
++        tone: line.pastDue ? "danger" : "warning",
++        who: "State deadline",
++        title: line.pastDue ? `Past due. ${line.text}` : line.text,
++        sentence: line.appliesTo ?? "",
++        note: (
++          <a href={line.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline">
++            Official source for {line.stateName} (opens in a new tab)
++          </a>
++        ),
++        controls: line.canMark ? <DeadlineButtons line={line} /> : undefined,
++        action: null,
++      }));
++    const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) => skippedLine(r, { canMark: powers.admin, named: false, who, timeZone: client.timezone }));
++    return (
+       <DeadlineStatus headingId="needs-heading">
+         <AttentionList
+           id="needs"
+           anchor="needs"
+-          title="Needs you"
+-          items={needs}
++          title={HQ_WORDS.needs}
++          items={[...vault, ...deadlines, ...others]}
+           status={<DeadlineSaid />}
+           // owners and admins: the full vault access log (Task 36, FR58), whether or not an alert is open
+           aside={
+@@ -164,13 +106,105 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
+               </AppLink>
+             )
+           }
+-          empty={`Nothing needs you today: no state deadline is due${lenderHub ? ", no file is stuck and no lender needs upkeep." : " and no file is stuck."}`}
++          empty={empty}
+           footer={skipped.length > 0 && <NotApplying skipped={skipped} />}
+         />
+       </DeadlineStatus>
+-      <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, lenderHub)} />
+-      {lenderHub && <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />}
+-      <FundedFiles clientId={id} files={funded} />
++    );
++  }
++
++  const asOf = asOfWords(now, client.timezone);
++  if (!lenderHub) {
++    // Without the lender hub: the files the page reads (open ones for the stuck lines, funded this year, links made since the day before
++    // this month began, every one of them in pages under the API's 1,000-row cap, C399) and, for money holders, the fee figures.
++    const monthStart = `${today.slice(0, 7)}-01`;
++    const [fileRows, moneyRows, fees] = await Promise.all([
++      fundingFiles(supabase, id, yearStart, addDays(monthStart, -1)),
++      powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
++      powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
++    ]);
++    const files = fileRows as FundingFile[]; // the generated types mark every column of funding_files non-null
++    let money: MoneyFigures | null = null;
++    if (moneyRows && fees) {
++      const [m] = rows(moneyRows, "load the fee figures");
++      row(fees, "count the fee lines"); // a failed count is an error page, as any failed query
++      if (m) money = { ...m, hasFees: (fees.count ?? 0) > 0, hasCommissions: false };
++    }
++    // every stuck reason, as Agency HQ counts a file stuck (F1-9 (i)), oldest in its stage first
++    const stuck: AttentionLine[] = files
++      .map((f) => ({ f, reasons: stuckReasons(f, now).map((r) => r.text) }))
++      .filter(({ reasons }) => reasons.length > 0)
++      .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id)
++      .flatMap(({ f, reasons }) => fundingNeeds(id, { stuck: [{ id: f.opportunity_id, name: f.name, stage: f.stage_name, reasons }], upkeep: [], bursts: [], timeZone: client.timezone }));
++    const funded: FundedFile[] = files
++      .filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart)
++      .sort((a, b) => b.funded_on!.localeCompare(a.funded_on!) || b.opportunity_id - a.opportunity_id)
++      .map((f) => ({ id: f.opportunity_id, name: f.name, cents: f.funded_cents!, fundedOn: dayWords(f.funded_on!), days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!) }));
++    return (
++      <div className="flex min-w-0 flex-col gap-7">
++        <HqHeader clientId={id} asOf={asOf} owner={null} team={null} period={null} />
++        <p className="meta -mt-4">{HQ_WORDS.noHub}</p>
++        {await needsList(stuck, "Nothing needs you today: no state deadline is due and no file is stuck.")}
++        <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, false)} />
++        <FundedFiles clientId={id} files={funded} />
++      </div>
++    );
++  }
++
++  const owner = hqOwner(param(query.owner));
++  const asked = { from: param(query.from), to: param(query.to) };
++  const period = hqPeriod(asked.from, asked.to, today);
++  const [route, card, money, statRows, profile, programRows, broker, pipelineRow, [, team]] = await Promise.all([
++    hqRoute(supabase, id, owner),
++    hqScorecard(supabase, id, period.from, period.to),
++    powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
++    // lender upkeep (existing): the active lenders' contact and review dates and volume, and the broker's insurance
++    supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }),
++    supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle(),
++    // Next lender to join: the programs, by their entry gates against the broker's computed figures (as Programs groups them)
++    supabase.from("lender_programs").select("id, name, gates, products, opportunity_id, lenders!lender_programs_client_id_lender_id_fkey(name, status)").match(mine).order("name"),
++    loadBroker(supabase, id, today),
++    supabase.from("pipelines").select("id").match({ ...mine, key: "business_funding" }).maybeSingle(),
++    shared,
++  ]);
++  const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
++  const upkeep = fundingNeeds(id, {
++    stuck: [],
++    upkeep: upkeepAlerts(stats, { insurance_expires_on: row(profile, "load the broker profile")?.insurance_expires_on ?? null }, today),
++    bursts: [],
++    timeZone: client.timezone,
++  });
++  const ranked = rankPrograms(
++    rows(programRows, "load the programs").map((p) => ({ ...p, lender: one(p.lenders), gates: readGates(p.gates) })),
++    broker.figures,
++    [...FUNDING_PRODUCTS],
++  );
++  // the first Open now program whose application is not started, with a lender not joined yet
++  const joinable = ranked.open.filter((p) => p.opportunity_id === null && p.lender?.status !== "active");
++  const next = joinable[0] ? { id: joinable[0].id, name: joinable[0].name, lender: joinable[0].lender?.name ?? joinable[0].name } : null;
++  const pipelineId = row(pipelineRow, "load the business funding pipeline")?.id ?? null;
++  const boardHref = (phase: string) => `/clients/${id}/pipelines?${pipelineId === null ? "" : `pipeline=${pipelineId}&`}phase=${phase}`;
++
++  return (
++    <div className="flex min-w-0 flex-col gap-7">
++      <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
++      <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route)} route={route} boardHref={boardHref} />
++      {await needsList([...hqNeeds(id, route), ...upkeep], "Nothing needs you today: no state deadline is due, no file is stuck and no lender needs upkeep.")}
++      <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
++        {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}
++        <Renewals clientId={id} route={route} />
++      </div>
++      <Scorecard
++        clientId={id}
++        rows={scoreRows(card)}
++        period={periodWords(period)}
++        from={period.from}
++        to={period.to}
++        asked={Boolean(asked.from || asked.to)}
++        refused={period.refused}
++        owner={owner}
++        join={<NextLender clientId={id} program={next} more={Math.max(0, joinable.length - 1)} />}
++      />
+     </div>
+   );
+ }
+diff --git a/src/app/(app)/clients/[clientId]/funding/apply/page.tsx b/src/app/(app)/clients/[clientId]/funding/apply/page.tsx
+index ff388e7c..9d29d80e 100644
+--- a/src/app/(app)/clients/[clientId]/funding/apply/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/apply/page.tsx
+@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
+ import { StaffApplyForm } from "@/components/funding/apply/staff-form";
+ import { PageHeader } from "@/components/page-header";
+ import { getClient, parseId, row, rows } from "@/lib/data/load";
++import { toFieldDefs } from "@/lib/fields/form";
+ import { intakePage } from "@/lib/funding/intake-server";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+ import type { LenderForMatch, LenderStatus } from "@/lib/funding/match";
+@@ -15,17 +16,25 @@ export const metadata = { title: LINK_COPY.staffTitle };
+ // funding pack's. It reads, through row-level security for the viewer, the business funding pipeline's New Application stage and, with the
+ // lender hub on the plan, the client's lenders with their criteria and agreements (each in or out as the deal page matches them); §11.3's
+ // summary comes from the same read as the public page (funding_intake_view, by the client's booking slug; numbers and words only), after
+-// getClient has shown the viewer reaches this client. The form saves through the members' own actions.
++// getClient has shown the viewer reaches this client. The form saves through the members' own actions. C453: the client's field
++// definitions of the company, the contact and the deal, so the form asks the required ones it does not fill and checks them all first.
+ export default async function StaffApplyPage({ params }: PageProps<"/clients/[clientId]/funding/apply">) {
+   const id = parseId((await params).clientId);
+   const client = await getClient(id);
+   if (client.pack_key !== "funding") notFound();
+   const supabase = await createServerSupabase();
+-  const [stageRead, slugRead, hub] = await Promise.all([
++  const [stageRead, slugRead, hub, fieldRead] = await Promise.all([
+     supabase.from("pipeline_stages").select("id, pipeline_id, pipelines!inner(key)").match({ client_id: id, key: "new_application", kind: "open", "pipelines.key": "business_funding" }).maybeSingle(),
+     supabase.from("clients").select("booking_slug").eq("id", id).maybeSingle(),
+     moduleOn(id, "lender_hub"),
++    supabase.from("field_definitions").select("object, key, label, type, options, required").eq("client_id", id).in("object", ["company", "contact", "opportunity"]).order("position"),
+   ]);
++  const defs = rows(fieldRead, "load the custom fields");
++  const fields = {
++    company: toFieldDefs(defs.filter((d) => d.object === "company")),
++    contact: toFieldDefs(defs.filter((d) => d.object === "contact")),
++    deal: toFieldDefs(defs.filter((d) => d.object === "opportunity")),
++  };
+   const stage = row(stageRead, "load the New Application stage");
+   const slug = row(slugRead, "load the client")?.booking_slug ?? null;
+   const lenders: LenderForMatch[] = hub
+@@ -44,7 +53,7 @@ export default async function StaffApplyPage({ params }: PageProps<"/clients/[cl
+     <div className="flex flex-col gap-6">
+       <PageHeader title={LINK_COPY.staffTitle} intro={LINK_COPY.staffLead} back={{ href: `/clients/${id}/funding`, label: "Funding HQ" }} />
+       {stage ? (
+-        <StaffApplyForm clientId={id} pipelineId={stage.pipeline_id} stageId={stage.id} lenders={lenders} summary={summary} todayIso={localDate(new Date(), client.timezone)} />
++        <StaffApplyForm clientId={id} pipelineId={stage.pipeline_id} stageId={stage.id} lenders={lenders} summary={summary} todayIso={localDate(new Date(), client.timezone)} fields={fields} />
+       ) : (
+         <p>{LINK_COPY.staffNoStage}</p>
+       )}
+diff --git a/src/app/(app)/clients/[clientId]/pipelines/page.tsx b/src/app/(app)/clients/[clientId]/pipelines/page.tsx
+index 4a11e2ee..97054e91 100644
+--- a/src/app/(app)/clients/[clientId]/pipelines/page.tsx
++++ b/src/app/(app)/clients/[clientId]/pipelines/page.tsx
+@@ -11,6 +11,7 @@ import { getClientTeam } from "@/lib/data/team";
+ import { contactName } from "@/lib/contacts/phone";
+ import { toFieldDefs } from "@/lib/fields/form";
+ import { formatMoney } from "@/lib/format";
++import { fileStagePhase, isRoutePipeline, type Phase, PHASE_NAMES, PHASES } from "@/lib/funding/phases";
+ import { positiveInt } from "@/lib/ids";
+ import { ownerInitials } from "@/lib/pipelines/board";
+ import { createServerSupabase } from "@/lib/supabase/server";
+@@ -29,6 +30,8 @@ const VIEWS = [
+ 
+ // One pipeline at a time, as a board or a list. The pipeline and the view are ids and words, so they live in the URL. `?mine=1` (Home's
+ // "Deals waiting on you", Task 96 review M7): the list of the viewer's own open deals in every pipeline, the same set Home counts.
++// `?phase=` (Funding HQ's route, Task F1-9): on a funding pipeline, only the stages of that phase of the route (phases.ts, as the route counts
++// them: a stage the client added takes the phase of the nearest named one before it), with a line that says so and a way back to every stage.
+ export default async function PipelinesPage({ params, searchParams }: PageProps<"/clients/[clientId]/pipelines">) {
+   const clientId = parseId((await params).clientId);
+   const query = await searchParams;
+@@ -41,8 +44,8 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+   const board = (pipelineId: number) =>
+     Promise.all([
+       userId
+-        ? supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id")
+-        : supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
++        ? supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id")
++        : supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
+       supabase
+         .from("opportunities")
+         .select("id, name, value_cents, status, stage_id, stage_entered_at, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
+@@ -62,7 +65,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+   ]);
+   sideReads.catch(() => {}); // awaited below; a client with no pipeline returns first
+   const [pipelineRows, early] = await Promise.all([
+-    supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
++    supabase.from("pipelines").select("id, key, name").eq("client_id", clientId).order("position").order("id"),
+     wanted === null ? null : board(wanted),
+   ]);
+   const pipelines = rows(pipelineRows, "load the pipelines");
+@@ -77,8 +80,12 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+   }
+ 
+   const [[stageRows, dealRows], [team, fieldRows]] = await Promise.all([early && pipeline.id === wanted ? early : board(pipeline.id), sideReads]);
+-  const stages = rows(stageRows, "load the stages");
+-  const found = rows(dealRows, "load the opportunities");
++  const all = rows(stageRows, "load the stages");
++  const asked = param(query.phase);
++  const phase = !mine && isRoutePipeline(pipeline.key) && (PHASES as readonly string[]).includes(asked) ? (asked as Phase) : null;
++  const stages = phase === null ? all : all.filter((s) => fileStagePhase(pipeline.key, s.key, s.kind, all) === phase);
++  const inPhase = new Set(stages.map((s) => s.id));
++  const found = rows(dealRows, "load the opportunities").filter((deal) => phase === null || inPhase.has(deal.stage_id));
+   // the owner by email from the client's team (Task 86); one who has left the client is named as such
+   const emails = new Map(team.map((m) => [m.userId, m.email]));
+   const ownerOf = (user: string | null) => (user ? (emails.get(user) ?? "Someone no longer on this client") : null);
+@@ -87,9 +94,9 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+     return { ...deal, contact: contact ? contactName(contact) : null, owner: ownerOf(deal.owner_user_id) };
+   });
+   const stageName = new Map(stages.map((s) => [s.id, s.name]));
+-  const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}`;
++  const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}${phase ? `&phase=${phase}` : ""}`;
+   // New deal starts in an open stage of the pipeline shown (on "Your open deals", the first pipeline's)
+-  const openStages = stages.filter((s) => s.pipeline_id === pipeline.id).filter((s) => s.kind === "open");
++  const openStages = all.filter((s) => s.pipeline_id === pipeline.id).filter((s) => s.kind === "open");
+   const newDeal = openStages.length > 0 && (
+     <NewDealDialog
+       clientId={clientId}
+@@ -136,11 +143,17 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
+           Your open deals, in every pipeline. <AppLink href={base}>Show every deal</AppLink>
+         </p>
+       )}
++      {phase && (
++        <p className="text-sm">
++          {`Showing the ${PHASE_NAMES[phase]} phase: ${stages.map((s) => s.name).join(", ")}. `}
++          <AppLink href={`${base}?pipeline=${pipeline.id}${list ? "&view=list" : ""}`}>Show every stage</AppLink>
++        </p>
++      )}
+       {list && found.length > DEAL_LIMIT && <p className="meta">Showing the newest {DEAL_LIMIT} deals.</p>}
+ 
+       {deals.length === 0 ? (
+-        <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : "No deals in this pipeline yet"}>
+-          {mine ? "Deals you own show here while they are open." : "Add one with New deal."}
++        <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : phase ? "No deals in this phase" : "No deals in this pipeline yet"}>
++          {mine ? "Deals you own show here while they are open." : phase ? "Show every stage to see the rest of the pipeline." : "Add one with New deal."}
+         </EmptyState>
+       ) : list ? (
+         <div className="overflow-x-auto">
+diff --git a/src/components/funding/apply/staff-form.tsx b/src/components/funding/apply/staff-form.tsx
+index 1d01a629..e394f3a5 100644
+--- a/src/components/funding/apply/staff-form.tsx
++++ b/src/components/funding/apply/staff-form.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { useRouter } from "next/navigation";
+ import { type FormEvent, useRef, useState } from "react";
++import { CustomFieldInput } from "@/components/custom-field-input";
+ import { Button } from "@/components/ui/button";
+ import { createCompany, updateCompany } from "@/lib/actions/companies";
+ import { createContact, updateContact } from "@/lib/actions/contacts";
+@@ -10,7 +11,7 @@ import type { IntakeSummary } from "@/lib/funding/intake";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+ import { type LenderForMatch, matchLenders } from "@/lib/funding/match";
+ import { AboutFields, BusinessFields, focusFirstInvalid, NeedFields } from "./fields";
+-import { type StaffSaved, type StaffValues, staffFacts, staffPlan, staffRecords } from "./staff";
++import { askedFields, askedName, customErrorKey, type StaffFields, type StaffRecord, type StaffSaved, type StaffValues, staffCustom, staffFacts, staffPlan, staffRecords } from "./staff";
+ import { answerNotes, moneyCents } from "./steps";
+ 
+ // Nothing typed yet: every answer empty, so each lender says what it is still missing.
+@@ -47,11 +48,24 @@ function read(form: HTMLFormElement): StaffValues {
+   };
+ }
+ 
++// C453: what staff typed in each record's asked fields (a multi-select as its ticked values), by the field's key.
++function readAsked(form: HTMLFormElement, asked: StaffFields): Record<StaffRecord, Record<string, unknown>> {
++  const data = new FormData(form);
++  const record = (r: StaffRecord) => Object.fromEntries(asked[r].map((d) => [d.key, d.type === "multi-select" ? data.getAll(askedName(r, d.key)) : (data.get(askedName(r, d.key)) ?? "")]));
++  return { company: record("company"), contact: record("contact"), deal: record("deal") };
++}
++
++// An action's field errors as the form's: the client's own fields ("custom.<key>") marked on the field they belong to (C453).
++const actionErrors = (record: StaffRecord, errors: Record<string, string> = {}) =>
++  Object.fromEntries(Object.entries(errors).map(([key, message]) => [key.startsWith("custom.") ? customErrorKey(record, key.slice("custom.".length)) : key, message]));
++
+ /**
+  * The staff form, FUND/apply (Task F1-4, funding spec §11.1, §11.3): the online application's questions for a file taken by phone, with the
+  * same notes and, beside them, each lender the client works with in or out on its first failing rule (the deal page's matching words). No
+  * rate limit and nothing sent to the applicant. Save makes the company, the contact and a business funding deal at New Application through
+  * the members' own actions; a part already saved is not made again on a second press, and edits made since are saved on it (EN707 M4).
++ * C453: the client's own required fields of the company, the contact and the deal that the form does not fill are asked in the card of
++ * their record, and every record's fields are checked as the actions check them before anything is saved, each refusal on its field.
+  */
+ export function StaffApplyForm({
+   clientId,
+@@ -60,6 +74,7 @@ export function StaffApplyForm({
+   lenders,
+   summary,
+   todayIso,
++  fields,
+ }: {
+   clientId: number;
+   pipelineId: number;
+@@ -67,6 +82,7 @@ export function StaffApplyForm({
+   lenders: LenderForMatch[];
+   summary: IntakeSummary | null;
+   todayIso: string;
++  fields: StaffFields;
+ }) {
+   const router = useRouter();
+   const today = new Date(`${todayIso}T12:00:00Z`);
+@@ -76,6 +92,9 @@ export function StaffApplyForm({
+   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
+   const made = useRef<StaffSaved>({});
+   const formRef = useRef<HTMLFormElement>(null);
++  const asked = askedFields(fields);
++  const askedInputs = (record: StaffRecord) =>
++    asked[record].map((def) => <CustomFieldInput key={def.key} def={def} idPrefix={`${record}-`} error={errors[askedName(record, def.key)]} />);
+ 
+   const notes = answerNotes(
+     summary,
+@@ -94,13 +113,21 @@ export function StaffApplyForm({
+   async function onSubmit(event: FormEvent<HTMLFormElement>) {
+     event.preventDefault();
+     const typed = read(event.currentTarget);
+-    const records = staffRecords(typed, today);
+-    if (!records.ok) {
+-      setErrors(records.fieldErrors);
++    const checked = staffRecords(typed, today);
++    // C453: the client's own fields of every record are checked here too, so nothing is saved before all of them pass
++    const custom = checked.ok ? staffCustom(fields, checked, readAsked(event.currentTarget, asked)) : null;
++    if (!checked.ok || !custom?.ok) {
++      setErrors(!checked.ok ? checked.fieldErrors : custom && !custom.ok ? custom.fieldErrors : {});
+       setResult({ text: LINK_COPY.fixFields, error: true });
+       queueMicrotask(() => focusFirstInvalid(formRef.current));
+       return;
+     }
++    const records = {
++      ...checked,
++      company: { ...checked.company, custom: custom.company },
++      contact: { ...checked.contact, custom: custom.contact },
++      deal: { ...checked.deal, custom: custom.deal },
++    };
+     setBusy(true);
+     setErrors({});
+     setResult({ text: LINK_COPY.staffSaving, error: false });
+@@ -116,7 +143,10 @@ export function StaffApplyForm({
+         plan.company === "create"
+           ? await createCompany({ client_id: clientId, ...records.company })
+           : await updateCompany({ client_id: clientId, id: made.current.company!.id, ...records.company });
+-      if (!company.ok) return stop(company.error, company.fieldErrors?.name ? { legal_name: company.fieldErrors.name } : {});
++      if (!company.ok) {
++        const { name, ...others } = company.fieldErrors ?? {};
++        return stop(company.error, { ...actionErrors("company", others), ...(name ? { legal_name: name } : {}) });
++      }
+       made.current.company = { id: company.data.id, saved: records.company };
+     }
+     const companyId = made.current.company!.id;
+@@ -125,7 +155,7 @@ export function StaffApplyForm({
+         plan.contact === "create"
+           ? await createContact({ client_id: clientId, company_id: companyId, ...records.contact })
+           : await updateContact({ client_id: clientId, id: made.current.contact!.id, company_id: companyId, ...records.contact });
+-      if (!contact.ok) return stop(LINK_COPY.staffPartlyCompany.replace("{words}", contact.error), contact.fieldErrors ?? {});
++      if (!contact.ok) return stop(LINK_COPY.staffPartlyCompany.replace("{words}", contact.error), actionErrors("contact", contact.fieldErrors));
+       made.current.contact = { id: contact.data.id, saved: records.contact };
+     }
+     const deal = await createOpportunity({
+@@ -137,7 +167,7 @@ export function StaffApplyForm({
+       company_id: companyId,
+       custom: records.deal.custom,
+     });
+-    if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error));
++    if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error), actionErrors("deal", deal.fieldErrors));
+     setResult({ text: LINK_COPY.staffSaved, error: false });
+     router.push(`/clients/${clientId}/opportunities/${deal.data.id}`);
+   }
+@@ -159,18 +189,21 @@ export function StaffApplyForm({
+             {LINK_COPY.staffAbout}
+           </h2>
+           <AboutFields prefix="s" errors={errors} shareLabel={LINK_COPY.staffShare} shareHint={LINK_COPY.staffShareHint} callLine={false} />
++          {askedInputs("contact")}
+         </section>
+         <section aria-labelledby="staff-business" className={CARD}>
+           <h2 id="staff-business" className="section-title">
+             {LINK_COPY.staffBusiness}
+           </h2>
+           <BusinessFields prefix="s" values={{}} errors={shown} notes={notes} dba={false} />
++          {askedInputs("company")}
+         </section>
+         <section aria-labelledby="staff-need" className={CARD}>
+           <h2 id="staff-need" className="section-title">
+             {LINK_COPY.staffNeed}
+           </h2>
+           <NeedFields prefix="s" values={{}} errors={shown} todayIso={todayIso} purpose={LINK_COPY.staffPurpose} />
++          {askedInputs("deal")}
+         </section>
+         <div className="flex flex-col gap-2">
+           <p role="status" className={result?.error ? "text-sm font-medium text-destructive" : "text-sm font-medium"}>
+diff --git a/src/components/funding/apply/staff.ts b/src/components/funding/apply/staff.ts
+index e7157945..c814b1d9 100644
+--- a/src/components/funding/apply/staff.ts
++++ b/src/components/funding/apply/staff.ts
+@@ -1,6 +1,8 @@
+ // The staff form's pure pieces (Task F1-4, funding spec §11.1, §11.2): the answers checked by the online application's own schemas, then
+ // shaped as the records the members' actions save (a contact with its share, a company with the legal name, a business funding deal with
+ // the pack's fields; money as dollars, which the field check turns into cents), and the facts the lender match reads. Client-safe.
++import type { FieldDef } from "@/lib/fields/form";
++import { validateCustom } from "@/lib/fields/validate";
+ import { FUNDING_KINDS, monthsInBusiness, step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+ import type { DealFacts } from "@/lib/funding/match";
+@@ -30,9 +32,9 @@ export type StaffValues = {
+ export type StaffRecords =
+   | {
+       ok: true;
+-      contact: { first_name: string; last_name: string; email: string; phone: string; custom: { ownership_percent: number; purpose_of_funds: "Business" } };
+-      company: { name: string };
+-      deal: { name: string; custom: Record<string, string | number> };
++      contact: { first_name: string; last_name: string; email: string; phone: string; custom: Record<string, unknown> };
++      company: { name: string; custom?: Record<string, unknown> };
++      deal: { name: string; custom: Record<string, unknown> };
+     }
+   | { ok: false; fieldErrors: Record<string, string> };
+ 
+@@ -127,3 +129,54 @@ export function staffFacts(v: StaffValues, today = new Date()): DealFacts {
+     declinedLenderIds: [],
+   };
+ }
++
++// ---------------------------------------------------------------- C453: the client's own required fields
++
++/** The client's field definitions of each record the form saves. */
++export type StaffFields = { company: FieldDef[]; contact: FieldDef[]; deal: FieldDef[] };
++export type StaffRecord = keyof StaffFields;
++type Ok = Extract<StaffRecords, { ok: true }>;
++
++// The custom fields the form fills itself, each with the question it comes from (the key a refusal of it is marked on).
++const FILLED: Record<StaffRecord, Record<string, string | null>> = {
++  company: {},
++  contact: { ownership_percent: "ownership_percent", purpose_of_funds: null },
++  deal: {
++    entity_type: "entity_type", industry: "industry", state: "state", business_started_on: "started", months_in_business: "started",
++    monthly_revenue_stated: "monthly_sales", existing_advances: "existing_advances", credit_range_stated: "credit_range", amount_requested: "amount",
++    use_of_funds: "use_of_funds", needed_by: "needed_by", product: "kind",
++  },
++};
++
++/** The input name of a client's own field asked on the form, and the key its refusal is marked under: "deal-custom.lead_source". */
++export const askedName = (record: StaffRecord, key: string) => `${record}-custom.${key}`;
++
++/** The form's key for a refusal of a record's custom field (the actions' `custom.<key>`): the question that fills it, else the asked input. */
++export const customErrorKey = (record: StaffRecord, key: string): string => (Object.hasOwn(FILLED[record], key) && FILLED[record][key]) || askedName(record, key);
++
++/** C453: the client's own required fields of each record that the form does not fill itself: the form asks them. */
++export function askedFields(fields: StaffFields): StaffFields {
++  const asked = (record: StaffRecord) => fields[record].filter((d) => d.required && !Object.hasOwn(FILLED[record], d.key));
++  return { company: asked("company"), contact: asked("contact"), deal: asked("deal") };
++}
++
++/**
++ * C453: each record's custom values, what the form fills and then the asked fields' answers (only theirs), checked as the actions check
++ * them (validateCustom, every definition of the record) before anything is saved, so no refusal comes after the company is made. Each
++ * refusal is keyed by the field it belongs to. The values go to the actions as typed; they convert them.
++ */
++export function staffCustom(
++  fields: StaffFields,
++  records: Ok,
++  typed: Record<StaffRecord, Record<string, unknown>>,
++): { ok: true; company: Record<string, unknown>; contact: Record<string, unknown>; deal: Record<string, unknown> } | { ok: false; fieldErrors: Record<string, string> } {
++  const asked = askedFields(fields);
++  const answers = (record: StaffRecord) => Object.fromEntries(asked[record].flatMap((d) => (Object.hasOwn(typed[record], d.key) ? [[d.key, typed[record][d.key]]] : [])));
++  const values = { company: answers("company"), contact: { ...records.contact.custom, ...answers("contact") }, deal: { ...records.deal.custom, ...answers("deal") } };
++  const fieldErrors: Record<string, string> = {};
++  for (const record of ["company", "contact", "deal"] as const) {
++    const checked = validateCustom(fields[record], values[record]);
++    if (!checked.ok) for (const [key, message] of Object.entries(checked.errors)) fieldErrors[customErrorKey(record, key)] ??= message;
++  }
++  return Object.keys(fieldErrors).length > 0 ? { ok: false, fieldErrors } : { ok: true, ...values };
++}
+diff --git a/src/components/funding/hq-panels.tsx b/src/components/funding/hq-panels.tsx
+index 7561ca9e..3f261337 100644
+--- a/src/components/funding/hq-panels.tsx
++++ b/src/components/funding/hq-panels.tsx
+@@ -2,13 +2,13 @@ import { ArrowUpRight } from "lucide-react";
+ import Link from "next/link";
+ import { DataList } from "@/components/ui/data-list";
+ import { formatCount, plural } from "@/lib/format";
+-import { FEES_COLLECTED_LABEL, type fundingTiles, type scorecardRows } from "@/lib/funding/hq";
++import { FEES_COLLECTED_LABEL, type fundingTiles } from "@/lib/funding/hq";
+ import { usd } from "@/lib/proposals/figure";
+ import { vaultActor } from "@/lib/vault/files";
+ 
+-// The panels of a funding client's Funding HQ (Funding Task 29, spec §9.3; Task 98-3a). Server components only: they render words, and no
+-// row they are given reaches the browser as data. Facts only: every figure says what it counts, and an empty one is named on a "Nothing yet"
+-// line.
++// The panels of a funding client's Funding HQ (Funding Task 29, spec §9.3; Task 98-3a), kept for a client whose plan has no lender hub
++// (F1-9: with the hub the page is the route, src/components/funding/hq/*). Server components only: they render words, and no row they are
++// given reaches the browser as data. Facts only: every figure says what it counts, and an empty one is named on a "Nothing yet" line.
+ 
+ export type MoneyFigures = {
+   fees_invoiced_cents: number;
+@@ -148,54 +148,6 @@ export function FundedFiles({ clientId, files }: { clientId: number; files: Fund
+   );
+ }
+ 
+-type ScoreRow = ReturnType<typeof scorecardRows>[number];
+-const nowrap = "whitespace-nowrap";
+-
+-// The lender scorecard (spec §9.3): its components side by side, never a combined score. A data list (Task 98-3a, audit S1): a table on a
+-// wide screen that fits 1440 px, stacked rows on a phone. A lender with no submissions in the period says so once, across its row.
+-export function LenderScorecard({ clientId, rows, period }: { clientId: number; rows: ScoreRow[]; period: string }) {
+-  return (
+-    <section id="lenders" aria-labelledby="lenders-heading" className="flex min-w-0 flex-col gap-3">
+-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+-        <h2 id="lenders-heading" className="section-title">Lenders</h2>
+-        <p className="meta">Submissions sent {period}. Rates leave out withdrawn ones; days are medians.</p>
+-      </div>
+-      {rows.length === 0 ? (
+-        <p className="card meta px-5 py-4">No lender to show yet.</p>
+-      ) : (
+-        <DataList
+-          caption={`Lender scorecard, submissions sent ${period}`}
+-          rows={rows}
+-          rowKey={(r) => r.lenderId}
+-          span={(r) => (r.quiet ? "No submissions in this period." : null)}
+-          columns={[
+-            {
+-              header: "Lender",
+-              phone: "title",
+-              className: "md:min-w-72", // the status words on two lines at most (98-3 review m7)
+-              cell: (r) => (
+-                <span className="flex flex-col">
+-                  <Link href={`/clients/${clientId}/funding/lenders/${r.lenderId}`} className="row-link">{r.name}</Link>
+-                  <span className="text-[0.8125rem] leading-5 font-normal text-muted-foreground">{r.status}</span>
+-                </span>
+-              ),
+-            },
+-            { header: "Sent", phone: "meta", num: true, cell: (r) => r.submitted, unit: "sent" },
+-            { header: "Approved", phone: "meta", className: nowrap, cell: (r) => r.approvalRate, unit: "approved" },
+-            { header: "Offers", phone: "hide", className: nowrap, cell: (r) => r.offerRate },
+-            { header: "Funded", phone: "meta", className: nowrap, cell: (r) => r.fundedRate, unit: "funded" },
+-            { header: "Withdrawn", phone: "hide", num: true, wrapHeader: true, cell: (r) => r.withdrawn },
+-            { header: "Days to decision", phone: "hide", wrapHeader: true, cell: (r) => r.daysToDecision },
+-            { header: "Days to funding", phone: "hide", wrapHeader: true, cell: (r) => r.daysToFunding },
+-            { header: "Conditions per deal", phone: "hide", num: true, wrapHeader: true, cell: (r) => r.stipsPerDeal },
+-            { header: "Decline reasons", phone: "hide", wrapHeader: true, cell: (r) => r.declineReasons },
+-          ]}
+-        />
+-      )}
+-    </section>
+-  );
+-}
+-
+ export type VaultBurst = { key: string; who: string; hour: string; opens: number };
+ 
+ // A burst row as words. A null user is the client's links; a user no longer on the team, or one with no email, reads "Former team member".
+diff --git a/src/components/funding/hq/commissions.tsx b/src/components/funding/hq/commissions.tsx
+new file mode 100644
+index 00000000..11c8eefc
+--- /dev/null
++++ b/src/components/funding/hq/commissions.tsx
+@@ -0,0 +1,88 @@
++import { cn } from "cn";
++import { HQ_WORDS, type LedgerRow } from "@/components/funding/hq/words";
++import { DataList } from "@/components/ui/data-list";
++import { plural } from "@/lib/format";
++
++// "Commissions, promised and paid" (Task F1-9, funding spec §17.2 item 4): money-grant holders only (the page reads funding_hq_money only
++// for them, so nobody else's page or payload carries a figure of it). One row a month by when the files funded: the funded amount; the
++// promised bar over the paid bar on one scale, drawn only (every figure is in its own column beside them); promised and paid in words,
++// with what is an estimate, not stated, late, clawed back or not due. Under the table, the fees still to invoice. A table on a wide
++// screen and stacked rows on a phone (DataList).
++export function Commissions({ rows, fees }: { rows: LedgerRow[]; fees: string }) {
++  return (
++    <section aria-labelledby="hq-money" className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-6 shadow-xs max-md:p-4">
++      <h2 id="hq-money" className="font-heading text-[1.375rem] leading-[1.875rem] font-medium">{HQ_WORDS.money}</h2>
++      <p className="meta">{HQ_WORDS.moneyLead}</p>
++      {rows.length === 0 ? (
++        <p className="text-sm text-muted-foreground">{HQ_WORDS.moneyNone}</p>
++      ) : (
++        <DataList
++          bare
++          caption={HQ_WORDS.moneyCaption}
++          rows={rows}
++          rowKey={(r) => r.month}
++          columns={[
++            {
++              header: "Month",
++              phone: "title",
++              cell: (r) => (
++                <span className="flex flex-col">
++                  {r.label}
++                  {r.note && <span className="text-xs font-normal text-muted-foreground">{r.note}</span>}
++                </span>
++              ),
++            },
++            {
++              header: "Funded",
++              phone: "aside",
++              num: true,
++              cell: (r) => (
++                <span className="flex flex-col items-end">
++                  {r.funded}
++                  <span className="text-xs text-muted-foreground">{plural(r.files, "file")}</span>
++                </span>
++              ),
++            },
++            {
++              header: <span className="sr-only">Promised and paid, drawn</span>,
++              phone: "below",
++              className: "w-[30%] min-w-28",
++              cell: (r) => (
++                <span aria-hidden="true" className="flex flex-col gap-1 py-1">
++                  <span className="h-1.5 rounded-full bg-flow-line" style={{ width: `${r.bars.promised}%` }} />
++                  <span className="h-1.5 rounded-full bg-success" style={{ width: `${r.bars.paid}%` }} />
++                </span>
++              ),
++            },
++            { header: HQ_WORDS.promised, phone: "meta", num: true, unit: "promised", cell: (r) => <Figure value={r.promised} notes={r.promisedNotes.map((text) => ({ text, late: false }))} /> },
++            { header: HQ_WORDS.paid, phone: "meta", num: true, unit: "paid", cell: (r) => <Figure value={r.paid} notes={r.paidNotes} /> },
++          ]}
++        />
++      )}
++      <p className="meta flex flex-wrap items-center gap-x-4 gap-y-1">
++        <span className="inline-flex items-center gap-1.5">
++          <i aria-hidden="true" className="h-1.5 w-4 rounded-full bg-flow-line" />
++          {HQ_WORDS.promised}
++        </span>
++        <span className="inline-flex items-center gap-1.5">
++          <i aria-hidden="true" className="h-1.5 w-4 rounded-full bg-success" />
++          {HQ_WORDS.paid}
++        </span>
++        <span className="font-medium text-foreground">{fees}</span>
++      </p>
++    </section>
++  );
++}
++
++function Figure({ value, notes }: { value: string; notes: { text: string; late: boolean }[] }) {
++  return (
++    <span className="inline-flex flex-col items-end md:items-end">
++      {value}
++      {notes.map((n) => (
++        <span key={n.text} className={cn("text-xs", n.late ? "font-semibold text-warning" : "font-normal text-muted-foreground")}>
++          {n.text}
++        </span>
++      ))}
++    </span>
++  );
++}
+diff --git a/src/components/funding/hq/header.tsx b/src/components/funding/hq/header.tsx
+new file mode 100644
+index 00000000..751ecf52
+--- /dev/null
++++ b/src/components/funding/hq/header.tsx
+@@ -0,0 +1,52 @@
++import { Plus } from "lucide-react";
++import Link from "next/link";
++import { cn } from "cn";
++import { FilterForm } from "@/components/filter-form";
++import { HQ_WORDS } from "@/components/funding/hq/words";
++import { PageHeader } from "@/components/page-header";
++import { control, SelectField } from "@/components/text-field";
++import { buttonVariants } from "@/components/ui/button";
++import { INTROS } from "@/lib/page-intros";
++
++// Funding HQ's header (Task F1-9, funding spec §17.2 item 1): "Funding HQ", the date and time on the client's calendar, All processors (a
++// GET form: the route, the sentence, the stuck lines and needs you follow the deal owner chosen; the money and the scorecard stay
++// client-wide; the scorecard's period rides along) and New deal, which opens the staff application form (FUND/apply). `team`: null
++// without the lender hub, whose route the owner filter reads, so the filter is not offered there.
++export function HqHeader({ clientId, asOf, owner, team, period }: {
++  clientId: number;
++  asOf: string;
++  owner: string | null;
++  team: { userId: string; email: string }[] | null;
++  period: { from: string; to: string } | null; // only when the address names one
++}) {
++  const base = `/clients/${clientId}/funding`;
++  return (
++    <PageHeader
++      title="Funding HQ"
++      intro={INTROS.fundingHq}
++      meta={asOf}
++      actions={
++        <>
++          {team && (
++            <FilterForm action={base} label="Choose a processor" quiet result={owner ? "Showing one processor's files. The commissions and the scorecard still count every processor's." : ""}>
++              {period && <input type="hidden" name="from" value={period.from} />}
++              {period && <input type="hidden" name="to" value={period.to} />}
++              <SelectField label={HQ_WORDS.processor} id="owner" defaultValue={owner ?? ""} className={`h-9 w-52 max-md:w-full ${control}`}>
++                <option value="">{HQ_WORDS.allProcessors}</option>
++                {/* an address that names someone who has since left the client still says whose files these are */}
++                {owner && !team.some((m) => m.userId === owner) && <option value={owner}>{HQ_WORDS.formerMember}</option>}
++                {team.map((m) => (
++                  <option key={m.userId} value={m.userId}>{m.email}</option>
++                ))}
++              </SelectField>
++            </FilterForm>
++          )}
++          <Link href={`${base}/apply`} className={cn(buttonVariants(), "h-9 self-end max-md:h-11 max-md:w-full")}>
++            <Plus aria-hidden="true" />
++            {HQ_WORDS.newDeal}
++          </Link>
++        </>
++      }
++    />
++  );
++}
+diff --git a/src/components/funding/hq/headline.tsx b/src/components/funding/hq/headline.tsx
+new file mode 100644
+index 00000000..3bb7e5dd
+--- /dev/null
++++ b/src/components/funding/hq/headline.tsx
+@@ -0,0 +1,79 @@
++import { CircleAlert } from "lucide-react";
++import Link from "next/link";
++import { cn } from "cn";
++import { HQ_WORDS, phaseLine } from "@/components/funding/hq/words";
++import { plural } from "@/lib/format";
++import type { Part } from "@/lib/funding/headline";
++import type { HqRoute } from "@/lib/funding/hq";
++import { PHASE_NAMES, PHASES } from "@/lib/funding/phases";
++import { usd } from "@/lib/proposals/figure";
++
++// Funding HQ's headline card (Task F1-9, funding spec §17.2 item 2): the month's sentence (the page's second heading), the facts line, and
++// the route, counted in SQL over every open file (funding_hq_route). Each stop is one link to the deals board at that phase's stages, and
++// names itself for a screen reader ("Phase 2 of 6, Documents, needs you: 5 open files"). A stop with a stuck file needs you: an amber ring
++// with an alert badge and its line in amber words; every other stop is a plain ring with its count. Six across while the card is 42rem
++// wide or more (a container query: a phone, and 200% text, get the list down the card). Server component: words only reach the browser.
++export function HqHeadline({ sentence, facts, route, boardHref }: { sentence: string; facts: Part[][]; route: HqRoute; boardHref: (phase: string) => string }) {
++  return (
++    <section aria-labelledby="hq-headline" className="@container rounded-xl border bg-card px-10 py-8 shadow-sm inset-shadow-edge max-md:px-4 max-md:py-5">
++      <h2 id="hq-headline" className="font-heading text-[3.25rem] leading-[3.625rem] font-medium tracking-[-0.03em] text-balance max-md:text-[2.125rem] max-md:leading-10">
++        {sentence}
++      </h2>
++      <p className="mt-3 max-w-[48rem] text-[1.0625rem] leading-[1.625rem] text-muted-foreground max-md:text-[0.9375rem] max-md:leading-6">
++        {facts.map((parts, i) => (
++          <span key={i}>
++            {i > 0 && " "}
++            {parts.map((p, j) => (p.strong ? <b key={j} className="font-semibold text-foreground tabular-nums">{p.text}</b> : <span key={j}>{p.text}</span>))}
++          </span>
++        ))}
++      </p>
++      <ol aria-label={HQ_WORDS.routeLabel} className="mt-9 grid grid-cols-6 max-md:mt-5 @max-2xl:grid-cols-1">
++        {PHASES.map((key, i) => {
++          const p = route.phases.find((x) => x.phase === key) ?? { phase: key, files: 0, asked_cents: 0, stages: [], stuck: 0, oldest_days: null };
++          const needs = p.stuck > 0;
++          const last = i === PHASES.length - 1;
++          return (
++            <li
++              key={key}
++              className={cn(
++                "relative",
++                // the line to the next stop: across from 42rem, down the card below it
++                !last &&
++                  "before:absolute before:h-0.5 before:bg-border @2xl:before:top-[1.0625rem] @2xl:before:right-0 @2xl:before:left-9 @max-2xl:before:top-9 @max-2xl:before:bottom-0 @max-2xl:before:left-[1.0625rem] @max-2xl:before:h-auto @max-2xl:before:w-0.5",
++              )}
++            >
++              <Link
++                href={boardHref(key)}
++                className="group flex min-h-11 flex-col gap-0.5 rounded-md pr-4 focus-visible:outline-offset-2 @max-2xl:grid @max-2xl:grid-cols-[2.25rem_minmax(0,1fr)] @max-2xl:gap-x-3 @max-2xl:pr-0 @max-2xl:pb-3.5"
++              >
++                <span
++                  aria-hidden="true"
++                  className={cn(
++                    "relative z-[1] mb-2.5 flex size-9 shrink-0 items-center justify-center rounded-full border-2 bg-card font-heading text-base font-semibold @max-2xl:row-span-3 @max-2xl:mb-0",
++                    needs ? "border-warning bg-warning-soft text-warning" : "border-foreground text-foreground",
++                  )}
++                >
++                  {p.files}
++                  {needs && <CircleAlert className="absolute -top-1.5 -right-1.5 size-4 rounded-full bg-card text-warning" strokeWidth={2.5} />}
++                </span>
++                <span className="text-[0.9375rem] leading-[1.375rem] font-semibold group-hover:underline group-hover:underline-offset-4">
++                  {/* one run of words for a screen reader: an sr-only span beside the visible name would read "Documents , needs you" */}
++                  <span className="sr-only">{`Phase ${i + 1} of 6, ${PHASE_NAMES[key]}${needs ? ", needs you" : ""}: ${plural(p.files, "open file")}, `}</span>
++                  <span aria-hidden="true">{PHASE_NAMES[key]}</span>
++                </span>
++                <span className="font-heading text-lg leading-6 font-medium tabular-nums">
++                  {usd(p.asked_cents)}
++                  <span className="sr-only"> asked, </span>
++                </span>
++                <span className={cn("meta flex items-center gap-1", needs && "font-semibold text-warning")}>
++                  {needs && <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />}
++                  {phaseLine(p, route.funded_month.files)}
++                </span>
++              </Link>
++            </li>
++          );
++        })}
++      </ol>
++    </section>
++  );
++}
+diff --git a/src/components/funding/hq/next-lender.tsx b/src/components/funding/hq/next-lender.tsx
+new file mode 100644
+index 00000000..83d63197
+--- /dev/null
++++ b/src/components/funding/hq/next-lender.tsx
+@@ -0,0 +1,58 @@
++"use client";
++
++import { useRouter } from "next/navigation";
++import { useRef, useState } from "react";
++import { AppLink } from "@/components/app-link";
++import { HQ_WORDS } from "@/components/funding/hq/words";
++import { FormError } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { startProgram } from "@/lib/actions/programs";
++import { PROGRAM_WORDS } from "@/lib/funding/lenders";
++
++// "Next lender to join" (Task F1-9, funding spec §17.2 item 7): the first program in Programs' "Open now" group (its entry gates met by the
++// broker profile) whose application is not started, with Start the application (Programs' own action: it tracks the application as a
++// deal and marks the lender as applying) and how many more are open on Programs. MC's "and 4 of this year's declined files fit its stated
++// rules" waits for phase 3 (§17.6 R11). The pressed button goes with the program, so focus moves to the result line.
++export function NextLender({ clientId, program, more }: { clientId: number; program: { id: number; name: string; lender: string } | null; more: number }) {
++  const router = useRouter();
++  const { busy, error, submit } = useSubmit();
++  const [result, setResult] = useState("");
++  const resultRef = useRef<HTMLParagraphElement>(null);
++  const programs = `/clients/${clientId}/funding/programs`;
++
++  async function start(id: number) {
++    setResult("");
++    if (await submit(() => startProgram({ program_id: id }))) {
++      setResult(PROGRAM_WORDS.started);
++      resultRef.current?.focus();
++      router.refresh();
++    }
++  }
++
++  return (
++    <div className="flex flex-col gap-2 border-t pt-4">
++      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
++        {program ? (
++          <p className="min-w-0 flex-1 basis-80 text-[0.9375rem] leading-6">
++            <b className="font-heading text-lg font-medium">{`Next lender to join: ${program.lender}.`}</b> {HQ_WORDS.joinLead}
++          </p>
++        ) : (
++          <p className="meta min-w-0 flex-1 basis-80">{HQ_WORDS.joinNone}</p>
++        )}
++        {program && (
++          <Button type="button" disabled={busy} aria-label={`${HQ_WORDS.join}: ${program.name}`} onClick={() => void start(program.id)} className="max-md:h-11 max-md:w-full">
++            {HQ_WORDS.join}
++          </Button>
++        )}
++        <AppLink href={programs} className="inline-flex min-h-6 items-center text-sm">
++          {more > 0 ? `${more} more on Programs` : "See Programs"}
++        </AppLink>
++      </div>
++      <FormError id="next-lender-error" message={error} />
++      <p ref={resultRef} role="status" tabIndex={-1} className="text-sm empty:sr-only">
++        {result}
++      </p>
++    </div>
++  );
++}
+diff --git a/src/components/funding/hq/renewals.tsx b/src/components/funding/hq/renewals.tsx
+new file mode 100644
+index 00000000..aeb9f7c4
+--- /dev/null
++++ b/src/components/funding/hq/renewals.tsx
+@@ -0,0 +1,43 @@
++import { CalendarClock } from "lucide-react";
++import Link from "next/link";
++import { cn } from "cn";
++import { HQ_WORDS, olderLine, renewalWhen } from "@/components/funding/hq/words";
++import type { HqRoute } from "@/lib/funding/hq";
++
++// "Renewals coming due" (Task F1-9, funding spec §17.2 item 5): the route's renewal checks (from 90 days back to 30 ahead [A], F1-2c's
++// window, soonest first), each the business, when its check is or was due and the lender that funded it, and "and N older" for the checks
++// the route counts but does not list. `id="renewals"` is where the needs-you summary card links (C437). MC's paid-down bar and each lender's
++// renewal mark wait for phase 5 (§17.6 R9).
++export function Renewals({ clientId, route }: { clientId: number; route: HqRoute }) {
++  const { renewals, renewals_older: older } = route.needs;
++  const more = olderLine(older);
++  const moreLine = more && `${more.charAt(0).toUpperCase()}${more.slice(1)}.`; // "And 4 older checks, more than 90 days past due."
++  return (
++    <section id="renewals" aria-labelledby="hq-renewals" className="flex min-w-0 scroll-mt-6 flex-col gap-3 rounded-xl border bg-card p-6 shadow-xs max-md:p-4">
++      <h2 id="hq-renewals" className="font-heading text-[1.375rem] leading-[1.875rem] font-medium">{HQ_WORDS.renewals}</h2>
++      <p className="meta">{HQ_WORDS.renewalsLead}</p>
++      {renewals.length === 0 ? (
++        <p className="text-sm text-muted-foreground">{HQ_WORDS.renewalsEmpty}</p>
++      ) : (
++        <ul className="flex flex-col divide-y">
++          {renewals.map((r) => {
++            const past = r.check_on < route.today;
++            return (
++              <li key={r.opportunity_id} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 py-3 first:pt-0">
++                <Link href={`/clients/${clientId}/opportunities/${r.opportunity_id}`} className="inline-flex min-h-6 items-center font-semibold [overflow-wrap:anywhere] hover:underline hover:underline-offset-4">
++                  {r.name}
++                </Link>
++                <span className={cn("inline-flex items-center gap-1 text-sm", past ? "font-semibold text-warning" : "text-muted-foreground")}>
++                  {past && <CalendarClock aria-hidden="true" className="size-3.5 shrink-0" />}
++                  {renewalWhen(r.check_on, route.today)}
++                </span>
++                <span className="meta col-span-2">{r.lender ? `Funded with ${r.lender}` : "Lender not on record"}</span>
++              </li>
++            );
++          })}
++        </ul>
++      )}
++      {moreLine && <p className="meta">{moreLine}</p>}
++    </section>
++  );
++}
+diff --git a/src/components/funding/hq/scorecard.tsx b/src/components/funding/hq/scorecard.tsx
+new file mode 100644
+index 00000000..8cb3593a
+--- /dev/null
++++ b/src/components/funding/hq/scorecard.tsx
+@@ -0,0 +1,123 @@
++import Link from "next/link";
++import type { ReactNode } from "react";
++import { cn } from "cn";
++import { FilterForm } from "@/components/filter-form";
++import { HQ_WORDS, type ScoreRow } from "@/components/funding/hq/words";
++import { TextField } from "@/components/text-field";
++import { type DataColumn, DataList } from "@/components/ui/data-list";
++
++// "Lender scorecard" (Task F1-9, funding spec §17.2 item 6) with its period (default Jan 1 to today on the client's calendar): per lender,
++// the approval rate with its counts, the median days to a decision and the files funded, never a combined score [S3 §9.3]. The money columns
++// (funded dollars, commission promised, paid, late or short, clawbacks) only when the read gave them, which funding_scorecard does for
++// money-grant holders only: absent, not blank, for everyone else. The period is a GET form (FilterForm: the address keeps it, the chosen
++// processor rides along). `join`: "Next lender to join" under the table (§17.2 item 7).
++export function Scorecard({ clientId, rows, period, from, to, asked, refused, owner, join }: {
++  clientId: number;
++  rows: ScoreRow[];
++  period: string; // "Jan 1 – Nov 9, 2026"
++  from: string;
++  to: string;
++  asked: boolean; // the address names a period
++  refused: boolean;
++  owner: string | null;
++  join: ReactNode;
++}) {
++  const money = rows.some((r) => r.money !== undefined);
++  const base: DataColumn<ScoreRow>[] = [
++    {
++      header: "Lender",
++      phone: "title",
++      className: "md:min-w-56",
++      cell: (r) => (
++        <Link href={`/clients/${clientId}/funding/lenders/${r.lenderId}`} className="row-link">
++          {r.name}
++        </Link>
++      ),
++    },
++    {
++      header: "Approval rate",
++      phone: "meta",
++      cell: (r) => (
++        <span className="inline-flex flex-col">
++          <span className="inline-flex items-center gap-2">
++            {r.rateOf !== null && (
++              <span aria-hidden="true" className="h-1.5 w-14 overflow-hidden rounded-full bg-secondary">
++                <span className="block h-full rounded-full bg-foreground" style={{ width: `${r.ratePercent}%` }} />
++              </span>
++            )}
++            {r.rate}
++          </span>
++          {r.rateOf && <span className="text-xs font-normal text-muted-foreground">{r.rateOf}</span>}
++        </span>
++      ),
++      unit: (r) => (r.rateOf ? "approved" : ""),
++    },
++    { header: "Days to decision", phone: "meta", wrapHeader: true, cell: (r) => r.days, unit: "to a decision" },
++  ];
++  const funded: DataColumn<ScoreRow> = money
++    ? {
++        header: "Funded",
++        phone: "meta",
++        num: true,
++        cell: (r) => (
++          <span className="inline-flex flex-col items-end">
++            {r.money!.funded}
++            <span className="text-xs font-normal text-muted-foreground">{r.funded}</span>
++          </span>
++        ),
++        unit: "funded",
++      }
++    : { header: "Files funded", phone: "meta", wrapHeader: true, cell: (r) => r.funded, unit: "funded" };
++  const moneyColumns: DataColumn<ScoreRow>[] = money
++    ? [
++        { header: "Commission promised", phone: "meta", num: true, wrapHeader: true, cell: (r) => r.money!.promised, unit: "promised" },
++        { header: "Paid", phone: "meta", num: true, cell: (r) => r.money!.paid, unit: "paid" },
++        {
++          header: "Late or short",
++          phone: "meta",
++          num: true,
++          wrapHeader: true,
++          cell: (r) =>
++            r.money!.lateOrShort.length === 0 ? (
++              "None"
++            ) : (
++              <span className="inline-flex flex-col items-end">
++                {r.money!.lateOrShort.map((n) => (
++                  <span key={n.text} className={cn(n.late && "font-semibold text-warning")}>{n.text}</span>
++                ))}
++              </span>
++            ),
++        },
++        { header: "Clawbacks", phone: "meta", num: true, cell: (r) => r.money!.clawbacks, unit: "clawed back" },
++      ]
++    : [];
++  return (
++    <section aria-labelledby="hq-scorecard" className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs max-md:p-4">
++      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
++        <div className="flex min-w-0 flex-col gap-1">
++          <h2 id="hq-scorecard" className="font-heading text-[1.375rem] leading-[1.875rem] font-medium">{HQ_WORDS.scorecard}</h2>
++          <p className="meta">
++            {HQ_WORDS.scorecardLead} <span className="font-medium text-foreground">{period}</span>.
++          </p>
++        </div>
++        <FilterForm
++          action={`/clients/${clientId}/funding`}
++          label="Scorecard period"
++          filtered={asked}
++          result={refused ? HQ_WORDS.periodRefused : ""}
++        >
++          {owner && <input type="hidden" name="owner" value={owner} />}
++          <TextField label={HQ_WORDS.from} id="from" type="date" defaultValue={refused ? "" : from} />
++          <TextField label={HQ_WORDS.to} id="to" type="date" defaultValue={refused ? "" : to} />
++        </FilterForm>
++      </div>
++      {rows.length === 0 ? (
++        <p className="meta">{HQ_WORDS.noLenders}</p>
++      ) : (
++        <DataList bare caption={`${HQ_WORDS.scorecard}, submissions sent ${period}`} rows={rows} rowKey={(r) => r.lenderId} columns={[...base, funded, ...moneyColumns]} />
++      )}
++      {!money && rows.length > 0 && <p className="meta">{HQ_WORDS.moneyHidden}</p>}
++      {join}
++    </section>
++  );
++}
+diff --git a/src/components/funding/hq/words.ts b/src/components/funding/hq/words.ts
+new file mode 100644
+index 00000000..be991210
+--- /dev/null
++++ b/src/components/funding/hq/words.ts
+@@ -0,0 +1,273 @@
++// Funding HQ in words (Task F1-9, funding spec §17.2): the scorecard's period and All processors read from the address, the header's time,
++// the headline's sentence and facts, each stop's line, the commissions by month, the renewals and the scorecard's rows, from the reads F1-2c
++// built (src/lib/funding/hq.ts). Pure. Money is words only where the read gave it: funding_hq_route and funding_scorecard leave the money
++// keys out for a member without the money grant (absent, never null), and so does every function here.
++import { plural } from "@/lib/format";
++import type { Part } from "@/lib/funding/headline";
++import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds } from "@/lib/funding/hq";
++import { dayWords } from "@/lib/funding/lenders";
++import { usd } from "@/lib/proposals/figure";
++import { addDays, cityOf, daysBetween } from "@/lib/time";
++
++// The page's fixed words (each passes the claims check).
++export const HQ_WORDS = {
++  routeLabel: "Open files by phase",
++  processor: "Processor",
++  allProcessors: "All processors",
++  formerMember: "Someone no longer on this client",
++  newDeal: "New deal",
++  needs: "Needs you",
++  money: "Commissions, promised and paid",
++  moneyLead: "By the month the files funded, this year. Promised comes from each lender agreement and stays an estimate until paid.",
++  moneyCaption: "Commissions by the month the files funded",
++  moneyNone: "No file funded this year yet.",
++  promised: "Promised",
++  paid: "Paid",
++  renewals: "Renewals coming due",
++  renewalsLead: "Funded files whose renewal check is due within 30 days, or was due in the last 90.",
++  renewalsEmpty: "No renewal check is due in the next 30 days.",
++  scorecard: "Lender scorecard",
++  scorecardLead: "Submissions sent in the period. Each part on its own, never one combined score.",
++  from: "From",
++  to: "To",
++  periodRefused: "Those dates could not be read as a period, so the scorecard shows Jan 1 to today.",
++  noLenders: "No lender to show yet. Lenders you add show here.",
++  moneyHidden: "Commission columns show only to people with money access.",
++  joinLead: "Its entry gates match your broker profile.",
++  join: "Start the application",
++  joinNone: "No program is open to you now. Programs says what each one still needs.",
++  noHub: "The route, the commissions and the lender scorecard come with the lender hub, which is not on this client's plan.",
++} as const;
++
++// ---------------------------------------------------------------- the address
++
++const DAY = /^\d{4}-\d{2}-\d{2}$/;
++// a real calendar day: "2025-02-30" rolls over to March, "2025-13-01" is no date at all
++function isDay(text: string): boolean {
++  const day = new Date(`${text}T00:00:00Z`);
++  return DAY.test(text) && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
++}
++const MAX_PERIOD_DAYS = 3_660; // the reads' own cap (private.funding_hq_period)
++
++/** The scorecard's period from the address: Jan 1 to today when none is given; one the reads would refuse falls back to that and says so. */
++export function hqPeriod(from: string | undefined, to: string | undefined, today: string): { from: string; to: string; refused: boolean } {
++  const fallback = { from: `${today.slice(0, 4)}-01-01`, to: today };
++  if (!from && !to) return { ...fallback, refused: false };
++  if (from && to && isDay(from) && isDay(to) && from <= to && daysBetween(from, to) <= MAX_PERIOD_DAYS) return { from, to, refused: false };
++  return { ...fallback, refused: true };
++}
++
++const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++/** All processors' choice from the address: a user id, else nobody (every owner). */
++export const hqOwner = (raw: string | undefined): string | null => (raw && UUID.test(raw) ? raw : null);
++
++const shortDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
++/** "Jan 1 – Nov 9, 2026"; the year on both ends when they differ. */
++export function periodWords({ from, to }: { from: string; to: string }): string {
++  return from.slice(0, 4) === to.slice(0, 4) ? `${shortDay.format(new Date(from))} – ${dayWords(to)}` : `${dayWords(from)} – ${dayWords(to)}`;
++}
++
++// ---------------------------------------------------------------- the header and the headline card
++
++/** "Nov 6, 2026, 9:40 AM · New York time": now on the client's calendar and clock. */
++export const asOfWords = (now: Date, timeZone: string): string =>
++  `${new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone }).format(now)} · ${cityOf(timeZone)} time`;
++
++const monthFormat = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
++const monthName = (yearMonth: string) => monthFormat.format(new Date(`${yearMonth.slice(0, 7)}-01T12:00:00Z`));
++
++/** The month in one sentence (§17.2 item 2, R8): dollars for money-grant holders, a count for everyone else. */
++export function headlineSentence(route: HqRoute): string {
++  const { files, cents } = route.funded_month;
++  const month = monthName(route.today);
++  if (files === 0) return `Nothing funded yet in ${month}.`;
++  return cents !== undefined && cents > 0 ? `${usd(cents)} funded so far in ${month}.` : `${plural(files, "file")} funded so far in ${month}.`;
++}
++
++const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
++
++/**
++ * The facts line, from the route only, a part with no data left out: the open files and the dollars asked; the oldest stuck file (C437:
++ * "has sat N days in <stage>" only when the stage is among its reasons, else the needs-you card's words for its first reason); the newest
++ * late commission, which the route gives money-grant holders only.
++ */
++export function headlineFacts(clientId: number, route: HqRoute): Part[][] {
++  const { files, asked_cents: asked } = route.open;
++  const lines: Part[][] = [
++    files === 0
++      ? [{ text: "No files are open." }]
++      : [
++          { text: plural(files, "file"), strong: true },
++          { text: ` ${files === 1 ? "is" : "are"} open` },
++          ...(asked > 0 ? [{ text: " with " }, { text: usd(asked), strong: true as const }, { text: " asked" }] : []),
++          { text: "." },
++        ],
++  ];
++  const oldest = route.stuck.oldest;
++  if (oldest) {
++    const lead = route.stuck.files === 1 ? "One" : `${route.stuck.files} are stuck. The oldest`;
++    if (oldest.reasons.includes("stage") && oldest.days !== null) {
++      lines.push([{ text: `${lead} has sat ${plural(oldest.days, "day")} in ${oldest.stage}.` }]);
++    } else {
++      // the stuck card's sentence leads with its reasons, joined by ". " (hqNeeds); its first is the one to say here
++      const card = hqNeeds(clientId, route).find((item) => item.kind === "funding_stuck");
++      const why = card?.sentence.split(". ")[0]?.replace(/\.$/, "");
++      if (why) lines.push([{ text: `${lead} is stuck: ${lowerFirst(why)}.` }]);
++    }
++  }
++  const late = route.late_commissions?.newest;
++  if (late) {
++    lines.push([
++      { text: `${late.lender} owes a ` },
++      { text: usd(late.cents), strong: true },
++      { text: ` commission, late since ${dayWords(addDays(late.late_on, 1))}.` },
++    ]);
++  }
++  return lines;
++}
++
++// A stage's files in a stop's line ("3 new, 2 pre-qualified"); a stage a client added keeps its own name.
++const STAGE_WORDS: Record<string, string> = {
++  new_application: "new",
++  pre_qualified: "pre-qualified",
++  docs_needed: "waiting on documents",
++  docs_complete: "documents in",
++  in_review: "in review",
++  readiness_review: "in review",
++  matching: "matching",
++  submitted: "sent",
++  soft_pull_shopping: "shopping",
++  client_confirmed: "confirmed",
++  applied: "applied",
++  decisions_in: "choosing",
++  offer_accepted: "accepted",
++  closing: "closing",
++};
++
++/**
++ * A stop's line on the route (MC: "3 new, 2 pre-qualified" · "1 stuck, 9 days" · "oldest 3 days" · "1 closing; 3 funded this month"): its
++ * stuck files and the most days a file has sat in its stage; else its stages' files when it spans more than one; else its oldest file. Funded
++ * adds this month's funded files (the route's funded_month, so it follows All processors too).
++ */
++export function phaseLine(p: HqRoute["phases"][number], fundedThisMonth: number): string {
++  const stages = () => p.stages.map((s) => `${s.files} ${STAGE_WORDS[s.key] ?? lowerFirst(s.name)}`).join(", ");
++  const line =
++    p.files === 0
++      ? "None open"
++      : p.stuck > 0
++        ? `${p.stuck} stuck${p.oldest_days === null ? "" : `, ${plural(p.oldest_days, "day")}`}`
++        : p.stages.length > 1 || p.phase === "funded" || p.oldest_days === 0
++          ? stages()
++          : p.oldest_days === null
++            ? plural(p.files, "file")
++            : `oldest ${plural(p.oldest_days, "day")}`;
++  return p.phase === "funded" ? `${line}; ${fundedThisMonth} funded this month` : line;
++}
++
++// ---------------------------------------------------------------- commissions, promised and paid (money grant)
++
++export type LedgerRow = {
++  month: string; // YYYY-MM
++  label: string; // "November", or "December 2025" when the period spans two years
++  note: string | null; // "so far" for the current month
++  funded: string;
++  files: number;
++  promised: string;
++  promisedNotes: string[];
++  paid: string;
++  paidNotes: { text: string; late: boolean }[];
++  bars: { promised: number; paid: number }; // widths in % of the largest figure of the period
++};
++
++/**
++ * One row a month (§17.2 item 4): funded; promised, an estimate until paid, "not stated" where an agreement states none; paid, and what is
++ * late, clawed back or not due. The months before the first with a file or a figure are left out (none at all: no rows), so January's
++ * zeros do not fill November's table; an empty month after it stays, as a month with nothing funded.
++ */
++export function ledgerRows(money: HqMoney, today: string): LedgerRow[] {
++  const empty = (m: HqMoney["months"][number]) =>
++    m.files === 0 && m.promised_cents === 0 && m.not_stated === 0 && m.paid_cents === 0 && m.late_cents === 0 && m.clawback_cents === 0 && m.not_due_cents === 0;
++  const first = money.months.findIndex((m) => !empty(m));
++  const months = first === -1 ? [] : money.months.slice(first);
++  const years = new Set(months.map((m) => m.month.slice(0, 4)));
++  const top = Math.max(0, ...months.flatMap((m) => [m.promised_cents, m.paid_cents]));
++  const width = (cents: number) => (top === 0 ? 0 : Math.round((100 * cents) / top));
++  return months.map((m) => {
++    const unstatedOnly = m.promised_cents === 0 && m.not_stated > 0;
++    const paidNotes = [
++      ...(m.promised_cents > 0 && m.paid_cents >= m.promised_cents && m.late_cents === 0 && m.clawback_cents === 0 ? [{ text: "all", late: false }] : []),
++      ...(m.clawback_cents > 0 ? [{ text: `${usd(m.clawback_cents)} clawback`, late: false }] : []),
++      ...(m.late_cents > 0 ? [{ text: `${usd(m.late_cents)} late`, late: true }] : []),
++      ...(m.not_due_cents > 0 ? [{ text: `${usd(m.not_due_cents)} not due yet`, late: false }] : []),
++    ];
++    return {
++      month: m.month,
++      label: years.size > 1 ? `${monthName(m.month)} ${m.month.slice(0, 4)}` : monthName(m.month),
++      note: m.month === today.slice(0, 7) ? "so far" : null,
++      funded: usd(m.funded_cents),
++      files: m.files,
++      promised: unstatedOnly ? "Not stated" : usd(m.promised_cents),
++      promisedNotes: unstatedOnly ? [] : [...(m.promised_cents > m.paid_cents ? ["estimate"] : []), ...(m.not_stated > 0 ? [`${m.not_stated} not stated`] : [])],
++      paid: usd(m.paid_cents),
++      paidNotes,
++      bars: { promised: width(m.promised_cents), paid: width(m.paid_cents) },
++    };
++  });
++}
++
++/** "Fees to invoice from January: $4,275": the fee lines of the period's funded files still To invoice. */
++export const feesLine = (money: HqMoney, from: string): string =>
++  `Fees to invoice from ${monthName(from)}: ${money.to_invoice.files === 0 ? "none" : usd(money.to_invoice.cents)}`;
++
++// ---------------------------------------------------------------- renewals coming due
++
++/** "Check Nov 10, 2026", or "Check was due Nov 3, 2026" once the day has passed. */
++export const renewalWhen = (checkOn: string, today: string): string => (checkOn < today ? `Check was due ${dayWords(checkOn)}` : `Check ${dayWords(checkOn)}`);
++
++/** The checks the route counts but does not list (more than 90 days past due [A], F1-2c's window). */
++export const olderLine = (n: number): string | null => (n === 0 ? null : `and ${plural(n, "older check")}, more than 90 days past due`);
++
++// ---------------------------------------------------------------- the lender scorecard
++
++export type ScoreRow = {
++  lenderId: number;
++  name: string;
++  rate: string; // "63%", or "No submissions"
++  rateOf: string | null; // "15 of 24"
++  ratePercent: number;
++  days: string; // the median days from sent to the lender's decision
++  funded: string; // "11 files"
++  money?: { funded: string; promised: string; paid: string; lateOrShort: { text: string; late: boolean }[]; clawbacks: string };
++};
++
++/** The scorecard's rows (§17.2 item 6): components only, never a combined score; `money` only where the read gave the money keys. */
++export function scoreRows(card: HqScorecard): ScoreRow[] {
++  return card.lenders.map((l) => {
++    const percent = l.sent === 0 ? 0 : Math.round((100 * l.approved) / l.sent);
++    const median = l.median_days_to_decision;
++    const row: ScoreRow = {
++      lenderId: l.lender_id,
++      name: l.name,
++      rate: l.sent === 0 ? "No submissions" : `${percent}%`,
++      rateOf: l.sent === 0 ? null : `${l.approved} of ${l.sent}`,
++      ratePercent: percent,
++      days: median === null ? "No decisions yet" : `${+median.toFixed(1)} ${median === 1 ? "day" : "days"}`,
++      funded: l.funded_files === 0 ? "None" : plural(l.funded_files, "file"),
++    };
++    if (l.funded_cents === undefined) return row;
++    const promised = l.promised_cents ?? 0;
++    return {
++      ...row,
++      money: {
++        funded: usd(l.funded_cents),
++        promised: promised === 0 && (l.not_stated ?? 0) > 0 ? "Not stated" : usd(promised),
++        paid: usd(l.paid_cents ?? 0),
++        lateOrShort: [
++          ...((l.late_cents ?? 0) > 0 ? [{ text: `${usd(l.late_cents!)} late`, late: true }] : []),
++          ...((l.short_cents ?? 0) > 0 ? [{ text: `${usd(l.short_cents!)} short`, late: true }] : []),
++        ],
++        clawbacks: (l.clawback_cents ?? 0) > 0 ? usd(l.clawback_cents!) : "None",
++      },
++    };
++  });
++}
+diff --git a/tests/e2e/funding-hq.spec.ts b/tests/e2e/funding-hq.spec.ts
+index 2e0ce42d..df14885c 100644
+--- a/tests/e2e/funding-hq.spec.ts
++++ b/tests/e2e/funding-hq.spec.ts
+@@ -1,12 +1,16 @@
++import { mkdirSync } from "node:fs";
+ import { expect, type Locator, type Page, test } from "@playwright/test";
+ import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
+-import { FEES_COLLECTED_LABEL } from "../../src/lib/funding/hq";
++import { INTAKE_WORDS } from "../../src/lib/funding/intake";
+ import { MONEY_WORDS } from "../../src/lib/funding/money";
+ import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
+ import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
+ import { LINK_COPY } from "../../src/lib/funding/templates";
+ import { localDate } from "../../src/lib/time";
+-import { axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMarkFunded, openMore, openMoveForm, openPhase, PDF, phase } from "./helpers";
++import {
++  axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMarkFunded, openMore, openMoveForm, openPhase,
++  PAGE_LOAD_MS, PDF, phase,
++} from "./helpers";
+ import {
+   assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal,
+   seedFundingLenders, signedUp, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
+@@ -19,6 +23,10 @@ import {
+ // the package check, the disclosure opened before the choice (FR48), the client's choice before the lender's acceptance (FR47), accepted
+ // before funded (FR46b) and the funded figures locked once marked (FR50). The authorizations are removed as the superuser before the
+ // client is (FR26); no step sets a legal hold (FR22).
++// F1-9 (funding spec §17.2, rewritten): Funding HQ as a route on F1-2c's reads: the month's sentence (dollars for a money holder, a count
++// for everyone else), the facts and each stop's line, All processors, the needs-you cards (the stuck file the one Agency HQ names),
++// commissions by month and the scorecard's money columns hidden without the grant (absent from the HTML and the RSC payload), the
++// scorecard's period, New deal to the staff form with a client's own required field (C453), and the page at 390 px, 200% text and axe.
+ const CLIENT = "E2E Funding HQ";
+ const CREDIT = "E2E Funding HQ Credit";
+ const PLAIN = "E2E Funding HQ Plain";
+@@ -33,10 +41,11 @@ const TEXTS = { e_records: { title: "Electronic records", body: "I agree to get
+ const KINDS = ["e_records", "data_sharing", "credit_pull", "application", "fee_terms"] as const;
+ // FX-0 (FR59): the fee consent names the fee, which only a money holder sets: S asks for the other four, Dave for the fee terms
+ const STAFF_KINDS = KINDS.filter((kind) => kind !== "fee_terms");
+-// money a staff member without the grant must never receive, as words or as data (FR49, carry 2)
++// money a staff member without the grant must never receive, as words or as data (FR49, carry 2; F1-9: the funded dollars, the commissions
++// by month, the fees to invoice, the scorecard's money columns and the late commission, as words or as the reads' keys)
+ const MONEY_MARKERS = [
+-  "Fees invoiced", FEES_COLLECTED_LABEL, "Fees outstanding", "Commissions expected", "Commissions received", "Commissions late", "$5,000", "fees_outstanding_cents",
+-  "commissions_expected_cents", "hasFees",
++  "Commissions, promised and paid", "Fees to invoice", "Commission promised", "$50,000", "$5,000", "funded_cents", "promised_cents", "paid_cents", "late_commissions",
++  "to_invoice", "owes a",
+ ];
+ // the vault alert line's own words (Funding HQ's Needs you), which a staff member without the vault power must never receive
+ const VAULT_MARKERS = ["Vault alert", "21 vault opens", "More than 20 in one hour is flagged"];
+@@ -45,7 +54,25 @@ let creditId = 0;
+ let plainId = 0;
+ let dealId = 0;
+ let lenderId = 0;
++let stalledId = 0;
+ let today = "";
++const FIELD_CO = "Fieldcheck Bakery LLC";
++// F1-9's screenshots: the ledger's design record, never staged
++const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-9";
++async function shot(page: Page, name: string) {
++  mkdirSync(SHOTS, { recursive: true });
++  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
++const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
++// "November": the month of the client's today (America/Chicago)
++const monthName = () => new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(new Date(`${today.slice(0, 7)}-01T12:00:00Z`));
++const businessFunding = () => localQuery<{ id: number }>(`select id from public.pipelines where client_id = ${clientId} and key = 'business_funding'`)[0]!.id;
++const userId = (email: string) => localQuery<{ id: string }>(`select id::text from auth.users where email = '${email}'`)[0]!.id;
++// F1-9: the headline card (the month's sentence is its heading), a stop of the route, and a lender's row of the scorecard
++const headline = (page: Page) => page.getByRole("region", { name: /funded (so far|yet) in/ });
++const stop = (page: Page, phaseName: string) => page.getByRole("list", { name: "Open files by phase" }).getByRole("link", { name: new RegExp(`^Phase \\d of 6, ${phaseName}\\b`) });
++const scoreRow = (page: Page, lender: string) =>
++  page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${lender.replace(/[()]/g, "\\$&")}`) }) });
+ 
+ async function open(who: keyof typeof emails, path: string) {
+   const page = pages[who]!;
+@@ -67,7 +94,6 @@ const sentItem = (page: Page, status: string) =>
+     .filter({ has: page.getByText(new RegExp(`^${status} ·`)) });
+ const block = (page: Page, item: ReturnType<typeof sentItem>, summary: string) =>
+   item.locator("details", { has: page.locator("summary", { hasText: new RegExp(`^${summary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+-const tile = (page: Page, name: string) => page.getByRole("region", { name: "Numbers" }).getByRole("link", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\$]/g, "\\$&")}\\. `) });
+ 
+ async function openRows(page: Page) {
+   const closed = lenders(page).locator("details:not([open])", { has: page.locator("summary", { hasText: /^(Answer, conditions, withdraw|Send the package)$/ }) });
+@@ -123,7 +149,7 @@ test.describe.serial("Funding HQ", () => {
+     for (const email of Object.values(emails)) await deleteUserByEmail(email);
+   });
+ 
+-  test("Dave's path: application, link upload and authorizations, matching, package, submission, offer with its disclosure, funded, and the HQ tiles", async ({
++  test("Dave's path: application, link upload and authorizations, matching, package, submission, offer with its disclosure, funded, and Funding HQ's sentence, commissions and scorecard", async ({
+     browser,
+   }) => {
+     test.setTimeout(5 * 60_000);
+@@ -336,38 +362,35 @@ test.describe.serial("Funding HQ", () => {
+     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
+     await expect(nav.getByRole("link", { name: "Funding HQ", exact: true })).toHaveAttribute("aria-current", "page");
+     await hydrated(page);
+-    await expect(tile(page, "Funded this month $50,000")).toHaveAttribute("href", `${hqPath()}#funded`);
+-    await expect(tile(page, "Fees outstanding $5,000")).toBeVisible();
+-    await expect(tile(page, "Funded this year $50,000")).toBeVisible();
+-    await expect(tile(page, "Complete documents within 7 days, links made this month 1 of 1")).toBeVisible();
+-    // Task 98-3a: at most four full-size tiles; the fifth figure is on the small Also line, still a link named by its figure; a 0 (fees
+-    // invoiced this month, though a fee exists) is named on the Nothing yet line, never a $0 tile
+-    const numbers = page.getByRole("region", { name: "Numbers" });
+-    await expect(numbers.locator('[data-slot="tile"]')).toHaveCount(4);
+-    await expect(tile(page, "Median days from application to funded, this year Same day")).toBeVisible();
+-    await expect(numbers.getByRole("link", { name: /^Fees invoiced/ })).toHaveCount(0);
+-    await expect(numbers.getByText(/^Nothing yet: /)).toContainText("Fees invoiced, this month");
+-    expect(await numbers.innerText()).not.toMatch(/\$0(?![\d,.])/);
+-    const fundedFile = page.getByRole("table", { name: "Files funded this year" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: DEAL }) });
+-    await expect(fundedFile.getByRole("link", { name: DEAL })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${dealId}`);
+-    await expect(fundedFile).toContainText("$50,000");
++    // F1-9 (§17.2): the month in one sentence, in dollars for a money holder; the funded file is no longer open, so the route counts none
++    await expect(page.getByRole("heading", { level: 2, name: `$50,000 funded so far in ${monthName()}.` })).toBeVisible();
++    await expect(headline(page)).toContainText("No files are open.");
++    await expect(stop(page, "Funded")).toContainText("None open; 1 funded this month");
++    await expect(stop(page, "Funded")).toHaveAttribute("href", `/clients/${clientId}/pipelines?pipeline=${businessFunding()}&phase=funded`);
++    // commissions by the month the file funded, and the fee still to invoice (10% of the net disbursed)
++    const ledger = page.getByRole("table", { name: /^Commissions by the month the files funded/ });
++    await expect(ledger.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${monthName()}`) }) })).toContainText("$50,000");
++    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("Fees to invoice from January: $5,000");
++    // the scorecard: components only, the money columns for a money holder
++    const example = scoreRow(page, EXAMPLE);
++    await expect(example).toContainText("100%");
++    await expect(example).toContainText("1 of 1");
++    await expect(example).toContainText("$50,000");
++    await expect(example).toContainText("1 file");
++    await expect(page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toBeVisible();
+     await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: /^Open the file/ })).toHaveCount(0); // no file is stuck
+-    const scorecard = page.getByRole("table", { name: /^Lender scorecard/ });
+-    const example = scorecard.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${EXAMPLE.replace(/[()]/g, "\\$&")}`) }) });
+-    await expect(example.getByRole("rowheader")).toHaveText(`${EXAMPLE}Active`);
+-    await expect(example.getByRole("cell")).toHaveText(["1", "1 of 1 (100%)", "1 of 1 (100%)", "1 of 1 (100%)", "0", "0 days", "0 days", "0", "none"], { useInnerText: true });
+     await axe(page);
+   });
+ 
+-  test("staff without the money grant sees no money tiles, and the Agency HQ shows Funding files stuck", async () => {
++  test("staff without the money grant: counts, never dollars; the stuck file is the one Agency HQ names, with the same reason", async () => {
+     // a file 10 days in Docs Needed, and a burst of 21 vault opens by Dave this hour (as the superuser: the log is append-only)
+-    const stalled = await seedDeal(clientId, {
++    stalledId = await seedDeal(clientId, {
+       name: STALLED, stageKey: "docs_needed", pipelineKey: "business_funding", company: "Acme Bakery Two LLC", contactFirst: "Robin", contactLast: "Slow",
+       ownerEmail: emails.owner, custom: {},
+     });
+     // noon on the Chicago calendar day 10 days back, so a daylight-saving change cannot make the gap 9 or 11 days
+     localQuery(
+-      `update public.opportunities set created_at = ((now() at time zone 'America/Chicago')::date - 10 + time '12:00') at time zone 'America/Chicago' where id = ${stalled} returning id`,
++      `update public.opportunities set created_at = ((now() at time zone 'America/Chicago')::date - 10 + time '12:00') at time zone 'America/Chicago' where id = ${stalledId} returning id`,
+     );
+     localQuery(
+       `insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason) select ${clientId}, u.id, 'document', 1, 'download', 'review' from auth.users u cross join generate_series(1, 21) where u.email = '${emails.owner}' returning id`,
+@@ -375,37 +398,147 @@ test.describe.serial("Funding HQ", () => {
+ 
+     const staff = await open("staff", hqPath());
+     await expect(staff.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
+-    await expect(tile(staff, "Funded this month $50,000")).toBeVisible(); // the files' own figures, which every member reads
+-    await expect(staff.getByRole("region", { name: "Numbers" }).getByRole("link")).toHaveCount(4);
+-    // Task 98-3a: the stuck file is a line of Needs you, first on the page, with one button to the file
++    // the sentence counts for a member without the money grant; the facts name the stuck file's days in its stage (C437)
++    await expect(staff.getByRole("heading", { level: 2, name: `1 file funded so far in ${monthName()}.` })).toBeVisible();
++    await expect(headline(staff)).toContainText("1 file is open. One has sat 10 days in Docs Needed.");
++    await expect(stop(staff, "Documents")).toContainText("1 stuck, 10 days");
++    await expect(stop(staff, "Documents")).toHaveAccessibleName(/^Phase 2 of 6, Documents, needs you: 1 open file/);
++    // the stuck file is a card of Needs you, with one button to the file
+     const needs = staff.getByRole("region", { name: /^Needs you/ });
+     const stuck = needs.getByRole("listitem").filter({ hasText: STALLED });
+-    await expect(stuck).toContainText("10 days in Docs Needed");
+-    await expect(stuck.getByRole("link", { name: `Open the file: Docs Needed, ${STALLED}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalled}`);
++    await expect(stuck).toContainText("10 days in Docs Needed.");
++    await expect(stuck.getByRole("link", { name: `Open the file: Docs Needed, ${STALLED}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalledId}`);
+     await expect(needs.getByText("Vault alert", { exact: true })).toHaveCount(0);
+-    // carry 2: no money in the HTML or in the RSC payload, as Task 27's review probe read them
++    // no money section, and the scorecard without its money columns (absent, not blank)
++    await expect(staff.getByRole("region", { name: "Commissions, promised and paid" })).toHaveCount(0);
++    await expect(staff.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toHaveCount(0);
++    await expect(scoreRow(staff, EXAMPLE)).toContainText("1 file");
++    await shot(staff, "hq-staff-1440");
++    // carry 2: no money in the HTML or in the RSC payload
+     const flight = (page: Page) => page.evaluate(async (url) => (await fetch(url, { headers: { RSC: "1" } })).text(), hqPath());
+     for (const body of [await staff.content(), await flight(staff)]) {
+       expect(body).toContain(STALLED); // the fetch worked
+       for (const marker of MONEY_MARKERS) expect(body, marker).not.toContain(marker);
+-      // the vault alert is the owners' and admins' (98-3 review m4: these markers are the line's own words, so the check can fail)
+       for (const marker of VAULT_MARKERS) expect(body, marker).not.toContain(marker);
+     }
+ 
+     // Dave (positive control): the money and the vault alert, with who, when and how many, and nothing about what was opened
+     const owner = await open("owner", hqPath());
+-    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Fees outstanding", "$5,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
++    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Commissions, promised and paid", "$50,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
+     const alert = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Vault alert" });
+     await expect(alert).toContainText(new RegExp(`${emails.owner.replace(/[.]/g, "\\.")}21 vault opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T\\. More than 20 in one hour is flagged\\.`));
+     await expect(alert.getByRole("link", { name: /^Open the vault log/ })).toHaveAttribute("href", `/clients/${clientId}/settings/vault-log`);
++    await shot(owner, "hq-money-1440");
+ 
+-    // the Agency HQ flags the client for staff, who still see no money there
++    // Agency HQ flags the client for staff, who still see no money there, and names the same file with the same reason (§17.2, F1-2c parity)
+     const hq = await open("staff", "/hq");
+     const row = hq.getByRole("row").filter({ has: hq.getByRole("rowheader", { name: CLIENT }) });
+     await expect(row).toContainText("Funding files stuck");
++    await expect(hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: CLIENT }).filter({ hasText: STALLED })).toContainText(`${STALLED}: 10 days in Docs Needed.`);
+     await expect(hq.getByRole("link", { name: /^Monthly recurring revenue/ })).toHaveCount(0);
+   });
+ 
++  test("All processors: one owner's route, sentence, stuck file and needs; the money and the scorecard stay client-wide", async () => {
++    localQuery(`update public.opportunities o set owner_user_id = u.id from auth.users u where u.email = '${emails.staff}' and o.id = ${dealId} returning o.id`); // the funded file is S's; the stalled one Dave's
++    const page = await open("owner", hqPath());
++    const processor = page.getByRole("combobox", { name: "Processor" });
++    await expect(processor).toHaveValue("");
++    await processor.selectOption({ label: emails.staff });
++    await expect(page).toHaveURL(/[?&]owner=[0-9a-f-]{36}/);
++    await expect(page.getByRole("heading", { level: 2, name: `$50,000 funded so far in ${monthName()}.` })).toBeVisible();
++    await expect(headline(page)).toContainText("No files are open.");
++    await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: STALLED })).toHaveCount(0);
++    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("$50,000"); // client-wide
++    await expect(scoreRow(page, EXAMPLE)).toContainText("1 of 1");
++    await shot(page, "hq-money-processor-1440");
++
++    await page.getByRole("combobox", { name: "Processor" }).selectOption({ label: emails.owner });
++    await expect(page.getByRole("heading", { level: 2, name: `Nothing funded yet in ${monthName()}.` })).toBeVisible();
++    await expect(headline(page)).toContainText("1 file is open. One has sat 10 days in Docs Needed.");
++    await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: STALLED })).toBeVisible();
++    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("$50,000"); // still client-wide
++
++    // each stop opens the deals board at that phase's stages
++    await stop(page, "Documents").click();
++    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/pipelines\\?pipeline=${businessFunding()}&phase=documents$`));
++    await expect(page.getByText("Showing the Documents phase", { exact: false })).toBeVisible();
++    await expect(page.getByText(STALLED, { exact: true })).toBeVisible();
++    await expect(page.getByText(DEAL, { exact: true })).toHaveCount(0); // funded: another phase
++
++    // staff, with the processor set too
++    const staff = await open("staff", `${hqPath()}?owner=${userId(emails.owner)}`);
++    await expect(staff.getByRole("heading", { level: 2, name: `Nothing funded yet in ${monthName()}.` })).toBeVisible();
++    await expect(staff.getByRole("combobox", { name: "Processor" })).toHaveValue(userId(emails.owner));
++    await shot(staff, "hq-staff-processor-1440");
++    // an id that is no user id is All processors
++    const odd = await open("owner", `${hqPath()}?owner=not-a-user`);
++    await expect(odd.getByRole("combobox", { name: "Processor" })).toHaveValue("");
++  });
++
++  test("the scorecard's period: Jan 1 to today by default, another period by its dates, a period that cannot be read said so", async () => {
++    const page = await open("owner", hqPath());
++    const card = page.getByRole("region", { name: "Lender scorecard" });
++    await expect(card).toContainText("Jan 1 – ");
++    await card.getByLabel("From").fill("2025-01-01");
++    await card.getByLabel("To", { exact: true }).fill("2025-12-31");
++    await expect(page).toHaveURL(/from=2025-01-01&to=2025-12-31/);
++    await expect(card).toContainText("Jan 1 – Dec 31, 2025");
++    await expect(scoreRow(page, EXAMPLE)).toContainText("No submissions");
++    await page.goto(`${hqPath()}?from=2025-12-31&to=2025-01-01`);
++    await hydrated(page);
++    await expect(page.getByRole("form", { name: "Scorecard period" }).getByRole("status")).toHaveText("Those dates could not be read as a period, so the scorecard shows Jan 1 to today.");
++    await expect(scoreRow(page, EXAMPLE)).toContainText("1 of 1");
++    await axe(page);
++  });
++
++  test("C453: New deal opens the staff form, which asks the client's own required field and saves nothing until it is answered", async () => {
++    localQuery(
++      `insert into public.field_definitions (client_id, object, key, label, type, options, required, position)
++       values (${clientId}, 'opportunity', 'lead_source', 'Lead source', 'dropdown', '["Phone", "Partner"]', true, 999) returning id`,
++    );
++    const page = await open("owner", hqPath());
++    await page.getByRole("link", { name: "New deal" }).click();
++    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/funding/apply$`));
++    await expect(page.getByRole("heading", { level: 1 })).toHaveText("New application");
++    await hydrated(page);
++    await page.getByLabel("First name", { exact: true }).fill("Robin");
++    await page.getByLabel("Last name", { exact: true }).fill("Fieldcheck");
++    await page.getByLabel("Email", { exact: true }).fill("robin.fieldcheck@example.com");
++    await page.getByLabel("Phone", { exact: true }).fill("(312) 555-0145");
++    await page.getByLabel("Share of the business").fill("100");
++    await page.getByLabel("Legal business name").fill(FIELD_CO);
++    await page.getByLabel("Kind of business").selectOption("LLC");
++    await page.getByLabel("Industry", { exact: true }).fill("Bakery");
++    await page.getByLabel("State", { exact: true }).selectOption("IL");
++    await page.getByLabel("Month", { exact: true }).selectOption("01");
++    await page.getByLabel("Year", { exact: true }).fill("2020");
++    await page.getByLabel("Average monthly sales").fill("15,000");
++    await page.getByRole("radio", { name: "No" }).check();
++    await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
++    await page.getByLabel("Amount", { exact: true }).fill("40,000");
++    await page.getByLabel("What the money is for").fill("A new oven");
++    await page.getByLabel("Kind of funding").selectOption("Term loan");
++    await page.getByLabel(INTAKE_WORDS.businessPurpose).check();
++    const source = page.getByLabel("Lead source (required)");
++    await page.getByRole("button", { name: "Save the application" }).click();
++    await expect(source).toHaveAttribute("aria-invalid", "true");
++    await expect(source).toBeFocused();
++    await expect(source).toHaveAccessibleDescription("Required");
++    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.companies where client_id = ${clientId} and name = '${FIELD_CO}'`)).toEqual([{ n: 0 }]);
++    await shot(page, "staff-form-required-field-1440");
++    await axe(page);
++    await source.selectOption("Phone");
++    await page.getByRole("button", { name: "Save the application" }).click();
++    await expect(page).toHaveURL(/\/clients\/\d+\/opportunities\/\d+$/, { timeout: PAGE_LOAD_MS });
++    const made = Number(new URL(page.url()).pathname.split("/").at(-1));
++    expect(
++      localQuery<{ source: string; companies: number }>(
++        `select o.custom ->> 'lead_source' as source, (select count(*)::int from public.companies where client_id = ${clientId} and name = '${FIELD_CO}') as companies from public.opportunities o where o.id = ${made}`,
++      ),
++    ).toEqual([{ source: "Phone", companies: 1 }]);
++    localQuery(`delete from public.field_definitions where client_id = ${clientId} and key = 'lead_source' returning id`);
++  });
++
+   test("Funding HQ is a 404 for any client not on the funding pack, and only funding clients list it", async () => {
+     const page = pages.owner!;
+     for (const id of [creditId, plainId]) expect((await page.goto(`/clients/${id}/funding`))?.status(), `client ${id}`).toBe(404);
+@@ -415,20 +548,43 @@ test.describe.serial("Funding HQ", () => {
+     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Funding HQ" })).toHaveCount(1);
+   });
+ 
+-  test("Funding HQ at 375 px has no sideways scroll and scores no axe violation", async () => {
+-    const page = pages.owner!;
+-    await page.setViewportSize({ width: 375, height: 812 });
+-    await open("owner", hqPath());
+-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
+-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
+-    // Task 98-3a: the scorecard's rows stack on a phone, so its card does not scroll either
+-    const card = page.getByRole("table", { name: /^Lender scorecard/ }).locator("..");
+-    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth), "the scorecard fits its card").toBe(true);
+-    await expect(page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("row").first()).toHaveCSS("display", "flex");
+-    await axe(page);
+-    await page.setViewportSize({ width: 1440, height: 900 });
+-    await open("owner", hqPath());
+-    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth), "the scorecard fits 1440 px without a cut column").toBe(true);
+-    await axe(page);
++  test("at 390 px no sideways scroll, the route down the card and phone actions 44 px; 200% text fits; every control 24 px; axe at 390 and 1440", async () => {
++    test.setTimeout(240_000);
++    for (const who of ["owner", "staff"] as const) {
++      const page = pages[who]!;
++      for (const [suffix, path] of [["", hqPath()], ["-processor", `${hqPath()}?owner=${userId(emails.owner)}`]] as const) {
++        await page.setViewportSize({ width: 390, height: 844 });
++        await open(who, path);
++        await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
++        expect(await fits(page), `${who}${suffix} at 390 px`).toBe(true);
++        // the route is a list down the card
++        const [first, second] = [await stop(page, "Apply").boundingBox(), await stop(page, "Documents").boundingBox()];
++        expect(second!.y, "the stops go down the card").toBeGreaterThanOrEqual(first!.y + first!.height - 1);
++        for (const action of [page.getByRole("link", { name: "New deal" }), page.getByRole("button", { name: /^Start the application/ })]) {
++          if (await action.count()) expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
++        }
++        await shot(page, `hq-${who === "owner" ? "money" : "staff"}${suffix}-390`);
++        if (!suffix) await axe(page);
++      }
++      // 200% text at a 640 px window (a 1280 px window zoomed): the page still fits
++      await page.setViewportSize({ width: 640, height: 800 });
++      await open(who, hqPath());
++      await page.evaluate(() => {
++        document.documentElement.style.fontSize = "200%";
++      });
++      expect(await fits(page), `${who} at 200% text`).toBe(true);
++      if (who === "owner") await shot(page, "hq-money-200-percent");
++      await page.setViewportSize({ width: 1440, height: 900 });
++      await open(who, hqPath());
++      expect(await fits(page), `${who} at 1440 px`).toBe(true);
++      // every control is at least 24 px (WCAG 2.5.8); a link inline in a line of text is the rule's own exception (a deadline's source, a
++      // scorecard row's name, whose row is the target)
++      for (const control of await page.locator("main").locator("a, button, select, input:not([type=hidden])").all()) {
++        if (!(await control.isVisible()) || (await control.evaluate((el) => getComputedStyle(el).display === "inline"))) continue;
++        const box = (await control.boundingBox())!;
++        expect(Math.min(box.width, box.height), await control.evaluate((el) => el.outerHTML.slice(0, 120))).toBeGreaterThanOrEqual(24);
++      }
++      await axe(page);
++    }
+   });
+ });
+diff --git a/tests/e2e/plans.spec.ts b/tests/e2e/plans.spec.ts
+index 82010a8a..49520e32 100644
+--- a/tests/e2e/plans.spec.ts
++++ b/tests/e2e/plans.spec.ts
+@@ -725,7 +725,7 @@ test.describe.serial("plans and entitlements", () => {
+     });
+     await seedDealMoney(lenderClient, dealId, lenderId);
+     const sections = (page: Page) => ({
+-      lenders: page.getByRole("heading", { level: 2, name: "Lenders", exact: true }), // Funding HQ's
++      lenders: page.getByRole("heading", { level: 2, name: "Lender scorecard", exact: true }), // Funding HQ's (F1-9: the route's scorecard)
+       // F1-6a: the deal page is the route; its Lenders phase holds the lender list with the hub, a line without it
+       dealLenders: phase(page, "Lenders").getByText("Only lenders you have joined are listed."),
+       noHub: phase(page, "Lenders").getByText("The lender hub is not on this client’s plan", { exact: false }),
+@@ -763,8 +763,8 @@ test.describe.serial("plans and entitlements", () => {
+     for (const shown of [s.dealLenders, s.markFunded, s.money, s.fee, s.commission]) await expect(shown).toBeVisible();
+     await page.goto(`/clients/${lenderClient}/funding`);
+     for (const shown of [s.lenders, s.upkeep, s.stuck]) await expect(shown).toBeVisible();
+-    // each commission figure is named: a tile or an Also link when it has a value, the Nothing yet line when it is 0 (Task 98-3a)
+-    for (const label of COMMISSION_TILES) await expect(page.getByRole("region", { name: "Numbers" })).toContainText(label);
++    // F1-9: with the hub Funding HQ is the route; an owner holds the money grant, so the commissions by month show
++    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toBeVisible();
+   });
+ 
+   test("without the lender hub an owner marks a funding deal Funded with no lender, and gets its fee line on the deal and in Funding HQ", async ({ page }) => {
+diff --git a/tests/unit/funding/hq-page.test.ts b/tests/unit/funding/hq-page.test.ts
+new file mode 100644
+index 00000000..f6e2a1d4
+--- /dev/null
++++ b/tests/unit/funding/hq-page.test.ts
+@@ -0,0 +1,265 @@
++// Funding HQ's page in words (Task F1-9, funding spec §17.2): the period and the owner read from the address, the header's time, the
++// headline's sentence and facts (C437), each stop's line, the commissions by month, the renewals and the scorecard's rows, from the reads
++// F1-2c built. Money is words only for holders of the money grant: the reads leave its keys out for everyone else, and so do these.
++import { describe, expect, test } from "vitest";
++import {
++  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, olderLine, periodWords, phaseLine, renewalWhen,
++  scoreRows,
++} from "@/components/funding/hq/words";
++import { claimProblems } from "@/lib/funding/claims";
++import type { Part } from "@/lib/funding/headline";
++import type { HqMoney, HqRoute, HqScorecard } from "@/lib/funding/hq";
++
++const TODAY = "2026-11-09";
++const phase = (over: Partial<HqRoute["phases"][number]> & Pick<HqRoute["phases"][number], "phase">): HqRoute["phases"][number] => ({
++  files: 0,
++  asked_cents: 0,
++  stages: [],
++  stuck: 0,
++  oldest_days: null,
++  ...over,
++});
++const ROUTE: HqRoute = {
++  today: TODAY,
++  money: true,
++  open: { files: 20, asked_cents: 132_000_000 },
++  phases: [],
++  funded_month: { files: 3, cents: 14_250_000 },
++  stuck: { files: 1, oldest: { opportunity_id: 11, name: "Mesa Verde Tile", stage: "Docs Needed", phase: "documents", days: 9, reasons: ["stage"] } },
++  late_commissions: {
++    files: 1,
++    newest: { opportunity_id: 12, name: "Coastal Auto Glass", lender: "Lakeshore", cents: 240_000, due_on: "2026-10-30", late_on: "2026-11-05" },
++  },
++  needs: { new_applications: 0, message_fallbacks: 0, broker_address_missing: false, renewals: [], renewals_older: 0 },
++};
++// what the route gives a member without the money grant: no dollars funded, no late commission (absent, never null)
++const STAFF: HqRoute = { ...ROUTE, money: false, funded_month: { files: 3 } };
++delete STAFF.late_commissions;
++const text = (parts: Part[][]) => parts.map((line) => line.map((p) => p.text).join("")).join(" ");
++
++describe("the address: the scorecard's period and All processors", () => {
++  test("no period: Jan 1 to today on the client's calendar", () => {
++    expect(hqPeriod(undefined, undefined, TODAY)).toEqual({ from: "2026-01-01", to: TODAY, refused: false });
++    expect(hqPeriod("", "", TODAY)).toEqual({ from: "2026-01-01", to: TODAY, refused: false });
++  });
++
++  test("a period of real days, in order and at most ten years, is kept", () => {
++    expect(hqPeriod("2025-03-01", "2025-06-30", TODAY)).toEqual({ from: "2025-03-01", to: "2025-06-30", refused: false });
++    expect(hqPeriod("2025-03-01", "2025-03-01", TODAY)).toEqual({ from: "2025-03-01", to: "2025-03-01", refused: false });
++    expect(hqPeriod("2016-01-01", "2026-01-08", TODAY).refused).toBe(false); // 3,660 days, the reads' own cap
++  });
++
++  test("anything else falls back to Jan 1 to today and says so (the reads would refuse it)", () => {
++    const fallback = { from: "2026-01-01", to: TODAY, refused: true };
++    for (const [from, to] of [
++      ["2025-06-30", "2025-03-01"], // out of order
++      ["2025-02-30", "2025-03-01"], // no such day
++      ["2025-3-1", "2025-03-09"], // not YYYY-MM-DD
++      ["2016-01-01", "2026-01-09"], // 3,661 days
++      ["2025-03-01", ""], // one end only
++      ["infinity", "2025-03-01"],
++    ] as const) {
++      expect(hqPeriod(from, to, TODAY), `${from} to ${to}`).toEqual(fallback);
++    }
++  });
++
++  test("the period in words, one year named once", () => {
++    expect(periodWords({ from: "2026-01-01", to: TODAY })).toBe("Jan 1 – Nov 9, 2026");
++    expect(periodWords({ from: "2025-12-01", to: "2026-02-28" })).toBe("Dec 1, 2025 – Feb 28, 2026");
++  });
++
++  test("an owner is a user id or nobody (All processors)", () => {
++    expect(hqOwner("6b3f1c2a-1d4e-4f5a-9b6c-7d8e9f0a1b2c")).toBe("6b3f1c2a-1d4e-4f5a-9b6c-7d8e9f0a1b2c");
++    for (const raw of [undefined, "", "mine", "6b3f1c2a", "6b3f1c2a-1d4e-4f5a-9b6c-7d8e9f0a1b2c'; drop table x"]) expect(hqOwner(raw), String(raw)).toBeNull();
++  });
++});
++
++describe("the header and the headline card", () => {
++  test("the date and time on the client's calendar, with its city", () => {
++    const now = new Date("2026-11-06T14:40:00Z");
++    expect(asOfWords(now, "America/New_York")).toBe("Nov 6, 2026, 9:40 AM · New York time");
++    expect(asOfWords(now, "America/Los_Angeles")).toBe("Nov 6, 2026, 6:40 AM · Los Angeles time");
++  });
++
++  test("the sentence: dollars for money holders, a count for everyone else", () => {
++    expect(headlineSentence(ROUTE)).toBe("$142,500 funded so far in November.");
++    expect(headlineSentence(STAFF)).toBe("3 files funded so far in November.");
++    expect(headlineSentence({ ...STAFF, funded_month: { files: 1 } })).toBe("1 file funded so far in November.");
++    expect(headlineSentence({ ...ROUTE, funded_month: { files: 0, cents: 0 } })).toBe("Nothing funded yet in November.");
++    expect(headlineSentence({ ...STAFF, funded_month: { files: 0 } })).toBe("Nothing funded yet in November.");
++  });
++
++  test("the facts: open files and dollars asked, the oldest stuck file in its stage (C437), the newest late commission", () => {
++    expect(text(headlineFacts(7, ROUTE))).toBe(
++      "20 files are open with $1,320,000 asked. One has sat 9 days in Docs Needed. Lakeshore owes a $2,400 commission, late since Nov 6, 2026.",
++    );
++    const facts = headlineFacts(7, ROUTE);
++    expect(facts[0]!.filter((p) => p.strong).map((p) => p.text)).toEqual(["20 files", "$1,320,000"]);
++  });
++
++  test("C437: 'sat N days' only when the stage is a reason; else that reason's words from the needs-you card", () => {
++    const decision: HqRoute = {
++      ...ROUTE,
++      stuck: { files: 3, oldest: { opportunity_id: 11, name: "Mesa Verde Tile", stage: "Submitted", phase: "lenders", days: 2, reasons: ["no_decision"] } },
++    };
++    expect(text(headlineFacts(7, decision))).toContain("3 are stuck. The oldest is stuck: no lender decision after the follow-up time.");
++    expect(text(headlineFacts(7, decision))).not.toContain("sat");
++    const both: HqRoute = { ...decision, stuck: { files: 2, oldest: { ...decision.stuck.oldest!, days: 12, stage: "Matching", reasons: ["stage", "no_decision"] } } };
++    expect(text(headlineFacts(7, both))).toContain("2 are stuck. The oldest has sat 12 days in Matching.");
++    const one: HqRoute = { ...decision, stuck: { files: 1, oldest: { ...decision.stuck.oldest!, days: null, reasons: ["stip"] } } };
++    expect(text(headlineFacts(7, one))).toContain("One is stuck: a lender condition is overdue.");
++  });
++
++  test("the facts drop what has no data; no commission words without the money grant", () => {
++    expect(text(headlineFacts(7, { ...STAFF, stuck: { files: 0, oldest: null } }))).toBe("20 files are open with $1,320,000 asked.");
++    expect(text(headlineFacts(7, { ...STAFF, open: { files: 1, asked_cents: 0 }, stuck: { files: 0, oldest: null } }))).toBe("1 file is open.");
++    expect(text(headlineFacts(7, { ...STAFF, open: { files: 0, asked_cents: 0 }, stuck: { files: 0, oldest: null } }))).toBe("No files are open.");
++    expect(text(headlineFacts(7, STAFF))).not.toMatch(/commission|owes/);
++    expect(text(headlineFacts(7, { ...ROUTE, late_commissions: { files: 0, newest: null } }))).not.toMatch(/owes/);
++  });
++
++  test("each stop's line, MC's examples", () => {
++    const stages = (...list: [string, string, number][]) => list.map(([key, name, files]) => ({ key, name, files }));
++    expect(phaseLine(phase({ phase: "apply", files: 5, stages: stages(["new_application", "New Application", 3], ["pre_qualified", "Pre-qualified", 2]), oldest_days: 3 }), 3)).toBe(
++      "3 new, 2 pre-qualified",
++    );
++    expect(phaseLine(phase({ phase: "documents", files: 5, stuck: 1, oldest_days: 9, stages: stages(["docs_needed", "Docs Needed", 5]) }), 3)).toBe("1 stuck, 9 days");
++    expect(phaseLine(phase({ phase: "review", files: 2, oldest_days: 3, stages: stages(["in_review", "In Review", 2]) }), 3)).toBe("oldest 3 days");
++    expect(phaseLine(phase({ phase: "lenders", files: 4, oldest_days: 1, stages: stages(["matching", "Matching", 1], ["submitted", "Submitted", 3]) }), 3)).toBe(
++      "1 matching, 3 sent",
++    );
++    expect(phaseLine(phase({ phase: "offers", files: 3, oldest_days: 1, stages: stages(["decisions_in", "Decisions In", 2], ["offer_accepted", "Offer Accepted", 1]) }), 3)).toBe(
++      "2 choosing, 1 accepted",
++    );
++    expect(phaseLine(phase({ phase: "funded", files: 1, oldest_days: 1, stages: stages(["closing", "Closing", 1]) }), 3)).toBe("1 closing; 3 funded this month");
++    expect(phaseLine(phase({ phase: "funded" }), 1)).toBe("None open; 1 funded this month");
++    expect(phaseLine(phase({ phase: "review" }), 0)).toBe("None open");
++    // a file that moved in today has no "oldest 0 days": its stage says where it is
++    expect(phaseLine(phase({ phase: "apply", files: 1, oldest_days: 0, stages: stages(["new_application", "New Application", 1]) }), 0)).toBe("1 new");
++    // a stage a client added keeps its own name
++    expect(phaseLine(phase({ phase: "lenders", files: 3, stages: stages(["matching", "Matching", 1], ["waiting_on_bank", "Waiting on bank", 2]) }), 0)).toBe(
++      "1 matching, 2 waiting on bank",
++    );
++  });
++});
++
++describe("commissions, promised and paid (money grant)", () => {
++  const month = (over: Partial<HqMoney["months"][number]> & Pick<HqMoney["months"][number], "month">): HqMoney["months"][number] => ({
++    files: 0, funded_cents: 0, promised_cents: 0, not_stated: 0, paid_cents: 0, late_files: 0, late_cents: 0, clawback_cents: 0, not_due_cents: 0, ...over,
++  });
++  const MONEY: HqMoney = {
++    months: [
++      month({ month: "2026-08", files: 4, funded_cents: 31_000_000, promised_cents: 1_840_000, paid_cents: 1_840_000 }),
++      month({ month: "2026-09", files: 5, funded_cents: 40_200_000, promised_cents: 2_480_000, paid_cents: 2_360_000, clawback_cents: 120_000 }),
++      month({ month: "2026-10", files: 5, funded_cents: 38_800_000, promised_cents: 2_160_000, paid_cents: 1_710_000, late_files: 1, late_cents: 240_000, not_due_cents: 210_000 }),
++      month({ month: "2026-11", files: 2, funded_cents: 14_250_000, promised_cents: 798_000, not_due_cents: 798_000, not_stated: 1 }),
++    ],
++    to_invoice: { files: 3, cents: 427_500 },
++  };
++
++  test("one row a month: funded, promised (an estimate until paid, or not stated), paid with what is late, clawed back or not due", () => {
++    const rows = ledgerRows(MONEY, TODAY);
++    expect(rows.map((r) => [r.label, r.note, r.funded, r.promised, r.promisedNotes, r.paid, r.paidNotes.map((n) => n.text)])).toEqual([
++      ["August", null, "$310,000", "$18,400", [], "$18,400", ["all"]],
++      ["September", null, "$402,000", "$24,800", ["estimate"], "$23,600", ["$1,200 clawback"]],
++      ["October", null, "$388,000", "$21,600", ["estimate"], "$17,100", ["$2,400 late", "$2,100 not due yet"]],
++      ["November", "so far", "$142,500", "$7,980", ["estimate", "1 not stated"], "$0", ["$7,980 not due yet"]],
++    ]);
++    expect(rows[2]!.paidNotes[0]!.late).toBe(true);
++    expect(rows[2]!.paidNotes[1]!.late).toBe(false);
++  });
++
++  test("the bars: promised over paid, on one scale, as words beside them", () => {
++    const rows = ledgerRows(MONEY, TODAY);
++    expect(rows.map((r) => [r.bars.promised, r.bars.paid])).toEqual([
++      [74, 74],
++      [100, 95],
++      [87, 69],
++      [32, 0],
++    ]);
++    expect(ledgerRows({ months: [month({ month: "2026-01", files: 1, funded_cents: 100 })], to_invoice: { files: 0, cents: 0 } }, TODAY)[0]!.bars).toEqual({ promised: 0, paid: 0 });
++  });
++
++  test("the months before the first with a file or a figure are left out; a quiet month after it stays; none at all is no rows", () => {
++    const year = ledgerRows({ months: [month({ month: "2026-01" }), month({ month: "2026-02" }), ...MONEY.months.slice(0, 1), month({ month: "2026-09" }), ...MONEY.months.slice(3)], to_invoice: MONEY.to_invoice }, TODAY);
++    expect(year.map((r) => [r.label, r.funded])).toEqual([
++      ["August", "$310,000"],
++      ["September", "$0"],
++      ["November", "$142,500"],
++    ]);
++    expect(ledgerRows({ months: [month({ month: "2026-01" }), month({ month: "2026-02" })], to_invoice: { files: 0, cents: 0 } }, TODAY)).toEqual([]);
++  });
++
++  test("a month with only unstated commissions says so; a period over two years names them", () => {
++    const rows = ledgerRows({ months: [month({ month: "2025-12", not_stated: 2 }), month({ month: "2026-01", files: 1, funded_cents: 100 })], to_invoice: { files: 0, cents: 0 } }, TODAY);
++    expect(rows.map((r) => [r.label, r.promised, r.promisedNotes])).toEqual([
++      ["December 2025", "Not stated", []],
++      ["January 2026", "$0", []],
++    ]);
++  });
++
++  test("the fees still to invoice, from the period's first month", () => {
++    expect(feesLine(MONEY, "2026-01-01")).toBe("Fees to invoice from January: $4,275");
++    expect(feesLine({ ...MONEY, to_invoice: { files: 0, cents: 0 } }, "2026-08-01")).toBe("Fees to invoice from August: none");
++  });
++});
++
++describe("renewals coming due", () => {
++  test("a check past or ahead, and the older ones counted", () => {
++    expect(renewalWhen("2026-11-03", TODAY)).toBe("Check was due Nov 3, 2026");
++    expect(renewalWhen(TODAY, TODAY)).toBe("Check Nov 9, 2026");
++    expect(renewalWhen("2026-11-20", TODAY)).toBe("Check Nov 20, 2026");
++    expect(olderLine(0)).toBeNull();
++    expect(olderLine(1)).toBe("and 1 older check, more than 90 days past due");
++    expect(olderLine(4)).toBe("and 4 older checks, more than 90 days past due");
++  });
++});
++
++describe("the lender scorecard", () => {
++  const lender = { lender_id: 1, name: "Harbor Capital", status: "active" as const, sent: 24, approved: 15, median_days_to_decision: 1, funded_files: 11 };
++  const money = {
++    funded_cents: 68_400_000, promised_cents: 4_104_000, not_stated: 0, paid_cents: 4_104_000, late_files: 0, late_cents: 0, short_files: 0, short_cents: 0, clawback_cents: 0,
++  };
++
++  test("the components only: approval rate with its counts, median days to a decision, files funded", () => {
++    const [row] = scoreRows({ lenders: [lender] });
++    expect(row).toEqual({ lenderId: 1, name: "Harbor Capital", rate: "63%", rateOf: "15 of 24", ratePercent: 63, days: "1 day", funded: "11 files" });
++    const [quiet] = scoreRows({ lenders: [{ ...lender, sent: 0, approved: 0, median_days_to_decision: null, funded_files: 0 }] });
++    expect([quiet!.rate, quiet!.rateOf, quiet!.ratePercent, quiet!.days, quiet!.funded]).toEqual(["No submissions", null, 0, "No decisions yet", "None"]);
++    expect(scoreRows({ lenders: [{ ...lender, median_days_to_decision: 2.5 }] })[0]!.days).toBe("2.5 days");
++  });
++
++  test("money columns only when the read gave them (absent, not blank, for everyone else)", () => {
++    expect(Object.keys(scoreRows({ lenders: [lender] })[0]!)).not.toContain("money");
++    const [row] = scoreRows({ lenders: [{ ...lender, ...money }] } as HqScorecard);
++    expect(row!.money).toEqual({ funded: "$684,000", promised: "$41,040", paid: "$41,040", lateOrShort: [], clawbacks: "None" });
++    const [owed] = scoreRows({
++      lenders: [{ ...lender, ...money, late_files: 1, late_cents: 240_000, short_files: 1, short_cents: 100_000, clawback_cents: 120_000, not_stated: 2, promised_cents: 0 }],
++    } as HqScorecard);
++    expect(owed!.money).toEqual({
++      funded: "$684,000",
++      promised: "Not stated",
++      paid: "$41,040",
++      lateOrShort: [
++        { text: "$2,400 late", late: true },
++        { text: "$1,000 short", late: true },
++      ],
++      clawbacks: "$1,200",
++    });
++  });
++});
++
++test("every fixed word and every built line passes the claims check (no AI, tool or vendor names, no promised results)", () => {
++  const lines = [
++    ...Object.values(HQ_WORDS),
++    headlineSentence(ROUTE),
++    headlineSentence(STAFF),
++    text(headlineFacts(7, ROUTE)),
++    feesLine({ months: [], to_invoice: { files: 1, cents: 100 } }, "2026-01-01"),
++    olderLine(3)!,
++    renewalWhen("2026-11-03", TODAY),
++    phaseLine(phase({ phase: "funded", files: 1, stages: [{ key: "closing", name: "Closing", files: 1 }] }), 2),
++  ];
++  for (const line of lines) expect(claimProblems(line), line).toEqual([]);
++  for (const line of lines) expect(line).not.toMatch(/registration|state deadline|guarantee|pre-approved/i);
++});
+diff --git a/tests/unit/funding/hq-panels.test.ts b/tests/unit/funding/hq-panels.test.ts
+index 227348c9..87af8ac1 100644
+--- a/tests/unit/funding/hq-panels.test.ts
++++ b/tests/unit/funding/hq-panels.test.ts
+@@ -1,12 +1,12 @@
+ import { createElement } from "react";
+ import { renderToStaticMarkup } from "react-dom/server";
+ import { describe, expect, it } from "vitest";
+-import { FundingNumbers, LenderScorecard, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
++import { FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
+ import { claimProblems } from "@/lib/funding/claims";
+-import { FEES_COLLECTED_LABEL, fundingNeeds, type LenderStat, scorecardRows } from "@/lib/funding/hq";
++import { FEES_COLLECTED_LABEL, fundingNeeds } from "@/lib/funding/hq";
+ 
+ // The Funding HQ panels (Funding Task 29, carries 3-6; Task 98-3a): at most four tiles named by their figure, an empty one in a small
+-// "Nothing yet" line (never a $0 tile), the scorecard as a data list with column headers and no combined score, and nothing that names a tool.
++// "Nothing yet" line (never a $0 tile), and nothing that names a tool. (F1-9: the lender scorecard is the route's, src/components/funding/hq/.)
+ const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+ const empty = { fundedMonthCents: 0, fundedYearCents: 0, completeDocs7d: { complete: 0, total: 0 }, medianDaysToFund: null };
+ const tiles = { fundedMonthCents: 5_000_000, fundedYearCents: 12_000_000, completeDocs7d: { complete: 3, total: 5 }, medianDaysToFund: 0 };
+@@ -82,48 +82,6 @@ describe("numberCells", () => {
+   });
+ });
+ 
+-const stat = (over: Partial<LenderStat>): LenderStat => ({
+-  lender_id: 1, name: "Example Capital", status: "active", has_active_agreement: true, submitted: 5, approved: 3, offers: 2, funded: 1, withdrawn: 0,
+-  median_days_to_decision: 2, median_days_to_funding: 6.5, stips_per_deal: 1.4, decline_codes: { credit: 1 }, last_contact_on: null, next_review_on: null,
+-  volume_minimum_cents: null, funded_30d_cents: 0, open_commissions: 987_654, ...over,
+-});
+-
+-describe("LenderScorecard", () => {
+-  const html = renderToStaticMarkup(
+-    createElement(LenderScorecard, {
+-      clientId: 7,
+-      period: "from Jan 1, 2026 to Oct 10, 2026",
+-      rows: scorecardRows([
+-        stat({}),
+-        stat({ lender_id: 2, name: "Old Lender", status: "offboarded", submitted: 0, approved: 0, offers: 0, funded: 0, open_commissions: 1 }),
+-        stat({ lender_id: 3, name: "Quiet Lender", submitted: 0, approved: 0, offers: 0, funded: 0, withdrawn: 0, stips_per_deal: null, decline_codes: {} }),
+-      ]),
+-    }),
+-  );
+-
+-  it("is a data list with a caption, column headers and a row header per lender", () => {
+-    expect(html).toContain('class="data-table data-list"');
+-    expect(html).toMatch(/<caption[^>]*>Lender scorecard, submissions sent from Jan 1, 2026 to Oct 10, 2026<\/caption>/);
+-    expect(html.match(/role="columnheader"/g)).toHaveLength(10);
+-    expect(html.match(/role="rowheader"/g)).toHaveLength(3);
+-  });
+-
+-  it("shows components with their counts, the status words under the name, and never a score or the open commissions", () => {
+-    const text = textOf(html);
+-    expect(text).toContain("3 of 5 (60%)");
+-    expect(text).toContain("Offboarded: records kept");
+-    expect(text).not.toMatch(/score|rank|grade|987|654/i);
+-    expect(claimProblems(text)).toEqual([]);
+-  });
+-
+-  it("a lender with no submissions in the period says so once, across its row", () => {
+-    const quiet = html.slice(html.indexOf("Quiet Lender"));
+-    expect(quiet.match(/colSpan="9"|colspan="9"/g)).toHaveLength(1);
+-    expect(textOf(quiet).match(/No submissions in this period/g)).toHaveLength(1);
+-    expect(textOf(quiet)).not.toContain("no submissions");
+-  });
+-});
+-
+ it("vault bursts: a link, a member, a former member and an empty email read in words, and each row has its own key", () => {
+   const hour = "2026-10-10T19:00:00Z";
+   const burst = (user_id: string | null, opens = 21) => ({ user_id, hour, opens });
+diff --git a/tests/unit/funding/staff-apply.test.ts b/tests/unit/funding/staff-apply.test.ts
+index 9ecab2d9..fac0bd08 100644
+--- a/tests/unit/funding/staff-apply.test.ts
++++ b/tests/unit/funding/staff-apply.test.ts
+@@ -1,5 +1,6 @@
+ import { describe, expect, test } from "vitest";
+-import { type StaffValues, staffFacts, staffPlan, staffRecords } from "@/components/funding/apply/staff";
++import { askedFields, askedName, customErrorKey, type StaffFields, type StaffValues, staffCustom, staffFacts, staffPlan, staffRecords } from "@/components/funding/apply/staff";
++import type { FieldDef } from "@/lib/fields/form";
+ import { matchLenders } from "@/lib/funding/match";
+ 
+ // The staff form, FUND/apply (Task F1-4, funding spec §11.1, §11.2, §11.3): the same questions for a file taken by phone, checked by the
+@@ -116,3 +117,81 @@ describe("a second press", () => {
+     expect(staffPlan({ company: { id: 1, saved: records.company }, contact: { id: 2, saved: before.contact } }, records)).toEqual({ company: "keep", contact: "update" });
+   });
+ });
++
++// C453 (F1-4 re-review N3): a client's own required custom fields stopped the staff form after the company was saved, with no field marked.
++// The form now asks each required field it does not fill itself and checks every record's fields as the actions do, before anything is saved.
++describe("C453: the client's own required fields", () => {
++  const records = staffRecords(VALUES, TODAY);
++  if (!records.ok) throw new Error("the fixture's answers are valid");
++  const def = (key: string, type: string, required = false, options: string[] = []) => ({ key, label: key.replaceAll("_", " "), type, options, required });
++  // the funding pack's deal and contact fields (packs/overlays/funding.json), none required, plus the client's own
++  const PACK_DEAL = [
++    def("product", "dropdown", false, ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Merchant cash advance"]),
++    def("amount_requested", "money"), def("use_of_funds", "text"), def("needed_by", "date"), def("business_started_on", "date"),
++    def("entity_type", "dropdown", false, ["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"]),
++    def("state", "dropdown", false, ["FL", "TX"]), def("industry", "text"), def("months_in_business", "number"), def("monthly_revenue_stated", "money"),
++    def("credit_range_stated", "dropdown", false, ["Under 550", "550-599", "600-649", "650-699", "700-749", "750 and up"]), def("existing_advances", "number"),
++  ];
++  const PACK_CONTACT = [def("purpose_of_funds", "dropdown", false, ["Business", "Personal"]), def("ownership_percent", "number")];
++  const fields = (extra: { company?: FieldDef[]; contact?: FieldDef[]; deal?: FieldDef[] } = {}): StaffFields => ({
++    company: extra.company ?? [],
++    contact: [...PACK_CONTACT, ...(extra.contact ?? [])],
++    deal: [...PACK_DEAL, ...(extra.deal ?? [])],
++  });
++  const none = { company: {}, contact: {}, deal: {} };
++
++  test("the form asks a client's own required field of each record, never one it fills itself or an optional one", () => {
++    const own = fields({
++      company: [def("dnb_number", "text", true)],
++      contact: [def("ownership_percent", "number", true), def("referred_by", "text", true), def("nickname", "text")],
++      deal: [def("lead_source", "dropdown", true, ["Phone", "Partner"]), def("needed_by", "date", true)],
++    });
++    const asked = askedFields(own);
++    expect(Object.fromEntries(Object.entries(asked).map(([record, list]) => [record, list.map((d) => d.key)]))).toEqual({
++      company: ["dnb_number"],
++      contact: ["referred_by"],
++      deal: ["lead_source"], // needed_by is the form's own question
++    });
++    expect(askedName("deal", "lead_source")).toBe("deal-custom.lead_source");
++  });
++
++  test("an asked field left empty stops the save before anything is saved, its error on that field", () => {
++    const own = fields({ deal: [def("lead_source", "dropdown", true, ["Phone", "Partner"])] });
++    expect(staffCustom(own, records, none)).toEqual({ ok: false, fieldErrors: { "deal-custom.lead_source": "Required" } });
++    expect(staffCustom(own, records, { ...none, deal: { lead_source: "Fax" } })).toEqual({
++      ok: false,
++      fieldErrors: { "deal-custom.lead_source": "Must be one of: Phone, Partner" },
++    });
++  });
++
++  test("answered, each record carries what the form fills and the asked answers, nothing else", () => {
++    const own = fields({ company: [def("dnb_number", "text", true)], contact: [def("referred_by", "text", true)], deal: [def("lead_source", "dropdown", true, ["Phone"])] });
++    const custom = staffCustom(own, records, {
++      company: { dnb_number: "12-345-6789" },
++      contact: { referred_by: "Ana", ownership_percent: "1" }, // a value for a field the form fills is not taken from an asked input
++      deal: { lead_source: "Phone", amount_requested: "1" },
++    });
++    expect(custom).toEqual({
++      ok: true,
++      company: { dnb_number: "12-345-6789" },
++      contact: { ...records.contact.custom, referred_by: "Ana" },
++      deal: { ...records.deal.custom, lead_source: "Phone" },
++    });
++  });
++
++  test("a required field the form fills but staff left empty is marked on the form's own question", () => {
++    const requiring = (key: string): StaffFields => ({ ...fields(), deal: fields().deal.map((d) => (d.key === key ? { ...d, required: true } : d)) });
++    expect(staffCustom(requiring("needed_by"), records, none)).toEqual({ ok: false, fieldErrors: { needed_by: "Required" } }); // the pack's, made required
++    const product = requiring("product");
++    const unsure = staffRecords({ ...VALUES, kind: "Not sure" }, TODAY);
++    if (!unsure.ok) throw new Error("valid");
++    expect(staffCustom(product, unsure, none)).toEqual({ ok: false, fieldErrors: { kind: "Required" } });
++  });
++
++  test("an action's refusal of a client's field is keyed the same way", () => {
++    expect(customErrorKey("deal", "lead_source")).toBe("deal-custom.lead_source");
++    expect(customErrorKey("deal", "amount_requested")).toBe("amount");
++    expect(customErrorKey("contact", "ownership_percent")).toBe("ownership_percent");
++    expect(customErrorKey("company", "dnb_number")).toBe("company-custom.dnb_number");
++  });
++});
+diff --git a/tests/unit/funding/statement-scan.test.ts b/tests/unit/funding/statement-scan.test.ts
+index f63dc822..4851425a 100644
+--- a/tests/unit/funding/statement-scan.test.ts
++++ b/tests/unit/funding/statement-scan.test.ts
+@@ -27,6 +27,11 @@ vi.mock("node:worker_threads", async (importOriginal) => {
+   return { ...real, default: { ...real, Worker: Watched }, Worker: Watched };
+ });
+ 
++// C451: a bound a loaded machine meets (the slowest memory refusal seen under load took 26 s), and a deadline no test reaches, so only the
++// memory guards can stop a runaway stream inside it.
++const LOADED_MS = 120_000;
++const NO_DEADLINE = 3_600_000;
++
+ const FIXTURES = "tests/fixtures/statements";
+ const fixture = (file: string) => new Uint8Array(readFileSync(`${FIXTURES}/${file}`));
+ 
+@@ -70,7 +75,9 @@ async function heavyPdf(mb: number): Promise<Uint8Array> {
+   return doc.save();
+ }
+ 
+-describe("checkPdf: the checks before the call (§16.5)", () => {
++// C451: each check here opens a worker that loads pdfjs-dist, which a loaded machine (EN688) takes past the 5 s default; nothing in this
++// block times the scan, so its bound is a generous one.
++describe("checkPdf: the checks before the call (§16.5)", { timeout: LOADED_MS }, () => {
+   it("a photo, or anything that is not a PDF, is refused with the photo words and no call", async () => {
+     for (const bytes of [fixture("photo.png"), new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), new TextEncoder().encode("hello")]) {
+       expect(await checkPdf(bytes)).toEqual({ ok: false, refusal: "photo", words: "This file is a photo. Ask for the PDF from the bank's website, or type the numbers." });
+@@ -289,25 +296,27 @@ async function inflatingPdf(mb: number): Promise<Uint8Array> {
+ }
+ 
+ describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)", () => {
+-  it("a small file whose stream inflates to 512 MB is refused quickly, by the worker's own memory", async () => {
++  // C451: no wall-clock check (they failed under load and passed alone). The deadline is out of reach, so a refusal inside the test's bound
++  // comes from the memory guard; without it the scan reads the whole stream and answers a blank page. The worker is stopped either way.
++  it("a small file whose stream inflates to 512 MB is refused by the worker's own memory, its worker stopped", async () => {
+     const bytes = await inflatingPdf(512);
+     expect(bytes.length).toBeLessThan(1_000_000);
+-    const started = Date.now();
+-    expect(await checkPdf(bytes)).toMatchObject({ ok: false, refusal: "unreadable" });
+-    expect(Date.now() - started).toBeLessThan(SCAN_DEADLINE_MS / 4);
+-  }, 60_000);
++    const terminated = watch.terminated;
++    expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
++    expect(watch.terminated).toBe(terminated + 1);
++  }, LOADED_MS);
+ 
+   it("where the worker cannot report its memory, the process's own growth stops it", async () => {
+     const bytes = await inflatingPdf(1_024);
+     watch.noHeapStatistics = true;
+     try {
+-      const started = Date.now();
+-      expect(await checkPdf(bytes)).toMatchObject({ ok: false, refusal: "unreadable" });
+-      expect(Date.now() - started).toBeLessThan(SCAN_DEADLINE_MS / 2);
++      const terminated = watch.terminated;
++      expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
++      expect(watch.terminated).toBe(terminated + 1);
+     } finally {
+       watch.noHeapStatistics = false;
+     }
+-  }, 60_000);
++  }, LOADED_MS);
+ 
+   it("the worker gets no environment (no keys), and its heap limits", async () => {
+     await ok(fixture("basic-table.pdf"));
+diff --git a/tests/unit/scripts/statement-eval.test.ts b/tests/unit/scripts/statement-eval.test.ts
+index 0043c1c5..a9f92f9d 100644
+--- a/tests/unit/scripts/statement-eval.test.ts
++++ b/tests/unit/scripts/statement-eval.test.ts
+@@ -57,7 +57,9 @@ describe("the fixtures", () => {
+   });
+ });
+ 
+-describe("the dry run: the stand-in answers the truth, nothing leaves the machine", () => {
++// C451: the dry runs read every fixture through the real checks (a worker each); a loaded machine (EN688) takes past the 5 s default, so the
++// bound is a generous one. They time nothing, and never call the paid model.
++describe("the dry run: the stand-in answers the truth, nothing leaves the machine", { timeout: 120_000 }, () => {
+   it("the dry run's client is the stand-in; only --live uses Trifecta's key", () => {
+     const fixtures = loadFixtures();
+     expect(clientFor("LIVE", fixtures)).toBeUndefined();
