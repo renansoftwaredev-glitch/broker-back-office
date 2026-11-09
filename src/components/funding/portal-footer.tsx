@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { HeldBoxes } from "./apply/held-boxes";
-import { type HeldGroup, preferencesToSave } from "./apply/held";
+import { type HeldGroup, type OnRecordChoices, preferencesToSave } from "./apply/held";
 import { post } from "./link-post";
 
 // The client's funding file, its footer and its dead-link request (Task F1-5a, funding spec §13.1, §13.2 item 5, §13.6): the broker footer
@@ -22,13 +22,16 @@ const QUESTIONS: readonly { name: "email-marketing" | "texts"; legend: string; h
 ];
 
 // What is on record for the two choices the form saves (Task F1-5b, C430): the newest consent row of each, null when there is none.
-export type OnRecordChoices = { emailMarketing: "granted" | "revoked" | null; texts: "granted" | "revoked" | null };
+export type { OnRecordChoices } from "./apply/held";
 const RECORD_KEY = { "email-marketing": "emailMarketing", texts: "texts" } as const;
+// What a save sent, and which held boxes were ticked in it
+type SavedHandler = (sent: { emailMarketing: boolean; texts: boolean }, ticked: ReadonlySet<HeldGroup["key"]>) => void;
 
 // Each choice is its own question, yes or no. What is on record is the starting answer (F1-5b, C430); with nothing on record nothing is
 // chosen for the client, so a save never states a choice the client did not make. A question whose box is held from step 1 is that box
-// instead, ticked (F1-4, C419); `onHeldSaved` hears which held boxes the save kept.
-function Preferences({ open, onRecord, held, onHeldSaved }: { open: boolean; onRecord: OnRecordChoices; held: readonly HeldGroup[]; onHeldSaved?: (kept: ReadonlySet<HeldGroup["key"]>) => void }) {
+// instead, ticked (F1-4, C419). `onSaved` hears what a save sent and which held boxes were ticked (EN707 I1: the page keeps what is on
+// record from it); each question starts from `onRecord` again whenever that changes.
+function Preferences({ open, onRecord, held, onSaved }: { open: boolean; onRecord: OnRecordChoices; held: readonly HeldGroup[]; onSaved?: SavedHandler }) {
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
@@ -53,18 +56,19 @@ function Preferences({ open, onRecord, held, onHeldSaved }: { open: boolean; onR
     const answer = await post("/preferences", choices, LINK_COPY.preferencesFailed).catch(() => ({ ok: false as const, message: LINK_COPY.preferencesFailed }));
     setBusy(false);
     setResult(answer.ok ? { text: LINK_COPY.preferencesSaved, error: false } : { text: answer.message, error: true });
-    if (answer.ok) onHeldSaved?.(ticked);
+    if (answer.ok) onSaved?.(choices, ticked);
   }
 
   return (
     <div id="link-preferences" hidden={!open} className="card flex basis-full flex-col gap-4 p-4 sm:p-5">
       <h2 className="section-title">{LINK_COPY.preferences}</h2>
       <form ref={formRef} id="link-preferences-form" method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-        <p className="text-sm">{LINK_COPY.preferencesLead}</p>
-        <HeldBoxes idPrefix="pref" held={held} />
+        {/* EN707 M3: the panel says what its save does: yes or no only over the questions it asks, and a save writes the held boxes */}
+        {asked.length > 0 && <p className="text-sm">{LINK_COPY.preferencesLead}</p>}
+        <HeldBoxes idPrefix="pref" held={held} hint={LINK_COPY.heldHintSave} />
         {asked.map((q) => (
           <fieldset
-            key={q.name}
+            key={`${q.name}-${onRecord[RECORD_KEY[q.name]] ?? "none"}`}
             role="radiogroup"
             aria-invalid={missing.has(q.name) ? true : undefined}
             aria-describedby={[q.hint && `link-pref-${q.name}-hint`, missing.has(q.name) && `link-pref-${q.name}-missing`, "link-preferences-status"].filter(Boolean).join(" ")}
@@ -184,7 +188,7 @@ export function PortalFooter({
   privacyUrl = null,
   preferences,
   held = [],
-  onHeldSaved,
+  onSaved,
   canClose,
   closed,
   onClosed,
@@ -193,7 +197,7 @@ export function PortalFooter({
   privacyUrl?: string | null;
   preferences: OnRecordChoices | false;
   held?: readonly HeldGroup[];
-  onHeldSaved?: (kept: ReadonlySet<HeldGroup["key"]>) => void;
+  onSaved?: SavedHandler;
   canClose: boolean;
   closed: boolean;
   onClosed: () => void;
@@ -209,7 +213,7 @@ export function PortalFooter({
               <Button type="button" variant="outline" aria-expanded={open} aria-controls="link-preferences" onClick={() => setOpen((was) => !was)} className={ACTION}>
                 {LINK_COPY.preferences}
               </Button>
-              <Preferences open={open} onRecord={preferences} held={held} onHeldSaved={onHeldSaved} />
+              <Preferences open={open} onRecord={preferences} held={held} onSaved={onSaved} />
             </>
           )}
           {canClose && <CloseFile onClosed={onClosed} />}

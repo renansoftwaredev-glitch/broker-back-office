@@ -15,6 +15,7 @@ import { BusinessFields, focusFirstInvalid, issuesToErrors, NeedFields, OwnerFie
 import { HeldBoxes } from "./held-boxes";
 import { SecureDetails } from "./secure-details";
 import { SignStep } from "./sign-step";
+import { heldAfterSave, recordAfterConfirm, recordAfterSave, recordedAnswers } from "./held";
 import { answerNotes, dollarsText, type HeldGroup, moneyCents, preferencesToSave } from "./steps";
 
 type Answers = PortalView["application"]["answers"];
@@ -82,6 +83,8 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
   const [answers, setAnswers] = useState<Answers>(p.answers);
   const [kind, setKind] = useState(() => kindOf(p.answers));
   const [held, setHeld] = useState<HeldGroup[]>(p.held);
+  // what is on record for the two choices, moved by each save on this page (EN707 I1): step 2 and the footer state these, never page load's
+  const [onRecord, setOnRecord] = useState<OnRecordChoices>(p.footer.preferences);
   const [owners, setOwners] = useState<number[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const today = new Date(`${p.todayIso}T12:00:00Z`); // the client's today, for the months in business and the date checks
@@ -144,20 +147,26 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     setBusy(true);
     setErrors({});
     setFailed(null);
-    // C419: each held box unticked is a no on record before step 2 confirms the rest
+    // C419: each held box unticked is a no on record before step 2 confirms the rest; the other question says what is on record now (I1)
     const kept = new Set(held.filter((g) => data.has(`held-${g.key}`)).map((g) => g.key));
+    let record = onRecord;
+    let confirming = held;
     if (kept.size < held.length) {
-      const prefs = preferencesToSave(held, kept, { emailMarketing: p.footer.preferences.emailMarketing === "granted", texts: p.footer.preferences.texts === "granted" });
+      const prefs = preferencesToSave(held, kept, recordedAnswers(onRecord));
       const saved = await post("/preferences", prefs, LINK_COPY.answersFailed).catch(() => ({ ok: false as const, message: LINK_COPY.answersFailed }));
       if (!saved.ok) {
         setBusy(false);
         return refused(saved.message);
       }
-      setHeld((was) => was.filter((g) => kept.has(g.key)));
+      record = recordAfterSave(prefs);
+      confirming = heldAfterSave(held, kept);
+      setOnRecord(record);
+      setHeld(confirming);
     }
     const answer = await post("/answers", { step: 2, answers: checked.data }, LINK_COPY.answersFailed).catch(() => ({ ok: false as const, message: LINK_COPY.answersFailed }));
     setBusy(false);
     if (!answer.ok) return refused(answer.message, "status" in answer ? answer.status : undefined);
+    setOnRecord(recordAfterConfirm(record, confirming));
     setHeld([]); // step 2 confirmed what was still ticked
     setOwners([]); // saved on the file (at most 3 from the application, ever); a later step 2 adds no one again unless typed again
     const d = checked.data;
@@ -363,9 +372,12 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
       <PortalFooter
         line={p.footer.line}
         privacyUrl={p.footer.privacyUrl}
-        preferences={p.footer.preferences}
+        preferences={onRecord}
         held={held}
-        onHeldSaved={(kept) => setHeld((was) => was.filter((g) => kept.has(g.key)))}
+        onSaved={(sent, ticked) => {
+          setOnRecord(recordAfterSave(sent));
+          setHeld((was) => heldAfterSave(was, ticked));
+        }}
         canClose={p.footer.canClose}
         closed={closed}
         onClosed={() => setClosed(true)}

@@ -61,7 +61,7 @@ export function heldGroups(boxes: PortalView["heldBoxes"]): HeldGroup[] {
     ["texts", INTAKE_WORDS.texts, (b: PortalView["heldBoxes"][number]) => b.channel === "sms"],
   ] as const) {
     const rows = boxes.filter(match);
-    if (rows.length > 0) groups.push({ key, words, since: rows.map((b) => b.since).sort()[0]! });
+    if (rows.length > 0) groups.push({ key, words, since: rows.map((b) => b.since).sort()[0]!, channels: [...new Set(rows.map((b) => b.channel))].sort() });
   }
   return groups;
 }

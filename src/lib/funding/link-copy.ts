@@ -259,6 +259,7 @@ export const LINK_COPY = {
   choose: "Choose",
   heldLegend: "You ticked these when you started",
   heldHint: "They are not confirmed yet. Untick any you do not want; the rest start when you continue.",
+  heldHintSave: "They are not confirmed yet. Untick any you do not want, then save.",
   needLead: "How much the business needs, what for, and by when.",
   amount: "Amount",
   amountHint: "In dollars.",

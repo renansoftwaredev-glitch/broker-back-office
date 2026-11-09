@@ -87,6 +87,21 @@ export function staffRecords(v: StaffValues, today = new Date()): StaffRecords {
   };
 }
 
+/** What a press already saved: each part's id and the values it was saved with. */
+export type StaffSaved = {
+  company?: { id: number; saved: Extract<StaffRecords, { ok: true }>["company"] };
+  contact?: { id: number; saved: Extract<StaffRecords, { ok: true }>["contact"] };
+};
+
+/**
+ * What a press does with each part (fix round 1, EN707 M4): makes it the first time; once saved, keeps it while its answers are the same and
+ * saves the edits on the same record when staff changed them, so the deal never goes out with a company or contact staff have since corrected.
+ */
+export function staffPlan(saved: StaffSaved, records: Extract<StaffRecords, { ok: true }>): { company: "create" | "update" | "keep"; contact: "create" | "update" | "keep" } {
+  const plan = <T>(part: { saved: T } | undefined, now: T) => (!part ? "create" : JSON.stringify(part.saved) === JSON.stringify(now) ? "keep" : "update");
+  return { company: plan(saved.company, records.company), contact: plan(saved.contact, records.contact) };
+}
+
 const kindProduct = (kind: string): string | null => (Object.hasOwn(FUNDING_KINDS, kind) ? FUNDING_KINDS[kind as keyof typeof FUNDING_KINDS] : null);
 const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : null);
 

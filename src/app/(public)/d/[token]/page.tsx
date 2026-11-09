@@ -8,14 +8,14 @@ import { LinkPage } from "@/components/funding/link-page";
 import type { OnRecordChoices } from "@/components/funding/portal-footer";
 import { intakePage } from "@/lib/funding/intake-server";
 import { FileHero, type SignedCard, WhatYouSigned } from "@/components/funding/portal-file";
-import { connectionProviders } from "@/lib/automation/needs";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { isRoutePipeline } from "@/lib/funding/phases";
 import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, stillAsked } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
-import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { disclosureText } from "@/lib/signing/disclosure";
+import { businessEmail } from "@/lib/signing/mail";
 import { localDate } from "@/lib/time";
 import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 
@@ -37,21 +37,6 @@ export async function generateMetadata({ params }: PageProps<"/d/[token]">): Pro
 
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
 const SIGN_BOXES: string[] = ["data_sharing", "credit_pull", "fee_terms"]; // the boxes ticked with the signature (§12; the sign route's)
-
-// The address disclosureText names for withdrawing (C425): the client's connected email account, read as signing's businessEmail reads it
-// for consentStep, whose SHA-256 of the lines is the recorded consent; "" when none is connected. No sender is made here (an email path is
-// one that gets a sender: tests/unit/funding/email-paths.test.ts). funding-apply.spec.ts checks the lines shown hash to the recorded consent.
-async function replyTo(db: ScopedDb): Promise<string> {
-  const settings = await db.select("messaging_settings", "email_provider").maybeSingle();
-  if (settings.error) throw Object.assign(new Error("Could not read the sending settings"), { code: settings.error.code });
-  const chosen = settings.data as { email_provider: string | null } | null;
-  if (!chosen?.email_provider) return "";
-  const provider = connectionProviders(["email_provider"], { email_provider: chosen.email_provider, sms_provider: null })[0]!;
-  const connection = await db.select("connections", "status, account_ref").eq("provider", provider).maybeSingle();
-  if (connection.error) throw Object.assign(new Error("Could not read the email connection"), { code: connection.error.code });
-  const row = connection.data as { status: string; account_ref: string | null } | null;
-  return row?.status === "connected" && row.account_ref ? row.account_ref : "";
-}
 
 // §11.3's summary for the notes, by the client's booking slug (funding_intake_view, as the public page reads it); null without one.
 async function noteSummary(clientId: number) {
@@ -81,7 +66,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
   const applying = funding && portal.application.asked && !portal.application.signed && portal.file?.status === "open";
   if (applying) {
     const now = new Date();
-    const [summary, address] = await Promise.all([noteSummary(link.clientId), replyTo(db)]);
+    const [summary, { replyTo }] = await Promise.all([noteSummary(link.clientId), businessEmail(db)]); // EN708: the reply-to consentStep reads
     return (
       <ApplicationSteps
         business={link.business}
@@ -94,7 +79,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         helpers={Object.fromEntries(portal.items.map((i) => [i.requestId, i.itemKey && i.itemKey !== "other" && isItemKey(i.itemKey) ? itemOf(i.itemKey).helper : null]))}
         details={portal.details}
         boxes={view.authorizations.filter((box) => SIGN_BOXES.includes(box.kind))}
-        disclosure={disclosureText({ name: link.business, replyTo: address })} // C425: the lines consentStep hashes for this signer
+        disclosure={disclosureText({ name: link.business, replyTo })} // C425: the lines consentStep hashes for this signer
         today={portalDate(now.toISOString(), link.timeZone, true)}
         todayIso={localDate(now, link.timeZone)}
         footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices, canClose: common.canClose }}

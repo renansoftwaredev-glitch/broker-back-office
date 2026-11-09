@@ -3,14 +3,14 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { createCompany } from "@/lib/actions/companies";
-import { createContact } from "@/lib/actions/contacts";
+import { createCompany, updateCompany } from "@/lib/actions/companies";
+import { createContact, updateContact } from "@/lib/actions/contacts";
 import { createOpportunity } from "@/lib/actions/opportunities";
 import type { IntakeSummary } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { type LenderForMatch, matchLenders } from "@/lib/funding/match";
 import { AboutFields, BusinessFields, focusFirstInvalid, NeedFields } from "./fields";
-import { type StaffValues, staffFacts, staffRecords } from "./staff";
+import { type StaffSaved, type StaffValues, staffFacts, staffPlan, staffRecords } from "./staff";
 import { answerNotes, moneyCents } from "./steps";
 
 // Nothing typed yet: every answer empty, so each lender says what it is still missing.
@@ -51,7 +51,7 @@ function read(form: HTMLFormElement): StaffValues {
  * The staff form, FUND/apply (Task F1-4, funding spec §11.1, §11.3): the online application's questions for a file taken by phone, with the
  * same notes and, beside them, each lender the client works with in or out on its first failing rule (the deal page's matching words). No
  * rate limit and nothing sent to the applicant. Save makes the company, the contact and a business funding deal at New Application through
- * the members' own actions; a part already saved is not made again on a second press.
+ * the members' own actions; a part already saved is not made again on a second press, and edits made since are saved on it (EN707 M4).
  */
 export function StaffApplyForm({
   clientId,
@@ -74,7 +74,7 @@ export function StaffApplyForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
-  const made = useRef<{ company?: number; contact?: number }>({});
+  const made = useRef<StaffSaved>({});
   const formRef = useRef<HTMLFormElement>(null);
 
   const notes = answerNotes(
@@ -109,23 +109,32 @@ export function StaffApplyForm({
       setErrors(fieldErrors);
       setResult({ text, error: true });
     };
-    if (made.current.company === undefined) {
-      const company = await createCompany({ client_id: clientId, ...records.company });
+    // EN707 M4: a part saved by an earlier press is kept while its answers are the same, and its edits are saved on it when staff changed them
+    const plan = staffPlan(made.current, records);
+    if (plan.company !== "keep") {
+      const company =
+        plan.company === "create"
+          ? await createCompany({ client_id: clientId, ...records.company })
+          : await updateCompany({ client_id: clientId, id: made.current.company!.id, ...records.company });
       if (!company.ok) return stop(company.error, company.fieldErrors?.name ? { legal_name: company.fieldErrors.name } : {});
-      made.current.company = company.data.id;
+      made.current.company = { id: company.data.id, saved: records.company };
     }
-    if (made.current.contact === undefined) {
-      const contact = await createContact({ client_id: clientId, company_id: made.current.company, ...records.contact });
+    const companyId = made.current.company!.id;
+    if (plan.contact !== "keep") {
+      const contact =
+        plan.contact === "create"
+          ? await createContact({ client_id: clientId, company_id: companyId, ...records.contact })
+          : await updateContact({ client_id: clientId, id: made.current.contact!.id, company_id: companyId, ...records.contact });
       if (!contact.ok) return stop(LINK_COPY.staffPartlyCompany.replace("{words}", contact.error), contact.fieldErrors ?? {});
-      made.current.contact = contact.data.id;
+      made.current.contact = { id: contact.data.id, saved: records.contact };
     }
     const deal = await createOpportunity({
       client_id: clientId,
       pipeline_id: pipelineId,
       stage_id: stageId,
       name: records.deal.name,
-      contact_id: made.current.contact,
-      company_id: made.current.company,
+      contact_id: made.current.contact!.id,
+      company_id: companyId,
       custom: records.deal.custom,
     });
     if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error));

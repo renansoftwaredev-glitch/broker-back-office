@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { ApplyFrame, CARD } from "@/components/funding/apply/apply-frame";
 import { StepOne } from "@/components/funding/apply/step-one";
+import { step1Schema } from "@/lib/funding/intake";
 import { intakePage } from "@/lib/funding/intake-server";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 
@@ -9,12 +10,16 @@ import { LINK_COPY } from "@/lib/funding/link-copy";
 // ?sent=1 is "Check your email", the same words whatever happened (a new email, an email on file, the honeypot, a turned-off link, the day's
 // email limit; EN662, EN673 (5)), and ?busy=1 is too many tries (§11.5), pointing at the footer's number. Neither says anything about the email typed, and nothing here
 // links into a file: steps 2 to 5 open only from the emailed link. A slug that is not a funding client's is the 404. The query's UTM values
-// go with the form (§11.2), cut to 100 characters; nothing else from the query is used.
+// go with the form (§11.2), cut to 100 characters, and only when the schema takes them; nothing else from the query is used.
 export default async function ApplyPage({ params, searchParams }: PageProps<"/apply/[client]">) {
   const { client } = await params;
   const page = (await intakePage(client)) ?? notFound();
   const query = await searchParams;
-  const utm = (key: string) => (typeof query[key] === "string" ? query[key].slice(0, 100) : "");
+  // EN707 M1: a value the schema's own field refuses (one that looks like a card or an SSN) is dropped, so it never holds the form back
+  const utm = (key: "utm_source" | "utm_medium" | "utm_campaign") => {
+    const value = typeof query[key] === "string" ? query[key].slice(0, 100) : "";
+    return step1Schema.shape[key].safeParse(value).success ? value : "";
+  };
   const sent = query.sent === "1";
   const busy = !sent && query.busy === "1";
   return (
