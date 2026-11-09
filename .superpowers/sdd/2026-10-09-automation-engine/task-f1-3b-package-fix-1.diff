@@ -1,0 +1,426 @@
+diff --git a/src/lib/actions/statements.ts b/src/lib/actions/statements.ts
+index ad9f4014..bcc5a259 100644
+--- a/src/lib/actions/statements.ts
++++ b/src/lib/actions/statements.ts
+@@ -4,7 +4,9 @@
+ // own session: the definers check the client, the vault grant, a fresh MFA where a file is read, and the lender hub, and log and audit.
+ //  * Read statements: every stored bank statement of the deal with no read waiting or done (or the ones chosen); a fresh code first when the
+ //    sign-in code is older than 5 minutes (stepUp, as opening a vault file).
+-//  * Read again: the read discarded first (its summaries gone), then the file read again (M10). Discard alone.
++//  * Read again: the file asked for first; only when the answer is "already read" is the earlier read discarded (its summaries gone) and
++//    the file asked for again (M10). Any other refusal (a stale code, FN005, FN007, PL001) leaves the earlier read as it was (fix round 1,
++//    EN716 I1: the definer answers "already read" last). Discard alone.
+ //  * Confirm or Correct one of the six numbers: the browser sends only the value, the note and when the page loaded the numbers; the
+ //    proposal is worked out again here (proposeFigures over the deal's saved periods), so the audited proposal and the corrected flag never
+ //    come from the browser (m6).
+@@ -16,7 +18,8 @@ import type { ActionResult } from "./result";
+ 
+ const VAULT_ONLY = "Only owners, admins and staff with the vault grant can do this.";
+ // the definers' 22023 refusals said as they are; any other 22023 gets general words
+-const REFUSALS = ["This statement is already read or waiting to be read. Use Read again.", "That number is out of range."];
++const ALREADY_READ = "This statement is already read or waiting to be read. Use Read again.";
++const REFUSALS = [ALREADY_READ, "That number is out of range."];
+ const FIGURE_KEYS = ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance", "nsfs_90d", "negative_days_90d", "positions"] as const satisfies readonly FigureKey[];
+ 
+ type Requested = { queued: number } | { stepUp: true };
+@@ -27,8 +30,13 @@ function refusal(error: { code?: string; message?: string }, what: string) {
+   return dbFailure(error, what);
+ }
+ 
+-async function request(supabase: Supabase, opportunityId: number, documentIds: number[]): Promise<ActionResult<Requested>> {
++// `again`: Read again's earlier read, discarded only when the answer is "already read", then the file asked for once more
++async function request(supabase: Supabase, opportunityId: number, documentIds: number[], again?: number): Promise<ActionResult<Requested>> {
+   const { data, error } = await supabase.rpc("statement_read_request", { p_opportunity_id: opportunityId, p_document_ids: documentIds });
++  if (error && again !== undefined && error.code === "22023" && error.message === ALREADY_READ) {
++    await discard(supabase, again);
++    return request(supabase, opportunityId, documentIds);
++  }
+   if (error) throw refusal(error, "read the statements");
+   const answer = data as { ok: boolean; code?: string; read_ids?: number[] };
+   if (!answer.ok) {
+@@ -72,8 +80,7 @@ export async function readStatementAgain(input: { read_id: number }): Promise<Ac
+     const { data: read, error } = await supabase.from("statement_reads").select("opportunity_id, vault_document_id").eq("id", data.read_id).maybeSingle();
+     if (error) throw dbFailure(error, "read the statement read");
+     if (!read) throw fail(VAULT_ONLY); // a read is visible only with the vault grant (G1)
+-    await discard(supabase, data.read_id);
+-    return request(supabase, read.opportunity_id, [read.vault_document_id]);
++    return request(supabase, read.opportunity_id, [read.vault_document_id], data.read_id);
+   });
+ }
+ 
+diff --git a/src/lib/vault/access-log.ts b/src/lib/vault/access-log.ts
+index 7925f93b..7c00ec4d 100644
+--- a/src/lib/vault/access-log.ts
++++ b/src/lib/vault/access-log.ts
+@@ -49,6 +49,7 @@ const ACTIONS: Record<string, string> = {
+   dispose: "Disposed of",
+   legal_hold: "Legal hold changed",
+   confirm: "Confirmed as the partner's", // a partner typed the number already on file (Task 92-6 fix round 1, I1)
++  machine_read: "Statement read", // the bank-statement reader read a file a person asked it to (Task F1-3b fix round 1, EN716 M1)
+ };
+ const REFUSALS: Record<string, string> = {
+   NO_ACCESS: "no vault access",
+diff --git a/supabase/migrations/20261109080316_funding_f1_statements_fix.sql b/supabase/migrations/20261109080316_funding_f1_statements_fix.sql
+new file mode 100644
+index 00000000..ef88c5c7
+--- /dev/null
++++ b/supabase/migrations/20261109080316_funding_f1_statements_fix.sql
+@@ -0,0 +1,109 @@
++-- Task F1-3b fix round 1 (ruling EN716; task-f1-3b-review.md I1, M2). 20261109055929_funding_f1_statements.sql and
++-- 20261109063049_funding_f1_statements_stamps.sql stay as committed; the two functions below are re-created from their newest bodies (the
++-- first migration's), every guard and grant kept (search_path '', security definer; the request to authenticated only, the cron's caller
++-- and the new helper to no API role).
++--  * I1: statement_read_request answers "already read" (22023) last, after FN007. Read again asks for the new read first and discards the
++--    earlier one only on that answer (src/lib/actions/statements.ts), so a stale code, FN005, FN007 or PL001 never costs a file its numbers.
++--  * M2: private.statement_reads_due (new) is the claim's own rule for a read the worker can take: queued and past its retry time, or a run
++--    whose lease ran out, of a client not in Deleted. The cron asks it, so a read of a client in Deleted no longer wakes the worker every
++--    minute until the client is purged. A demo agency's reads stay claimable: each is a person's press (review concern 5).
++
++-- As 20261109055929_funding_f1_statements.sql, with the live-read refusal moved after FN007.
++create or replace function public.statement_read_request(p_opportunity_id bigint, p_document_ids bigint[]) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_deal public.opportunities;
++  v_ids bigint[] := array(select distinct d from unnest(p_document_ids) d where d is not null order by d);
++  v_refusal text;
++  v_reads bigint[];
++begin
++  select * into v_deal from public.opportunities o where o.id = p_opportunity_id;
++  perform private.require_client_access(v_deal.client_id); -- null (no such deal) is refused like a client out of reach
++  perform private.require_module(v_deal.client_id, 'lender_hub');
++  if cardinality(v_ids) = 0 or cardinality(v_ids) > 60 or array_position(p_document_ids, null) is not null
++     or (select count(*) from public.vault_documents d
++         where d.client_id = v_deal.client_id and d.opportunity_id = v_deal.id and d.id = any (v_ids) and d.class = 'bank_statement'
++           and d.status = 'stored') <> cardinality(v_ids) then
++    raise exception 'Choose bank statements saved on this deal.' using errcode = 'FN004';
++  end if;
++
++  v_refusal := case when v_deal.client_id not in (select private.vault_client_ids()) then 'NO_ACCESS'
++                    when not private.mfa_fresh() then 'STEP_UP' end;
++  if v_refusal is not null then
++    insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason, refusal)
++    select v_deal.client_id, (select auth.uid()), 'document', d, 'failed_attempt', case when v_refusal = 'STEP_UP' then 'review' end, v_refusal
++    from unnest(v_ids) d;
++    return jsonb_build_object('ok', false, 'code', v_refusal);
++  end if;
++
++  -- the backstop the worker checks again with the file's own most (statementReaderBlocked)
++  if coalesce((select u.cost_microcents from public.ai_usage u where u.client_id = v_deal.client_id and u.month = private.usage_month(v_deal.client_id)), 0)
++     >= coalesce((select m.ai_monthly_cap_cents from public.messaging_settings m where m.client_id = v_deal.client_id), 2000)::bigint * 1000000 then
++    raise exception 'The monthly AI limit for this client is reached.' using errcode = 'FN005';
++  end if;
++  if exists (select 1 from unnest(v_ids) d
++             where (select count(*) from public.statement_reads r
++                    where r.client_id = v_deal.client_id and r.vault_document_id = d and r.requested_at > now() - interval '30 days') >= 12) then
++    raise exception 'This file was read 12 times in 30 days.' using errcode = 'FN007';
++  end if;
++  -- fix round 1 (I1): last, so Read again (which discards only on this answer) never loses a read to another refusal
++  if exists (select 1 from public.statement_reads r
++             where r.client_id = v_deal.client_id and r.vault_document_id = any (v_ids) and r.status in ('queued', 'reading', 'read')) then
++    raise exception 'This statement is already read or waiting to be read. Use Read again.' using errcode = '22023';
++  end if;
++
++  insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason)
++  select v_deal.client_id, (select auth.uid()), 'document', d, 'machine_read', 'review' from unnest(v_ids) d;
++  with made as (
++    insert into public.statement_reads (client_id, opportunity_id, vault_document_id, requested_by)
++    select v_deal.client_id, v_deal.id, d, (select auth.uid()) from unnest(v_ids) d
++    returning id
++  )
++  select array_agg(m.id order by m.id) into v_reads from made m;
++  perform private.audit((select c.agency_id from public.clients c where c.id = v_deal.client_id), v_deal.client_id, 'statement.read_requested',
++                        'opportunity', v_deal.id::text, null, jsonb_build_object('document_ids', v_ids, 'read_ids', v_reads), (select auth.uid()));
++  return jsonb_build_object('ok', true, 'read_ids', to_jsonb(v_reads));
++end;
++$$;
++
++-- Whether the worker has a read to take (statement_read_claim's rule, M2): a queued read past its retry time, or a run whose lease ran out,
++-- of a client not in Deleted.
++create function private.statement_reads_due() returns boolean
++language sql stable security definer set search_path = ''
++as $$
++  select exists (select 1 from public.statement_reads r
++                 join public.clients c on c.id = r.client_id
++                 where c.deleted_at is null
++                   and ((r.status = 'queued' and (r.locked_until is null or r.locked_until <= now()))
++                        or (r.status = 'reading' and r.locked_until < now())));
++$$;
++revoke execute on function private.statement_reads_due() from public, anon, authenticated, service_role;
++
++-- As 20261109055929_funding_f1_statements.sql, asking statement_reads_due.
++create or replace function private.call_statement_worker() returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_url text;
++  v_secret text;
++begin
++  if not private.statement_reads_due() then
++    return null;
++  end if;
++  select btrim(d.decrypted_secret, E' \t\r\n') into v_url from vault.decrypted_secrets d where d.name = 'statement_worker_url';
++  select btrim(d.decrypted_secret, E' \t\r\n') into v_secret from vault.decrypted_secrets d where d.name = 'worker_secret';
++  if coalesce(v_url, '') = '' or coalesce(v_secret, '') = '' then
++    return null;
++  end if;
++  return net.http_post(
++    url := v_url,
++    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_secret),
++    body := '{}'::jsonb,
++    timeout_milliseconds := 300000);
++end;
++$$;
++
++revoke execute on function public.statement_read_request(bigint, bigint[]) from public, anon, service_role;
++grant execute on function public.statement_read_request(bigint, bigint[]) to authenticated;
++revoke execute on function private.call_statement_worker() from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/funding_statements_fix.test.sql b/supabase/tests/funding_statements_fix.test.sql
+new file mode 100644
+index 00000000..52d3a692
+--- /dev/null
++++ b/supabase/tests/funding_statements_fix.test.sql
+@@ -0,0 +1,146 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(22);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
++-- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task F1-3b fix round 1 (ruling EN716; task-f1-3b-review.md I1, M2).
++--  * I1: Read again asks for the new read first and discards the earlier one only when the answer is "already read": so every other
++--    refusal (a stale code, FN005, FN007, PL001) comes before the live-read refusal, and a refused request never touches the earlier read.
++--  * M2: a read of a client in Deleted is never claimed and never keeps the cron busy (private.statement_reads_due, the claim's own rule).
++-- Fixtures (superuser; rolled back at the end). Agency 1: clients A and D (funding, an internal plan: the lender hub). A's deal Ask holds
++-- statements s1 (read and saved: a period and a flag) and s2 (its read failed); D's deal Dfile holds ds, queued.
++-- M = owner of agency 1   G = staff on A with the vault grant
++insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('66666666-6666-6666-6666-666666666666');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('66666666-6666-6666-6666-666666666666', 'staff')) v (u, r) on true;
++insert into clients (agency_id, name, pack_key, timezone) select a.id, v.n, 'funding', 'America/Chicago' from agencies a, (values ('A'), ('D')) v (n);
++insert into client_plans (client_id, internal) select id, true from clients;
++insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '66666666-6666-6666-6666-666666666666' from clients where name = 'A';
++insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'vault' from clients where name = 'A';
++insert into contacts (client_id, first_name) select id, 'c' || name from clients;
++insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'underwriting', 'Underwriting', 10, 'open' from pipelines;
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
++  select s.client_id, s.pipeline_id, s.id, k.id, case c.name when 'A' then 'Ask' else 'Dfile' end
++  from pipeline_stages s join contacts k on k.client_id = s.client_id join clients c on c.id = s.client_id;
++insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
++  select o.client_id, o.contact_id, o.id, 'bank_statement', v.f, 'application/pdf', 1000, 'stored', 'staff', '2026-10-01', o.client_id || '/' || gen_random_uuid()
++  from opportunities o
++  join (values ('Ask', 'bank-statement-1.pdf'), ('Ask', 'bank-statement-2.pdf'), ('Dfile', 'bank-statement-3.pdf')) v (d, f) on v.d = o.name
++  order by v.f;
++insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01aa', 'v1' from vault_documents;
++insert into statement_reads (client_id, opportunity_id, vault_document_id, status, read_at, attempts, error_code)
++  select d.client_id, d.opportunity_id, d.id, v.st, case when v.st = 'read' then now() - interval '1 day' end, 1, case when v.st = 'failed' then 'AI_REFUSED' end
++  from vault_documents d join (values ('bank-statement-1.pdf', 'read'), ('bank-statement-2.pdf', 'failed'), ('bank-statement-3.pdf', 'queued')) v (f, st) on v.f = d.file_name
++  order by d.id;
++insert into statement_periods (client_id, read_id, opportunity_id, period_start, period_end, deposits_cents, deposits_page)
++  select client_id, id, opportunity_id, '2026-08-01', '2026-08-31', 2859738, 1 from statement_reads where status = 'read';
++insert into statement_flags (client_id, read_id, kind, page, detail)
++  select client_id, id, 'tiny_text', 1, 'Very small text on page 1.' from statement_reads where status = 'read';
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'D') as d,
++       (select id from opportunities where name = 'Ask') as ask,
++       (select id from vault_documents where file_name = 'bank-statement-1.pdf') as s1, (select id from vault_documents where file_name = 'bank-statement-2.pdf') as s2,
++       (select r.id from statement_reads r join vault_documents d on d.id = r.vault_document_id where d.file_name = 'bank-statement-1.pdf') as r1,
++       (select r.id from statement_reads r join vault_documents d on d.id = r.vault_document_id where d.file_name = 'bank-statement-3.pdf') as rd;
++grant select on fx to authenticated, service_role;
++
++-- as(user, mfa_age): aal2 claims whose amr says TOTP was verified mfa_age seconds ago, and role authenticated
++create function pg_temp.as(p_user uuid, p_mfa_age int default 60) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2', 'amr', json_build_array(
++    json_build_object('method', 'totp', 'timestamp', extract(epoch from now())::bigint - p_mfa_age),
++    json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++-- the earlier read of s1, as superuser: its status, its periods and its flags
++create function pg_temp.earlier() returns text language sql as $$
++  select concat(r.status, ':', (select count(*) from public.statement_periods p where p.read_id = r.id), ':',
++                (select count(*) from public.statement_flags f where f.read_id = r.id))
++  from public.statement_reads r where r.id = (select r1 from fx)
++$$;
++create function pg_temp.request(p_doc bigint) returns jsonb language sql as $$ select public.statement_read_request((select ask from fx), array[p_doc]) $$;
++grant execute on all functions in schema pg_temp to authenticated, service_role;
++
++select is(pg_temp.earlier(), 'read:1:1', 'the earlier read of s1: saved, a period and a flag');
++
++-- ---------------------------------------------------------------- I1: every refusal before "already read", the earlier read untouched
++
++-- a sign-in code older than 5 minutes
++select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
++select is(pg_temp.request((select s1 from fx)), '{"ok": false, "code": "STEP_UP"}'::jsonb, 'a stale code: STEP_UP, not "already read"');
++reset role;
++select is(pg_temp.earlier(), 'read:1:1', 'the earlier read keeps its period and flag');
++
++-- the monthly AI limit (FN005)
++insert into ai_usage (client_id, month, cost_microcents, calls) values ((select a from fx), private.usage_month((select a from fx)), 2000000000, 1);
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select pg_temp.request(%s)', (select s1 from fx)), 'FN005', null, 'at the monthly limit: FN005, not "already read"');
++reset role;
++select is(pg_temp.earlier(), 'read:1:1', 'the earlier read keeps its period and flag');
++delete from ai_usage;
++
++-- 12 reads of the file in 30 days, the live one among them (FN007)
++insert into statement_reads (client_id, opportunity_id, vault_document_id, status, discarded_at, requested_at)
++  select (select a from fx), (select ask from fx), (select s1 from fx), 'discarded', now() - interval '2 days', now() - interval '3 days' from generate_series(1, 11);
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select pg_temp.request(%s)', (select s1 from fx)), 'FN007', null, 'the 13th read of a file in 30 days: FN007, not "already read"');
++reset role;
++select is(pg_temp.earlier(), 'read:1:1', 'the earlier read keeps its period and flag');
++delete from statement_reads where vault_document_id = (select s1 from fx) and status = 'discarded';
++
++-- the lender hub turned off (PL001)
++update client_plans set internal = false where client_id = (select a from fx);
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select pg_temp.request(%s)', (select s1 from fx)), 'PL001', null, 'no lender hub: PL001');
++reset role;
++select is(pg_temp.earlier(), 'read:1:1', 'the earlier read keeps its period and flag');
++update client_plans set internal = true where client_id = (select a from fx);
++
++-- nothing else refuses: "already read", and still nothing discarded; Read again's discard then lets the request through
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select throws_ok(format('select pg_temp.request(%s)', (select s1 from fx)), '22023', 'This statement is already read or waiting to be read. Use Read again.',
++  'with nothing else in the way: "already read"');
++reset role;
++select is(pg_temp.earlier(), 'read:1:1', 'the request itself never discards');
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select lives_ok(format('select public.statement_read_discard(%s)', (select r1 from fx)), 'Read again: the discard');
++select is(pg_temp.request((select s1 from fx)) ->> 'ok', 'true', 'then the request');
++reset role;
++select is(pg_temp.earlier(), 'discarded:0:0', 'only then the earlier read is discarded, its period and flag gone');
++select is((select count(*)::int from statement_reads where vault_document_id = (select s1 from fx) and status = 'queued'), 1, 'and the file is queued again');
++
++-- a file whose earlier read failed is queued at once, with no discard
++select pg_temp.as('66666666-6666-6666-6666-666666666666');
++select is(pg_temp.request((select s2 from fx)) ->> 'ok', 'true', 'a failed earlier read: the file is queued at once');
++reset role;
++select is((select string_agg(r.status, ',' order by r.id) from statement_reads r where r.vault_document_id = (select s2 from fx)), 'failed,queued',
++  'the failed read stays as it was');
++
++-- ---------------------------------------------------------------- M2: a client in Deleted keeps neither the claim nor the cron busy
++
++delete from statement_reads where status = 'queued' and client_id = (select a from fx);
++select ok(private.statement_reads_due(), 'D''s queued read is due while D is in use');
++update clients set deleted_at = now() where id = (select d from fx);
++select ok(not private.statement_reads_due(), 'once D is in Deleted, nothing is due: the cron calls no worker');
++set local role service_role;
++select is((select count(*)::int from public.statement_read_claim()), 0, 'and the claim takes nothing');
++reset role;
++select is((select string_agg(r || ':' || has_function_privilege(r, 'private.statement_reads_due()', 'execute'), ',' order by r)
++           from unnest(array['anon', 'authenticated', 'service_role']) r), 'anon:false,authenticated:false,service_role:false',
++  'statement_reads_due: no API role');
++select ok(pg_get_functiondef('private.call_statement_worker()'::regprocedure) ~ 'private\.statement_reads_due\(\)', 'the cron asks statement_reads_due');
++
++select * from finish();
++rollback;
+diff --git a/tests/integration/funding-statements.test.ts b/tests/integration/funding-statements.test.ts
+index 11db7cd0..7a66375a 100644
+--- a/tests/integration/funding-statements.test.ts
++++ b/tests/integration/funding-statements.test.ts
+@@ -248,7 +248,9 @@ test("a confirm waits for a save of the same deal in flight, then is refused wit
+   }
+   expect(held).toBe(1);
+   const proposed = proposeFigures(await dealPeriods(admin, dealId)).figures.nsfs_90d.value!;
++  const started = Date.now();
+   expect(await confirmStatementFigure({ opportunity_id: dealId, key: "nsfs_90d", value: proposed, note: "", seen_at: seenAt })).toEqual({ ok: false, error: CODE_MESSAGES.FN008 });
++  expect(Date.now() - started).toBeGreaterThan(1_000); // it waited for the save (a confirm that starts after the save ends proves nothing)
+   await save;
+   expect((await reads(dealId)).map((r) => r.status)).toEqual(["read", "read"]);
+ }, 40_000);
+@@ -334,3 +336,66 @@ test("Read again discards the earlier read first (its summaries gone), then queu
+   expect(await discardStatementRead({ read_id: second!.id })).toEqual({ ok: true, data: { discarded: true } });
+   expect((await reads(dealId)).map((r) => r.status)).toEqual(["discarded", "discarded"]);
+ });
++
++// Fix round 1 (EN716, I1): Read again asks for the new read first, and discards the earlier read only when the answer is "already read". A
++// refusal leaves the earlier read, its periods and its flags as they were.
++test("a refused Read again keeps the earlier read: a stale code, the monthly limit, 12 reads in 30 days, no lender hub", async () => {
++  const dealId = await deal("Bakery again");
++  const owner = await freshOwner();
++  const doc = await upload(owner, dealId, "doctored.pdf");
++  as(await freshOwner());
++  await readStatements({ opportunity_id: dealId });
++  expect((await worker()).status).toBe(200);
++  const [first] = await reads(dealId);
++  const earlier = async () => ({
++    status: (await reads(dealId)).find((r) => r.id === first!.id)!.status,
++    periods: ok(await admin.from("statement_periods").select("id").eq("read_id", first!.id), "read the periods").length,
++    flags: ok(await admin.from("statement_flags").select("id").eq("read_id", first!.id), "read the flags").length,
++  });
++  const saved = await earlier();
++  expect(saved.status).toBe("read");
++  expect(saved.periods).toBeGreaterThan(0);
++  expect(saved.flags).toBeGreaterThan(0);
++
++  // a sign-in code older than 5 minutes: the database answers STEP_UP (supabase/tests/funding_statements_fix.test.sql); here a session
++  // that gets that answer, so only the action's order is tested
++  const fresh = await freshOwner();
++  session.client = new Proxy(fresh.client, {
++    get: (target, prop) =>
++      prop === "rpc"
++        ? (name: string, args: unknown) =>
++            name === "statement_read_request" ? Promise.resolve({ data: { ok: false, code: "STEP_UP" }, error: null }) : target.rpc(name as never, args as never)
++        : Reflect.get(target, prop),
++  });
++  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: true, data: { stepUp: true } });
++  expect(await earlier()).toEqual(saved);
++
++  // the month's AI limit (FN005)
++  as(fresh);
++  superuserExec(`insert into public.ai_usage (client_id, month, cost_microcents, calls) values (${clientId}, private.usage_month(${clientId}), 2000000000, 1)
++                 on conflict (client_id, month) do update set cost_microcents = 2000000000`);
++  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: false, error: CODE_MESSAGES.FN005 });
++  expect(await earlier()).toEqual(saved);
++  superuserExec(`update public.ai_usage set cost_microcents = 0 where client_id = ${clientId}`);
++
++  // 12 reads of the file in 30 days, the earlier one among them (FN007)
++  superuserExec(`insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, discarded_at, requested_at)
++                 select ${clientId}, ${dealId}, ${doc}, 'discarded', now(), now() - interval '1 day' from generate_series(1, 11)`);
++  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: false, error: CODE_MESSAGES.FN007 });
++  expect(await earlier()).toEqual(saved);
++  superuserExec(`delete from public.statement_reads where vault_document_id = ${doc} and status = 'discarded'`);
++
++  // the lender hub turned off (PL001)
++  ok(await admin.from("client_plans").update({ internal: false }).eq("client_id", clientId).select("client_id"), "turn the lender hub off");
++  try {
++    expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: false, error: CODE_MESSAGES.PL001 });
++    expect(await earlier()).toEqual(saved);
++  } finally {
++    ok(await admin.from("client_plans").update({ internal: true }).eq("client_id", clientId).select("client_id"), "turn the lender hub on");
++  }
++
++  // nothing in the way: the earlier read is discarded, then the file queued again
++  expect(await readStatementAgain({ read_id: first!.id })).toEqual({ ok: true, data: { queued: 1 } });
++  expect(await earlier()).toEqual({ status: "discarded", periods: 0, flags: 0 });
++  expect((await reads(dealId)).map((r) => [r.vault_document_id, r.status])).toEqual([[doc, "discarded"], [doc, "queued"]]);
++});
+diff --git a/tests/unit/vault/access-log.test.ts b/tests/unit/vault/access-log.test.ts
+index 2b035ea8..ebc3390e 100644
+--- a/tests/unit/vault/access-log.test.ts
++++ b/tests/unit/vault/access-log.test.ts
+@@ -85,3 +85,11 @@ test("where: the deal for a document on a deal, else the contact, else the busin
+ test("every word the screen adds passes the claims check", () => {
+   expect(claimProblems(Object.values(ACCESS_WORDS).join("\n"))).toEqual([]);
+ });
++
++// Task F1-3b fix round 1 (EN716, M1): the reader's read of a file a person asked for, in plain words that name no AI, tool or vendor
++test("a statement read (machine_read) shows in plain words", () => {
++  const read = words({ action: "machine_read" });
++  expect(read.action).toBe("Statement read");
++  expect(read.reason).toBe("Review");
++  expect(claimProblems(read.action)).toEqual([]);
++});

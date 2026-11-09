@@ -248,3 +248,86 @@ None: every file passed on its first run under the lock; no rerun was needed. (O
     touched here as far as the diffs show (not checked by a rebase).
 12. The catalogue guards (`access.test.sql`, `rls.test.sql`, `schema.test.sql`) now name the four reader tables; any later task that adds
     a table to them edits the same lists.
+
+## Fix round 1 (EN716)
+
+From b55f80d1, on `LEDGER\task-f1-3b-review.md` (I1, M1, M2; M3, M4 and concern 1's C404 items are C455 to C457 for F1-6b). Package:
+`LEDGER\task-f1-3b-package-fix-1.diff` (`git diff b55f80d1..HEAD -- . ':!.superpowers' ':!.claude'`: 6 files, +341 / -5). Head **`b76556b3`**;
+backup `origin/feat/lane1-f1-3b` fast-forwarded 752b03fb..b76556b3 (no force; it carries the controller's ledger commits too). Nothing
+pushed to feat, main or staging. No rebase (the merge gate does it). No real model call; no paid eval.
+
+### Commits
+
+- `4088351d` test(funding): F1-3b fix round 1 (EN716) failing first
+- `b76556b3` fix(funding): F1-3b fix round 1 (EN716): Read again keeps the earlier read on a refusal; machine_read in words; no cron for Deleted
+
+### Items
+
+- **I1: closed.** One new migration, `20261109080316_funding_f1_statements_fix.sql` (from `npx supabase migration new
+  funding_f1_statements_fix`), re-creates `statement_read_request` from its newest body with the live-read refusal ("already read",
+  22023) moved after FN007, so it is the last answer; grants restated (authenticated only). `readStatementAgain`
+  (`src/lib/actions/statements.ts`) asks for the file first and discards the earlier read only on that exact answer, then asks once more.
+  A stale code returns `stepUp`; FN004, FN005, FN007 and PL001 return their words; the earlier read, its periods and flags are untouched.
+  A failed or discarded earlier read is queued by the first call with no discard.
+  - pgTAP `supabase/tests/funding_statements_fix.test.sql` (22): a stale code, FN005, FN007 (12 reads in 30 days with the live one) and
+    PL001, each answered before "already read" with the earlier read's period and flag still there; the request never discards; the
+    discard then the request (the success path); a failed earlier read queued at once.
+  - Integration `funding-statements.test.ts` "a refused Read again keeps the earlier read": through the action, a stale code (a session
+    that gets the database's STEP_UP answer: a member's code cannot be aged in a test; the database side is pgTAP's), FN005, FN007 and
+    PL001, each leaving the earlier read's status, periods and flags as they were (a doctored fixture, so it has flags), then the success
+    path (earlier discarded with no periods or flags, the file queued again).
+- **M1: closed** (named exception EN716). `src/lib/vault/access-log.ts`: `machine_read: "Statement read"`; unit test
+  `tests/unit/vault/access-log.test.ts` (the words, the reason "Review", and `claimProblems` finds no AI, tool or vendor word).
+- **M2: closed.** `private.statement_reads_due()` (new; no API role) is the claim's own rule: a queued read past its retry time, or a run
+  whose lease ran out, of a client not in Deleted. `private.call_statement_worker` (re-created from its newest body) asks it, so a read of a
+  client in Deleted no longer wakes the worker. The claim already skipped Deleted. Demo agencies stay claimable (each read is a person's
+  press; the review agreed). pgTAP: D's queued read is due, then not once D is in Deleted, the claim takes nothing, the helper's grants,
+  and the cron asks the helper.
+- Also, from the review's concern 5: the I5 race test now asserts the confirm waited more than 1 second for the save.
+- gen:types: no change (the request's signature is the same; the helper is private).
+
+### Failing first (4088351d)
+
+- `funding_statements_fix.test.sql`: FN007 failed (the live-read refusal came first), and the file stopped at the missing
+  `private.statement_reads_due`: **1 failed of the 17 run, 22 planned**.
+- `funding-statements.test.ts`: **1 of 9** failed (the earlier read discarded on the stale code).
+- `access-log.test.ts`: **1 of 7** failed.
+
+### Mutants (each alone, restored and checked)
+
+| Rule | Mutant | Killed by |
+|---|---|---|
+| I1 (SQL) | the live-read refusal before FN007 (the first migration's body) | funding_statements_fix 1/22 |
+| I1 (action) | Read again discards first | integration 1/9 (`-t "a refused Read again"`) |
+| M2 | a client in Deleted counts as due | funding_statements_fix 1/22 |
+| M1 | no words for machine_read | access-log 1/7 |
+
+After restoring: funding_statements_fix 22/22.
+
+### Gate
+
+- Own files (single runs): `funding_statements_fix.test.sql` **22/22**, `funding_statements.test.sql` **110/110**;
+  `funding-statements.test.ts` **9/9**; `access-log.test.ts` **7/7**.
+- db reset (08:07:56Z, 424 migrations), then seed:packs ("Seeded 14 new pack(s)"); gen:types: no diff.
+- test:db, every funding, vault and lender file plus access, rls and schema (08:08:35Z-08:08:48Z): **24 files, 1,653 / 1,653**.
+- typecheck (`.next` cleared first): exit 0. lint: 0 errors, 2 warnings (the untracked `.superpowers` mock files).
+- Under the lock (`Worktrees\e2e.lock`, holder "lane1 F1-3b fix 1 2026-11-09T08:20:46Z", taken atomically when lane 2's F1-9 released
+  it; held without a gap; released 08:24:50Z after checking the holder line was mine):
+  - the WHOLE unit suite (08:20:53Z-08:21:39Z): **429 files, 9,941 passed, 2 failed (9,943)**: `tests/unit/funding/statement-scan.test.ts`
+    "a small file whose stream inflates to 512 MB is refused quickly" (7,836 ms) and "where the worker cannot report its memory, the
+    process's own growth stops it" (16,174 ms). Rerun alone at once (08:21:42Z): **27/27**. Load flakes (C451, known).
+  - the funding, vault and worker integration files (`funding-hq-files`, `funding-hq-reads`, `funding-intake`, `funding-messages`,
+    `funding-money`, `funding-signing`, `funding-statements`, `vault`, `worker`, `worker-route`, `audit-worker`;
+    NODE_OPTIONS=--max-old-space-size=4096; 08:21:58Z-08:24:47Z): **11 files, 99 / 99**.
+
+### Flakes
+
+- `tests/unit/funding/statement-scan.test.ts`, the two memory tests above, in the whole unit run at 08:21Z; 27/27 alone at 08:21:42Z (C451).
+
+### Concerns
+
+- Read again's second request runs right after the discard; if something changed between the two calls (the limit reached by another
+  read at that instant), the second answer is returned with the earlier read already discarded. The window is two round trips; a single
+  definer that checks, discards and queues in one transaction would close it (outside §18.3's list, a ruling).
+- The stale-code integration case stubs the request's answer for that one call (the database's STEP_UP is pgTAP's); everything else in it
+  is the real definers.
