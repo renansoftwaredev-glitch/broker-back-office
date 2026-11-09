@@ -5,7 +5,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 // so a link that asks only for those is never "Nothing to do here". Task F1-5b: which page a link gets (the file view, today's page, the
 // empty link) and the footer's funding parts (C431). The link's reads are lane 1's, stood in for here. Task F1-4: an unfinished application on
 // an open funding file gets the application's steps 2 to 5, with the boxes held from step 1, the notes' summary, the link's boxes and
-// exactly disclosureText(...) for its e-records box (C425); the held boxes reach the footer's preferences everywhere (C419).
+// exactly portalDisclosure's lines for its e-records box (C448, EN724); the held boxes reach the footer's preferences everywhere (C419).
 const FILE = {
   pipeline: "business_funding",
   stage: { key: "docs_needed", kind: "open" },
@@ -36,9 +36,12 @@ vi.mock("@/lib/supabase/admin", () => {
 });
 const SUMMARY = vi.hoisted(() => ({ lenders: 1, minMonths: 6, maxMinMonths: 6, minMonthlyRevenueCents: null, minScore: null, minMaxPositions: null, excludedStates: [], excludedIndustries: [] }));
 vi.mock("@/lib/funding/intake-server", () => ({ intakePage: async (slug: string) => (slug === "example-plumbing" ? { business: "Example Plumbing", summary: SUMMARY, footer: null } : null) }));
-// fix round 1 (EN708): the reply-to address in the e-records disclosure (C425) is signing's own businessEmail's, the one consentStep hashes;
-// the database stands in with a different address, which the page must not read on its own
-vi.mock("@/lib/signing/mail", () => ({ businessEmail: async () => ({ sender: null, replyTo: "office@example.com" }) }));
+// C448 (EN724, EN728): the e-records disclosure is portal signing's own (version 3), the lines the portal's sign route records; its reads
+// (the reply-to, the broker profile, the phone) are portalDisclosure's, stood in for here, so the page must not read them on its own
+vi.mock("@/lib/signing/steps", async () => {
+  const { portalDisclosureText } = await import("@/lib/signing/disclosure");
+  return { portalDisclosure: async (_db: unknown, name: string) => ({ version: 3, lines: portalDisclosureText({ name, email: "office@example.com", phone: "(407) 555-0100" }) }) };
+});
 vi.mock("@/lib/sync/scoped-db", () => {
   const rows: Record<string, unknown> = { messaging_settings: { email_provider: "resend" }, connections: { status: "connected", account_ref: "someone-else@example.com" } };
   const select = (table: string) => {
@@ -72,7 +75,7 @@ import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
-import { disclosureText } from "@/lib/signing/disclosure";
+import { portalDisclosureText } from "@/lib/signing/disclosure";
 
 function find(node: ReactNode, type: unknown): ReactElement<Record<string, unknown>> | undefined {
   if (Array.isArray(node)) return node.map((child) => find(child, type)).find(Boolean);
@@ -148,8 +151,8 @@ test("Task F1-4: an unfinished application on an open funding file gets its step
   });
   // the boxes signed with the application (§12): data sharing, the soft credit check and the fee; another kind is not one of them
   expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
-  // C425: exactly the lines signing's consent hashes, for the business the signer's link names and its reply-to address
-  expect(steps?.disclosure).toEqual(disclosureText({ name: "Example Plumbing", replyTo: "office@example.com" }));
+  // C448 (EN724): exactly portalDisclosure's lines (the ones the portal's sign route records), for the business the signer's link names
+  expect(steps?.disclosure).toEqual(portalDisclosureText({ name: "Example Plumbing", email: "office@example.com", phone: "(407) 555-0100" }));
 });
 
 test("Task F1-4: a closed file with an unfinished application shows the file view's closed file, not steps it can no longer save", async () => {

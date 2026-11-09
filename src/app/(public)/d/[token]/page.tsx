@@ -14,8 +14,7 @@ import { isRoutePipeline } from "@/lib/funding/phases";
 import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, stillAsked } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { disclosureText } from "@/lib/signing/disclosure";
-import { businessEmail } from "@/lib/signing/mail";
+import { portalDisclosure } from "@/lib/signing/steps";
 import { localDate } from "@/lib/time";
 import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 
@@ -66,7 +65,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
   const applying = funding && portal.application.asked && !portal.application.signed && portal.file?.status === "open";
   if (applying) {
     const now = new Date();
-    const [summary, { replyTo }] = await Promise.all([noteSummary(link.clientId), businessEmail(db)]); // EN708: the reply-to consentStep reads
+    const summary = await noteSummary(link.clientId);
     return (
       <ApplicationSteps
         business={link.business}
@@ -79,7 +78,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         helpers={Object.fromEntries(portal.items.map((i) => [i.requestId, i.itemKey && i.itemKey !== "other" && isItemKey(i.itemKey) ? itemOf(i.itemKey).helper : null]))}
         details={portal.details}
         boxes={view.authorizations.filter((box) => SIGN_BOXES.includes(box.kind))}
-        disclosure={disclosureText({ name: link.business, replyTo })} // C425: the lines consentStep hashes for this signer
+        disclosure={(await portalDisclosure(db, link.business)).lines} // C448 (EN724): the lines the portal's sign route records (version 3)
         today={portalDate(now.toISOString(), link.timeZone, true)}
         todayIso={localDate(now, link.timeZone)}
         footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices, canClose: common.canClose }}

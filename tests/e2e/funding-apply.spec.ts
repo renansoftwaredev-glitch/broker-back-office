@@ -309,7 +309,7 @@ test.describe.serial("the online application", () => {
     await page.getByText("Review answers").click();
     await expect(page.getByText("A second van")).toBeVisible();
     await page.getByText("What this means").click();
-    await expect(page.locator("#sign-disclosure")).toContainText("You can have this document on paper instead of signing it electronically.");
+    await expect(page.locator("#sign-disclosure")).toContainText("You can have this application on paper instead of signing it electronically.");
     await checked(page, 390, "step-5");
 
     // the same file at 1440: it opens on the step still to do (an ID to upload), then Continue and Back walk the steps
@@ -341,8 +341,8 @@ test.describe.serial("the online application", () => {
     const shown = await page.locator("#sign-disclosure li").allTextContents();
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
-    // C425: the lines the page showed are the ones signing recorded the consent to (their SHA-256), the reply-to address included
-    expect(shown.join(" ")).toContain(`reply to office@${DOMAIN}`);
+    // C425, C448 (EN724): the lines the page showed are the ones signing recorded the consent to (their SHA-256), the email to ask included
+    expect(shown.join(" ")).toContain(`email office@${DOMAIN}`);
     expect(localQuery(`select detail ->> 'disclosure_sha256' as sha from public.signing_events where client_id = ${clientId} and kind = 'consented'`)).toEqual([
       { sha: createHash("sha256").update(shown.join("\n"), "utf8").digest("hex") },
     ]);
