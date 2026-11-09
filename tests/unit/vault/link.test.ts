@@ -594,3 +594,24 @@ test("the link page's browser code reaches none of the modules that hold the too
   expect([...reached("src/lib/funding/templates.ts")]).toEqual(expect.arrayContaining(["src/lib/funding/claims.ts", "src/lib/proposals/modules.ts"]));
   expect([...reached("src/lib/funding/sensitive.ts")]).toContain("src/lib/funding/itin.ts");
 });
+
+// C442: a stip leaves the client's link when its submission ends (declined, withdrawn, or another lender funded the file), so the page never
+// asks for an item no lender is waiting for; the funded lender's own conditions stay
+test("C442: linkView leaves out a stip whose submission ended; the funded lender's stip stays", async () => {
+  const stip = (id: number, title: string, submission: { id: number; status: string }) => ({
+    id, kind: "stip", status: "needed", reason: null, title, class: "business_document", authorization_kind: null, scope: {}, authorization_texts: null,
+    submission_stips: { submissions: submission },
+  });
+  fake.ok("document_requests.select", [
+    { id: 21, kind: "document", status: "needed", reason: null, title: "Bank statements", class: "bank_statement", authorization_kind: null, scope: {}, authorization_texts: null, submission_stips: null },
+    stip(22, "Declined lender's letter", { id: 5, status: "declined" }),
+    stip(23, "Withdrawn lender's letter", { id: 6, status: "withdrawn" }),
+    stip(24, "Another lender's check", { id: 8, status: "offer" }),
+    stip(25, "Funded lender's voided check", { id: 7, status: "funded" }),
+  ]);
+  fake.ok("submissions.select", [{ id: 7 }]); // the file's funded submission
+  fake.ok("rpc.client_module_on", false); // no offers read here
+  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", contactId: 11, opportunityId: 13, timeZone: "America/Chicago" });
+  expect(view.documents.map((d) => d.requestId)).toEqual([21, 25]);
+  expect(fake.one("submissions.select").filters).toEqual(expect.arrayContaining([["eq", "opportunity_id", 13], ["eq", "status", "funded"]]));
+});

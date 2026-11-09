@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(61);
+select plan(64);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -363,6 +363,41 @@ select is((select array[(v -> 'signed' -> 0 ->> 'stopped_at')::timestamptz, (v -
            from pg_temp.view('own-Dee') v),
   array[now() - interval '10 minutes', now() - interval '6 days'],
   'C440: the first revocation that withdrew it, not a later one naming it; the agreed date stays');
+reset role;
+
+-- ---------------------------------------------------------------- C442: a stip leaves the link when its submission ends
+
+-- Every item on Dee's link is accepted by now. Quiet Lender (packaged) asks for a bank letter on her link: it is asked, and the items are no
+-- longer all accepted. Quiet declines: no lender waits for the letter, so it leaves the link, and the items are all accepted again. Then
+-- Bayview asks for a tax return, and Harbor funds the file: Bayview's conditions (its accepted voided check and the tax return) leave too.
+insert into submission_stips (client_id, submission_id, title, status)
+  select s.client_id, s.id, v.t, 'asked_of_client' from submissions s join lenders l on l.id = s.lender_id
+  join (values ('Quiet Lender', 'A bank letter'), ('Bayview Revenue Partners', 'Last tax return')) v (n, t) on v.n = l.name;
+insert into document_requests (client_id, link_id, kind, position, title, class, item_key, status, stip_id)
+  select f, dee_link, 'stip', v.pos, v.t, 'business_document', v.key, 'needed', (select id from submission_stips where title = v.t)
+  from fx, (values (6, 'A bank letter', 'other'), (7, 'Last tax return', 'tax_return')) v (pos, t, key);
+update document_requests set status = 'accepted' where title = 'Last tax return';
+create function pg_temp.asked() returns text language sql as $$
+  select string_agg(q.title, ', ' order by q.position) || ' | ' || coalesce(v -> 'file' ->> 'items_accepted_at', 'not all accepted')
+  from pg_temp.view('own-Dee') v, jsonb_array_elements(v -> 'items') i join public.document_requests q on q.id = (i ->> 'request_id')::bigint
+  group by v
+$$;
+grant execute on function pg_temp.asked() to service_role;
+set local role service_role;
+select is(split_part(pg_temp.asked(), ' | ', 1) || ' | ' || (split_part(pg_temp.asked(), ' | ', 2) = 'not all accepted'),
+  'Bank statements, Voided business check, A bank letter, Last tax return | true', 'C442: a stip of a live submission is asked on the link');
+reset role;
+update submissions set status = 'declined', decline_code = 'credit', submitted_at = now() - interval '1 day'
+  from lenders l where l.id = submissions.lender_id and l.name = 'Quiet Lender';
+set local role service_role;
+select is(split_part(pg_temp.asked(), ' | ', 1) || ' | ' || (split_part(pg_temp.asked(), ' | ', 2) = 'not all accepted'),
+  'Bank statements, Voided business check, Last tax return | false', 'C442: once its submission is declined the stip leaves the link, and the rest are all accepted');
+reset role;
+set local session_replication_role = replica; -- Mark funded's own path is not under test here
+update submissions set status = 'funded' from lenders l where l.id = submissions.lender_id and l.name = 'Harbor Capital';
+set local session_replication_role = origin;
+set local role service_role;
+select is(split_part(pg_temp.asked(), ' | ', 1), 'Bank statements', 'C442: once another lender funds the file, the other lenders'' stips leave the link too');
 reset role;
 
 select * from finish();
