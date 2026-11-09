@@ -264,7 +264,8 @@ fast-forwarded from 6eac5f91 to 6d150e0e (no force). Package: `task-f1-2b-packag
 - **I1, no item without a chain** (corrected in fix round 2, RR-M2: "one chain at a time" was wrong for lists that overlap). A newer one-item
   approval's reminders give way only while the older chain still has queued rows. After the older chain's last reminder, the newer one's
   later reminders go, so the client is never left with no reminder. Two lists that overlap, neither containing the other, both run and may
-  both remind about the shared item. Since fix round 2 the rule applies per link, and only to a live chain.
+  both remind about the shared item. Since fix round 2 the rule applies per link, and only to a live chain. Since fix round 3, "every item" never covers
+  the identity numbers.
 
 ## Fix round 2 (EN706)
 
@@ -329,4 +330,71 @@ fast-forwarded from 6d150e0e to 250bd243 (no force). Package: `task-f1-2b-packag
 
 On one link, a newer approval that covers a chain replaces it, and a reminder gives way to an older live chain that covers it more broadly.
 So an item covered by a broader chain is not asked twice. Two lists that overlap both run. No item on any link is ever left without a
-chain, and a chain on one link never affects another link's chain.
+chain, and a chain on one link never affects another link's chain. (Corrected in fix round 3: until RR2-I1's fix this was false for the identity numbers, which "every item" covered
+but never asked for. It is true from 8364f575.)
+
+## Fix round 3 (EN709)
+
+From `task-f1-2b-rereview-2.md`. One new migration, `20261109031926_funding_f1_stips_fix_3.sql` (from `migration new`); the committed
+migrations are untouched. It re-creates `client_message_items` from its round 2 body, with every guard kept: security definer,
+`search_path ''`, the service role only. The new head is d60510f5 (the controller's ledger commits on top of my 8364f575).
+`origin/feat/lane1-f1-2b` was fast-forwarded from 250bd243 to d60510f5 (no force). Package: `task-f1-2b-package-fix-3.diff`
+(`git diff 860cd57b..HEAD`, minus `.superpowers` and `.claude`): 2 files, +122 / -5.
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| b3b80388 | test(funding): F1-2b fix round 3 failing tests (EN709) |
+| 8364f575 | fix(funding): F1-2b fix round 3 (EN709): one cover test, "every item" never covers details |
+
+### Findings
+
+| Finding | Closed | How |
+|---|---|---|
+| RR2-I1 | Yes | `private.client_message_covers(p_by, p_of)` (new; immutable, `search_path ''`, no API role) is the one cover test: `(cardinality(p_by) = 0 and not ('details' = any (p_of))) or (cardinality(p_of) > 0 and p_by @> p_of)`. `client_message_items` calls it in all four places (replaced, give way, strictly broader, still live); no inline cover test is left. "Every item" covers a list only when the list does not name `details`. pgTAP covers both orders on two deals (the link asks for bank statements and the identity numbers). "Every item" asks for the bank statements only, and the `{details}` chain asks for `details:needed`. In neither order is the identity-number chain replaced, nor does it give way; both "every item" chains run too. Killed mutant H1 (the bare `cardinality(...) = 0` put back). |
+| The comment and "no item is left without a chain" | Yes | Both are now true. A chain is replaced, or gives way, only to a chain on its own link that covers it. A covering list contains its items, and "every item" covers only lists without `details`, all of whose items it reads. So the covering chain asks for every item of the chain it covers. The migration's comment says so, and that overlapping lists both run (EN706). |
+| RR2-M1 | Yes | Two pgTAP cases, no code. (1) Spread: an older "every item" chain on the first link, a newer "every item" chain on a second link, then the bank statements by name on the first. The bank reminders give way to the first link's chain, which the second link's does not end. This kills G3b (still-live without `p.link_id = o.link_id`). (2) Gone: A {bank, owner} with reminders, B the same with reminders and then cancelled (4 rows), then C {bank} with reminders. A is not replaced, and C's reminders give way to it. This kills G3c (still-live without `p.status <> 'cancelled'`). |
+
+### Failing first
+
+- **`funding_f1_stips_fix2`:** 19 passed, 2 failed of 21 (15 and 16: RR2-I1 in both orders). The RR2-M1 cases passed on round 2's code,
+  as expected: they exist to kill G3b and G3c.
+
+### After the fix
+
+- **pgTAP:** `funding_f1_stips_fix2` 21/21, `funding_f1_stips_fix` 24/24, `funding_f1_stips` 77/77, `funding_f1_reads` 64/64.
+- **Types:** unchanged. No TypeScript changed.
+
+### Mutants
+
+- **SQL: 71 of 73 killed.** Every mutant was re-run with items pointed at round 3's body; F1, F4 and S23 were retargeted at the helper
+  calls.
+- **New ones killed:**
+  - H1, the details clause dropped (fails 15, 16);
+  - G3b, still-live reading another link (fails 19);
+  - G3c, still-live reading a cancelled approval (fails 21).
+- **Two equivalent survivors:**
+  - S4 (approve's own MFA check): `accessible_client_ids` already requires aal2.
+  - F4 ("strictly broader" dropped): the four places use the same cover test, so the still-live test already covers it.
+
+### Scoped gate
+
+- **db reset of lane 1 (03:23Z), then `seed:packs`** (14 packs).
+- **test:db, 24 files, 1,712 tests: PASS.** Every funding, money, lender and client-message pgTAP file, plus access, document_links,
+  link_tokens, rls, schema and sensitive_guard.
+- **Typecheck** clean (`.next` cleared). **Lint:** 0 errors (2 warnings in ledger mock files). **gen:types:** no change.
+- **Under the lock, held without a gap from 03:27:57Z to 03:37:12Z as "lane1 F1-2b fix 3"** (lane 2's F1-4 fix round held it until then):
+  - **Whole unit suite, once:** 425 files, 9,856 of 9,858 passed. **Load flakes:** two of lane 2's timing tests in
+    `tests/unit/funding/statement-scan.test.ts` › "fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)":
+    - "a small file whose stream inflates to 512 MB is refused quickly, by the worker's own memory": 5,679 ms against 5,000 ms;
+    - "where the worker cannot report its memory, the process's own growth stops it": 20,018 ms against 10,000 ms.
+
+    Both ran at 03:29Z, and the file passed 27/27 alone at 03:29:13Z.
+  - **Integration, the 12 files:** 104 of 104 passed.
+  - **`submissions.spec.ts` alone, `--workers=1`** (packs seeded, `.next` cleared, port 3100 free):
+    - Run 1 (03:31Z): 6 passed, 1 failed, 5 did not run. The failure was `submissions.spec.ts:355` "a stip asked of the client appears on
+      their link and its upload marks it received". It failed at its first step, "Mark as active" on the lender page not showing "Status
+      changed." within 5 s, after the dev server logged `ECONNRESET` ("Error: aborted"). That is before any stip is asked.
+    - Rerun alone at once (03:34Z): **12 passed (2.7 min)**. A load flake.
+- **No screenshot changed.**
