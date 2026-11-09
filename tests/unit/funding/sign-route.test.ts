@@ -9,15 +9,18 @@ const admin = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 
 import { POST } from "@/app/(public)/d/[token]/sign/route";
+import { APPLICATION_TITLE, CERTIFICATION } from "@/lib/funding/application-pdf";
+import { LINK_COPY } from "@/lib/funding/link-copy";
+import { disclosureText } from "@/lib/signing/disclosure";
 
 const APP = "http://localhost:3100";
 const TOKEN = "Portal_sign_fixture_token".padEnd(43, "0");
 const fake = new FakeSupabase();
 const LIVE = { link_id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, business: "Trifecta Funding", timezone: "America/New_York" };
 const BOXES = [
-  { id: 21, kind: "authorization", status: "needed", authorization_kind: "data_sharing", scope: { lender_classes: ["Term loan lenders"] } },
-  { id: 22, kind: "authorization", status: "needed", authorization_kind: "credit_pull", scope: { pull_type: "soft" } },
-  { id: 23, kind: "application", status: "needed", authorization_kind: null, scope: {} },
+  { id: 21, kind: "authorization", status: "needed", authorization_kind: "data_sharing", scope: { lender_classes: ["Term loan lenders"] }, authorization_texts: { title: "Share my application", body: "Send it to business lenders.\n\nWe name each lender first." } },
+  { id: 22, kind: "authorization", status: "needed", authorization_kind: "credit_pull", scope: { pull_type: "soft" }, authorization_texts: { title: "A soft credit check on me", body: "It does not change my credit score." } },
+  { id: 23, kind: "application", status: "needed", authorization_kind: null, scope: {}, authorization_texts: null },
 ];
 const GOOD = { requestIds: [21, 22], eRecords: true, name: "Dee Test" };
 
@@ -159,4 +162,46 @@ test("a link with no deal, or a deal no longer there, can no longer be signed he
     expect([response.status, ((await response.json()) as { error: string }).error], gone).toEqual([409, "CLOSED"]);
     expect(fake.all("rpc.link_application_sign")).toEqual([]);
   }
+});
+
+// C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the exact text step 5 showed is kept for the request it signs before any permission,
+// consent or signature is written, so no signature stands without it; when it cannot be kept nothing is signed. It is the application's own
+// words (the PDF's, identity numbers only as their last 4), each box ticked with it in its published words and scope, the e-records box with
+// the disclosure consentStep hashes, and the small print.
+test("C441: the text step 5 showed is kept for the request before any permission, consent or signature", async () => {
+  fake.ok("messaging_settings.select", { email_provider: "gmail" });
+  fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
+  fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+  fake.ok("rpc.link_application_text", null);
+  fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
+  expect((await post(GOOD)).status).toBe(500);
+  const keys = fake.calls.map((c) => c.key);
+  expect(keys.indexOf("rpc.link_application_text")).toBeGreaterThan(-1);
+  expect(keys.indexOf("rpc.link_application_text")).toBeLessThan(keys.indexOf("rpc.link_authorize"));
+  const kept = fake.one("rpc.link_application_text").payload as { p_request_id: number; p_token_hash: string; p_lines: string[] };
+  expect(kept.p_request_id).toBe(5);
+  const lines = kept.p_lines;
+  expect(lines[0]).toBe(APPLICATION_TITLE);
+  expect(lines).toContain("Amount: $60,000.00"); // the deal's answer as the document prints it
+  expect(lines).toContain(CERTIFICATION);
+  expect(lines).toEqual(expect.arrayContaining(["Share my application", "Send it to business lenders.", "We name each lender first.", "A soft credit check on me"]));
+  expect(lines).toContain(`${LINK_COPY.scopeLenderClasses}: Term loan lenders`);
+  const at = lines.indexOf(LINK_COPY.eRecords);
+  const disclosure = disclosureText({ name: "Trifecta Funding", replyTo: "office@example.test" });
+  expect(lines.slice(at, at + 2 + disclosure.length)).toEqual([LINK_COPY.eRecords, LINK_COPY.eRecordsMore, ...disclosure]);
+  expect(lines.at(-1)).toBe(LINK_COPY.smallPrint);
+  expect(lines.indexOf("Share my application")).toBeGreaterThan(lines.indexOf(CERTIFICATION)); // the document first, then the boxes
+});
+
+test("C441: when the text cannot be kept, nothing is signed: no permission, token, consent or signature", async () => {
+  fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+  fake.fail("rpc.link_application_text", { code: "CR020", message: "Sensitive number: store it in the vault" });
+  expect((await post(GOOD)).status).toBe(500);
+  expect(fake.calls.filter((c) => /^rpc\.(link_authorize|signing_issue_token|signing_consent|signing_complete)$/.test(c.key))).toEqual([]);
+});
+
+test("C441: a box with no published words is never signed with (the page cannot show it, so nothing could keep it)", async () => {
+  fake.ok("document_requests.select", [{ ...BOXES[0]!, authorization_texts: null }, BOXES[1]!, BOXES[2]!]);
+  expect(((await (await post(GOOD)).json()) as { error: string }).error).toBe("BOXES");
+  expect(writes()).toEqual([]);
 });

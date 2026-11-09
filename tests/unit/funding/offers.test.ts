@@ -140,6 +140,27 @@ test("offerView: the lender, whether a disclosure comes first, the figures in or
   });
 });
 
+// C445 (Task F1-2f, funding spec §13.2, §13.5, §17.6 R5): the client's offer carries F1-2b's figures as the lender states them, for F1-10's
+// cards: lender fees, the payoff of a current advance, the term as stated, the factor, the APR with its basis, the holdback. Raw, as stated;
+// none worked out, and nothing of the commission or the offer's basis amount (money grant).
+const STATED = { lender_fees_cents: 150_000, payoff_cents: 2_000_000, term_text: "140 business days", factor_rate: 1.2, apr_bp: 4_550, apr_basis: "estimate", holdback_bp: 1_000 };
+const NOT_STATED = { lenderFeesCents: null, payoffCents: null, termText: null, factorRate: null, aprBp: null, aprBasis: null, holdbackBp: null };
+
+test("C445: offerView carries the lender's stated figures; an offer stating none has them all null", () => {
+  expect(offerView({ ...MCA, ...STATED, id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated).toEqual({
+    lenderFeesCents: 150_000,
+    payoffCents: 2_000_000,
+    termText: "140 business days",
+    factorRate: 1.2,
+    aprBp: 4_550,
+    aprBasis: "estimate",
+    holdbackBp: 1_000,
+  });
+  expect(offerView({ ...MCA, id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated).toEqual(NOT_STATED);
+  // an APR basis the database would refuse is not passed on as one
+  expect(offerView({ ...MCA, ...STATED, apr_basis: "market", id: 9, lender: "L", disclosure_document_id: null, client_choice: null, expired: false }).stated.aprBasis).toBeNull();
+});
+
 // ---------------------------------------------------------------- clocks (carry 10)
 
 test("clocks: submit to decision and offer to funded in whole days from the stored times; a closed span never reads today", () => {
@@ -538,6 +559,19 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
   adminFake.ok("document_requests.select", []);
   expect((await linkView(scopedDb(asAdmin(), 7), { ...LINK, opportunityId: null })).offers).toEqual([]);
   expect(adminFake.all("offers.select")).toEqual([]); // a link with no deal has no offers
+});
+
+test("C445: linkView.offers carry the lender's stated figures, and nothing of the commission or the basis amount", async () => {
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("rpc.client_module_on", true);
+  adminFake.ok("offers.select", [row(9, MCA, STATED), row(10, NONE)]);
+  const view = await linkView(scopedDb(asAdmin(), 7), LINK);
+  expect(view.offers.map((o) => o.stated)).toEqual([
+    { lenderFeesCents: 150_000, payoffCents: 2_000_000, termText: "140 business days", factorRate: 1.2, aprBp: 4_550, aprBasis: "estimate", holdbackBp: 1_000 },
+    NOT_STATED,
+  ]);
+  expect(JSON.stringify(view.offers)).not.toMatch(/commission|basis_amount|_cents|_bp/);
 });
 
 test("PL17: without the lender hub the link lists no offer and reads none; a failed plan read fails the page, never shows them", async () => {

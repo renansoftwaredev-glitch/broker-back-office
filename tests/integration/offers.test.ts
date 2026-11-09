@@ -138,6 +138,46 @@ test("a link shows and chooses no offer once its deal belongs to another contact
   expect(ok(await admin.from("offers").select("client_choice").eq("id", offer.id).single(), "read the offer").client_choice).toBeNull();
 });
 
+// C445 (Task F1-2f, funding spec §13.2, §13.5, §17.6 R5): the link's offer read carries F1-2b's figures as the lender states them, read from
+// the offer's own columns (for F1-10's cards); the offer's basis amount and any commission never reach the link
+test("C445: the link's offers carry the lender's stated figures: fees, payoff, the term as stated, factor, APR with its basis, holdback", async () => {
+  const { id, submission } = await deal("Fay");
+  const offer = ok(
+    await admin
+      .from("offers")
+      .insert({
+        client_id: clientId,
+        submission_id: submission,
+        opportunity_id: id,
+        amount_cents: 2_000_000,
+        basis_amount_cents: 2_345_600,
+        lender_fees_cents: 150_000,
+        payoff_cents: 900_000,
+        term_text: "140 business days",
+        factor_rate: 1.35,
+        apr_bp: 4_550,
+        apr_basis: "stated",
+        holdback_bp: 1_250,
+      })
+      .select("id")
+      .single(),
+    "record the offer",
+  );
+  const published = await owner.rpc("offer_publish", {
+    p_offer_id: offer.id,
+    p_disclosure_document_id: null as unknown as number,
+    p_no_disclosure_reason: null as unknown as string,
+    p_expires_at: expires(),
+  });
+  expect(published.error).toBeNull();
+  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires()))!.slice(3);
+  const offers = (await linkView(scopedDb(admin, clientId), (await resolveDocumentLink(admin, token))!)).offers;
+  expect(offers.map((o) => [o.id, o.stated])).toEqual([
+    [offer.id, { lenderFeesCents: 150_000, payoffCents: 900_000, termText: "140 business days", factorRate: 1.35, aprBp: 4_550, aprBasis: "stated", holdbackBp: 1_250 }],
+  ]);
+  expect(JSON.stringify(offers)).not.toMatch(/2345600|23,456|basis_amount|commission/i);
+});
+
 // Ruling PL17: the link follows the client's lender hub. On Starter with no add-on the link lists no offer and the choice is refused with
 // PL001; with the add-on the offer is back; as an own account (this file's setting, restored at the end) the client chooses it.
 test("without the lender hub the link lists no offer and refuses the choice; the add-on or an own account brings it back", async () => {

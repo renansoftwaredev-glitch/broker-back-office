@@ -42,9 +42,13 @@ import { GET as documentRoute } from "@/app/(public)/s/[token]/document/route";
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applications";
+import { CERTIFICATION } from "@/lib/funding/application-pdf";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
-import { DISCLOSURE_VERSION } from "@/lib/signing/disclosure";
+import { DISCLOSURE_VERSION, disclosureText } from "@/lib/signing/disclosure";
 import { resolveSigningLink } from "@/lib/signing/link";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { portalView, resolveDocumentLink } from "@/lib/vault/link";
 
 const APP = "http://localhost:3100";
 const admin = localAdmin();
@@ -227,6 +231,41 @@ test("link to signed: signing's request with no invite email, consent at DISCLOS
   const again = await sign(f);
   expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
   expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // the original and the signed copy, nothing else
+});
+
+// C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the text step 5 showed is kept with the request and its PDF's SHA-256 at sign time,
+// and the portal's view gives it back for What you signed's View: the application's own words, each box signed with it, the e-records box
+// with its disclosure, the small print
+test("C441: the text the applicant signed is kept with the request and given back to the portal's What you signed", async () => {
+  const f = await file("Kay");
+  expect(await (await sign(f)).json()).toEqual({ done: "signed" });
+  const [request] = await requestsOf(f.deal);
+  const link = (await resolveDocumentLink(admin, f.token))!;
+  const view = await portalView(scopedDb(admin, clientId), link, f.token);
+  expect(view.applications.map((a) => a.requestId)).toEqual([request!.id]);
+  const text = view.applications[0]!.text!;
+  expect(text[0]).toBe("Business funding application");
+  expect(text).toEqual(
+    expect.arrayContaining([
+      "Legal name: Kay Bakery LLC",
+      "Amount: $60,000.00",
+      "Use of the money: A second oven",
+      CERTIFICATION,
+      "Share my application",
+      "Share my application. Body.",
+      `${LINK_COPY.scopeLenderClasses}: Term loan lenders`,
+      "A soft credit check",
+      "A soft credit check. Body.",
+      LINK_COPY.eRecords,
+      LINK_COPY.smallPrint,
+    ]),
+  );
+  const at = text.indexOf(LINK_COPY.eRecordsMore);
+  expect(text.slice(at + 1, at + 7)).toEqual(disclosureText({ name: `Trifecta Funding ${stamp}`, replyTo: "office@trifecta.example" }));
+  expect(superuserQuery(`select t.original_sha256 = r.original_sha256 as tied from private.funding_application_texts t join public.signing_requests r on r.id = t.request_id where t.request_id = ${request!.id}`)).toEqual([
+    { tied: true },
+  ]);
+  expect(text.join("\n")).not.toMatch(/\d{3}-\d{2}-\d{4}|\d{9}/); // never an identity number in full
 });
 
 test("staff send the application to sign by email; a portal sign of the same answers reuses it and ends the emailed link (M8)", async () => {

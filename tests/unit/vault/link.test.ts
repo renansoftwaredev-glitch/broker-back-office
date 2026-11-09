@@ -19,7 +19,7 @@ import { LINK_COPY } from "@/lib/funding/templates";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { tokenHash } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { describeScope, documentLinkPath, type LinkView, linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
+import { describeScope, documentLinkPath, type LinkView, linkView, portalView, resolveDocumentLink, signedApplicationText } from "@/lib/vault/link";
 import type { OfferView } from "@/lib/funding/offers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -251,6 +251,11 @@ const FILE_VIEW = {
     { request_id: 24, agreed_at: "2026-10-30T14:01:00+00:00", version: 2, stopped_at: null },
     { request_id: 25, agreed_at: "2026-10-30T14:02:00+00:00", version: 1, stopped_at: "2026-11-05T09:00:00+00:00" },
   ],
+  // C441 (Task F1-2f): the application signed with the text kept at sign, and one signed before that task (no text, so no View)
+  applications: [
+    { request_id: 30, signed_at: "2026-10-30T14:00:00+00:00", text: ["Business funding application", "EIN: on file, ending 1234"] },
+    { request_id: 31, signed_at: "2026-10-01T10:00:00+00:00", text: null },
+  ],
 };
 
 test("portalView maps the held boxes and the file view, read by the token's hash for the link's client", async () => {
@@ -292,6 +297,10 @@ test("portalView maps the held boxes and the file view, read by the token's hash
       { requestId: 24, agreedAt: "2026-10-30T14:01:00+00:00", version: 2, stoppedAt: null },
       { requestId: 25, agreedAt: "2026-10-30T14:02:00+00:00", version: 1, stoppedAt: "2026-11-05T09:00:00+00:00" },
     ],
+    applications: [
+      { requestId: 30, signedAt: "2026-10-30T14:00:00+00:00", text: ["Business funding application", "EIN: on file, ending 1234"] },
+      { requestId: 31, signedAt: "2026-10-01T10:00:00+00:00", text: null },
+    ],
   });
   for (const read of ["rpc.link_held_boxes", "rpc.link_portal_view"]) {
     expect(fake.one(read).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN) });
@@ -312,7 +321,43 @@ test("portalView gives empty lists and nulls when the reads find nothing (a link
     file: null,
     items: [],
     signed: [],
+    applications: [],
   });
+});
+
+// C441 (Task F1-2f, funding spec §12, §13.2, §13.4): what the sign route keeps with the signature is step 5's own text, line by line: the
+// application's words as its PDF prints them (identity numbers only as "on file, ending 1234"), then each box ticked with it in its published
+// words and its scope in words, the e-records box with what it means, and the small print. No blank line, no control character.
+test("C441: the text kept at sign is step 5's: the application's own words, each box ticked with it, the e-records box and what it means, the small print", () => {
+  const lines = signedApplicationText(
+    ["Business funding application", "EIN: on file, ending 1234"],
+    [
+      {
+        title: "Share my application",
+        body: "Send it, with my bank statements, to business lenders.\r\n\nTrifecta names each lender to me first.",
+        scope: { details: [{ label: "Kinds of lenders", value: "Term loan lenders" }], figures: [{ label: "Monthly revenue you stated", value: "$42,000.00" }] },
+      },
+      { title: "A soft credit check on me", body: "It does not change my credit score.", scope: { details: [], figures: [] } },
+    ],
+    ["You can have this application on paper.", "Your agreement covers this application only."],
+  );
+  expect(lines).toEqual([
+    "Business funding application",
+    "EIN: on file, ending 1234",
+    "Share my application",
+    "Send it, with my bank statements, to business lenders.",
+    "Trifecta names each lender to me first.",
+    "Kinds of lenders: Term loan lenders",
+    "Monthly revenue you stated: $42,000.00",
+    "A soft credit check on me",
+    "It does not change my credit score.",
+    LINK_COPY.eRecords,
+    LINK_COPY.eRecordsMore,
+    "You can have this application on paper.",
+    "Your agreement covers this application only.",
+    LINK_COPY.smallPrint,
+  ]);
+  expect(lines.every((line) => line.trim() !== "" && !/\p{Cc}/u.test(line))).toBe(true);
 });
 
 test("portalView throws when a link read fails, naming no token", async () => {
