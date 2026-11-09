@@ -64,3 +64,5 @@ machine meets; keep one check that a runaway stream is stopped. Its own commit.
 company is saved: the refusal marks no field and leaves an orphan company. F1-9's New deal is the first link to that form, so fix it
 here: ask the client's required custom fields on the staff form (or validate them before anything is saved), with the error tied to the
 field; a test for a client with one required custom field.
+C451 also covers `tests/unit/scripts/statement-eval.test.ts`'s dry run ("meets the bar on every fixture", the stand-in, never the paid
+eval), which hits its 5 s test timeout under load: give it a load-proof limit in the same commit.
