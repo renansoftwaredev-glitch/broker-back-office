@@ -355,6 +355,53 @@ test.describe.serial("the online application", () => {
     await page.context().close();
   });
 
+  // EN710 (re-review N1): C419's main path end to end. A second applicant ticks only the texts box on step 1 and continues on step 2 with
+  // it left ticked: step 2 posts only its answers, and they confirm the held box with step 1's own evidence (never "portal preferences")
+  test("step 2 with every held box left ticked posts only its answers, which confirm the box from step 1", async ({ browser, request }) => {
+    test.setTimeout(240_000); // a submit, the engine's tick, step 2 with its save; EN688 gates run under game load
+    const second = "robin.textsonly@example.com";
+    const start = await open(browser, `/apply/${SLUG}`, 390);
+    await fillStepOne(start, { first: "Robin", email: second });
+    await start.getByLabel(INTAKE_WORDS.texts).check();
+    await start.getByRole("button", { name: "Continue" }).click();
+    await expect(start).toHaveURL(new RegExp(`/apply/${SLUG}\\?sent=1$`), { timeout: PAGE_LOAD_MS });
+    await start.context().close();
+    for (let i = 0; i < 6 && !account.emails.some((e) => e.to.includes(second)); i += 1) {
+      expect((await request.post("/api/engine", { headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } })).status()).toBe(200);
+    }
+    const link = account.emails.find((e) => e.to.includes(second))!.text.match(/\/d\/([A-Za-z0-9_-]{43})/)![1]!;
+
+    const page = await open(browser, `/d/${link}`, 390);
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST") posts.push(new URL(r.url()).pathname.replace(link, "<token>"));
+    });
+    const held = page.getByRole("group", { name: "You ticked these when you started" }).first();
+    await expect(held.getByRole("checkbox")).toHaveCount(1);
+    await expect(held.getByRole("checkbox", { name: INTAKE_WORDS.texts })).toBeChecked();
+    const step = card(page);
+    await step.getByLabel("Legal business name").fill("Textsonly Cafe LLC");
+    await step.getByLabel("Kind of business").selectOption("LLC");
+    await step.getByLabel("Industry", { exact: true }).fill("Cafe");
+    await step.getByLabel("State", { exact: true }).selectOption("IL");
+    await step.getByLabel("Month", { exact: true }).selectOption("01");
+    await step.getByLabel("Year", { exact: true }).fill("2020");
+    await step.getByLabel("Average monthly sales").fill("$30,000");
+    await step.getByRole("radio", { name: "No" }).check();
+    await step.getByLabel("Personal credit score, roughly").selectOption("700-749");
+    await step.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    expect(posts).toEqual(["/d/<token>/answers"]); // no preferences save: nothing was unticked
+    expect(
+      localQuery(
+        `select k.status, k.source from public.consents k join public.contacts c on c.id = k.contact_id
+         where c.client_id = ${clientId} and c.email = '${second}' and k.channel = 'sms' and k.purpose = 'transactional'
+         order by k.captured_at desc, k.id desc limit 1`,
+      ),
+    ).toEqual([{ status: "granted", source: "online application" }]);
+    await page.context().close();
+  });
+
   test("the staff form: the same questions for a file taken by phone, each lender in or out, saved as a business funding deal", async ({ browser }) => {
     test.setTimeout(240_000); // two sign-ins with MFA, axe and a save
     for (const width of [1440, 390]) {
