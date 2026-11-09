@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
+import { FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
 import { claimProblems } from "@/lib/funding/claims";
 import { FEES_COLLECTED_LABEL, fundingNeeds } from "@/lib/funding/hq";
 
@@ -15,44 +15,48 @@ const money: MoneyFigures = {
   commissions_late: 0, hasFees: true, hasCommissions: true,
 };
 const names = (cells: ReturnType<typeof numberCells>) => cells.map((c) => `${c.label}${c.period ? `, ${c.period}` : ""} ${c.value}`);
+// the files funded this month and this year (fix round 1 M4: what a member without the money grant reads in place of the dollars)
+const counts = { month: 2, year: 5 };
+const none = { month: 0, year: 0 };
 
 describe("numberCells", () => {
-  it("without the money power: the four file tiles only, in their order; an empty one is marked empty, a median of 0 reads Same day", () => {
-    expect(numberCells(7, empty, null, true).map((c) => [c.label, c.empty])).toEqual([
+  it("without the money power: the four file tiles only, in their order, funded as files, never dollars (EN719 M4); an empty one is marked empty, a median of 0 reads Same day", () => {
+    expect(numberCells(7, empty, null, true, none).map((c) => [c.label, c.empty])).toEqual([
       ["Funded this month", true],
       ["Funded this year", true],
       ["Complete documents within 7 days", true],
       ["Median days from application to funded", true],
     ]);
-    expect(names(numberCells(7, tiles, null, true))).toEqual([
-      "Funded this month $50,000",
-      "Funded this year $120,000",
+    expect(names(numberCells(7, tiles, null, true, counts))).toEqual([
+      "Funded this month 2 files",
+      "Funded this year 5 files",
       "Complete documents within 7 days, links made this month 3 of 5",
       "Median days from application to funded, this year Same day",
     ]);
   });
 
   it("with it: what is owed first, then the files, then this month's flows; a 0 is empty whether or not rows exist", () => {
-    const cells = numberCells(7, tiles, money, true);
+    const cells = numberCells(7, tiles, money, true, counts);
+    expect(cells.slice(0, 2).map((c) => c.value)).toEqual(["$50,000", "$120,000"]); // a money holder reads the funded dollars
     expect(cells.map((c) => c.label)).toEqual([
       "Funded this month", "Funded this year", "Fees outstanding", "Commissions late", "Complete documents within 7 days", "Median days from application to funded",
       FEES_COLLECTED_LABEL, "Fees invoiced", "Commissions expected", "Commissions received",
     ]);
     expect(cells.filter((c) => c.empty).map((c) => c.label)).toEqual(["Commissions late", "Fees invoiced", "Commissions received"]);
-    const none = numberCells(7, tiles, { ...money, hasFees: false, hasCommissions: false }, true);
-    expect(none.filter((c) => c.empty)).toHaveLength(6);
+    const noRows = numberCells(7, tiles, { ...money, hasFees: false, hasCommissions: false }, true, counts);
+    expect(noRows.filter((c) => c.empty)).toHaveLength(6);
     expect(cells.find((c) => c.label === "Fees outstanding")!.value).toBe("$5,000");
   });
 
   it("without the lender hub: the fee tiles stay, the three commission tiles go (plans spec §9.4)", () => {
-    expect(numberCells(7, tiles, money, false).map((c) => c.label)).toEqual([
+    expect(numberCells(7, tiles, money, false, counts).map((c) => c.label)).toEqual([
       "Funded this month", "Funded this year", "Fees outstanding", "Complete documents within 7 days", "Median days from application to funded", FEES_COLLECTED_LABEL, "Fees invoiced",
     ]);
-    expect(numberCells(7, tiles, null, false)).toEqual(numberCells(7, tiles, null, true));
+    expect(numberCells(7, tiles, null, false, counts)).toEqual(numberCells(7, tiles, null, true, counts));
   });
 
   it("at most four full-size tiles, each one link named by its figure; the rest on one small line, the empty ones as Nothing yet", () => {
-    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, tiles, money, true) }));
+    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, tiles, money, true, counts) }));
     expect(html.match(/data-slot="tile"/g)).toHaveLength(4);
     expect(html).toContain('aria-label="Funded this month $50,000. Go to the files funded this year"');
     expect(html).toContain('href="/clients/7/funding#funded"');
@@ -65,13 +69,13 @@ describe("numberCells", () => {
   });
 
   it("with every figure empty, no tile at all: one Nothing yet line", () => {
-    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, empty, null, true) }));
+    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, empty, null, true, none) }));
     expect(html).not.toContain('data-slot="tile"');
     expect(textOf(html)).toContain("Nothing yet: Funded this month · Funded this year · Complete documents within 7 days, links made this month · Median days from application to funded, this year.");
   });
 
   it("a tile whose figure the list under its link does not itemize says so, and the documents tile opens what needs you", () => {
-    const cells = numberCells(7, tiles, money, true);
+    const cells = numberCells(7, tiles, money, true, counts);
     expect(cells.find((c) => c.label === "Complete documents within 7 days")).toMatchObject({ href: "/clients/7/funding#needs", action: "Go to what needs you; that list does not show these links" });
     const fees = cells.filter((c) => /^(Fees|Commissions)/.test(c.label));
     expect(fees).toHaveLength(6);
@@ -79,6 +83,23 @@ describe("numberCells", () => {
     const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: [fees[0]!] }));
     expect(html).toContain('aria-label="Fees outstanding $5,000. Go to the files funded this year; that list does not itemize this figure"');
     expect(claimProblems(textOf(html))).toEqual([]);
+  });
+});
+
+// Fix round 1 (EN719) M4: funded dollars are money; on the page without the lender hub, this year's funded files show them to holders only
+describe("FundedFiles", () => {
+  const files = [{ id: 3, name: "Bakery file", cents: 4_000_000, fundedOn: "Nov 2, 2026", days: 12 }];
+  it("a money holder reads each file's funded amount", () => {
+    const text = textOf(renderToStaticMarkup(createElement(FundedFiles, { clientId: 7, files, money: true })));
+    expect(text).toContain("$40,000");
+    expect(text).toContain("Funded");
+  });
+  it("everyone else: the files, when and how long, with no amount column (absent, not blank)", () => {
+    const html = renderToStaticMarkup(createElement(FundedFiles, { clientId: 7, files, money: false }));
+    expect(textOf(html)).toContain("Bakery file");
+    expect(textOf(html)).toContain("Nov 2, 2026");
+    expect(html).not.toContain("$");
+    expect(html).not.toMatch(/>Funded</);
   });
 });
 

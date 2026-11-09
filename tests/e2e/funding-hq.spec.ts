@@ -6,7 +6,7 @@ import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { localDate } from "../../src/lib/time";
+import { addDays, localDate } from "../../src/lib/time";
 import {
   axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMarkFunded, openMore, openMoveForm, openPhase,
   PAGE_LOAD_MS, PDF, phase,
@@ -46,7 +46,12 @@ const STAFF_KINDS = KINDS.filter((kind) => kind !== "fee_terms");
 const MONEY_MARKERS = [
   "Commissions, promised and paid", "Fees to invoice", "Commission promised", "$50,000", "$5,000", "funded_cents", "promised_cents", "paid_cents", "late_commissions",
   "to_invoice", "owes a",
+  // fix round 1 M4 (EN719): the lender upkeep line's 30-day funded dollars and the agreement's volume minimum
+  "$1,000,000", "volume minimum of",
 ];
+// fix round 1 I2 (EN719): a program open to this broker (its one gate, a submission in the last 30 days, which Dave's path sends), of a lender
+// the client has not joined
+const JOIN = { lender: "E2E Join Capital", program: "E2E Join Capital ISO program" };
 // the vault alert line's own words (Funding HQ's Needs you), which a staff member without the vault power must never receive
 const VAULT_MARKERS = ["Vault alert", "21 vault opens", "More than 20 in one hour is flagged"];
 let clientId = 0;
@@ -63,6 +68,8 @@ async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
+// "Nov 19, 2026": a calendar day as the page words it
+const dayText = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 // "November": the month of the client's today (America/Chicago)
 const monthName = () => new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(new Date(`${today.slice(0, 7)}-01T12:00:00Z`));
@@ -395,6 +402,16 @@ test.describe.serial("Funding HQ", () => {
     localQuery(
       `insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason) select ${clientId}, u.id, 'document', 1, 'download', 'review' from auth.users u cross join generate_series(1, 21) where u.email = '${emails.owner}' returning id`,
     );
+    // fix round 1 (EN719): I2 one Open now program of a prospect lender; M3 the broker's insurance ends in 10 days (an upkeep line from the one
+    // broker profile read; no address, so that card stays); M4 Example Capital's agreement asks $1,000,000 a month, above its $50,000
+    localQuery(
+      `with l as (insert into public.lenders (client_id, name, class, status) values (${clientId}, '${JOIN.lender}', 'mca', 'prospect') returning id)
+       insert into public.lender_programs (client_id, lender_id, key, name, products, gates)
+       select ${clientId}, l.id, 'e2e-join', '${JOIN.program}', '{"Merchant cash advance"}',
+              '[{"kind": "monthly_submissions", "value": 1, "source": "E2E", "url": "https://example.com/join", "verified_on": "2026-10-01"}]'::jsonb from l returning id`,
+    );
+    localQuery(`insert into public.broker_profiles (client_id, insurance_expires_on) values (${clientId}, '${addDays(today, 10)}') returning client_id`);
+    localQuery(`update public.lender_agreements set volume_minimum_cents = 100000000 where lender_id = ${lenderId} returning id`);
 
     const staff = await open("staff", hqPath());
     await expect(staff.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
@@ -409,6 +426,12 @@ test.describe.serial("Funding HQ", () => {
     await expect(stuck).toContainText("10 days in Docs Needed.");
     await expect(stuck.getByRole("link", { name: `Open the file: Docs Needed, ${STALLED}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalledId}`);
     await expect(needs.getByText("Vault alert", { exact: true })).toHaveCount(0);
+    // M3: the broker's insurance, from the broker profile the page reads once; M4: the volume line with no dollar
+    await expect(needs).toContainText(`Insurance expires ${dayText(addDays(today, 10))}.`);
+    await expect(needs).toContainText(`Funding with ${EXAMPLE} in the last 30 days is below the agreement's volume minimum.`);
+    // I2: the next lender to join, with its button
+    await expect(staff.getByText(`Next lender to join: ${JOIN.lender}.`)).toBeVisible();
+    await expect(staff.getByRole("button", { name: `Start the application: ${JOIN.program}` })).toBeVisible();
     // no money section, and the scorecard without its money columns (absent, not blank)
     await expect(staff.getByRole("region", { name: "Commissions, promised and paid" })).toHaveCount(0);
     await expect(staff.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toHaveCount(0);
@@ -424,7 +447,7 @@ test.describe.serial("Funding HQ", () => {
 
     // Dave (positive control): the money and the vault alert, with who, when and how many, and nothing about what was opened
     const owner = await open("owner", hqPath());
-    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Commissions, promised and paid", "$50,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
+    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Commissions, promised and paid", "$50,000", "volume minimum of $1,000,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
     const alert = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Vault alert" });
     await expect(alert).toContainText(new RegExp(`${emails.owner.replace(/[.]/g, "\\.")}21 vault opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T\\. More than 20 in one hour is flagged\\.`));
     await expect(alert.getByRole("link", { name: /^Open the vault log/ })).toHaveAttribute("href", `/clients/${clientId}/settings/vault-log`);
@@ -464,6 +487,18 @@ test.describe.serial("Funding HQ", () => {
     await expect(page.getByText("Showing the Documents phase", { exact: false })).toBeVisible();
     await expect(page.getByText(STALLED, { exact: true })).toBeVisible();
     await expect(page.getByText(DEAL, { exact: true })).toHaveCount(0); // funded: another phase
+    await expect(page.getByText(/newest 500/)).toHaveCount(0);
+    // M2 (EN719): 501 newer closed deals push the stalled file past the board's 500; the phase's board says so instead of going quiet
+    localQuery(
+      `insert into public.opportunities (client_id, pipeline_id, stage_id, name, status)
+       select ${clientId}, s.pipeline_id, s.id, 'E2E cap filler ' || g, 'lost' from public.pipeline_stages s cross join generate_series(1, 501) g
+       where s.pipeline_id = ${businessFunding()} and s.kind = 'lost' and s.position = (select min(position) from public.pipeline_stages where pipeline_id = ${businessFunding()} and kind = 'lost')
+       returning id`,
+    );
+    await page.reload();
+    await expect(page.getByText("This phase shows the deals among the pipeline's newest 500; older ones are not on this board.")).toBeVisible();
+    await expect(page.getByText(STALLED, { exact: true })).toHaveCount(0);
+    localQuery(`delete from public.opportunities where client_id = ${clientId} and name like 'E2E cap filler %' returning id`);
 
     // staff, with the processor set too
     const staff = await open("staff", `${hqPath()}?owner=${userId(emails.owner)}`);
@@ -561,7 +596,7 @@ test.describe.serial("Funding HQ", () => {
         const [first, second] = [await stop(page, "Apply").boundingBox(), await stop(page, "Documents").boundingBox()];
         expect(second!.y, "the stops go down the card").toBeGreaterThanOrEqual(first!.y + first!.height - 1);
         for (const action of [page.getByRole("link", { name: "New deal" }), page.getByRole("button", { name: /^Start the application/ })]) {
-          if (await action.count()) expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+          expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44); // fix round 1 I2: the program seeded above, so both are there
         }
         await shot(page, `hq-${who === "owner" ? "money" : "staff"}${suffix}-390`);
         if (!suffix) await axe(page);
@@ -586,5 +621,11 @@ test.describe.serial("Funding HQ", () => {
       }
       await axe(page);
     }
+    // I2: Start the application tracks it and marks the lender applying, so no program is offered next
+    const page = await open("owner", hqPath());
+    await page.getByRole("button", { name: `Start the application: ${JOIN.program}` }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Application started. It is tracked as a deal." })).toBeFocused();
+    await expect(page.getByText("No program is open to you now. Programs says what each one still needs.")).toBeVisible();
+    await expect(page.getByText(`Next lender to join: ${JOIN.lender}.`)).toHaveCount(0);
   });
 });

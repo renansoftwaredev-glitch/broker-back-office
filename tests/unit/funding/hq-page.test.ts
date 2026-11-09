@@ -2,13 +2,14 @@
 // headline's sentence and facts (C437), each stop's line, the commissions by month, the renewals and the scorecard's rows, from the reads
 // F1-2c built. Money is words only for holders of the money grant: the reads leave its keys out for everyone else, and so do these.
 import { describe, expect, test } from "vitest";
+import { scoreColumns } from "@/components/funding/hq/scorecard";
 import {
-  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, olderLine, periodWords, phaseLine, renewalWhen,
-  scoreRows,
+  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, olderLine, periodWords, phaseLine,
+  renewalWhen, scoreRows, upkeepLines,
 } from "@/components/funding/hq/words";
 import { claimProblems } from "@/lib/funding/claims";
 import type { Part } from "@/lib/funding/headline";
-import type { HqMoney, HqRoute, HqScorecard } from "@/lib/funding/hq";
+import type { HqMoney, HqRoute, HqScorecard, LenderStat } from "@/lib/funding/hq";
 
 const TODAY = "2026-11-09";
 const phase = (over: Partial<HqRoute["phases"][number]> & Pick<HqRoute["phases"][number], "phase">): HqRoute["phases"][number] => ({
@@ -47,6 +48,7 @@ describe("the address: the scorecard's period and All processors", () => {
     expect(hqPeriod("2025-03-01", "2025-06-30", TODAY)).toEqual({ from: "2025-03-01", to: "2025-06-30", refused: false });
     expect(hqPeriod("2025-03-01", "2025-03-01", TODAY)).toEqual({ from: "2025-03-01", to: "2025-03-01", refused: false });
     expect(hqPeriod("2016-01-01", "2026-01-08", TODAY).refused).toBe(false); // 3,660 days, the reads' own cap
+    expect(hqPeriod("0001-01-01", "0001-12-31", TODAY).refused).toBe(false); // the first day Postgres takes
   });
 
   test("anything else falls back to Jan 1 to today and says so (the reads would refuse it)", () => {
@@ -58,6 +60,8 @@ describe("the address: the scorecard's period and All processors", () => {
       ["2016-01-01", "2026-01-09"], // 3,661 days
       ["2025-03-01", ""], // one end only
       ["infinity", "2025-03-01"],
+      ["0000-01-01", "0000-12-31"], // fix round 1 M1: Postgres has no year 0 ("date/time field value out of range")
+      ["0000-12-31", "0001-01-01"],
     ] as const) {
       expect(hqPeriod(from, to, TODAY), `${from} to ${to}`).toEqual(fallback);
     }
@@ -262,4 +266,84 @@ test("every fixed word and every built line passes the claims check (no AI, tool
   ];
   for (const line of lines) expect(claimProblems(line), line).toEqual([]);
   for (const line of lines) expect(line).not.toMatch(/registration|state deadline|guarantee|pre-approved/i);
+});
+
+// Fix round 1 (EN719)
+
+describe("I2: next lender to join, from Programs' Open now group in its own order", () => {
+  type Program = Parameters<typeof nextProgram>[0][number];
+  const program = (id: number, over: Partial<Program> = {}): Program => ({ id, name: `Program ${id}`, opportunity_id: null, lender: { name: `Lender ${id}`, status: "prospect" }, ...over });
+
+  test("the first program whose application is not started and whose lender is a prospect, and how many more such", () => {
+    expect(nextProgram([program(1), program(2), program(3)])).toEqual({ program: { id: 1, name: "Program 1", lender: "Lender 1" }, more: 2 });
+    expect(nextProgram([program(3), program(1)]).program?.id).toBe(3); // Programs' order, never re-sorted
+  });
+
+  test("never a started program, nor a lender the client is applying to, works with, has paused or offboarded", () => {
+    const skipped: [string, Program][] = [
+      ["started", program(1, { opportunity_id: 99 })],
+      ...(["applying", "active", "paused", "offboarded"] as const).map((status): [string, Program] => [status, program(1, { lender: { name: "Lakeshore", status } })]),
+    ];
+    for (const [why, p] of skipped) expect(nextProgram([p, program(2)]), why).toEqual({ program: { id: 2, name: "Program 2", lender: "Lender 2" }, more: 0 });
+  });
+
+  test("a program whose lender row the viewer cannot read names itself; none to offer is none", () => {
+    expect(nextProgram([program(4, { lender: null })])).toEqual({ program: { id: 4, name: "Program 4", lender: "Program 4" }, more: 0 });
+    expect(nextProgram([program(1, { opportunity_id: 9 })])).toEqual({ program: null, more: 0 });
+    expect(nextProgram([])).toEqual({ program: null, more: 0 });
+  });
+});
+
+describe("M4: lender upkeep, money figures only for money-grant holders", () => {
+  const stat = (over: Partial<LenderStat>): LenderStat => ({
+    lender_id: 1, name: "Lakeshore", status: "active", has_active_agreement: true, submitted: 0, approved: 0, offers: 0, funded: 0, withdrawn: 0,
+    median_days_to_decision: null, median_days_to_funding: null, stips_per_deal: null, decline_codes: {}, last_contact_on: "2026-11-01", next_review_on: null,
+    volume_minimum_cents: 5_000_000, funded_30d_cents: 1_200_000, open_commissions: 0, ...over,
+  });
+  const profile = { insurance_expires_on: "2026-11-20" };
+
+  test("a holder reads the lender's 30-day funded dollars against its minimum", () => {
+    expect(upkeepLines([stat({})], profile, TODAY, true).map((u) => u.text)).toEqual([
+      "$12,000 funded with Lakeshore in the last 30 days, below the agreement's volume minimum of $50,000",
+      "Insurance expires Nov 20, 2026",
+    ]);
+  });
+
+  test("everyone else reads that it is below the minimum, with no dollar; the other upkeep lines are the same", () => {
+    const lines = upkeepLines([stat({ last_contact_on: null })], profile, TODAY, false);
+    expect(lines.map((u) => [u.lender, u.lenderId, u.text])).toEqual([
+      ["Lakeshore", 1, "No contact with Lakeshore on record"],
+      ["Lakeshore", 1, "Funding with Lakeshore in the last 30 days is below the agreement's volume minimum"],
+      [null, null, "Insurance expires Nov 20, 2026"],
+    ]);
+    for (const line of lines) expect(line.text).not.toMatch(/\$|\d{2},\d{3}/);
+    expect(upkeepLines([stat({ funded_30d_cents: 5_000_000 })], { insurance_expires_on: null }, TODAY, false)).toEqual([]); // at the minimum: no line
+    expect(upkeepLines([stat({ status: "paused" })], { insurance_expires_on: null }, TODAY, false)).toEqual([]); // active lenders only, as upkeepAlerts
+  });
+});
+
+describe("M5: on a phone every scorecard value keeps its label", () => {
+  const quiet = scoreRows({
+    lenders: [{ lender_id: 1, name: "Quiet", status: "active", sent: 0, approved: 0, median_days_to_decision: null, funded_files: 0, funded_cents: 0, promised_cents: 0, not_stated: 0, paid_cents: 0, late_files: 0, late_cents: 0, short_files: 0, short_cents: 0, clawback_cents: 0 }],
+  } as HqScorecard)[0]!;
+
+  test("every column but the lender's name says what its value is on the phone's line, \"None\" never bare", () => {
+    for (const money of [true, false]) {
+      for (const column of scoreColumns(7, money).filter((c) => c.phone !== "title")) {
+        const unit = typeof column.unit === "function" ? column.unit(quiet) : column.unit;
+        expect(unit, String(column.header)).toBeDefined();
+      }
+    }
+    const late = scoreColumns(7, true).find((c) => c.header === "Late or short")!;
+    expect(typeof late.unit === "function" ? late.unit(quiet) : late.unit).toBe("late or short");
+  });
+});
+
+test("fix round 1's words pass the claims check", () => {
+  const lines = [
+    "Funding with Lakeshore in the last 30 days is below the agreement's volume minimum",
+    HQ_WORDS.join,
+    HQ_WORDS.joinLead,
+  ];
+  for (const line of lines) expect(claimProblems(line), line).toEqual([]);
 });
