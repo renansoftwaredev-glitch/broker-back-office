@@ -234,3 +234,93 @@ it (mine only) at 17:20:21Z.
    (no item is asked twice; the newer list does not contain it). Lane 2 should fold every not-yet-asked condition into the one press.
 6. **N1:** the earlier waiting request stays on its dead link; lane 2's I2 rule (waiting requests on dead links do not count) makes the band
    read the new one. A link never issued and older than a minute still counts as open for this rule (conservative: no re-ask).
+
+## Fix round 1 (EN734)
+
+Same implementer, lane 1, from `72d844b6` (the controller's ledger commits `ddc2e97f` and `43470e78` landed first). Read
+`task-f1-2g-review.md` in full. One migration, `20261109174008_funding_f1_vault_held_fix.sql`, made with
+`npx supabase migration new funding_f1_vault_held_fix`; no committed migration edited; each re-created function from its newest body.
+
+### Commits
+
+| Commit | Subject |
+|---|---|
+| `780dc2eb` | test(funding): F1-2g fix round 1 failing first: a lender's condition is never held |
+| `58111ed7` | fix(funding): F1-2g fix round 1 a lender's condition is never held; the task and the words follow |
+
+### Items
+
+- **I1 (closed), the review's fix (a).** What the vault holds fills the catalogue's own asks, never a lender's condition:
+  - `private.client_message_link_items` (from `20261109165647`): held only when `r.stip_id is null`. A lender's condition for an item the
+    deal holds is found waiting, so its approval goes through and the email names and counts it, one condition or several in one press.
+  - `public.link_portal_view` (from `20261109165647`): `items_accepted_at` holds only requests with no stip.
+  - `linkView` (`link.ts`): only rows with no `submission_stips` read as held, so the portal shows the condition as needed and uploadable.
+  - `missingItems` (`missing.ts`): an item is held only while no open lender condition asks for it (`item.stipIds.length === 0`); once the
+    condition is cleared, held applies again. The C463 unit case changed with it: Bayview's open `tax_return` condition now keeps its own
+    `received`.
+- **M2 (closed).** `private.document_link_reminder_recount` (new) counts a waiting request with no stip whose item the deal holds as not
+  missing (the same rule); `private.document_link_reminder_sync` (from `20261010081337_offer_choice.sql`) calls it; the new trigger
+  function `private.document_link_reminder_vault` recounts the tasks of a deal's links when a statement, photo ID or tax return file is
+  stored, disposed or moved on the deal (`vault_documents`), or a statement read is saved or discarded (`statement_reads`, after the worker's
+  periods are in). It never reopens a done task. A lender's condition keeps the task open whatever the vault holds.
+- **M3 (closed).** `public.client_message_approve` (from `20261109030309_funding_f1_stips_fix_2.sql`, only the two raises' words changed):
+  "We already have everything this message asks for." The action's refusal list (`client-messages.ts`) says the same, and the send's skip
+  reason `RECEIVED` (`describe.ts`) now reads "everything it asked for was already in hand". The three older pgTAP pins and the unit pin
+  were repinned in the failing-first commit.
+- **M4 (closed).** `askClientForStips` says, when the new link cannot be issued: "The 3 conditions are asked, but the client's new link could
+  not be made, so it was turned off. Press Ask again to send them on a new link." (`OFFER_WORDS.stipsLinkOff`, counted). pgTAP shows the
+  press asked again after its link was turned off goes on a new link (N1). The one-condition words are unchanged.
+- Not mine (EN734): C465 (latest 3 months; unread files), C466 (one photo ID per owner), M1 (lane 2's one line, F1-10). C463 stays open on
+  the deal page until M1 lands.
+
+### Failing first (`780dc2eb`, after db reset and seed:packs)
+
+pgTAP `funding_f1_vault_held_fix` (new) 8 of 15 failed (2, 4 to 7 for I1; 9 and 12 for M2; 13 for M3; tests 1, 3, 8, 10, 11, 14 and 15 are
+guards that held before); `funding_f1_stips_fix` 1 of 24 and `funding_f1_stips_fix2` 2 of 21 failed (the repinned words); unit `missing`
+2 of 10, `link` 1 of 32, `offers` 1 of 60, `client-message-actions` 1 of 4 failed; integration `funding-messages` 1 of 9 failed: the email
+said "needs one more item: The 2025 tax return", leaving out Harbor's statement condition.
+
+### Mutants (each alone; SQL: the fix migration's own body with one change, then the pgTAP file, in one transaction, then a rollback; a
+baseline with no change passed 15/15)
+
+| # | Mutant | Killed by |
+|---|---|---|
+| F1 | I1: the send holds a lender's condition | pgTAP 2, 4, 5, 6 |
+| F2 | I1: the portal's file holds a lender's condition | pgTAP 7 |
+| F3 | M2: the task ignores what the vault holds | pgTAP 9, 12 |
+| F4 | M2: the task holds a lender's condition | pgTAP 10 |
+| F5 | M2: no recount when a read lands | pgTAP 12 |
+| F6 | M2: no recount when a file is stored | pgTAP 9 |
+| F7 | M3: the old words in the approve definer | pgTAP 13 |
+| G1 | I1: `missingItems` holds an item a lender asks | unit missing (2) |
+| G2 | I1: `linkView` holds a lender's condition | unit link |
+| G3 | M4: the batch says the one-condition words | unit offers |
+| G4 | M4: the count is wrong | unit offers |
+| G5 | M3: the action's list keeps the old words | unit client-message-actions |
+
+### Gate
+
+Run under EN688. After `npx supabase db reset --local` and `npm run seed:packs` (14 packs) on the lane 1 stack.
+
+| Run | Result |
+|---|---|
+| pgTAP, my files: `funding_f1_vault_held_fix` (new), `funding_f1_vault_held`, `funding_f1_stips_ask`, `funding_f1_stips_fix`, `funding_f1_stips_fix2`, `funding_f1_reads` | 15/15, 24/24, 20/20, 24/24, 21/21, 64/64 |
+| test:db, 27 files: every `funding*`, `vault*`, `client_messages`, `document_links`, `link_tokens` file (17:46:09Z-17:46:35Z) | 27 files, **1,763 tests, PASS** |
+| **whole unit suite, once, under the lock** (18:22:19Z-18:23:29Z) | 435 files, **10,058/10,058** |
+| **integration under the lock** (NODE_OPTIONS=--max-old-space-size=4096, 18:23:29Z-18:25:06Z): client-messages, document-link, funding-hq-files, funding-hq-reads, funding-intake, funding-messages, funding-money, funding-signing, funding-statements, offers, vault | 11 files, **83/83** |
+| typecheck (`.next` cleared, `npm run typecheck`, after the last code commit) | exit 0 |
+| lint | 0 errors; the 2 known warnings in `.superpowers` mock files |
+| gen:types | no change (the fix migration adds no public function; checked after the reset) |
+
+Lock: a background until-loop waited while lane 2's "Merge F1-6b 2026-11-09T17:21:11Z" held it, took it atomically (noclobber) with "lane1
+F1-2g fix 1 2026-11-09T18:22:19Z", held it without a gap through the unit and integration runs, and removed it (mine only) at 18:25:11Z.
+
+**Flakes:** none. Every gate run passed first time. **Not run:** the whole test:db, the whole integration suite, build, any e2e (EN501).
+
+### Concerns
+
+1. M2's recount runs only from triggers: a task made after the vault already holds an item (`document_link_create` on a held item) starts
+   with its own count, which still counts that item, until the next request or vault change recounts it. The band does not offer Ask for a
+   held item, so this needs an old page.
+2. A held item with an open lender condition now reads as asked on the band (the condition's own request). Staff who already hold the
+   newer file mark the condition received in the stip panel, as before F1-2g.
