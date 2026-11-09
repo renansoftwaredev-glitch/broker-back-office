@@ -407,7 +407,7 @@ test.describe.serial("Funding HQ", () => {
     localQuery(
       `with l as (insert into public.lenders (client_id, name, class, status) values (${clientId}, '${JOIN.lender}', 'mca', 'prospect') returning id)
        insert into public.lender_programs (client_id, lender_id, key, name, products, gates)
-       select ${clientId}, l.id, 'e2e-join', '${JOIN.program}', '{"Merchant cash advance"}',
+       select ${clientId}, l.id, 'e2e_join', '${JOIN.program}', '{"Merchant cash advance"}',
               '[{"kind": "monthly_submissions", "value": 1, "source": "E2E", "url": "https://example.com/join", "verified_on": "2026-10-01"}]'::jsonb from l returning id`,
     );
     localQuery(`insert into public.broker_profiles (client_id, insurance_expires_on) values (${clientId}, '${addDays(today, 10)}') returning client_id`);
