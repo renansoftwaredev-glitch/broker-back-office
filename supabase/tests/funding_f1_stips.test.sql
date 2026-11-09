@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(76);
+select plan(77);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -271,19 +271,21 @@ select is((select array_agg(item_key order by position) from document_requests w
   array['voided_check', 'other'], 'a stip''s request carries its item key, and a stip with a title only is asked as other');
 select pg_temp.as('44444444-4444-4444-4444-444444444444');
 insert into ids select 'voided', pg_temp.approve((select ask from fx), 'stip_requested', '{voided_check}', true);
-insert into ids select 'landlord', pg_temp.approve((select ask from fx), 'stip_requested', '{landlord_letter}');
+insert into ids select 'lease', pg_temp.approve((select ask from fx), 'stip_requested', '{other}');
+select throws_ok($$select pg_temp.approve((select ask from fx), 'stip_requested', '{landlord_letter}')$$, 'FN010', null,
+  'C442 (fix round 1, I2): a stip only a declined lender asks for is no item a link asks: the approval is refused');
 insert into ids select 'documents again', pg_temp.approve((select ask from fx), 'documents_missing', '{bank_statements,owner_id}');
 reset role;
 set local role service_role;
 select is(client_message_items((select a from fx), pg_temp.id('voided')) -> 'items',
   '[{"item_key": "voided_check", "title": "A voided business check", "status": "needed"}]', 'a lender''s item at send: its open stip');
-select is(client_message_items((select a from fx), pg_temp.id('landlord')) -> 'items', '[]',
-  'C442 at send: a stip of a declined submission is no item asked');
+select is(client_message_items((select a from fx), pg_temp.id('lease')) -> 'items',
+  '[{"item_key": "other", "title": "A letter about the lease", "status": "needed"}]', 'a title-only stip at send: its open request, as other');
 select is(client_message_items((select a from fx), pg_temp.id('documents')) ->> 'replaced', 'true',
   'I15: a newer approved message of the same template and items replaces it');
 select is(client_message_items((select a from fx), pg_temp.id('documents again')) ->> 'replaced', 'false', 'and the newer one is not replaced');
 select is(client_message_items((select a from fx), pg_temp.id('voided')) ->> 'replaced', 'false',
-  'a newer approval of the same template for other items replaces nothing (the landlord letter after the voided check)');
+  'a newer approval of the same template for other items replaces nothing (the lease letter after the voided check)');
 select is(client_message_items((select a from fx), pg_temp.id('offer')) ->> 'replaced', 'false',
   'newer approvals of other templates replace nothing (the offer email, with no items, after the application and the stips)');
 reset role;
@@ -305,7 +307,7 @@ select is((select array_agg(status order by id) from client_messages
            where approved_at = (select approved_at from client_messages where id = pg_temp.id('documents'))),
   array['skipped', 'cancelled', 'cancelled', 'cancelled'], 'the three reminders, and nothing already done');
 select is((select count(*)::int from client_messages where template in ('stip_requested', 'application_ready') and status = 'queued'), 9,
-  'other approvals'' messages stay queued (the application and its three reminders, the lender''s item with its three, and the landlord letter)');
+  'other approvals'' messages stay queued (the application and its three reminders, the lender''s item with its three, and the lease letter)');
 insert into client_messages (client_id, contact_id, opportunity_id, template, content_class, fallback_title, due_at, approval, link_id)
   select a, dana, ask, 'link_new', 'document', 'Send the client: Your new link', now() + interval '1 year', 'system', link from fx;
 select pg_temp.as('44444444-4444-4444-4444-444444444444');

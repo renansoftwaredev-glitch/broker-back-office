@@ -7,13 +7,17 @@ import { formatDateTime } from "@/lib/format";
 import { FakeSupabase } from "../actions/fake-supabase";
 
 test("every client template and every link string passes the claims check", () => {
-  for (const t of Object.values(CLIENT_TEMPLATES)) expect([...claimProblems(t.subject), ...claimProblems(t.body)]).toEqual([]);
+  for (const t of Object.values(CLIENT_TEMPLATES)) {
+    for (const text of [t.subject, t.body, ...("many" in t ? [t.many.subject, t.many.body] : [])]) expect(claimProblems(text)).toEqual([]);
+  }
   for (const s of Object.values(LINK_COPY)) expect(claimProblems(s)).toEqual([]);
 });
 
 // Checking the raw template stands for checking the rendered one only if no value can join a template word.
 test("every placeholder sits next to non-letters", () => {
-  for (const t of Object.values(CLIENT_TEMPLATES)) for (const text of [t.subject, t.body]) expect(text).not.toMatch(/\p{L}\{|\}\p{L}/u);
+  for (const t of Object.values(CLIENT_TEMPLATES)) {
+    for (const text of [t.subject, t.body, ...("many" in t ? [t.many.subject, t.many.body] : [])]) expect(text).not.toMatch(/\p{L}\{|\}\p{L}/u);
+  }
 });
 
 test("messageProblems checks the template and staff-typed values, never names from records", () => {
@@ -241,4 +245,16 @@ test("queueClientMessage refuses a system template: only their definers queue th
     expect(await asAction(() => queueClientMessage(fake.client() as never, { ...queued, template, values: {} }))).toEqual({ ok: false, error: "The system sends this message itself." });
     expect(fake.calls).toEqual([]);
   }
+});
+
+// Fix round 1 (EN704, concern 4): a lender's email that names more than one item counts them ({count} is filled at send, as {stip} is)
+test("stip_requested for more than one item says how many, and for one says one more item", () => {
+  const values = { business: "B", first_name: "Ana", link: "https://x/d/t", stip: "A menu, A letter" };
+  expect(renderTemplate("stip_requested", { ...values, count: "2" })).toEqual({
+    subject: "B needs 2 more items: A menu, A letter",
+    body: "Hi Ana, B needs 2 more items for your file: A menu, A letter\n\nYou can upload them here: https://x/d/t",
+  });
+  expect(renderTemplate("stip_requested", { ...values, stip: "A menu", count: "1" }).subject).toBe("B needs one more item: A menu");
+  expect(renderTemplate("stip_requested", { ...values, stip: "A menu" }).subject).toBe("B needs one more item: A menu"); // the staff screens' copy
+  expect(messageProblems("stip_requested", { stip: "A menu", count: "2" })).toEqual([]);
 });

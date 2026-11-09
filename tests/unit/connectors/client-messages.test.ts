@@ -266,9 +266,9 @@ test("the skip test at send: received or accepted counts as given (I15); a link 
   expect(approvedState("documents_missing", { ...FACTS, items: [item("bank_statements", "received"), item("owner_id", "accepted"), item("details", "done")] })).toEqual({ skip: "RECEIVED" });
   expect(approvedState("documents_missing", { ...FACTS, items: [item("bank_statements", "received"), item("owner_id", "needed")] })).toEqual({ values: { missing: "1", total: "2" } });
   expect(approvedState("documents_missing", { ...FACTS, items: [item("bank_statements", "replace")] })).toEqual({ values: { missing: "1", total: "1" } }); // please replace: asked again
-  expect(approvedState("stip_requested", { ...FACTS, items: [item("voided_check", "needed", "A voided business check")] })).toEqual({ values: { stip: "A voided business check" } });
+  expect(approvedState("stip_requested", { ...FACTS, items: [item("voided_check", "needed", "A voided business check")] })).toEqual({ values: { stip: "A voided business check", count: "1" } });
   expect(approvedState("stip_requested", { ...FACTS, items: [item("other", "needed", "A menu"), item("other", "received", "A lease"), item("other", "replace", "A letter")] })).toEqual({
-    values: { stip: "A menu, A letter" },
+    values: { stip: "A menu, A letter", count: "2" }, // fix round 1 (concern 4): the email counts what it names
   });
   expect(approvedState("application_ready", { ...FACTS, items: [item("application", "done")] })).toEqual({ skip: "RECEIVED" });
   expect(approvedState("application_ready", { ...FACTS, items: [{ item_key: null, title: null, status: "needed" }] })).toEqual({ values: {} });
@@ -352,4 +352,26 @@ test("an approved status update keeps today's path: no items read, no token, a t
   expect(await sendClientMessage({ db, providers: {}, client }, row({ approved_by: "user-1", approved_at: LOCK }))).toBe("sent");
   expect(rpcs.map((r) => r.name)).toEqual(["client_message_done"]);
   expect(sent.calls.map((m) => m.channel)).toEqual(["sms"]);
+});
+
+// Fix round 1 (EN704, concern 4): one email that names more than one item counts them in its subject and words
+test("a lender's email for two open items says 2 more items, never one more item", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  const { db } = approvedDb({ ...FACTS, items: [item("other", "needed", "A menu"), item("other", "replace", "A letter")] });
+  sent.answers.push({ ok: true, status: "sent", messageId: 64 });
+  expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested", { item_keys: ["other"] }))).toBe("sent");
+  expect(sent.calls[0]!.subject).toBe("Trifecta Funding needs 2 more items: A menu, A letter");
+  expect(String(sent.calls[0]!.body)).toMatch(/^Hi Dana, Trifecta Funding needs 2 more items for your file: A menu, A letter\n\nYou can upload them here: https:/);
+  vi.unstubAllEnvs();
+});
+
+// Fix round 1 (EN704, M2): staff's own marks on a stip, as client_message_items reads them: received or sent on reads as received, a
+// cleared stip is no item at all; either way the reminder skips
+test("a stip staff marked received skips the reminder (RECEIVED); one they cleared leaves nothing asked (NOTHING_ASKED)", async () => {
+  for (const [facts, reason] of [[{ ...FACTS, items: [item("voided_check", "received", "A voided check")] }, "RECEIVED"], [FACTS, "NOTHING_ASKED"]] as [Facts, string][]) {
+    const { db, rpcs } = approvedDb(facts);
+    expect(await sendClientMessage({ db, providers: {}, client }, approved("stip_requested")), reason).toBe("skipped");
+    expect(rpcs.at(-1)!.args, reason).toMatchObject({ p_status: "skipped", p_reason: reason });
+  }
+  expect(sent.calls).toEqual([]);
 });

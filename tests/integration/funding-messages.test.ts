@@ -10,7 +10,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
 import { approveClientMessage, cancelClientMessages } from "@/lib/actions/client-messages";
-import { askClientForStip } from "@/lib/actions/offers";
+import { askClientForStip, saveStip } from "@/lib/actions/offers";
 import { resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, tick } from "./engine-fixture";
@@ -25,6 +25,7 @@ let owner: Member;
 let clientId = 0;
 let dealId = 0;
 let stipId = 0;
+let submissionId = 0;
 
 const messages = async () =>
   ok(await admin.from("client_messages").select("id, template, approval, approved_by, status, reason_code, task_id, link_id, item_keys, due_at").eq("client_id", clientId).order("id"),
@@ -53,6 +54,7 @@ beforeAll(async () => {
   const lender = ok(await admin.from("lenders").insert({ client_id: clientId, name: "Bayview Revenue Partners", class: "term", status: "active" }).select("id").single(), "a lender").id;
   const submission = ok(await admin.from("submissions").insert({ client_id: clientId, opportunity_id: dealId, lender_id: lender, product: "Term loan", status: "stips_requested",
                                                                  submitted_at: new Date().toISOString(), authorization_ids: [] }).select("id").single(), "a submission").id;
+  submissionId = submission;
   stipId = ok(await admin.from("submission_stips").insert({ client_id: clientId, submission_id: submission, title: "A voided business check", item_key: "voided_check", phase: "funding" })
                 .select("id").single(), "a stip").id;
 });
@@ -115,6 +117,37 @@ test("documents missing counts the items at send; Cancel reminders cancels the o
   expect(await cancelClientMessages({ id: waiting[0]!.id })).toEqual({ ok: true, data: { cancelled: 3 } });
   expect((await messages()).filter((m) => m.template === "documents_missing").map((m) => m.status)).toEqual(["sent", "cancelled", "cancelled", "cancelled"]);
   expect((await messages()).filter((m) => m.template === "stip_requested" && m.status === "queued")).toHaveLength(2); // the stip's own reminders wait
+});
+
+// Fix round 1 (EN704, M2): staff's own marks on the stip stop its reminders, though the link's request still waits
+test("M2: a stip staff cleared, or marked received, stops its remaining reminders", async () => {
+  ok(await admin.from("document_requests").update({ status: "needed" }).eq("client_id", clientId).eq("item_key", "voided_check").select("id"), "the request waits again");
+  const [third, fourth] = (await messages()).filter((m) => m.template === "stip_requested" && m.status === "queued");
+  const mark = async (status: "cleared" | "received") =>
+    expect(await saveStip({ submission_id: submissionId, id: stipId, title: "A voided business check", due_on: "", status })).toEqual({ ok: true, data: { id: stipId } });
+  const email = fakeEmail();
+  await mark("cleared"); // the lender waived it
+  await dueNow(third!.id);
+  await tick({ providers: { email: email.sender } });
+  await mark("received"); // the client emailed it to staff
+  await dueNow(fourth!.id);
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent).toEqual([]);
+  const after = await messages();
+  expect([third!.id, fourth!.id].map((id) => after.find((m) => m.id === id)).map((m) => [m!.status, m!.reason_code, m!.task_id])).toEqual([
+    ["skipped", "NOTHING_ASKED", null],
+    ["skipped", "RECEIVED", null],
+  ]);
+});
+
+// Fix round 1 (EN704, I2): an approval no open link can carry is refused in words, and nothing is queued
+test("I2: approving an item no open link of the deal asks for is refused, and queues nothing", async () => {
+  const before = (await messages()).length;
+  expect(await approveClientMessage({ opportunity_id: dealId, template: "documents_missing", item_keys: ["articles"], reminders: true })).toEqual({
+    ok: false,
+    error: "No open link of this deal asks for these items. Ask for them on the client's link first.",
+  });
+  expect(await messages()).toHaveLength(before);
 });
 
 test("I16: a member cannot approve the two system emails, by the action or by the function", async () => {

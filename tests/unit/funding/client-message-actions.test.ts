@@ -33,7 +33,9 @@ test("I16: the two system emails and any other template are refused before the d
 
 test("the database's refusals are said in its words when they are plain words; anything else in general words", async () => {
   for (const words of ["Publish the offer first.", "This deal has no open link for its contact. Make one first.", "Reminders go only with documents, a lender's item or the application.",
-    "This deal's link has no application to sign.", "Add a contact to this deal first.", "Messages to clients are for deals of clients on the funding pack."]) {
+    "This deal's link has no application to sign.", "Add a contact to this deal first.", "Messages to clients are for deals of clients on the funding pack.",
+    // fix round 1 (EN704, I2): a closed deal, and items the client already sent
+    "This deal is closed: nothing more goes to the client.", "The client already sent everything this message asks for."]) {
     fake.fail("rpc.client_message_approve", failure("22023", words));
     expect(await approveClientMessage(input), words).toEqual({ ok: false, error: words });
   }
@@ -45,6 +47,9 @@ test("the database's refusals are said in its words when they are plain words; a
   expect(await approveClientMessage(input)).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
   fake.fail("rpc.client_message_approve", failure("PL001"));
   expect(await approveClientMessage(input)).toEqual({ ok: false, error: CODE_MESSAGES.PL001 });
+  // fix round 1 (EN704, I2): no open link of the deal asks for these items
+  fake.fail("rpc.client_message_approve", failure("FN010"));
+  expect(await approveClientMessage(input)).toEqual({ ok: false, error: "No open link of this deal asks for these items. Ask for them on the client's link first." });
 });
 
 test("cancelClientMessages cancels what still waits, and says so when nothing did", async () => {
