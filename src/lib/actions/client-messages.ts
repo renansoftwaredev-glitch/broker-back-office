@@ -48,6 +48,9 @@ const APPROVE_REFUSALS = [
   "Add a contact to this deal first.",
   "Messages to clients are for deals of clients on the funding pack.",
   "Choose the items this message asks for.",
+  // fix round 1 (EN704, I2): the send would skip either at once (DEAL_CLOSED, RECEIVED); FN010 (no open link asks for the items) is CODE_MESSAGES'
+  "This deal is closed: nothing more goes to the client.",
+  "The client already sent everything this message asks for.",
 ];
 
 const approveSchema = z.object({

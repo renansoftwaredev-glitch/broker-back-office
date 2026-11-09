@@ -50,7 +50,8 @@ export function approvedState(template: TemplateKey, facts: MessageItems): { ski
   const open = facts.items.filter((i) => !GIVEN.has(i.status));
   if (open.length === 0) return { skip: "RECEIVED" };
   if (template === "documents_missing") return { values: { missing: String(open.length), total: String(facts.items.length) } };
-  if (template === "stip_requested") return { values: { stip: open.map((i) => i.title ?? "").join(", ") } };
+  // the titles still open, and how many (fix round 1, concern 4: "2 more items", never "one more item")
+  if (template === "stip_requested") return { values: { stip: open.map((i) => i.title ?? "").join(", "), count: String(open.length) } };
   return { values: {} };
 }
 

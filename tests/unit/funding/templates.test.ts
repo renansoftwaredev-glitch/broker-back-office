@@ -8,7 +8,7 @@ import { FakeSupabase } from "../actions/fake-supabase";
 
 test("every client template and every link string passes the claims check", () => {
   for (const t of Object.values(CLIENT_TEMPLATES)) {
-    for (const text of [t.subject, t.body, ...("many" in t ? [t.many.subject, t.many.body] : [])]) expect(claimProblems(text)).toEqual([]);
+    for (const text of [t.subject, t.body, ...(t.many ? [t.many.subject, t.many.body] : [])]) expect(claimProblems(text)).toEqual([]);
   }
   for (const s of Object.values(LINK_COPY)) expect(claimProblems(s)).toEqual([]);
 });
@@ -16,7 +16,7 @@ test("every client template and every link string passes the claims check", () =
 // Checking the raw template stands for checking the rendered one only if no value can join a template word.
 test("every placeholder sits next to non-letters", () => {
   for (const t of Object.values(CLIENT_TEMPLATES)) {
-    for (const text of [t.subject, t.body, ...("many" in t ? [t.many.subject, t.many.body] : [])]) expect(text).not.toMatch(/\p{L}\{|\}\p{L}/u);
+    for (const text of [t.subject, t.body, ...(t.many ? [t.many.subject, t.many.body] : [])]) expect(text).not.toMatch(/\p{L}\{|\}\p{L}/u);
   }
 });
 

@@ -23,7 +23,10 @@ export const NEEDS_APPROVAL = "This message needs a person's approval before it 
 // Placeholders: {business}, {first_name}, {link}, {missing}, {total}, {stip}, {when}. Callers fill {when} with
 // formatDateTime(starts_at, clients.timezone) from src/lib/format.ts. Every placeholder sits next to non-letters, so no value can
 // join a template word into a new one, and checking the raw template (tokens and all) is enough.
-export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_class: ContentClass; subject: string; body: string }>>> = {
+// Fix round 1 (EN704, concern 4): `many` is a template's words for one message that names more than one item; renderTemplate uses them when
+// the send fills {count} with 2 or more.
+type Words = { subject: string; body: string };
+export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_class: ContentClass } & Words & { many?: Words }>>> = {
   documents_missing: {
     content_class: "document",
     subject: "Documents still missing: {missing} of {total}",
@@ -33,6 +36,10 @@ export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_c
     content_class: "stip",
     subject: "{business} needs one more item: {stip}",
     body: "Hi {first_name}, {business} needs one more item for your file: {stip}\n\nYou can upload it here: {link}",
+    many: {
+      subject: "{business} needs {count} more items: {stip}",
+      body: "Hi {first_name}, {business} needs {count} more items for your file: {stip}\n\nYou can upload them here: {link}",
+    },
   },
   offer_ready: {
     content_class: "status",
@@ -92,10 +99,11 @@ export const isFormattedWhen = (value: string): boolean => WHEN.test(value);
 const PLAIN_NAME = /^[\p{L}\p{M}]+(?:[ '’-][\p{L}\p{M}]+){0,2}$/u;
 export const isPlainName = (value: string): boolean => value.length <= 30 && PLAIN_NAME.test(value);
 
-export const renderTemplate = (key: TemplateKey, values: Record<string, string>): { subject: string; body: string } => ({
-  subject: fill(CLIENT_TEMPLATES[key].subject, values),
-  body: fill(CLIENT_TEMPLATES[key].body, values),
-});
+export const renderTemplate = (key: TemplateKey, values: Record<string, string>): { subject: string; body: string } => {
+  const t = CLIENT_TEMPLATES[key];
+  const words = t.many && Number(values.count) > 1 ? t.many : t;
+  return { subject: fill(words.subject, values), body: fill(words.body, values) };
+};
 
 // The values staff type for one message: a stip's title, which the send fills from the link's request (I15) and checks again. The others
 // come from records (business, first_name, when) or the system (link, missing, total) and are never checked: a business or a person may
@@ -105,8 +113,8 @@ const STAFF_TYPED = ["stip"] as const;
 // The claims check split by source: the raw template subject and body, and the staff-typed values. Never run claimProblems on
 // rendered output, which would read a record's name as copy.
 export const messageProblems = (key: TemplateKey, values: Record<string, string>, ctx?: ClaimContext): string[] => {
-  const { subject, body } = CLIENT_TEMPLATES[key];
-  const texts = [subject, body, ...STAFF_TYPED.flatMap((name) => values[name] ?? [])];
+  const { subject, body, many } = CLIENT_TEMPLATES[key];
+  const texts = [subject, body, ...(many ? [many.subject, many.body] : []), ...STAFF_TYPED.flatMap((name) => values[name] ?? [])];
   return [...new Set(texts.flatMap((text) => claimProblems(text, ctx)))];
 };
 

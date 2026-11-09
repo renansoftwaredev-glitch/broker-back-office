@@ -67,7 +67,7 @@ export const REASON_TEXT: Record<string, string> = {
   // Task F1-2b (funding spec §15.2, I15, FN003): why a person-approved message did not go (skipped) or went to staff
   RECEIVED: "the client already sent everything it asked for",
   DEAL_CLOSED: "the deal closed before the message went",
-  REPLACED: "a newer message of the same kind was approved",
+  REPLACED: "another approved message of the same kind already asks for it",
   NOTHING_ASKED: "the link no longer asks for anything this message names",
   FN003: "the message needs a person's approval before it goes",
   CARD_NUMBER: "the message holds a card or Social Security number",
