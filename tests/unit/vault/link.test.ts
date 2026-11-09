@@ -641,6 +641,32 @@ test("the link page's browser code reaches none of the modules that hold the too
   expect([...reached("src/lib/funding/sensitive.ts")]).toContain("src/lib/funding/itin.ts");
 });
 
+// C449 (Task F1-2f, F1-4 review M2): the browser code of the private link (/d/) and of the online application (/apply) reaches neither
+// server-only list: the module registry (modules.ts: product, roadmap and evidence words) nor the tool words (claims.ts). It does need the
+// steps' schemas and notes (intake.ts, §11.2, §11.3) with their own refusal of identity and card numbers (sensitive.ts: patterns the server
+// and the database run too, which the forms' messages rely on), so `fold` lives in an import-free module of its own.
+const SERVER_ONLY_LISTS = ["src/lib/funding/claims.ts", "src/lib/proposals/modules.ts"];
+const isClient = (file: string) => /^\s*["']use client["']/.test(readFileSync(file, "utf8"));
+
+test("C449: no client module of the /d/ or /apply pages reaches the module registry or the tool words", () => {
+  const pages = ["src/app/(public)/d/[token]/page.tsx", "src/app/(public)/d/[token]/error.tsx", "src/app/(public)/apply/[client]/page.tsx"];
+  const clients = [...new Set(pages.flatMap((page) => [...reached(page)]))].filter(isClient).sort();
+  // the walk finds the pages' client modules: the application's steps, the link page, the portal's footer
+  expect(clients).toEqual(
+    expect.arrayContaining([
+      "src/components/funding/apply/step-one.tsx",
+      "src/components/funding/apply/application-steps.tsx",
+      "src/components/funding/apply/sign-step.tsx",
+      "src/components/funding/link-page.tsx",
+      "src/components/funding/portal-footer.tsx",
+    ]),
+  );
+  for (const client of clients) expect([...reached(client)].filter((f) => SERVER_ONLY_LISTS.includes(f)), client).toEqual([]);
+  // the guard itself: the schemas still reach their sensitive-number check, and claims.ts still reaches fold through modules.ts' re-export
+  expect([...reached("src/components/funding/apply/step-one.tsx")]).toContain("src/lib/funding/sensitive.ts");
+  expect([...reached("src/lib/funding/claims.ts")]).toContain("src/lib/proposals/modules.ts");
+});
+
 // C442: a stip leaves the client's link when its submission ends (declined, withdrawn, or another lender funded the file), so the page never
 // asks for an item no lender is waiting for; the funded lender's own conditions stay
 test("C442: linkView leaves out a stip whose submission ended; the funded lender's stip stays", async () => {
