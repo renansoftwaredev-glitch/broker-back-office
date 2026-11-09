@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(39);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -204,6 +204,12 @@ select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp
 reset role;
 select is(pg_temp.newest('email', 'marketing') || '|' || pg_temp.newest('sms', 'transactional'), 'granted:portal,revoked:unsubscribe,granted:staff|revoked:portal',
   'only the answered question moves; both null wrote nothing');
+-- and a null never reads as a no: the marketing email just agreed stays agreed when only texts are answered
+set local role service_role;
+select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Ann-file'), null, true)$$, 'texts answered, email left as it is');
+reset role;
+select is(split_part(pg_temp.newest('email', 'marketing'), ',', 1) || '|' || split_part(pg_temp.newest('sms', 'transactional'), ',', 1), 'granted:portal|granted:portal',
+  'a question left null is never written as a no');
 
 select * from finish();
 rollback;

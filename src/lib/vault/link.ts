@@ -539,8 +539,13 @@ export async function closeFile(db: ScopedDb, token: string): Promise<boolean> {
   if (error) throw failure("close a file", error.code);
   return true;
 }
-export async function savePreferences(db: ScopedDb, token: string, prefs: { emailMarketing: boolean; texts: boolean }): Promise<boolean> {
-  const { error } = await db.rpc("link_preferences_set", { p_token_hash: tokenHash(token), p_email_marketing: prefs.emailMarketing, p_texts: prefs.texts });
+// null: leave that question as it is (C452)
+export async function savePreferences(db: ScopedDb, token: string, prefs: { emailMarketing: boolean | null; texts: boolean | null }): Promise<boolean> {
+  const { error } = await db.rpc("link_preferences_set", {
+    p_token_hash: tokenHash(token),
+    p_email_marketing: prefs.emailMarketing as boolean, // the generated types know no null argument; the definer takes it (C452)
+    p_texts: prefs.texts as boolean,
+  });
   if (error?.code === "22023") return false;
   if (error) throw failure("save the preferences", error.code);
   return true;
