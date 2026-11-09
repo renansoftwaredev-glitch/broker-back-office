@@ -1,0 +1,43 @@
+# Task F1-8: the funding demo (LANE 2; S; review: fresh reviewer; re-review: yes)
+
+**Why (spec §23).** The last F-1 task: a funding demo that shows every F-1 screen with real-looking records, so Renan can walk a client
+through the funding desk (Renan's priority: AI and funding first, "everything to run a full funding business", amazing UI). Start after
+Merge F1-10, from the feat that holds every F-1 task.
+
+**Read first:**
+- the funding spec `LEDGER\funding-f1-spec.md` revision 1.7: §9 (footers), §13, §16, §17 (every screen in look C), §20, §21's F1-8
+  lines, §23's F1-8 row;
+- every F-1 merge report (`LEDGER\merge-f1-*-report.md`) for what each task built; `docs/demo.md`; `scripts/demo-data.ts`,
+  `scripts/seed-demo.ts` and the demo safety guard (`tests/unit/scripts/demo-safety.test.ts` is skip-worktree in lane 2: read it, never
+  stage it); `.demo/` is never read;
+- memories: deliver-what-we-promise (never show proof we don't have), three-goals (no promised results), funding-offer-policy,
+  funding-no-state-rules, priority-ai-funding;
+- skills: `impeccable`, `accessibility`, `test-driven-development`.
+
+**The bar (§23's row):**
+- (a) The demo funding client has a broker profile with a business address and phone (§9), so every footer and the portal disclosure
+  read real contact lines.
+- (b) Records that light up every screen: an online application in progress and one signed (with its kept signed text, so View works);
+  a portal link with items asked and two published offers carrying the new figures; statements read with six numbers confirmed and one
+  flag (seeded as rows, **never by calling the model**); a contact with text consent and one with a revoked permission ("Stopped on");
+  Funding HQ with months of commissions (paid, late, a clawback), a stuck file, a renewal due, new applications; the deal page at each
+  phase.
+- (c) Demo data stays inside the demo agency and the demo guard; `demo:reset` removes all of it; nothing touches a real client.
+- (d) Words per §20 and the deliver-what-we-promise rule: demo names and numbers are plainly sample data; no claim of real results.
+- (e) `docs/demo.md` gains the funding walk-through (which screen to open in which order, what each shows).
+- (f) The demo e2e: `demo:seed`, then each F-1 screen opens with its seeded content, axe clean at 1440 and 390; `demo:reset` leaves
+  nothing.
+
+**Scope (lane 2 only):** `scripts/demo-data.ts`, `scripts/seed-demo.ts`, `docs/demo.md`, the demo e2e; unit tests of the seed's pure
+pieces. If the seed needs a lane 1 definer it cannot call, stop and hand back.
+
+**Out of scope:** every lane 1 file; any change to a screen (log what looks wrong as a concern instead).
+
+**Extras at dispatch:** branch `feat/lane2-f1-8` from `refs/remotes/origin/feat/automation-engine` (the head the controller names),
+`npm ci`, db reset, `seed:packs`; backup `origin/feat/lane2-f1-8`. Gate (EN501): your own files green; `demo:seed` and `demo:reset` twice
+each (idempotent); the WHOLE unit suite once and the demo e2e plus funding-hq, funding-deal, funding-portal under the lock (EN688; a
+failure rerun alone at once; passes alone = load flake; fails alone twice = red; a setup error is not a test failure); typecheck and lint
+clean; C420 restores. Never a real model call or the paid eval. Lock, never-rules, commits, report (`task-f1-8-report.md`,
+`task-f1-8-package.diff`): exactly as in `LEDGER\task-f1-5-brief.md`'s "Extras at dispatch".
+
+`LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.

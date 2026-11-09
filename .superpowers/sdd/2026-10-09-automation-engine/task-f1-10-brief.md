@@ -59,3 +59,6 @@ checking no funded dollar reaches the HTML or the RSC payload (today only an own
   page did not. A unit test compares the page's lines with the kept text's.
 - **C462:** "number over text" on the portal's offer cards: pair `OfferView.stated` (F1-2f) with the existing display rows by label, or
   stop and hand back if lane 1 must give the raw text fields.
+
+**Added (EN729):** F1-6b's concern 8 (a React key warning naming `LenderMatchPanel` in the dev log, F1-6a's code) and, after F1-2g, the
+deal page's contact line reads Do not disturb from F1-1's loader (one line). Start after Merge F1-2g as well.
