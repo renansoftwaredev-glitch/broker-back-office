@@ -197,3 +197,45 @@ Files: 18 changed, +401 / −113 (`d35442f8..d9a1a1dd`).
    band says what can still be asked, the route what the client did.
 2. An item received on a link that was then turned off stays "Received · accept it in Documents", and Documents' own list (F1-6a's link
    panel) still shows it under the turned-off link. Whether Accept works on a request of a turned-off link was not checked here.
+
+---
+
+## Fix round 2 (EN731)
+
+From `d9a1a1dd`, on `feat/lane2-f1-6b`. Re-review: `task-f1-6b-rereview.md` (ready to merge; these are its small lane 2 fixes). Package:
+`task-f1-6b-package-fix-2.diff` (`git diff d9a1a1dd..HEAD -- . ':!.superpowers' ':!.claude'`): 10 files, +106 / −15.
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| `24a38c63` | test(funding): F1-6b fix round 2 (EN731) failing first: no fee where none is billed, a received file needs a person, the dead-link condition, the one item named |
+| `a508d304` | fix(funding): F1-6b fix round 2 (EN731): no fee where none is billed, a received file needs a person, the dead-link condition, the one item named |
+| `408f7178` | test(e2e): F1-6b fix round 2 (EN731): the one Ask names its only item |
+
+### Items
+
+| Item | Closed | How |
+|---|---|---|
+| N5 | Yes | `noFeeFor` (offer-rows.ts) on lane 2's own `noFeeReason`, as `deal_mark_funded` decides it: an SBA offer (its product) or deal (`sba_deal`), a card product (`CARD_PRODUCTS`, or `card_product`), or a lender whose every active agreement says `extra_client_fee_allowed = false`. `feeRow` then shows "No fee" with the reason in `NO_FEE_TEXT`'s words ("SBA deals carry no automatic fee."). The page reads `extra_client_fee_allowed` in the money-only agreements read (`barsFee` per lender, null without the money grant). Unit test; mutants Y1 (the reason ignored) and Y2 (the lender's bar ignored) killed. |
+| N3 | Yes | `facts.ts`: Documents needs a person while F1-6a's read finds a received file, or the band's items (`wanted`, every link through `bandRequests`) hold one received, so a file received on a turned-off link turns Documents amber as the band's card says. The records keep their portal-parity read. Unit test; mutant Y3 killed. |
+| N1 | Yes | `band.ts`: a lender condition with no item key whose request sat on a link no longer open, and whose stip is past "requested", has no Ask (`stip_ask_client` would refuse it). Its line says what to do: "Asked on a link that is no longer open · for Bayview · to ask again, set the condition back to Requested in Lenders". Unit test; mutant Y4 killed. The lane 1 carry (ask a stip again when its every request is on a dead link) stays the re-review's. |
+| N6 | Yes | `askAllLabel` (band.ts): with one catalogue item left the button and the dialog name it ("Ask Dana for operating agreement", "Ask Dana for a photo ID for each owner"; an abbreviation keeps its case, "SBA Form 1919"); with more, "Ask Dana for these 5 items". Unit test; mutant Y5 killed; the e2e reads "Ask Dana for articles of organization or incorporation". |
+| N2 | Not mine (EN731) | Lane 1 carry, a release condition: one approval for several lender conditions. |
+| N4, M2's remaining case | Not mine (EN731) | To F1-10. |
+
+### Tests
+
+- **Failing first (`24a38c63`):** 3 files, **4 failed, 53 passed (57)**. After: own files (57 funding and AI files) **1,269 passed**.
+- **Mutants: 5 of 5 killed** (Y1 to Y5, one per fix; N5 has two).
+- **Whole unit suite (under the lock): 437 files, 10,087 passed, 0 failed.**
+- **Typecheck:** clean (`.next` cleared first). **Lint:** 0 errors, the 2 known warnings.
+- **Setup:** db reset of lane 2, `seed:packs`, `demo:seed`, `.next` cleared, port 3000 free.
+- **E2E under the lock, `--workers=1`, on `408f7178`: funding-deal 16 passed, 0 failed, first run, 4.6 min.**
+- **Flakes:** none.
+- **Lock:** "lane2 F1-6b fix 2", taken 17:10:54Z (free), held without a gap through the unit suite and the e2e, released 17:17:12Z.
+- **C420:** the run changed no tracked file.
+- **Backup:** `origin/feat/lane2-f1-6b` fast-forwarded `d9a1a1dd..408f7178` (no force). Screenshots in `design\built\f1-6b\` refreshed
+  from this run.
+- One slip caught before the commit: a Python edit wrote a backspace character into N6's regular expression (`\b`); the unit test caught
+  it and the line was fixed. No changed file holds a control character (checked).

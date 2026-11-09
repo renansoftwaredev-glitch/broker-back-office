@@ -1,0 +1,301 @@
+diff --git a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx
+index a2515115..76c178cd 100644
+--- a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx
++++ b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/(deal)/page.tsx
+@@ -131,7 +131,7 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
+           dealPeriods(supabase, dealId),
+         ])
+       : null,
+-    money ? supabase.from("lender_agreements").select("lender_id, lender_commission_rules(product, rate_bp, basis)").match({ ...mine, status: "active" }) : null,
++    money ? supabase.from("lender_agreements").select("lender_id, extra_client_fee_allowed, lender_commission_rules(product, rate_bp, basis)").match({ ...mine, status: "active" }) : null,
+   ]);
+   return {
+     stated: rows(stated, "load the offers' figures"),
+@@ -151,6 +151,12 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
+       periods: reader[3],
+     },
+     rules: rules ? rows(rules, "load the commission rules").flatMap((a) => a.lender_commission_rules.map((r) => ({ lender_id: a.lender_id, ...r }))) : null,
++    // fix round 2 (N5): as deal_mark_funded reads it, a lender bars the fee when every active agreement says no extra client fee
++    barsFee: rules
++      ? Object.fromEntries(
++          [...new Set(rows(rules, "load the agreements").map((a) => a.lender_id))].map((id) => [id, rows(rules, "load the agreements").filter((a) => a.lender_id === id).every((a) => a.extra_client_fee_allowed === false)]),
++        )
++      : null,
+   };
+ }
+ 
+diff --git a/src/components/funding/deal/band.ts b/src/components/funding/deal/band.ts
+index 0719fad8..3d61255c 100644
+--- a/src/components/funding/deal/band.ts
++++ b/src/components/funding/deal/band.ts
+@@ -60,6 +60,9 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+     const who = `for ${list(forWhom(item.askedBy))}`;
+     const due = item.dueOn ? [`due ${dayWords(item.dueOn)}`] : [];
+     const details = item.key === "details"; // never on a staff link (createDocumentLink refuses it): the client gives them on the application
++    // fix round 2 (EN731, N1): a lender's condition with no item key, asked on a link no longer open: its stip is past "requested", so asking
++    // it again is refused (stip_ask_client); staff set it back to Requested first
++    const dead = item.stipId !== null && item.state === "not_asked" && stips.some((s) => s.status !== "requested");
+     const state =
+       item.state === "received"
+         ? `Received ${lastIn ? `${day(lastIn)} ` : ""}· accept it in Documents`
+@@ -69,13 +72,15 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+             ? `Asked on ${i.first ? `${i.first}'s` : "the client's"} link${firstAsked ? ` ${day(firstAsked)}` : ""}`
+             : details
+               ? "Not asked yet · given on the online application"
+-              : "Not asked yet";
+-    const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
++              : dead
++                ? "Asked on a link that is no longer open"
++                : "Not asked yet";
++    const line = details && item.state === "not_asked" ? state : [state, who, ...due, ...(dead ? ["to ask again, set the condition back to Requested in Lenders"] : [])].join(" · ");
+     const stipItem = item.stipId !== null || stips.length > 0;
+     const toAsk = item.stipId ?? stips.find((s) => s.status === "requested")?.id ?? null;
+     const known = isItemKey(item.key) ? itemOf(item.key) : null;
+     const ask: Ask | null =
+-      !i.canAsk || item.state === "received"
++      !i.canAsk || item.state === "received" || dead
+         ? null
+         : item.state === "asked" || item.state === "replace"
+           ? { kind: "remind", template: stipItem ? "stip_requested" : "documents_missing", key: item.key }
+@@ -96,6 +101,18 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+   };
+ }
+ 
++/**
++ * The one Ask's words (fix round 2, EN731, N6): the item itself when it is the only one ("Ask Dana for operating agreement"), so the
++ * button says what it asks for (WCAG 2.4.6), else how many ("Ask Dana for these 5 items").
++ */
++export function askAllLabel(first: string, documents: AskAll["documents"]): string {
++  const who = first || "the client";
++  const only = documents.length === 1 ? documents[0]!.title : null;
++  // a title's first letter in lower case, unless its first word is an abbreviation ("SBA Form 1919")
++  const lower = (t: string) => (/^[A-Z]{2,}\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
++  return `Ask ${who} for ${only !== null ? lower(only) : `these ${documents.length} items`}`;
++}
++
+ // ---------------------------------------------------------------- Cancel reminders
+ 
+ const MESSAGE_WORDS: Record<string, string> = {
+diff --git a/src/components/funding/deal/facts.ts b/src/components/funding/deal/facts.ts
+index 10892fe9..6c8f6e2c 100644
+--- a/src/components/funding/deal/facts.ts
++++ b/src/components/funding/deal/facts.ts
+@@ -88,6 +88,8 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
+         requests: asked,
+         submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
+       }),
++      // fix round 2 (EN731, N3): a file received on any link waits for a person, a turned-off link's too, as the band says
++      documents: phaseNeeds({ requests: asked, submissions: [] }).documents || i.wanted.some((w) => w.state === "received"),
+       // F1-6b (§17.0): a number to check, or a flag nobody has looked at since the last confirmation (fix round 1, concern 4)
+       review: i.statements !== null && (i.statements.toCheck > 0 || i.statements.flags > 0),
+     },
+diff --git a/src/components/funding/deal/funding-deal-view.tsx b/src/components/funding/deal/funding-deal-view.tsx
+index b067c770..d0e469ac 100644
+--- a/src/components/funding/deal/funding-deal-view.tsx
++++ b/src/components/funding/deal/funding-deal-view.tsx
+@@ -6,7 +6,7 @@ import { type AppRequest, applicationSignedAt, bandRequests, leftLive, missingBa
+ import { routeFacts, type RouteSubmission } from "@/components/funding/deal/facts";
+ import { CancelReminders, SendApplication } from "@/components/funding/deal/header-panels";
+ import { MissingBand } from "@/components/funding/deal/missing-band";
+-import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms } from "@/components/funding/deal/offer-rows";
++import { type CardRow, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor } from "@/components/funding/deal/offer-rows";
+ import { type ConfirmRow, type FlagRow, flagsToLook, type ReadRow, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+ import { ReviewPanel } from "@/components/funding/deal/review-panel";
+ import { FileSoFar } from "@/components/funding/deal/file-so-far";
+@@ -63,6 +63,7 @@ export type FundingExtra = {
+   applications: (AppRequest & { sent_at: string | null; created_at: string })[];
+   reader: { reads: ReadRow[]; flags: FlagRow[]; confirmations: ConfirmRow[]; periods: SavedPeriod[] } | null;
+   rules: { lender_id: number; product: string | null; rate_bp: number | null; basis: string | null }[] | null;
++  barsFee: Record<number, boolean> | null; // by lender: every active agreement bars an extra client fee (money grant only)
+   feeScope: unknown;
+   documents: { id: number; name: string }[]; // the stored bank statements
+   canVault: boolean;
+@@ -236,7 +237,15 @@ export function FundingDealView(p: {
+   };
+   const moneyRows: Record<number, CardRow[]> | null = x?.money
+     ? Object.fromEntries(
+-        p.submissions.flatMap((s) => s.offers.map((o) => [o.id, [feeRow(terms, { amount_cents: o.amount_cents ?? null, net_disbursed_cents: o.net_disbursed_cents }), commissionRow(ruleFor(s.lender_id, s.product), o.amount_cents ?? null)]])),
++        p.submissions.flatMap((s) =>
++          s.offers.map((o) => [
++            o.id,
++            [
++              feeRow(terms, { amount_cents: o.amount_cents ?? null, net_disbursed_cents: o.net_disbursed_cents }, noFeeFor({ product: s.product, custom, lenderBarsFee: x.barsFee?.[s.lender_id] ?? null })),
++              commissionRow(ruleFor(s.lender_id, s.product), o.amount_cents ?? null),
++            ],
++          ]),
++        ),
+       )
+     : null;
+   const comparison = comparisonLine(
+diff --git a/src/components/funding/deal/missing-band.tsx b/src/components/funding/deal/missing-band.tsx
+index 6abb032d..299d76c7 100644
+--- a/src/components/funding/deal/missing-band.tsx
++++ b/src/components/funding/deal/missing-band.tsx
+@@ -4,7 +4,7 @@ import { Bell, Send } from "lucide-react";
+ import { useRouter } from "next/navigation";
+ import { useRef, useState } from "react";
+ import { Modal, openModal } from "@/components/calendars/shared";
+-import type { AskAll, BandCard } from "@/components/funding/deal/band";
++import { type AskAll, askAllLabel, type BandCard } from "@/components/funding/deal/band";
+ import { FormError } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { approveClientMessage } from "@/lib/actions/client-messages";
+@@ -42,7 +42,6 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids
+   const [error, setError] = useState<string | null>(null);
+   const [status, setStatus] = useState("");
+   const who = to?.first || "the client";
+-  const many = (n: number) => (n === 1 ? "this item" : `these ${n} items`);
+ 
+   const card = sending?.kind === "card" ? sending.card : null;
+   const ask = card?.ask ?? null;
+@@ -53,7 +52,7 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids
+     sending && template
+       ? renderTemplate(template, { first_name: to?.first || "there", business, link: "[your link]", missing: String(n), total: String(n), stip: card?.title ?? "", count: "1" })
+       : null;
+-  const title = sending?.kind === "all" ? `Ask ${who} for ${many(n)}` : card ? `${ask?.kind === "remind" ? "Remind" : "Ask"} ${who}: ${card.title}` : "Send";
++  const title = sending?.kind === "all" ? askAllLabel(to?.first ?? "", sending.documents) : card ? `${ask?.kind === "remind" ? "Remind" : "Ask"} ${who}: ${card.title}` : "Send";
+ 
+   function open(next: Sending) {
+     setSending(next);
+@@ -107,7 +106,7 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids
+         {askAll && to && (
+           <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "all", documents: askAll.documents })}>
+             <Send aria-hidden="true" />
+-            {`Ask ${who} for ${many(askAll.documents.length)}`}
++            {askAllLabel(to.first, askAll.documents)}
+           </Button>
+         )}
+       </div>
+diff --git a/src/components/funding/deal/offer-rows.ts b/src/components/funding/deal/offer-rows.ts
+index 05afa594..aac8f1ed 100644
+--- a/src/components/funding/deal/offer-rows.ts
++++ b/src/components/funding/deal/offer-rows.ts
+@@ -2,7 +2,8 @@
+ // number over the lender's own words ("as stated", M9), the total cost computed with its cost per $1, one line for what the lender leaves
+ // out, and for money-grant holders only the fee as agreed and the commission estimate (the view leaves both out for anyone else). Pure.
+ import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
+-import { feeCents } from "@/lib/funding/money";
++import { feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason } from "@/lib/funding/money";
++import { CARD_PRODUCTS } from "@/lib/funding/submissions";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+ import { commissionEstimate, computedTotalCost, costPerDollar, numberOverText, type OfferFigures } from "@/lib/funding/offers";
+ import { money } from "@/lib/funding/headline";
+@@ -73,9 +74,25 @@ export function agreedFeeScope(rows: (AuthorizationRow & { scope: unknown })[]):
+   return live.sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at) || b.id - a.id)[0]?.scope ?? null;
+ }
+ 
++/**
++ * Why Mark funded would bill no fee for this offer (fix round 2, EN731, N5), as deal_mark_funded decides it: an SBA deal (its product, or
++ * the deal's sba_deal field), a card product (its product, or the deal's card_product field), or a lender whose every active agreement bars
++ * an extra client fee; null when it bills one. The offer's submission is sent, so "never submitted" cannot apply.
++ */
++export function noFeeFor(d: { product: string; custom: Record<string, unknown>; lenderBarsFee: boolean | null }): Exclude<NoFeeReason, "no_fee_agreed"> | null {
++  return noFeeReason({
++    submitted: true,
++    sba: d.product === "SBA" || d.custom.sba_deal === true,
++    card: CARD_PRODUCTS.includes(d.product) || d.custom.card_product === true,
++    lenderBarsFee: d.lenderBarsFee,
++  });
++}
++
+ /** "Our fee, as agreed": the agreed fee worked out on this offer (a percent of its amount, or of what it pays out), or the amount agreed. */
+-export function feeRow(terms: FeeTerms | null, f: Pick<CardFigures, "amount_cents" | "net_disbursed_cents">): CardRow {
++export function feeRow(terms: FeeTerms | null, f: Pick<CardFigures, "amount_cents" | "net_disbursed_cents">, noFee: NoFeeReason | null = null): CardRow {
+   const label = "Our fee, as agreed";
++  // never a fee Mark funded will not bill (N5): "No fee", with its reason ("SBA deals carry no automatic fee.")
++  if (noFee !== null) return { label, value: "No fee", asStated: NO_FEE_TEXT[noFee].replace(/^No fee line: (.)/, (_, c: string) => c.toUpperCase()) };
+   if (terms === null) return { label, value: "No fee agreed", asStated: null };
+   if ("cents" in terms) return { label, value: money(terms.cents), asStated: "an amount" };
+   const base = terms.basis === "funded_amount" ? f.amount_cents : f.net_disbursed_cents;
+diff --git a/tests/e2e/funding-deal.spec.ts b/tests/e2e/funding-deal.spec.ts
+index 67bf0d27..7a98df1c 100644
+--- a/tests/e2e/funding-deal.spec.ts
++++ b/tests/e2e/funding-deal.spec.ts
+@@ -460,7 +460,7 @@ test.describe.serial("the funding deal page as a route", () => {
+     await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
+     await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText("Not asked yet");
+     await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toHaveCount(0);
+-    await expect(band.getByRole("button", { name: "Ask Dana for this item" })).toBeVisible();
++    await expect(band.getByRole("button", { name: "Ask Dana for articles of organization or incorporation" })).toBeVisible(); // one item: named (fix round 2, N6)
+ 
+     await open("owner", deals.documents, 390);
+     await noSideways(page);
+diff --git a/tests/unit/funding/deal-band.test.ts b/tests/unit/funding/deal-band.test.ts
+index 15ab27f5..9492b2c1 100644
+--- a/tests/unit/funding/deal-band.test.ts
++++ b/tests/unit/funding/deal-band.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from "vitest";
+-import { type AppRequest, applicationSignedAt, type BandRequest, bandRequests, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
++import { type AppRequest, applicationSignedAt, askAllLabel, type BandRequest, bandRequests, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
+ import { claimProblems } from "@/lib/funding/claims";
+ import type { WantedItem } from "@/lib/funding/missing";
+ 
+@@ -192,3 +192,24 @@ test("a Remind for a title-only lender item says the email lists every open one
+   expect(band([item({ key: "other", stipId: 9, title: "Letter", state: "asked", askedBy: ["Bayview"] })])!.cards[0]!.note).toBe("The email lists every open item from the lender on the link.");
+   expect(band([item({ state: "asked" })])!.cards[0]!.note).toBeNull();
+ });
++
++// Fix round 2 (EN731, re-review N1): a lender's condition with no item key, asked on a link that is no longer open: its stip is not
++// "requested" any more, so asking it again is refused. No button; the line says how to ask again.
++test("a title-only condition asked on a link no longer open: no Ask, and the line says how to ask it again (N1)", () => {
++  const condition = item({ key: "other", stipId: 9, title: "Letter explaining the March dip", askedBy: ["Bayview"] });
++  const asked = band([condition], { stips: [{ id: 9, itemKey: null, status: "asked_of_client" }] })!.cards[0]!;
++  expect(asked).toMatchObject({
++    ask: null,
++    line: "Asked on a link that is no longer open · for Bayview · to ask again, set the condition back to Requested in Lenders",
++  });
++  expect(band([condition], { stips: [{ id: 9, itemKey: null, status: "requested" }] })!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 9 });
++});
++
++// Fix round 2 (EN731, re-review N6): the one Ask names its item when it is the only one (WCAG 2.4.6), else counts them
++test("the one Ask's words: the item itself when it is the only one (N6)", () => {
++  const doc = (title: string) => ({ key: "x", title, class: "business_document" as const });
++  expect(askAllLabel("Dana", [doc("Operating agreement")])).toBe("Ask Dana for operating agreement");
++  expect(askAllLabel("Dana", [doc("A photo ID for each owner")])).toBe("Ask Dana for a photo ID for each owner");
++  expect(askAllLabel("", [doc("SBA Form 1919")])).toBe("Ask the client for SBA Form 1919");
++  expect(askAllLabel("Dana", [doc("Operating agreement"), doc("Articles")])).toBe("Ask Dana for these 2 items");
++});
+diff --git a/tests/unit/funding/offer-rows.test.ts b/tests/unit/funding/offer-rows.test.ts
+index 510d5194..825a78aa 100644
+--- a/tests/unit/funding/offer-rows.test.ts
++++ b/tests/unit/funding/offer-rows.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from "vitest";
+-import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, offerCardRows } from "@/components/funding/deal/offer-rows";
++import { agreedFeeScope, type CardFigures, commissionRow, comparisonLine, feeRow, feeTerms, noFeeFor, offerCardRows } from "@/components/funding/deal/offer-rows";
+ import { claimProblems } from "@/lib/funding/claims";
+ 
+ // F1-6b (spec §17.1 phase 5, §17.6 R5, R6, §18.2): an offer card's rows as the lender states them, a number over the lender's own words
+@@ -138,3 +138,17 @@ test("the agreed fee: the contact's newest fee terms in force, on any deal", ()
+   expect(agreedFeeScope([older, newerOtherDeal, revoked, grant(4, "2026-10-07T15:00:00Z", { fee_bp: 250, fee_basis: "net_disbursed" })])).toEqual({ fee_bp: 250, fee_basis: "net_disbursed" });
+   expect(agreedFeeScope([{ ...older, kind: "data_sharing" }])).toBeNull();
+ });
++
++// Fix round 2 (EN731, re-review N5): never a fee where Mark funded bills none: SBA, card products, a lender whose agreement bars an extra
++// client fee (noFeeReason, as deal_mark_funded decides it)
++test("no fee on an offer Mark funded bills none for (N5)", () => {
++  expect(noFeeFor({ product: "SBA", custom: {}, lenderBarsFee: null })).toBe("sba");
++  expect(noFeeFor({ product: "Merchant cash advance", custom: { sba_deal: true }, lenderBarsFee: null })).toBe("sba");
++  expect(noFeeFor({ product: "0% card", custom: {}, lenderBarsFee: null })).toBe("card_product");
++  expect(noFeeFor({ product: "Term loan", custom: { card_product: true }, lenderBarsFee: false })).toBe("card_product");
++  expect(noFeeFor({ product: "Merchant cash advance", custom: {}, lenderBarsFee: true })).toBe("lender_bars_fee");
++  expect(noFeeFor({ product: "Merchant cash advance", custom: {}, lenderBarsFee: null })).toBeNull();
++  expect(feeRow({ bp: 300, basis: "funded_amount" }, figures(), "sba")).toEqual({ label: "Our fee, as agreed", value: "No fee", asStated: "SBA deals carry no automatic fee." });
++  expect(feeRow({ bp: 300, basis: "funded_amount" }, figures(), "lender_bars_fee")).toEqual({ label: "Our fee, as agreed", value: "No fee", asStated: "The lender's agreement bars an extra client fee." });
++  expect(feeRow({ bp: 300, basis: "funded_amount" }, figures(), null).value).toBe("$1,800");
++});
+diff --git a/tests/unit/funding/route-facts.test.ts b/tests/unit/funding/route-facts.test.ts
+index 3b8836e6..7825e13f 100644
+--- a/tests/unit/funding/route-facts.test.ts
++++ b/tests/unit/funding/route-facts.test.ts
+@@ -260,3 +260,9 @@ describe("F1-6b: the new records", () => {
+     expect(r({}).facts.statements).toBeNull();
+   });
+ });
++
++// Fix round 2 (EN731, re-review N3): a file received on a link turned off still waits for a person, as the band says
++test("Documents needs a person for a file received on any link, a turned-off one too (N3)", () => {
++  expect(r({ wanted: [{ title: "A photo ID", state: "received" }] }).needs.documents).toBe(true);
++  expect(r({ wanted: [{ title: "A photo ID", state: "accepted" }] }).needs.documents).toBe(false);
++});
