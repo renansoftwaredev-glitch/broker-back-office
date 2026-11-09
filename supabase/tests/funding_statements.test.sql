@@ -155,7 +155,7 @@ select is(public.statement_read_request((select ask from fx), array[(select s1 f
   'no vault grant: NO_ACCESS');
 reset role;
 select is((select string_agg(l.user_id || ':' || l.action || ':' || coalesce(l.reason, '-') || ':' || l.refusal, ',' order by l.item_id)
-           from vault_access_log l where l.item_id in ((select s1 from fx), (select s2 from fx))),
+           from vault_access_log l where l.client_id = (select a from fx) and l.item_id in ((select s1 from fx), (select s2 from fx))),
   '44444444-4444-4444-4444-444444444444:failed_attempt:-:NO_ACCESS,44444444-4444-4444-4444-444444444444:failed_attempt:-:NO_ACCESS',
   'and each file''s attempt is logged (G2)');
 select is((select count(*)::int from statement_reads), 0, 'nothing queued');
@@ -204,7 +204,7 @@ select is((select string_agg(concat(r.status, ':', r.reader, ':', r.requested_by
            from statement_reads r),
   'queued:claude_v1:66666666-6666-6666-6666-666666666666:0:t,queued:claude_v1:66666666-6666-6666-6666-666666666666:0:t', 'both queued for G''s deal');
 select is((select string_agg(concat(l.user_id, ':', l.action, ':', l.reason, ':', l.refusal is null), ',' order by l.item_id)
-           from vault_access_log l where l.action = 'machine_read'),
+           from vault_access_log l where l.action = 'machine_read' and l.client_id = (select a from fx)), -- the log outlives deleted clients
   '66666666-6666-6666-6666-666666666666:machine_read:review:t,66666666-6666-6666-6666-666666666666:machine_read:review:t',
   'one machine_read per file, reason review, G as the actor');
 select is((select count(*)::int from audit_log where action = 'statement.read_requested' and object_id = (select ask from fx)::text), 1, 'one audit row for the press');

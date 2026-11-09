@@ -227,6 +227,7 @@ test("a confirm waits for a save of the same deal in flight, then is refused wit
   as(await freshOwner());
   await readStatements({ opportunity_id: dealId });
   expect((await worker()).status).toBe(200);
+  await new Promise((resolve) => setTimeout(resolve, 50));
   const seenAt = new Date().toISOString(); // the page loads the numbers of the first read
   await upload(owner, dealId, "basic-running.pdf");
   as(await freshOwner());
@@ -234,12 +235,18 @@ test("a confirm waits for a save of the same deal in flight, then is refused wit
   const claimed = ok(await admin.rpc("statement_read_claim"), "claim the second read");
   expect(claimed).toHaveLength(1);
 
-  // the worker's save of the second read, held open for 4 seconds after it takes the deal's lock
+  // the worker's save of the second read, held open for 6 seconds after it takes the deal's lock (the confirm then starts within it, and
+  // waits under PostgREST's 8-second statement limit). No periods and no run record: the save writes no row whose foreign key would lock
+  // the deal by itself, so only its own lock can make the confirm wait
   const save = promisify(execFile)(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json",
-    `do $$ begin perform public.statement_read_save(${claimed[0]!.id}, '[]', '[]', '{}'); perform pg_sleep(4); end $$`]);
-  const inFlight = () => (superuserQuery("select count(*)::int as n from pg_stat_activity where state = 'active' and query like '%pg_sleep(4)%' and pid <> pg_backend_pid()") as { n: number }[])[0]!.n;
-  for (let i = 0; i < 40 && inFlight() === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(inFlight()).toBe(1);
+    `do $$ begin perform public.statement_read_save(${claimed[0]!.id}, '[]', '[]', null); perform pg_sleep(6); end $$`]);
+  const inFlight = () => (superuserQuery("select count(*)::int as n from pg_stat_activity where state = 'active' and query like '%pg_sleep(6)%' and pid <> pg_backend_pid()") as { n: number }[])[0]!.n;
+  let held = 0;
+  for (let i = 0; i < 40 && held === 0; i += 1) {
+    held = inFlight();
+    if (held === 0) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(held).toBe(1);
   const proposed = proposeFigures(await dealPeriods(admin, dealId)).figures.nsfs_90d.value!;
   expect(await confirmStatementFigure({ opportunity_id: dealId, key: "nsfs_90d", value: proposed, note: "", seen_at: seenAt })).toEqual({ ok: false, error: CODE_MESSAGES.FN008 });
   await save;
