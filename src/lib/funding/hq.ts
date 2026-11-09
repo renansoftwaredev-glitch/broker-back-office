@@ -461,3 +461,15 @@ export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
   }
   return out;
 }
+
+// Task F1-3b: stub for the failing-first commit.
+export type FiguresWaitingDeal = { opportunity_id: number; name: string; waiting: number; since: string };
+export function figuresWaitingFrom(
+  _reads: { opportunity_id: number; name: string; status: string; read_at: string | null; discarded_at: string | null }[],
+  _figures: { opportunity_id: number; confirmed_at: string }[],
+): FiguresWaitingDeal[] {
+  throw new Error("not built");
+}
+export async function figuresWaiting(_db: SupabaseClient<Database>, _clientId: number): Promise<{ files: number; deals: FiguresWaitingDeal[] }> {
+  throw new Error("not built");
+}

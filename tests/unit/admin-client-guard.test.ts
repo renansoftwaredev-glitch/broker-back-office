@@ -135,6 +135,13 @@ const ALLOWED = [
   // the import job reaches the database only through the import's own definers, on the platform tables (no client's rows, so no
   // scopedDb); pinned in OUTREACH_WORKER_DIRECT_CALLS
   "src/app/api/outreach-worker/route.ts",
+  // Task F1-3b (funding spec §16.1, §19): the statement worker runs without a user (pg_cron, the worker secret). Its route hands the service
+  // role to statement-server.ts, which claims across clients (statement_read_claim, as business_audit_claim) and reaches the read it holds only
+  // through that read's own definers (statement_read_key, statement_read_save, statement_read_fail: each refuses a read not held) and the vault
+  // bucket's download of its file (after checkPath); the cost and the same-file check go through scopedDb; pinned in
+  // STATEMENT_WORKER_DIRECT_CALLS. The actions (src/lib/actions/statements.ts) act as the member and never hold it.
+  "src/app/api/statement-worker/route.ts",
+  "src/lib/funding/statement-server.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -467,6 +474,23 @@ test("the audit worker calls the service-role client directly only for the claim
   for (const file of [...globSync("src/lib/receptionist/*.ts"), "src/lib/actions/receptionist-knowledge.ts"]) {
     expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
   }
+});
+
+// Task F1-3b: the statement worker's service-role uses, pinned as the audit worker's are. The cost and the same-file check go through scopedDb.
+const STATEMENT_WORKER_DIRECT_CALLS = [
+  "src/lib/funding/statement-server.ts: handed to readOne", // the one claimed read, below
+  "src/lib/funding/statement-server.ts: rpc statement_read_claim", // the due read across clients (a lease each; never a client in Deleted)
+  "src/lib/funding/statement-server.ts: rpc statement_read_fail", // the held read only (the definer refuses any other)
+  "src/lib/funding/statement-server.ts: rpc statement_read_key", // the held read's wrapped key only
+  "src/lib/funding/statement-server.ts: rpc statement_read_save", // the held read's own rows only, under its deal's lock
+  "src/lib/funding/statement-server.ts: storage (not a literal name)", // the held read's file from the vault bucket, after checkPath
+];
+
+test("the statement worker calls the service-role client directly only for the claim, the held read's definers and its file", () => {
+  const files = ["src/app/api/statement-worker/route.ts", "src/lib/funding/statement-server.ts"];
+  expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(STATEMENT_WORKER_DIRECT_CALLS);
+  // the actions act as the member (row-level security and the definers' own checks), never with the service role
+  expect(SERVICE_ROLE.test(readFileSync("src/lib/actions/statements.ts", "utf8"))).toBe(false);
 });
 
 // Task RXc-2: the knowledge gaps' one writer, receptionist_gap_add (service role only, revoked from members), is named in one place, gaps.ts's

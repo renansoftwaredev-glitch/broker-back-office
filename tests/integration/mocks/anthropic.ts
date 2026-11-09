@@ -18,6 +18,25 @@ export type AnthropicMock = {
   close(): Promise<void>;
 };
 
+type StreamedMessage = { content: { type: string; text?: string }[]; stop_reason: string; usage: { input_tokens: number; output_tokens: number } } & Record<string, unknown>;
+
+// A message as the Messages API streams it: message_start (no content yet), one start, delta and stop per text block, the stop reason and
+// output tokens in message_delta, then message_stop.
+function streamed(message: StreamedMessage): string {
+  const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+  const { content, stop_reason, usage, ...rest } = message;
+  return [
+    event("message_start", { message: { ...rest, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: usage.input_tokens, output_tokens: 1 } } }),
+    ...content.flatMap((block, index) => [
+      event("content_block_start", { index, content_block: { type: "text", text: "" } }),
+      event("content_block_delta", { index, delta: { type: "text_delta", text: block.text ?? "" } }),
+      event("content_block_stop", { index }),
+    ]),
+    event("message_delta", { delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }),
+    event("message_stop", {}),
+  ].join("");
+}
+
 export async function startAnthropicMock({ port = 0, keepBodies = false }: { port?: number; keepBodies?: boolean } = {}): Promise<AnthropicMock> {
   const holder: { server?: Server } = {};
   const mock: AnthropicMock = {
@@ -40,23 +59,24 @@ export async function startAnthropicMock({ port = 0, keepBodies = false }: { por
     mock.requests.push({ model: body.model });
     if (keepBodies) mock.bodies.push(raw);
     const own = (await mock.reply?.(body as Record<string, unknown>)) ?? null;
-    if (own) {
-      response.writeHead(own.status, { "content-type": "application/json" });
-      return void response.end(JSON.stringify(own.body));
+    const message = own?.body ?? {
+      id: `msg_${mock.requests.length}`,
+      type: "message",
+      role: "assistant",
+      model: body.model,
+      content: [{ type: "text", text: JSON.stringify(mock.answer) }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 900, output_tokens: 60 },
+    };
+    const status = own?.status ?? 200;
+    // Task F1-3b: a streamed call (the statement reader's) gets a 200's message as server-sent events; an error status stays plain JSON
+    if ((body as { stream?: unknown }).stream === true && status === 200) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      return void response.end(streamed(message as StreamedMessage));
     }
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(
-      JSON.stringify({
-        id: `msg_${mock.requests.length}`,
-        type: "message",
-        role: "assistant",
-        model: body.model,
-        content: [{ type: "text", text: JSON.stringify(mock.answer) }],
-        stop_reason: "end_turn",
-        stop_sequence: null,
-        usage: { input_tokens: 900, output_tokens: 60 },
-      }),
-    );
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify(message));
   });
   await new Promise<void>((resolve) => holder.server!.listen(port, "127.0.0.1", resolve));
   mock.url = `http://127.0.0.1:${(holder.server.address() as AddressInfo).port}`;

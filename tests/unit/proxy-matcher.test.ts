@@ -86,6 +86,7 @@ test.each([
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
   "/api/audit-worker", // the audit worker: pg_cron calls it with the worker secret (Audit Task 7)
   "/api/outreach-worker", // the outreach worker: pg_cron calls it with the worker secret (Task R6a-2)
+  "/api/statement-worker", // the statement worker: pg_cron calls it with the worker secret (Task F1-3b)
   "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
   "/api/hooks/twilio/status",
   "/api/hooks/twilio/voice/out",
@@ -132,6 +133,7 @@ const API_ROUTES: Record<string, boolean> = {
   "/api/engine": false, // pg_cron, with the worker secret
   "/api/audit-worker": false, // pg_cron, with the worker secret (Audit Task 7)
   "/api/outreach-worker": false, // pg_cron, with the worker secret (Task R6a-2)
+  "/api/statement-worker": false, // pg_cron, with the worker secret (Task F1-3b)
   "/api/worker": false,
   "/api/vault/dispose": false,
   "/api/errors": false, // browser error reports, also from the public link pages
