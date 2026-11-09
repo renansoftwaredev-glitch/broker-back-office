@@ -48,3 +48,6 @@ never-rules, commits, report (`task-f1-10-report.md`, `task-f1-10-package.diff`)
 dispatch".
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added (C458, from F1-9's re-review R1):** an e2e step on Funding HQ's no-hub page signed in as a member without the money grant,
+checking no funded dollar reaches the HTML or the RSC payload (today only an owner signs in there, so a `money={true}` mutant survives).
