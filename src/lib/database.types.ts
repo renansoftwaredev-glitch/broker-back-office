@@ -4013,14 +4013,14 @@ isOneToOne: false
                   ]
                 },"statement_flags": {
                   Row: {
-                    "client_id": number,"created_at": string,"detail": string,"id": number,"kind": string,"page": number | null,"read_id": number
+                    "client_id": number,"created_at": string,"detail": string,"id": number,"kind": string,"page": number | null,"read_id": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"detail": string,"id"?: never,"kind": string,"page"?: number | null,"read_id": number
+                    "client_id": number,"created_at"?: string,"detail": string,"id"?: never,"kind": string,"page"?: number | null,"read_id": number,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"detail"?: string,"id"?: never,"kind"?: string,"page"?: number | null,"read_id"?: number
+                    "client_id"?: number,"created_at"?: string,"detail"?: string,"id"?: never,"kind"?: string,"page"?: number | null,"read_id"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4039,14 +4039,14 @@ isOneToOne: false
                   ]
                 },"statement_periods": {
                   Row: {
-                    "account_last4": string | null,"balance_days": number,"balance_pages": (number)[],"balance_sum_cents": number,"beginning_cents": number | null,"beginning_page": number | null,"client_id": number,"created_at": string,"deposits_cents": number | null,"deposits_page": number | null,"ending_cents": number | null,"ending_page": number | null,"id": number,"lowest_balance_cents": number | null,"negative_dates": (string)[],"negative_pages": (number)[],"non_sales_cents": number,"non_sales_pages": (number)[],"nsf_dates": (string)[],"nsf_pages": (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions": NonNullable<Json>,"read_id": number,"unread_pages": (number)[],"withdrawals_cents": number | null,"withdrawals_page": number | null
+                    "account_last4": string | null,"balance_days": number,"balance_pages": (number)[],"balance_sum_cents": number,"beginning_cents": number | null,"beginning_page": number | null,"client_id": number,"created_at": string,"deposits_cents": number | null,"deposits_page": number | null,"ending_cents": number | null,"ending_page": number | null,"id": number,"lowest_balance_cents": number | null,"negative_dates": (string)[],"negative_pages": (number)[],"non_sales_cents": number,"non_sales_pages": (number)[],"nsf_dates": (string)[],"nsf_pages": (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions": NonNullable<Json>,"read_id": number,"unread_pages": (number)[],"updated_at": string,"withdrawals_cents": number | null,"withdrawals_page": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id": number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions"?: NonNullable<Json>,"read_id": number,"unread_pages"?: (number)[],"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
+                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id": number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id": number,"period_end": string,"period_start": string,"positions"?: NonNullable<Json>,"read_id": number,"unread_pages"?: (number)[],"updated_at"?: string,"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
                   }
                   Update: {
-                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id"?: number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id"?: number,"period_end"?: string,"period_start"?: string,"positions"?: NonNullable<Json>,"read_id"?: number,"unread_pages"?: (number)[],"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
+                    "account_last4"?: string | null,"balance_days"?: number,"balance_pages"?: (number)[],"balance_sum_cents"?: number,"beginning_cents"?: number | null,"beginning_page"?: number | null,"client_id"?: number,"created_at"?: string,"deposits_cents"?: number | null,"deposits_page"?: number | null,"ending_cents"?: number | null,"ending_page"?: number | null,"id"?: never,"lowest_balance_cents"?: number | null,"negative_dates"?: (string)[],"negative_pages"?: (number)[],"non_sales_cents"?: number,"non_sales_pages"?: (number)[],"nsf_dates"?: (string)[],"nsf_pages"?: (number)[],"opportunity_id"?: number,"period_end"?: string,"period_start"?: string,"positions"?: NonNullable<Json>,"read_id"?: number,"unread_pages"?: (number)[],"updated_at"?: string,"withdrawals_cents"?: number | null,"withdrawals_page"?: number | null
                   }
                   Relationships: [
                     {

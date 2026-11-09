@@ -79,6 +79,14 @@ insert into vault_values (client_id, contact_id, kind, last4) select client_id, 
 -- Task F1-2a: a number given on the portal, waiting for review (C1)
 insert into vault_value_reviews (client_id, contact_id, kind, last4, ciphertext, wrapped_key, kek_version) select client_id, id, 'ssn', '1234', '', '', 'v1' from contacts;
 insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
+-- Task F1-3b: the bank-statement reader (written by its definers only): a read of each client's statement, its period, a flag and a
+-- confirmed number
+insert into statement_reads (client_id, opportunity_id, vault_document_id)
+  select d.client_id, (select o.id from opportunities o where o.client_id = d.client_id order by o.id limit 1), d.id from vault_documents d;
+insert into statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
+  select client_id, id, opportunity_id, '2026-08-01', '2026-08-31' from statement_reads;
+insert into statement_flags (client_id, read_id, kind, detail) select client_id, id, 'tiny_text', 'Very small text on page 1.' from statement_reads;
+insert into statement_figures (client_id, opportunity_id, key, value, corrected) select client_id, opportunity_id, 'nsfs_90d', 0, false from statement_reads;
 -- consent records (published by owners; authorizations written by definer functions only): a text, then an authorization under it
 insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
   select id, 'data_sharing', 'Sharing', 'Text', sha256('Text'::bytea), '11111111-1111-1111-1111-111111111111' from clients;
@@ -646,6 +654,7 @@ select is(
                                  'number_port_steps', -- RXd-4: written by its definers only
                                  'business_audit_interviews', -- AR-1: written by its definers only
                                  'vault_value_reviews', -- F1-2a: written by link_vault_value_set and vault_value_review_decide only
+                                 'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
