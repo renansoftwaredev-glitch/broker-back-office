@@ -4,8 +4,9 @@
 // keys out for a member without the money grant (absent, never null), and so does every function here.
 import { plural } from "@/lib/format";
 import type { Part } from "@/lib/funding/headline";
-import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds } from "@/lib/funding/hq";
+import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds, type LenderStat, upkeepAlerts } from "@/lib/funding/hq";
 import { dayWords } from "@/lib/funding/lenders";
+import type { LenderStatus } from "@/lib/funding/match";
 import { usd } from "@/lib/proposals/figure";
 import { addDays, cityOf, daysBetween } from "@/lib/time";
 
@@ -42,10 +43,11 @@ export const HQ_WORDS = {
 // ---------------------------------------------------------------- the address
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-// a real calendar day: "2025-02-30" rolls over to March, "2025-13-01" is no date at all
+// a real calendar day: "2025-02-30" rolls over to March, "2025-13-01" is no date at all, and year 0000 is one JavaScript reads but Postgres
+// refuses ("date/time field value out of range"; fix round 1 M1), so the reads would turn the page into an error
 function isDay(text: string): boolean {
   const day = new Date(`${text}T00:00:00Z`);
-  return DAY.test(text) && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
+  return DAY.test(text) && text >= "0001-01-01" && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
 }
 const MAX_PERIOD_DAYS = 3_660; // the reads' own cap (private.funding_hq_period)
 
@@ -218,6 +220,42 @@ export function ledgerRows(money: HqMoney, today: string): LedgerRow[] {
 /** "Fees to invoice from January: $4,275": the fee lines of the period's funded files still To invoice. */
 export const feesLine = (money: HqMoney, from: string): string =>
   `Fees to invoice from ${monthName(from)}: ${money.to_invoice.files === 0 ? "none" : usd(money.to_invoice.cents)}`;
+
+// ---------------------------------------------------------------- lender upkeep (existing alerts, kept on Needs you)
+
+/**
+ * The upkeep lines (upkeepAlerts' rules and words). Fix round 1 M4 (EN719, ruled): a lender's 30-day funded dollars and its agreement's
+ * volume minimum are money, so a member without the money grant reads that funding with the lender is below its minimum, with no figure;
+ * the other lines (contact, review, insurance) are the same for everyone, in upkeepAlerts' order.
+ */
+export function upkeepLines(stats: LenderStat[], profile: { insurance_expires_on: string | null }, today: string, money: boolean): ReturnType<typeof upkeepAlerts> {
+  if (money) return upkeepAlerts(stats, profile, today);
+  return [
+    ...stats.flatMap((s) => [
+      ...upkeepAlerts([{ ...s, volume_minimum_cents: null }], { insurance_expires_on: null }, today),
+      ...(s.status === "active" && s.volume_minimum_cents !== null && s.funded_30d_cents < s.volume_minimum_cents
+        ? [{ lender: s.name, lenderId: s.lender_id, text: `Funding with ${s.name} in the last 30 days is below the agreement's volume minimum` }]
+        : []),
+    ]),
+    ...upkeepAlerts([], profile, today),
+  ];
+}
+
+// ---------------------------------------------------------------- next lender to join
+
+/**
+ * "Next lender to join" (§17.2 item 7; fix round 1 I2): from Programs' Open now group in its own order, the first program whose application
+ * is not started (no tracker deal) and whose lender is a prospect, never one the client is applying to, works with, has paused or has
+ * offboarded; a lender row the viewer cannot read leaves the program's own name. `more`: the other programs offered so.
+ */
+export function nextProgram(open: { id: number; name: string; opportunity_id: number | null; lender: { name: string; status: LenderStatus | string } | null }[]): {
+  program: { id: number; name: string; lender: string } | null;
+  more: number;
+} {
+  const offered = open.filter((p) => p.opportunity_id === null && (p.lender === null || p.lender.status === "prospect"));
+  const first = offered[0];
+  return { program: first ? { id: first.id, name: first.name, lender: first.lender?.name ?? first.name } : null, more: Math.max(0, offered.length - 1) };
+}
 
 // ---------------------------------------------------------------- renewals coming due
 

@@ -6,23 +6,9 @@ import { HQ_WORDS, type ScoreRow } from "@/components/funding/hq/words";
 import { TextField } from "@/components/text-field";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
 
-// "Lender scorecard" (Task F1-9, funding spec §17.2 item 6) with its period (default Jan 1 to today on the client's calendar): per lender,
-// the approval rate with its counts, the median days to a decision and the files funded, never a combined score [S3 §9.3]. The money columns
-// (funded dollars, commission promised, paid, late or short, clawbacks) only when the read gave them, which funding_scorecard does for
-// money-grant holders only: absent, not blank, for everyone else. The period is a GET form (FilterForm: the address keeps it, the chosen
-// processor rides along). `join`: "Next lender to join" under the table (§17.2 item 7).
-export function Scorecard({ clientId, rows, period, from, to, asked, refused, owner, join }: {
-  clientId: number;
-  rows: ScoreRow[];
-  period: string; // "Jan 1 – Nov 9, 2026"
-  from: string;
-  to: string;
-  asked: boolean; // the address names a period
-  refused: boolean;
-  owner: string | null;
-  join: ReactNode;
-}) {
-  const money = rows.some((r) => r.money !== undefined);
+/** The scorecard's columns; `money`: the read gave the money keys. Every column but the lender's name carries its words for the phone's line
+ *  (DataList's `unit`), so no value stands bare there ("None late or short"; fix round 1 M5). */
+export function scoreColumns(clientId: number, money: boolean): DataColumn<ScoreRow>[] {
   const base: DataColumn<ScoreRow>[] = [
     {
       header: "Lender",
@@ -77,6 +63,7 @@ export function Scorecard({ clientId, rows, period, from, to, asked, refused, ow
           phone: "meta",
           num: true,
           wrapHeader: true,
+          unit: (r) => (r.money!.lateOrShort.length === 0 ? "late or short" : ""), // "$2,400 late" says it itself
           cell: (r) =>
             r.money!.lateOrShort.length === 0 ? (
               "None"
@@ -91,6 +78,26 @@ export function Scorecard({ clientId, rows, period, from, to, asked, refused, ow
         { header: "Clawbacks", phone: "meta", num: true, cell: (r) => r.money!.clawbacks, unit: "clawed back" },
       ]
     : [];
+  return [...base, funded, ...moneyColumns];
+}
+
+// "Lender scorecard" (Task F1-9, funding spec §17.2 item 6) with its period (default Jan 1 to today on the client's calendar): per lender,
+// the approval rate with its counts, the median days to a decision and the files funded, never a combined score [S3 §9.3]. The money columns
+// (funded dollars, commission promised, paid, late or short, clawbacks) only when the read gave them, which funding_scorecard does for
+// money-grant holders only: absent, not blank, for everyone else. The period is a GET form (FilterForm: the address keeps it, the chosen
+// processor rides along). `join`: "Next lender to join" under the table (§17.2 item 7).
+export function Scorecard({ clientId, rows, period, from, to, asked, refused, owner, join }: {
+  clientId: number;
+  rows: ScoreRow[];
+  period: string; // "Jan 1 – Nov 9, 2026"
+  from: string;
+  to: string;
+  asked: boolean; // the address names a period
+  refused: boolean;
+  owner: string | null;
+  join: ReactNode;
+}) {
+  const money = rows.some((r) => r.money !== undefined);
   return (
     <section aria-labelledby="hq-scorecard" className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-6 shadow-xs max-md:p-4">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
@@ -114,7 +121,7 @@ export function Scorecard({ clientId, rows, period, from, to, asked, refused, ow
       {rows.length === 0 ? (
         <p className="meta">{HQ_WORDS.noLenders}</p>
       ) : (
-        <DataList bare caption={`${HQ_WORDS.scorecard}, submissions sent ${period}`} rows={rows} rowKey={(r) => r.lenderId} columns={[...base, funded, ...moneyColumns]} />
+        <DataList bare caption={`${HQ_WORDS.scorecard}, submissions sent ${period}`} rows={rows} rowKey={(r) => r.lenderId} columns={scoreColumns(clientId, money)} />
       )}
       {!money && rows.length > 0 && <p className="meta">{HQ_WORDS.moneyHidden}</p>}
       {join}

@@ -29,7 +29,15 @@ export type Cell = { label: string; period: string | null; value: string; empty:
 // client); the fee and commission figures come only when `money` is given, which the page loads only for holders of the money power (FR49).
 // A figure that is 0, or has no rows behind it, is `empty`: it goes to the small "Nothing yet" line, never a big $0. A median of 0 days is
 // a real figure (funded the day the file was made), so it reads "Same day". The commission figures are the lender hub's (plans spec §9.4).
-export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTiles>, money: MoneyFigures | null, lenderHub: boolean): Cell[] {
+// F1-9 fix round 1 M4 (EN719, ruled): funded dollars are money too, so without the money power (`money` null) the two funded tiles count the
+// files funded (`files`) instead.
+export function numberCells(
+  clientId: number,
+  tiles: ReturnType<typeof fundingTiles>,
+  money: MoneyFigures | null,
+  lenderHub: boolean,
+  files: { month: number; year: number },
+): Cell[] {
   const base = `/clients/${clientId}/funding`;
   // The only list the page has for these tiles is this year's funded files. Fee and commission figures can come from deals funded in earlier
   // years and the list shows no fees, so those tiles say what opens and that it does not itemize the figure.
@@ -38,7 +46,7 @@ export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTi
   const cents = (label: string, period: string | null, value: number, has: boolean, to: typeof funded): Cell => ({ label, period, value: usd(value), empty: !has || value <= 0, ...to });
   const { complete, total } = tiles.completeDocs7d;
   const median = tiles.medianDaysToFund;
-  const files: Cell[] = [
+  const fileCells: Cell[] = [
     {
       label: "Complete documents within 7 days",
       period: "links made this month",
@@ -55,15 +63,16 @@ export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTi
       ...funded,
     },
   ];
+  const count = (label: string, n: number): Cell => ({ label, period: null, value: plural(n, "file"), empty: n === 0, ...funded });
+  if (money === null) return [count("Funded this month", files.month), count("Funded this year", files.year), ...fileCells];
   const fundedCells = [cents("Funded this month", null, tiles.fundedMonthCents, true, funded), cents("Funded this year", null, tiles.fundedYearCents, true, funded)];
-  if (money === null) return [...fundedCells, ...files];
   const hub = (cells: Cell[]) => (lenderHub ? cells : []);
   const late = money.hasCommissions && money.commissions_late > 0;
   return [
     ...fundedCells,
     cents("Fees outstanding", null, money.fees_outstanding_cents, money.hasFees, notListed),
     ...hub([{ label: "Commissions late", period: null, value: late ? formatCount(money.commissions_late) : "", empty: !late, ...notListed }]),
-    ...files,
+    ...fileCells,
     cents(FEES_COLLECTED_LABEL, "this month", money.fees_collected_cents, money.hasFees, notListed),
     cents("Fees invoiced", "this month", money.fees_invoiced_cents, money.hasFees, notListed),
     ...hub([
@@ -124,8 +133,9 @@ export function FundingNumbers({ cells }: { cells: Cell[] }) {
 
 export type FundedFile = { id: number; name: string; cents: number; fundedOn: string; days: number | null };
 
-// This year's funded files, newest first: the list the funded and money tiles open.
-export function FundedFiles({ clientId, files }: { clientId: number; files: FundedFile[] }) {
+// This year's funded files, newest first: the list the funded and money tiles open. The amount column only with the money power (F1-9 fix
+// round 1 M4): absent, not blank, for everyone else.
+export function FundedFiles({ clientId, files, money }: { clientId: number; files: FundedFile[]; money: boolean }) {
   return (
     <section id="funded" aria-labelledby="funded-heading" className="flex min-w-0 scroll-mt-6 flex-col gap-3">
       <h2 id="funded-heading" className="section-title">Funded this year</h2>
@@ -138,7 +148,7 @@ export function FundedFiles({ clientId, files }: { clientId: number; files: Fund
           rowKey={(f) => f.id}
           columns={[
             { header: "File", phone: "title", cell: (f) => <Link href={`/clients/${clientId}/opportunities/${f.id}`} className="row-link">{f.name}</Link> },
-            { header: "Funded", phone: "aside", num: true, cell: (f) => usd(f.cents) },
+            ...(money ? [{ header: "Funded", phone: "aside" as const, num: true, cell: (f: FundedFile) => usd(f.cents) }] : []),
             { header: "On", phone: "meta", cell: (f) => f.fundedOn },
             { header: "Days from application", phone: "meta", num: true, cell: (f) => (f.days === null ? "Not known" : plural(f.days, "day")), unit: "from application" },
           ]}

@@ -8,14 +8,16 @@ import { HqHeadline } from "@/components/funding/hq/headline";
 import { NextLender } from "@/components/funding/hq/next-lender";
 import { Renewals } from "@/components/funding/hq/renewals";
 import { Scorecard } from "@/components/funding/hq/scorecard";
-import { asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, periodWords, scoreRows } from "@/components/funding/hq/words";
+import {
+  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, periodWords, scoreRows, upkeepLines,
+} from "@/components/funding/hq/words";
 import { type FundedFile, FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
 import { fundingFiles, loadBroker } from "@/lib/data/lenders";
 import { getClient, getClientPowers, one, param, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
-import { type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+import { type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons } from "@/lib/funding/hq";
 import { dayWords, readGates } from "@/lib/funding/lenders";
 import { rankPrograms } from "@/lib/funding/programs";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -136,8 +138,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
       .filter(({ reasons }) => reasons.length > 0)
       .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id)
       .flatMap(({ f, reasons }) => fundingNeeds(id, { stuck: [{ id: f.opportunity_id, name: f.name, stage: f.stage_name, reasons }], upkeep: [], bursts: [], timeZone: client.timezone }));
-    const funded: FundedFile[] = files
-      .filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart)
+    const fundedThisYear = files.filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart);
+    const funded: FundedFile[] = fundedThisYear
       .sort((a, b) => b.funded_on!.localeCompare(a.funded_on!) || b.opportunity_id - a.opportunity_id)
       .map((f) => ({ id: f.opportunity_id, name: f.name, cents: f.funded_cents!, fundedOn: dayWords(f.funded_on!), days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!) }));
     return (
@@ -145,8 +147,14 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
         <HqHeader clientId={id} asOf={asOf} owner={null} team={null} period={null} />
         <p className="meta -mt-4">{HQ_WORDS.noHub}</p>
         {await needsList(stuck, "Nothing needs you today: no state deadline is due and no file is stuck.")}
-        <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, false)} />
-        <FundedFiles clientId={id} files={funded} />
+        {/* fix round 1 M4: without the money power the funded tiles count files and the list has no amount column */}
+        <FundingNumbers
+          cells={numberCells(id, fundingTiles(files, today), money, false, {
+            month: fundedThisYear.filter((f) => f.funded_on!.startsWith(today.slice(0, 7))).length,
+            year: fundedThisYear.length,
+          })}
+        />
+        <FundedFiles clientId={id} files={funded} money={money !== null} />
       </div>
     );
   }
@@ -154,13 +162,13 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
   const owner = hqOwner(param(query.owner));
   const asked = { from: param(query.from), to: param(query.to) };
   const period = hqPeriod(asked.from, asked.to, today);
-  const [route, card, money, statRows, profile, programRows, broker, pipelineRow, [, team]] = await Promise.all([
+  const [route, card, money, statRows, programRows, broker, pipelineRow, [, team]] = await Promise.all([
     hqRoute(supabase, id, owner),
     hqScorecard(supabase, id, period.from, period.to),
     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
-    // lender upkeep (existing): the active lenders' contact and review dates and volume, and the broker's insurance
+    // lender upkeep (existing): the active lenders' contact and review dates and volume; the broker's insurance comes with loadBroker's
+    // profile below (fix round 1 M3: the broker profile is read once)
     supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }),
-    supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle(),
     // Next lender to join: the programs, by their entry gates against the broker's computed figures (as Programs groups them)
     supabase.from("lender_programs").select("id, name, gates, products, opportunity_id, lenders!lender_programs_client_id_lender_id_fkey(name, status)").match(mine).order("name"),
     loadBroker(supabase, id, today),
@@ -170,7 +178,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
   const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
   const upkeep = fundingNeeds(id, {
     stuck: [],
-    upkeep: upkeepAlerts(stats, { insurance_expires_on: row(profile, "load the broker profile")?.insurance_expires_on ?? null }, today),
+    // fix round 1 M4: a lender's funded dollars and volume minimum are money; others read the line with no figure
+    upkeep: upkeepLines(stats, { insurance_expires_on: broker.profile?.insurance_expires_on ?? null }, today, powers.money),
     bursts: [],
     timeZone: client.timezone,
   });
@@ -179,9 +188,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     broker.figures,
     [...FUNDING_PRODUCTS],
   );
-  // the first Open now program whose application is not started, with a lender not joined yet
-  const joinable = ranked.open.filter((p) => p.opportunity_id === null && p.lender?.status !== "active");
-  const next = joinable[0] ? { id: joinable[0].id, name: joinable[0].name, lender: joinable[0].lender?.name ?? joinable[0].name } : null;
+  const next = nextProgram(ranked.open); // fix round 1 I2: not started, of a prospect lender, in Programs' order
   const pipelineId = row(pipelineRow, "load the business funding pipeline")?.id ?? null;
   const boardHref = (phase: string) => `/clients/${id}/pipelines?${pipelineId === null ? "" : `pipeline=${pipelineId}&`}phase=${phase}`;
 
@@ -203,7 +210,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
         asked={Boolean(asked.from || asked.to)}
         refused={period.refused}
         owner={owner}
-        join={<NextLender clientId={id} program={next} more={Math.max(0, joinable.length - 1)} />}
+        join={<NextLender clientId={id} program={next.program} more={next.more} />}
       />
     </div>
   );

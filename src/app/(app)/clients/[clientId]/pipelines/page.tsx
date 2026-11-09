@@ -85,7 +85,13 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   const phase = !mine && isRoutePipeline(pipeline.key) && (PHASES as readonly string[]).includes(asked) ? (asked as Phase) : null;
   const stages = phase === null ? all : all.filter((s) => fileStagePhase(pipeline.key, s.key, s.kind, all) === phase);
   const inPhase = new Set(stages.map((s) => s.id));
-  const found = rows(dealRows, "load the opportunities").filter((deal) => phase === null || inPhase.has(deal.stage_id));
+  const read = rows(dealRows, "load the opportunities");
+  // the newest DEAL_LIMIT + 1 deals of the pipeline, whatever their stage, so with a phase the cap is told from that read, before the filter
+  // (F1-9 fix round 1 M2): an older file of the phase is never left out without a word
+  const capped = read.length > DEAL_LIMIT;
+  // with a phase the note stands above the board or its empty state, so it shows even when the phase has nothing left in the newest
+  const capNote = phase ? `This phase shows the deals among the pipeline's newest ${DEAL_LIMIT}; older ones are not on this board.` : null;
+  const found = read.filter((deal) => phase === null || inPhase.has(deal.stage_id));
   // the owner by email from the client's team (Task 86); one who has left the client is named as such
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const ownerOf = (user: string | null) => (user ? (emails.get(user) ?? "Someone no longer on this client") : null);
@@ -149,7 +155,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           <AppLink href={`${base}?pipeline=${pipeline.id}${list ? "&view=list" : ""}`}>Show every stage</AppLink>
         </p>
       )}
-      {list && found.length > DEAL_LIMIT && <p className="meta">Showing the newest {DEAL_LIMIT} deals.</p>}
+      {capped && (capNote || list) && <p className="meta">{capNote ?? `Showing the newest ${DEAL_LIMIT} deals.`}</p>}
 
       {deals.length === 0 ? (
         <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : phase ? "No deals in this phase" : "No deals in this pipeline yet"}>
@@ -188,7 +194,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           key={pipeline.id}
           clientId={clientId}
           stages={stages}
-          note={found.length > DEAL_LIMIT ? `Totals cover the newest ${DEAL_LIMIT} deals.` : null}
+          note={capped && !capNote ? `Totals cover the newest ${DEAL_LIMIT} deals.` : null}
           cards={deals.map((deal) => ({
             id: deal.id,
             name: deal.name,
