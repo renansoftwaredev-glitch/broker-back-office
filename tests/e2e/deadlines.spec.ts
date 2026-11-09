@@ -24,6 +24,9 @@ test.describe.serial("state deadlines", () => {
     agencyId = created.agencyId;
     owner = { email: ownerEmail, password: created.password, totpSecret: await enrollTotp(ownerEmail, created.password) };
     clientId = await createPackClient(owner, CLIENT, "funding");
+    // F1-9 fix round 1 I1 (EN719): Funding HQ's needs list also asks for a broker profile's business address (hqNeeds); with one on file,
+    // marking Texas done and California as not applying still leaves the list empty, which this spec checks
+    localQuery(`insert into public.broker_profiles (client_id, address) values (${clientId}, '100 Congress Ave, Austin, TX 78701') returning client_id`);
   });
   test.afterAll(async () => {
     await deleteAgency(agencyId);
