@@ -183,3 +183,83 @@ released it at 01:41:13Z. I never touched another holder's lock.
    missing: N of N" task (FC34), a staff reminder with no link, which §15.3 keeps.
 8. **Feat has moved.** origin feat is now at Merge F1-5b (6e302303); my work sits on eac10a93 plus the controller's ledger commits. The
    merge will need a rebase.
+
+## Fix round 1 (EN704)
+
+From `task-f1-2b-review.md`. One new migration, `20261109020516_funding_f1_stips_fix.sql` (from `migration new`); the three committed
+migrations are untouched. The new head is 6d150e0e (the controller's ledger commit on top of my 68c2188e). `origin/feat/lane1-f1-2b` was
+fast-forwarded from 6eac5f91 to 6d150e0e (no force). Package: `task-f1-2b-package-fix-1.diff` (`git diff 6eac5f91..HEAD`, minus
+`.superpowers` and `.claude`): 12 files, +516 / -23.
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| e9ec2443 | test(funding): F1-2b fix round 1 failing tests (EN704) |
+| 809e4648 | fix(funding): F1-2b fix round 1 (EN704): one reminder chain, approvals on a link that asks |
+| 68c2188e | test(funding): F1-2b fix round 1 cases the mutants asked for (EN704) |
+
+### Findings
+
+| Finding | Closed | How |
+|---|---|---|
+| I1 | Yes | Two parts. (1) A newer approval replaces a message only when it covers it: "every item" (no keys) covers every list, and a list covers a list it contains, never "every item" (`cardinality(n.item_keys) = 0 or (cardinality(m.item_keys) > 0 and n.item_keys @> m.item_keys)`). (2) A reminder gives way to an older approval of the same deal and template that is still running (a queued row) and covers it more broadly; the first email of an approval never gives way. Older "every item" then newer one-item: the older chain keeps all its reminders, the newer email goes, and the newer reminders give way, so one chain runs. Newer "every item" after a one-item chain: the older chain is replaced. The same items approved again: the older chain is replaced and the newer keeps its own. pgTAP covers all three cases. "replaced" stays one flag and REPLACED its reason; its words are now "another approved message of the same kind already asks for it". |
+| I2 | Yes | `client_message_approve` refuses a deal that is not open ("This deal is closed: nothing more goes to the client."). It puts a documents or stip message on the newest open link (same filters as before) that asks for every named item, as the send reads it (`private.client_message_link_asks`); for "every item", any document or stip. The application goes on the newest link that asks for it. With an open link but none asking, it refuses with **FN010** ("No open link of this deal asks for these items. Ask for them on the client's link first."; FN009 was used and dropped in revision 1.3, so not reused). With no open link at all, the words are unchanged. It also refuses a message whose items the client already sent ("The client already sent everything this message asks for."), since the send would skip it at once. `APPROVE_REFUSALS` and `CODE_MESSAGES.FN010` carry the words. pgTAP: two open links (each message on the link that asks), an item no link asks, an item only a declined lender's stip asks, items already received, and a closed deal (two templates); none queues anything. Integration: FN010's words through `approveClientMessage`. |
+| M1 | Yes | The six mutants are killed: (a) and (b) through the shared item read (a withdrawn lender's stip, another lender funding); (c) a withdrawn lender's stip leaves `link_portal_view`; (d) a leased message is not cancelled; (e) and (f) a deal whose only link is turned off, or is a former contact's, gets "no open link". (a) to (c) now live in `private.funding_stip_asked`, which the new `private.client_message_link_items` calls. |
+| M2 | Yes | `private.client_message_link_items` is the one item read for the approval and the send. A stip staff cleared is no item; a stip staff marked received or sent to the lender reads as received, whatever its link request says. pgTAP covers both; integration: `saveStip` cleared, then received, and the two remaining reminders skip with NOTHING_ASKED and RECEIVED, no email and no task. |
+| Concern 4 | Yes | `stip_requested` gains `many` words: "{business} needs {count} more items: {stip}" and "… {count} more items for your file: {stip} … upload them here". `renderTemplate` uses them when {count} is 2 or more. The send fills {count} with the open items it names. The staff screens' single-item copy (no count) is unchanged. `approve` drops a typed `count` with the other system values. Unit tests cover the subject and body for two items. |
+| M3 | Accepted as is (EN704) | No change. |
+
+### Failing first
+
+- **pgTAP `funding_f1_stips_fix` (new):** 10 passed, 13 failed of 23. The M1 cases already passed: they exist to kill the surviving mutants.
+- **pgTAP `funding_f1_stips`:** 75 passed, 2 failed of 77 (a declined lender's stip is now refused at approval).
+- **Unit (three files):** 4 failed, 49 passed of 53.
+- **Integration `funding-messages`:** 2 failed, 4 passed of 6.
+
+### After the fix
+
+- **pgTAP:** `funding_f1_stips_fix` 24/24 (one case added for a mutant); `funding_f1_stips` 77/77.
+- **Unit:** the touched files 138/138.
+- **Integration:** `funding-messages` and `client-messages` 18/18.
+- **Types:** unchanged. The two new private helpers belong to no API role; approve and items keep their signatures and grants.
+
+### Mutants
+
+- **SQL, on the newest bodies:** 64 of 65 killed. F1 to F19 cover the fix's rules: the replaced test, giving way, the first email, equal
+  chains, closed deal, link choice, FN010 against "no open link" both ways, items received, M1 (e) and (f), M2's cleared, received and
+  sent to the lender, C442 at send, M1 (a) to (d), and a typed count. Every earlier S and C mutant was also rerun with approve and items
+  pointed at the fix bodies; S25 moved into F15 with its rule.
+- **The one survivor is S4, still equivalent.** `accessible_client_ids` requires aal2 before approve's own check.
+- **F6 was killed by an abort, not a failed assertion.** With the link check removed, "pair bank" lands on the newer link and its approval
+  raises "already sent", which aborts the file.
+- **TypeScript:** 37 of 37 killed. T34 to T37 are new (the many-item words, the count at send, FN010's words, the closed-deal words).
+
+### Scoped gate
+
+- **db reset of lane 1 (02:16Z):** done.
+- **test:db, 23 files, 1,691 tests: PASS.** Every funding, money, lender and client-message pgTAP file, plus access, document_links,
+  link_tokens, rls, schema and sensitive_guard.
+- **Under the lock**, held from 02:30:48Z to 02:37:08Z, then again from 02:48:21Z to 02:54:06Z as "lane1 F1-2b fix 1":
+  - **Whole unit suite, once:** 425 files, 9,856 of 9,857 passed. **Load flake:** lane 2's
+    `tests/unit/funding/statement-scan.test.ts` › "fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9) › where the worker
+    cannot report its memory, the process's own growth stops it". At 02:31Z it took 20,004 ms against a 10,000 ms limit; it passed alone
+    27/27 at 02:32Z.
+  - **Integration, the 12 files of the first gate:** 104 of 104 passed.
+  - **`submissions.spec.ts` alone, `--workers=1`** (the stip ask's link choice changed). Three runs:
+    1. 02:35Z: stopped in global setup before any test. The dev server got EPERM renaming `.next\dev\server\app-paths-manifest.json`, a
+       Windows file lock. I released the lock before rerunning; lane 2's F1-4 took it at 02:37:13Z, so I waited for it.
+    2. 02:48Z: 1 failed, 11 did not run: "Could not find pack funding". My db reset had left the packs table empty and I had not run
+       `seed:packs`; my setup's fault, not the code's.
+    3. After `npm run seed:packs` (14 packs), 02:51Z: **12 passed (2.5 min)**.
+  - No screenshot changed and no demo:seed was used, so nothing was restored and no demo:reset was run.
+- **Typecheck** clean (`.next` cleared). **Lint:** 0 errors; the 2 warnings are in ledger mock files.
+- **gen:types:** no change from this round.
+
+### For the controller
+
+- **The two spec failures, ruled on by you.** Neither failure ran a test of the change: the first stopped in global setup, the second on
+  the missing pack seed. Read literally, EN704's "fails alone twice" is met. I rerun after fixing my setup instead of stopping.
+- **FN010** is a new code; FN009 was skipped on purpose (see I2). The spec's §18.4 table does not list it yet.
+- **I1, one chain at a time.** A newer one-item approval's reminders give way only while the older chain still has queued rows. After the
+  older chain's last reminder, the newer one's later reminders go, so the client is never left with no reminder.
