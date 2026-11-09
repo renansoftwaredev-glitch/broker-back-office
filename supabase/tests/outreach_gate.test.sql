@@ -653,15 +653,20 @@ update outbound_leads set company_id = (select id from companies where domain = 
 update contacts set email = 'owner@freemail-m2.example' where id = pg_temp.id('m2.contact');
 select private.outreach_block_write('client', (select a from fx), 'domain', 'gulfair.example', 'manual');
 select is(pg_temp.said('m2', pg_temp.via('dana3@t1.example')), 'block:OUTREACH_BLOCKED', 'M2: "Do not contact this business" blocks an address on another domain too');
--- M7: the caps' day is the account's, whatever the session's TimeZone
+-- M7: the caps' day is the account's, whatever the session's TimeZone. Its day is New York's today + 400, from the transaction's own
+-- time, so never a real day whose lock this file's sends at now() (message_begin) already hold (EN714).
 set local timezone = 'America/Los_Angeles';
 create function pg_temp.caps_lock(p_day text) returns boolean language sql as $$
   select exists (select 1 from pg_locks l, (select hashtextextended('outreach_caps:' || (select a from fx) || ':' || p_day, 0) as k) h
                  where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted
                    and l.objid = (h.k & 4294967295)::oid and l.classid = ((h.k >> 32) & 4294967295)::oid) $$;
-select public.sender_mailbox_take(pg_temp.box('dana@t3.example'), '2026-11-10 06:00+00');
-select is(array[pg_temp.caps_lock('2026-11-10'), pg_temp.caps_lock('2026-11-09')], array[true, false],
-          'M7: 1:00 on Nov 10 in New York takes Nov 10''s caps lock under a Los Angeles session too (never the session''s day)');
+-- 1:00 in New York on that day: 22:00 the day before in the Los Angeles session
+create function pg_temp.m7_at() returns timestamptz language sql as $$
+  select ((now() at time zone 'America/New_York')::date + 400 + time '01:00') at time zone 'America/New_York' $$;
+select public.sender_mailbox_take(pg_temp.box('dana@t3.example'), pg_temp.m7_at());
+select is(array[pg_temp.caps_lock(to_char((pg_temp.m7_at() at time zone 'America/New_York')::date, 'YYYY-MM-DD')),
+                pg_temp.caps_lock(to_char(pg_temp.m7_at()::date, 'YYYY-MM-DD'))], array[true, false],
+          'M7: 1:00 in New York takes that day''s caps lock under a Los Angeles session too (never the session''s day)');
 reset timezone;
 -- M11: the postal address's change is audited, as Stop all and the mode are
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
