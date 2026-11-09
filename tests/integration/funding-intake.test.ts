@@ -15,6 +15,7 @@ import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
 import { POST as detailsRoute } from "@/app/(public)/d/[token]/details/route";
 import { POST as newLinkRoute } from "@/app/(public)/d/[token]/new-link/route";
 import { POST as preferencesRoute } from "@/app/(public)/d/[token]/preferences/route";
+import { intakePage } from "@/lib/funding/intake-server";
 import { clientPhase, fileStagePhase } from "@/lib/funding/phases";
 import { fromBase64, unseal } from "@/lib/vault/crypto";
 import { valueContext } from "@/lib/vault/files";
@@ -72,6 +73,11 @@ const FOOTER = "Intake Funding LLC · 100 Example St, Orlando, FL 32801 · (407)
 afterAll(async () => {
   await fx?.cleanup();
   vi.unstubAllEnvs();
+});
+
+// C450 (Task F1-2f, §11.5): the page's facts carry the business's phone, so "Too many tries" can say "call us at (phone)"
+test("C450: the application page's facts carry the business's phone, as its footer shows it", async () => {
+  expect(await intakePage(slug)).toMatchObject({ business: `Intake-${stamp}`, footer: FOOTER, phone: "(407) 555-0100" });
 });
 
 test("EN662: a new person is told to check their email; the continue email goes to the typed address, and its token opens the portal", async () => {
