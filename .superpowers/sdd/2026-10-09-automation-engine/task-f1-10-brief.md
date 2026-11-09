@@ -62,3 +62,10 @@ checking no funded dollar reaches the HTML or the RSC payload (today only an own
 
 **Added (EN729):** F1-6b's concern 8 (a React key warning naming `LenderMatchPanel` in the dev log, F1-6a's code) and, after F1-2g, the
 deal page's contact line reads Do not disturb from F1-1's loader (one line). Start after Merge F1-2g as well.
+
+**Added (EN731, from F1-6b's re-review):**
+- **C464 (release condition):** the deal page's lender conditions use F1-2g's one-approval action, so several conditions asked together make
+  one link and one email chain that counts the real items (as I3 did for catalogue items).
+- **N4:** after all six numbers are confirmed, a later read that changes no number must not bring back every cross-file flag and leave
+  Review amber with only Correct to press.
+- **M2 (remaining):** a corrected number shows "Changed" after Read again only when the new read truly differs.
