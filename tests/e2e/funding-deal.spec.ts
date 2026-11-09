@@ -460,7 +460,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
     await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText("Not asked yet");
     await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toHaveCount(0);
-    await expect(band.getByRole("button", { name: "Ask Dana for this item" })).toBeVisible();
+    await expect(band.getByRole("button", { name: "Ask Dana for articles of organization or incorporation" })).toBeVisible(); // one item: named (fix round 2, N6)
 
     await open("owner", deals.documents, 390);
     await noSideways(page);
