@@ -137,6 +137,17 @@ released it at 01:41:13Z. I never touched another holder's lock.
   line-endings-only rewrite was restored, not committed.
 - **Flakes:** none.
 
+## EN703 (after the gate)
+
+- **The change.** 6eac5f91 test(e2e): EN703: asking for a stip queues the approved email and its reminders, not a task. It is the named
+  one-time exception, in lane 2's `tests/e2e/submissions.spec.ts` at line 370 only (+6 / -1). The line no longer looks for the "Send the
+  client" task. It reads what is queued: four `stip_requested` rows, a person's, all queued, due at 0, 1, 3 and 7 days, items `other` (a
+  title-only stip), and 0 "Send the client" tasks on the deal.
+- **The run.** The spec ran alone on lane 1's stack, `--workers=1`, under the lock ("lane1 F1-2b EN703 2026-11-09T01:44:49Z", released
+  01:48:17Z), with `.next` cleared and port 3100 free: **12 passed of 12 (3.1 min)**. There were no reruns and no flakes.
+- **Afterwards.** No demo:seed was needed (the spec makes its own client), so no demo:reset. No screenshot was changed, so nothing was
+  restored under C420.
+
 ## Untested
 
 - No e2e, per EN501 and the brief: the screens are F1-6b's and F1-10's.
