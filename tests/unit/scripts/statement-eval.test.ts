@@ -57,7 +57,9 @@ describe("the fixtures", () => {
   });
 });
 
-describe("the dry run: the stand-in answers the truth, nothing leaves the machine", () => {
+// C451: the dry runs read every fixture through the real checks (a worker each); a loaded machine (EN688) takes past the 5 s default, so the
+// bound is a generous one. They time nothing, and never call the paid model.
+describe("the dry run: the stand-in answers the truth, nothing leaves the machine", { timeout: 120_000 }, () => {
   it("the dry run's client is the stand-in; only --live uses Trifecta's key", () => {
     const fixtures = loadFixtures();
     expect(clientFor("LIVE", fixtures)).toBeUndefined();

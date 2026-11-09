@@ -27,6 +27,11 @@ vi.mock("node:worker_threads", async (importOriginal) => {
   return { ...real, default: { ...real, Worker: Watched }, Worker: Watched };
 });
 
+// C451: a bound a loaded machine meets (the slowest memory refusal seen under load took 26 s), and a deadline no test reaches, so only the
+// memory guards can stop a runaway stream inside it.
+const LOADED_MS = 120_000;
+const NO_DEADLINE = 3_600_000;
+
 const FIXTURES = "tests/fixtures/statements";
 const fixture = (file: string) => new Uint8Array(readFileSync(`${FIXTURES}/${file}`));
 
@@ -70,7 +75,9 @@ async function heavyPdf(mb: number): Promise<Uint8Array> {
   return doc.save();
 }
 
-describe("checkPdf: the checks before the call (§16.5)", () => {
+// C451: each check here opens a worker that loads pdfjs-dist, which a loaded machine (EN688) takes past the 5 s default; nothing in this
+// block times the scan, so its bound is a generous one.
+describe("checkPdf: the checks before the call (§16.5)", { timeout: LOADED_MS }, () => {
   it("a photo, or anything that is not a PDF, is refused with the photo words and no call", async () => {
     for (const bytes of [fixture("photo.png"), new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), new TextEncoder().encode("hello")]) {
       expect(await checkPdf(bytes)).toEqual({ ok: false, refusal: "photo", words: "This file is a photo. Ask for the PDF from the bank's website, or type the numbers." });
@@ -289,25 +296,27 @@ async function inflatingPdf(mb: number): Promise<Uint8Array> {
 }
 
 describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)", () => {
-  it("a small file whose stream inflates to 512 MB is refused quickly, by the worker's own memory", async () => {
+  // C451: no wall-clock check (they failed under load and passed alone). The deadline is out of reach, so a refusal inside the test's bound
+  // comes from the memory guard; without it the scan reads the whole stream and answers a blank page. The worker is stopped either way.
+  it("a small file whose stream inflates to 512 MB is refused by the worker's own memory, its worker stopped", async () => {
     const bytes = await inflatingPdf(512);
     expect(bytes.length).toBeLessThan(1_000_000);
-    const started = Date.now();
-    expect(await checkPdf(bytes)).toMatchObject({ ok: false, refusal: "unreadable" });
-    expect(Date.now() - started).toBeLessThan(SCAN_DEADLINE_MS / 4);
-  }, 60_000);
+    const terminated = watch.terminated;
+    expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
+    expect(watch.terminated).toBe(terminated + 1);
+  }, LOADED_MS);
 
   it("where the worker cannot report its memory, the process's own growth stops it", async () => {
     const bytes = await inflatingPdf(1_024);
     watch.noHeapStatistics = true;
     try {
-      const started = Date.now();
-      expect(await checkPdf(bytes)).toMatchObject({ ok: false, refusal: "unreadable" });
-      expect(Date.now() - started).toBeLessThan(SCAN_DEADLINE_MS / 2);
+      const terminated = watch.terminated;
+      expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
+      expect(watch.terminated).toBe(terminated + 1);
     } finally {
       watch.noHeapStatistics = false;
     }
-  }, 60_000);
+  }, LOADED_MS);
 
   it("the worker gets no environment (no keys), and its heap limits", async () => {
     await ok(fixture("basic-table.pdf"));
