@@ -225,8 +225,8 @@ describe("the footer's privacy link and preferences (§13.2 item 5, C430, C431)"
 describe("the boxes held from step 1, on the preferences", () => {
   const form = (html: string) => html.match(/<form[^>]*id="link-preferences-form"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? "";
   const held = [
-    { key: "marketing" as const, words: "Send me other funding options by email or phone. Not required to apply.", since: "2026-11-08T10:00:00Z" },
-    { key: "texts" as const, words: "Text me status updates about this application. Message and data rates may apply. Reply STOP to stop. Not required to apply.", since: "2026-11-08T10:00:00Z" },
+    { key: "marketing" as const, words: "Send me other funding options by email or phone. Not required to apply.", since: "2026-11-08T10:00:00Z", channels: ["email" as const, "voice" as const] },
+    { key: "texts" as const, words: "Text me status updates about this application. Message and data rates may apply. Reply STOP to stop. Not required to apply.", since: "2026-11-08T10:00:00Z", channels: ["sms" as const] },
   ];
 
   test("each held box is a ticked box in its own words, in place of its yes-or-no question", () => {
@@ -243,5 +243,14 @@ describe("the boxes held from step 1, on the preferences", () => {
     expect(html).not.toContain('name="email-marketing"');
     expect(html).toContain('name="texts"');
     expect(page({ preferences: { emailMarketing: null, texts: null }, held: [] })).not.toContain("You ticked these when you started");
+  });
+
+  // fix round 1 (EN707, review M3): the panel's words say what its save does while boxes are held
+  test("M3: with every question a held box, no 'Choose yes or no for each'; the held boxes say a save writes them", () => {
+    const all = form(page({ preferences: { emailMarketing: null, texts: null }, held }));
+    expect(textOf(all)).not.toContain(LINK_COPY.preferencesLead);
+    expect(textOf(all)).toContain("Untick any you do not want, then save.");
+    expect(textOf(all)).not.toContain("the rest start when you continue");
+    expect(textOf(form(page({ preferences: { emailMarketing: null, texts: null }, held: held.slice(0, 1) })))).toContain(LINK_COPY.preferencesLead);
   });
 });

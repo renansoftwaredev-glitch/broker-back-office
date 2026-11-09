@@ -208,10 +208,27 @@ test.describe.serial("the online application", () => {
     await expect(prefs.getByRole("radiogroup")).toHaveCount(0);
     await prefs.scrollIntoViewIfNeeded();
     await checked(page, 390, "preferences-held");
+
+    // fix round 1 (EN707, review I1): a No in the footer stands when step 2 then unticks the other held box. Texts agreed on record before
+    // this visit (staff's consent card stands in), so the texts box is no longer held and the footer asks Yes or No, starting from Yes
+    localQuery(
+      `insert into public.consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+       select c.client_id, c.id, 'sms', 'transactional', 'granted', 'form', now() from public.contacts c where c.client_id = ${clientId} and c.email = '${APPLICANT}' returning id`,
+    );
+    await page.reload();
+    await hydrated(page);
+    await expect(held.getByRole("checkbox")).toHaveCount(1);
+    await page.getByRole("button", { name: "Email and text preferences" }).click();
+    const texts = prefs.getByRole("radiogroup", { name: "Texts about your file" });
+    await expect(texts.getByRole("radio", { name: "Yes" })).toBeChecked();
+    await texts.getByRole("radio", { name: "No" }).check();
+    await prefs.getByRole("button", { name: "Save my preferences" }).click();
+    await expect(prefs.getByText("Your preferences were saved.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+    const cut = localQuery<{ cut: number }>(`select max(id)::int as cut from public.consents where client_id = ${clientId}`)[0]!.cut;
     await page.getByRole("button", { name: "Email and text preferences" }).click();
 
-    // the answers, with §11.3's notes under the answers they concern
-    await held.getByRole("checkbox", { name: INTAKE_WORDS.texts }).uncheck();
+    // the answers, with §11.3's notes under the answers they concern; the marketing box unticked
+    await held.getByRole("checkbox", { name: INTAKE_WORDS.marketing }).uncheck();
     const step = card(page);
     await step.getByLabel("Legal business name").fill("Brightline Plumbing LLC");
     await step.getByLabel("Kind of business").selectOption("LLC");
@@ -236,19 +253,26 @@ test.describe.serial("the online application", () => {
       { n: 1 },
     ]);
 
-    // Continue: the unticked box is saved as a no first (the preferences save), then the answers, which confirm the box still ticked
+    // Continue: the unticked box is saved as a no first (the preferences save, stating the footer's No again), then the answers
     await step.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible({ timeout: PAGE_LOAD_MS });
-    expect(posts).toEqual(["/d/<token>/new-link", "/d/<token>/preferences", "/d/<token>/answers"]);
+    expect(posts).toEqual(["/d/<token>/preferences", "/d/<token>/new-link", "/d/<token>/preferences", "/d/<token>/answers"]);
+    // I1: no texts or email-marketing grant was written after the footer's No
+    expect(
+      localQuery(
+        `select channel, purpose from public.consents where client_id = ${clientId} and id > ${cut} and status = 'granted'
+           and ((channel = 'sms' and purpose = 'transactional') or (channel = 'email' and purpose = 'marketing'))`,
+      ),
+    ).toEqual([]);
     const consents = localQuery<{ channel: string; purpose: string; status: string }>(
       `select distinct on (k.channel, k.purpose) k.channel, k.purpose, k.status from public.consents k join public.contacts c on c.id = k.contact_id
        where c.client_id = ${clientId} and c.email = '${APPLICANT}' and (k.purpose = 'marketing' or k.channel = 'sms')
        order by k.channel, k.purpose, k.captured_at desc, k.id desc`,
     );
     expect(consents).toEqual([
-      { channel: "email", purpose: "marketing", status: "granted" },
+      { channel: "email", purpose: "marketing", status: "revoked" },
       { channel: "sms", purpose: "transactional", status: "revoked" },
-      { channel: "voice", purpose: "marketing", status: "granted" },
+      { channel: "voice", purpose: "marketing", status: "revoked" }, // EN684: a No to email marketing ends the held calls box too
     ]);
 
     // step 3

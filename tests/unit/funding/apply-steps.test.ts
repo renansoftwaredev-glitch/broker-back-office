@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { heldAfterSave, recordAfterConfirm, recordAfterSave, recordedAnswers } from "@/components/funding/apply/held";
 import { answerNotes, heldGroups, moneyCents, preferencesToSave, routeStops, startStep } from "@/components/funding/apply/steps";
 import { INTAKE_WORDS, type IntakeSummary } from "@/lib/funding/intake";
 
@@ -82,8 +83,8 @@ describe("C419, EN673 (4): the boxes held from step 1", () => {
       { channel: "sms", purpose: "transactional", since: "2026-11-08T10:00:01Z" },
     ]);
     expect(groups).toEqual([
-      { key: "marketing", words: INTAKE_WORDS.marketing, since: "2026-11-08T10:00:00Z" },
-      { key: "texts", words: INTAKE_WORDS.texts, since: "2026-11-08T10:00:01Z" },
+      { key: "marketing", words: INTAKE_WORDS.marketing, since: "2026-11-08T10:00:00Z", channels: ["email", "voice"] },
+      { key: "texts", words: INTAKE_WORDS.texts, since: "2026-11-08T10:00:01Z", channels: ["sms"] },
     ]);
     expect(groups[1]!.words).toContain("Message and data rates may apply. Reply STOP to stop. Not required to apply.");
   });
@@ -111,5 +112,48 @@ describe("money typed in dollars", () => {
     expect(moneyCents(" 1,250.5 ")).toBe(125_050);
     expect(moneyCents("60000")).toBe(6_000_000);
     for (const bad of ["", "abc", "1.234", "-5", "$"]) expect(moneyCents(bad), bad).toBeNull();
+  });
+});
+
+// Fix round 1 (EN707, review I1 and M3): what is on record moves with each save the applicant makes on the page, so step 2 never states an
+// answer from page load again; and a box a save has written is no longer held
+describe("what is on record, and what is still held, after each save on the page", () => {
+  const both = heldGroups([
+    { channel: "email", purpose: "marketing", since: "2026-11-08T10:00:00Z" },
+    { channel: "voice", purpose: "marketing", since: "2026-11-08T10:00:00Z" },
+    { channel: "sms", purpose: "transactional", since: "2026-11-08T10:00:00Z" },
+  ]);
+
+  test("a preferences save leaves on record exactly what it sent", () => {
+    expect(recordAfterSave({ emailMarketing: true, texts: false })).toEqual({ emailMarketing: "granted", texts: "revoked" });
+    expect(recordAfterSave({ emailMarketing: false, texts: true })).toEqual({ emailMarketing: "revoked", texts: "granted" });
+  });
+
+  test("step 2 confirms the boxes still ticked: each is granted on record; the rest stay as they were", () => {
+    expect(recordAfterConfirm({ emailMarketing: null, texts: "revoked" }, both.slice(0, 1))).toEqual({ emailMarketing: "granted", texts: "revoked" });
+    expect(recordAfterConfirm({ emailMarketing: "revoked", texts: null }, both.slice(1))).toEqual({ emailMarketing: "revoked", texts: "granted" });
+    expect(recordAfterConfirm({ emailMarketing: null, texts: null }, [])).toEqual({ emailMarketing: null, texts: null });
+  });
+
+  test("the answers a save states for a question with no held box are what is on record now", () => {
+    expect(recordedAnswers({ emailMarketing: "granted", texts: "revoked" })).toEqual({ emailMarketing: true, texts: false });
+    expect(recordedAnswers({ emailMarketing: null, texts: "granted" })).toEqual({ emailMarketing: false, texts: true });
+  });
+
+  test("M3: a save writes the texts box and the marketing box's email row either way; only a ticked marketing box's voice row stays held", () => {
+    expect(heldAfterSave(both, new Set(["marketing", "texts"]))).toEqual([{ ...both[0]!, channels: ["voice"] }]);
+    expect(heldAfterSave(both, new Set(["texts"]))).toEqual([]);
+    expect(heldAfterSave(both.slice(1), new Set(["texts"]))).toEqual([]);
+    expect(heldAfterSave([{ ...both[0]!, channels: ["email"] }], new Set(["marketing"]))).toEqual([]);
+  });
+
+  test("I1: after a footer No to texts, step 2 unticking the marketing box sends texts No again, never the Yes on record at page load", () => {
+    const atLoad = { emailMarketing: null, texts: "granted" } as const; // an earlier choice: the texts box is no longer held
+    const held = both.slice(0, 1);
+    const footer = preferencesToSave(held, new Set(["marketing"]), { emailMarketing: false, texts: false }); // the footer: texts No
+    const record = recordAfterSave(footer);
+    const step2 = preferencesToSave(heldAfterSave(held, new Set(["marketing"])), new Set(), recordedAnswers(record)); // marketing unticked
+    expect(step2).toEqual({ emailMarketing: false, texts: false });
+    expect(recordedAnswers(atLoad).texts).toBe(true); // what step 2 sent before this round
   });
 });

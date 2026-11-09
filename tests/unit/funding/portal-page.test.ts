@@ -36,9 +36,11 @@ vi.mock("@/lib/supabase/admin", () => {
 });
 const SUMMARY = vi.hoisted(() => ({ lenders: 1, minMonths: 6, maxMinMonths: 6, minMonthlyRevenueCents: null, minScore: null, minMaxPositions: null, excludedStates: [], excludedIndustries: [] }));
 vi.mock("@/lib/funding/intake-server", () => ({ intakePage: async (slug: string) => (slug === "example-plumbing" ? { business: "Example Plumbing", summary: SUMMARY, footer: null } : null) }));
-// the client's email connection, which names the reply-to address in the e-records disclosure (C425)
+// fix round 1 (EN708): the reply-to address in the e-records disclosure (C425) is signing's own businessEmail's, the one consentStep hashes;
+// the database stands in with a different address, which the page must not read on its own
+vi.mock("@/lib/signing/mail", () => ({ businessEmail: async () => ({ sender: null, replyTo: "office@example.com" }) }));
 vi.mock("@/lib/sync/scoped-db", () => {
-  const rows: Record<string, unknown> = { messaging_settings: { email_provider: "resend" }, connections: { status: "connected", account_ref: "office@example.com" } };
+  const rows: Record<string, unknown> = { messaging_settings: { email_provider: "resend" }, connections: { status: "connected", account_ref: "someone-else@example.com" } };
   const select = (table: string) => {
     const chain = { eq: () => chain, maybeSingle: async () => ({ data: rows[table] ?? null, error: null }) };
     return chain;

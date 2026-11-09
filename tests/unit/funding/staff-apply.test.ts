@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type StaffValues, staffFacts, staffRecords } from "@/components/funding/apply/staff";
+import { type StaffValues, staffFacts, staffPlan, staffRecords } from "@/components/funding/apply/staff";
 import { matchLenders } from "@/lib/funding/match";
 
 // The staff form, FUND/apply (Task F1-4, funding spec §11.1, §11.2, §11.3): the same questions for a file taken by phone, checked by the
@@ -96,5 +96,23 @@ describe("each lender in or out, from the answers so far", () => {
     const criteria = { ...Object.fromEntries(none.map((k) => [k, null])), lender_id: 1, product: "Term loan", min_monthly_revenue_cents: 10_000_000 } as never;
     const [harbor] = matchLenders(staffFacts(VALUES, TODAY), [{ id: 1, name: "Harbor Capital", status: "active", hasActiveAgreement: true, bans_double_funding: null, criteria: [criteria] }]);
     expect(harbor!.result.kind).toBe("excluded");
+  });
+});
+
+// Fix round 1 (EN707, review M4): a second press after a part failed saves the edits staff made since, on the records the first press made
+describe("a second press", () => {
+  const records = staffRecords(VALUES, TODAY);
+  if (!records.ok) throw new Error("the fixture's answers are valid");
+  test("nothing saved yet: the company and the contact are made", () => {
+    expect(staffPlan({}, records)).toEqual({ company: "create", contact: "create" });
+  });
+  test("saved and unchanged: kept as they are", () => {
+    expect(staffPlan({ company: { id: 1, saved: records.company }, contact: { id: 2, saved: records.contact } }, records)).toEqual({ company: "keep", contact: "keep" });
+  });
+  test("saved, then edited: the edits are saved on the same records", () => {
+    const before = staffRecords({ ...VALUES, legal_name: "Phonecal Bakery LLC", phone: "(407) 555-0100" }, TODAY);
+    if (!before.ok) throw new Error("valid");
+    expect(staffPlan({ company: { id: 1, saved: before.company }, contact: { id: 2, saved: before.contact } }, records)).toEqual({ company: "update", contact: "update" });
+    expect(staffPlan({ company: { id: 1, saved: records.company }, contact: { id: 2, saved: before.contact } }, records)).toEqual({ company: "keep", contact: "update" });
   });
 });

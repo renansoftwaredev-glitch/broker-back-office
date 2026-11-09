@@ -74,6 +74,16 @@ test("the page's UTM values go with the form, each cut to 100 characters, and ne
   expect(html).not.toContain("someone@example.com");
 });
 
+// fix round 1 (EN707, review M1): a tracking value the step's own schema refuses (it looks like a card or an SSN) is dropped, so it can never
+// hold the form back with no field to mark
+test("a UTM value that looks like a card or an SSN is dropped; the others go with the form", async () => {
+  const html = await render({ utm_source: "google", utm_medium: "123-45-6789", utm_campaign: "4111111111111111" });
+  expect(html).toMatch(/name="utm_source"[^>]*value="google"|value="google"[^>]*name="utm_source"/);
+  expect(html).not.toContain("123-45-6789");
+  expect(html).not.toContain("4111111111111111");
+  expect(html).toMatch(/name="utm_campaign"[^>]*value=""|value=""[^>]*name="utm_campaign"/);
+});
+
 test("EN662, EN673 (5): after any submit the page says only Check your email, in the spec's words, with no form and no link onward", async () => {
   const html = await render({ sent: "1" });
   const text = textOf(html);
