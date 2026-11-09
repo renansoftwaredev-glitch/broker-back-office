@@ -160,3 +160,72 @@ The same file F1-5b and Merge F1-2c listed as a load flake. No e2e flake.
    gained `also: [/funding/apply]`.
 10. Lane 1 code read only, never edited: `intake.ts`, `intake-server.ts` (`intakePage`), `match.ts`, `signing/disclosure.ts`,
     `automation/needs.ts` (`connectionProviders`), the `/d` routes, the members' actions.
+
+## Fix round 1 (EN707)
+
+Same implementer, lane 2, from 70069391, after `task-f1-4-review.md` and rulings EN707 and EN708. I2, M2 and concern 3 are lane 1 carries
+(C448 for I2), not touched here; `nav.ts` is recorded as a stated exception.
+
+**Commits** (backup `origin/feat/lane2-f1-4` fast-forwarded 70069391..9bf5651c, no force)
+
+| Hash | Subject |
+|---|---|
+| f71a3b5d | test(funding): F1-4 fix round 1 (EN707, EN708) failing first: a footer No stands on step 2, held boxes leave once written, bad UTM values dropped, the staff form saves edits, the reply-to from businessEmail |
+| 9bf5651c | fix(funding): F1-4 fix round 1 (EN707, EN708): a footer No stands on step 2, held boxes leave once written, bad UTM values dropped, the staff form saves edits, the reply-to from businessEmail |
+
+Package: `task-f1-4-package-fix-1.diff` (`git diff 70069391..HEAD -- . ':!.superpowers' ':!.claude'`): 17 files, +240 -75. All lane 2
+except the one line EN708 names in lane 1's `tests/unit/funding/email-paths.test.ts`.
+
+**Each item**
+
+| Item | Fix | Where |
+|---|---|---|
+| I1 | `ApplicationSteps` keeps what is on record for the two choices in state (`onRecord`, from the page's values at load). The footer's save now reports what it sent and which held boxes were ticked (`onSaved`); the page stores it (`recordAfterSave`). Step 2's preferences save states the current record for a question with no held box (`recordedAnswers(onRecord)`), and moves it too; once step 2 confirms the boxes still ticked, they are granted on record (`recordAfterConfirm`). The footer's questions start from the record again each time it changes (each fieldset is keyed on it). Unit: the helpers, and the review's case end to end (texts granted at load, footer No, step 2 unticks marketing: texts No is sent). E2e (`funding-apply.spec.ts`): texts are agreed on record (staff's consent card stands in), the footer starts on Yes, the applicant says No and saves; step 2 unticks the marketing box and continues; the posts are footer preferences, new-link, step 2 preferences, answers; **no sms or email-marketing grant is written after the footer's No**; at the end email marketing, sms and voice marketing are all revoked (EN684). | `apply/held.ts`, `apply/application-steps.tsx`, `portal-footer.tsx` |
+| M1 | /apply keeps a UTM value only when step 1's own schema field takes it (`step1Schema.shape[key].safeParse`); a card or SSN shape is dropped, the others go with the form. Done in lane 2. | `src/app/(public)/apply/[client]/page.tsx` |
+| M3 | "Choose yes or no for each." shows only over a question the panel asks. The footer's held boxes say "They are not confirmed yet. Untick any you do not want, then save." (step 2 keeps "…the rest start when you continue."). A box a save wrote leaves the held list (`heldAfterSave`): a save writes the texts row and the marketing box's email row either way and the voice row only with a no (EN684), so only a ticked marketing box's voice row stays held, for step 2 to confirm. `HeldGroup` gains its `channels`. Words through lane 1's claims check (templates.test.ts passes). | `held.ts`, `held-boxes.tsx`, `portal-footer.tsx`, `steps.ts`, `link-copy.ts` |
+| M4 | Re-save the edits: a second press keeps a saved company or contact while its answers are the same and saves staff's edits on that same record otherwise (`staffPlan`; `updateCompany`, `updateContact`), so the deal never goes out with a company or contact staff have since corrected. The review's second half (a client's own required custom fields the form does not ask) is not in EN707's M4 and is unchanged. | `apply/staff.ts`, `apply/staff-form.tsx` |
+| Concern 1 (EN708) | `/d/[token]/page.tsx` imports lane 1's `businessEmail` for the reply-to address again; the lane 2 copy is deleted. The named one-time exception: exactly one CHECKS_ONLY line, `"src/app/(public)/d/[token]/page.tsx": "reads the reply-to address for step 5's e-records disclosure (Task F1-4, EN708)"`, in `tests/unit/funding/email-paths.test.ts`; no other lane 1 edit. The e2e that hashes the shown lines against the recorded consent passes. | the page, the test line |
+
+**Tests (exact counts)**
+- **Failing first** (f71a3b5d): 7 files run, 6 failed; **13 failed, 69 passed (82)**. The e2e step was committed with them; its red is mutant
+  Y7 below.
+- **My unit files after:** apply-steps 16, apply-page 7, application-steps 13, staff-apply 8, portal-page 10, link-page 25, email-paths 3,
+  plus templates, vault/link and admin-client-guard: 10 files, 159/159.
+
+**Mutants** (one per fix, each applied alone and restored; all killed)
+
+| # | Mutant | Killed by |
+|---|---|---|
+| Y1 | I1: a save's texts No not kept on record (`recordAfterSave` always grants texts) | apply-steps, 2 failed |
+| Y2 | M1: a UTM value the schema refuses still goes with the form | apply-page, 1 |
+| Y3 | M3: "Choose yes or no for each" over no question | link-page, 1 |
+| Y4 | M3: a box a save wrote stays held | apply-steps, 1 |
+| Y5 | M4: a saved part kept after staff edited it | staff-apply, 1 |
+| Y6 | EN708: the disclosure's reply-to not businessEmail's | portal-page, 1 |
+| Y7 | I1 in the page: step 2 states the record from page load again | e2e funding-apply, 1 failed (an sms grant written after the footer's No), under the lock |
+
+A seventh unit mutant (dropping the `businessEmail` call but keeping its import) survived `email-paths.test.ts`, as it should: that lane 1
+guard keys on the name in the source, not on the call. It is not one of this round's rules and is not counted.
+
+**Scoped gate** (lock "lane2 F1-4 fix 1 2026-11-09T03:18:40Z", taken with noclobber when free, held without a gap through the last e2e run,
+released 03:27:47Z; run under EN688)
+- Before the e2e: `supabase db reset --local` (exit 0), `seed:packs` (14 packs), `.next` cleared, port 3200 free.
+- **Whole unit suite, once** (03:19:22Z-03:20:05Z): 427 files, **9,916/9,916**.
+- **Typecheck** (`.next` cleared): exit 0. **Lint:** exit 0, 0 errors, the 2 known warnings in untracked `.superpowers` mocks.
+- **E2e** (`.next` cleared, `--workers=1`, about 03:21Z-03:26:16Z): **19/19 passed** first run: document-link 9, funding-apply 3,
+  funding-portal 7.
+- Then mutant Y7 under the same lock (funding-apply alone: 1 failed as wanted, 1 did not run, 1 passed); the file restored.
+- **C420:** the runs rewrote 3 tracked f1-5a screenshots (`close-dialog-390`, `closed-390`, `preferences-390`); restored with
+  `git checkout --`, nothing committed.
+
+**Flakes (EN688):** none.
+
+**Screenshots:** `LEDGER\design\built\f1-4\` refreshed from these runs; `preferences-held-390.png` now shows the footer's own held hint and
+no "Choose yes or no for each".
+
+**Notes**
+- The e2e now reaches step 2 with the texts box no longer held (texts agreed on record), so it unticks the marketing box there; the path
+  where step 2 confirms a box left ticked is covered by unit tests (`recordAfterConfirm`, `preferencesToSave`) and lane 1's pgTAP, no
+  longer by this e2e.
+- The review's M4 second half (refusals for a client's own required custom fields the form does not ask) stays as it was: EN707 named only
+  the edits.
