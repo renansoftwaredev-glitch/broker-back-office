@@ -64,6 +64,12 @@ export const REASON_TEXT: Record<string, string> = {
   UNKNOWN_TEMPLATE: "the message's template no longer exists", // a queued funding or credit-repair client message (Task 72)
   NOT_SYSTEM: "only the system sends this message", // Task F1-2a: a system email queued without its mark or its link
   LINK_OFF: "the file's link was turned off before the message went", // Task F1-2a: a system email's link
+  // Task F1-2b (funding spec §15.2, I15, FN003): why a person-approved message did not go (skipped) or went to staff
+  RECEIVED: "the client already sent everything it asked for",
+  DEAL_CLOSED: "the deal closed before the message went",
+  REPLACED: "a newer message of the same kind was approved",
+  NOTHING_ASKED: "the link no longer asks for anything this message names",
+  FN003: "the message needs a person's approval before it goes",
   CARD_NUMBER: "the message holds a card or Social Security number",
   REG_Z_TERM: "a marketing message cannot name payment terms",
   REVENUE_PROMISE: "the message promises results",
