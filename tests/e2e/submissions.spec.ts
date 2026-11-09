@@ -367,7 +367,12 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(section.getByLabel("Document link")).toHaveCount(0); // the deal's open link (test 2's) took it: no new link
     expect(reminder()).toEqual([{ title: "Documents still missing: 1 of 2", done: false }]); // carry 4: the stip reopens the reminder
     await openMore(staff!);
-    await expect(staff!.getByRole("region", { name: "Tasks" })).toContainText(`Send the client: ${CLIENT} needs one more item: Voided business check`);
+    // F1-2b (EN703): asking is the approval: the email and its reminders on day 1, 3 and 7 are queued, a person's, for the stip, and no task
+    expect(localQuery<{ approval: string; status: string; days: number; items: string; tasks: number }>(
+      `select m.approval, m.status, round(extract(epoch from m.due_at - m.approved_at) / 86400)::int as days, array_to_string(m.item_keys, ',') as items,
+              (select count(*)::int from public.tasks t where t.opportunity_id = ${dealId} and t.title like 'Send the client:%') as tasks
+       from public.client_messages m where m.opportunity_id = ${dealId} and m.template = 'stip_requested' and m.approved_by is not null order by m.id`,
+    )).toEqual([0, 1, 3, 7].map((days) => ({ approval: "person", status: "queued", days, items: "other", tasks: 0 })));
     await axe(staff!);
 
     // the client sees it on their link, and uploads it
