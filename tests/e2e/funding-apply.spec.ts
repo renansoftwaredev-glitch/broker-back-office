@@ -1,0 +1,355 @@
+import { mkdirSync } from "node:fs";
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
+import { claimProblems } from "../../src/lib/funding/claims";
+import { INTAKE_WORDS } from "../../src/lib/funding/intake";
+import { RESEND_MOCK_PORT } from "./app-url";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
+import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+
+// The online application (Task F1-4, funding spec §11, §12, §13.4, §17.4, §20, §21; EN662, C417, C419, EN673 (4) and (5)): step 1 on the
+// public page, then "Check your email" for a new email and an email on file alike, never a portal; then steps 2 to 5 from the emailed link
+// (read from the Resend mock after the engine's tick, as §15.5 sends it), at 390 px: step 2's held boxes shown, one unticked, and the same
+// boxes on the preferences; the notes; Save and finish later; the uploads and the secure details; sign and send on the page. Then the staff
+// form, FUND/apply. axe at 1440 and 390, no sideways scroll, 44 px phone buttons. Screenshots for the design record.
+const ownerEmail = "e2e-funding-apply-owner@example.com";
+const CLIENT = "E2E Funding Apply";
+const SLUG = "e2e-funding-apply";
+const DOMAIN = "apply.e2e.example";
+const APPLICANT = "dana.applyfield@example.com";
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-4"; // the ledger's design record: never staged
+const CHECK_BODY = "If we can continue your application, a link is on its way. It can take a few minutes, and it may land in spam.";
+const SHARING = { title: "Share my application", body: "Send it, with my bank statements, to business lenders for this request. Trifecta names each lender to me first." };
+const SOFT_PULL = { title: "A soft credit check on me", body: "It does not change my credit score." };
+let owner: Credentials;
+let clientId = 0;
+let resend: ResendMock;
+let account: MockResendAccount;
+let token = "";
+
+async function shot(page: Page, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function open(browser: Browser, path: string, width = 1440) {
+  const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+  await page.goto(path);
+  await hydrated(page);
+  return page;
+}
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+// §17.7: every action button in the page is at least 44 px tall on a phone
+async function phoneButtons(page: Page) {
+  for (const button of await page.locator("main").getByRole("button").all()) {
+    if (await button.isVisible()) expect((await button.boundingBox())!.height, await button.innerText()).toBeGreaterThanOrEqual(44);
+  }
+}
+async function checked(page: Page, width: number, name: string) {
+  expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  if (width === 390) await phoneButtons(page);
+  await axe(page);
+  await shot(page, `${name}-${width}`);
+}
+const card = (page: Page) => page.locator("main form").first();
+
+async function fillStepOne(page: Page, who: { first: string; email: string }) {
+  await page.getByLabel("First name", { exact: true }).fill(who.first);
+  await page.getByLabel("Last name", { exact: true }).fill("Applyfield");
+  await page.getByLabel("Email", { exact: true }).fill(who.email);
+  await page.getByLabel("Phone", { exact: true }).fill("(407) 555-0186");
+  await page.getByLabel("Your share of the business").fill("80");
+}
+
+test.describe.serial("the online application", () => {
+  test.beforeAll(async () => {
+    await deleteClientsNamed(CLIENT);
+    resend = await startResendMock({ port: RESEND_MOCK_PORT });
+    account = resend.addAccount();
+    account.domains.push({ id: "00000000-0000-4000-8000-000000000004", name: DOMAIN, status: "verified", records: [], dnsAdded: true, verifyCalls: 0 });
+    owner = await signedUp(ownerEmail, { role: "owner" });
+    clientId = await createPackClient(owner, CLIENT, "funding");
+    await connectResendSender(clientId, { key: account.key, from: `office@${DOMAIN}` });
+    const sha = (body: string) => `sha256(convert_to('${body.replaceAll("'", "''")}', 'UTF8'))`;
+    localQuery(`update public.clients set booking_slug = '${SLUG}' where id = ${clientId} returning id`);
+    localQuery(
+      `insert into public.broker_profiles (client_id, legal_name, address, phone) values (${clientId}, 'E2E Funding Apply LLC', '1 Main St, Chicago, IL 60601', '+13125550100')
+       on conflict (client_id) do update set legal_name = excluded.legal_name returning id`,
+    );
+    // the two permissions step 5 asks with the signature (§12, §14.4): published, so the application's link holds them
+    localQuery(
+      `insert into public.authorization_texts (client_id, kind, title, body, body_sha256) values
+         (${clientId}, 'data_sharing', '${SHARING.title}', '${SHARING.body}', ${sha(SHARING.body)}),
+         (${clientId}, 'credit_pull', '${SOFT_PULL.title}', '${SOFT_PULL.body}', ${sha(SOFT_PULL.body)}) returning id`,
+    );
+    // one lender the client works with (active, with an agreement), whose stated minimums make step 2's notes (§11.3)
+    const demo = `'{"source": "Demo data, not a real lender", "verified_on": "2026-10-01"}'::jsonb`;
+    const [lender] = localQuery<{ id: number }>(`insert into public.lenders (client_id, name, class, status) values (${clientId}, 'Harbor Capital (Demo)', 'term', 'active') returning id`);
+    localQuery(`insert into public.lender_agreements (client_id, lender_id, signed_on) values (${clientId}, ${lender!.id}, '2026-10-01') returning id`);
+    localQuery(
+      `insert into public.lender_criteria (client_id, lender_id, product, min_months, min_monthly_revenue_cents, sources)
+       values (${clientId}, ${lender!.id}, 'Term loan', 12, 2000000, jsonb_build_object('min_months', ${demo}, 'min_monthly_revenue_cents', ${demo})) returning id`,
+    );
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(CLIENT);
+    await deleteUserByEmail(ownerEmail);
+    await resend?.close();
+  });
+
+  test("step 1 at 1440 and 390: the intro, About you, one submit; Check your email for a new email and an email on file alike", async ({ browser }) => {
+    for (const width of [1440, 390]) {
+      const page = await open(browser, `/apply/${SLUG}`, width);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Apply for business funding");
+      if (width === 1440) await expect(page.getByRole("list", { name: "Application steps" }).locator('[aria-current="step"]')).toContainText("About you");
+      else await expect(page.getByText("Step 1 of 5")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Save and finish later" })).toHaveCount(0); // C417
+      await expect(page.locator("main").getByRole("button")).toHaveCount(1); // one submit
+      await checked(page, width, "step-1");
+      await page.context().close();
+    }
+
+    // nothing typed: each field says what it needs, tied to it, and nothing is sent
+    const page = await open(browser, `/apply/${SLUG}`, 390);
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST") posts.push(new URL(r.url()).pathname);
+    });
+    await page.getByRole("button", { name: "Continue" }).click();
+    const first = page.getByLabel("First name", { exact: true });
+    await expect(first).toHaveAttribute("aria-invalid", "true");
+    await expect(first).toBeFocused();
+    const error = page.getByText("Enter your first name", { exact: true });
+    await expect(error).toBeVisible();
+    await expect(first).toHaveAttribute("aria-describedby", new RegExp(`\\b${await error.getAttribute("id")}\\b`));
+    expect(posts).toEqual([]);
+
+    // a new person, both boxes ticked: Check your email, and the page never moves into a file (EN662)
+    await fillStepOne(page, { first: "Dana", email: APPLICANT });
+    await page.getByLabel(INTAKE_WORDS.marketing).check();
+    await page.getByLabel(INTAKE_WORDS.texts).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page).toHaveURL(new RegExp(`/apply/${SLUG}\\?sent=1$`), { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Check your email");
+    await expect(page.getByText(CHECK_BODY, { exact: true })).toBeVisible();
+    expect(posts).toEqual([`/apply/${SLUG}/send`]);
+    await expect(page.locator('a[href*="/d/"]')).toHaveCount(0);
+    await checked(page, 390, "check-email");
+    await page.context().close();
+    const wide = await open(browser, `/apply/${SLUG}?sent=1`, 1440);
+    await checked(wide, 1440, "check-email");
+    await wide.context().close();
+
+    const [person] = localQuery<{ id: number }>(`select id from public.contacts where client_id = ${clientId} and email = '${APPLICANT}'`);
+    expect(person).toBeDefined();
+    // no token to the browser that submitted: the file's link has none until its email is sent
+    expect(localQuery(`select t.reason from private.document_link_tokens t join public.document_links l on l.id = t.link_id where l.contact_id = ${person!.id}`)).toEqual([]);
+
+    // an email on file: the same page, nothing written on that contact, one more continue email to the address on file (C1)
+    const again = await open(browser, `/apply/${SLUG}`, 1440);
+    await fillStepOne(again, { first: "Mallory", email: APPLICANT.toUpperCase() });
+    await again.getByRole("button", { name: "Continue" }).click();
+    await expect(again).toHaveURL(new RegExp(`/apply/${SLUG}\\?sent=1$`), { timeout: PAGE_LOAD_MS });
+    await expect(again.getByRole("heading", { level: 2 })).toHaveText("Check your email");
+    await again.context().close();
+    expect(localQuery(`select first_name from public.contacts where client_id = ${clientId} and lower(email) = '${APPLICANT}'`)).toEqual([{ first_name: "Dana" }]);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where client_id = ${clientId} and template = 'application_continue'`)).toEqual([{ n: 2 }]);
+  });
+
+  test("steps 2 to 5 from the emailed link at 390: held boxes, notes, Save and finish later, uploads, secure details, sign and send", async ({ browser, request }) => {
+    test.setTimeout(480_000); // two widths, five pages with axe and screenshots, a sign; EN688 gates run under game load
+    // the engine's tick sends the continue emails (§15.5); the link is read from the mock's inbox
+    for (let i = 0; i < 6 && account.emails.filter((e) => e.to.includes(APPLICANT)).length < 2; i += 1) {
+      expect((await request.post("/api/engine", { headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } })).status()).toBe(200);
+    }
+    const emails = account.emails.filter((e) => e.to.includes(APPLICANT));
+    expect(emails.map((e) => e.subject)).toEqual([`Continue your application with ${CLIENT}`, `Continue your application with ${CLIENT}`]);
+    token = emails.at(-1)!.text.match(/\/d\/([A-Za-z0-9_-]{43})/)![1]!;
+
+    // 1440 first, before step 2 confirms the held boxes: the side route and the boxes ticked
+    const wide = await open(browser, `/d/${token}`, 1440);
+    await expect(wide.getByRole("list", { name: "Application steps" }).locator('[aria-current="step"]')).toContainText("Your business");
+    await expect(wide.getByRole("heading", { level: 2, name: "Your business" })).toBeVisible();
+    await checked(wide, 1440, "step-2");
+    await wide.context().close();
+
+    const page = await open(browser, `/d/${token}`, 390);
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST") posts.push(new URL(r.url()).pathname.replace(token, "<token>"));
+    });
+    await expect(page.getByText("Step 2 of 5")).toBeVisible();
+    // C419: step 2 shows the boxes held from step 1, ticked
+    const held = page.getByRole("group", { name: "You ticked these when you started" }).first();
+    await expect(held.getByRole("checkbox", { name: INTAKE_WORDS.marketing })).toBeChecked();
+    await expect(held.getByRole("checkbox", { name: INTAKE_WORDS.texts })).toBeChecked();
+    // and the preferences show the same boxes the same way
+    await page.getByRole("button", { name: "Email and text preferences" }).click();
+    const prefs = page.locator("#link-preferences");
+    await expect(prefs.getByRole("checkbox", { name: INTAKE_WORDS.marketing })).toBeChecked();
+    await expect(prefs.getByRole("checkbox", { name: INTAKE_WORDS.texts })).toBeChecked();
+    await expect(prefs.getByRole("radiogroup")).toHaveCount(0);
+    await prefs.scrollIntoViewIfNeeded();
+    await checked(page, 390, "preferences-held");
+    await page.getByRole("button", { name: "Email and text preferences" }).click();
+
+    // the answers, with §11.3's notes under the answers they concern
+    await held.getByRole("checkbox", { name: INTAKE_WORDS.texts }).uncheck();
+    const step = card(page);
+    await step.getByLabel("Legal business name").fill("Brightline Plumbing LLC");
+    await step.getByLabel("Kind of business").selectOption("LLC");
+    await step.getByLabel("Industry", { exact: true }).fill("Plumbing");
+    await step.getByLabel("State", { exact: true }).selectOption("FL");
+    const now = new Date();
+    await step.getByLabel("Month", { exact: true }).selectOption(String(now.getUTCMonth() + 1).padStart(2, "0"));
+    await step.getByLabel("Year", { exact: true }).fill(String(now.getUTCFullYear()));
+    const months = page.getByText("The lenders we work with ask for at least 1 year in business. You can still apply, and we will tell you what you can do next.");
+    await expect(months).toBeVisible();
+    await expect(step.getByLabel("Year", { exact: true })).toHaveAttribute("aria-describedby", new RegExp(`\\b${await months.getAttribute("id")}\\b`));
+    await step.getByLabel("Average monthly sales").fill("$9,000");
+    await expect(page.getByText("The lenders we work with ask for at least $20,000 a month in sales. You can still apply, and we will tell you what you can do next.")).toBeVisible();
+    await step.getByRole("radio", { name: "Yes, 1" }).check();
+    await step.getByLabel("Personal credit score, roughly").selectOption("700-749");
+    await checked(page, 390, "step-2");
+
+    // Save and finish later: the link goes to the email on file (link_new), the same answer either way
+    await page.getByRole("button", { name: "Save and finish later" }).click();
+    await expect(page.getByText("If we can send a new link, it is on its way to the email we have on file. It can take a few minutes, and it may land in spam.")).toBeVisible();
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where client_id = ${clientId} and template = 'link_new' and approval = 'system'`)).toEqual([
+      { n: 1 },
+    ]);
+
+    // Continue: the unticked box is saved as a no first (the preferences save), then the answers, which confirm the box still ticked
+    await step.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    expect(posts).toEqual(["/d/<token>/new-link", "/d/<token>/preferences", "/d/<token>/answers"]);
+    const consents = localQuery<{ channel: string; purpose: string; status: string }>(
+      `select distinct on (k.channel, k.purpose) k.channel, k.purpose, k.status from public.consents k join public.contacts c on c.id = k.contact_id
+       where c.client_id = ${clientId} and c.email = '${APPLICANT}' and (k.purpose = 'marketing' or k.channel = 'sms')
+       order by k.channel, k.purpose, k.captured_at desc, k.id desc`,
+    );
+    expect(consents).toEqual([
+      { channel: "email", purpose: "marketing", status: "granted" },
+      { channel: "sms", purpose: "transactional", status: "revoked" },
+      { channel: "voice", purpose: "marketing", status: "granted" },
+    ]);
+
+    // step 3
+    const need = card(page);
+    await expect(page.getByText("Step 3 of 5")).toBeVisible();
+    await need.getByLabel("Amount", { exact: true }).fill("60,000");
+    await need.getByLabel("What the money is for").fill("A second van");
+    await need.getByLabel("Kind of funding").selectOption("Term loan");
+    await need.getByLabel(INTAKE_WORDS.businessPurpose).check();
+    await checked(page, 390, "step-3");
+    await need.getByRole("button", { name: "Continue" }).click();
+
+    // step 4: the statements' card and the secure details (§13.4): what was typed comes back only as its last 4
+    await expect(page.getByRole("heading", { level: 2, name: "Bank statements" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    const statements = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Business bank statements, last 3 months, all pages" }) });
+    await statements.getByLabel("Choose a file").setInputFiles({ name: "statement.pdf", mimeType: "application/pdf", buffer: PDF });
+    await statements.getByRole("button", { name: /^Upload/ }).click();
+    await expect(statements.getByRole("status")).toHaveText("We received your file.", { timeout: PAGE_LOAD_MS });
+    const details = page.getByRole("region", { name: "Your identity numbers (secure)" });
+    await details.getByLabel("Social Security number", { exact: true }).fill("123-45-6789");
+    await details.getByLabel("Date of birth").fill("1980-04-12");
+    await details.getByLabel("Business EIN").fill("12-3456789");
+    await details.getByRole("button", { name: "Save my numbers" }).click();
+    await expect(details.getByText("Saved, ending 6789.")).toHaveCount(2, { timeout: PAGE_LOAD_MS }); // the SSN and the EIN
+    await expect(details.getByLabel("Social Security number", { exact: true })).toHaveValue("");
+    expect(await page.content()).not.toContain("123-45-6789");
+    expect(page.url()).toBe(`${new URL(page.url()).origin}/d/${token}`); // nothing typed in the address
+    await checked(page, 390, "step-4");
+    await page.getByRole("button", { name: "Continue" }).last().click();
+
+    // step 5: a page to sign
+    await expect(page.getByRole("heading", { level: 2, name: "Application for business funding" })).toBeVisible();
+    await expect(page.getByText("Brightline Plumbing LLC · $60,000")).toBeVisible();
+    await page.getByText("Review answers").click();
+    await expect(page.getByText("A second van")).toBeVisible();
+    await page.getByText("What this means").click();
+    await expect(page.locator("#sign-disclosure")).toContainText("You can have this document on paper instead of signing it electronically.");
+    await checked(page, 390, "step-5");
+
+    // the same file at 1440: it opens on the step still to do (an ID to upload), then Continue and Back walk the steps
+    const later = await open(browser, `/d/${token}`, 1440);
+    await expect(later.getByRole("heading", { level: 2, name: "Bank statements" })).toBeVisible();
+    await checked(later, 1440, "step-4");
+    await later.getByRole("button", { name: "Continue" }).last().click();
+    await expect(later.getByRole("heading", { level: 2, name: "Application for business funding" })).toBeVisible();
+    await checked(later, 1440, "step-5");
+    await later.getByRole("button", { name: "Back" }).last().click();
+    await later.getByRole("button", { name: "Back" }).last().click();
+    await expect(later.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible();
+    await expect(later.getByLabel("Amount", { exact: true })).toHaveValue("60,000");
+    await checked(later, 1440, "step-3");
+    await later.context().close();
+
+    // sign and send: the e-records box first, then the typed name; the page becomes the file
+    for (const name of [SHARING.title, SOFT_PULL.title]) await page.getByRole("checkbox", { name: new RegExp(name) }).check();
+    await page.getByLabel("Signature: type your full name").fill("Dana Applyfield");
+    await page.getByRole("button", { name: "Sign and send" }).click();
+    await expect(page.getByText("Tick the box to agree to use electronic records and signatures for this application.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await page.getByRole("checkbox", { name: "I agree to use electronic records and signatures for this application." }).check();
+    await page.getByRole("button", { name: "Sign and send" }).click();
+    await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
+    expect(
+      localQuery(
+        `select r.status from public.document_requests r join public.document_links l on l.id = r.link_id join public.contacts c on c.id = l.contact_id
+         where c.client_id = ${clientId} and c.email = '${APPLICANT}' and r.kind = 'application'`,
+      ),
+    ).toEqual([{ status: "done" }]);
+    await page.context().close();
+  });
+
+  test("the staff form: the same questions for a file taken by phone, each lender in or out, saved as a business funding deal", async ({ browser }) => {
+    for (const width of [1440, 390]) {
+      const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+      await loginWithMfa(page, owner);
+      await page.goto(`/clients/${clientId}/funding/apply`);
+      await hydrated(page);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("New application");
+      if (width === 390) {
+        await shot(page, "staff-apply-390");
+        await axe(page);
+        expect(await fits(page)).toBe(true);
+        await page.context().close();
+        continue;
+      }
+      await page.getByLabel("First name", { exact: true }).fill("Robin");
+      await page.getByLabel("Last name", { exact: true }).fill("Phonecall");
+      await page.getByLabel("Email", { exact: true }).fill("robin.phonecall@example.com");
+      await page.getByLabel("Phone", { exact: true }).fill("(312) 555-0144");
+      await page.getByLabel("Share of the business").fill("100");
+      await page.getByLabel("Legal business name").fill("Phonecall Bakery LLC");
+      await page.getByLabel("Kind of business").selectOption("LLC");
+      await page.getByLabel("Industry", { exact: true }).fill("Bakery");
+      await page.getByLabel("State", { exact: true }).selectOption("IL");
+      await page.getByLabel("Month", { exact: true }).selectOption("01");
+      await page.getByLabel("Year", { exact: true }).fill("2020");
+      await page.getByLabel("Average monthly sales").fill("15,000");
+      await page.getByRole("radio", { name: "No" }).check();
+      await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
+      await page.getByLabel("Amount", { exact: true }).fill("40,000");
+      await page.getByLabel("What the money is for").fill("A new oven");
+      await page.getByLabel("Kind of funding").selectOption("Term loan");
+      await page.getByLabel(INTAKE_WORDS.businessPurpose).check();
+      // the lender list: Harbor is out on its first failing rule, in the deal page's words
+      const lenders = page.getByRole("region", { name: "Lenders you work with" });
+      await expect(lenders.getByRole("listitem").filter({ hasText: "Harbor Capital (Demo)" })).toContainText("needs $20,000 a month in revenue; this file shows $15,000 a month");
+      await axe(page);
+      await shot(page, "staff-apply-1440");
+      await page.getByRole("button", { name: "Save the application" }).click();
+      await expect(page).toHaveURL(/\/clients\/\d+\/opportunities\/\d+$/, { timeout: PAGE_LOAD_MS });
+      const dealId = Number(new URL(page.url()).pathname.split("/").at(-1));
+      expect(
+        localQuery(
+          `select o.name, p.key as pipeline, s.key as stage, o.custom ->> 'monthly_revenue_stated' as sales, o.custom ->> 'amount_requested' as amount, c.email
+           from public.opportunities o join public.pipelines p on p.id = o.pipeline_id join public.pipeline_stages s on s.id = o.stage_id join public.contacts c on c.id = o.contact_id
+           where o.id = ${dealId}`,
+        ),
+      ).toEqual([{ name: "Phonecall Bakery LLC", pipeline: "business_funding", stage: "new_application", sales: "1500000", amount: "4000000", email: "robin.phonecall@example.com" }]);
+      await page.context().close();
+    }
+  });
+});

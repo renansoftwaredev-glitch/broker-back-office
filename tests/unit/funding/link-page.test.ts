@@ -219,3 +219,29 @@ describe("the footer's privacy link and preferences (§13.2 item 5, C430, C431)"
     expect(checked(none, "texts")).toBe("no");
   });
 });
+
+// Task F1-4 (C419, EN673 (4)): while boxes from step 1 are held, the preferences show them ticked, as asked for on step 1 and not yet
+// confirmed, and the client can untick them through the same save, so a save never hides them
+describe("the boxes held from step 1, on the preferences", () => {
+  const form = (html: string) => html.match(/<form[^>]*id="link-preferences-form"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? "";
+  const held = [
+    { key: "marketing" as const, words: "Send me other funding options by email or phone. Not required to apply.", since: "2026-11-08T10:00:00Z" },
+    { key: "texts" as const, words: "Text me status updates about this application. Message and data rates may apply. Reply STOP to stop. Not required to apply.", since: "2026-11-08T10:00:00Z" },
+  ];
+
+  test("each held box is a ticked box in its own words, in place of its yes-or-no question", () => {
+    const html = form(page({ preferences: { emailMarketing: null, texts: null }, held }));
+    const boxes = html.match(/<fieldset(?:(?!<\/fieldset>).)*You ticked these when you started(?:(?!<\/fieldset>).)*<\/fieldset>/s)?.[0] ?? "";
+    for (const box of held) expect(textOf(boxes)).toContain(box.words);
+    expect(boxes.match(/<input[^>]*type="checkbox"[^>]*checked/g)).toHaveLength(2);
+    expect(html).not.toContain('name="email-marketing"');
+    expect(html).not.toContain('name="texts"');
+  });
+
+  test("a question with no held box keeps its yes or no", () => {
+    const html = form(page({ preferences: { emailMarketing: null, texts: "granted" }, held: held.slice(0, 1) }));
+    expect(html).not.toContain('name="email-marketing"');
+    expect(html).toContain('name="texts"');
+    expect(page({ preferences: { emailMarketing: null, texts: null }, held: [] })).not.toContain("You ticked these when you started");
+  });
+});

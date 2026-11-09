@@ -774,13 +774,18 @@ export async function signingEventKinds(token: string): Promise<string[]> {
 // The client sends its email through Resend (the mock's account `key`, From `from` on a domain the mock holds as verified), and the deal's
 // contact gets `email`, as an owner connecting Resend on the Connections card would leave it.
 export async function seedSigningSender(clientId: number, contactId: number, email: string, resend: { key: string; from: string }): Promise<void> {
+  await connectResendSender(clientId, resend);
+  must(await adminClient().from("contacts").update({ email }).eq("id", contactId).select("id"), "give the contact an email");
+}
+
+// The client sends its email through Resend (the mock's account `key`, from `from`), as connectResend leaves it. Service role.
+export async function connectResendSender(clientId: number, resend: { key: string; from: string }): Promise<void> {
   const admin = adminClient();
   const name = `conn_resend_${clientId}`; // the name connectResend gives it (connection_secret_name_check)
   const { error } = await admin.rpc("connection_secret_store", { p_client_id: clientId, p_name: name, p_secret: resend.key });
   if (error) throw error;
   must(await admin.from("connections").upsert({ client_id: clientId, provider: "resend", status: "connected", account_ref: resend.from, vault_secret_name: name }, { onConflict: "client_id,provider" }).select("id"), "connect Resend");
   must(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "resend" }, { onConflict: "client_id" }).select("client_id"), "send email through Resend");
-  must(await admin.from("contacts").update({ email }).eq("id", contactId).select("id"), "give the contact an email");
 }
 
 // The client is closed today (and the days either side), so the send gate holds every email; `false` opens it again.

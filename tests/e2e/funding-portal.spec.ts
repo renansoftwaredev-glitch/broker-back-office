@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS } from "./helpers";
 import { createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, signedUp } from "./users";
 
 // The client's funding file at /d/<token> (Task F1-5a, funding spec §13.2, §13.6, §17.7): a link with nothing asked, the footer with the
@@ -322,6 +322,22 @@ test.describe.serial("the client's funding file", () => {
     expect(await fits(narrow)).toBe(true);
     await shotB(narrow, "file-offers-200-percent");
     await narrow.context().close();
+  });
+
+  // C444 (F1-5b re-review N1): a choice made on the page draws the sentence and the route again, with no reload (EN696 M1)
+  test("choosing an offer on the page redraws the sentence and the route", async ({ browser }) => {
+    const link = await fileAt(browser, "offers");
+    const page = await open(browser, link.token, 1440);
+    const main = page.locator("main");
+    await expect(main.getByRole("heading", { level: 2 }).first()).toHaveText(`Two offers are ready for ${BUSINESS}`);
+    const here = page.getByRole("list", { name: /^Your file, step \d of 5$/ }).locator('[aria-current="step"]');
+    await expect(here).toContainText(LINK_COPY.stopChoose);
+    await main.getByRole("article", { name: HARBOR }).getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) }).click();
+    await expect(main.getByRole("article", { name: HARBOR }).getByRole("status")).toHaveText(LINK_COPY.chosen, { timeout: PAGE_LOAD_MS });
+    // §13.3: once one is chosen, no offer reads as ready; Bayview's open item is what the file waits on now
+    await expect(main.getByRole("heading", { level: 2 }).first()).toHaveText("A lender needs one more item", { timeout: PAGE_LOAD_MS });
+    await expect(here).toContainText(LINK_COPY.stopLendersReviewing, { timeout: PAGE_LOAD_MS });
+    await page.context().close();
   });
 });
 

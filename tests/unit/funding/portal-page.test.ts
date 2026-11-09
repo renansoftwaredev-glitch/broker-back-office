@@ -3,7 +3,9 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 // The /d/<token> page (Task F1-5a fix round 1, EN682 M7 (a)): it hands nothingAsked the portal's application and identity-number flags,
 // so a link that asks only for those is never "Nothing to do here". Task F1-5b: which page a link gets (the file view, today's page, the
-// empty link) and the footer's funding parts (C431). The link's reads are lane 1's, stood in for here.
+// empty link) and the footer's funding parts (C431). The link's reads are lane 1's, stood in for here. Task F1-4: an unfinished application on
+// an open funding file gets the application's steps 2 to 5, with the boxes held from step 1, the notes' summary, the link's boxes and
+// exactly disclosureText(...) for its e-records box (C425); the held boxes reach the footer's preferences everywhere (C419).
 const FILE = {
   pipeline: "business_funding",
   stage: { key: "docs_needed", kind: "open" },
@@ -25,18 +27,26 @@ const reads = vi.hoisted(() => ({
   pack: null as string | null,
   file: null as Record<string, unknown> | null,
   items: [] as unknown[],
+  authorizations: [] as unknown[],
+  held: [] as unknown[],
 }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({}) }));
+vi.mock("@/lib/supabase/admin", () => {
+  const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
+  return { createAdminSupabase: () => ({ from: () => chain }) };
+});
+const SUMMARY = vi.hoisted(() => ({ lenders: 1, minMonths: 6, maxMinMonths: 6, minMonthlyRevenueCents: null, minScore: null, minMaxPositions: null, excludedStates: [], excludedIndustries: [] }));
+vi.mock("@/lib/funding/intake-server", () => ({ intakePage: async (slug: string) => (slug === "example-plumbing" ? { business: "Example Plumbing", summary: SUMMARY, footer: null } : null) }));
+vi.mock("@/lib/signing/mail", () => ({ businessEmail: async () => ({ sender: null, replyTo: "office@example.com" }) }));
 vi.mock("@/lib/sync/scoped-db", () => ({ scopedDb: () => ({}) }));
 vi.mock("@/lib/vault/link", () => ({
   resolveDocumentLink: async () => ({ linkId: 1, clientId: 7, contactId: 3, opportunityId: 5, business: "Example Plumbing", timeZone: "America/Chicago" }),
-  linkView: async () => ({ business: "Example Plumbing", documents: reads.documents, authorizations: [], offers: [] }),
+  linkView: async () => ({ business: "Example Plumbing", documents: reads.documents, authorizations: reads.authorizations, offers: [] }),
   portalView: async () => ({
     source: "online_application",
     application: { asked: reads.application, signed: reads.signed, answers: { legal_name: "Brightline Plumbing LLC" } },
     details: { asked: reads.details, done: false, onFile: { ssn: false, itin: false, dob: false, ein: false } },
     footer: null,
-    heldBoxes: [],
+    heldBoxes: reads.held,
     pack: reads.pack,
     consents: { emailMarketing: { status: "granted", since: "2026-10-30T16:00:00Z" }, texts: null },
     specialist: { name: "Maya Castillo", phone: "+12125550139", email: null, hours: [] },
@@ -50,7 +60,10 @@ vi.mock("@/lib/vault/link", () => ({
 
 import DocumentLinkPage from "@/app/(public)/d/[token]/page";
 import { BusinessBar } from "@/components/booking/business-bar";
+import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+import { heldGroups } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
+import { disclosureText } from "@/lib/signing/disclosure";
 
 function find(node: ReactNode, type: unknown): ReactElement<Record<string, unknown>> | undefined {
   if (Array.isArray(node)) return node.map((child) => find(child, type)).find(Boolean);
@@ -70,6 +83,8 @@ beforeEach(() => {
   reads.pack = null;
   reads.file = null;
   reads.items = [];
+  reads.authorizations = [];
+  reads.held = [];
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -96,12 +111,54 @@ test("a funding file on a funding pipeline gets the file view, under the busines
   expect((await linkPage())?.file).toBeTruthy();
 });
 
-test("an unfinished application keeps today's page (F1-4 rebuilds it)", async () => {
+const HELD = [
+  { channel: "email", purpose: "marketing", since: "2026-11-08T10:00:00Z" },
+  { channel: "sms", purpose: "transactional", since: "2026-11-08T10:00:00Z" },
+];
+const BOX = (requestId: number, kind: string) => ({ requestId, kind, title: kind, body: "Text", scope: { details: [], figures: [] }, done: false });
+
+test("Task F1-4: an unfinished application on an open funding file gets its steps 2 to 5, never today's page or the file view", async () => {
   reads.pack = "funding";
   reads.file = FILE;
   reads.documents = [NEEDED];
   reads.application = true;
-  expect((await linkPage())?.file ?? null).toBeNull();
+  reads.details = true;
+  reads.held = HELD;
+  reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull"), BOX(6, "texts")];
+  const tree = await render();
+  expect(find(tree, LinkPage)).toBeUndefined();
+  const steps = find(tree, ApplicationSteps)?.props;
+  expect(steps).toMatchObject({
+    business: "Example Plumbing",
+    startAt: 2,
+    summary: SUMMARY,
+    held: heldGroups(HELD as never),
+    documents: [NEEDED],
+    details: { asked: true, done: false },
+    footer: { preferences: { emailMarketing: "granted", texts: null }, canClose: true, privacyUrl: "https://example.com/privacy" },
+  });
+  // the boxes signed with the application (§12): data sharing, the soft credit check and the fee; another kind is not one of them
+  expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
+  // C425: exactly the lines signing's consent hashes, for the business the signer's link names and its reply-to address
+  expect(steps?.disclosure).toEqual(disclosureText({ name: "Example Plumbing", replyTo: "office@example.com" }));
+});
+
+test("Task F1-4: a closed file with an unfinished application shows the file view's closed file, not steps it can no longer save", async () => {
+  reads.pack = "funding";
+  reads.documents = [NEEDED];
+  reads.application = true;
+  reads.file = { ...FILE, status: "lost", stage: { key: "changed_mind", kind: "lost" } };
+  const tree = await render();
+  expect(find(tree, ApplicationSteps)).toBeUndefined();
+  expect(find(tree, LinkPage)?.props.file).toMatchObject({ lost: true });
+});
+
+test("C419: the boxes held from step 1 reach the footer's preferences on every funding page", async () => {
+  reads.pack = "funding";
+  reads.file = FILE;
+  reads.documents = [NEEDED];
+  reads.held = HELD;
+  expect((await linkPage())?.held).toEqual(heldGroups(HELD as never));
 });
 
 test("the empty link stays F1-5a's page, and a file on a pipeline the route does not draw keeps today's page", async () => {
