@@ -66,7 +66,7 @@ function fakeDb(profile: unknown, answers: Record<string, { data?: unknown; erro
 test("the footer is read from the client's broker profile; none saved is no line", async () => {
   const saved = fakeDb({ legal_name: "Trifecta Funding LLC", dba: null, address: "100 Example St", phone: null });
   expect(await loadFundingFooter(saved.db, { name: "Trifecta", locationPhone: "+14075550199" })).toBe("Trifecta Funding LLC · 100 Example St · (407) 555-0199");
-  expect(saved.reads).toEqual(["broker_profiles: legal_name, dba, address, phone"]);
+  expect(saved.reads).toEqual(["broker_profiles: legal_name, dba, address, phone, email"]); // email: the portal's disclosure (F1-2f fix round 1, M2)
   expect(await loadFundingFooter(fakeDb(null).db, { name: "Trifecta", locationPhone: null })).toBeNull();
 });
 
