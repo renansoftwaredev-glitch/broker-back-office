@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(20);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -36,7 +36,7 @@ insert into submission_stips (client_id, submission_id, title, item_key, status)
   select u.client_id, u.id, v.t, v.k, v.st from submissions u join opportunities o on o.id = u.opportunity_id
   join (values ('Many', 'A voided business check', 'voided_check', 'requested'), ('Many', 'A letter from your landlord', 'landlord_letter', 'requested'),
                ('Many', 'A payoff letter', 'payoff_letter', 'requested'), ('Many', 'A letter about the March dip', null, 'requested'),
-               ('Many', 'Asked', null, 'asked_of_client'), ('Many', 'Fresh', null, 'requested'), ('Two', 'Two''s own', null, 'requested'),
+               ('Many', 'Asked', null, 'asked_of_client'), ('Many', 'Fresh', null, 'requested'), ('Two', 'Two''s own', null, 'requested'), ('Two', 'Two''s second', 'voided_check', 'requested'),
                ('Dead', 'A letter about the dip', null, 'asked_of_client'), ('Dead', 'Expired', null, 'asked_of_client'),
                ('Dead', 'Sent', null, 'asked_of_client'), ('Dead', 'Live', null, 'asked_of_client')) v (d, t, k, st) on v.d = o.name;
 create function pg_temp.stip(p_title text) returns bigint language sql stable as $$ select id from public.submission_stips where title = p_title $$;
@@ -97,7 +97,7 @@ select is((select count(*) from client_messages where opportunity_id = pg_temp.d
   'one approval: one email chain (the email and its day 1, 3 and 7 reminders), not one per condition');
 set local role service_role;
 select is((select string_agg(i ->> 'title', ', ' order by n)
-           from jsonb_array_elements(public.client_message_items((select client_id from opportunities where name = 'Many'), (select id from ids)) -> 'items')
+           from jsonb_array_elements(public.client_message_items((select client_id from opportunities where name = 'Many'), (select id from ids where name = 'many')) -> 'items')
                 with ordinality x (i, n)),
   'Asked, A voided business check, A letter from your landlord, A payoff letter, A letter about the March dip',
   'the email counts every open condition it names on the link (the title-only ones as other), so it says how many');
@@ -118,6 +118,10 @@ select throws_ok(format('select public.stips_ask_client(array[%s, %s], now() + i
   '22023', 'Choose the conditions to ask for.', 'the same condition twice is refused');
 select throws_ok('select public.stips_ask_client(array(select g::bigint from generate_series(1, 21) g), now() + interval ''14 days'', now() + interval ''3 days'')',
   '22023', 'Choose the conditions to ask for.', 'more than 20 (the most one approval names) is refused');
+insert into ids select 'two', public.stips_ask_client(array[pg_temp.stip('Two''s own'), pg_temp.stip('Two''s second')], now() + interval '14 days', now() + interval '3 days');
+select is((select id from ids where name = 'two'), (select l.id from document_links l where l.opportunity_id = pg_temp.deal('Two')),
+  'with no open link the first condition makes one and its id comes back, for the server to issue');
+select is(pg_temp.asked((select id from ids where name = 'two')), 'Two''s own:needed, Two''s second:needed', '... and the rest go on that same link');
 
 -- ---------------------------------------------------------------- N1: asked only on links no longer open
 

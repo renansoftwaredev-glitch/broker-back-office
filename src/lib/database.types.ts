@@ -6678,6 +6678,9 @@ isOneToOne: false
 "stip_ask_client":
 { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number
                            },
+"stips_ask_client":
+{ Args: { "p_due_at": string,"p_expires_at": string,"p_stip_ids": (number)[] }; Returns: number
+                           },
 "stripe_event_done":
 { Args: { "p_event_id": string }; Returns: undefined
                            },

@@ -210,6 +210,48 @@ export async function askClientForStip(input: { stip_id: number; reminders?: boo
   });
 }
 
+const ONE_DEAL = "Ask for one deal's conditions at a time.";
+
+// Task F1-2g, C464 (EN731): several of one deal's lender conditions in one press. All go on one link in one call (stips_ask_client: all
+// or nothing; a new link's path comes back once in `link`), then one approval of the stip email for all their items (other once for the
+// title-only ones), so the client gets one email chain that counts them, not one per condition. Up to 20: the most one approval names.
+export async function askClientForStips(input: { stip_ids: number[]; reminders?: boolean }): Promise<ActionResult<{ link: string | null; unsent: string | null }>> {
+  return attempt(async () => {
+    const ids = z.array(recordId()).min(1, "Choose the conditions to ask for").max(20, "Ask for at most 20 conditions at a time")
+      .refine((list) => new Set(list).size === list.length, "Choose each condition once");
+    const { data, supabase } = await begin(z.object({ stip_ids: ids, reminders: z.boolean().optional() }), input);
+    const { data: stips, error: readError } = await supabase
+      .from("submission_stips")
+      .select("id, client_id, title, item_key, submissions!inner(opportunity_id)")
+      .in("id", data.stip_ids);
+    if (readError) throw dbFailure(readError, "check the conditions");
+    if (!stips || stips.length !== data.stip_ids.length) throw fail("Condition not found.");
+    const [first] = stips;
+    if (stips.some((s) => s.client_id !== first!.client_id || s.submissions.opportunity_id !== first!.submissions.opportunity_id)) throw fail(ONE_DEAL);
+    await requireFundingClient(supabase, first!.client_id, PACK_ONLY);
+    await requireModule(first!.client_id, "lender_hub");
+    for (const stip of stips) {
+      const problem = claimProblems(stip.title)[0];
+      if (problem) throw fail(`The client reads this title. ${problem}`);
+    }
+
+    const expires = linkExpiry();
+    const { data: made, error } = await supabase.rpc("stips_ask_client", {
+      p_stip_ids: data.stip_ids,
+      p_expires_at: expires,
+      p_due_at: new Date(Date.now() + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
+    });
+    if (error) throw said(error, [...STIP_REFUSALS, ONE_DEAL], "Could not ask the client. Reload the page and try again.", "ask the client");
+    const byId = new Map(stips.map((s) => [s.id, s.item_key ?? "other"]));
+    return approved(supabase, await newLinkPath(first!.client_id, made, expires, OFFER_WORDS.stipLinkOff), {
+      opportunity_id: first!.submissions.opportunity_id,
+      template: "stip_requested",
+      item_keys: [...new Set(data.stip_ids.map((id) => byId.get(id)!))],
+      reminders: data.reminders ?? true,
+    });
+  });
+}
+
 // ---------------------------------------------------------------- offers
 
 // A decimal as typed, from min to max with at most `places` decimals; blank is null.
