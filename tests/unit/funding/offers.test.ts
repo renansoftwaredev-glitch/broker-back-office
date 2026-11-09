@@ -435,6 +435,19 @@ describe("askClientForStips", () => {
     expect(fake.all("rpc.client_message_approve")).toEqual([]);
   });
 
+  // fix round 2 (EN735, R2): one condition in the press is said in the singular
+  test("one condition whose new link cannot be issued is said in the singular", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fake.ok("submission_stips.select", three.slice(0, 1));
+    funding();
+    fake.ok("rpc.stips_ask_client", 77);
+    fake.fail("rpc.document_link_issue_token", failure("XX000"));
+    expect(await askClientForStips({ stip_ids: [5] })).toEqual({
+      ok: false,
+      error: "The condition is asked, but the client's new link could not be made, so it was turned off. Press Ask again to send it on a new link.",
+    });
+  });
+
   test("its refusals are said in words, as asking one is", async () => {
     fake.ok("submission_stips.select", three);
     funding();

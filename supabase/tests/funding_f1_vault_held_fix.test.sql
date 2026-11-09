@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(15);
+select plan(16);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -164,6 +164,17 @@ select is((select array[a.id is not null, a.id <> f.id] from ids a, ids f where 
 select is((select string_agg(r.title || ':' || r.status, ', ' order by r.position) from document_requests r where r.link_id = (select id from ids where name = 'again')),
   'A voided business check:needed, A letter from your landlord:needed', '... where both now wait');
 reset role;
+
+-- ---------------------------------------------------------------- fix round 2 (EN735, R1): the lock order on a disposal
+
+-- Triggers on one event fire in name order: the recount (it locks the deal's link tasks) runs after statement_reads_disposed (it locks the
+-- deal, then its reads), so a disposal takes the deal first and the task last, as every other path does.
+select is(array(select t.tgname::text || ' ' || t.tgfoid::regprocedure::text from pg_trigger t
+                where t.tgrelid = 'public.vault_documents'::regclass
+                  and t.tgname in ('statement_reads_disposed', 'vault_documents_reminder_recount', 'document_link_reminder_vault')
+                order by t.tgname),
+  array['statement_reads_disposed private.statement_reads_disposed()', 'vault_documents_reminder_recount private.document_link_reminder_vault()'],
+  'R1: the link task''s recount fires after statement_reads_disposed on vault_documents, under its new name only');
 
 select * from finish();
 rollback;
