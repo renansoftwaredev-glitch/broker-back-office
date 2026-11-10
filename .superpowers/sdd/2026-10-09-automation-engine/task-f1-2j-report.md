@@ -187,7 +187,7 @@ was then restored, both files passed, and a db reset followed.
 | 0% card is a card | dropped | offer_fees 1, 7 |
 | published offers only | filter dropped | offer_fees 1, 9 |
 | a declined submission's offer is gone | filter dropped | offer_fees 1, 9 |
-| the lender hub | `v_hub` dropped | offer_fees 21 (survived before that case was added) |
+| the lender hub | `v_hub` dropped | offer_fees 21 (survived before that case was added; test 23 after fix round 1) |
 | revocations stop a consent | newest granted, revocations ignored | offer_fees 15 |
 | a consent naming no fee gives no terms | `case when true` | offer_fees 15 |
 | the link's own contact only | any contact of the client | offer_fees 12 to 15 |
@@ -234,8 +234,9 @@ My integration run passed the file on its first run.
   - Date: `agreedAt`, as a date in the client's zone.
   - Rate: `bp / 100` percent of "the amount funded" (`funded_amount`) or "the net disbursed" (`net_disbursed`).
   - Amount: `cents` as dollars.
-  - The worked example needs the offer's amount (funded basis) or net disbursed (net basis) as a number, with `feeCents(base, bp)`
-    from `money.ts`. `OfferView` carries those figures only as formatted strings (`figures`); see concern 1.
+  - The worked example (fix round 1, EN761): each entry's `amountCents` is the offer's amount as the lender states it (null when it
+    states none). For a rate, "about" is `feeCents(amountCents, bp)` from `money.ts` (half up, as the fee line rounds). With
+    `amountCents` null, write the line without the example.
 - When not `billed`: say no fee (for example "No fee from us on this offer"). Never `NO_FEE_TEXT`, which is staff wording, and
   never the reason's internals (a lender's agreement, a commission).
 - Nothing about a commission or the fee line is in the view; keep it that way on the card.
@@ -267,13 +268,9 @@ alerts the owners; that comment goes with the file.
 
 ## Concerns
 
-1. **The worked fee figure needs the offer's base as a number.** §13.2's line ("about $1,800 if $60,000 is funded") needs the offer's
-   `amount_cents` or `net_disbursed_cents`. `linkView` selects both, but `offerView` only passes them on as formatted figure strings.
-   - The bar did not ask for the base, and adding fields to `OfferView` would break `OfferView` literals in lane 2's tests at the merge,
-     so I left it.
-   - Smallest fix: a lane 1 follow-up that adds `amountCents` and `netDisbursedCents` to `OfferView` (`offers.ts`, two lines), or lane 2
-     does it in F1-11.
-   - Until then lane 2 can write the line without the worked example.
+1. **The worked fee figure: closed in fix round 1 (EN761).** Each `offerFees` entry now carries the offer's `amountCents`. The open
+   point is a rate on the net disbursed (`basis: "net_disbursed"`): EN761 gives the amount only, so an "about" figure worked out on the
+   amount would overstate that fee. See the fix round's note below.
 2. **Merge order matters.** On this branch alone, the portal page does not post `shown` (F1-8 adds it). So step 5's Sign and send
    answers "This page changed" on every press until Merge F1-8 is in. Merge F1-2j must follow Merge F1-8, as the brief says. Any e2e
    that signs through the portal on this branch alone would fail. I ran no e2e (not in this gate).
@@ -285,3 +282,64 @@ alerts the owners; that comment goes with the file.
 5. **`fee_terms` is given without the lender hub too** (it is the client's own consent). `offer_fees` is empty then, so no card
    shows it.
 6. The working copy has an unstaged change to `.superpowers/.../task-f1-8-report.md` that is not mine. I left it alone.
+
+## Fix round 1 (EN761)
+
+**Status: DONE.** Head `63714f11` on the controller's `9eb9bfe6`, pushed as `origin/feat/lane1-f1-2j` (fast-forward). Package:
+`task-f1-2j-package-fix-1.diff` (`git diff 9eb9bfe6..HEAD`, outside `.superpowers` and `.claude`).
+
+| Commit | Subject |
+|---|---|
+| 6a482891 | test(funding): F1-2j fix round 1 failing first: each offer's amount, the worked fee's base (EN761) |
+| 63714f11 | fix(funding): F1-2j fix round 1: each offer's amount on the portal's offer fees, the worked fee's base (EN761) |
+
+**The change.**
+- `link_portal_view`'s `offer_fees` rows gain `amount_cents`: the published offer's own `offers.amount_cents`, as the lender states
+  it, or null when it states none.
+- `portalView` maps it to `amountCents` on every `offerFees` entry, billed or not:
+  `OfferFee = { offerId, amountCents } & ({ billed: true, terms } | { billed: false, reason })`.
+- `OfferView` is unchanged, so no lane 2 literal breaks.
+- As EN761 allows, I edited migration `20261110142407_funding_f1_offer_fees` in place: one line in the `jsonb_build_object` and its
+  comments, nothing else. Then a db reset.
+
+**Tests (written first, 6a482891).**
+- pgTAP `funding_f1_offer_fees`, now 25 tests:
+  - test 9: each row has its id, the four facts and `amount_cents`, nothing else;
+  - test 10 (new): Main's nine offers each give their own amount (made distinct at creation);
+  - test 11 (new): Net's second offer, a Line of credit stating no amount, gives null.
+- unit C477 in `link.test.ts`:
+  - billed with a percentage on a $60,000 offer;
+  - billed with a flat fee ($1,500) on a $45,000 offer;
+  - an offer with no amount (billed, `amountCents` null);
+  - every not-billed entry carries its amount too.
+- Before the fix: pgTAP 3 of 25 failed (9, 10, 11); unit C477 failed (no `amountCents`).
+- One test change landed with the fix in 63714f11. The pgTAP "nor any key of them" check (now test 21) forbade `amount_cents` anywhere
+  in the view, meaning the fee line's. It now names the fee line's and the commission's own keys (`base_cents`, `fixed_cents`, `rate_bp`,
+  plus `commission`, `expected`, `clawback`, `payout`, `fee_line`), since `amount_cents` is now the offer's.
+
+**Mutants (each killed).**
+
+| Mutant | Killed by |
+|---|---|
+| SQL: the amount read from `net_disbursed_cents` | offer_fees 10, 11 |
+| SQL: the amount left out | offer_fees 9, 10, 11 |
+| TS: `amountCents` always null | unit C477 |
+
+**Gate.**
+
+| Step | Result |
+|---|---|
+| db reset (16:28:24Z, the edited migration) and seed:packs | pass; 14 new packs seeded |
+| own files | pgTAP `funding_f1_offer_fees` 25/25 and `funding_f1_reads` 64/64; unit `link.test.ts` and `sign-route.test.ts` 52/52 |
+| test:db: every funding and vault pgTAP file | **PASS: 35 files, 1,612 tests** |
+| typecheck (`.next` cleared) | exit 0 |
+| lint | exit 0: 0 errors, the 2 known ledger mock warnings |
+| gen:types | no content diff (the view returns jsonb); the line-endings rewrite restored |
+| Lock | free; taken atomically at 16:31:34Z as `lane1 F1-2j fix 1 2026-11-10T16:31:34Z`, removed at 16:32:36Z after checking the line was ours |
+| WHOLE unit suite (16:31:39Z to 16:32:27Z) | **443/443 files, 10,204/10,204 tests**, 0 failed |
+| Flakes | none |
+
+**Note for the controller.** EN761 makes the base the offer's amount, which fits §13.2's example (a rate of the amount funded). For a fee
+agreed as a rate of the net disbursed, an "about" figure worked out on the amount would overstate the fee. In that case lane 2 should
+leave the example out, or lane 1 can add the offer's `net_disbursed_cents` beside the amount in a later step. I did not add it: EN761
+asked for the amount only.

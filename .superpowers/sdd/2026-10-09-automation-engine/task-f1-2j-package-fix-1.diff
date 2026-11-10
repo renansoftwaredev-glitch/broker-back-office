@@ -1,0 +1,216 @@
+diff --git a/src/lib/vault/link.ts b/src/lib/vault/link.ts
+index b1909895..3830a4b2 100644
+--- a/src/lib/vault/link.ts
++++ b/src/lib/vault/link.ts
+@@ -248,12 +248,13 @@ export type PortalView = {
+   // C477 (Task F1-2j, funding spec §13.2, §13.5; a release condition): for each published offer the page shows (linkView's offers, by id),
+   // whether Trifecta's fee is billed if that offer funds, by deal_mark_funded's order: noFeeReason on the offer's facts, then no_fee_agreed
+   // when no fee consent in force names a fee; when billed, the terms the client agreed, as numbers, and when. Never the commission or the
+-  // fee line (staff's, the money grant).
++  // fee line (staff's, the money grant). Fix round 1 (EN761): each with the offer's amount in cents as the lender states it (null when it
++  // states none), the base §13.2's "about $1,800 if $60,000 is funded" is worked out on (M6).
+   offerFees: OfferFee[];
+ };
+ // The agreed fee: an amount in cents (bp and basis null), or a rate in basis points of what basis names (cents null); agreedAt a timestamp
+ export type FeeTerms = { cents: number | null; bp: number | null; basis: "funded_amount" | "net_disbursed" | null; agreedAt: string };
+-export type OfferFee = { offerId: number; billed: true; terms: FeeTerms } | { offerId: number; billed: false; reason: NoFeeReason };
++export type OfferFee = { offerId: number; amountCents: number | null } & ({ billed: true; terms: FeeTerms } | { billed: false; reason: NoFeeReason });
+ type OnRecord = { status: "granted" | "revoked"; since: string } | null;
+ // Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
+ export type PortalFile = {
+@@ -293,7 +294,7 @@ type RawPortal = {
+   // C470 (20261110063821_funding_f1_portal_statements.sql; months: 20261110084637_funding_f1_followups_fix.sql)
+   statements?: { months?: string[]; first_month: string | null; last_month: string | null; confirmed_at: string | null } | null;
+   // C477 (Task F1-2j, 20261110142407_funding_f1_offer_fees.sql): each offer's no-fee facts, and the fee the client agreed
+-  offer_fees?: { offer_id: number; submitted: boolean; sba: boolean; card: boolean; lender_bars_fee: boolean }[];
++  offer_fees?: { offer_id: number; amount_cents: number | null; submitted: boolean; sba: boolean; card: boolean; lender_bars_fee: boolean }[];
+   fee_terms?: { cents: number | null; bp: number | null; basis: FeeTerms["basis"]; agreed_at: string } | null;
+ };
+ 
+@@ -394,8 +395,9 @@ function offerFees(raw: RawPortal | null): OfferFee[] {
+   const t = raw?.fee_terms ?? null;
+   return (raw?.offer_fees ?? []).map((o) => {
+     const reason = noFeeReason({ submitted: o.submitted, sba: o.sba, card: o.card, lenderBarsFee: o.lender_bars_fee });
+-    if (reason !== null || t === null) return { offerId: o.offer_id, billed: false, reason: reason ?? "no_fee_agreed" };
+-    return { offerId: o.offer_id, billed: true, terms: { cents: t.cents, bp: t.bp, basis: t.basis, agreedAt: t.agreed_at } };
++    const offer = { offerId: o.offer_id, amountCents: o.amount_cents ?? null };
++    if (reason !== null || t === null) return { ...offer, billed: false, reason: reason ?? "no_fee_agreed" };
++    return { ...offer, billed: true, terms: { cents: t.cents, bp: t.bp, basis: t.basis, agreedAt: t.agreed_at } };
+   });
+ }
+ 
+diff --git a/supabase/migrations/20261110142407_funding_f1_offer_fees.sql b/supabase/migrations/20261110142407_funding_f1_offer_fees.sql
+index 1adafb44..51c70359 100644
+--- a/supabase/migrations/20261110142407_funding_f1_offer_fees.sql
++++ b/supabase/migrations/20261110142407_funding_f1_offer_fees.sql
+@@ -3,7 +3,8 @@
+ --  * C477 (a release condition; funding spec §13.2, §13.5): public.link_portal_view, re-created from its newest body
+ --    (20261110084637_funding_f1_followups_fix.sql), gives what the portal's offer card needs to write the fee line without guessing:
+ --      - offer_fees: per published offer the client sees, deal_mark_funded's no-fee facts (submitted, SBA, card product, the lender bars a
+---        client fee), read as deal_mark_funded (20261107020142_funding_fx0_fixes.sql) reads them for that offer's lender and product;
++--        client fee), read as deal_mark_funded (20261107020142_funding_fx0_fixes.sql) reads them for that offer's lender and product,
++--        and (fix round 1, EN761) the offer's amount in cents as the lender states it, the base of §13.2's worked fee (M6), or null;
+ --      - fee_terms: the fee the client agreed (the newest fee consent in force for the deal's contact) as numbers, cents or basis points
+ --        with their basis, and when it was agreed; null when none names a fee.
+ --    The no-fee order is noFeeReason's (src/lib/funding/money.ts), applied in portalView. Never the commission, the fee line, another
+@@ -169,10 +170,12 @@ begin
+     -- C477 (Task F1-2j, funding spec §13.2, §13.5): per published offer the client sees (as linkView's offers: the deal still the link
+     -- contact's, the lender hub on, the offer's submission not declined or withdrawn), deal_mark_funded's no-fee facts for that offer if
+     -- it funds: submitted (an offer is always a submission's), SBA and card product (the offer's product, or the deal's own flags), and
+-    -- whether every active agreement of its lender bars a client fee (not stated does not bar it). Never the commission or the fee line.
++    -- whether every active agreement of its lender bars a client fee (not stated does not bar it); fix round 1 (EN761): the offer's amount
++    -- as stated (null when it states none), the base the portal works the agreed fee out on. Never the commission or the fee line.
+     'offer_fees', case when v_hub and v_deal.id is not null then
+       coalesce((select jsonb_agg(jsonb_build_object(
+                          'offer_id', f.id,
++                         'amount_cents', f.amount_cents,
+                          'submitted', true,
+                          'sba', u.product = 'SBA' or coalesce(v_deal.custom -> 'sba_deal' = 'true'::jsonb, false),
+                          'card', u.product in ('Business credit card', '0% card') or coalesce(v_deal.custom -> 'card_product' = 'true'::jsonb, false),
+diff --git a/supabase/tests/funding_f1_offer_fees.test.sql b/supabase/tests/funding_f1_offer_fees.test.sql
+index 8d05a865..b35dc4ae 100644
+--- a/supabase/tests/funding_f1_offer_fees.test.sql
++++ b/supabase/tests/funding_f1_offer_fees.test.sql
+@@ -1,6 +1,6 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(23);
++select plan(25);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
+ -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
+@@ -19,7 +19,8 @@ end $$;
+ -- and one link (token "fees-<deal>"). A's lenders: Harbor (its agreement allows a client fee), Bayview (bars it), Cove (not stated), Delta
+ -- (no agreement), Eagle (one agreement allows, one bars), Fern (bars, but that agreement ended). Main's offers: one from each lender for a
+ -- Term loan, then Harbor's SBA, Business credit card and 0% card; Harbor's unpublished Line of credit and Bayview's declined Equipment
+--- offer are not the client's to see.
++-- offer are not the client's to see. Fix round 1 (EN761): each offer gives its amount as the lender states it (Main's differ by offer; Net's
++-- second offer, a Line of credit, states none).
+ insert into agencies (name) values ('agency-1');
+ insert into clients (agency_id, name, pack_key, timezone) select id, v.n, 'funding', 'America/Chicago' from agencies, (values ('A'), ('B')) v (n);
+ insert into client_plans (client_id, internal) select id, true from clients on conflict (client_id) do update set internal = true;
+@@ -59,7 +60,8 @@ begin
+   insert into public.lender_agreements (client_id, lender_id, extra_client_fee_allowed) select pg_temp.c('A'), v_lender, a from unnest(p_allows) a;
+ end $$;
+ -- an offer on the deal from the lender: a submission of the product at the status, its offer published unless told otherwise
+-create function pg_temp.offer(p_deal text, p_lender text, p_product text, p_status text default 'offer', p_published boolean default true)
++create function pg_temp.offer(p_deal text, p_lender text, p_product text, p_status text default 'offer', p_published boolean default true,
++                               p_amount bigint default 6000000)
+ returns bigint language plpgsql as $$
+ declare
+   v_submission bigint;
+@@ -70,7 +72,7 @@ begin
+   from public.opportunities o join public.lenders l on l.client_id = o.client_id and l.name = p_lender where o.name = p_deal
+   returning id into v_submission;
+   insert into public.offers (client_id, submission_id, opportunity_id, amount_cents, published_at)
+-  select s.client_id, s.id, s.opportunity_id, 6000000, case when p_published then now() end from public.submissions s where s.id = v_submission
++  select s.client_id, s.id, s.opportunity_id, p_amount, case when p_published then now() end from public.submissions s where s.id = v_submission
+   returning id into v_offer;
+   return v_offer;
+ end $$;
+@@ -97,12 +99,13 @@ update lender_agreements set status = 'ended' where lender_id = (select id from
+ select pg_temp.deal('A', d, c::jsonb) from (values ('Main', '{"product": "Term loan"}'), ('Flags', '{"product": "Term loan", "sba_deal": true, "card_product": true}'),
+                                                    ('Fixed', '{}'), ('Net', '{}'), ('Revoked', '{}'), ('Legacy', '{}'), ('None', '{}'), ('Moved', '{}')) v (d, c);
+ select pg_temp.deal('B', 'Other', '{}');
+-select pg_temp.offer('Main', l, 'Term loan') from unnest(array['Harbor', 'Bayview', 'Cove', 'Delta', 'Eagle', 'Fern']) l;
+-select pg_temp.offer('Main', 'Harbor', p) from unnest(array['SBA', 'Business credit card', '0% card']) p;
++select pg_temp.offer('Main', l, 'Term loan', 'offer', true, 6000000 + n * 1000) from unnest(array['Harbor', 'Bayview', 'Cove', 'Delta', 'Eagle', 'Fern']) with ordinality u (l, n);
++select pg_temp.offer('Main', 'Harbor', p, 'offer', true, 6000000 + (6 + n) * 1000) from unnest(array['SBA', 'Business credit card', '0% card']) with ordinality u (p, n);
+ select pg_temp.offer('Main', 'Harbor', 'Line of credit', 'offer', false);
+ select pg_temp.offer('Main', 'Bayview', 'Equipment');
+ update submissions set status = 'declined', decline_code = 'other' where product = 'Equipment';
+ select pg_temp.offer(d, 'Harbor', 'Term loan') from unnest(array['Flags', 'Fixed', 'Net', 'Revoked', 'Legacy', 'None', 'Moved']) d;
++select pg_temp.offer('Net', 'Harbor', 'Line of credit', 'offer', true, null);
+ 
+ -- the fee consents: Main a rate of the amount funded; Fixed a rate, then an amount (the newest wins); Net a rate of the net disbursed;
+ -- Revoked one stopped since; Legacy one that names no fee (before FX-0); None none. Another contact of A, and B's client, each agreed a fee.
+@@ -148,8 +151,15 @@ select is(pg_temp.view('Main') -> 'offer_fees' -> 6 -> 'sba', 'true'::jsonb, '..
+ select is(array[pg_temp.view('Main') -> 'offer_fees' -> 7 -> 'card', pg_temp.view('Main') -> 'offer_fees' -> 8 -> 'card'], array['true'::jsonb, 'true'::jsonb],
+   '... a business credit card or a 0% card is a card product');
+ select is(pg_temp.fees('Flags'), 'Harbor Term loan: true true true false', 'Flags: the deal''s own SBA and card flags count for a Term loan offer too');
+-select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Main') -> 'offer_fees') x where x ? 'offer_id' and (x - array['offer_id', 'submitted', 'sba', 'card', 'lender_bars_fee']) = '{}'),
+-  9, '... each offer gives its id and the four facts, nothing else');
++select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Main') -> 'offer_fees') x
++           where x ? 'offer_id' and x ? 'amount_cents' and (x - array['offer_id', 'submitted', 'sba', 'card', 'lender_bars_fee', 'amount_cents']) = '{}'),
++  9, '... each offer gives its id, the four facts and its amount, nothing else');
++-- fix round 1 (EN761): the worked fee's base is the published offer's own amount, as the lender states it
++select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Main') -> 'offer_fees') x
++           join offers f on f.id = (x ->> 'offer_id')::bigint where x -> 'amount_cents' = to_jsonb(f.amount_cents) and f.amount_cents <> 6000000),
++  9, 'Main: each offer gives its own amount in cents');
++select is((select jsonb_agg(x -> 'amount_cents' order by n) from jsonb_array_elements(pg_temp.view('Net') -> 'offer_fees') with ordinality e (x, n)),
++  '[6000000, null]'::jsonb, 'Net: an offer that states no amount gives null');
+ 
+ -- ---------------------------------------------------------------- (a) the fee terms the client agreed, as numbers with the date
+ 
+@@ -170,7 +180,8 @@ select is(array[pg_temp.view('Moved') -> 'offer_fees', pg_temp.view('Moved') ->
+   'Moved: a deal no longer the link contact''s gives no offers and no terms');
+ select is((select array_agg(n order by n) from jsonb_array_elements(pg_temp.numbers('Main')) n where n::numeric in (4321, 6543210, 8765432, 5550000, 7770000)),
+   null, 'Main: no commission rate or amount, no fee line, and no other client''s or contact''s fee is anywhere in the view');
+-select ok(pg_temp.view('Main')::text !~* 'commission|expected|clawback|payout|fee_line|amount_cents', '... nor any key of them');
++-- fix round 1 (EN761): amount_cents is now the offer's own (as published); the fee line's and the commission's keys stay out
++select ok(pg_temp.view('Main')::text !~* 'commission|expected|clawback|payout|fee_line|base_cents|fixed_cents|rate_bp', '... nor any key of them');
+ select is(public.link_portal_view(pg_temp.c('A'), sha256(convert_to('fees-Other', 'UTF8'))), null, 'B''s token read as A''s client finds no link');
+ reset role;
+ -- offers are the lender hub's (PL17): on a plan without it the portal shows none, so it gives no offer facts either
+diff --git a/tests/unit/vault/link.test.ts b/tests/unit/vault/link.test.ts
+index f13a808e..74fcf50c 100644
+--- a/tests/unit/vault/link.test.ts
++++ b/tests/unit/vault/link.test.ts
+@@ -348,33 +348,44 @@ test("C470: portalView maps the statements' first and last month and their confi
+ 
+ // Task F1-2j, C477 (a release condition; funding spec §13.2, §13.5): per published offer, whether Trifecta's fee is billed if that offer funds,
+ // by deal_mark_funded's order (noFeeReason on the offer's facts, then a fee consent in force naming a fee: no_fee_agreed), and when it is,
+-// the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page.
++// the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page. Fix round 1
++// (EN761, §13.2's "about $1,800 if $60,000 is funded", M6): each offer also gives its amount in cents, the worked example's base, or null.
+ test("C477: portalView gives each offer's fee: billed with the agreed terms, or the reason there is none", async () => {
+   fake.ok("rpc.link_held_boxes", []);
+-  const offer = (id: number, facts: Record<string, boolean> = {}) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, ...facts });
++  const offer = (id: number, facts: Record<string, boolean> = {}, amount: number | null = 6_000_000) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, amount_cents: amount, ...facts });
+   const rate = { cents: null, bp: 300, basis: "funded_amount", agreed_at: "2026-10-30T14:00:00+00:00" };
+   fake.ok("rpc.link_portal_view", {
+     ...FILE_VIEW,
+-    offer_fees: [offer(41), offer(42, { sba: true, card: true, lender_bars_fee: true }), offer(43, { card: true, lender_bars_fee: true }), offer(44, { lender_bars_fee: true }), offer(45, { submitted: false, sba: true })],
++    offer_fees: [
++      offer(41),
++      offer(42, { sba: true, card: true, lender_bars_fee: true }),
++      offer(43, { card: true, lender_bars_fee: true }),
++      offer(44, { lender_bars_fee: true }),
++      offer(45, { submitted: false, sba: true }),
++      offer(46, {}, null), // fix round 1: an offer that states no amount
++    ],
+     fee_terms: rate,
+   });
+   expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
+-    { offerId: 41, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
+-    { offerId: 42, billed: false, reason: "sba" },
+-    { offerId: 43, billed: false, reason: "card_product" },
+-    { offerId: 44, billed: false, reason: "lender_bars_fee" },
+-    { offerId: 45, billed: false, reason: "never_submitted" },
++    // billed with a percentage, on an offer of $60,000: the worked example's base
++    { offerId: 41, amountCents: 6_000_000, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
++    { offerId: 42, amountCents: 6_000_000, billed: false, reason: "sba" },
++    { offerId: 43, amountCents: 6_000_000, billed: false, reason: "card_product" },
++    { offerId: 44, amountCents: 6_000_000, billed: false, reason: "lender_bars_fee" },
++    { offerId: 45, amountCents: 6_000_000, billed: false, reason: "never_submitted" },
++    // billed, but the offer states no amount: no base to work the fee out on
++    { offerId: 46, amountCents: null, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
+   ]);
+-  // an amount
+-  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41)], fee_terms: { cents: 150000, bp: null, basis: null, agreed_at: "2026-10-02T10:00:00+00:00" } });
++  // billed with a flat fee (an amount): the offer's own amount is still given
++  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41, {}, 4_500_000)], fee_terms: { cents: 150000, bp: null, basis: null, agreed_at: "2026-10-02T10:00:00+00:00" } });
+   expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
+-    { offerId: 41, billed: true, terms: { cents: 150000, bp: null, basis: null, agreedAt: "2026-10-02T10:00:00+00:00" } },
++    { offerId: 41, amountCents: 4_500_000, billed: true, terms: { cents: 150000, bp: null, basis: null, agreedAt: "2026-10-02T10:00:00+00:00" } },
+   ]);
+   // no consent in force names a fee: an offer the facts allow reads no_fee_agreed; one the facts bar keeps its own reason
+   fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41), offer(42, { sba: true })], fee_terms: null });
+   expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
+-    { offerId: 41, billed: false, reason: "no_fee_agreed" },
+-    { offerId: 42, billed: false, reason: "sba" },
++    { offerId: 41, amountCents: 6_000_000, billed: false, reason: "no_fee_agreed" },
++    { offerId: 42, amountCents: 6_000_000, billed: false, reason: "sba" },
+   ]);
+   // only the named fields reach the view, whatever else a read carries
+   fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [{ ...offer(41), commission_cents: 654321 }], fee_terms: { ...rate, fee_line_cents: 876543 } });
