@@ -3,7 +3,8 @@
 --  * C477 (a release condition; funding spec §13.2, §13.5): public.link_portal_view, re-created from its newest body
 --    (20261110084637_funding_f1_followups_fix.sql), gives what the portal's offer card needs to write the fee line without guessing:
 --      - offer_fees: per published offer the client sees, deal_mark_funded's no-fee facts (submitted, SBA, card product, the lender bars a
---        client fee), read as deal_mark_funded (20261107020142_funding_fx0_fixes.sql) reads them for that offer's lender and product;
+--        client fee), read as deal_mark_funded (20261107020142_funding_fx0_fixes.sql) reads them for that offer's lender and product,
+--        and (fix round 1, EN761) the offer's amount in cents as the lender states it, the base of §13.2's worked fee (M6), or null;
 --      - fee_terms: the fee the client agreed (the newest fee consent in force for the deal's contact) as numbers, cents or basis points
 --        with their basis, and when it was agreed; null when none names a fee.
 --    The no-fee order is noFeeReason's (src/lib/funding/money.ts), applied in portalView. Never the commission, the fee line, another
@@ -169,10 +170,12 @@ begin
     -- C477 (Task F1-2j, funding spec §13.2, §13.5): per published offer the client sees (as linkView's offers: the deal still the link
     -- contact's, the lender hub on, the offer's submission not declined or withdrawn), deal_mark_funded's no-fee facts for that offer if
     -- it funds: submitted (an offer is always a submission's), SBA and card product (the offer's product, or the deal's own flags), and
-    -- whether every active agreement of its lender bars a client fee (not stated does not bar it). Never the commission or the fee line.
+    -- whether every active agreement of its lender bars a client fee (not stated does not bar it); fix round 1 (EN761): the offer's amount
+    -- as stated (null when it states none), the base the portal works the agreed fee out on. Never the commission or the fee line.
     'offer_fees', case when v_hub and v_deal.id is not null then
       coalesce((select jsonb_agg(jsonb_build_object(
                          'offer_id', f.id,
+                         'amount_cents', f.amount_cents,
                          'submitted', true,
                          'sba', u.product = 'SBA' or coalesce(v_deal.custom -> 'sba_deal' = 'true'::jsonb, false),
                          'card', u.product in ('Business credit card', '0% card') or coalesce(v_deal.custom -> 'card_product' = 'true'::jsonb, false),

@@ -248,12 +248,13 @@ export type PortalView = {
   // C477 (Task F1-2j, funding spec §13.2, §13.5; a release condition): for each published offer the page shows (linkView's offers, by id),
   // whether Trifecta's fee is billed if that offer funds, by deal_mark_funded's order: noFeeReason on the offer's facts, then no_fee_agreed
   // when no fee consent in force names a fee; when billed, the terms the client agreed, as numbers, and when. Never the commission or the
-  // fee line (staff's, the money grant).
+  // fee line (staff's, the money grant). Fix round 1 (EN761): each with the offer's amount in cents as the lender states it (null when it
+  // states none), the base §13.2's "about $1,800 if $60,000 is funded" is worked out on (M6).
   offerFees: OfferFee[];
 };
 // The agreed fee: an amount in cents (bp and basis null), or a rate in basis points of what basis names (cents null); agreedAt a timestamp
 export type FeeTerms = { cents: number | null; bp: number | null; basis: "funded_amount" | "net_disbursed" | null; agreedAt: string };
-export type OfferFee = { offerId: number; billed: true; terms: FeeTerms } | { offerId: number; billed: false; reason: NoFeeReason };
+export type OfferFee = { offerId: number; amountCents: number | null } & ({ billed: true; terms: FeeTerms } | { billed: false; reason: NoFeeReason });
 type OnRecord = { status: "granted" | "revoked"; since: string } | null;
 // Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
 export type PortalFile = {
@@ -293,7 +294,7 @@ type RawPortal = {
   // C470 (20261110063821_funding_f1_portal_statements.sql; months: 20261110084637_funding_f1_followups_fix.sql)
   statements?: { months?: string[]; first_month: string | null; last_month: string | null; confirmed_at: string | null } | null;
   // C477 (Task F1-2j, 20261110142407_funding_f1_offer_fees.sql): each offer's no-fee facts, and the fee the client agreed
-  offer_fees?: { offer_id: number; submitted: boolean; sba: boolean; card: boolean; lender_bars_fee: boolean }[];
+  offer_fees?: { offer_id: number; amount_cents: number | null; submitted: boolean; sba: boolean; card: boolean; lender_bars_fee: boolean }[];
   fee_terms?: { cents: number | null; bp: number | null; basis: FeeTerms["basis"]; agreed_at: string } | null;
 };
 
@@ -394,8 +395,9 @@ function offerFees(raw: RawPortal | null): OfferFee[] {
   const t = raw?.fee_terms ?? null;
   return (raw?.offer_fees ?? []).map((o) => {
     const reason = noFeeReason({ submitted: o.submitted, sba: o.sba, card: o.card, lenderBarsFee: o.lender_bars_fee });
-    if (reason !== null || t === null) return { offerId: o.offer_id, billed: false, reason: reason ?? "no_fee_agreed" };
-    return { offerId: o.offer_id, billed: true, terms: { cents: t.cents, bp: t.bp, basis: t.basis, agreedAt: t.agreed_at } };
+    const offer = { offerId: o.offer_id, amountCents: o.amount_cents ?? null };
+    if (reason !== null || t === null) return { ...offer, billed: false, reason: reason ?? "no_fee_agreed" };
+    return { ...offer, billed: true, terms: { cents: t.cents, bp: t.bp, basis: t.basis, agreedAt: t.agreed_at } };
   });
 }
 

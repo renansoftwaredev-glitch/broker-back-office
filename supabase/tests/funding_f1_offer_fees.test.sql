@@ -180,7 +180,8 @@ select is(array[pg_temp.view('Moved') -> 'offer_fees', pg_temp.view('Moved') -> 
   'Moved: a deal no longer the link contact''s gives no offers and no terms');
 select is((select array_agg(n order by n) from jsonb_array_elements(pg_temp.numbers('Main')) n where n::numeric in (4321, 6543210, 8765432, 5550000, 7770000)),
   null, 'Main: no commission rate or amount, no fee line, and no other client''s or contact''s fee is anywhere in the view');
-select ok(pg_temp.view('Main')::text !~* 'commission|expected|clawback|payout|fee_line|amount_cents', '... nor any key of them');
+-- fix round 1 (EN761): amount_cents is now the offer's own (as published); the fee line's and the commission's keys stay out
+select ok(pg_temp.view('Main')::text !~* 'commission|expected|clawback|payout|fee_line|base_cents|fixed_cents|rate_bp', '... nor any key of them');
 select is(public.link_portal_view(pg_temp.c('A'), sha256(convert_to('fees-Other', 'UTF8'))), null, 'B''s token read as A''s client finds no link');
 reset role;
 -- offers are the lender hub's (PL17): on a plan without it the portal shows none, so it gives no offer facts either
