@@ -31,6 +31,7 @@ const reads = vi.hoisted(() => ({
   held: [] as unknown[],
   signedRows: [] as unknown[],
   applications: [] as unknown[],
+  statements: null as unknown,
 }));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
@@ -70,11 +71,16 @@ vi.mock("@/lib/vault/link", () => ({
     items: reads.items,
     signed: reads.signedRows,
     applications: reads.applications,
+    statements: reads.statements,
   }),
 }));
 // Task F1-10, C460: step 5 shows the application's own words, which the sign route composes the same way (lane 1's composeApplication)
 const DOCUMENT = vi.hoisted(() => ["Business funding application", "Legal name: Brightline Plumbing LLC", "Sam Partner: 30%", "SSN: on file, ending 4321"]);
-vi.mock("@/lib/funding/application-server", () => ({ composeApplication: async (_db: unknown, opportunityId: number) => ({ text: opportunityId === 5 ? DOCUMENT : [] }) }));
+// Task F1-8 (C472): shownHash stood in for by its inputs, so the test sees exactly which lines the page hashed
+vi.mock("@/lib/funding/application-server", () => ({
+  composeApplication: async (_db: unknown, opportunityId: number) => ({ text: opportunityId === 5 ? DOCUMENT : [] }),
+  shownHash: (document: string[], disclosure: string[]) => `hash of ${JSON.stringify([document, disclosure])}`,
+}));
 
 import DocumentLinkPage from "@/app/(public)/d/[token]/page";
 import { BusinessBar } from "@/components/booking/business-bar";
@@ -107,6 +113,7 @@ beforeEach(() => {
   reads.held = [];
   reads.signedRows = [];
   reads.applications = [];
+  reads.statements = null;
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -166,6 +173,21 @@ test("Task F1-4: an unfinished application on an open funding file gets its step
   // C460: the application's own words for the link's deal, as the sign route composes them, and the certification to show by the signature
   expect(steps?.document).toEqual(DOCUMENT);
   expect(steps?.certification).toBe(CERTIFICATION);
+  // Task F1-8 (C472): the hash posted with Sign and send is of the very lines step 5 renders, the document's and the disclosure's
+  expect(steps?.shown).toBe(`hash of ${JSON.stringify([steps?.document, steps?.disclosure])}`);
+});
+
+// Task F1-8 (C470): the file view's closing line says the months read and the day confirmed, from portal.statements, in the client's zone
+test("C470: the file view's closing line from portal.statements; none with nothing read", async () => {
+  reads.pack = "funding";
+  reads.file = FILE;
+  reads.documents = [NEEDED];
+  reads.statements = { months: ["2026-08", "2026-09", "2026-10"], firstMonth: "2026-08", lastMonth: "2026-10", confirmedAt: "2026-11-03T03:00:00Z" };
+  expect(((await linkPage())?.file as { statements: string | null }).statements).toBe(
+    "We read your bank statements for August to October; our team confirmed the figures on Nov 2.",
+  );
+  reads.statements = null;
+  expect(((await linkPage())?.file as { statements: string | null }).statements).toBeNull();
 });
 
 // Task F1-10, C440 (release condition) and C441: What you signed from the view's records: a permission that stopped says when, by
