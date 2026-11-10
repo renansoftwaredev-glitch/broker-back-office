@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(12);
+select plan(20);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -60,6 +60,23 @@ select throws_ok(format('select pg_temp.step2(%L, %L)', 'West', to_char(pg_temp.
   'an answer out of bounds: step 2', 'West: its own next month is refused');
 select lives_ok(format('select pg_temp.step2(%L, %L)', 'West', to_char(pg_temp.today('West') - interval '13 months', 'YYYY-MM')), 'West started 13 months ago');
 select is((select (o.custom ->> 'months_in_business')::int from opportunities o where o.client_id = pg_temp.c('West')), 13, 'and has 13 months in business on its own calendar');
+
+-- the one helper both rules read (private.client_today): the client's date in its own zone, no API role's
+select is(array[private.client_today(pg_temp.c('East')), private.client_today(pg_temp.c('West'))],
+  array[(now() at time zone 'Pacific/Kiritimati')::date, (now() at time zone 'Etc/GMT+12')::date], 'client_today is each client''s own date');
+select ok(not has_function_privilege('anon', 'private.client_today(bigint)', 'execute')
+          and not has_function_privilege('authenticated', 'private.client_today(bigint)', 'execute')
+          and not has_function_privilege('service_role', 'private.client_today(bigint)', 'execute'), 'client_today is no API role''s');
+select is((select p.proconfig from pg_proc p where p.oid = 'private.client_today(bigint)'::regprocedure), array['search_path=""'], 'it runs with an empty search path');
+
+-- A month's edge at any hour of the run: the helper answers a day 40 days on (a month UTC has not reached), so a check that read UTC's
+-- calendar (current_date, now()'s month) instead of the client's would refuse what follows. Rolled back with the file.
+create or replace function private.client_today(p_client_id bigint) returns date language sql stable set search_path = '' as $$ select current_date + 40 $$;
+select lives_ok($$select pg_temp.step3('East', current_date + 40)$$, 'the client''s today 40 days on: needed by that day is taken');
+select throws_ok($$select pg_temp.step3('East', current_date + 39)$$, '22023', 'an answer out of bounds: step 3', 'and the day before it is refused');
+select lives_ok(format('select pg_temp.step2(%L, %L)', 'East', to_char(current_date + 40, 'YYYY-MM')), 'a business started in the client''s month is taken');
+select lives_ok(format('select pg_temp.step2(%L, %L)', 'East', to_char(current_date + 40 - interval '2 years', 'YYYY-MM')), 'one started two years before it');
+select is((select (o.custom ->> 'months_in_business')::int from opportunities o where o.client_id = pg_temp.c('East')), 24, 'has 24 months in business, counted to the client''s month');
 
 select * from finish();
 rollback;
