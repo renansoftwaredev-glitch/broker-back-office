@@ -194,7 +194,7 @@ describe("step 5, Review and sign: a page to sign", () => {
   test("C460: while the page reloads the application's words (after a step's answers changed), Sign and send waits", () => {
     const sign = (waiting: boolean) =>
       renderToStaticMarkup(
-        createElement(SignStep, { titleRef: null, heading: "", document: DOCUMENT, certification: CERTIFICATION, boxes: [], disclosure: DISCLOSURE, today: "Nov 8, 2026", waiting, onBack: () => {} }),
+        createElement(SignStep, { titleRef: null, heading: "", document: DOCUMENT, certification: CERTIFICATION, boxes: [], disclosure: DISCLOSURE, today: "Nov 8, 2026", shown: "0".repeat(64), waiting, onBack: () => {}, onChanged: () => {} }),
       );
     const submit = /<button[^>]*type="submit"[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Sign and send/;
     expect(sign(true)).toMatch(submit);
