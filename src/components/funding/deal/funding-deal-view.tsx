@@ -468,7 +468,8 @@ export function FundingDealView(p: {
           answers={answers}
           programsHref={`/clients/${clientId}/funding/programs`}
           submissions={perLender}
-          otherSubmissions={otherRows.length > 0 ? <SubmissionsPanel {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" /> : null}
+          // keyed: React's dev check took this server-made panel for an unkeyed list child in LenderMatchPanel (F1-6b concern 8, EN729)
+          otherSubmissions={otherRows.length > 0 ? <SubmissionsPanel key="other" {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" /> : null}
         />
       ) : (
         <p className="rounded-lg border bg-card px-4 py-3 text-sm">The lender hub is not on this client&rsquo;s plan, so lenders are not matched or sent from here.</p>
