@@ -1,0 +1,314 @@
+diff --git a/src/lib/actions/offers.ts b/src/lib/actions/offers.ts
+index 51d2de05..218ff18c 100644
+--- a/src/lib/actions/offers.ts
++++ b/src/lib/actions/offers.ts
+@@ -154,6 +154,9 @@ export async function saveStip(input: {
+   });
+ }
+ 
++// F1-2h fix round 2 (R2): the database's words when the condition owns a request another lender's live condition shares (C474)
++const SHARED_OWNER = "Another lender is waiting for this item. Mark it cleared instead.";
++
+ // Deletes a stip while its request is only asked; the database refuses it once the client answered (Task 23 M2).
+ export async function deleteStip(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+@@ -164,7 +167,7 @@ export async function deleteStip(input: { id: number }): Promise<ActionResult<{
+     await requireFundingClient(supabase, stip.client_id, PACK_ONLY);
+     await requireModule(stip.client_id, "lender_hub");
+     const { data: rows, error } = await supabase.from("submission_stips").delete().eq("id", data.id).select("id");
+-    if (error?.code === "22023") throw fail("The client already sent a file for this condition. Mark it cleared instead.");
++    if (error?.code === "22023") throw fail(error.message === SHARED_OWNER ? SHARED_OWNER : "The client already sent a file for this condition. Mark it cleared instead.");
+     return writtenId(rows, error, "delete the condition", "Condition not found.");
+   });
+ }
+diff --git a/supabase/migrations/20261110090537_funding_f1_handoff_fix.sql b/supabase/migrations/20261110090537_funding_f1_handoff_fix.sql
+new file mode 100644
+index 00000000..d28ce500
+--- /dev/null
++++ b/supabase/migrations/20261110090537_funding_f1_handoff_fix.sql
+@@ -0,0 +1,104 @@
++-- Task F1-2h fix round 2 (ruling EN751; task-f1-2h-rereview.md R1, R2; R3 accepted as rare, no change). The committed migrations stay
++-- as they are.
++--  * R1: a shared request (C474) is handed on whatever its status, so one received or accepted when its owning lender ended reaches a live
++--    condition, and a later Please replace still shows the card, emails the item and lets Remind work:
++--      - private.stip_request_handoff: re-created from its newest body (20261110084637_funding_f1_followups_fix.sql): any stip request
++--        whose owner is cleared or whose submission ended passes to a sharer that is not cleared and whose submission is live (an asked
++--        one first, then the earliest due date, then the lowest id);
++--      - the submission_stips trigger now fires when a condition is cleared, from any status (a received owner can be cleared too);
++--      - private.stip_request_received: re-created from its newest body (20261110064901_funding_f1_one_request_per_key.sql): Please
++--        replace sets the conditions the file answered (the owner and its sharers, those received) back to asked_of_client, so the email
++--        and Remind ask for the new file (before, a received condition read the request as received at send, shared or not); its trigger
++--        fires on replace too.
++--  * R2: private.submission_stips_guard: re-created from its newest body (20261010061300_submissions_fixes.sql), every guard kept: the
++--    condition that owns a request cannot be deleted while another lender's live condition shares it ("Another lender is waiting for this
++--    item. Mark it cleared instead."); clearing it hands the request on.
++-- Every function keeps search_path '' and no API role's execute; the triggers' functions are security definer, owned by postgres.
++
++create or replace function private.stip_request_handoff(p_client_id bigint, p_opportunity_id bigint) returns void
++language plpgsql set search_path = ''
++as $$
++declare
++  v record;
++begin
++  for v in
++    select q.id as request_id, w.id as stip_id
++    from public.document_requests q
++    join public.document_links l on l.client_id = q.client_id and l.id = q.link_id
++    join public.submission_stips p on p.client_id = q.client_id and p.id = q.stip_id
++    -- fix round 2 (R1): any sharer whose submission is live and which is not cleared, an asked one first
++    cross join lateral (select x.id from public.submission_stips x
++                        where x.client_id = q.client_id and x.shared_request_id = q.id and x.status <> 'cleared'
++                          and private.funding_stip_asked(x.client_id, x.id)
++                        order by x.status = 'asked_of_client' desc, x.due_on nulls last, x.id
++                        limit 1) w
++    -- fix round 2 (R1): whatever the request's status (received or accepted too, so a later Please replace reaches a live condition); its
++    -- owner stopped waiting when it is cleared or its submission ended (C442)
++    where q.client_id = p_client_id and l.opportunity_id = p_opportunity_id and q.kind = 'stip'
++      and (p.status = 'cleared' or not private.funding_stip_asked(q.client_id, q.stip_id))
++    for update of q
++  loop
++    perform set_config('trifecta.stip_handoff', v.request_id::text, true);
++    update public.document_requests set stip_id = v.stip_id where client_id = p_client_id and id = v.request_id;
++    perform set_config('trifecta.stip_handoff', '', true);
++    update public.submission_stips set shared_request_id = null where client_id = p_client_id and id = v.stip_id;
++  end loop;
++end;
++$$;
++revoke execute on function private.stip_request_handoff(bigint, bigint) from public, anon, authenticated, service_role;
++
++create or replace function private.stip_request_received() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if new.status = 'replace' then
++    -- fix round 2 (R1): Please replace: the conditions the file answered owe a new one, so they are asked again (the email and Remind ask)
++    update public.submission_stips s set status = 'asked_of_client'
++    where s.client_id = new.client_id and (s.id = new.stip_id or s.shared_request_id = new.id) and s.status = 'received';
++  else
++    update public.submission_stips s set status = 'received'
++    where s.client_id = new.client_id and (s.id = new.stip_id or s.shared_request_id = new.id) and s.status in ('requested', 'asked_of_client');
++  end if;
++  return null;
++end;
++$$;
++revoke execute on function private.stip_request_received() from public, anon, authenticated, service_role;
++
++create or replace function private.submission_stips_guard() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if tg_op = 'UPDATE' then
++    if (new.client_id, new.submission_id) is distinct from (old.client_id, old.submission_id) then
++      raise exception 'A stip stays on its submission.' using errcode = '42501';
++    end if;
++    return new;
++  end if;
++  if exists (select 1 from public.clients c where c.id = old.client_id)
++     and exists (select 1 from public.document_requests r
++                 where r.client_id = old.client_id and r.stip_id = old.id and (r.status <> 'needed' or r.vault_document_id is not null)) then
++    raise exception 'The client already sent a file for this condition. Mark it cleared instead.' using errcode = '22023';
++  end if;
++  -- fix round 2 (R2): the request it owns would go with it (on delete cascade) while another lender's live condition shares it (C474);
++  -- clearing it instead hands the request on
++  if exists (select 1 from public.clients c where c.id = old.client_id)
++     and exists (select 1 from public.document_requests r
++                 join public.submission_stips x on x.client_id = r.client_id and x.shared_request_id = r.id
++                 where r.client_id = old.client_id and r.stip_id = old.id and x.id <> old.id and x.status <> 'cleared'
++                   and private.funding_stip_asked(x.client_id, x.id)) then
++    raise exception 'Another lender is waiting for this item. Mark it cleared instead.' using errcode = '22023';
++  end if;
++  return old;
++end;
++$$;
++
++revoke execute on function private.submission_stips_guard() from public, anon, authenticated, service_role;
++
++drop trigger submission_stips_handoff on public.submission_stips;
++create trigger submission_stips_handoff after update of status on public.submission_stips
++  for each row when (new.status = 'cleared' and old.status is distinct from new.status) execute function private.stip_request_handoff_fire();
++
++drop trigger stip_request_received on public.document_requests;
++create trigger stip_request_received after update of status on public.document_requests
++  for each row when (new.stip_id is not null and new.status in ('received', 'accepted', 'replace') and old.status is distinct from new.status)
++  execute function private.stip_request_received();
+diff --git a/supabase/tests/funding_f1_handoff_fix.test.sql b/supabase/tests/funding_f1_handoff_fix.test.sql
+new file mode 100644
+index 00000000..43ecab67
+--- /dev/null
++++ b/supabase/tests/funding_f1_handoff_fix.test.sql
+@@ -0,0 +1,156 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(14);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
++-- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task F1-2h fix round 2 (ruling EN751; task-f1-2h-rereview.md):
++--  * R1: a shared request is handed on whatever its status: a request already received (or accepted) when its owning lender ended passes
++--    to a sharer whose submission is live and whose condition is not cleared, so a later Please replace puts the card back on the
++--    client's file, the email asks for it, and Remind works (Please replace sets the conditions it answered back to asked).
++--  * R2: the condition that owns a shared request cannot be deleted while another live condition shares it: staff mark it cleared.
++-- Fixtures (superuser; rolled back at the end): client A (funding, an internal plan: the lender hub); S = staff on A, with the vault grant.
++-- Each deal is named for its case and has its link (token "own-<deal>"); Harbor and Bayview each have a sent submission on every deal.
++insert into auth.users (id) values ('44444444-4444-4444-4444-444444444444');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-4444-4444-444444444444', 'staff' from agencies;
++insert into clients (agency_id, name, pack_key, timezone) select id, 'A', 'funding', 'America/Chicago' from agencies;
++insert into client_plans (client_id, internal) select id, true from clients;
++insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients;
++insert into client_grants (client_id, user_id, kind) select id, '44444444-4444-4444-4444-444444444444', 'vault' from clients;
++insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'submitted', 'Submitted', 70, 'open' from pipelines;
++insert into contacts (client_id, first_name, email)
++  select c.id, v.d, lower(v.d) || '@example.test' from clients c,
++  (values ('Replace'), ('Accepted'), ('SharerCleared'), ('Remove')) v (d);
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
++  select s.client_id, s.pipeline_id, s.id, k.id, k.first_name from pipeline_stages s join contacts k on k.client_id = s.client_id;
++insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at)
++  select o.client_id, o.contact_id, o.id, sha256(convert_to('own-' || o.name, 'UTF8')), now() + interval '14 days', now() from opportunities o;
++insert into lenders (client_id, name, class, status) select c.id, v.n, 'term', 'active' from clients c, (values ('Harbor'), ('Bayview')) v (n);
++insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
++  select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l
++  where true;
++-- each deal's two voided-check conditions, "<deal>:<lender>", Harbor's first
++insert into submission_stips (client_id, submission_id, title, item_key, status, due_on)
++  select u.client_id, u.id, o.name || ':' || l.name, 'voided_check', 'requested',
++         null::date
++  from submissions u join opportunities o on o.id = u.opportunity_id join lenders l on l.id = u.lender_id
++  order by o.id, l.name desc;
++
++create function pg_temp.a() returns bigint language sql stable as $$ select id from public.clients $$;
++create function pg_temp.deal(p_name text) returns bigint language sql stable as $$ select id from public.opportunities where name = p_name $$;
++create function pg_temp.stip(p_title text) returns bigint language sql stable as $$ select id from public.submission_stips where title = p_title $$;
++create function pg_temp.view(p_deal text) returns jsonb language sql stable as $$
++  select public.link_portal_view(pg_temp.a(), sha256(convert_to('own-' || p_deal, 'UTF8')))
++$$;
++-- the portal's cards: "<item key>:<lender>:<due>"
++create function pg_temp.cards(p_deal text) returns text language sql stable as $$
++  select string_agg((i ->> 'item_key') || ':' || coalesce(i ->> 'lender', '-') || ':' || coalesce(i ->> 'due_on', '-'), ',' order by n)
++  from jsonb_array_elements(pg_temp.view(p_deal) -> 'items') with ordinality x (i, n)
++$$;
++create function pg_temp.status(p_title text) returns text language sql stable as $$ select status from public.submission_stips where title = p_title $$;
++create function pg_temp.as_s() returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', '44444444-4444-4444-4444-444444444444', 'aal', 'aal2')::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++create function pg_temp.ask(p_deal text) returns void language sql as $$
++  select public.stips_ask_client(array[pg_temp.stip(p_deal || ':Harbor'), pg_temp.stip(p_deal || ':Bayview')], now() + interval '14 days', now() + interval '3 days')
++$$;
++create temp table ids (name text primary key, id bigint);
++grant select, insert on ids to authenticated, service_role;
++create function pg_temp.items(p_name text) returns text language sql as $$
++  select string_agg(i ->> 'item_key' || ':' || (i ->> 'status'), ',' order by n)
++  from jsonb_array_elements(public.client_message_items(pg_temp.a(), (select id from ids where name = p_name)) -> 'items') with ordinality x (i, n)
++$$;
++grant execute on all functions in schema pg_temp to authenticated, service_role;
++-- the lender is named on the portal only once the client authorized it (C442's view rule): authorize both, for every contact
++insert into authorization_texts (client_id, kind, title, body, body_sha256)
++  select id, 'data_sharing', 'Share my application', 'Body.', sha256('Body.'::bytea) from clients;
++insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select k.client_id, k.id, 'data_sharing', t.id, t.body_sha256, 'granted', jsonb_build_object('lender_ids', (select jsonb_agg(l.id) from lenders l)), now() - interval '1 day'
++  from contacts k, authorization_texts t;
++
++-- the deal's one voided-check request: its id, and its owner's title with its status
++create function pg_temp.request(p_deal text) returns bigint language sql stable as $$
++  select r.id from document_requests r join document_links l on l.id = r.link_id where l.opportunity_id = pg_temp.deal(p_deal) and r.item_key = 'voided_check'
++$$;
++create function pg_temp.owner(p_deal text) returns text language sql stable as $$
++  select s.title || ':' || r.status from document_requests r join submission_stips s on s.id = r.stip_id where r.id = pg_temp.request(p_deal)
++$$;
++-- the client uploads a voided check onto the request (a stored file, as link_document_complete leaves it)
++create function pg_temp.upload(p_deal text) returns void language sql as $$
++  with d as (insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
++             select o.client_id, o.contact_id, o.id, 'business_document', 'voided-check-' || (select count(*) + 1 from public.vault_documents) || '.pdf', 'application/pdf', 100,
++                    'stored', 'link', o.client_id || '/' || gen_random_uuid()
++             from public.opportunities o where o.name = p_deal returning id)
++  update public.document_requests r set status = 'received', vault_document_id = (select id from d), received_at = now() where r.id = pg_temp.request(p_deal)
++$$;
++create function pg_temp.decline(p_deal text, p_lender text) returns void language sql as $$
++  update public.submissions u set status = 'declined', decline_code = 'credit', decided_at = now() from public.lenders l
++  where l.id = u.lender_id and l.name = p_lender and u.opportunity_id = pg_temp.deal(p_deal)
++$$;
++
++select pg_temp.as_s();
++select pg_temp.ask(v.d) from (values ('Replace'), ('Accepted'), ('SharerCleared'), ('Remove')) v (d);
++reset role;
++
++-- ---------------------------------------------------------------- R1: upload, the owning lender declines, Please replace
++
++select pg_temp.upload('Replace');
++select is(array[pg_temp.status('Replace:Harbor'), pg_temp.status('Replace:Bayview')], array['received', 'received'], 'Dana uploads one voided check: both conditions received');
++select pg_temp.decline('Replace', 'Harbor');
++select is(pg_temp.owner('Replace'), 'Replace:Bayview:received', 'Harbor declines: the received request passes to Bayview''s condition, which is still live');
++select pg_temp.as_s();
++select lives_ok(format('select public.document_request_review(%s, ''replace'', ''The check is cut off'')', pg_temp.request('Replace')),
++  'staff review the file for Bayview and ask for a new one');
++reset role;
++select is(pg_temp.cards('Replace'), 'voided_check:Bayview:-', 'the card is back on the client''s file, Bayview''s');
++select is(pg_temp.status('Replace:Bayview'), 'asked_of_client', 'Please replace sets Bayview''s condition back to asked: the client owes a new file');
++select pg_temp.as_s();
++select lives_ok($$insert into ids select 'replace', public.client_message_approve(pg_temp.deal('Replace'), 'stip_requested', '{}', '{voided_check}', true)$$,
++  'Remind works');
++reset role;
++set local role service_role;
++select is(pg_temp.items('replace'), 'voided_check:replace', 'the email asks for it again');
++reset role;
++select pg_temp.upload('Replace');
++select is(pg_temp.status('Replace:Bayview'), 'received', 'the new upload marks Bayview''s condition received');
++
++-- Accepted: staff accept the file, then Harbor declines: the accepted request passes to Bayview too
++select pg_temp.upload('Accepted');
++select pg_temp.as_s();
++select lives_ok(format('select public.document_request_review(%s, ''accepted'', null)', pg_temp.request('Accepted')), 'Accepted: staff accept the file');
++reset role;
++select pg_temp.decline('Accepted', 'Harbor');
++select is(pg_temp.owner('Accepted'), 'Accepted:Bayview:accepted', 'Harbor declines: the accepted request passes to Bayview''s condition');
++
++-- SharerCleared: the sharer is cleared before the owner ends: no live condition takes the request
++select pg_temp.upload('SharerCleared');
++select pg_temp.as_s();
++update submission_stips set status = 'cleared' where id = pg_temp.stip('SharerCleared:Bayview');
++reset role;
++select pg_temp.decline('SharerCleared', 'Harbor');
++select is(pg_temp.owner('SharerCleared'), 'SharerCleared:Harbor:received', 'a cleared sharer never takes the request: it stays Harbor''s');
++
++-- ---------------------------------------------------------------- R2: the owning condition cannot be deleted while another live one shares it
++
++select pg_temp.as_s();
++select throws_ok(format('delete from submission_stips where id = %L', pg_temp.stip('Remove:Harbor')), '22023',
++  'Another lender is waiting for this item. Mark it cleared instead.', 'staff cannot remove Harbor''s condition while Bayview''s shares its request');
++update submission_stips set status = 'cleared' where id = pg_temp.stip('Remove:Bayview');
++select lives_ok(format('delete from submission_stips where id = %L', pg_temp.stip('Remove:Harbor')),
++  'once Bayview''s is cleared, Harbor''s (entered by mistake, nothing sent) can be removed');
++reset role;
++select is(pg_temp.request('Remove'), null::bigint, '... and its request goes with it');
++
++select * from finish();
++rollback;
+diff --git a/tests/unit/funding/offers.test.ts b/tests/unit/funding/offers.test.ts
+index f0918cca..91bbf4f5 100644
+--- a/tests/unit/funding/offers.test.ts
++++ b/tests/unit/funding/offers.test.ts
+@@ -280,6 +280,14 @@ describe("stips", () => {
+     fake.ok("submission_stips.delete", [{ id: 5 }]);
+     expect(await deleteStip({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+   });
++
++  // Task F1-2h fix round 2 (EN751, R2): the condition owning a request another lender's live condition shares is cleared, not removed
++  test("deleteStip: a condition another lender's condition shares the request of says so, in the database's words", async () => {
++    fake.ok("submission_stips.select", { client_id: 7 });
++    funding();
++    fake.fail("submission_stips.delete", failure("22023", "Another lender is waiting for this item. Mark it cleared instead."));
++    expect(await deleteStip({ id: 5 })).toEqual({ ok: false, error: "Another lender is waiting for this item. Mark it cleared instead." });
++  });
+ });
+ 
+ describe("askClientForStip", () => {

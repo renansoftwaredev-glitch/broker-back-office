@@ -347,3 +347,72 @@ One new migration, `20261110084637_funding_f1_followups_fix` (from `supabase mig
   transactions); it locks only the deal's open stip requests (no task row), so it adds no lock-order path to the link task.
 - Lane 2's F1-8 follow-ups from the review stand; for M3, word the closing line from `months` whenever `firstMonth` is null.
 - Not run: e2e (EN501); the paid statement eval; no test called the real model.
+
+## Fix round 2 (EN751)
+
+**Status: R1 and R2 closed; R3 recorded (no change, as ruled).** Head `d8228bfc`, pushed as `origin/feat/lane1-f1-2h` (fast-forward).
+Package: `task-f1-2h-package-fix-2.diff` (`git diff 35b6708d..HEAD`, outside `.superpowers` and `.claude`).
+
+| Commit | Subject |
+|---|---|
+| fb587007 | test(funding): F1-2h fix round 2 failing first: a received shared request is handed on; the owner is not deleted |
+| d8228bfc | fix(funding): F1-2h fix round 2: a shared request is handed on whatever its status; its owner is not deleted |
+
+One new migration, `20261110090537_funding_f1_handoff_fix` (from `supabase migration new`); no committed migration edited.
+
+### Each item
+
+- **R1, closed.** `private.stip_request_handoff` (re-created from `20261110084637`) hands on any stip request, whatever its status
+  (received and accepted included), whose owner is cleared or whose submission ended (C442), to a sharer that is not cleared and whose
+  submission is live: an asked one first, then the earliest due date, then the lowest id. The condition trigger now fires when a condition
+  is cleared from any status (a received owner can be cleared). For "Please replace" to reach the email and Remind, the conditions the file
+  answered must owe a new file: `private.stip_request_received` (re-created from `20261110064901`) now, on `replace`, sets the request's
+  owner and its sharers that are `received` back to `asked_of_client` (its trigger fires on `replace` too). Without it the email read the
+  replaced request as received (its condition was received) and Remind was refused, shared or not: that was so before C474 as well for a
+  single lender's condition, so a replace now reaches the email for every condition, not only shared ones. pgTAP (the reviewer's sequence):
+  Dana uploads, Harbor (the owner) declines, the received request passes to Bayview's condition; staff press Please replace; the card is
+  back (Bayview's), Bayview's condition is asked again, Remind is approved, the email asks for the item, and a new upload marks it received.
+  Also: an accepted request is handed on; a cleared sharer never takes a request.
+- **R2, closed.** `private.submission_stips_guard` (re-created from `20261010061300`, every guard kept) refuses deleting the condition that
+  owns a request while another lender's live, not-cleared condition shares it: "Another lender is waiting for this item. Mark it cleared
+  instead." (22023). Clearing it hands the request on (R1). `deleteStip` shows those words (any other 22023 keeps its own). pgTAP: refused
+  while Bayview's shares; allowed once Bayview's is cleared, and the request goes with it. Unit: the action's words.
+- **R3, recorded, no change (as ruled).** Clearing the owning condition (condition, then request) and an upload or acceptance on the same
+  request (request, then conditions) lock in opposite orders. If they meet, Postgres aborts one side after about a second (40P01): staff
+  see an error or the client's upload must be retried; nothing is lost. Rare. If it shows in logs, the staff action can retry once on
+  40P01 (never `skip locked`, which would skip a hand-off). With fix round 2 the hand-off fires only when a condition is cleared (and on a
+  submission's status change), so the window is that pair only. The Please replace path (request, then the link task, then the conditions)
+  takes the conditions last, as the upload path does.
+
+### Failing first (fb587007, against the code before the fix)
+
+| Test | Before |
+|---|---|
+| pgTAP funding_f1_handoff_fix (new) | 14: 7 failed (2, 4-7, 10, 12), 7 passed |
+| unit offers.test.ts | 62: 1 failed |
+
+### Mutants (each killed)
+
+| Fix | Mutant | Killed by |
+|---|---|---|
+| R1 | only open requests handed on (`needed`, `replace`) | handoff_fix 2, 4-7 |
+| R1 | only asked sharers take a request | handoff_fix 2, 4-7 |
+| R1 | Please replace does not ask the conditions again | handoff_fix 5-7 |
+| R2 | the delete refusal dropped | handoff_fix 12 |
+| R2 | the action's words not passed on | offers unit |
+
+### Gate (EN501, EN688)
+
+| Step | Result |
+|---|---|
+| db reset (09:08Z) and seed:packs | pass; 14 new packs seeded, 0 already up to date |
+| gen:types after the reset | no diff (the migration re-creates functions and triggers only) |
+| test:db: every funding, vault and lender pgTAP file plus access, link_tokens, query_speed, rls, submissions | PASS: **39 files, 2,169 tests** |
+| typecheck (`.next` cleared) | exit 0 |
+| lint | exit 0: 0 errors, the 2 known ledger mock warnings |
+| Lock | free; taken atomically at 09:10:14Z as `lane1 F1-2h fix 2 2026-11-10T09:10:14Z`, held through both runs, removed at 09:12:07Z after checking the line was ours |
+| WHOLE unit suite | **441/441 files, 10,145/10,145 tests**, 0 failed |
+| Integration (funding-hq-files, funding-hq-reads, funding-intake, funding-messages, funding-money, funding-signing, funding-statements, lenders, vault; 4096 MB) | **9/9 files, 64/64 tests**, 0 failed |
+| Flakes | none |
+
+Not run: e2e (EN501); the paid statement eval; no test called the real model.
