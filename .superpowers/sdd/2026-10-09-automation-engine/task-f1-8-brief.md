@@ -41,3 +41,6 @@ clean; C420 restores. Never a real model call or the paid eval. Lock, never-rule
 `task-f1-8-package.diff`): exactly as in `LEDGER\task-f1-5-brief.md`'s "Extras at dispatch".
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added (EN744, lane 2 follow-ups that land with F1-8, after Merge F1-2h):** the portal's closing line on the reader's read date from
+F1-2h's C470 (F1-10 bar (c)); Review's "Changed" from F1-2h's C471 (M2's remainder). Each with a unit and an e2e line.

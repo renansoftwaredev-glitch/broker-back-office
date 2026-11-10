@@ -31,3 +31,11 @@ failure); typecheck and lint clean; gen:types only your migration. Lock, never-r
 `task-f1-2h-package.diff`): exactly as in `LEDGER\task-f1-2d-brief.md`'s "Extras at dispatch".
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added (EN744, from F1-10):**
+- **C470:** `link_portal_view` gives the statements' first and last month and their confirmation date (for example `statements: { first_month,
+  last_month, confirmed_at }`, only "held" facts, no figures), so the portal's closing line can name the reader's read date (F1-10 bar (c),
+  §13.3). pgTAP.
+- **C471:** `statement_figures` keeps the proposal each confirmation was made against (the proposed value at confirm time), readable by
+  the deal page's members with the vault grant, so Review says "Changed" only when a later read truly differs (F1-6b M2's remainder).
+  pgTAP and unit.
