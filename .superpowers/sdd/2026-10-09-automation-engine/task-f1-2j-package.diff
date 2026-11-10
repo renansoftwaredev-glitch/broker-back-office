@@ -1,0 +1,1349 @@
+diff --git a/docs/go-live.md b/docs/go-live.md
+index b3f59ceb..aa76e022 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -477,7 +477,6 @@ Each job is listed once, `active` = `true`:
+ | `signing-stuck` | `47 * * * *` | A signing email stuck in sending for 15 minutes shows as unknown on its request |
+ | `signing-written-sweep` | `11 4 * * *` | Earlier versions of written templates that no request uses leave the vault; their files go at the next `vault-dispose` |
+ | `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows |
+-| `state-deadlines` | `7 * * * *` | Funding clients' state filing deadlines: makes the task and alerts the owners |
+ | `statement-worker` | `* * * * *` | Reads the bank statements a person asked to read, one file a run, only while a read is due (section 3; Task F1-3b) |
+ | `subscription-reminders` | `17 * * * *` | Starts the "Subscription charge upcoming" workflows 3 days before a subscription's next charge |
+ | `sync-worker` | `* * * * *` | The GoHighLevel sync |
+@@ -485,7 +484,7 @@ Each job is listed once, `active` = `true`:
+ | `vault-orphans` | `5 4 * * *` | Lists vault files whose client no longer exists, for `vault-dispose` to remove |
+ | `workflow-purge` | `27 3 * * *` | Empties the workflows' Deleted after 90 days |
+ 
+-`tests/unit/docs/go-live-lists.test.ts` checks this table against the migrations (every `cron.schedule`, the newest per name), so a release that adds, renames or reschedules a job fails `npm test` until its row is here. Right after a deploy that adds an hourly job (for example `state-deadlines`), Health (h) may flag that job once as late, until its first run within the hour; it clears by itself. The next day, check that each job's last run succeeded:
++`tests/unit/docs/go-live-lists.test.ts` checks this table against the migrations (every `cron.schedule`, the newest per name), so a release that adds, renames or reschedules a job fails `npm test` until its row is here. Right after a deploy that adds an hourly job (for example `invoice-overdue-sweep`), Health (h) may flag that job once as late, until its first run within the hour; it clears by itself. The next day, check that each job's last run succeeded:
+ 
+ ```sql
+ select distinct on (j.jobname) j.jobname, d.status, d.start_time, d.return_message
+diff --git a/src/app/(public)/d/[token]/sign/route.ts b/src/app/(public)/d/[token]/sign/route.ts
+index 60b1cc41..7b8e0060 100644
+--- a/src/app/(public)/d/[token]/sign/route.ts
++++ b/src/app/(public)/d/[token]/sign/route.ts
+@@ -20,7 +20,8 @@ const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntr
+ // the boxes the applicant ticks with the signature (§12): data sharing (the class grant), the soft credit check, and Trifecta's fee once
+ // staff set it (FX-0's text); each is the link's own authorization request, recorded through link_authorize as the authorizations route does
+ const BOXES = ["data_sharing", "credit_pull", "fee_terms"];
+-// `shown` (C472): the hash of the lines the page showed (shownHash); optional until the page posts it (lane 2, F1-8), then checked
++// `shown` (C472): the hash of the lines the page showed (shownHash). Required (Task F1-2j, C478), but left optional here so that a post
++// without it (a page loaded before the check) is told "This page changed" (CHANGED, below), never that its input was refused
+ const input = z.object({
+   requestIds: z.array(z.int().positive()).max(LINK_MAX_ITEMS),
+   eRecords: z.unknown().optional(),
+@@ -49,8 +50,8 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
+ // true, name }. The body cap and the link as the other /d/ routes; an Origin of another site is refused (the page's own posts send
+ // "Origin: null" under its no-referrer policy, or none). Every check comes before any write, so a refusal changes nothing (no request, no
+ // document, no token): the boxes, the e-records box (signing's own consent to the portal's own disclosure, PORTAL_DISCLOSURE_VERSION since
+-// Task F1-2f's C448, the one e-records record), the name; then (C472) the hash of the lines the page showed, when it posts one: the
+-// application's and the disclosure's, built again here, or "This page changed"; then
++// Task F1-2f's C448, the one e-records record), the name; then (C472) the hash of the lines the page showed: the
++// application's and the disclosure's, built again here, or "This page changed" (also when the page posted none, C478); then
+ // link_application_sign without a document (hash first: an unsigned request of the same answers is reused, else the document is begun,
+ // sealed and stored, then the request made, with no invite email). Then the exact text step 5 showed, kept with the request (Task F1-2f,
+ // C441: link_application_text), then the permissions through link_authorize, a signer token the server
+@@ -93,7 +94,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
+     if (!doc) return refuse("CLOSED", 409);
+     // C472: what the page showed is what is signed: the application's lines and the disclosure, built again here, before anything is written
+     const disclosure = await portalDisclosure(db, link.business);
+-    if (parsed.data.shown !== undefined && parsed.data.shown !== shownHash(doc.text, disclosure.lines)) return refuse("CHANGED", 409);
++    if (parsed.data.shown !== shownHash(doc.text, disclosure.lines)) return refuse("CHANGED", 409);
+     const sign = (documentId: number | null) =>
+       db.rpc("link_application_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(doc.sha256), p_page_count: doc.pages });
+     let answer = await sign(null);
+diff --git a/src/lib/vault/link-text.ts b/src/lib/vault/link-text.ts
+new file mode 100644
+index 00000000..118cd386
+--- /dev/null
++++ b/src/lib/vault/link-text.ts
+@@ -0,0 +1,124 @@
++// The scope of a document link's permission in words (ruling FR27) and the exact text step 5 shows, as the sign route keeps it with the
++// signature (C441). Pure, with no server-only import (Task F1-2j, C479): src/lib/vault/link.ts gives them on, and the demo seed
++// (scripts/seed-demo.ts) can call them, so the signed text it keeps is the real one.
++import type { AuthKind } from "@/lib/funding/authorizations";
++import { LINK_COPY } from "@/lib/funding/link-copy";
++import { formatMoney } from "@/lib/format";
++import { isRecord } from "@/lib/record";
++
++// ---------------------------------------------------------------- an authorization's scope in words (ruling FR27)
++
++export type ScopeLine = { label: string; value: string };
++export type ScopeView = { details: ScopeLine[]; figures: ScopeLine[] };
++
++const words = (value: unknown) =>
++  Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v.trim() !== "") ? value.join(", ") : null;
++const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
++
++// Each scope key the page can say, in the order it says them. A key that is not here cannot be said, so its box cannot be ticked.
++// target_client_id is said by target_name, the receiving business's name as it was when the link was made (ruling FR28: the database
++// checks it equals that client's name), and lender_ids by lender_names, one name per id (the database checks each is that lender's name,
++// Task 18), so the page reads no other client and no lender. lender_names comes first, under its kind's own heading (LENDER_NAMES).
++const DETAILS: [key: string, label: string, say: (value: unknown) => string | null][] = [
++  ["data_classes", LINK_COPY.scopeDataClasses, words],
++  ["lender_classes", LINK_COPY.scopeLenderClasses, words],
++  ["pull_type", LINK_COPY.scopePull, (v) => (v === "soft" ? LINK_COPY.pullSoft : v === "hard" ? LINK_COPY.pullHard : null)],
++  ["product", LINK_COPY.scopeProduct, text],
++  ["issuer", LINK_COPY.scopeIssuer, text],
++  ["target_name", LINK_COPY.scopeTarget, text],
++  ["reports", LINK_COPY.scopeReports, (v) => (v === true ? LINK_COPY.yes : v === false ? LINK_COPY.no : null)],
++];
++// The attested figures (document_requests_attested_check), in whole cents.
++const FIGURES: [key: string, label: string][] = [
++  ["monthly_revenue_stated", LINK_COPY.figureMonthlyRevenue],
++  ["annual_income_stated", LINK_COPY.figureAnnualIncome],
++  ["monthly_debt_stated", LINK_COPY.figureMonthlyDebt],
++];
++const dollars = (cents: unknown) => (Number.isSafeInteger(cents) && (cents as number) >= 0 ? formatMoney(cents as number) : null);
++
++// The heading the lenders a box names are said under, per kind: what the client agrees each lender may do (the kinds that take
++// lender_names, authorization_scope_keys).
++const LENDER_NAMES: Partial<Record<AuthKind, string>> = {
++  data_sharing: LINK_COPY.scopeLenderNames,
++  credit_pull: LINK_COPY.scopeLenderNamesPull,
++  application: LINK_COPY.scopeLenderNamesApplication,
++};
++
++// FX-0 (C397): the fee consent's fee in one line, as authorization_scope_valid allows it: an amount in whole cents, or a percent in whole
++// basis points (0 to 50%) of what it applies to; null when it is not one of the two in full.
++const FEE_KEYS = ["fee_cents", "fee_bp", "fee_basis"];
++function feeWords(scope: Record<string, unknown>): string | null {
++  const after = LINK_COPY.feeAfterFunding;
++  const { fee_cents: amount, fee_bp: bp, fee_basis: basis } = scope;
++  if (amount !== undefined) return bp === undefined && basis === undefined && dollars(amount) !== null ? `${dollars(amount)}, ${after}` : null;
++  const of = basis === "funded_amount" ? LINK_COPY.feeOfFunded : basis === "net_disbursed" ? LINK_COPY.feeOfNet : null;
++  return of !== null && Number.isSafeInteger(bp) && (bp as number) >= 0 && (bp as number) <= 5000 ? `${(bp as number) / 100}% ${of}, ${after}` : null;
++}
++
++// Every key of a request's scope in plain words, the attested figures as dollars; null (fail closed) when any key or value cannot be
++// said in full, never a blank line. `kind` is the request's authorization kind: lender names are said under its heading, and only for
++// a kind that has one.
++export function describeScope(scope: unknown, kind: string | null = null): ScopeView | null {
++  if (!isRecord(scope)) return null;
++  const namesLabel = kind !== null && Object.hasOwn(LENDER_NAMES, kind) ? LENDER_NAMES[kind as AuthKind]! : null;
++  const ids = scope.lender_ids;
++  const namedIds = Array.isArray(ids) && ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0) && Array.isArray(scope.lender_names) && scope.lender_names.length === ids.length;
++  const said = (key: string) =>
++    key === "attested" ||
++    DETAILS.some(([known]) => known === key) ||
++    (key === "target_client_id" && Object.hasOwn(scope, "target_name")) ||
++    (key === "lender_ids" && namedIds) ||
++    (key === "lender_names" && namesLabel !== null) ||
++    FEE_KEYS.includes(key);
++  if (!Object.keys(scope).every(said)) return null;
++  const details: ScopeLine[] = [];
++  if (Object.hasOwn(scope, "lender_names")) {
++    const names = words(scope.lender_names);
++    if (names === null) return null;
++    details.push({ label: namesLabel!, value: names });
++  }
++  for (const [key, label, say] of DETAILS) {
++    if (!Object.hasOwn(scope, key)) continue;
++    const value = say(scope[key]);
++    if (value === null) return null;
++    details.push({ label, value });
++  }
++  if (FEE_KEYS.some((key) => Object.hasOwn(scope, key))) {
++    const fee = feeWords(scope);
++    if (fee === null) return null;
++    details.push({ label: LINK_COPY.scopeFee, value: fee });
++  }
++  const figures: ScopeLine[] = [];
++  if (Object.hasOwn(scope, "attested")) {
++    const attested = scope.attested;
++    if (!isRecord(attested) || Object.keys(attested).length === 0) return null;
++    if (Object.keys(attested).some((key) => !FIGURES.some(([known]) => known === key))) return null;
++    for (const [key, label] of FIGURES) {
++      if (!Object.hasOwn(attested, key)) continue;
++      const value = dollars(attested[key]);
++      if (value === null) return null;
++      figures.push({ label, value });
++    }
++  }
++  return { details, figures };
++}
++
++/**
++ * C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the exact text step 5 shows, line by line, as the sign route keeps it with the
++ * signature (link_application_text): the application's own words as its PDF prints them (`document`: identity numbers only as their last 4),
++ * then each sign box step 5 shows (agreed now or on an earlier try, fix round 1 M1) in its published words and its scope in words when it
++ * has one, then the e-records box, What this means and the disclosure consentStep hashes, then the small print. Fix round 1 (C1): every
++ * line is split on its line breaks, as the PDF does (an answer typed on two lines), any other control character becomes a space, and blank
++ * lines go, so no answer's own characters ever stop the signature.
++ */
++export function signedApplicationText(document: string[], boxes: { title: string; body: string; scope: ScopeView | null }[], disclosure: string[]): string[] {
++  const lines = [
++    ...document,
++    ...boxes.flatMap((box) => [box.title, box.body, ...[...(box.scope?.details ?? []), ...(box.scope?.figures ?? [])].map((line) => `${line.label}: ${line.value}`)]),
++    LINK_COPY.eRecords,
++    LINK_COPY.eRecordsMore,
++    ...disclosure,
++    LINK_COPY.smallPrint,
++  ];
++  return lines.flatMap((text) => text.split(/\r\n|\r|\n/)).map((line) => line.replace(/\p{Cc}/gu, " ")).filter((line) => line.trim() !== "");
++}
+diff --git a/src/lib/vault/link.ts b/src/lib/vault/link.ts
+index c92d05f8..b1909895 100644
+--- a/src/lib/vault/link.ts
++++ b/src/lib/vault/link.ts
+@@ -6,23 +6,26 @@ import type { AuthKind } from "@/lib/funding/authorizations";
+ import type { HoursRange } from "@/lib/conversations/hours";
+ import { loadFundingFooter } from "@/lib/funding/footer";
+ import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
+-import { LINK_COPY } from "@/lib/funding/link-copy";
+ import { submissionEnded } from "@/lib/funding/missing";
++import { type NoFeeReason, noFeeReason } from "@/lib/funding/money";
+ import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView, STATED_COLUMNS } from "@/lib/funding/offers";
+ import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
+-import { formatMoney } from "@/lib/format";
+ import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
+ import { isRecord } from "@/lib/record";
+ import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
+ import { localDate } from "@/lib/time";
+ import { seal, toBase64 } from "@/lib/vault/crypto";
+ import { normalizeVaultValue, valueContext } from "@/lib/vault/files";
++import { describeScope, type ScopeView } from "@/lib/vault/link-text";
+ import { newWrappedKey } from "@/lib/vault/server";
+ 
+ // The client's document link, /d/<token> (Funding Task 12, spec §7). The link has no user: the page and its routes check the token, then
+ // reach the database with the service role through scopedDb (ruling 54); the service-role client is passed in, never made here. Nothing
+ // here returns a file, a file name, a storage path or a vault id, and nothing logs the token.
+ 
++// C479 (Task F1-2j): the scope words and the kept signed text are pure, in their own module; they are given on here for this file's callers
++export { describeScope, type ScopeLine, type ScopeView, signedApplicationText } from "@/lib/vault/link-text";
++
+ export const documentLinkPath = (token: string): string => `/d/${token}`;
+ 
+ /**
+@@ -68,103 +71,6 @@ export async function resolveDocumentLink(admin: SupabaseClient<Database>, token
+   };
+ }
+ 
+-// ---------------------------------------------------------------- an authorization's scope in words (ruling FR27)
+-
+-export type ScopeLine = { label: string; value: string };
+-export type ScopeView = { details: ScopeLine[]; figures: ScopeLine[] };
+-
+-const words = (value: unknown) =>
+-  Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v.trim() !== "") ? value.join(", ") : null;
+-const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
+-
+-// Each scope key the page can say, in the order it says them. A key that is not here cannot be said, so its box cannot be ticked.
+-// target_client_id is said by target_name, the receiving business's name as it was when the link was made (ruling FR28: the database
+-// checks it equals that client's name), and lender_ids by lender_names, one name per id (the database checks each is that lender's name,
+-// Task 18), so the page reads no other client and no lender. lender_names comes first, under its kind's own heading (LENDER_NAMES).
+-const DETAILS: [key: string, label: string, say: (value: unknown) => string | null][] = [
+-  ["data_classes", LINK_COPY.scopeDataClasses, words],
+-  ["lender_classes", LINK_COPY.scopeLenderClasses, words],
+-  ["pull_type", LINK_COPY.scopePull, (v) => (v === "soft" ? LINK_COPY.pullSoft : v === "hard" ? LINK_COPY.pullHard : null)],
+-  ["product", LINK_COPY.scopeProduct, text],
+-  ["issuer", LINK_COPY.scopeIssuer, text],
+-  ["target_name", LINK_COPY.scopeTarget, text],
+-  ["reports", LINK_COPY.scopeReports, (v) => (v === true ? LINK_COPY.yes : v === false ? LINK_COPY.no : null)],
+-];
+-// The attested figures (document_requests_attested_check), in whole cents.
+-const FIGURES: [key: string, label: string][] = [
+-  ["monthly_revenue_stated", LINK_COPY.figureMonthlyRevenue],
+-  ["annual_income_stated", LINK_COPY.figureAnnualIncome],
+-  ["monthly_debt_stated", LINK_COPY.figureMonthlyDebt],
+-];
+-const dollars = (cents: unknown) => (Number.isSafeInteger(cents) && (cents as number) >= 0 ? formatMoney(cents as number) : null);
+-
+-// The heading the lenders a box names are said under, per kind: what the client agrees each lender may do (the kinds that take
+-// lender_names, authorization_scope_keys).
+-const LENDER_NAMES: Partial<Record<AuthKind, string>> = {
+-  data_sharing: LINK_COPY.scopeLenderNames,
+-  credit_pull: LINK_COPY.scopeLenderNamesPull,
+-  application: LINK_COPY.scopeLenderNamesApplication,
+-};
+-
+-// FX-0 (C397): the fee consent's fee in one line, as authorization_scope_valid allows it: an amount in whole cents, or a percent in whole
+-// basis points (0 to 50%) of what it applies to; null when it is not one of the two in full.
+-const FEE_KEYS = ["fee_cents", "fee_bp", "fee_basis"];
+-function feeWords(scope: Record<string, unknown>): string | null {
+-  const after = LINK_COPY.feeAfterFunding;
+-  const { fee_cents: amount, fee_bp: bp, fee_basis: basis } = scope;
+-  if (amount !== undefined) return bp === undefined && basis === undefined && dollars(amount) !== null ? `${dollars(amount)}, ${after}` : null;
+-  const of = basis === "funded_amount" ? LINK_COPY.feeOfFunded : basis === "net_disbursed" ? LINK_COPY.feeOfNet : null;
+-  return of !== null && Number.isSafeInteger(bp) && (bp as number) >= 0 && (bp as number) <= 5000 ? `${(bp as number) / 100}% ${of}, ${after}` : null;
+-}
+-
+-// Every key of a request's scope in plain words, the attested figures as dollars; null (fail closed) when any key or value cannot be
+-// said in full, never a blank line. `kind` is the request's authorization kind: lender names are said under its heading, and only for
+-// a kind that has one.
+-export function describeScope(scope: unknown, kind: string | null = null): ScopeView | null {
+-  if (!isRecord(scope)) return null;
+-  const namesLabel = kind !== null && Object.hasOwn(LENDER_NAMES, kind) ? LENDER_NAMES[kind as AuthKind]! : null;
+-  const ids = scope.lender_ids;
+-  const namedIds = Array.isArray(ids) && ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0) && Array.isArray(scope.lender_names) && scope.lender_names.length === ids.length;
+-  const said = (key: string) =>
+-    key === "attested" ||
+-    DETAILS.some(([known]) => known === key) ||
+-    (key === "target_client_id" && Object.hasOwn(scope, "target_name")) ||
+-    (key === "lender_ids" && namedIds) ||
+-    (key === "lender_names" && namesLabel !== null) ||
+-    FEE_KEYS.includes(key);
+-  if (!Object.keys(scope).every(said)) return null;
+-  const details: ScopeLine[] = [];
+-  if (Object.hasOwn(scope, "lender_names")) {
+-    const names = words(scope.lender_names);
+-    if (names === null) return null;
+-    details.push({ label: namesLabel!, value: names });
+-  }
+-  for (const [key, label, say] of DETAILS) {
+-    if (!Object.hasOwn(scope, key)) continue;
+-    const value = say(scope[key]);
+-    if (value === null) return null;
+-    details.push({ label, value });
+-  }
+-  if (FEE_KEYS.some((key) => Object.hasOwn(scope, key))) {
+-    const fee = feeWords(scope);
+-    if (fee === null) return null;
+-    details.push({ label: LINK_COPY.scopeFee, value: fee });
+-  }
+-  const figures: ScopeLine[] = [];
+-  if (Object.hasOwn(scope, "attested")) {
+-    const attested = scope.attested;
+-    if (!isRecord(attested) || Object.keys(attested).length === 0) return null;
+-    if (Object.keys(attested).some((key) => !FIGURES.some(([known]) => known === key))) return null;
+-    for (const [key, label] of FIGURES) {
+-      if (!Object.hasOwn(attested, key)) continue;
+-      const value = dollars(attested[key]);
+-      if (value === null) return null;
+-      figures.push({ label, value });
+-    }
+-  }
+-  return { details, figures };
+-}
+-
+ // ---------------------------------------------------------------- the view
+ 
+ export type LinkDocument = { requestId: number; title: string; status: "needed" | "received" | "accepted" | "replace"; reason: string | null; plainText: boolean };
+@@ -339,7 +245,15 @@ export type PortalView = {
+   // and when the six numbers were confirmed, null while any waits. Null with no read statement or no deal. Optional only so a view built
+   // before it still types; portalView always sets it.
+   statements?: { months: string[]; firstMonth: string | null; lastMonth: string | null; confirmedAt: string | null } | null;
++  // C477 (Task F1-2j, funding spec §13.2, §13.5; a release condition): for each published offer the page shows (linkView's offers, by id),
++  // whether Trifecta's fee is billed if that offer funds, by deal_mark_funded's order: noFeeReason on the offer's facts, then no_fee_agreed
++  // when no fee consent in force names a fee; when billed, the terms the client agreed, as numbers, and when. Never the commission or the
++  // fee line (staff's, the money grant).
++  offerFees: OfferFee[];
+ };
++// The agreed fee: an amount in cents (bp and basis null), or a rate in basis points of what basis names (cents null); agreedAt a timestamp
++export type FeeTerms = { cents: number | null; bp: number | null; basis: "funded_amount" | "net_disbursed" | null; agreedAt: string };
++export type OfferFee = { offerId: number; billed: true; terms: FeeTerms } | { offerId: number; billed: false; reason: NoFeeReason };
+ type OnRecord = { status: "granted" | "revoked"; since: string } | null;
+ // Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
+ export type PortalFile = {
+@@ -378,6 +292,9 @@ type RawPortal = {
+   held?: string[]; // C463 (Task F1-2g, 20261109165647_funding_f1_vault_held.sql): the items the deal's vault holds
+   // C470 (20261110063821_funding_f1_portal_statements.sql; months: 20261110084637_funding_f1_followups_fix.sql)
+   statements?: { months?: string[]; first_month: string | null; last_month: string | null; confirmed_at: string | null } | null;
++  // C477 (Task F1-2j, 20261110142407_funding_f1_offer_fees.sql): each offer's no-fee facts, and the fee the client agreed
++  offer_fees?: { offer_id: number; submitted: boolean; sba: boolean; card: boolean; lender_bars_fee: boolean }[];
++  fee_terms?: { cents: number | null; bp: number | null; basis: FeeTerms["basis"]; agreed_at: string } | null;
+ };
+ 
+ type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
+@@ -468,27 +385,18 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
+     statements: raw?.statements
+       ? { months: raw.statements.months ?? [], firstMonth: raw.statements.first_month, lastMonth: raw.statements.last_month, confirmedAt: raw.statements.confirmed_at }
+       : null,
++    offerFees: offerFees(raw),
+   };
+ }
+ 
+-/**
+- * C441 (Task F1-2f, funding spec §12, §13.2, §13.4): the exact text step 5 shows, line by line, as the sign route keeps it with the
+- * signature (link_application_text): the application's own words as its PDF prints them (`document`: identity numbers only as their last 4),
+- * then each sign box step 5 shows (agreed now or on an earlier try, fix round 1 M1) in its published words and its scope in words when it
+- * has one, then the e-records box, What this means and the disclosure consentStep hashes, then the small print. Fix round 1 (C1): every
+- * line is split on its line breaks, as the PDF does (an answer typed on two lines), any other control character becomes a space, and blank
+- * lines go, so no answer's own characters ever stop the signature.
+- */
+-export function signedApplicationText(document: string[], boxes: { title: string; body: string; scope: ScopeView | null }[], disclosure: string[]): string[] {
+-  const lines = [
+-    ...document,
+-    ...boxes.flatMap((box) => [box.title, box.body, ...[...(box.scope?.details ?? []), ...(box.scope?.figures ?? [])].map((line) => `${line.label}: ${line.value}`)]),
+-    LINK_COPY.eRecords,
+-    LINK_COPY.eRecordsMore,
+-    ...disclosure,
+-    LINK_COPY.smallPrint,
+-  ];
+-  return lines.flatMap((text) => text.split(/\r\n|\r|\n/)).map((line) => line.replace(/\p{Cc}/gu, " ")).filter((line) => line.trim() !== "");
++// C477: each offer's fee, in deal_mark_funded's order; only the named fields are read, so nothing else a read carries reaches the page
++function offerFees(raw: RawPortal | null): OfferFee[] {
++  const t = raw?.fee_terms ?? null;
++  return (raw?.offer_fees ?? []).map((o) => {
++    const reason = noFeeReason({ submitted: o.submitted, sba: o.sba, card: o.card, lenderBarsFee: o.lender_bars_fee });
++    if (reason !== null || t === null) return { offerId: o.offer_id, billed: false, reason: reason ?? "no_fee_agreed" };
++    return { offerId: o.offer_id, billed: true, terms: { cents: t.cents, bp: t.bp, basis: t.basis, agreedAt: t.agreed_at } };
++  });
+ }
+ 
+ // The answers of steps 2 and 3, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers.
+diff --git a/supabase/migrations/20261110142407_funding_f1_offer_fees.sql b/supabase/migrations/20261110142407_funding_f1_offer_fees.sql
+new file mode 100644
+index 00000000..1adafb44
+--- /dev/null
++++ b/supabase/migrations/20261110142407_funding_f1_offer_fees.sql
+@@ -0,0 +1,333 @@
++-- Task F1-2j (ruling EN758; EN756, EN757; carries C477, C480, C481), lane 1's last F-1 follow-ups. The committed migrations stay as they
++-- are; each re-created function starts from its newest body, every guard, its security mode, search_path '' and grants kept.
++--  * C477 (a release condition; funding spec §13.2, §13.5): public.link_portal_view, re-created from its newest body
++--    (20261110084637_funding_f1_followups_fix.sql), gives what the portal's offer card needs to write the fee line without guessing:
++--      - offer_fees: per published offer the client sees, deal_mark_funded's no-fee facts (submitted, SBA, card product, the lender bars a
++--        client fee), read as deal_mark_funded (20261107020142_funding_fx0_fixes.sql) reads them for that offer's lender and product;
++--      - fee_terms: the fee the client agreed (the newest fee consent in force for the deal's contact) as numbers, cents or basis points
++--        with their basis, and when it was agreed; null when none names a fee.
++--    The no-fee order is noFeeReason's (src/lib/funding/money.ts), applied in portalView. Never the commission, the fee line, another
++--    contact's or another client's terms. Still the service role's only.
++--  * C480 (task-f1-8-review.md M3, the lane 1 part): public.client_message_approve, re-created from its newest body
++--    (20261109174008_funding_f1_vault_held_fix.sql): a Remind sent with the stip email for keys the link asks only as the catalogue's
++--    requests (F1-2i's "Photo ID, owner 2 of 2" while a lender's condition of the key is still Requested) goes as the documents email,
++--    the template of the open request's kind, instead of being refused with FN010.
++--  * C481 (EN757; Renan: remove the state deadline cards): the hourly state-deadlines job is unscheduled, so
++--    private.state_deadline_alerts makes no more alerts or tasks. The function, the deadline tables, their rows and the audit history
++--    stay; markDeadlineDone and setDeadlineSkip and their RPCs stay until lane 2 stops calling them.
++
++create or replace function public.link_portal_view(p_client_id bigint, p_token_hash bytea) returns jsonb
++language plpgsql stable security definer set search_path = ''
++as $$
++declare
++  v_link public.document_links := private.document_link_by_token(p_client_id, p_token_hash);
++  v_deal public.opportunities;
++  v_broker public.broker_profiles;
++  v_hub boolean;
++  v_file jsonb;
++  v_applications jsonb := '[]';
++  v_held text[] := '{}';
++  v_statements jsonb; -- C470
++  v_fee_terms jsonb; -- C477
++begin
++  if v_link.id is null then
++    return null;
++  end if;
++  v_hub := private.client_has_module(p_client_id, 'lender_hub');
++  select * into v_broker from public.broker_profiles b where b.client_id = p_client_id;
++  -- the deal only while it is still the link's contact's (as the link's offers, final review M1)
++  select * into v_deal from public.opportunities o
++  where o.client_id = p_client_id and o.id = v_link.opportunity_id and o.contact_id = v_link.contact_id;
++  if v_deal.id is not null then
++    v_held := private.funding_items_held(p_client_id, v_deal.id); -- F1-2g (C463)
++    select jsonb_build_object(
++      'pipeline', p.key,
++      'stage', (select jsonb_build_object('key', s.key, 'kind', s.kind) from public.pipeline_stages s where s.client_id = p_client_id and s.id = v_deal.stage_id),
++      'stage_order', coalesce((select jsonb_agg(jsonb_build_object('key', s.key, 'kind', s.kind) order by s.position, s.id)
++                               from public.pipeline_stages s where s.client_id = p_client_id and s.pipeline_id = v_deal.pipeline_id), '[]'),
++      'status', v_deal.status,
++      'accepted', v_hub and exists (select 1 from public.submissions u
++                                    where u.client_id = p_client_id and u.opportunity_id = v_deal.id and u.status in ('accepted', 'funded')),
++      'accepted_lender', case when v_hub then
++        (select private.link_lender_name(p_client_id, v_link.contact_id, u.lender_id) from public.submissions u
++         where u.client_id = p_client_id and u.opportunity_id = v_deal.id and u.status in ('accepted', 'funded') order by u.id desc limit 1) end,
++      'sent', case when v_hub then
++        (select count(*) from public.submissions u where u.client_id = p_client_id and u.opportunity_id = v_deal.id and u.submitted_at is not null) else 0 end,
++      'first_sent_at', case when v_hub then
++        (select min(u.submitted_at) from public.submissions u where u.client_id = p_client_id and u.opportunity_id = v_deal.id) end,
++      -- the application request signed by the applicant (F1-2d: only their own signature ends the link's step)
++      'signed_at', (select min(r.signed_at) from public.signing_requests r
++                    where r.client_id = p_client_id and r.opportunity_id = v_deal.id and r.contact_id = v_link.contact_id
++                      and r.purpose = 'funding_application' and r.status = 'signed'
++                      and exists (select 1 from public.signing_signers g where g.request_id = r.id and g.contact_id = r.contact_id and g.status = 'signed')),
++      -- every item the link asks (documents, conditions, permissions; as the deal page counts them) accepted, or held by the deal's vault
++      -- (F1-2g; fix round 1, I1: never a lender's condition): when the last one was
++      'items_accepted_at', (select max(q.updated_at) from public.document_requests q
++                            where q.client_id = p_client_id and q.link_id = v_link.id and q.kind in ('document', 'stip', 'authorization')
++                              and private.funding_stip_asked(p_client_id, q.stip_id) -- C442
++                            having count(*) > 0 and bool_and(q.status in ('accepted', 'done') or (q.stip_id is null and coalesce(q.item_key = any (v_held), false)))),
++      'funded_on', case when v_deal.custom ->> 'funded_on' ~ '^\d{4}-\d{2}-\d{2}$' then v_deal.custom ->> 'funded_on' end)
++    into v_file
++    from public.pipelines p where p.client_id = p_client_id and p.id = v_deal.pipeline_id;
++    -- C441: each application the applicant signed (signed_at's rule), with the exact text kept at sign, or null for one signed before
++    v_applications := coalesce((select jsonb_agg(jsonb_build_object('request_id', r.id, 'signed_at', r.signed_at, 'text', to_jsonb(t.lines))
++                                                 order by r.signed_at, r.id)
++                                from public.signing_requests r
++                                left join private.funding_application_texts t on t.client_id = r.client_id and t.request_id = r.id
++                                where r.client_id = p_client_id and r.opportunity_id = v_deal.id and r.contact_id = v_link.contact_id
++                                  and r.purpose = 'funding_application' and r.status = 'signed'
++                                  and exists (select 1 from public.signing_signers g where g.request_id = r.id and g.contact_id = r.contact_id and g.status = 'signed')),
++                               '[]');
++    -- C470: the statements line's facts, months and a date only (never a number): the first and last of the newest 3 months read (the
++    -- months the six numbers are worked out over), and when the six were confirmed, only while all six are confirmed since the newest read
++    -- was saved or discarded (Funding HQ's rule, figuresWaitingFrom), so the portal never says the team confirmed what staff see waiting
++    -- fix round 1 (M3): the months as a list, oldest first, and a first and last month only when they run without a gap (never a range
++    -- over a month not read)
++    select jsonb_build_object('months', jsonb_agg(to_char(m.month, 'YYYY-MM') order by m.month),
++                              'first_month', case when private.months_apart(min(m.month), max(m.month)) = count(*) - 1 then to_char(min(m.month), 'YYYY-MM') end,
++                              'last_month', case when private.months_apart(min(m.month), max(m.month)) = count(*) - 1 then to_char(max(m.month), 'YYYY-MM') end,
++                              'confirmed_at', (select max(f.confirmed_at) from public.statement_figures f
++                                               where f.client_id = p_client_id and f.opportunity_id = v_deal.id
++                                               having count(*) filter (where f.confirmed_at >= (select max(case r.status when 'read' then r.read_at else r.discarded_at end)
++                                                                                                  from public.statement_reads r
++                                                                                                  where r.client_id = p_client_id and r.opportunity_id = v_deal.id
++                                                                                                    and r.status in ('read', 'discarded'))) = 6))
++    into v_statements
++    from (select distinct date_trunc('month', p.period_end)::date as month -- the month a statement ends in (M4), as a date
++          from public.statement_periods p
++          join public.statement_reads r on r.client_id = p.client_id and r.id = p.read_id
++          where p.client_id = p_client_id and p.opportunity_id = v_deal.id and r.opportunity_id = v_deal.id and r.status = 'read'
++          order by 1 desc limit 3) m
++    having count(*) > 0;
++    -- C477 (Task F1-2j): the fee the client agreed, as deal_mark_funded reads it: the newest fee consent in force for the deal's contact,
++    -- an amount in cents or basis points with what they apply to (the fee line's own default basis), and when it was agreed; null when
++    -- none names a fee (no_fee_agreed)
++    select case when a.scope ? 'fee_cents' or a.scope ? 'fee_bp' then
++             jsonb_build_object('cents', (a.scope ->> 'fee_cents')::bigint, 'bp', (a.scope ->> 'fee_bp')::int,
++                                'basis', case when a.scope ? 'fee_bp' then coalesce(a.scope ->> 'fee_basis', 'net_disbursed') end,
++                                'agreed_at', a.captured_at) end
++    into v_fee_terms
++    from public.authorizations a
++    where a.client_id = p_client_id and a.id = private.authorization_in_force(p_client_id, v_deal.contact_id, 'fee_terms', '{}'::jsonb);
++  end if;
++
++  return jsonb_build_object(
++    'pack', (select c.pack_key from public.clients c where c.id = p_client_id),
++    -- C430: the two choices the preferences page saves, as on record (the newest row of each), so the form shows them
++    'consents', jsonb_build_object(
++      'email_marketing', (select jsonb_build_object('status', k.status, 'since', k.captured_at) from public.consents k
++                          where k.client_id = p_client_id and k.contact_id = v_link.contact_id and k.channel = 'email' and k.purpose = 'marketing'
++                          order by k.captured_at desc, k.id desc limit 1),
++      'texts', (select jsonb_build_object('status', k.status, 'since', k.captured_at) from public.consents k
++                where k.client_id = p_client_id and k.contact_id = v_link.contact_id and k.channel = 'sms' and k.purpose = 'transactional'
++                order by k.captured_at desc, k.id desc limit 1)),
++    -- the deal owner's name (never their sign-in address), the broker profile's phone and email, the business hours (§17.6 R7)
++    'specialist', jsonb_build_object(
++      'name', case when v_deal.id is not null then
++        (select left(nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''), 200) from auth.users u where u.id = v_deal.owner_user_id) end,
++      'phone', v_broker.phone,
++      'email', v_broker.email,
++      'hours', coalesce((select jsonb_agg(jsonb_build_object('weekday', h.weekday, 'opens', to_char(h.opens, 'HH24:MI'), 'closes', to_char(h.closes, 'HH24:MI'))
++                                          order by h.weekday, h.opens)
++                         from public.client_business_hours h where h.client_id = p_client_id), '[]')),
++    'logo_url', (select s.logo_url from public.payment_settings s where s.client_id = p_client_id and s.logo_url ~ '^https://\S+$'), -- as /b/ shows it
++    'privacy_url', case when v_broker.privacy_policy_url ~* '^https?://\S+$' then v_broker.privacy_policy_url end,
++    'file', v_file,
++    -- (g) each document or condition the link asks: its key, its due date, and the lender that asked, named only once authorized
++    'items', coalesce((select jsonb_agg(jsonb_build_object(
++                                -- fix round 1 (M1): the earliest due date of the request's condition and of the conditions sharing it that
++                                -- still wait (C474)
++                                'request_id', q.id, 'item_key', q.item_key,
++                                'due_on', least(st.due_on, (select min(x.due_on) from public.submission_stips x
++                                                            where x.client_id = q.client_id and x.shared_request_id = q.id and x.status = 'asked_of_client'
++                                                              and private.funding_stip_asked(x.client_id, x.id))),
++                                'lender', case when v_hub then private.link_lender_name(p_client_id, v_link.contact_id, u.lender_id) end,
++                                'from_lender', u.id is not null)
++                              order by q.position, q.id)
++                       from public.document_requests q
++                       left join public.submission_stips st on st.client_id = q.client_id and st.id = q.stip_id
++                       left join public.submissions u on u.client_id = st.client_id and u.id = st.submission_id
++                       where q.client_id = p_client_id and q.link_id = v_link.id and q.kind in ('document', 'stip')
++                         and private.funding_stip_asked(p_client_id, q.stip_id)), '[]'), -- C442
++    -- (h) each permission given on the link: when the contact agreed, and the version of the text agreed; C440: when it stopped (null while in
++    -- force), by private.authorization_in_force's rule: the first revocation naming it, or of its kind for that contact captured after it
++    'signed', coalesce((select jsonb_agg(jsonb_build_object('request_id', q.id, 'agreed_at', a.captured_at, 'version', t.version,
++                                                            'stopped_at', (select min(r.captured_at) from public.authorizations r
++                                                                           where r.client_id = a.client_id and r.status = 'revoked'
++                                                                             and (r.revokes_id = a.id
++                                                                                  or (r.contact_id = a.contact_id and r.kind = a.kind
++                                                                                      and r.captured_at > a.captured_at))))
++                                         order by q.position, q.id)
++                        from public.document_requests q
++                        join public.authorizations a on a.client_id = q.client_id and a.id = q.authorization_id
++                                                     and a.contact_id = v_link.contact_id and a.status = 'granted'
++                        join public.authorization_texts t on t.client_id = a.client_id and t.id = a.text_id
++                        where q.client_id = p_client_id and q.link_id = v_link.id and q.kind = 'authorization' and q.status = 'done'), '[]'),
++    'applications', v_applications,
++    'held', to_jsonb(v_held), -- F1-2g (C463): the items the deal's vault holds, never a file or a value
++    'statements', v_statements, -- C470: null with no read statement, or once the deal is no longer the link contact's
++    -- C477 (Task F1-2j, funding spec §13.2, §13.5): per published offer the client sees (as linkView's offers: the deal still the link
++    -- contact's, the lender hub on, the offer's submission not declined or withdrawn), deal_mark_funded's no-fee facts for that offer if
++    -- it funds: submitted (an offer is always a submission's), SBA and card product (the offer's product, or the deal's own flags), and
++    -- whether every active agreement of its lender bars a client fee (not stated does not bar it). Never the commission or the fee line.
++    'offer_fees', case when v_hub and v_deal.id is not null then
++      coalesce((select jsonb_agg(jsonb_build_object(
++                         'offer_id', f.id,
++                         'submitted', true,
++                         'sba', u.product = 'SBA' or coalesce(v_deal.custom -> 'sba_deal' = 'true'::jsonb, false),
++                         'card', u.product in ('Business credit card', '0% card') or coalesce(v_deal.custom -> 'card_product' = 'true'::jsonb, false),
++                         'lender_bars_fee', (select coalesce(bool_and(a.extra_client_fee_allowed is false), false) from public.lender_agreements a
++                                             where a.client_id = p_client_id and a.lender_id = u.lender_id and a.status = 'active'))
++                       order by f.id)
++                from public.offers f
++                join public.submissions u on u.client_id = f.client_id and u.id = f.submission_id
++                where f.client_id = p_client_id and f.opportunity_id = v_deal.id and f.published_at is not null
++                  and u.status not in ('declined', 'withdrawn')), '[]')
++      else '[]' end,
++    'fee_terms', v_fee_terms); -- C477: null with no fee agreed, or once the deal is no longer the link contact's
++end;
++$$;
++revoke execute on function public.link_portal_view(bigint, bytea) from public, anon, authenticated;
++grant execute on function public.link_portal_view(bigint, bytea) to service_role;
++
++create or replace function public.client_message_approve(p_opportunity_id bigint, p_template text, p_values jsonb, p_item_keys text[], p_reminders boolean)
++returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_deal public.opportunities;
++  v_keys text[] := coalesce(p_item_keys, '{}');
++  v_values jsonb := coalesce(p_values, '{}');
++  v_reminders boolean := coalesce(p_reminders, false);
++  v_approved timestamptz := clock_timestamp();
++  v_link_id bigint;
++  v_ids bigint[];
++  v_template text := p_template; -- C480: the template the message goes with
++begin
++  select * into v_deal from public.opportunities o where o.id = p_opportunity_id;
++  perform private.require_client_access(v_deal.client_id); -- null (no such deal) is refused like a client out of reach
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  if not exists (select 1 from public.clients c where c.id = v_deal.client_id and c.pack_key = 'funding') then
++    raise exception 'Messages to clients are for deals of clients on the funding pack.' using errcode = '22023';
++  end if;
++  perform private.require_module(v_deal.client_id, 'lender_hub');
++  if p_template in ('application_continue', 'link_new') then
++    raise exception 'The system sends this message itself.' using errcode = '22023';
++  end if;
++  if p_template is null or p_template not in ('documents_missing', 'stip_requested', 'offer_ready', 'application_ready', 'status_update') then
++    raise exception 'not a message staff approve' using errcode = '22023';
++  end if;
++  if v_reminders and p_template not in ('documents_missing', 'stip_requested', 'application_ready') then
++    raise exception 'Reminders go only with documents, a lender''s item or the application.' using errcode = '22023';
++  end if;
++  if jsonb_typeof(v_values) is distinct from 'object' then
++    raise exception 'values are an object' using errcode = '22023';
++  end if;
++  if not (v_keys <@ private.funding_item_keys()) or cardinality(v_keys) > 20 or array_position(v_keys, null) is not null
++     or (p_template = 'stip_requested' and cardinality(v_keys) = 0)
++     or (p_template not in ('documents_missing', 'stip_requested') and cardinality(v_keys) > 0) then
++    raise exception 'Choose the items this message asks for.' using errcode = '22023';
++  end if;
++  if v_deal.contact_id is null then
++    raise exception 'Add a contact to this deal first.' using errcode = '22023';
++  end if;
++  -- fix round 1 (I2): nothing more goes to the client of a closed deal (the send would skip it, DEAL_CLOSED)
++  if v_deal.status is distinct from 'open' then
++    raise exception 'This deal is closed: nothing more goes to the client.' using errcode = '22023';
++  end if;
++  if p_template <> 'status_update' then
++    -- C480 (Task F1-2j, task-f1-8-review.md M3): a lender's item reminded with the stip email whose keys no open link asks as a lender's
++    -- item still waiting, while an open link asks them as the catalogue's requests that wait (F1-2i's "Photo ID, owner 2 of 2" beside a
++    -- condition of the key still Requested), goes with the template of that open request's kind: the documents email, which lists them.
++    -- Every other case is as before (a key no open link asks is still FN010).
++    if p_template = 'stip_requested'
++       and not exists (select 1 from public.document_links l
++                       where l.client_id = v_deal.client_id and l.opportunity_id = v_deal.id and l.contact_id = v_deal.contact_id
++                         and l.revoked_at is null and l.expires_at > now() and (l.issued_at is not null or l.created_at > now() - interval '1 minute')
++                         and private.client_message_link_asks(l.client_id, l.id, 'stip_requested', v_keys)
++                         and private.client_message_link_waits(l.client_id, l.id, 'stip_requested', v_keys))
++       and exists (select 1 from public.document_links l
++                   where l.client_id = v_deal.client_id and l.opportunity_id = v_deal.id and l.contact_id = v_deal.contact_id
++                     and l.revoked_at is null and l.expires_at > now() and (l.issued_at is not null or l.created_at > now() - interval '1 minute')
++                     and private.client_message_link_asks(l.client_id, l.id, 'documents_missing', v_keys)
++                     and private.client_message_link_waits(l.client_id, l.id, 'documents_missing', v_keys)) then
++      v_template := 'documents_missing';
++    end if;
++    -- the deal's open links for its contact, as stip_ask_client and offer_publish find them (EN154: issued, or made in the last minute), newest
++    -- first; fix round 1 (I2): the newest that asks for what the message names (the items the send reads), not just the newest
++    select l.id into v_link_id
++    from public.document_links l
++    where l.client_id = v_deal.client_id and l.opportunity_id = v_deal.id and l.contact_id = v_deal.contact_id
++      and l.revoked_at is null and l.expires_at > now() and (l.issued_at is not null or l.created_at > now() - interval '1 minute')
++      and case v_template
++            when 'offer_ready' then true
++            when 'application_ready' then exists (select 1 from public.document_requests r
++                                                  where r.client_id = l.client_id and r.link_id = l.id and r.kind = 'application' and r.status <> 'done')
++            else private.client_message_link_asks(l.client_id, l.id, v_template, v_keys)
++                 -- fix round 2 (RR-M3): "every item" goes where an item still waits; items named keep the newest link that asks them
++                 and (cardinality(v_keys) > 0 or private.client_message_link_waits(l.client_id, l.id, v_template, v_keys)) end
++    order by l.created_at desc, l.id desc
++    limit 1;
++    if v_link_id is null then
++      if not exists (select 1 from public.document_links l
++                     where l.client_id = v_deal.client_id and l.opportunity_id = v_deal.id and l.contact_id = v_deal.contact_id
++                       and l.revoked_at is null and l.expires_at > now() and (l.issued_at is not null or l.created_at > now() - interval '1 minute')) then
++        raise exception 'This deal has no open link for its contact. Make one first.' using errcode = '22023';
++      elsif v_template = 'application_ready' then
++        raise exception 'This deal''s link has no application to sign.' using errcode = '22023';
++      -- fix round 2 (RR-M3): "every item", and links ask for items but none of them waits any more
++      elsif cardinality(v_keys) = 0
++            and exists (select 1 from public.document_links l
++                        where l.client_id = v_deal.client_id and l.opportunity_id = v_deal.id and l.contact_id = v_deal.contact_id
++                          and l.revoked_at is null and l.expires_at > now() and (l.issued_at is not null or l.created_at > now() - interval '1 minute')
++                          and private.client_message_link_asks(l.client_id, l.id, v_template, v_keys)) then
++        raise exception 'We already have everything this message asks for.' using errcode = '22023';
++      end if;
++      raise exception 'No open link of this deal asks for these items. Ask for them on the client''s link first.' using errcode = 'FN010';
++    end if;
++    -- a message whose every item the client already sent would skip itself at once (RECEIVED): the member is told now; F1-2g fix round 1
++    -- (M3): in plain words, whoever sent it (staff may hold it in the vault)
++    if v_template in ('documents_missing', 'stip_requested')
++       and not private.client_message_link_waits(v_deal.client_id, v_link_id, v_template, v_keys) then
++      raise exception 'We already have everything this message asks for.' using errcode = '22023';
++    end if;
++  end if;
++  if p_template = 'offer_ready'
++     and not exists (select 1 from public.offers f
++                     join public.submissions u on u.client_id = f.client_id and u.id = f.submission_id
++                     where f.client_id = v_deal.client_id and f.opportunity_id = v_deal.id and f.published_at is not null
++                       and u.status not in ('declined', 'withdrawn')) then
++    raise exception 'Publish the offer first.' using errcode = '22023';
++  end if;
++
++  with made as (
++    insert into public.client_messages (client_id, contact_id, opportunity_id, template, content_class, "values", fallback_title, assignee_user_id, due_at,
++                                        approval, approved_by, approved_at, link_id, item_keys)
++    select v_deal.client_id, v_deal.contact_id, v_deal.id, v_template,
++           case v_template when 'stip_requested' then 'stip' when 'documents_missing' then 'document' when 'application_ready' then 'document' else 'status' end,
++           v_values - array['business', 'first_name', 'link', 'missing', 'total', 'stip', 'count'],
++           'Send the client: ' || case v_template when 'documents_missing' then 'Documents still missing' when 'stip_requested' then 'One more item'
++                                                  when 'offer_ready' then 'Your offer is ready to review'
++                                                  when 'application_ready' then 'Your application is ready to sign' else 'An update on your file' end,
++           -- the deal owner while they work on the client, else the member who approved
++           case when v_deal.client_id in (select private.client_ids_of(v_deal.owner_user_id)) then v_deal.owner_user_id else (select auth.uid()) end,
++           now() + d.n * interval '1 day', 'person', (select auth.uid()), v_approved, v_link_id, v_keys
++    from unnest(case when v_reminders then array[0, 1, 3, 7] else array[0] end) d (n)
++    returning id
++  )
++  select array_agg(made.id order by made.id) into v_ids from made;
++  perform private.audit((select c.agency_id from public.clients c where c.id = v_deal.client_id), v_deal.client_id, 'funding.message_approve', 'opportunity',
++                        v_deal.id::text, null,
++                        jsonb_build_object('template', v_template, 'item_keys', to_jsonb(v_keys), 'reminders', v_reminders, 'messages', to_jsonb(v_ids)),
++                        (select auth.uid()));
++  return v_ids[1];
++end;
++$$;
++revoke execute on function public.client_message_approve(bigint, text, jsonb, text[], boolean) from public, anon, authenticated, service_role;
++grant execute on function public.client_message_approve(bigint, text, jsonb, text[], boolean) to authenticated;
++
++-- ---------------------------------------------------------------- C481: the state deadlines stop reminding
++
++select cron.unschedule('state-deadlines');
+diff --git a/supabase/tests/funding_f1_offer_fees.test.sql b/supabase/tests/funding_f1_offer_fees.test.sql
+new file mode 100644
+index 00000000..8d05a865
+--- /dev/null
++++ b/supabase/tests/funding_f1_offer_fees.test.sql
+@@ -0,0 +1,191 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(23);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
++-- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task F1-2j (ruling EN758; C477, a release condition; funding spec §13.2, §13.5): link_portal_view gives, per published offer the portal
++-- shows, deal_mark_funded's no-fee facts (submitted, SBA, card product, the lender bars the fee), and once for the file the fee terms the
++-- client agreed (the newest fee consent in force for the deal's contact) as numbers with the date agreed; never the commission, the fee
++-- line or another client's or contact's terms.
++-- Fixtures (superuser; rolled back at the end): clients A and B (funding, an internal plan: the lender hub). Each deal has its own contact
++-- and one link (token "fees-<deal>"). A's lenders: Harbor (its agreement allows a client fee), Bayview (bars it), Cove (not stated), Delta
++-- (no agreement), Eagle (one agreement allows, one bars), Fern (bars, but that agreement ended). Main's offers: one from each lender for a
++-- Term loan, then Harbor's SBA, Business credit card and 0% card; Harbor's unpublished Line of credit and Bayview's declined Equipment
++-- offer are not the client's to see.
++insert into agencies (name) values ('agency-1');
++insert into clients (agency_id, name, pack_key, timezone) select id, v.n, 'funding', 'America/Chicago' from agencies, (values ('A'), ('B')) v (n);
++insert into client_plans (client_id, internal) select id, true from clients on conflict (client_id) do update set internal = true;
++insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'submitted', 'Submitted', 70, 'open' from pipelines;
++insert into authorization_texts (client_id, kind, title, body, body_sha256)
++  select id, 'fee_terms', 'Our fee', 'Text of our fee', sha256(convert_to('Text of our fee', 'UTF8')) from clients;
++
++create function pg_temp.c(p_name text) returns bigint language sql stable as $$ select id from public.clients where name = p_name $$;
++-- a deal of the client with its own contact and one link
++create function pg_temp.deal(p_client text, p_name text, p_custom jsonb) returns bigint language plpgsql as $$
++declare
++  v_contact bigint;
++  v_deal bigint;
++begin
++  insert into public.contacts (client_id, first_name, email) values (pg_temp.c(p_client), p_name, lower(p_name) || '@example.test') returning id into v_contact;
++  insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, name, custom)
++  select s.client_id, s.pipeline_id, s.id, v_contact, p_name, p_custom from public.pipeline_stages s where s.client_id = pg_temp.c(p_client)
++  returning id into v_deal;
++  insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at)
++  values (pg_temp.c(p_client), v_contact, v_deal, sha256(convert_to('fees-' || p_name, 'UTF8')), now() + interval '14 days', now());
++  return v_deal;
++end $$;
++-- a fee consent the deal's contact gave at p_at
++create function pg_temp.consent(p_deal text, p_scope jsonb, p_at timestamptz) returns bigint language sql as $$
++  insert into public.authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select o.client_id, o.contact_id, 'fee_terms', t.id, t.body_sha256, 'granted', p_scope, p_at
++  from public.opportunities o join public.authorization_texts t on t.client_id = o.client_id where o.name = p_deal
++  returning id
++$$;
++-- a lender of A, with one agreement per value of extra_client_fee_allowed given (null: not stated)
++create function pg_temp.lender(p_name text, p_allows boolean[]) returns void language plpgsql as $$
++declare
++  v_lender bigint;
++begin
++  insert into public.lenders (client_id, name, class, status) values (pg_temp.c('A'), p_name, 'term', 'active') returning id into v_lender;
++  insert into public.lender_agreements (client_id, lender_id, extra_client_fee_allowed) select pg_temp.c('A'), v_lender, a from unnest(p_allows) a;
++end $$;
++-- an offer on the deal from the lender: a submission of the product at the status, its offer published unless told otherwise
++create function pg_temp.offer(p_deal text, p_lender text, p_product text, p_status text default 'offer', p_published boolean default true)
++returns bigint language plpgsql as $$
++declare
++  v_submission bigint;
++  v_offer bigint;
++begin
++  insert into public.submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
++  select o.client_id, o.id, l.id, p_product, p_status, now() - interval '3 days', '{}'
++  from public.opportunities o join public.lenders l on l.client_id = o.client_id and l.name = p_lender where o.name = p_deal
++  returning id into v_submission;
++  insert into public.offers (client_id, submission_id, opportunity_id, amount_cents, published_at)
++  select s.client_id, s.id, s.opportunity_id, 6000000, case when p_published then now() end from public.submissions s where s.id = v_submission
++  returning id into v_offer;
++  return v_offer;
++end $$;
++create function pg_temp.view(p_deal text) returns jsonb language sql stable as $$
++  select public.link_portal_view(o.client_id, sha256(convert_to('fees-' || p_deal, 'UTF8'))) from public.opportunities o where o.name = p_deal
++$$;
++-- the view's offer facts, one line per offer: "<lender> <product>: submitted sba card bars"
++create function pg_temp.fees(p_deal text) returns text language sql stable as $$
++  select string_agg(l.name || ' ' || u.product || ': ' || concat_ws(' ', x ->> 'submitted', x ->> 'sba', x ->> 'card', x ->> 'lender_bars_fee'), ' | ' order by n)
++  from jsonb_array_elements(pg_temp.view(p_deal) -> 'offer_fees') with ordinality e (x, n)
++  join public.offers f on f.id = (x ->> 'offer_id')::bigint
++  join public.submissions u on u.id = f.submission_id
++  join public.lenders l on l.id = u.lender_id
++$$;
++-- every number anywhere in the view
++create function pg_temp.numbers(p_deal text) returns jsonb language sql stable as $$
++  select jsonb_path_query_array(pg_temp.view(p_deal), 'lax $.** ? (@.type() == "number")')
++$$;
++grant execute on all functions in schema pg_temp to service_role;
++
++select pg_temp.lender(n, a) from (values ('Harbor', array[true]), ('Bayview', array[false]), ('Cove', array[null::boolean]), ('Delta', '{}'::boolean[]),
++                                          ('Eagle', array[true, false]), ('Fern', array[false])) v (n, a);
++update lender_agreements set status = 'ended' where lender_id = (select id from lenders where name = 'Fern');
++select pg_temp.deal('A', d, c::jsonb) from (values ('Main', '{"product": "Term loan"}'), ('Flags', '{"product": "Term loan", "sba_deal": true, "card_product": true}'),
++                                                   ('Fixed', '{}'), ('Net', '{}'), ('Revoked', '{}'), ('Legacy', '{}'), ('None', '{}'), ('Moved', '{}')) v (d, c);
++select pg_temp.deal('B', 'Other', '{}');
++select pg_temp.offer('Main', l, 'Term loan') from unnest(array['Harbor', 'Bayview', 'Cove', 'Delta', 'Eagle', 'Fern']) l;
++select pg_temp.offer('Main', 'Harbor', p) from unnest(array['SBA', 'Business credit card', '0% card']) p;
++select pg_temp.offer('Main', 'Harbor', 'Line of credit', 'offer', false);
++select pg_temp.offer('Main', 'Bayview', 'Equipment');
++update submissions set status = 'declined', decline_code = 'other' where product = 'Equipment';
++select pg_temp.offer(d, 'Harbor', 'Term loan') from unnest(array['Flags', 'Fixed', 'Net', 'Revoked', 'Legacy', 'None', 'Moved']) d;
++
++-- the fee consents: Main a rate of the amount funded; Fixed a rate, then an amount (the newest wins); Net a rate of the net disbursed;
++-- Revoked one stopped since; Legacy one that names no fee (before FX-0); None none. Another contact of A, and B's client, each agreed a fee.
++select pg_temp.consent('Main', '{"fee_bp": 300, "fee_basis": "funded_amount"}', '2026-10-30 14:00:00+00');
++select pg_temp.consent('Fixed', '{"fee_bp": 500, "fee_basis": "net_disbursed"}', '2026-10-01 10:00:00+00');
++select pg_temp.consent('Fixed', '{"fee_cents": 150000}', '2026-10-02 10:00:00+00');
++select pg_temp.consent('Net', '{"fee_bp": 250, "fee_basis": "net_disbursed"}', '2026-10-03 10:00:00+00');
++select pg_temp.consent('Revoked', '{"fee_bp": 300, "fee_basis": "net_disbursed"}', '2026-10-04 10:00:00+00');
++insert into authorizations (client_id, contact_id, kind, status, revokes_id, scope, captured_at)
++  select a.client_id, a.contact_id, 'fee_terms', 'revoked', a.id, '{}', '2026-10-05 10:00:00+00'
++  from authorizations a join contacts k on k.id = a.contact_id where k.first_name = 'Revoked';
++select pg_temp.consent('Legacy', '{}', '2026-10-06 10:00:00+00');
++select pg_temp.consent('Other', '{"fee_cents": 5550000}', '2026-10-07 10:00:00+00');
++insert into contacts (client_id, first_name) values (pg_temp.c('A'), 'Stranger');
++insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope, captured_at)
++  select k.client_id, k.id, 'fee_terms', t.id, t.body_sha256, 'granted', '{"fee_cents": 7770000}', '2026-10-08 10:00:00+00'
++  from contacts k join authorization_texts t on t.client_id = k.client_id where k.first_name = 'Stranger';
++-- Main's money rows staff see: a commission rule, an expected commission and a fee line (each a figure the client must never get)
++insert into lender_commission_rules (client_id, agreement_id, rate_bp, basis)
++  select a.client_id, a.id, 4321, 'funded_amount' from lender_agreements a join lenders l on l.id = a.lender_id where l.name = 'Harbor';
++insert into commissions (client_id, opportunity_id, lender_id, rate_bp, basis, expected_cents)
++  select o.client_id, o.id, l.id, 4321, 'funded_amount', 6543210 from opportunities o, lenders l where o.name = 'Main' and l.name = 'Harbor';
++insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp, fixed_cents, basis)
++  select client_id, id, 6000000, null, 8765432, 'net_disbursed' from opportunities where name = 'Main';
++-- Moved: another contact of A holds the deal now; the link is still its first contact's
++update opportunities set contact_id = (select id from contacts where first_name = 'Stranger') where name = 'Moved';
++
++set local role service_role;
++
++-- ---------------------------------------------------------------- (a) each offer's no-fee facts, as deal_mark_funded reads them
++
++select is(pg_temp.fees('Main'),
++  'Harbor Term loan: true false false false | Bayview Term loan: true false false true | Cove Term loan: true false false false | '
++  'Delta Term loan: true false false false | Eagle Term loan: true false false false | Fern Term loan: true false false false | '
++  'Harbor SBA: true true false false | Harbor Business credit card: true false true false | Harbor 0% card: true false true false',
++  'Main: one line per offer the client sees, oldest first; an unpublished offer and a declined submission''s are not there');
++select is((pg_temp.view('Main') -> 'offer_fees' -> 1 ->> 'lender_bars_fee')::boolean, true, '... a lender whose agreement bars a client fee bars it');
++select is(array[(pg_temp.view('Main') -> 'offer_fees' -> 2 ->> 'lender_bars_fee')::boolean, (pg_temp.view('Main') -> 'offer_fees' -> 3 ->> 'lender_bars_fee')::boolean],
++  array[false, false], '... an agreement that does not state it, or no agreement, does not bar it');
++select is((pg_temp.view('Main') -> 'offer_fees' -> 4 ->> 'lender_bars_fee')::boolean, false, '... nor an agreement that bars it beside an active one that allows it');
++select is((pg_temp.view('Main') -> 'offer_fees' -> 5 ->> 'lender_bars_fee')::boolean, false, '... nor an agreement that ended');
++select is(pg_temp.view('Main') -> 'offer_fees' -> 6 -> 'sba', 'true'::jsonb, '... an SBA submission is SBA');
++select is(array[pg_temp.view('Main') -> 'offer_fees' -> 7 -> 'card', pg_temp.view('Main') -> 'offer_fees' -> 8 -> 'card'], array['true'::jsonb, 'true'::jsonb],
++  '... a business credit card or a 0% card is a card product');
++select is(pg_temp.fees('Flags'), 'Harbor Term loan: true true true false', 'Flags: the deal''s own SBA and card flags count for a Term loan offer too');
++select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Main') -> 'offer_fees') x where x ? 'offer_id' and (x - array['offer_id', 'submitted', 'sba', 'card', 'lender_bars_fee']) = '{}'),
++  9, '... each offer gives its id and the four facts, nothing else');
++
++-- ---------------------------------------------------------------- (a) the fee terms the client agreed, as numbers with the date
++
++select is((pg_temp.view('Main') -> 'fee_terms') - 'agreed_at', '{"cents": null, "bp": 300, "basis": "funded_amount"}'::jsonb,
++  'Main: a rate in basis points with what it applies to');
++select is((pg_temp.view('Main') -> 'fee_terms' ->> 'agreed_at')::timestamptz, '2026-10-30 14:00:00+00'::timestamptz, '... and the time the client agreed it');
++select is((pg_temp.view('Fixed') -> 'fee_terms') - 'agreed_at', '{"cents": 150000, "bp": null, "basis": null}'::jsonb, 'Fixed: the newest consent wins: an amount in cents');
++select is((pg_temp.view('Fixed') -> 'fee_terms' ->> 'agreed_at')::timestamptz, '2026-10-02 10:00:00+00'::timestamptz, '... agreed on the newer date');
++select is((pg_temp.view('Net') -> 'fee_terms') - 'agreed_at', '{"cents": null, "bp": 250, "basis": "net_disbursed"}'::jsonb, 'Net: a rate of the net disbursed');
++select is(array[pg_temp.view('Revoked') -> 'fee_terms', pg_temp.view('Legacy') -> 'fee_terms', pg_temp.view('None') -> 'fee_terms', pg_temp.view('Flags') -> 'fee_terms'],
++  array['null'::jsonb, 'null'::jsonb, 'null'::jsonb, 'null'::jsonb],
++  'Revoked, Legacy, None, Flags: no consent in force names a fee, so there are no terms (no_fee_agreed)');
++select is((pg_temp.view('Other') -> 'fee_terms') - 'agreed_at', '{"cents": 5550000, "bp": null, "basis": null}'::jsonb, 'Other: B''s own client sees its own terms');
++
++-- ---------------------------------------------------------------- (f) only the link's own deal and contact; never the commission
++
++select is(array[pg_temp.view('Moved') -> 'offer_fees', pg_temp.view('Moved') -> 'fee_terms'], array['[]'::jsonb, 'null'::jsonb],
++  'Moved: a deal no longer the link contact''s gives no offers and no terms');
++select is((select array_agg(n order by n) from jsonb_array_elements(pg_temp.numbers('Main')) n where n::numeric in (4321, 6543210, 8765432, 5550000, 7770000)),
++  null, 'Main: no commission rate or amount, no fee line, and no other client''s or contact''s fee is anywhere in the view');
++select ok(pg_temp.view('Main')::text !~* 'commission|expected|clawback|payout|fee_line|amount_cents', '... nor any key of them');
++select is(public.link_portal_view(pg_temp.c('A'), sha256(convert_to('fees-Other', 'UTF8'))), null, 'B''s token read as A''s client finds no link');
++reset role;
++-- offers are the lender hub's (PL17): on a plan without it the portal shows none, so it gives no offer facts either
++update client_plans set internal = false, plan_key = 'starter', addons = '{}' where client_id = pg_temp.c('A');
++set local role service_role;
++select is(pg_temp.view('Main') -> 'offer_fees', '[]'::jsonb, 'Main without the lender hub: no offer facts');
++reset role;
++
++select is((select p.prosecdef::text || ':' || coalesce(array_to_string(p.proconfig, ','), '') from pg_proc p
++           where p.oid = 'public.link_portal_view(bigint, bytea)'::regprocedure),
++  'true:search_path=""', 'link_portal_view stays a definer with search_path ''''');
++select is((select array_agg(r order by r) from unnest(array['public', 'anon', 'authenticated', 'service_role']) r
++           where r = 'public' and exists (select 1 from pg_proc p, aclexplode(p.proacl) x where p.oid = 'public.link_portal_view(bigint, bytea)'::regprocedure and x.grantee = 0)
++              or r <> 'public' and has_function_privilege(r, 'public.link_portal_view(bigint, bytea)', 'execute')),
++  array['service_role'], '... run by the service role only');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/funding_f1_reads.test.sql b/supabase/tests/funding_f1_reads.test.sql
+index 89cda273..abaf2673 100644
+--- a/supabase/tests/funding_f1_reads.test.sql
++++ b/supabase/tests/funding_f1_reads.test.sql
+@@ -157,8 +157,8 @@ select is(pg_temp.view('never-issued'), null, 'and of a hash never issued');
+ -- ---------------------------------------------------------------- (j), (f): pack, consents on record, the header and the specialist card
+ 
+ select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.view('own-Dee')) k),
+-  array['applications', 'consents', 'file', 'held', 'items', 'logo_url', 'pack', 'privacy_url', 'signed', 'specialist', 'statements'],
+-  'the view''s keys, and nothing else (F1-2g: held; F1-2h, C470: statements)');
++  array['applications', 'consents', 'fee_terms', 'file', 'held', 'items', 'logo_url', 'offer_fees', 'pack', 'privacy_url', 'signed', 'specialist', 'statements'],
++  'the view''s keys, and nothing else (F1-2g: held; F1-2h, C470: statements; F1-2j, C477: offer_fees, fee_terms)');
+ select is(pg_temp.view('own-Dee') ->> 'pack', 'funding', '(j) the client''s pack');
+ select is(pg_temp.view('own-Dee') -> 'consents' -> 'texts' ->> 'status', 'revoked', '(j) texts on record: the newest row, revoked by the save above');
+ select is((pg_temp.view('own-Dee') -> 'consents' -> 'email_marketing') - 'since', '{"status": "granted"}', '(j) email marketing on record, Dee''s (M1: not Ann''s newer no)');
+diff --git a/supabase/tests/funding_f1_remind_kind.test.sql b/supabase/tests/funding_f1_remind_kind.test.sql
+new file mode 100644
+index 00000000..54b1c6e4
+--- /dev/null
++++ b/supabase/tests/funding_f1_remind_kind.test.sql
+@@ -0,0 +1,137 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(10);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
++-- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task F1-2j (ruling EN758; C480, task-f1-8-review.md M3, the lane 1 part): the deal page's Remind of an item whose open request on the
++-- link is the catalogue's (F1-2i's "Photo ID, owner 2 of 2") while a lender's condition of that key is still Requested is approved with
++-- the stip template (the band counts the condition). The link asks the key only as a catalogue request, so client_message_approve refused
++-- it with FN010. Now the message goes with the template of the open request's kind: the documents email, which lists the catalogue's
++-- requests; a key a link asks as a lender's item keeps the stip email, and a key no link asks is still refused.
++-- Fixtures (superuser; rolled back at the end): client A (funding, an internal plan: the lender hub); S = staff on A with the vault grant.
++-- Each deal's applicant has a company with one more owner (a 50% share) and one link (token "kind-<deal>") asking for the catalogue's
++-- photo ID. CoOwner: the applicant's ID accepted (so F1-2i adds "Photo ID, owner 2 of 2", needed), then Harbor asks a photo ID condition,
++-- Requested (not asked on the link). Asked: the same, but Harbor's condition is asked on the link as a lender's item. Solo: one owner only,
++-- so the accepted photo ID asks nothing more, and Harbor's condition is Requested.
++insert into auth.users (id) values ('44444444-4444-4444-4444-444444444444');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-4444-4444-444444444444', 'staff' from agencies;
++insert into clients (agency_id, name, pack_key, timezone) select id, 'A', 'funding', 'America/Chicago' from agencies;
++insert into client_plans (client_id, internal) select id, true from clients on conflict (client_id) do update set internal = true;
++insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients;
++insert into client_grants (client_id, user_id, kind) select id, '44444444-4444-4444-4444-444444444444', 'vault' from clients;
++insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'submitted', 'Submitted', 70, 'open' from pipelines;
++insert into lenders (client_id, name, class, status) select id, 'Harbor', 'term', 'active' from clients;
++
++create function pg_temp.a() returns bigint language sql stable as $$ select id from public.clients $$;
++create function pg_temp.deal_id(p_deal text) returns bigint language sql stable as $$ select id from public.opportunities where name = p_deal $$;
++create function pg_temp.link(p_deal text) returns bigint language sql stable as $$
++  select l.id from public.document_links l join public.opportunities o on o.id = l.opportunity_id where o.name = p_deal
++$$;
++-- a co-owner deal: the applicant, one more owner of the company, the link asking for the catalogue's photo ID
++create function pg_temp.deal(p_name text) returns void language plpgsql as $$
++declare
++  v_company bigint;
++  v_contact bigint;
++  v_deal bigint;
++begin
++  insert into public.companies (client_id, name) values (pg_temp.a(), p_name || ' Co') returning id into v_company;
++  insert into public.contacts (client_id, first_name, email, company_id) values (pg_temp.a(), p_name, lower(p_name) || '@example.test', v_company) returning id into v_contact;
++  insert into public.contacts (client_id, first_name, email, company_id, custom)
++  values (pg_temp.a(), p_name || 'Owner', lower(p_name) || '2@example.test', v_company, '{"ownership_percent": 50}');
++  insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, name)
++  select s.client_id, s.pipeline_id, s.id, v_contact, p_name from public.pipeline_stages s returning id into v_deal;
++  insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at)
++  values (pg_temp.a(), v_contact, v_deal, sha256(convert_to('kind-' || p_name, 'UTF8')), now() + interval '14 days', now());
++  insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key)
++  values (pg_temp.a(), pg_temp.link(p_name), 'document', 1, 'A photo ID for each owner', 'identity', 'owner_id');
++end $$;
++-- the client uploads a photo ID onto a request (a stored file, as link_document_complete leaves it)
++create function pg_temp.upload(p_request bigint) returns void language sql as $$
++  with d as (insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
++             select l.client_id, l.contact_id, l.opportunity_id, 'identity', 'id-' || (select count(*) + 1 from public.vault_documents) || '.pdf', 'application/pdf', 100,
++                    'stored', 'link', l.client_id || '/' || gen_random_uuid()
++             from public.document_requests r join public.document_links l on l.id = r.link_id where r.id = p_request returning id)
++  update public.document_requests r set status = 'received', vault_document_id = (select id from d), received_at = now() where r.id = p_request
++$$;
++create function pg_temp.req(p_deal text, p_title text) returns bigint language sql stable as $$
++  select id from public.document_requests where link_id = pg_temp.link(p_deal) and title = p_title
++$$;
++create function pg_temp.as_s() returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', '44444444-4444-4444-4444-444444444444', 'aal', 'aal2')::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++create temp table messages (name text primary key, id bigint);
++grant select, insert on messages to authenticated, service_role;
++-- the band's Remind of the photo ID item: the stip template (the band counts the lender's condition), the one key, with reminders
++create function pg_temp.remind(p_name text, p_deal text, p_key text default 'owner_id') returns void language sql as $$
++  insert into messages select p_name, public.client_message_approve(pg_temp.deal_id(p_deal), 'stip_requested', '{}', array[p_key], true)
++$$;
++create function pg_temp.items(p_name text) returns text language sql as $$
++  select string_agg(i ->> 'item_key' || ':' || (i ->> 'status'), ',' order by n)
++  from jsonb_array_elements(public.client_message_items(pg_temp.a(), (select id from messages where name = p_name)) -> 'items') with ordinality x (i, n)
++$$;
++grant execute on all functions in schema pg_temp to authenticated, service_role;
++
++select pg_temp.deal(d) from unnest(array['CoOwner', 'Asked', 'Solo']) d;
++delete from contacts where first_name = 'SoloOwner';
++select pg_temp.upload(pg_temp.req(d, 'A photo ID for each owner')) from unnest(array['CoOwner', 'Asked', 'Solo']) d;
++select pg_temp.as_s();
++select public.document_request_review(pg_temp.req(d, 'A photo ID for each owner'), 'accepted', null) from unnest(array['CoOwner', 'Asked', 'Solo']) d;
++reset role;
++insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
++  select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l;
++insert into submission_stips (client_id, submission_id, title, item_key, status)
++  select client_id, id, 'A photo ID, please', 'owner_id', 'requested' from submissions;
++select pg_temp.as_s();
++select public.stips_ask_client(array(select s.id from submission_stips s join submissions u on u.id = s.submission_id where u.opportunity_id = pg_temp.deal_id('Asked')),
++                               now() + interval '14 days', now() + interval '3 days');
++reset role;
++
++-- ---------------------------------------------------------------- the review's case: CoOwner
++
++select is((select string_agg(title || ':' || kind || ':' || status, ' | ' order by position) from document_requests where link_id = pg_temp.link('CoOwner')),
++  'A photo ID for each owner:document:accepted | Photo ID, owner 2 of 2:document:needed',
++  'CoOwner: the link asks for the second owner''s photo ID as a catalogue request; Harbor''s condition is not on it');
++select is((select s.status from submission_stips s join submissions u on u.id = s.submission_id where u.opportunity_id = pg_temp.deal_id('CoOwner')),
++  'requested', '... and Harbor''s photo ID condition is still Requested');
++select pg_temp.as_s();
++select lives_ok($$select pg_temp.remind('coowner', 'CoOwner')$$, 'CoOwner: Remind of the photo ID is approved, not refused with FN010');
++reset role;
++select is((select template || ':' || content_class || ':' || array_to_string(item_keys, ',') || ':' || (link_id = pg_temp.link('CoOwner'))::text
++           from client_messages where id = (select id from messages where name = 'coowner')),
++  'documents_missing:document:owner_id:true', '... as the documents email (the open request''s kind) on the link that asks it');
++select is((select count(*)::int from client_messages where opportunity_id = pg_temp.deal_id('CoOwner') and template = 'documents_missing'), 4,
++  '... with its three reminders');
++set local role service_role;
++select is(pg_temp.items('coowner'), 'owner_id:accepted,owner_id:needed', '... and the email asks for the second owner''s ID: 1 of 2 still missing');
++reset role;
++
++-- ---------------------------------------------------------------- what stays as it was
++
++select pg_temp.as_s();
++select lives_ok($$select pg_temp.remind('asked', 'Asked')$$, 'Asked: a key the link asks as a lender''s item is reminded');
++reset role;
++select is((select template from client_messages where id = (select id from messages where name = 'asked')), 'stip_requested',
++  '... with the stip email, as before');
++select pg_temp.as_s();
++select throws_ok($$select pg_temp.remind('none', 'CoOwner', 'voided_check')$$, 'FN010',
++  'No open link of this deal asks for these items. Ask for them on the client''s link first.',
++  'a key no link of the deal asks is still refused with FN010');
++select throws_ok($$select pg_temp.remind('solo', 'Solo')$$, 'FN010',
++  'No open link of this deal asks for these items. Ask for them on the client''s link first.',
++  'Solo: with nothing open on the link for the key, the lender''s Requested condition still needs asking (FN010), not "we already have everything"');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/state_deadlines.test.sql b/supabase/tests/state_deadlines.test.sql
+index 68f4f05a..b2511037 100644
+--- a/supabase/tests/state_deadlines.test.sql
++++ b/supabase/tests/state_deadlines.test.sql
+@@ -62,7 +62,9 @@ $$;
+ 
+ select is((select count(*) from private.state_deadlines), 5::bigint, 'five dated duties, as in state-rules.json');
+ select is((select due_on from private.state_deadlines where state = 'TX'), '2026-12-31'::date, 'Texas: register by 2026-12-31');
+-select is((select schedule from cron.job where jobname = 'state-deadlines'), '7 * * * *', 'the deadline job runs hourly');
++-- Task F1-2j (ruling EN757, C481; Renan: remove the state deadline cards): the hourly job is unscheduled, so nothing alerts or makes a
++-- task any more; the function, the tables and their rows stay, and the cases below run it by hand
++select is((select count(*) from cron.job where jobname = 'state-deadlines'), 0::bigint, 'C481: the deadline job is no longer scheduled');
+ 
+ -- ---------------------------------------------------------------- the list, until done
+ 
+diff --git a/tests/integration/deadlines.test.ts b/tests/integration/deadlines.test.ts
+index 83cfcd4b..fe5b3d43 100644
+--- a/tests/integration/deadlines.test.ts
++++ b/tests/integration/deadlines.test.ts
+@@ -45,6 +45,13 @@ test("the database holds exactly the deadlines of state-rules.json", async () =>
+   expect(stored).toEqual(expected);
+ });
+ 
++// Task F1-2j (ruling EN757, C481; Renan: remove the state deadline cards): the hourly job is unscheduled, so nothing alerts or makes a task
++// by itself any more. The function and the deadlines' tables and rows stay (the tests below run it by hand, as the job did).
++test("C481: the hourly state-deadlines job is no longer scheduled; the deadlines are kept", () => {
++  expect(superuserQuery("select count(*)::int as n from cron.job where jobname = 'state-deadlines' or command like '%state_deadline_alerts%'")).toEqual([{ n: 0 }]);
++  expect(superuserQuery("select count(*)::int as n from private.state_deadlines")).toEqual([{ n: STATE_DEADLINES.length }]);
++});
++
+ test("alerts at 60, 30 and 7 days with a fixed clock, one task, and none once marked done", async () => {
+   const TEXAS = "Texas: register your business with the state by Dec 31, 2026";
+   expect(run("2026-10-31")).toBe(0); // 61 days before
+diff --git a/tests/integration/funding-signing.test.ts b/tests/integration/funding-signing.test.ts
+index 73984d23..8edf1ff2 100644
+--- a/tests/integration/funding-signing.test.ts
++++ b/tests/integration/funding-signing.test.ts
+@@ -135,8 +135,18 @@ async function file(first: string) {
+   if (issued.error) throw new Error(`fixture: could not issue the link's token: ${issued.error.code}`);
+   return { contact, deal, linkId, token, boxes: requests.filter((r) => r.kind === "authorization").map((r) => r.id), email: `${first.toLowerCase()}.${stamp}@example.test` };
+ }
+-const sign = (f: Awaited<ReturnType<typeof file>>, body: Record<string, unknown> = {}) =>
+-  portalSign(json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Dee Reyes", ...body }), ctx(f.token));
++// C478 (Task F1-2j): the page posts the hash of the lines it shows (required now), built here as the page builds it; a body that names
++// `shown` (undefined included) posts its own
++const shownNow = async (deal: number) => {
++  const db = scopedDb(admin, clientId);
++  const business = `Trifecta Funding ${stamp}`;
++  return shownHash((await composeApplication(db, deal, business)).text, (await portalDisclosure(db, business)).lines);
++};
++const sign = async (f: Awaited<ReturnType<typeof file>>, body: Record<string, unknown> = {}) =>
++  portalSign(
++    json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Dee Reyes", ...(Object.hasOwn(body, "shown") ? {} : { shown: await shownNow(f.deal) }), ...body }),
++    ctx(f.token),
++  );
+ const requestsOf = async (deal: number) =>
+   ok(await admin.from("signing_requests").select("id, status, purpose, original_document_id, signed_document_id, signed_sha256, remind_every_days").eq("opportunity_id", deal).order("id"), "read the requests");
+ const eventsOf = async (requestId: number) =>
+@@ -389,6 +399,15 @@ test("the staff send reuses the same answers' request and voids an older one whe
+   expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "sent", request_id: third.data.request_id } });
+ });
+ 
++// C478 (Task F1-2j): a page loaded before the check posts no hash; it is told the page changed, and nothing is written
++test("C478: a sign with no shown hash is answered This page changed, and nothing is written", async () => {
++  const f = await file("Uma");
++  const refused = await sign(f, { shown: undefined });
++  expect([refused.status, await refused.json()]).toEqual([409, { error: "CHANGED", message: "This page changed. Reload it and check the application again." }]);
++  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact), await application(f.linkId)]).toEqual([[], [], [], "needed"]);
++  expect(await (await sign(f)).json()).toEqual({ done: "signed" }); // the page reloaded posts its hash
++});
++
+ // Task F1-2h, C472 (task-f1-10-review.md M1): the page posts the hash of the lines it showed (the application's words and the disclosure),
+ // and the sign route refuses when what it would build now differs: answers changed by staff, or the business's phone, after the page
+ // loaded. Refused before anything is written; the page reloaded signs.
+diff --git a/tests/unit/funding/sign-route.test.ts b/tests/unit/funding/sign-route.test.ts
+index 071a8fa2..c4e2a65a 100644
+--- a/tests/unit/funding/sign-route.test.ts
++++ b/tests/unit/funding/sign-route.test.ts
+@@ -49,6 +49,15 @@ function post(body: unknown, headers: Record<string, string> = {}) {
+     { params: Promise.resolve({ token: TOKEN }) },
+   );
+ }
++// C478 (Task F1-2j): `shown` is required, so a post that is to pass the check carries the hash of what the page shows now (the fake's
++// answers and disclosure, as the route builds them again); the calls that reads makes are cleared
++async function shownNow(): Promise<string> {
++  const db = scopedDb(fake.client() as unknown as Parameters<typeof scopedDb>[0], 7);
++  const shown = shownHash((await composeApplication(db, 13, "Trifecta Funding")).text, (await portalDisclosure(db, "Trifecta Funding")).lines);
++  fake.calls = [];
++  return shown;
++}
++const signable = async () => ({ ...GOOD, shown: await shownNow() });
+ const WRITES = /\.(insert|update|upsert|delete)$|^rpc\.(link_application_document_begin|signing_issue_token|link_authorize|signing_consent|signing_complete)$/;
+ const writes = () => fake.calls.filter((c) => WRITES.test(c.key) || (c.key === "rpc.link_application_sign" && (c.payload as { p_document_id: unknown }).p_document_id !== null));
+ 
+@@ -67,7 +76,8 @@ test("another site's Origin is refused before anything; the page's own (null und
+     fake.calls = [];
+     fake.ok("rpc.link_application_sign", null);
+     fake.failOnce("rpc.link_application_sign", { code: "22023", message: "already signed" });
+-    expect((await post(GOOD, { origin })).status).toBe(409);
++    const response = await post(await signable(), { origin });
++    expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
+   }
+ });
+ 
+@@ -112,13 +122,13 @@ test("the definer's refusals answer in plain words, with no document, token or p
+   for (const [message, code] of [["already signed", "SIGNED"], ["no application to sign", "CLOSED"], ["no open file", "CLOSED"], ["not a funding file", "CLOSED"]] as const) {
+     fake.calls = [];
+     fake.failOnce("rpc.link_application_sign", { code: "22023", message });
+-    const response = await post(GOOD);
++    const response = await post(await signable());
+     expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([409, code]);
+     expect(fake.one("rpc.link_application_sign").payload).toMatchObject({ p_document_id: null }); // hash first
+     expect(writes()).toEqual([]);
+   }
+   fake.failOnce("rpc.link_application_sign", { code: "22023", message: "link not found" });
+-  expect((await post(GOOD)).status).toBe(404);
++  expect((await post(await signable())).status).toBe(404);
+ });
+ 
+ // bar (a): hash first, so a reuse found at once stores nothing; a document begun before a reuse was found (two signs at once), or begun
+@@ -140,7 +150,7 @@ test("a document begun and then not used is removed, row and file", async () =>
+     else fake.failOnce("rpc.link_application_sign", { code: "22023", message: "no open file" });
+     fake.ok("rpc.link_application_document_begin", [{ id: 41, storage_path: PATH }]);
+     fake.ok("vault_documents.delete", [{ storage_path: PATH }]);
+-    const response = await post(GOOD);
++    const response = await post(await signable());
+     expect(uploaded.at(-1)).toBe(PATH); // the document was sealed and stored first
+     expect(fake.one("vault_documents.delete").filters).toEqual(expect.arrayContaining([["in", "id", [41]], ["eq", "status", "pending"], ["eq", "source", "signing"]]));
+     expect(removed).toEqual([[PATH]]);
+@@ -178,7 +188,7 @@ test("C441: the text step 5 showed is kept for the request before any permission
+   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+   fake.ok("rpc.link_application_text", null);
+   fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
+-  expect((await post(GOOD)).status).toBe(500);
++  expect((await post(await signable())).status).toBe(500);
+   const keys = fake.calls.map((c) => c.key);
+   expect(keys.indexOf("rpc.link_application_text")).toBeGreaterThan(-1);
+   expect(keys.indexOf("rpc.link_application_text")).toBeLessThan(keys.indexOf("rpc.link_authorize"));
+@@ -204,7 +214,7 @@ test("C1: a multi-line answer with a tab is kept as the document's lines and sig
+   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+   fake.ok("rpc.link_application_text", null);
+   fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
+-  await post(GOOD);
++  await post(await signable());
+   const lines = (fake.one("rpc.link_application_text").payload as { p_lines: string[] }).p_lines;
+   expect(lines).toEqual(expect.arrayContaining(["Use of the money: Buy a second oven.", "Hire one baker."]));
+   expect(lines.some((line) => /\p{Cc}/u.test(line))).toBe(false);
+@@ -219,7 +229,7 @@ test("M1: on a retry the boxes already agreed stay in the kept text, in the page
+   fake.ok("rpc.link_application_text", null);
+   fake.ok("rpc.link_authorize", 99);
+   fake.fail("rpc.signing_issue_token", { code: "XX000", message: "stop here" });
+-  expect((await post({ ...GOOD, requestIds: [22] })).status).toBe(500);
++  expect((await post({ ...(await signable()), requestIds: [22] })).status).toBe(500);
+   const lines = (fake.one("rpc.link_application_text").payload as { p_lines: string[] }).p_lines;
+   expect(lines.indexOf("Share my application")).toBeGreaterThan(-1);
+   expect(lines.indexOf("Share my application")).toBeLessThan(lines.indexOf("A soft credit check on me"));
+@@ -230,7 +240,7 @@ test("M1: on a retry the boxes already agreed stay in the kept text, in the page
+ test("C441: when the text cannot be kept, nothing is signed: no permission, token, consent or signature", async () => {
+   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+   fake.fail("rpc.link_application_text", { code: "CR020", message: "Sensitive number: store it in the vault" });
+-  expect((await post(GOOD)).status).toBe(500);
++  expect((await post(await signable())).status).toBe(500);
+   expect(fake.calls.filter((c) => /^rpc\.(link_authorize|signing_issue_token|signing_consent|signing_complete)$/.test(c.key))).toEqual([]);
+ });
+ 
+@@ -241,8 +251,7 @@ test("C441: a box with no published words is never signed with (the page cannot
+ });
+ 
+ // Task F1-2h, C472 (task-f1-10-review.md M1): the page posts `shown`, the hash of the application's lines and the disclosure's it showed;
+-// the route builds both again and refuses, before anything is written, when they differ. A page that posts no hash (lane 2 adds it with
+-// F1-8) is not checked, as before.
++// the route builds both again and refuses, before anything is written, when they differ. Task F1-2j (C478): the hash is required.
+ test("C472: a shown hash that is not what the route builds now is refused in plain words before anything; the same hash goes on", async () => {
+   fake.ok("messaging_settings.select", { email_provider: "gmail" });
+   fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
+@@ -262,6 +271,20 @@ test("C472: a shown hash that is not what the route builds now is refused in pla
+   expect(fake.all("rpc.link_application_sign")).toHaveLength(1);
+ });
+ 
++// C478 (Task F1-2j, task-f1-8-review.md, the C472 follow-up): a post with no hash is a page loaded before the check, so it is told "This page
++// changed. Reload it..." (409 CHANGED), never "Tick each box..." (400 invalid), and nothing is signed or written
++test("C478: a post without shown is answered This page changed, before anything is written", async () => {
++  fake.ok("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
++  for (const body of [GOOD, { ...GOOD, shown: undefined }]) {
++    fake.calls = [];
++    const response = await post(body);
++    const answer = (await response.json()) as { error: string; message: string };
++    expect([response.status, answer], JSON.stringify(body)).toEqual([409, { error: "CHANGED", message: "This page changed. Reload it and check the application again." }]);
++    expect(fake.all("rpc.link_application_sign")).toEqual([]);
++    expect(writes()).toEqual([]);
++  }
++});
++
+ test("C472: a shown hash that is not 64 hex characters is the page's input refused", async () => {
+   for (const shown of ["abc", "G".repeat(64), 7]) {
+     const response = await post({ ...GOOD, shown });
+diff --git a/tests/unit/vault/link.test.ts b/tests/unit/vault/link.test.ts
+index 7bd49220..f13a808e 100644
+--- a/tests/unit/vault/link.test.ts
++++ b/tests/unit/vault/link.test.ts
+@@ -346,6 +346,46 @@ test("C470: portalView maps the statements' first and last month and their confi
+   }
+ });
+ 
++// Task F1-2j, C477 (a release condition; funding spec §13.2, §13.5): per published offer, whether Trifecta's fee is billed if that offer funds,
++// by deal_mark_funded's order (noFeeReason on the offer's facts, then a fee consent in force naming a fee: no_fee_agreed), and when it is,
++// the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page.
++test("C477: portalView gives each offer's fee: billed with the agreed terms, or the reason there is none", async () => {
++  fake.ok("rpc.link_held_boxes", []);
++  const offer = (id: number, facts: Record<string, boolean> = {}) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, ...facts });
++  const rate = { cents: null, bp: 300, basis: "funded_amount", agreed_at: "2026-10-30T14:00:00+00:00" };
++  fake.ok("rpc.link_portal_view", {
++    ...FILE_VIEW,
++    offer_fees: [offer(41), offer(42, { sba: true, card: true, lender_bars_fee: true }), offer(43, { card: true, lender_bars_fee: true }), offer(44, { lender_bars_fee: true }), offer(45, { submitted: false, sba: true })],
++    fee_terms: rate,
++  });
++  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
++    { offerId: 41, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
++    { offerId: 42, billed: false, reason: "sba" },
++    { offerId: 43, billed: false, reason: "card_product" },
++    { offerId: 44, billed: false, reason: "lender_bars_fee" },
++    { offerId: 45, billed: false, reason: "never_submitted" },
++  ]);
++  // an amount
++  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41)], fee_terms: { cents: 150000, bp: null, basis: null, agreed_at: "2026-10-02T10:00:00+00:00" } });
++  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
++    { offerId: 41, billed: true, terms: { cents: 150000, bp: null, basis: null, agreedAt: "2026-10-02T10:00:00+00:00" } },
++  ]);
++  // no consent in force names a fee: an offer the facts allow reads no_fee_agreed; one the facts bar keeps its own reason
++  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41), offer(42, { sba: true })], fee_terms: null });
++  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
++    { offerId: 41, billed: false, reason: "no_fee_agreed" },
++    { offerId: 42, billed: false, reason: "sba" },
++  ]);
++  // only the named fields reach the view, whatever else a read carries
++  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [{ ...offer(41), commission_cents: 654321 }], fee_terms: { ...rate, fee_line_cents: 876543 } });
++  expect(JSON.stringify((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees)).not.toMatch(/654321|876543|commission|fee_line/);
++  // an older answer, or a link that died after it was resolved: no offers
++  for (const raw of [FILE_VIEW, null]) {
++    fake.ok("rpc.link_portal_view", raw);
++    expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([]);
++  }
++});
++
+ // Task F1-2g (C463, funding spec §14.3): the portal reads what the deal's vault holds (link_items_held, link_portal_view's held) as the deal
+ // page and the send do: a request whose item the vault holds reads as accepted, so the client is never asked for it again.
+ test("C463: on a deal's link, a request whose item the deal's vault holds shows as accepted; the others keep their status", async () => {
+@@ -733,6 +773,22 @@ test("the link page's browser code reaches none of the modules that hold the too
+   expect([...reached("src/lib/funding/sensitive.ts")]).toContain("src/lib/funding/itin.ts");
+ });
+ 
++// C479 (Task F1-2j, task-f1-8-review.md M2): the scope words and the kept signed text are pure and live where the demo seed can import
++// them (scripts run outside the Next.js server, where "server-only" throws); link.ts gives the same functions on
++const SIGNED_TEXT_MODULE = "src/lib/vault/link-text.ts";
++const serverOnly = (file: string) => /^\s*import\s+["']server-only["']/m.test(readFileSync(file, "utf8"));
++
++test("C479: describeScope and signedApplicationText live in a module that reaches no server-only code; link.ts gives the same ones", async () => {
++  expect(existsSync(SIGNED_TEXT_MODULE)).toBe(true);
++  expect([...reached(SIGNED_TEXT_MODULE)].filter(serverOnly)).toEqual([]);
++  expect(readFileSync(SIGNED_TEXT_MODULE, "utf8")).not.toMatch(/["'](server-only|next\/[^"']*|@\/lib\/supabase\/[^"']*)["']/);
++  const text = await import("@/lib/vault/link-text");
++  expect(text.describeScope).toBe(describeScope);
++  expect(text.signedApplicationText).toBe(signedApplicationText);
++  // the guard itself: link.ts is server-only
++  expect([...reached("src/lib/vault/link.ts")].filter(serverOnly)).toContain("src/lib/vault/link.ts");
++});
++
+ // C452 (Task F1-2f, F1-4 re-review N2): the preferences save takes null for a question left as it is (step 2 sends null for a question with
+ // no held box), so an opt-out made elsewhere while the page is open is never answered again; a value that is neither is Not found
+ test("C452: the preferences route passes null on as leave it as it is; anything but yes, no or null is refused", async () => {
