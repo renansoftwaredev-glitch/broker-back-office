@@ -10,7 +10,9 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
 import { approveClientMessage, cancelClientMessages } from "@/lib/actions/client-messages";
+import { reviewDocumentRequest } from "@/lib/actions/links";
 import { askClientForStip, askClientForStips, saveStip } from "@/lib/actions/offers";
+import { missingItems } from "@/lib/funding/missing";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { linkView, resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
@@ -306,4 +308,56 @@ test("I1: when the lender whose condition owns a shared request declines, the ot
   ok(await admin.from("document_requests").update({ status: "received" }).eq("link_id", link).select("id"), "Lea uploads the voided check");
   const statuses = ok(await admin.from("submission_stips").select("status").in("id", stips).order("id"), "read the conditions").map((s) => s.status);
   expect(statuses[1]).toBe("received"); // South's
+});
+
+// Task F1-2i (EN753, C476; F1-2h review M2): a photo ID for each owner on the client's link. Noa and her 50% co-owner Ravi: staff accept
+// Noa's ID; the link asks for Ravi's ("Photo ID, owner 2 of 2"), the portal shows it, the deal page reads the item asked (not accepted),
+// and the email counts 1 of 2. Once Ravi's is accepted the vault holds the item and the next reminder skips itself.
+test("F1-2i: one owner's photo ID accepted: the link asks the next owner's; the portal, the deal page and the email agree on 1 of 2", async () => {
+  const stage = ok(await admin.from("opportunities").select("pipeline_id, stage_id").eq("id", dealId).single(), "read the stage");
+  const company = ok(await admin.from("companies").insert({ client_id: clientId, name: "Noa Supply" }).select("id").single(), "a company").id;
+  const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Noa", email: "noa.file@example.test", company_id: company }).select("id").single(), "a client").id;
+  ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ravi", company_id: company, custom: { ownership_percent: 50 } }).select("id"), "her co-owner");
+  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, ...stage, contact_id: contact, name: "Noa's file", owner_user_id: owner.id }).select("id").single(), "a deal").id;
+  const link = ok(await admin.from("document_links").insert({ client_id: clientId, contact_id: contact, opportunity_id: deal, token_hash: `\\x${sha(randomUUID())}`,
+    expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString(), issued_at: new Date().toISOString() }).select("id").single(), "her link").id;
+  const first = ok(await admin.from("document_requests").insert({ client_id: clientId, link_id: link, kind: "document", position: 1, title: "A photo ID for each owner", class: "identity", item_key: "owner_id" })
+    .select("id").single(), "the link asks for a photo ID").id;
+  const upload = async (request: number) => {
+    const file = ok(await admin.from("vault_documents").insert({ client_id: clientId, contact_id: contact, opportunity_id: deal, class: "identity", file_name: `id-${request}.pdf`, mime: "application/pdf",
+      size_bytes: 100, status: "stored", source: "link", storage_path: `${clientId}/${randomUUID()}` }).select("id").single(), "a photo ID").id;
+    ok(await admin.from("document_requests").update({ status: "received", vault_document_id: file, received_at: new Date().toISOString() }).eq("id", request).select("id"), "the upload arrives");
+  };
+  const requests = async () => ok(await admin.from("document_requests").select("id, title, status, item_key, stip_id").eq("link_id", link).order("position"), "read the link's requests");
+  const portal = () => linkView(scopedDb(admin, clientId), { linkId: link, business: `Approve-${stamp}`, contactId: contact, opportunityId: deal, timeZone: "America/Chicago" });
+  const dealPage = async () => {
+    const held = ok(await owner.client.rpc("deal_items_held", { p_opportunity_id: deal }), "read what the vault holds");
+    const rows = await requests();
+    const { items } = missingItems({ product: "Term loan", submissions: [], stips: [], held, requests: rows.map((r) => ({ itemKey: r.item_key, stipId: r.stip_id, status: r.status })) });
+    return items.find((i) => i.key === "owner_id");
+  };
+
+  await upload(first);
+  expect(await reviewDocumentRequest({ id: first, status: "accepted", reason: "" })).toEqual({ ok: true, data: { id: first } });
+  expect((await requests()).map((r) => [r.title, r.status])).toEqual([["A photo ID for each owner", "accepted"], ["Photo ID, owner 2 of 2", "needed"]]);
+  expect((await portal()).documents.map((d) => [d.title, d.status])).toEqual([["A photo ID for each owner", "accepted"], ["Photo ID, owner 2 of 2", "needed"]]);
+  expect(await dealPage()).toMatchObject({ state: "asked" });
+
+  const before = await messages();
+  expect(await approveClientMessage({ opportunity_id: deal, template: "documents_missing", item_keys: ["owner_id"], reminders: true })).toMatchObject({ ok: true });
+  const chain = (await messages()).filter((m) => !before.some((b) => b.id === m.id));
+  let email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["noa.file@example.test", "Documents still missing: 1 of 2"]]);
+
+  const second = (await requests())[1]!.id;
+  await upload(second);
+  expect(await reviewDocumentRequest({ id: second, status: "accepted", reason: "" })).toMatchObject({ ok: true });
+  expect((await requests()).map((r) => r.status)).toEqual(["accepted", "accepted"]); // nothing more asked
+  expect(await dealPage()).toMatchObject({ state: "accepted" });
+  await dueNow(chain[1]!.id);
+  email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent).toEqual([]);
+  expect((await messages()).find((m) => m.id === chain[1]!.id)).toMatchObject({ status: "skipped", reason_code: "RECEIVED" });
 });

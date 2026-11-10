@@ -139,6 +139,28 @@ test("I1: an item a lender asks as an open condition is not held, though the vau
   expect(at(harbor("cleared"), "bank_statements").state).toBe("accepted");
 });
 
+// Task F1-2i (EN753, C476; F1-2h review M2): a photo ID per owner. Accepting one owner's ID on the link no longer makes the item accepted
+// while the deal's vault holds fewer IDs than the application names owners (held, the rule the portal and the email read): the item is
+// as the requests still open say (the link asks the next owner's ID: "Photo ID, owner 2 of 2"), so the deal page, the portal and the
+// email agree on 1 of 2. A lender's own condition keeps its own state, and a caller without held reads the links as before.
+test("F1-2i: an accepted photo ID counts only once the vault holds one per owner; the next owner's request decides", () => {
+  const ids = (requests: DealItems["requests"], held?: string[], stips: DealItems["stips"] = []) =>
+    at(missingItems(deal({ submissions: stips.length > 0 ? [sub(1, "Harbor")] : [], stips, requests, held })).items, "owner_id").state;
+  const first = { itemKey: "owner_id", stipId: null, status: "accepted" };
+  expect(ids([first, { itemKey: "owner_id", stipId: null, status: "needed" }], [])).toBe("asked"); // 1 of 2: the second owner's is asked
+  expect(ids([first, { itemKey: "owner_id", stipId: null, status: "received" }], [])).toBe("received"); // ... sent, waiting for a person
+  expect(ids([first, { itemKey: "owner_id", stipId: null, status: "replace" }], ["bank_statements"])).toBe("replace");
+  expect(ids([first], [])).toBe("not_asked"); // no request open for the owners still missing: the band asks again
+  expect(ids([first, { itemKey: "owner_id", stipId: null, status: "needed" }], ["owner_id"])).toBe("accepted"); // one ID per owner
+  expect(ids([first, { itemKey: "owner_id", stipId: null, status: "needed" }])).toBe("accepted"); // no held given: the links only, as before
+  expect(ids([{ itemKey: "bank_statements", stipId: null, status: "accepted" }], [])).toBe("not_asked");
+  // another item's accepted request still counts whatever held says (only the photo ID is counted against owners)
+  expect(at(missingItems(deal({ requests: [{ itemKey: "articles", stipId: null, status: "accepted" }], held: [] })).items, "articles").state).toBe("accepted");
+  // (c) a lender's photo ID condition answered on its own request keeps its state, as F1-2h left it
+  expect(ids([first, { itemKey: "owner_id", stipId: 10, status: "accepted" }], [], [stip(10, 1, "owner_id", { status: "received" })])).toBe("accepted");
+  expect(ids([first, { itemKey: "owner_id", stipId: 10, status: "needed" }], [], [stip(10, 1, "owner_id", { status: "asked_of_client" })])).toBe("asked");
+});
+
 test("the base items follow the product: a product's own items are never base items, and an unknown product still asks the base", () => {
   expect(missingItems(deal({ product: "SBA" })).items.map((i) => i.key)).toEqual(BASE);
   expect(missingItems(deal({ product: null })).items.map((i) => i.key)).toEqual(BASE);
