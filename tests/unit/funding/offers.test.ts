@@ -280,6 +280,14 @@ describe("stips", () => {
     fake.ok("submission_stips.delete", [{ id: 5 }]);
     expect(await deleteStip({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
   });
+
+  // Task F1-2h fix round 2 (EN751, R2): the condition owning a request another lender's live condition shares is cleared, not removed
+  test("deleteStip: a condition another lender's condition shares the request of says so, in the database's words", async () => {
+    fake.ok("submission_stips.select", { client_id: 7 });
+    funding();
+    fake.fail("submission_stips.delete", failure("22023", "Another lender is waiting for this item. Mark it cleared instead."));
+    expect(await deleteStip({ id: 5 })).toEqual({ ok: false, error: "Another lender is waiting for this item. Mark it cleared instead." });
+  });
 });
 
 describe("askClientForStip", () => {
