@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(25);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -19,7 +19,8 @@ end $$;
 -- and one link (token "fees-<deal>"). A's lenders: Harbor (its agreement allows a client fee), Bayview (bars it), Cove (not stated), Delta
 -- (no agreement), Eagle (one agreement allows, one bars), Fern (bars, but that agreement ended). Main's offers: one from each lender for a
 -- Term loan, then Harbor's SBA, Business credit card and 0% card; Harbor's unpublished Line of credit and Bayview's declined Equipment
--- offer are not the client's to see.
+-- offer are not the client's to see. Fix round 1 (EN761): each offer gives its amount as the lender states it (Main's differ by offer; Net's
+-- second offer, a Line of credit, states none).
 insert into agencies (name) values ('agency-1');
 insert into clients (agency_id, name, pack_key, timezone) select id, v.n, 'funding', 'America/Chicago' from agencies, (values ('A'), ('B')) v (n);
 insert into client_plans (client_id, internal) select id, true from clients on conflict (client_id) do update set internal = true;
@@ -59,7 +60,8 @@ begin
   insert into public.lender_agreements (client_id, lender_id, extra_client_fee_allowed) select pg_temp.c('A'), v_lender, a from unnest(p_allows) a;
 end $$;
 -- an offer on the deal from the lender: a submission of the product at the status, its offer published unless told otherwise
-create function pg_temp.offer(p_deal text, p_lender text, p_product text, p_status text default 'offer', p_published boolean default true)
+create function pg_temp.offer(p_deal text, p_lender text, p_product text, p_status text default 'offer', p_published boolean default true,
+                               p_amount bigint default 6000000)
 returns bigint language plpgsql as $$
 declare
   v_submission bigint;
@@ -70,7 +72,7 @@ begin
   from public.opportunities o join public.lenders l on l.client_id = o.client_id and l.name = p_lender where o.name = p_deal
   returning id into v_submission;
   insert into public.offers (client_id, submission_id, opportunity_id, amount_cents, published_at)
-  select s.client_id, s.id, s.opportunity_id, 6000000, case when p_published then now() end from public.submissions s where s.id = v_submission
+  select s.client_id, s.id, s.opportunity_id, p_amount, case when p_published then now() end from public.submissions s where s.id = v_submission
   returning id into v_offer;
   return v_offer;
 end $$;
@@ -97,12 +99,13 @@ update lender_agreements set status = 'ended' where lender_id = (select id from 
 select pg_temp.deal('A', d, c::jsonb) from (values ('Main', '{"product": "Term loan"}'), ('Flags', '{"product": "Term loan", "sba_deal": true, "card_product": true}'),
                                                    ('Fixed', '{}'), ('Net', '{}'), ('Revoked', '{}'), ('Legacy', '{}'), ('None', '{}'), ('Moved', '{}')) v (d, c);
 select pg_temp.deal('B', 'Other', '{}');
-select pg_temp.offer('Main', l, 'Term loan') from unnest(array['Harbor', 'Bayview', 'Cove', 'Delta', 'Eagle', 'Fern']) l;
-select pg_temp.offer('Main', 'Harbor', p) from unnest(array['SBA', 'Business credit card', '0% card']) p;
+select pg_temp.offer('Main', l, 'Term loan', 'offer', true, 6000000 + n * 1000) from unnest(array['Harbor', 'Bayview', 'Cove', 'Delta', 'Eagle', 'Fern']) with ordinality u (l, n);
+select pg_temp.offer('Main', 'Harbor', p, 'offer', true, 6000000 + (6 + n) * 1000) from unnest(array['SBA', 'Business credit card', '0% card']) with ordinality u (p, n);
 select pg_temp.offer('Main', 'Harbor', 'Line of credit', 'offer', false);
 select pg_temp.offer('Main', 'Bayview', 'Equipment');
 update submissions set status = 'declined', decline_code = 'other' where product = 'Equipment';
 select pg_temp.offer(d, 'Harbor', 'Term loan') from unnest(array['Flags', 'Fixed', 'Net', 'Revoked', 'Legacy', 'None', 'Moved']) d;
+select pg_temp.offer('Net', 'Harbor', 'Line of credit', 'offer', true, null);
 
 -- the fee consents: Main a rate of the amount funded; Fixed a rate, then an amount (the newest wins); Net a rate of the net disbursed;
 -- Revoked one stopped since; Legacy one that names no fee (before FX-0); None none. Another contact of A, and B's client, each agreed a fee.
@@ -148,8 +151,15 @@ select is(pg_temp.view('Main') -> 'offer_fees' -> 6 -> 'sba', 'true'::jsonb, '..
 select is(array[pg_temp.view('Main') -> 'offer_fees' -> 7 -> 'card', pg_temp.view('Main') -> 'offer_fees' -> 8 -> 'card'], array['true'::jsonb, 'true'::jsonb],
   '... a business credit card or a 0% card is a card product');
 select is(pg_temp.fees('Flags'), 'Harbor Term loan: true true true false', 'Flags: the deal''s own SBA and card flags count for a Term loan offer too');
-select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Main') -> 'offer_fees') x where x ? 'offer_id' and (x - array['offer_id', 'submitted', 'sba', 'card', 'lender_bars_fee']) = '{}'),
-  9, '... each offer gives its id and the four facts, nothing else');
+select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Main') -> 'offer_fees') x
+           where x ? 'offer_id' and x ? 'amount_cents' and (x - array['offer_id', 'submitted', 'sba', 'card', 'lender_bars_fee', 'amount_cents']) = '{}'),
+  9, '... each offer gives its id, the four facts and its amount, nothing else');
+-- fix round 1 (EN761): the worked fee's base is the published offer's own amount, as the lender states it
+select is((select count(*)::int from jsonb_array_elements(pg_temp.view('Main') -> 'offer_fees') x
+           join offers f on f.id = (x ->> 'offer_id')::bigint where x -> 'amount_cents' = to_jsonb(f.amount_cents) and f.amount_cents <> 6000000),
+  9, 'Main: each offer gives its own amount in cents');
+select is((select jsonb_agg(x -> 'amount_cents' order by n) from jsonb_array_elements(pg_temp.view('Net') -> 'offer_fees') with ordinality e (x, n)),
+  '[6000000, null]'::jsonb, 'Net: an offer that states no amount gives null');
 
 -- ---------------------------------------------------------------- (a) the fee terms the client agreed, as numbers with the date
 

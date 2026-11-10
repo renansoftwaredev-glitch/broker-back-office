@@ -348,33 +348,44 @@ test("C470: portalView maps the statements' first and last month and their confi
 
 // Task F1-2j, C477 (a release condition; funding spec §13.2, §13.5): per published offer, whether Trifecta's fee is billed if that offer funds,
 // by deal_mark_funded's order (noFeeReason on the offer's facts, then a fee consent in force naming a fee: no_fee_agreed), and when it is,
-// the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page.
+// the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page. Fix round 1
+// (EN761, §13.2's "about $1,800 if $60,000 is funded", M6): each offer also gives its amount in cents, the worked example's base, or null.
 test("C477: portalView gives each offer's fee: billed with the agreed terms, or the reason there is none", async () => {
   fake.ok("rpc.link_held_boxes", []);
-  const offer = (id: number, facts: Record<string, boolean> = {}) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, ...facts });
+  const offer = (id: number, facts: Record<string, boolean> = {}, amount: number | null = 6_000_000) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, amount_cents: amount, ...facts });
   const rate = { cents: null, bp: 300, basis: "funded_amount", agreed_at: "2026-10-30T14:00:00+00:00" };
   fake.ok("rpc.link_portal_view", {
     ...FILE_VIEW,
-    offer_fees: [offer(41), offer(42, { sba: true, card: true, lender_bars_fee: true }), offer(43, { card: true, lender_bars_fee: true }), offer(44, { lender_bars_fee: true }), offer(45, { submitted: false, sba: true })],
+    offer_fees: [
+      offer(41),
+      offer(42, { sba: true, card: true, lender_bars_fee: true }),
+      offer(43, { card: true, lender_bars_fee: true }),
+      offer(44, { lender_bars_fee: true }),
+      offer(45, { submitted: false, sba: true }),
+      offer(46, {}, null), // fix round 1: an offer that states no amount
+    ],
     fee_terms: rate,
   });
   expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
-    { offerId: 41, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
-    { offerId: 42, billed: false, reason: "sba" },
-    { offerId: 43, billed: false, reason: "card_product" },
-    { offerId: 44, billed: false, reason: "lender_bars_fee" },
-    { offerId: 45, billed: false, reason: "never_submitted" },
+    // billed with a percentage, on an offer of $60,000: the worked example's base
+    { offerId: 41, amountCents: 6_000_000, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
+    { offerId: 42, amountCents: 6_000_000, billed: false, reason: "sba" },
+    { offerId: 43, amountCents: 6_000_000, billed: false, reason: "card_product" },
+    { offerId: 44, amountCents: 6_000_000, billed: false, reason: "lender_bars_fee" },
+    { offerId: 45, amountCents: 6_000_000, billed: false, reason: "never_submitted" },
+    // billed, but the offer states no amount: no base to work the fee out on
+    { offerId: 46, amountCents: null, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
   ]);
-  // an amount
-  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41)], fee_terms: { cents: 150000, bp: null, basis: null, agreed_at: "2026-10-02T10:00:00+00:00" } });
+  // billed with a flat fee (an amount): the offer's own amount is still given
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41, {}, 4_500_000)], fee_terms: { cents: 150000, bp: null, basis: null, agreed_at: "2026-10-02T10:00:00+00:00" } });
   expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
-    { offerId: 41, billed: true, terms: { cents: 150000, bp: null, basis: null, agreedAt: "2026-10-02T10:00:00+00:00" } },
+    { offerId: 41, amountCents: 4_500_000, billed: true, terms: { cents: 150000, bp: null, basis: null, agreedAt: "2026-10-02T10:00:00+00:00" } },
   ]);
   // no consent in force names a fee: an offer the facts allow reads no_fee_agreed; one the facts bar keeps its own reason
   fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41), offer(42, { sba: true })], fee_terms: null });
   expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
-    { offerId: 41, billed: false, reason: "no_fee_agreed" },
-    { offerId: 42, billed: false, reason: "sba" },
+    { offerId: 41, amountCents: 6_000_000, billed: false, reason: "no_fee_agreed" },
+    { offerId: 42, amountCents: 6_000_000, billed: false, reason: "sba" },
   ]);
   // only the named fields reach the view, whatever else a read carries
   fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [{ ...offer(41), commission_cents: 654321 }], fee_terms: { ...rate, fee_line_cents: 876543 } });
