@@ -664,6 +664,15 @@ test.describe.serial("the funding deal page as a route", () => {
     await noSideways(page);
     await axe(page);
     await page.screenshot({ path: `${SHOTS_10}/deal-conditions-asked-390.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+
+    // EN729: the contact line reads Do not disturb from F1-1's loader: texts agreed, then switched off for this contact
+    const own = `select o.client_id, o.contact_id from public.opportunities o where o.id = ${deal}`;
+    localQuery(`insert into public.consents (client_id, contact_id, channel, purpose, status, source, captured_at) select client_id, contact_id, 'sms', 'transactional', 'granted', 'form', now() from (${own}) o returning id`);
+    await open("owner", deal);
+    await expect(page.getByText(/^Status updates may also go by text: Dana agreed on /)).toBeVisible();
+    localQuery(`insert into public.contact_dnd (client_id, contact_id, channel, source) select client_id, contact_id, 'sms', 'manual' from (${own}) o returning id`);
+    await open("owner", deal);
+    await expect(page.getByText("Funding updates go by email or a call. Dana has not agreed to texts.")).toBeVisible();
   });
 
   // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header
