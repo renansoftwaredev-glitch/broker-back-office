@@ -41,9 +41,9 @@ import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { formatPhone } from "@/lib/contacts/phone";
 import { applicationAnswers, applicationPdf, applicationText } from "@/lib/funding/application-pdf";
 import { FUNDING_KINDS, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
-import { LINK_COPY } from "@/lib/funding/link-copy";
 import { type FigureKey, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
+import { describeScope, signedApplicationText } from "@/lib/vault/link-text";
 import { loadAllPacks } from "@/lib/packs/load";
 import { CATALOG } from "@/lib/proposals/catalog";
 import { prefillDraft, type RoiPack } from "@/lib/proposals/draft";
@@ -782,7 +782,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
 
   // the permissions signed with the application, each ticked
   const boxes = must(
-    await db.from("document_requests").select("id, kind, authorization_kind, authorization_texts(title, body)").eq("link_id", link.id).eq("kind", "authorization").order("position"),
+    await db.from("document_requests").select("id, kind, authorization_kind, scope, authorization_texts(title, body)").eq("link_id", link.id).eq("kind", "authorization").order("position"),
     "read the application's permissions",
   );
   for (const box of boxes) must(await db.rpc("link_authorize", { ...on, p_request_id: box.id, p_ip: null as unknown as string, p_user_agent: CLIENT_AGENT }), "tick a permission");
@@ -803,17 +803,14 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     await db.rpc("link_application_sign", { ...on, p_document_id: begun!.id, p_sha256: `\\x${createHash("sha256").update(bytes).digest("hex")}`, p_page_count: pages }),
     "sign the application",
   ) as { request_id: number; signer_id: number };
-  // the text step 5 showed, kept with the request (signedApplicationText's lines: the application, each permission, the e-records words and
-  // the portal's disclosure, the small print)
+  // the text step 5 showed, kept with the request, as the sign route builds it (Task F1-11 part B, C479: signedApplicationText from the pure
+  // link-text module, each permission with its scope in words, so View shows the scope lines too)
   const disclosure = portalDisclosureText({ name: plan.name, email: broker.email, phone: formatPhone(broker.phone) });
-  const lines = [
-    ...applicationText(answers, plan.name),
-    ...boxes.flatMap((b) => (b.authorization_texts ? [b.authorization_texts.title, b.authorization_texts.body] : [])),
-    LINK_COPY.eRecords,
-    LINK_COPY.eRecordsMore,
-    ...disclosure,
-    LINK_COPY.smallPrint,
-  ].flatMap((text) => text.split(/\r\n|\r|\n/)).filter((line) => line.trim() !== "");
+  const lines = signedApplicationText(
+    applicationText(answers, plan.name),
+    boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, scope: describeScope(b.scope, b.authorization_kind) }] : [])),
+    disclosure,
+  );
   done(await db.rpc("link_application_text", { ...on, p_request_id: signed.request_id, p_lines: lines }), "keep the signed application's text");
   const at = new Date().toISOString();
   const copy = await storeDocument(db, owner, kek, { clientId, contactId: person.id, opportunityId: dealId, cls: "contract" });

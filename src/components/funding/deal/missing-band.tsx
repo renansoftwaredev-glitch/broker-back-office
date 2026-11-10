@@ -54,9 +54,19 @@ export function MissingBand({ heading, cards, askAll, requests, stips, to, busin
   const n = listed?.length ?? 1;
   const template = sending?.kind === "all" ? "documents_missing" : sending?.kind === "stips" ? "stip_requested" : ask?.kind === "remind" ? ask.template : null;
   const stip = listed ? listed.join(", ") : (card?.title ?? "");
+  // Task F1-11 part B (C480, F1-2j's review M2): a Remind previews the email that goes: its template and what the send fills from the link
   const email =
     sending && template
-      ? renderTemplate(template, { first_name: to?.first || "there", business, link: "[your link]", missing: String(n), total: String(n), stip, count: String(n) })
+      ? renderTemplate(template, {
+          first_name: to?.first || "there",
+          business,
+          link: "[your link]",
+          missing: String(n),
+          total: String(n),
+          stip,
+          count: String(n),
+          ...(ask?.kind === "remind" ? ask.values : {}),
+        })
       : null;
   const title =
     sending?.kind === "all"

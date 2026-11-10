@@ -98,6 +98,15 @@ export const LINK_COPY = {
   declinedOffer: "You said this offer is not for you.",
   choiceFailed: "Your choice was not saved. Please try again.",
   choiceOnce: "Your choice for this offer is already recorded.",
+  // Task F1-11 part B, C477 (§13.2, §13.5, EN762): an offer card's fee, as the client agreed it (the fee consent's own words, feeOfFunded and
+  // feeOfNet), worked out on the offer's amount only for a rate of the amount funded; otherwise no fee and why, never the staff's wording
+  feeAgreed: "Our fee, as you agreed on {date}: {terms}, billed after your funds arrive.",
+  feeAbout: "about {fee} if {amount} is funded",
+  feeNone: "No fee from us on this offer.",
+  feeNoneAgreed: "No fee from us on this offer: you have not agreed to a fee.",
+  feeNoneSba: "No fee from us on this offer: it is SBA financing.",
+  feeNoneCard: "No fee from us on this offer: it is a credit card.",
+  feeNoneLender: "No fee from us on this offer: we charge no fee on this lender's offers.",
   notStated: "not stated",
   notComputed: "cannot be worked out: a figure it needs is not stated",
   monthUnit: "month",
@@ -304,7 +313,9 @@ export const LINK_COPY = {
     "This is an application, not an approval. Each lender decides on its own and states its own terms. We record the time and this device with your signature.",
   signSend: "Sign and send",
   signing: "Signing…",
-  signBoxes: "Tick each box to sign and send. If a box is missing, open the page again.",
+  signBoxes: "Tick each box to sign and send.",
+  // Task F1-11 part B (F1-11's review M2): the route refused a box the page did not show; the page loads it by itself and points to it
+  signBoxAdded: "A box was added to this page. Read it and tick it, then sign.",
   signERecords: "Tick the box to agree to use electronic records and signatures for this application.",
   signName: "Type your full name, 200 characters or fewer.",
   signClosed: "This application can no longer be signed here. Your funding specialist can help.",

@@ -92,7 +92,8 @@ describe("a lender's condition behind a catalogue request (C480)", () => {
     expect(band([{ ...owner, state: "replace" }], { stips: [harbor] })!.askAll!.stips).toEqual([{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }]);
   });
   test("only a live Requested condition goes: not one already asked, an ended submission's, a received item's, or with nobody to ask", () => {
-    expect(band([owner], { stips: [{ ...harbor, status: "asked_of_client" }] })!.askAll).toBeNull();
+    // already asked: its own request waits on the open link (part B, M3: without one, its link is no longer open and it is asked again)
+    expect(band([owner], { requests: [req({ itemKey: "owner_id", stipId: 7 })], stips: [{ ...harbor, status: "asked_of_client" }] })!.askAll).toBeNull();
     expect(band([owner], { stips: [{ ...harbor, ended: true }] })!.askAll).toBeNull();
     expect(band([{ ...owner, state: "received" }], { stips: [harbor] })!.askAll).toBeNull();
     expect(band([owner], { stips: [harbor], canAsk: false })!.askAll).toBeNull();
@@ -376,6 +377,7 @@ describe("Ask for every lender condition not asked yet, in one press (C464)", ()
           { id: 12, itemKey: null, status: "requested" },
           { id: 13, itemKey: "payoff_letter", status: "asked_of_client" },
         ],
+        requests: [req({ itemKey: "payoff_letter", stipId: 13 })], // asked: its request waits on the open link (part B, M3)
       },
     )!;
     expect(out.askAll).toEqual({

@@ -2,7 +2,7 @@
 
 import { PenLine } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type Ref, useRef, useState } from "react";
+import { type FormEvent, type Ref, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { LinkAuthorization } from "@/lib/vault/link";
@@ -12,7 +12,7 @@ import { StepDots } from "./apply-frame";
 // What the sign route's refusal codes say, in the page's own words (FC32: never the route's text).
 const REFUSED: Record<string, string> = {
   invalid: LINK_COPY.signBoxes,
-  BOXES: LINK_COPY.signBoxes,
+  BOXES: LINK_COPY.signBoxAdded, // Task F1-11 part B (M2): the page loads the box by itself, so it never says to open the page again
   E_RECORDS: LINK_COPY.signERecords,
   NAME: LINK_COPY.signName,
   CLOSED: LINK_COPY.signClosed,
@@ -42,7 +42,9 @@ export function signRefusal(code: string | undefined, message: string): { words:
 // sign route keeps with the signature, and the certification stands by the signature; while the page reloads them (`waiting`), Sign and send
 // waits, so no one signs words the page did not show. Task F1-8 (C472): the form carries `shown`, the hash page.tsx made of exactly the lines
 // it renders here, posted with Sign and send; the route refuses a page whose lines changed since (409 CHANGED), and `onChanged` loads them again.
-// Task F1-11 (C478): so does a refusal for a box the page does not show (400 BOXES).
+// Task F1-11 (C478): so does a refusal for a box the page does not show (400 BOXES). Part B (F1-11's review M2, WCAG 3.3.1): once the page
+// has loaded again, the box it added is marked (aria-invalid) and takes focus, its words and the status line read with it; the ticks and the
+// typed name stay, as the boxes are uncontrolled and the step stays mounted.
 export function SignStep({
   titleRef,
   heading,
@@ -72,8 +74,18 @@ export function SignStep({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  const [shownBefore, setShownBefore] = useState<ReadonlySet<number> | null>(null); // the boxes shown when the route answered BOXES
   const formRef = useRef<HTMLFormElement>(null);
   const open = boxes.filter((box) => !box.done && box.scope);
+  // M2: the boxes the reload added, once it is done
+  const added = shownBefore && !waiting ? open.filter((box) => !shownBefore.has(box.requestId)).map((box) => `sign-box-${box.requestId}`) : [];
+  const first = added[0] ?? null;
+  useEffect(() => {
+    if (!shownBefore || waiting) return;
+    // the added box, else (none could be added: a box the page cannot agree to) the first box still to tick, never the page's body
+    const form = formRef.current;
+    (form?.querySelector<HTMLElement>(first ? `#${first}` : 'input[name="requestIds"]:not(:checked)') ?? form?.querySelector<HTMLElement>('button[type="submit"]'))?.focus();
+  }, [shownBefore, waiting, first]);
 
   function stop(text: string, field: string | null) {
     setResult({ text, error: true });
@@ -92,19 +104,21 @@ export function SignStep({
     if (!name || name.length > 200 || CONTROL.test(name)) return stop(LINK_COPY.signName, "sign-name");
     setBusy(true);
     setMarked(new Set());
+    setShownBefore(null);
     setResult(null);
     const answer = await post("/sign", { requestIds: ticked, eRecords: true, name, shown: String(data.get("shown")) }, LINK_COPY.signFailed);
     if (!answer.ok) {
       setBusy(false);
       const refused = signRefusal(answer.code, answer.message);
       if (refused.reload) onChanged();
+      if (answer.code === "BOXES") setShownBefore(new Set(boxes.map((box) => box.requestId)));
       return stop(refused.words, refused.field);
     }
     setResult({ text: LINK_COPY.signDone, error: false });
     router.refresh(); // the application is signed: the server draws the file view
   }
 
-  const is = (field: string) => (marked.has(field) ? true : undefined);
+  const is = (field: string) => (marked.has(field) || added.includes(field) ? true : undefined);
   return (
     <form
       ref={formRef}

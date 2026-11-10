@@ -4,9 +4,10 @@
 // the page's client part imports it, and it imports only pure modules.
 import { formatPhone } from "@/lib/contacts/phone";
 import type { HoursRange } from "@/lib/conversations/hours";
-import type { PortalFile, PortalView, ScopeView } from "@/lib/vault/link";
+import type { OfferFee, PortalFile, PortalView, ScopeView } from "@/lib/vault/link";
 import { money } from "./headline";
 import { LINK_COPY } from "./link-copy";
+import { feeCents, type NoFeeReason } from "./money";
 import { numberOverText, type OfferView } from "./offers";
 import { clientPhase, clientStop, clientStopWords, fileStagePhase, type Phase, PHASES } from "./phases";
 
@@ -262,6 +263,32 @@ export function offerRows(offer: Pick<OfferView, "figures" | "stated">): OfferRo
       ? [r, { label: s.aprBasis === "estimate" ? LINK_COPY.figureAprEstimate : LINK_COPY.figureApr, value: percent(s.aprBp), asStated: null }]
       : [r],
   );
+}
+
+const NO_FEE: Record<NoFeeReason, string> = {
+  never_submitted: LINK_COPY.feeNone,
+  sba: LINK_COPY.feeNoneSba,
+  card_product: LINK_COPY.feeNoneCard,
+  lender_bars_fee: LINK_COPY.feeNoneLender,
+  no_fee_agreed: LINK_COPY.feeNoneAgreed,
+};
+
+/**
+ * Task F1-11 part B, C477 (release condition; §13.2, §13.5, EN762): an offer card's fee, from portalView's offerFees (Mark funded's own
+ * rule). Billed: the terms the client agreed, on the day agreed, in the fee consent's words; "about $1,800 if $60,000 is funded" only for a
+ * rate of the amount funded on an offer that states its amount (a rate of what is paid out has no number here to work it out on, and a
+ * flat fee is its own figure). Not billed: "No fee" and why, in the client's words. Null with no entry for the offer: nothing is said that
+ * the records do not hold. The view holds no commission, so none can show.
+ */
+export function feeLine(fee: OfferFee | undefined, timeZone: string): string | null {
+  if (!fee) return null;
+  if (!fee.billed) return NO_FEE[fee.reason];
+  const { cents, bp, basis, agreedAt } = fee.terms;
+  const of = basis === "funded_amount" ? LINK_COPY.feeOfFunded : LINK_COPY.feeOfNet; // the fee line's own default is the net disbursed
+  const terms = cents !== null ? money(cents) : bp !== null ? `${bp / 100}% ${of}` : null;
+  if (terms === null) return null;
+  const about = bp !== null && basis === "funded_amount" && fee.amountCents !== null ? fill(LINK_COPY.feeAbout, { fee: money(feeCents(fee.amountCents, bp)), amount: money(fee.amountCents) }) : null;
+  return fill(LINK_COPY.feeAgreed, { date: portalDate(agreedAt, timeZone, true), terms: about ? `${terms}, ${about}` : terms });
 }
 
 export type SignedCard = { key: string; title: string; date: string; stopped: string | null; text: { body: string; version: number | null; scope: ScopeView | null } | null };

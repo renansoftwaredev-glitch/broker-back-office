@@ -6,16 +6,19 @@ import type { WantedItem } from "@/lib/funding/missing";
 import { localDate } from "@/lib/time";
 import type { VaultClass } from "@/lib/vault/files";
 
-export type BandRequest = { itemKey: string | null; stipId: number | null; status: string; createdAt: string; receivedAt: string | null };
-// the deal's stips not cleared; `ended`: its submission ended (submissionEnded): never asked, and the email leaves it out (EN747, N1, N3)
-export type BandStip = { id: number; itemKey: string | null; status: string; title?: string; ended?: boolean };
+// `open`: on a link still open (Task F1-11 part B: the requests an email sent now lists)
+export type BandRequest = { itemKey: string | null; stipId: number | null; status: string; createdAt: string; receivedAt: string | null; open: boolean };
+// the deal's stips not cleared; `ended`: its submission ended (submissionEnded): never asked, and the email leaves it out (EN747, N1, N3);
+// `lender`: the lender that asked it, by name (F1-11 part B, M1: the card names a lender whose ask is not on the link)
+export type BandStip = { id: number; itemKey: string | null; status: string; title?: string; ended?: boolean; lender?: string };
 // What a card's button sends through the Send dialog (§15.2): a lender's conditions asked through their stips (every open one of the item,
 // across lenders: stips_ask_client, then one email); a catalogue item through a link that asks for it, then the documents email; an item
-// already asked, the email again (Remind).
+// already asked, the email again (Remind). Task F1-11 part B (C480, F1-2j's review M2): Remind's `template` is the one the approval sends,
+// and `values` what the send fills in it from the link (none when no open link's request of the key is known: the dialog's own then)
 export type Ask =
   | { kind: "stip"; stipIds: number[]; key: string }
   | { kind: "document"; key: string; title: string; class: VaultClass }
-  | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string };
+  | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string; values: Record<string, string> };
 // `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link)
 export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null };
 // Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
@@ -36,10 +39,12 @@ export const bandRequests = (links: LinkRow[]): BandRequest[] =>
   links.flatMap((l) =>
     l.document_requests
       .filter((q) => l.state === "active" || GIVEN.includes(q.status))
-      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null })),
+      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null, open: l.state === "active" })),
   );
 
 const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+const waits = (r: BandRequest) => r.status === "needed" || r.status === "replace";
+const SENT = ["received", "sent_to_lender"]; // a condition whose file the client sent: its request no longer waits (client_message_link_items)
 const forWhom = (askedBy: (string | null)[]) => {
   const names = [...new Set(askedBy.map((by) => by ?? "the application"))];
   return names.includes("the application") ? ["the application", ...names.filter((n) => n !== "the application")] : names;
@@ -62,12 +67,36 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     const mine = i.requests.filter((r) => (item.stipId !== null ? r.stipId === item.stipId : r.itemKey === item.key || (r.stipId !== null && stips.some((s) => s.id === r.stipId))));
     const firstAsked = mine.flatMap((r) => (r.createdAt ? [r.createdAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
     const lastIn = mine.flatMap((r) => (r.status === "received" && r.receivedAt ? [r.receivedAt] : [])).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-    const who = `for ${list(forWhom(item.askedBy))}`;
     const due = item.dueOn ? [`due ${dayWords(item.dueOn)}`] : [];
     const details = item.key === "details"; // never on a staff link (createDocumentLink refuses it): the client gives them on the application
     // fix round 2 (EN731, N1), then Task F1-10 fix round 1 (EN745): a condition asked only on a link no longer open, with nothing received
     // (else the item would read received), is asked again by the band's press: F1-2g's stip_ask_client takes it
     const dead = item.state === "not_asked" && stips.some((s) => s.status === "asked_of_client");
+    // Task F1-11 (C480): only a live lender's condition makes the item a lender's (an ended submission's asks for nothing, N3)
+    const live = stips.filter((s) => !s.ended);
+    const stipItem = item.stipId !== null || live.length > 0;
+    // Task F1-11 part B (C480, F1-2j's review M2): the key's requests on an open link, as the send reads them (client_message_link_items): a
+    // lender's only while its condition is live and not cleared; one is open while it waits and its condition's file was not sent in
+    const liveStip = (id: number | null) => i.stips.find((s) => s.id === id && !s.ended);
+    const onLink = i.requests.filter((r) => r.open && r.itemKey === item.key && (r.stipId === null || liveStip(r.stipId) !== undefined));
+    const isOpen = (r: BandRequest) => waits(r) && !SENT.includes(liveStip(r.stipId)?.status ?? "");
+    const asLender = onLink.filter((r) => r.stipId !== null);
+    // Task F1-11 (C480, F1-8's review M3): a catalogue request makes the item read asked (F1-2i's "Photo ID, owner 2 of 2"), but a lender's
+    // condition of it not on an open link goes in the lenders' press too, as its own request (F1-2h keeps them apart): one still Requested,
+    // and (part B, F1-11's review M3) one asked on a link no longer open while no lender's request of the key waits on an open link. By key,
+    // not by condition: C474's shared request carries only its first condition's id
+    const offLink =
+      item.state === "asked" || item.state === "replace" ? live.filter((s) => s.status === "requested" || (s.status === "asked_of_client" && !asLender.some(waits))) : [];
+    // F1-11's review M1: the card names as asked only those whose ask is on the link, and says which lender's is not yet
+    const named = (pick: (s: BandStip) => boolean) => [...new Set(offLink.filter(pick).map((s) => s.lender ?? "a lender"))];
+    const notYet = named((s) => s.status === "requested");
+    const deadLink = named((s) => s.status !== "requested");
+    const askers = item.askedBy.filter((by) => by === null || (!notYet.includes(by) && !deadLink.includes(by)));
+    const who = askers.length > 0 ? [`for ${list(forWhom(askers))}`] : [];
+    const off = [
+      ...(notYet.length > 0 ? [`not asked yet for ${list(notYet)}`] : []),
+      ...(deadLink.length > 0 ? [`asked for ${list(deadLink)} on a link that is no longer open`] : []),
+    ];
     const state =
       item.state === "received"
         ? `Received ${lastIn ? `${day(lastIn)} ` : ""}· accept it in Documents`
@@ -80,30 +109,36 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
               : dead
                 ? "Asked on a link that is no longer open"
                 : "Not asked yet";
-    const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
-    // Task F1-11 (C480): only a live lender's condition makes the item a lender's (an ended submission's asks for nothing, N3)
-    const live = stips.filter((s) => !s.ended);
-    const stipItem = item.stipId !== null || live.length > 0;
+    const line = details && item.state === "not_asked" ? state : [state, ...who, ...due, ...off].join(" · ");
     // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link), a
     // live lender's only (N3). Task F1-8 (C474): stip_ask_client puts the first on the link and the others share its request, so the link
     // holds one request per key (one card, counted once, stopped by one upload) and every condition is marked asked
     const toAsk = live.filter((s) => s.status === "requested" || s.status === "asked_of_client").map((s) => s.id);
     const known = isItemKey(item.key) ? itemOf(item.key) : null;
+    // Remind (part B): the stip email while a lender's request of the key waits on the open link, else the documents email while a
+    // catalogue request of it waits there, key by key as client_message_approve sends it (F1-2j fix round 2); with the values the send
+    // fills from the link's requests (approvedState): the documents email counts them, the stip email names the lenders' still open
+    const template = asLender.some(isOpen) ? "stip_requested" : onLink.some((r) => r.stipId === null && isOpen(r)) ? "documents_missing" : stipItem ? "stip_requested" : "documents_missing";
+    const listed = template === "stip_requested" ? asLender : onLink;
+    const waiting = listed.filter(isOpen);
+    const values: Record<string, string> =
+      listed.length === 0
+        ? {}
+        : template === "documents_missing"
+          ? { missing: String(waiting.length), total: String(listed.length) }
+          : { stip: waiting.map((r) => liveStip(r.stipId)?.title ?? "").join(", "), count: String(waiting.length) };
     const ask: Ask | null =
       !i.canAsk || item.state === "received"
         ? null
         : item.state === "asked" || item.state === "replace"
-          ? { kind: "remind", template: stipItem ? "stip_requested" : "documents_missing", key: item.key }
+          ? { kind: "remind", template, key: item.key, values }
           : toAsk.length > 0
             ? { kind: "stip", stipIds: toAsk, key: item.key }
             : known?.class // never the identity numbers: they have no class, and a staff link never asks for them
               ? { kind: "document", key: item.key, title: item.title, class: known.class }
               : null;
     const note = ask?.kind === "remind" && ask.key === "other" ? "The email lists every open item from the lender on the link." : null;
-    // Task F1-11 (C480, F1-8's review M3): a catalogue request makes the item read asked (F1-2i's "Photo ID, owner 2 of 2"), but a lender's
-    // condition of it still Requested is not on the link: it goes in the lenders' press too, as its own request (F1-2h keeps them apart)
-    const requested = ask?.kind === "remind" ? live.filter((s) => s.status === "requested").map((s) => s.id) : [];
-    const behind = requested.length > 0 ? { ids: requested, key: item.key, title: item.title } : null;
+    const behind = ask?.kind === "remind" && offLink.length > 0 ? { ids: offLink.map((s) => s.id), key: item.key, title: item.title } : null;
     return { card: { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note }, behind };
   });
   const cards = rows.map((r) => r.card);

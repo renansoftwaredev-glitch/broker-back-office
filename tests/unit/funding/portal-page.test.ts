@@ -32,6 +32,7 @@ const reads = vi.hoisted(() => ({
   signedRows: [] as unknown[],
   applications: [] as unknown[],
   statements: null as unknown,
+  offerFees: [] as unknown[],
 }));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
@@ -72,6 +73,7 @@ vi.mock("@/lib/vault/link", () => ({
     signed: reads.signedRows,
     applications: reads.applications,
     statements: reads.statements,
+    offerFees: reads.offerFees,
   }),
 }));
 // Task F1-10, C460: step 5 shows the application's own words, which the sign route composes the same way (lane 1's composeApplication)
@@ -114,6 +116,7 @@ beforeEach(() => {
   reads.signedRows = [];
   reads.applications = [];
   reads.statements = null;
+  reads.offerFees = [];
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -188,6 +191,27 @@ test("C470: the file view's closing line from portal.statements; none with nothi
   );
   reads.statements = null;
   expect(((await linkPage())?.file as { statements: string | null }).statements).toBeNull();
+});
+
+// Task F1-11 part B, C477 (release condition): the page joins each offer's fee to its card by offer id, in the client's zone, on both the
+// file view and today's page
+test("C477: each offer's fee line reaches the cards by offer id", async () => {
+  reads.pack = "funding";
+  reads.offerFees = [
+    { offerId: 4, amountCents: 6_000_000, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-31T03:30:00Z" } },
+    { offerId: 9, amountCents: 5_000_000, billed: false, reason: "sba" },
+  ];
+  const fees = {
+    4: "Our fee, as you agreed on Oct 30, 2026: 3% of the amount funded, about $1,800 if $60,000 is funded, billed after your funds arrive.",
+    9: "No fee from us on this offer: it is SBA financing.",
+  };
+  reads.file = FILE;
+  reads.documents = [NEEDED];
+  expect((await linkPage())?.fees).toEqual(fees);
+  reads.file = null;
+  expect((await linkPage())?.fees).toEqual(fees);
+  reads.offerFees = [];
+  expect((await linkPage())?.fees).toEqual({});
 });
 
 // Task F1-10, C440 (release condition) and C441: What you signed from the view's records: a permission that stopped says when, by

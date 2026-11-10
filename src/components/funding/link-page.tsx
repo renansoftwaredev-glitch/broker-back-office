@@ -290,8 +290,9 @@ function Authorizations({ boxes, agreed, onAgreed, heading = "section-title" }: 
 // One published offer (Task 25): the lender's figures and the choice at once. A disclosure staff attached is there to view, never first, and
 // choosing never waits on it (C416, EN661 m-7; EN642: the lender sends its own). The disclosure is unsealed here, from a 60-second URL, and
 // shown in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the
-// lender. Task F1-10: the file view's cheque shows F1-2b's figures, each number over the lender's own words (offerRows, C445, C462).
-function OfferItem({ offer, onChosen, cheque = false }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean }) {
+// lender. Task F1-10: the file view's cheque shows F1-2b's figures, each number over the lender's own words (offerRows, C445, C462). Task
+// F1-11 part B (C477): under them, our fee as the client agreed it, or no fee and why (portal.ts feeLine).
+function OfferItem({ offer, onChosen, cheque = false, fee = null }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean; fee?: string | null }) {
   const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
   const [choice, setChoice] = useState(offer.choice);
   const [busy, setBusy] = useState(false);
@@ -353,6 +354,7 @@ function OfferItem({ offer, onChosen, cheque = false }: { offer: OfferView; onCh
         <>
           {cheque ? <OfferLines rows={offerRows(offer)} /> : <Lines lines={offer.figures} />}
           <p className="meta">{LINK_COPY.computedNote}</p>
+          {fee && <p className="border-t pt-3 text-sm">{fee}</p>}
         </>
       )}
       {!offer.expired && choice === null && (
@@ -455,7 +457,8 @@ export type FileView = {
 /**
  * `empty`: the link asks nothing (portal.ts nothingAsked); `footer`: the broker footer line; `canClose`: an open funding deal to close;
  * `privacyUrl`: the broker's privacy policy; `preferences`: what is on record, or false on a link that is not a funding one (C431);
- * `file`: the file view, when the link has a funding file to show; `held`: the boxes held from step 1, which the preferences show (F1-4, C419).
+ * `file`: the file view, when the link has a funding file to show; `held`: the boxes held from step 1, which the preferences show (F1-4, C419);
+ * `fees`: each offer's fee line by offer id (C477).
  */
 export function LinkPage({
   documents,
@@ -468,6 +471,7 @@ export function LinkPage({
   preferences = { emailMarketing: null, texts: null },
   file = null,
   held = [],
+  fees = {},
 }: Pick<LinkView, "documents" | "authorizations" | "offers"> & {
   empty?: boolean;
   footer?: string | null;
@@ -476,6 +480,7 @@ export function LinkPage({
   preferences?: OnRecordChoices | false;
   file?: FileView | null;
   held?: HeldGroup[];
+  fees?: Record<number, string>;
 }) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
@@ -516,6 +521,7 @@ export function LinkPage({
           key={offer.id}
           offer={offer}
           cheque={file !== null}
+          fee={fees[offer.id]}
           onChosen={(choice) => {
             setChoices((was) => new Map([...was, [offer.id, choice]]));
             redraw();

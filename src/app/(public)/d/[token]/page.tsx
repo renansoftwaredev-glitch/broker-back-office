@@ -13,7 +13,7 @@ import { intakePage } from "@/lib/funding/intake-server";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { isRoutePipeline } from "@/lib/funding/phases";
-import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, statementsLine, stillAsked } from "@/lib/funding/portal";
+import { feeLine, fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, statementsLine, stillAsked } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalDisclosure } from "@/lib/signing/steps";
@@ -30,7 +30,8 @@ import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 // the notes, the permissions signed with it, and exactly the disclosure signing's consent hashes (C425); the footer's preferences show the
 // held boxes on every page. Task F1-10: step 5 shows the application's own words as its PDF prints them, the lines the sign route keeps (C460);
 // What you signed says when a permission stopped (C440) and shows the application's kept text (C441). Task F1-8 (C472): step 5 posts the hash
-// of the very lines it renders, so the sign route refuses a signature over lines that changed after the page loaded.
+// of the very lines it renders, so the sign route refuses a signature over lines that changed after the page loaded. Task F1-11 part B (C477):
+// each offer card says our fee as the client agreed it, or no fee and why (portalView's offerFees, portal.ts feeLine).
 const resolve = cache((token: string) => resolveDocumentLink(createAdminSupabase(), token)); // one lookup for the metadata and the page
 
 export async function generateMetadata({ params }: PageProps<"/d/[token]">): Promise<Metadata> {
@@ -64,6 +65,11 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     privacyUrl: portal.privacyUrl,
     preferences: funding && { emailMarketing: portal.consents.emailMarketing?.status ?? null, texts: portal.consents.texts?.status ?? null },
     canClose: funding && portal.file?.status === "open",
+    // Task F1-11 part B (C477, release condition): each offer card's fee, joined to the offers by id (one offer set, F1-2j)
+    fees: Object.fromEntries(portal.offerFees.flatMap((fee) => {
+      const line = feeLine(fee, link.timeZone);
+      return line ? [[fee.offerId, line]] : [];
+    })),
   };
   const held = heldGroups(portal.heldBoxes);
   const applying = funding && portal.application.asked && !portal.application.signed && portal.file?.status === "open";

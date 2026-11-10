@@ -162,7 +162,7 @@ export function FundingDealView(p: {
   const ended = new Set(p.submissions.filter((s) => submissionEnded(s, p.submissions)).map((s) => s.id));
   const bandStips = (x?.stips ?? [])
     .filter((t) => t.status !== "cleared")
-    .map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status, title: t.title, ended: ended.has(t.submission_id) }));
+    .map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status, title: t.title, ended: ended.has(t.submission_id), lender: p.submissions.find((s) => s.id === t.submission_id)?.lender }));
   const band = missingBand({
     first,
     missing: wanted.missing,
