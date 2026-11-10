@@ -56,3 +56,10 @@ F1-2h's C470 (F1-10 bar (c)); Review's "Changed" from F1-2h's C471 (M2's remaind
   the client's month so C465 does not fail it from Dec 1; any e2e or demo deal with co-owners gets one photo ID each (C466); re-check the
   Send dialog's count after C474 (each item once); read `portal.statements` (C470) and `statement_figures.proposed` (C471); post `shown`
   (C472).
+- **From F1-2h's review (lane 2 follow-ups, in order):** (1) before 2026-12-01 06:00Z, `funding-deal.spec.ts:188-190` statement months
+  relative to the client's month (else the C463 case at :659 fails every gate); (2) C472: `page.tsx` computes the hash on the server from
+  the exact lines shown, posts it as `shown`, handles the 409 "This page changed" (then lane 1 makes `shown` required); (3) C474 after
+  F1-2h's I1: drop the stopgap, pass every live condition of the key, the Send dialog counts each key once (including one already open);
+  (4) C470: the closing line from `portal.statements`, the date in the client's zone, no "confirmed" part while null, gaps worded as F1-2h's
+  M3 gives them; (5) C471: "Changed" only when the newest proposal differs from `proposed` (null keeps today's rule); (6) C466: co-owner
+  deals in e2e and the demo store one ID per owner where a test expects the item held.
