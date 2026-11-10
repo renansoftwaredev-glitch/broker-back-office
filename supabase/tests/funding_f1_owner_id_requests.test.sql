@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(26);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -19,7 +19,8 @@ end $$;
 -- Fixtures (superuser; rolled back at the end): client A (funding, an internal plan: the lender hub); S = staff on A, with the vault grant.
 -- Each deal is named for its case and has one link (token "own-<deal>") asking for the statements (position 1) and a photo ID
 -- (position 2), except Lender (Harbor's condition only) and Full (49 statements requests, the photo ID at position 50). F1-2i's own
--- red (EN726): NoFile.
+-- red (EN726): NoFile. Fix round 1 (EN754; task-f1-2i-review.md M1, M3): Resent, Expired, Moved, OtherDeal, NotId, NotStored, LenderOpen,
+-- Later, and the lock the trigger takes.
 insert into auth.users (id) values ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-4444-4444-444444444444', 'staff' from agencies;
@@ -102,7 +103,9 @@ select pg_temp.deal('Lender', array[50]);
 select pg_temp.deal('Dead', array[50]);
 select pg_temp.deal('Full', array[50]);
 select pg_temp.deal('NoFile', array[50]);
-select pg_temp.ask(d) from unnest(array['Two', 'Three', 'Staff', 'Solo', 'Dead', 'NoFile']) d;
+select pg_temp.deal(d, array[50]) from unnest(array['Resent', 'Expired', 'Moved', 'OtherDeal', 'NotId', 'NotStored', 'LenderOpen', 'Later']) d;
+select pg_temp.ask(d) from unnest(array['Two', 'Three', 'Staff', 'Solo', 'Dead', 'NoFile', 'Resent', 'Expired', 'Moved', 'OtherDeal', 'NotId', 'NotStored',
+                                         'LenderOpen', 'Later']) d;
 insert into document_requests (client_id, link_id, kind, position, title, class, item_key)
   select pg_temp.a(), pg_temp.link('Full'), 'document', n, 'Statement ' || n, 'bank_statement', 'bank_statements' from generate_series(1, 49) n
   union all select pg_temp.a(), pg_temp.link('Full'), 'document', 50, 'A photo ID for each owner', 'identity', 'owner_id';
@@ -111,7 +114,8 @@ update document_links set revoked_at = now() where id = pg_temp.link('Dead');
 insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select o.client_id, o.contact_id, o.id, 'identity', 'staff-id-1.pdf', 'application/pdf', 100, 'stored', 'staff', o.client_id || '/' || gen_random_uuid()
   from opportunities o where o.name = 'Staff';
-select pg_temp.upload(pg_temp.req(d, 'A photo ID for each owner')) from unnest(array['Two', 'Three', 'Staff', 'Solo', 'Dead', 'Full']) d;
+select pg_temp.upload(pg_temp.req(d, 'A photo ID for each owner'))
+from unnest(array['Two', 'Three', 'Staff', 'Solo', 'Dead', 'Full', 'Resent', 'Expired', 'Moved', 'LenderOpen', 'Later']) d;
 
 -- ---------------------------------------------------------------- (a) Two owners: Dana's ID accepted asks for the second owner's
 
@@ -191,6 +195,64 @@ select is(pg_temp.ids('Full'), 'A photo ID for each owner:accepted', '... and th
 update document_requests set status = 'accepted' where id = pg_temp.req('NoFile', 'A photo ID for each owner');
 select is(pg_temp.ids('NoFile'), 'A photo ID for each owner:accepted', 'NoFile: an acceptance with no photo ID on the deal asks for nothing');
 
+-- ---------------------------------------------------------------- fix round 1 (EN754, M3): the open count, the link, the file
+
+-- Resent (the review's sequence): Dana's ID accepted; Ravi's uploaded on owner 2 of 2; Dana's sent back and re-sent; Dana's accepted again
+select pg_temp.as_s();
+select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'accepted', null);
+reset role;
+select pg_temp.upload(pg_temp.req('Resent', 'Photo ID, owner 2 of 2'));
+select pg_temp.as_s();
+select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'replace', 'The photo is blurry');
+reset role;
+select pg_temp.upload(pg_temp.req('Resent', 'A photo ID for each owner'));
+select pg_temp.as_s();
+select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'accepted', null);
+reset role;
+select is(pg_temp.ids('Resent'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:received',
+  'Resent: Dana''s ID accepted again asks nothing while Ravi''s waits for review (received counts as open)');
+-- ... and while Ravi's is sent back (replace counts as open)
+select pg_temp.as_s();
+select public.document_request_review(pg_temp.req('Resent', 'Photo ID, owner 2 of 2'), 'replace', 'The photo is cut off');
+select public.document_request_review(pg_temp.req('Resent', 'A photo ID for each owner'), 'accepted', null);
+reset role;
+select is(pg_temp.ids('Resent'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:replace',
+  'Resent: nor while Ravi''s is sent back to replace');
+
+-- Expired: the link ran out; Moved: the deal is no longer the link contact's (another contact of the company took it; two owners still)
+update document_links set expires_at = now() - interval '1 minute' where id = pg_temp.link('Expired');
+insert into contacts (client_id, first_name, email, company_id) select client_id, 'MovedNew', 'movednew@example.test', company_id from contacts where first_name = 'Moved';
+update opportunities set contact_id = (select id from contacts where first_name = 'MovedNew') where name = 'Moved';
+select pg_temp.as_s();
+select public.document_request_review(pg_temp.req(d, 'A photo ID for each owner'), 'accepted', null) from unnest(array['Expired', 'Moved']) d;
+reset role;
+select is(array[pg_temp.ids('Expired'), pg_temp.ids('Moved')], array['A photo ID for each owner:accepted', 'A photo ID for each owner:accepted'],
+  'Expired, Moved: a link past its expiry, or whose deal another contact holds now, gains nothing');
+
+-- the accepted request's file is not a stored photo ID on the deal (raw updates): on the contact only, of another class, not stored yet
+insert into vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select o.client_id, o.contact_id, case when o.name = 'OtherDeal' then null else o.id end, case when o.name = 'NotId' then 'business_document' else 'identity' end,
+         'file-' || o.id || '.pdf', 'application/pdf', 100, case when o.name = 'NotStored' then 'pending' else 'stored' end, 'link', o.client_id || '/' || gen_random_uuid()
+  from opportunities o where o.name in ('OtherDeal', 'NotId', 'NotStored');
+update document_requests r set status = 'accepted', received_at = now(),
+  vault_document_id = (select d.id from vault_documents d where d.file_name = 'file-' || (select l.opportunity_id from document_links l where l.id = r.link_id) || '.pdf')
+  where r.id in (select pg_temp.req(d, 'A photo ID for each owner') from unnest(array['OtherDeal', 'NotId', 'NotStored']) d);
+select is(array[pg_temp.ids('OtherDeal'), pg_temp.ids('NotId'), pg_temp.ids('NotStored')],
+  array['A photo ID for each owner:accepted', 'A photo ID for each owner:accepted', 'A photo ID for each owner:accepted'],
+  'OtherDeal, NotId, NotStored: a file not on the deal, not a photo ID, or not stored asks for nothing');
+
+-- Later: a third owner is added after the second owner's request; Dana's ID accepted again asks for the new owner, numbered after the open one
+select pg_temp.as_s();
+select public.document_request_review(pg_temp.req('Later', 'A photo ID for each owner'), 'accepted', null);
+reset role;
+insert into contacts (client_id, first_name, email, company_id, custom)
+  select client_id, 'LaterOwner2', 'later2@example.test', company_id, '{"ownership_percent": 10}' from contacts where first_name = 'Later';
+select pg_temp.as_s();
+select public.document_request_review(pg_temp.req('Later', 'A photo ID for each owner'), 'accepted', null);
+reset role;
+select is(pg_temp.ids('Later'), 'A photo ID for each owner:accepted | Photo ID, owner 2 of 2:needed | Photo ID, owner 3 of 3:needed',
+  'Later: an owner added later is asked on the next acceptance, numbered after the request still open');
+
 -- ---------------------------------------------------------------- (c) a lender's own photo ID condition, as F1-2h left it
 
 insert into lenders (client_id, name, class, status) select id, 'Harbor', 'term', 'active' from clients;
@@ -207,6 +269,27 @@ select public.document_request_review((select id from document_requests where st
 reset role;
 select is(array[(select string_agg(kind || ':' || status, ',') from document_requests where link_id = pg_temp.link('Lender')), (select status from submission_stips)],
   array['stip:accepted', 'received'], 'Lender: accepting Harbor''s photo ID condition answers it and adds no catalogue request to the link');
+
+-- LenderOpen: Harbor's photo ID condition waits on the same link; Dana's catalogue ID accepted still asks for the second owner's (a lender's
+-- condition never counts as an owner's request)
+insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l where o.name = 'LenderOpen';
+insert into submission_stips (client_id, submission_id, title, item_key, status)
+  select u.client_id, u.id, 'A photo ID, please', 'owner_id', 'requested' from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'LenderOpen';
+select pg_temp.as_s();
+select public.stips_ask_client(array(select id from submission_stips where title = 'A photo ID, please'), now() + interval '14 days', now() + interval '3 days');
+select public.document_request_review(pg_temp.req('LenderOpen', 'A photo ID for each owner'), 'accepted', null);
+reset role;
+select is(array[pg_temp.ids('LenderOpen'), (select string_agg(kind || ':' || status, ',') from document_requests where link_id = pg_temp.link('LenderOpen') and stip_id is not null)],
+  array['A photo ID for each owner:accepted | Photo ID, owner 2 of 2:needed', 'stip:needed'],
+  'LenderOpen: a lender''s open photo ID condition on the link does not stop the second owner''s request');
+
+-- ---------------------------------------------------------------- fix round 1 (EN754, M1): the lock
+
+-- the trigger takes the link row lock stip_ask_client and offer_publish take before they read the last position, not an advisory key of its
+-- own (which a colleague's append could not see); an advisory lock would still be held here, as every acceptance above ran in this transaction
+select is((select count(*)::int from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()), 0,
+  'the acceptances took no advisory lock: the trigger locks the link row, as the other appenders do');
 
 -- ---------------------------------------------------------------- (d) security
 

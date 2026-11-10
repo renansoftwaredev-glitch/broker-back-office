@@ -161,6 +161,21 @@ test("F1-2i: an accepted photo ID counts only once the vault holds one per owner
   expect(ids([first, { itemKey: "owner_id", stipId: 10, status: "needed" }], [], [stip(10, 1, "owner_id", { status: "asked_of_client" })])).toBe("asked");
 });
 
+// Fix round 1 (EN754, review M2): while owners are short and a catalogue photo ID request is still open on the link, a lender's answered
+// photo ID condition does not mark the item accepted either: the deal page shows what the portal and the email still ask.
+test("M2: a lender's answered photo ID condition does not mark the item accepted while an owner's request is still open", () => {
+  const ids = (requests: DealItems["requests"], held: string[]) =>
+    at(missingItems(deal({ submissions: [sub(1, "Harbor")], stips: [stip(10, 1, "owner_id", { status: "received" })], requests, held })).items, "owner_id").state;
+  const harbor = { itemKey: "owner_id", stipId: 10, status: "accepted" };
+  // three owners: Dana's accepted on the link, owners 2 and 3 asked, Harbor's condition answered with Ravi's (2 IDs of 3)
+  const three = [{ itemKey: "owner_id", stipId: null, status: "accepted" }, { itemKey: "owner_id", stipId: null, status: "needed" }, { itemKey: "owner_id", stipId: null, status: "needed" }];
+  expect(ids([...three, harbor], [])).toBe("asked");
+  expect(ids([{ itemKey: "owner_id", stipId: null, status: "received" }, harbor], [])).toBe("received"); // two owners: the catalogue file waits for review
+  expect(ids([{ itemKey: "owner_id", stipId: null, status: "replace" }, harbor], [])).toBe("replace");
+  expect(ids([{ itemKey: "owner_id", stipId: null, status: "accepted" }, harbor], [])).toBe("accepted"); // nothing open on the link: as F1-2h left it
+  expect(ids([...three, harbor], ["owner_id"])).toBe("accepted"); // one ID per owner held
+});
+
 test("the base items follow the product: a product's own items are never base items, and an unknown product still asks the base", () => {
   expect(missingItems(deal({ product: "SBA" })).items.map((i) => i.key)).toEqual(BASE);
   expect(missingItems(deal({ product: null })).items.map((i) => i.key)).toEqual(BASE);
