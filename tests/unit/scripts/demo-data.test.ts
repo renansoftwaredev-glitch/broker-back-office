@@ -15,8 +15,10 @@ import { checklistTasks } from "@/lib/checklists";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { claimProblems } from "@/lib/funding/claims";
+import { dealFacts } from "@/lib/funding/deal-facts";
 import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
 import { step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { type Criteria, matchLenders } from "@/lib/funding/match";
 import { FLAG_WORDS, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { feeCents, noFeeReason } from "@/lib/funding/money";
 import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
@@ -48,6 +50,7 @@ import {
   demoKek,
   demoSendingRules,
   demoWorkflows,
+  DEMO_OWNER_NAME,
   DESK_HISTORY,
   type DemoStatements,
   generateDemo,
@@ -488,9 +491,9 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
         const deal = funding.deals[h.deal]!;
         // at Closing in the plan (won funding deals come only from Mark funded), a term loan, so Example Capital's rule makes the commission
         expect([deal.pipeline, deal.stage, deal.status, deal.custom.product]).toEqual(["business_funding", "closing", "open", rule.product]);
-        expect(h.fundedOn < today && lender.agreement.signedOn < h.fundedOn).toBe(true);
+        expect(h.fundedOn <= today && lender.agreement.signedOn < h.fundedOn).toBe(true);
         if (h.paid) expect([h.paid.cents, h.paid.on <= today]).toEqual([(h.cents * rule.rate_bp) / 10_000, true]);
-        if (h.clawback) expect(h.paid !== null && h.clawback.cents <= h.paid.cents && h.clawback.on <= today && h.clawback.on > h.paid.on).toBe(true);
+        if (h.clawback) expect(h.paid !== null && h.clawback.cents <= h.paid.cents && h.clawback.on <= today && h.clawback.on >= h.paid.on).toBe(true);
       }
       const due = (h: (typeof d.history)[number]) => addDays(h.fundedOn, rule.payout_days);
       expect(d.history.filter((h) => !h.paid && businessDays(due(h), 5) < today).length, "one late commission").toBe(1);
@@ -501,6 +504,95 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
       const checks = d.history.map((h) => addDays(h.fundedOn, lender.agreement.terms.renewal_check_days!));
       expect(checks.filter((c) => c >= addDays(today, -90) && c <= addDays(today, 30)).length, "one renewal check due").toBe(1);
     }
+  });
+});
+
+// Task F1-8 fix round 1 (EN756): I1 the commission rows the walk-through reads are this year's, as Funding HQ's table shows only this year;
+// I2 no desk record is dated before what it depends on; M1 the Offers and Lenders deals fit the demo lenders, the walk-through deals are the
+// owner's, and the history files were opened before they were funded.
+describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756)", () => {
+  const JAN = new Date("2027-01-10T17:00:00Z"); // noon Jan 10 in New York: 9 days into the year
+  const FEB = new Date("2027-02-20T17:00:00Z"); // 50 days into the year
+  const NOV = new Date("2026-11-10T17:00:00Z");
+  const CLOCKS = [...NOWS, JAN, FEB, NOV];
+  const planAt = (now: Date) => {
+    const funding = client(plan(now), "funding");
+    return { funding, d: funding.funding!.desk, today: localDate(now, funding.timezone) };
+  };
+  const fundedOn = (d: ReturnType<typeof planAt>["d"], label: string) => d.history[DESK_HISTORY.findIndex((h) => h.label === label)]!.fundedOn;
+
+  test("I1: at a fixed January and November clock, the files the commissions table shows are funded on these days", () => {
+    const at = (now: Date) => Object.fromEntries(DESK_HISTORY.map((h) => [h.label, fundedOn(planAt(now).d, h.label)]));
+    // January: the paid, the clawed back and the not-due files spread over this year's 9 days; a commission is late only 30 days and 5
+    // business days after funding, so the late file is last year's; the renewal file is always 190 days back
+    expect(at(JAN)).toEqual({ "Bakery ovens": "2026-07-04", "Delivery van": "2027-01-01", "Salon chairs": "2026-10-07", "Second kitchen": "2027-01-06", "Cold storage": "2027-01-08" });
+    // November: as the walk-through tells it, May to October
+    expect(at(NOV)).toEqual({ "Bakery ovens": "2026-05-04", "Delivery van": "2026-07-03", "Salon chairs": "2026-08-07", "Second kitchen": "2026-09-11", "Cold storage": "2026-10-16" });
+  });
+
+  test("I1: at every clock the paid, clawed-back and not-due files are this year's, and the late one is from 40 days into the year", () => {
+    for (const now of CLOCKS) {
+      const { d, today } = planAt(now);
+      const year = today.slice(0, 4);
+      for (const label of ["Delivery van", "Second kitchen", "Cold storage"]) expect(fundedOn(d, label).slice(0, 4), `${now.toISOString()} ${label}`).toBe(year);
+      expect(fundedOn(d, "Salon chairs").slice(0, 4) === year, `${now.toISOString()} the late file`).toBe(daysBetween(`${year}-01-01`, today) >= 40);
+      const clawback = d.history[DESK_HISTORY.findIndex((h) => h.label === "Delivery van")]!.clawback!;
+      expect(clawback.on.slice(0, 4), "the clawback is recorded this year").toBe(year);
+    }
+    // in November the files spread over five months
+    expect(new Set(planAt(NOV).d.history.map((h) => h.fundedOn.slice(0, 7))).size).toBe(5);
+  });
+
+  test("I2, M1: no desk record is dated before what it depends on: contact, deal, its moves, permission, send, decision, funding, payment", () => {
+    for (const now of CLOCKS) {
+      const { funding, d, today } = planAt(now);
+      const tz = funding.timezone;
+      const day = (iso: string) => localDate(new Date(iso), tz);
+      for (const deal of funding.deals) {
+        const contact = funding.contacts[deal.contact]!;
+        expect(ms(deal.createdAt) >= ms(contact.createdAt), `${deal.name}: made after its contact`).toBe(true);
+        for (const m of deal.moves) expect(ms(m.at) >= ms(deal.createdAt) && ms(m.at) <= now.getTime(), `${deal.name}: its moves`).toBe(true);
+      }
+      for (const h of d.history) {
+        const deal = funding.deals[h.deal]!;
+        const label = `${now.toISOString()} ${deal.name}`;
+        // opened, then the permission to share, then the send, the lender's answer, the funding, the payment and the clawback
+        expect(ms(deal.createdAt) < ms(h.agreedAt) && ms(h.agreedAt) < ms(h.sentAt) && ms(h.sentAt) < ms(h.decidedAt), label).toBe(true);
+        expect(day(h.decidedAt) <= h.fundedOn && h.fundedOn <= today, label).toBe(true);
+        for (const m of deal.moves) expect(day(m.at) <= h.fundedOn, `${label}: moved to Closing before it funded`).toBe(true);
+        if (h.paid) expect(h.fundedOn <= h.paid.on && h.paid.on <= today, label).toBe(true);
+        if (h.clawback) expect(h.paid!.on <= h.clawback.on && h.clawback.on <= today, label).toBe(true);
+      }
+      // the texts consent of the file at Offers: given when its contact applied, never before the contact existed
+      const portal = funding.deals[d.portal.deal]!;
+      expect(ms(d.portal.textsAt) >= ms(funding.contacts[portal.contact]!.createdAt) && ms(d.portal.textsAt) <= now.getTime()).toBe(true);
+    }
+  });
+
+  test("M1: the Offers and Lenders deals are term loans both active lenders fit, by the app's own match; the walk-through deals are the owner's", () => {
+    const { funding, d } = planAt(NOWS[0]!);
+    const pack = packs.find((p) => p.key === "funding")!;
+    const defs = pack.fields.filter((f) => f.object === "opportunity");
+    // a criteria row as the table holds it: every column the plan leaves out is null
+    const row = (product: string, values: Record<string, unknown>) =>
+      new Proxy({ product, ...values } as Record<string, unknown>, { get: (t, k) => (typeof k === "string" && k in t ? t[k] : null) }) as unknown as Criteria;
+    const lenders = funding.funding!.lenders.map((l, id) => ({
+      id, name: l.name, status: l.status, hasActiveAgreement: true, bans_double_funding: l.bansDoubleFunding, criteria: l.criteria.map((c) => row(c.product, c.values)),
+    }));
+    for (const index of [d.portal.deal, d.lendersDeal]) {
+      const deal = funding.deals[index]!;
+      const stored = validateCustom(defs, deal.custom);
+      if (!stored.ok) throw new Error(JSON.stringify(stored));
+      const fits = matchLenders(dealFacts(stored.value as Record<string, unknown>, [], []), lenders).filter((m) => m.result.kind === "fits").map((m) => m.name);
+      expect(fits.sort(), deal.name).toEqual(["Example Capital (Demo)", "Sample Funding (Demo)"]);
+    }
+    expect([funding.deals[d.portal.deal]!.stage, funding.deals[d.lendersDeal]!.stage]).toEqual(["decisions_in", "matching"]);
+    for (const index of [d.portal.deal, d.lendersDeal, d.review.deal, d.stopSharing, d.stuck, ...d.history.map((h) => h.deal)]) {
+      expect(funding.deals[index]!.mine, funding.deals[index]!.name).toBe(true);
+    }
+    expect(funding.deals[d.stuck]!.name).toMatch(/^Inventory for the busy season: /);
+    expect(DEMO_OWNER_NAME.split(" ")).toHaveLength(2);
+    expect(claimProblems(DEMO_OWNER_NAME)).toEqual([]);
   });
 });
 
@@ -908,8 +1000,9 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
   // newest stage change, else when the deal was made. The seed adds links and submissions to the funded deal only, which leaves Matching.
   const stuckTexts = (c: DemoClient): string[][] => {
     const pack = packs.find((p) => p.key === c.packKey)!;
-    return c.deals.flatMap((d) => {
-      if (d.pipeline !== "business_funding" && d.pipeline !== "personal_funding") return [];
+    const funded = new Set(c.funding?.desk.history.map((h) => h.deal)); // marked funded by the seed (Task F1-8): not open in the database
+    return c.deals.flatMap((d, i) => {
+      if ((d.pipeline !== "business_funding" && d.pipeline !== "personal_funding") || funded.has(i)) return [];
       const stage = pack.pipelines.find((p) => p.key === d.pipeline)!.stages.find((s) => s.key === d.stage)!;
       const file: FundingFile = {
         client_id: 1, opportunity_id: 1, name: d.name, pipeline_key: d.pipeline, stage_name: stage.name, stage_kind: stage.kind, created_on: null, closed_on: null,
