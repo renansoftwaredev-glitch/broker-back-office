@@ -56,7 +56,7 @@ describe("what Ask and Remind send (§15.2)", () => {
     const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client" }, { id: 5, itemKey: "voided_check", status: "requested" }];
     expect(band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Bayview"] })], { stips })!.askAll).toEqual({
       documents: [],
-      stips: [{ ids: [4], key: "voided_check", title: "A voided business check" }], // fix round 2 (EN747, N1): one request per item
+      stips: [{ ids: [4, 5], key: "voided_check", title: "A voided business check" }], // F1-8 (C474): every live condition of the item
     });
     expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toBeNull();
   });
@@ -269,10 +269,10 @@ test("the one Ask's words: the item itself when it is the only one (N6)", () => 
 // (askClientForStips' limit), the rest left for the next press; M4 the preview counts every open item of those keys on the link, as the
 // email does
 describe("the lenders' press: across lenders, 20 at a time, and the email's own count (M2, M3, M4)", () => {
-  // fix round 2 (EN747, N1 stopgap): two lenders asking for one item put ONE request on the link (the press asks one of their conditions),
-  // so the client sees one card, the email counts the document once and one upload stops its reminders; the other lender's condition is
-  // lane 1's to mark (carry C474)
-  test("N1: Harbor and Bayview both ask for a voided check: one condition in the press, one card, the email counts it once", () => {
+  // fix round 2 (EN747, N1): two lenders asking for one item put ONE request on the link, so the client sees one card, the email counts the
+  // document once and one upload stops its reminders. Task F1-8 (C474, lane 1's F1-2h): the press passes every live condition of the item;
+  // stip_ask_client puts the first on the link and the others share its request, so each is marked asked (the stopgap of one is gone)
+  test("C474: Harbor and Bayview both ask for a voided check: both conditions in the press, one card, the email counts it once", () => {
     const out = band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Harbor", "Bayview"] })], {
       stips: [
         { id: 10, itemKey: "voided_check", status: "requested" },
@@ -281,7 +281,7 @@ describe("the lenders' press: across lenders, 20 at a time, and the email's own 
       ],
     })!;
     expect(out.cards).toHaveLength(1);
-    expect(out.askAll!.stips).toEqual([{ ids: [10], key: "voided_check", title: "A voided business check" }]);
+    expect(out.askAll!.stips).toEqual([{ ids: [10, 14], key: "voided_check", title: "A voided business check" }]);
     expect(stipsEmail(out.askAll!.stips, [], [])).toEqual(["A voided business check"]);
   });
   // the one condition is a live lender's: stip_ask_client refuses a declined or withdrawn submission's, and the press is all or nothing
@@ -322,9 +322,23 @@ describe("the lenders' press: across lenders, 20 at a time, and the email's own 
       { ids: [9], key: "other", title: "Letter explaining the March dip" },
       { ids: [10, 14], key: "voided_check", title: "A voided business check" },
     ];
-    expect(stipsEmail(batch, requests, stips)).toEqual(["Letter from the landlord", "Letter explaining the March dip", "A voided business check", "A voided business check"]);
+    // C474: the email counts each request on the link once, and two lenders' conditions of one key share one request: one line
+    expect(stipsEmail(batch, requests, stips)).toEqual(["Letter from the landlord", "Letter explaining the March dip", "A voided business check"]);
     // a condition the client sent, as the lender records it (received), is not open either
-    expect(stipsEmail(batch, requests, stips.map((s) => (s.id === 7 ? { ...s, status: "received" } : s)))).toHaveLength(3);
+    expect(stipsEmail(batch, requests, stips.map((s) => (s.id === 7 ? { ...s, status: "received" } : s)))).toHaveLength(2);
+  });
+  // Task F1-8 (C474): a key already open on the link is one line with this press's conditions of it (they share its request)
+  test("C474: a key already open on the link and this press's conditions of it are one line; title-only items each keep their own", () => {
+    const requests = [req({ itemKey: "voided_check", stipId: 3, status: "needed" }), req({ itemKey: "other", stipId: 7, status: "needed" })];
+    const stips = [
+      { id: 3, itemKey: "voided_check", status: "asked_of_client", title: "A voided business check" },
+      { id: 7, itemKey: null, status: "asked_of_client", title: "Letter from the landlord" },
+    ];
+    const batch = [
+      { ids: [10, 14], key: "voided_check", title: "A voided business check" },
+      { ids: [9], key: "other", title: "Letter explaining the March dip" },
+    ];
+    expect(stipsEmail(batch, requests, stips)).toEqual(["A voided business check", "Letter from the landlord", "Letter explaining the March dip"]);
   });
   // fix round 2 (EN747, N3): a condition of a submission that ended (declined, withdrawn) leaves the email, so it leaves the preview too
   test("N3: an open condition of an ended submission is not in the email, nor in the preview", () => {

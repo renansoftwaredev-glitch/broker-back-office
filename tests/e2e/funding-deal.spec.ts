@@ -693,8 +693,9 @@ test.describe.serial("the funding deal page as a route", () => {
           `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lender}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
         )[0]!.id,
     );
-    // fix round 1 (EN745, M2): Third Lender asks for a voided check too. Fix round 2 (EN747, N1 stopgap): one item, ONE request on the
-    // link (one of the two conditions in the press), so the client sees one card, the email counts it once and one upload stops it
+    // fix round 1 (EN745, M2): Third Lender asks for a voided check too. Fix round 2 (EN747, N1): one item, ONE request on the link, so the
+    // client sees one card, the email counts it once and one upload stops it. Task F1-8 (C474): both conditions go in the press; the second
+    // shares the first's request, so both are marked asked
     const stips = localQuery<{ id: number }>(
       `insert into public.submission_stips (client_id, submission_id, title, item_key, status) values
          (${clientId}, ${harbor}, 'A voided business check', 'voided_check', 'requested'),
@@ -738,13 +739,15 @@ test.describe.serial("the funding deal page as a route", () => {
         `select count(*)::int as n, count(distinct link_id)::int as links, min(cardinality(item_keys))::int as keys, min(approval) as approval from public.client_messages where opportunity_id = ${deal} and template = 'stip_requested' and status = 'queued'`,
       ),
     ).toEqual([{ n: 4, links: 1, keys: 3, approval: "person" }]);
-    // the other lender's voided check stays Requested: marking it asked too is lane 1's (carry C474)
+    // C474: the other lender's voided check is asked too, sharing the one request on the link
     expect(
       localQuery(`select status, count(*)::int as n from public.submission_stips where id = any ('{${stips.join(",")}}') group by status order by status`),
-    ).toEqual([
-      { status: "asked_of_client", n: 3 },
-      { status: "requested", n: 1 },
-    ]);
+    ).toEqual([{ status: "asked_of_client", n: 4 }]);
+    expect(
+      localQuery(
+        `select count(*)::int as n from public.submission_stips s join public.document_requests q on q.id = s.shared_request_id where s.id = ${stips[3]} and q.stip_id = ${stips[0]}`,
+      ),
+    ).toEqual([{ n: 1 }]);
     await expect(missing.getByRole("button", { name: /^Remind: / })).toHaveCount(3); // each asked on the link now
     await expect(missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "A voided business check" })).toHaveCount(1);
     // N4: no press left for that condition, so Lenders no longer points to one
