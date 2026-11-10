@@ -360,11 +360,21 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(staff!.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
     localQuery(`update public.submissions set status = 'submitted', submitted_at = now() where opportunity_id = ${dealId} and status = 'packaged' returning id`);
     let section = await dealPage();
-    const stip = await addStip(await sentItem(section), "Voided business check");
-    await stip.getByRole("button", { name: `${OFFER_WORDS.askClient}: Voided business check` }).click();
-    await expect(stip.getByRole("status")).toHaveText(OFFER_WORDS.asked);
-    await expect(stip).toContainText(STIP_STATUS_WORDS.asked_of_client);
-    await expect(section.getByLabel("Document link")).toHaveCount(0); // the deal's open link (test 2's) took it: no new link
+    await addStip(await sentItem(section), "Voided business check");
+    // F1-10 fix round 1 (EN745, I1, C464): no condition has an Ask of its own; Missing's one press asks it, through the Send dialog
+    await expect(staff!.locator("button", { hasText: OFFER_WORDS.askClient })).toHaveCount(0);
+    const missing = staff!.getByRole("region", { name: /^Missing · / });
+    await missing.getByRole("button", { name: "Ask Robin for voided business check" }).click();
+    const dialog = staff!.getByRole("dialog", { name: "Ask Robin for voided business check" });
+    await expect(dialog).toContainText("needs one more item: Voided business check");
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(missing.getByRole("status")).toContainText("Sent for 1 item.");
+    section = await dealPage();
+    await expect((await sentItem(section)).getByRole("list", { name: OFFER_WORDS.stips }).getByRole("listitem").filter({ hasText: "Voided business check" })).toContainText(
+      STIP_STATUS_WORDS.asked_of_client,
+    );
+    expect(localQuery(`select count(*)::int as n from public.document_links where opportunity_id = ${dealId} and revoked_at is null`)).toEqual([{ n: 1 }]); // test 2's link took it
     expect(reminder()).toEqual([{ title: "Documents still missing: 1 of 2", done: false }]); // carry 4: the stip reopens the reminder
     await openMore(staff!);
     // F1-2b (EN703): asking is the approval: the email and its reminders on day 1, 3 and 7 are queued, a person's, for the stip, and no task
@@ -392,27 +402,28 @@ test.describe.serial("matching, packaging and submit", () => {
     expect(reminder()).toEqual([{ title: "Documents still missing: 0 of 2", done: true }]);
   });
 
-  test("asking for a stip with no open link shows the new link once", async ({ browser }) => {
+  // F1-10 fix round 1 (EN745, I1): with no open link, Missing's one press makes a new link for the condition, and the approved email chain
+  // goes on that link (the system sends it with the link's own token, so no link is shown to copy)
+  test("asking for a condition with no open link makes a new link, which the approved email chain carries", async () => {
     localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`);
     const section = await dealPage();
-    const stip = await addStip(await sentItem(section), "Signed lease");
-    await stip.getByRole("button", { name: `${OFFER_WORDS.askClient}: Signed lease` }).click();
-    const url = await section.getByLabel("Document link").inputValue();
-    expect(url).toMatch(/\/d\/[A-Za-z0-9_-]{43}$/);
-    const message = await section.getByLabel("Message to send from your own email or phone").inputValue();
-    expect(message).toContain(`${CLIENT} needs one more item for your file: Signed lease`);
-    expect(message).toContain(url);
+    await addStip(await sentItem(section), "Signed lease");
+    const missing = staff!.getByRole("region", { name: /^Missing · / });
+    await missing.getByRole("button", { name: "Ask Robin for signed lease" }).click();
+    const dialog = staff!.getByRole("dialog", { name: "Ask Robin for signed lease" });
+    await expect(dialog).toContainText(`${CLIENT} needs one more item for your file: Signed lease`);
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(missing.getByRole("status")).toContainText("Sent for 1 item.");
+    const [made] = localQuery<{ id: number; title: string }>(
+      `select l.id, r.title from public.document_links l join public.document_requests r on r.link_id = l.id where l.opportunity_id = ${dealId} and l.revoked_at is null and r.kind = 'stip'`,
+    );
+    expect(made!.title).toBe("Signed lease");
+    expect(
+      localQuery(`select count(*)::int as n from public.client_messages where opportunity_id = ${dealId} and template = 'stip_requested' and status = 'queued' and link_id = ${made!.id}`),
+    ).toEqual([{ n: 4 }]); // now and day 1, 3 and 7
     expect(reminder()).toEqual([{ title: "Documents still missing: 1 of 1", done: false }]); // the new link's own reminder
-
-    const client = await (await browser.newContext()).newPage();
-    await client.goto(url);
-    await hydrated(client);
-    await expect(client.getByRole("heading", { name: "Signed lease" })).toBeVisible();
-    await client.context().close();
-
-    // shown once: the token is in no page after this one
-    await expect(await dealPage()).toBeVisible();
-    expect(await staff!.content()).not.toContain(url.slice(-43));
+    await expect(section.getByLabel("Document link")).toHaveCount(0);
   });
 
   test("with the lender's disclosure attached, the client sees the figures and the choice at once, may view the disclosure, and chooses", async ({ browser }) => {

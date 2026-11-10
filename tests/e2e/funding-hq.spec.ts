@@ -687,6 +687,7 @@ test.describe.serial("Funding HQ", () => {
     await owner.setViewportSize({ width: 390, height: 844 });
     await open("owner", hqPath());
     expect(await fits(owner)).toBe(true);
+    expect((await owner.getByRole("link", { name: /^Review the numbers/ }).boundingBox())!.height).toBeGreaterThanOrEqual(44); // M7: §17.7's phone action
     await shot10(owner, "hq-numbers-waiting-390");
     await owner.setViewportSize({ width: 1440, height: 900 });
   });

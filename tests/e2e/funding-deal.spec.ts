@@ -509,9 +509,16 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(cards.nth(0).getByRole("alert")).toHaveText("This number changed since the page loaded. Check it again.");
     // fix round 1 (M3): the refusal loaded the page again (the new read and its time), so the same press now works, with no reload
     await expect(async () => {
-      await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
-      await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(2, { timeout: 2_000 }); // the average and the lowest month
+      const again = reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" });
+      if ((await again.count()) > 0) await again.click({ timeout: 2_000 });
+      await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(1, { timeout: 2_000 }); // the lowest month, confirmed after that read
     }).toPass({ timeout: 15_000 });
+    // F1-10 fix round 1 (EN745, I2, I3): the average, confirmed before that read, is back for a check, as Funding HQ counts it: the value
+    // confirmed then, what the statements give now, and Confirm
+    await expect(cards.nth(0)).toContainText(`Statements read or removed since it was confirmed on ${dayWords(today)}`);
+    await expect(cards.nth(0)).toContainText("The statements now give $84,200");
+    await reviewPhase.getByRole("button", { name: "Confirm Average: $84,200" }).click();
+    await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(2);
 
     // Correct, after a reload: another value with a note, recorded as corrected
     await page.reload();
@@ -549,6 +556,49 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByRole("button", { name: "Read statements" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Confirm / })).toHaveCount(0);
     expect(await page.content()).not.toContain("statement-2.pdf, Sep 2026");
+  });
+
+  // Task F1-10 fix round 1 (EN745, I2, I3, M7): a statement read after the numbers were confirmed brings them back for a check on the deal
+  // page and in Funding HQ alike (one rule); the corrected NSFs show their corrected value and what the statements give now, with Confirm
+  // and Confirm again, which keeps the correction against the new read
+  test("I2, I3: a later read brings the numbers back on the deal page and in Funding HQ alike; Confirm again keeps a correction, seen", async () => {
+    // statement-4 read now by the reader's save: an older month (July), so no number's proposal moves
+    const [later] = localQuery<{ id: number }>(
+      `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at) values (${clientId}, ${deals.review}, ${review.unread}, 'read', '${ownerId}', sha256(convert_to('later-${review.unread}', 'UTF8')), 2, '{1,2}', now()) returning id`,
+    );
+    localQuery(
+      `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages) values (${clientId}, ${later!.id}, ${deals.review}, '1234', '2026-07-01', '2026-07-31', 9000000, 1, 9000000, 1, ${31 * 1_285_000}, 31, '{2}') returning id`,
+    );
+    const page = await open("owner", deals.review);
+    const reviewPhase = phase(page, "Review");
+    await expect(reviewPhase).toContainText("6 to check · 0 of 6 confirmed");
+    const nsf = reviewPhase.getByRole("list", { name: "What the statements say" }).getByRole("listitem").nth(2);
+    await expect(nsf).toContainText(`Statements read or removed since it was corrected on ${dayWords(today)}`);
+    await expect(nsf).toContainText("The statements now give 1");
+    await expect(nsf.getByRole("button", { name: "Confirm NSFs, last 90 days: 1" })).toBeVisible();
+    await expect(nsf.getByRole("button", { name: "Confirm again NSFs, last 90 days: 2" })).toBeVisible();
+    await axe(page);
+    mkdirSync(SHOTS_10, { recursive: true });
+    await page.screenshot({ path: `${SHOTS_10}/deal-recheck-1440.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+    // Funding HQ's card counts the same six
+    const hq = pages.owner!;
+    await hq.goto(`/clients/${clientId}/funding`);
+    await hydrated(hq);
+    const card = hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Statement numbers" });
+    await expect(card).toContainText("Brightline review");
+    await expect(card).toContainText("6 numbers wait to be confirmed");
+    // Confirm again: the correction kept, with its note, stamped against the new read; both pages count one fewer
+    await open("owner", deals.review);
+    await phase(page, "Review").getByRole("list", { name: "What the statements say" }).getByRole("listitem").nth(2).getByRole("button", { name: "Confirm again NSFs, last 90 days: 2" }).click();
+    await expect(phase(page, "Review")).toContainText("5 to check · 1 of 6 confirmed");
+    expect(
+      localQuery<{ v: number; c: boolean; note: string; after: boolean }>(
+        `select f.value::int as v, f.corrected as c, f.note, f.confirmed_at > r.read_at as after from public.statement_figures f, public.statement_reads r where f.opportunity_id = ${deals.review} and f.key = 'nsfs_90d' and r.id = ${later!.id}`,
+      ),
+    ).toEqual([{ v: 2, c: true, note: "One more on the page the scan flagged", after: true }]);
+    await hq.goto(`/clients/${clientId}/funding`);
+    await hydrated(hq);
+    await expect(hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Statement numbers" })).toContainText("5 numbers wait to be confirmed");
   });
 
   // F1-6b (§17.1 phase 5, §17.6 R5, R6): the new figures, number over text, and the locked money rows for the money grant only
@@ -626,20 +676,26 @@ test.describe.serial("the funding deal page as a route", () => {
           `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lender}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
         )[0]!.id,
     );
+    // fix round 1 (EN745, M2): Third Lender asks for a voided check too: one item, both lenders' conditions in the press
     const stips = localQuery<{ id: number }>(
       `insert into public.submission_stips (client_id, submission_id, title, item_key, status) values
          (${clientId}, ${harbor}, 'A voided business check', 'voided_check', 'requested'),
          (${clientId}, ${harbor}, 'A letter from your landlord', 'landlord_letter', 'requested'),
-         (${clientId}, ${other}, 'Letter explaining the March dip', null, 'requested') returning id`,
+         (${clientId}, ${other}, 'Letter explaining the March dip', null, 'requested'),
+         (${clientId}, ${other}, 'A voided business check', 'voided_check', 'requested') returning id`,
     ).map((s) => s.id);
     await open("owner", deal);
     const missing = page.getByRole("region", { name: /^Missing · / });
     await expect(missing.getByRole("button", { name: /^Ask Dana: / })).toHaveCount(0); // no Ask per condition
+    // fix round 1 (EN745, I1): nor in Lenders, under each submission: the list says where asking happens
+    await openPhase(page, "Lenders");
+    await expect(page.locator("button", { hasText: "Ask the client" })).toHaveCount(0);
+    await expect(phase(page, "Lenders").getByText("Ask Dana for these from Missing, at the top of the page", { exact: false }).first()).toBeAttached();
     await missing.getByRole("button", { name: "Ask Dana for these 3 lender items" }).click();
     const dialog = page.getByRole("dialog", { name: "Ask Dana for these 3 lender items" });
-    await expect(dialog).toContainText("needs 3 more items");
+    await expect(dialog).toContainText("needs 4 more items"); // as the email counts: one condition per lender
     const asked = dialog.getByRole("list", { name: "The items asked" }).getByRole("listitem");
-    await expect(asked).toHaveCount(3);
+    await expect(asked).toHaveCount(4);
     for (const title of ["A voided business check", "A letter from your landlord", "Letter explaining the March dip"]) await expect(dialog.getByRole("list", { name: "The items asked" })).toContainText(title);
     expect(claimProblems(await dialog.innerText())).toEqual([]);
     await axe(page);
@@ -651,7 +707,7 @@ test.describe.serial("the funding deal page as a route", () => {
     // one link holding the three, one approval: four messages (now and day 1, 3, 7) on that link, each counting the three
     expect(
       localQuery(`select count(*)::int as n from public.document_requests q join public.document_links l on l.id = q.link_id where l.opportunity_id = ${deal} and q.stip_id = any ('{${stips.join(",")}}')`),
-    ).toEqual([{ n: 3 }]);
+    ).toEqual([{ n: 4 }]);
     expect(
       localQuery(
         `select count(*)::int as n, count(distinct link_id)::int as links, min(cardinality(item_keys))::int as keys, min(approval) as approval from public.client_messages where opportunity_id = ${deal} and template = 'stip_requested' and status = 'queued'`,

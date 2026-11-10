@@ -106,7 +106,7 @@ function Line({ item }: { item: AttentionLine }) {
           <Link
             href={item.action.href}
             aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start md:col-start-3 md:justify-self-end")}
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start max-md:h-11 md:col-start-3 md:justify-self-end")}
           >
             {item.action.label}
           </Link>
