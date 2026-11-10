@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { FUNDING_PRODUCTS, LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { type BrokerFigures, brokerFigures, DIRECTORY, type Gate, gateGap, rankPrograms } from "@/lib/funding/programs";
+import { localDate } from "@/lib/time";
 
 // The program directory is the machine copy of direct-lender-relationships.md (DL) §2.2 to §3.2 (Funding Task 19). Every URL and every
 // number is checked against that file; the shape is checked against the lender_programs table (Task 18) so a later task can insert it as is.
@@ -487,6 +488,27 @@ describe("broker figures", () => {
     expect(brokerFigures({ ...base, privacy_policy_url: "http://trifectafunding.example/privacy" }, today).secureSite).toBe(false);
     expect(brokerFigures({ ...base, website: "https://" }, today).secureSite).toBe(false);
   });
+
+  // C469 (merge-f1-2g-report.md): Funding HQ takes today on the client's calendar, so a submission counts on the client's own day too. A
+  // fixed clock on each side of UTC midnight for a Chicago client (its Nov 9 runs from 06:00Z Nov 9 to 06:00Z Nov 10; Oct 11 is daylight
+  // time, UTC-5): each submission alone, counted or not.
+  for (const clock of ["2026-11-09T23:30:00Z", "2026-11-10T00:30:00Z"]) {
+    test(`C469: at ${clock} a Chicago client's submissions count on Chicago's day, not UTC's`, () => {
+      const zone = "America/Chicago";
+      const at = localDate(new Date(clock), zone);
+      expect(at).toBe("2026-11-09");
+      const cases: [string, number][] = [
+        ["2026-11-09T23:20:00Z", 1], // 17:20 on Nov 9 in Chicago
+        ["2026-11-10T00:20:00Z", clock < "2026-11-10" ? 0 : 1], // 18:20 on Nov 9 in Chicago: the file sent after 6 pm (not sent yet at 23:30Z)
+        ["2026-10-11T05:30:00Z", 1], // 00:30 on Oct 11 in Chicago: the 30th day back
+        ["2026-10-11T04:30:00Z", 0], // 23:30 on Oct 10 in Chicago: 30 days back, out
+      ];
+      for (const [sent, counted] of cases) {
+        if (sent > clock) continue;
+        expect(brokerFigures({ ...base, submissions: [{ submitted_at: sent }] }, at, zone).submissions30d, sent).toBe(counted);
+      }
+    });
+  }
 
   test("lender relationships are the active lenders, as given", () => {
     expect(brokerFigures({ ...base, activeLenders: 3 }, today).lenderRelationships).toBe(3);
