@@ -23,6 +23,7 @@ import { siteFindings } from "@/lib/business-audit/site-rules";
 import { checklistTasks } from "@/lib/checklists";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import type { ReadinessInputs } from "@/lib/funding/readiness";
+import type { FlagKind, StatementPeriod } from "@/lib/funding/statements";
 import type { PackDefinition } from "@/lib/packs/schema";
 import { clientCap, offerSetup, type UsageMetric } from "@/lib/plans/setup";
 import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
@@ -114,7 +115,7 @@ export type DemoLender = {
   agreement: {
     signedOn: string;
     signedFile: boolean;
-    terms: { notice_days?: number; term_months?: number; auto_renew?: boolean; clawback_days?: number };
+    terms: { notice_days?: number; term_months?: number; auto_renew?: boolean; clawback_days?: number; renewal_check_days?: number };
     commission: { product: string; rate_bp: number; basis: "funded_amount"; payout_days: number } | null;
   };
 };
@@ -152,12 +153,100 @@ export type DemoFunding = {
     };
   };
   readiness: { contact: number; inputs: ReadinessInputs }[]; // save_readiness_inputs (FR38)
+  desk: DemoDesk; // Task F1-8: the records that light up every F-1 screen
   // two tradelines of the business credit deal, each with a verified report that has a date and a source (FR34)
   tradelines: {
     deal: number;
     rows: { vendor: string; type: "net_terms" | "fleet"; approvedOn: string; limitCents: number; terms: string; bureau: "dnb" | "experian"; seenOn: string; source: string }[];
   };
 };
+
+// ---- Task F1-8 (funding spec §23's F1-8 row): the funding desk's sample records. Every name, amount and date is sample data.
+
+// One month of a bank statement as the reader saves it (a statement_periods row, never a model call): the money in cents
+export type DemoStatementMonth = {
+  month: string; // YYYY-MM
+  beginningCents: number;
+  endingCents: number;
+  depositsCents: number;
+  withdrawalsCents: number;
+  nonSalesCents: number;
+  averageBalanceCents: number;
+  lowestCents: number;
+  nsfDates: string[];
+};
+// Three months of statements read on a deal (the 3 months before the client's month, so they hold the statements item, C465), with one
+// flag for a person to look at; `confirmed`: the six numbers are confirmed as the statements give them
+export type DemoStatements = { deal: number; months: DemoStatementMonth[]; flag: { month: number; kind: FlagKind; page: number; detail: string }; confirmed: boolean };
+// A lender's offer with the figures as the lender states them (F1-2b's numbers beside its words), published onto the client's link
+export type DemoDeskOffer = {
+  lender: string;
+  product: string;
+  offer: Omit<TablesInsert<"offers">, "client_id" | "opportunity_id" | "submission_id">;
+};
+// Someone who applied on the client's online application (/apply): step 1's answers, then the portal's steps 2 and 3 (null: not yet)
+export type DemoApplicant = {
+  first: string;
+  last: string;
+  email: string;
+  phone: string;
+  share: number;
+  texts: boolean;
+  step2: Record<string, unknown>;
+  step3: Record<string, unknown> | null;
+  sign: boolean; // signs the application on the portal (its text kept, so View shows it)
+};
+export type DemoDesk = {
+  broker: { legal_name: string; address: string; phone: string; email: string; privacy_policy_url: string }; // §9: every footer's lines
+  slug: string; // the client's booking slug: its online application is /apply/<slug>
+  applicants: DemoApplicant[];
+  review: DemoStatements; // read, the six numbers waiting for a person (Review, and Funding HQ's card)
+  // the client's file at Offers: two published offers with the new figures, a lender's item asked, texts agreed
+  portal: {
+    deal: number;
+    statements: DemoStatements;
+    offers: DemoDeskOffer[];
+    stip: { lender: string; title: string; itemKey: string; dueOn: string };
+    textsSince: string;
+    linkExpiresOn: string;
+  };
+  // files funded in earlier months through Mark funded, with what the lender paid and a clawback (Funding HQ's commissions by month)
+  history: { deal: number; fundedOn: string; cents: number; paid: { cents: number; on: string } | null; clawback: { cents: number; on: string; reason: string } | null }[];
+  stopSharing: number; // the deal whose contact stops sharing with lenders after funding (What you signed: "Stopped on")
+};
+
+/** A month of statements as its statement_periods row (StatementPeriod's columns): one account, the balances summed over its days. */
+export function statementPeriod(m: DemoStatementMonth): StatementPeriod {
+  const next = new Date(`${m.month}-01T00:00:00Z`);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const end = addDays(next.toISOString().slice(0, 10), -1); // the month's last day
+  const days = Number(end.slice(8));
+  return {
+    account_last4: "4417",
+    period_start: `${m.month}-01`,
+    period_end: end,
+    beginning_cents: m.beginningCents,
+    beginning_page: 1,
+    ending_cents: m.endingCents,
+    ending_page: 1,
+    deposits_cents: m.depositsCents,
+    deposits_page: 1,
+    withdrawals_cents: m.withdrawalsCents,
+    withdrawals_page: 1,
+    non_sales_cents: m.nonSalesCents,
+    non_sales_pages: m.nonSalesCents > 0 ? [2] : [],
+    balance_sum_cents: m.averageBalanceCents * days,
+    balance_days: days,
+    balance_pages: [2, 3],
+    lowest_balance_cents: m.lowestCents,
+    nsf_dates: m.nsfDates,
+    nsf_pages: m.nsfDates.length > 0 ? [3] : [],
+    negative_dates: [],
+    negative_pages: [],
+    positions: [],
+    unread_pages: [],
+  };
+}
 
 export type DemoClient = {
   key: string;
@@ -775,7 +864,13 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
           },
         ],
         // the extra-fee and clawback terms are not stated: a fee line is made (not stated does not bar it) and the clawback reads "not stated"
-        agreement: { signedOn: clock.ago(120), signedFile: true, terms: { notice_days: 30, term_months: 24 }, commission: { product: "Term loan", rate_bp: 300, basis: "funded_amount", payout_days: 30 } },
+        // Task F1-8: a renewal check 180 days after funding, so the file funded 190 days ago is due for one on Funding HQ; signed before it
+        agreement: {
+          signedOn: clock.ago(400),
+          signedFile: true,
+          terms: { notice_days: 30, term_months: 24, renewal_check_days: RENEWAL_CHECK_DAYS },
+          commission: { product: "Term loan", rate_bp: 300, basis: "funded_amount", payout_days: 30 },
+        },
       },
       {
         name: "Sample Funding (Demo)",
@@ -866,6 +961,134 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
         },
       ],
     },
+    desk: deskPlan(clock, deal),
+  };
+}
+
+// ---------------------------------------------------------------- the funding desk (Task F1-8)
+
+const RENEWAL_CHECK_DAYS = 180; // Example Capital's agreement: a renewal check 180 days after funding (SAMPLE)
+// The files funded before today, each through Example Capital's term loan rule (3% of the amount, paid 30 days after funding): days ago,
+// the amount, and what came of the commission (SAMPLE). Spread over the months before this one; the oldest is due for its renewal check.
+export const DESK_HISTORY = [
+  { label: "Bakery ovens", industry: "Bakery", daysAgo: 190, dollars: 40_000, paid: true, clawback: false },
+  { label: "Delivery van", industry: "Florist", daysAgo: 130, dollars: 30_000, paid: true, clawback: true },
+  { label: "Salon chairs", industry: "Hair salon", daysAgo: 95, dollars: 25_000, paid: false, clawback: false }, // not paid: late
+  { label: "Second kitchen", industry: "Restaurant", daysAgo: 60, dollars: 45_000, paid: true, clawback: false },
+  { label: "Cold storage", industry: "Grocery", daysAgo: 25, dollars: 35_000, paid: false, clawback: false }, // not due yet
+] as const;
+
+// Three months of a business's statements (SAMPLE): the 3 months before the client's month, deposits a little higher each month, the
+// deposits that are not sales left out, one NSF in the middle month; the flag is one the reader's own page check raises (its words).
+function deskStatements(clock: Clock, deal: number, depositsCents: number, confirmed: boolean): DemoStatements {
+  const months = [3, 2, 1].map((back) => {
+    const d = new Date(`${clock.today.slice(0, 7)}-01T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() - back);
+    return d.toISOString().slice(0, 7);
+  });
+  const step = [0, 260_000, 410_000];
+  return {
+    deal,
+    months: months.map((month, i) => ({
+      month,
+      beginningCents: 1_640_000 + i * 90_000,
+      endingCents: 1_730_000 + i * 90_000,
+      depositsCents: depositsCents + step[i]!,
+      withdrawalsCents: depositsCents + step[i]! - 90_000,
+      nonSalesCents: 250_000,
+      averageBalanceCents: 1_850_000 + i * 40_000,
+      lowestCents: 420_000 + i * 15_000,
+      nsfDates: i === 1 ? [`${month}-12`] : [],
+    })),
+    flag: { month: 1, kind: "lender_not_read", page: 3, detail: "Possible lender payment not read on page 3 (1 on the page, 0 listed)." },
+    confirmed,
+  };
+}
+
+function deskPlan(clock: Clock, deal: (label: string) => number): DemoDesk {
+  const today = clock.today;
+  return {
+    broker: {
+      legal_name: "Trifecta Funding (Demo) LLC",
+      address: "500 Meridian Avenue, Suite 900, New York, NY 10001",
+      phone: "+12125550142",
+      email: "funding@example.com",
+      privacy_policy_url: "https://example.com/privacy",
+    },
+    slug: "trifecta-funding-demo",
+    applicants: [
+      {
+        first: "Priya",
+        last: "Raman",
+        email: "praman.demo@example.com",
+        phone: "+12125550163",
+        share: 100,
+        texts: false,
+        step2: {
+          legal_name: "Raman Floral Studio LLC (Demo)", dba: "", entity_type: "LLC", industry: "Florist", state: "NY", started: "2021-04",
+          monthly_sales_cents: 4_200_000, existing_advances: 0, credit_range: "700-749", owners: [],
+        },
+        step3: null, // stopped after step 2: the portal opens on step 3
+        sign: false,
+      },
+      {
+        first: "Marcus",
+        last: "Bell",
+        email: "mbell.demo@example.com",
+        phone: "+16465550177",
+        share: 100,
+        texts: true,
+        step2: {
+          legal_name: "Bell & Daughters Bakery LLC (Demo)", dba: "", entity_type: "LLC", industry: "Bakery", state: "NY", started: "2019-06",
+          monthly_sales_cents: 6_800_000, existing_advances: 0, credit_range: "650-699", owners: [],
+        },
+        step3: { amount_cents: 4_000_000, use_of_funds: "A second oven and a walk-in cooler", needed_by: null, kind: "Term loan", business_purpose: true },
+        sign: true,
+      },
+    ],
+    review: deskStatements(clock, deal("Payroll bridge"), 4_900_000, false),
+    portal: {
+      deal: deal("Seasonal inventory"),
+      statements: deskStatements(clock, deal("Seasonal inventory"), 6_150_000, true),
+      // two offers for the $30,000 asked, each as its lender states it (SAMPLE figures, marked as demo figures in the lender's own words)
+      offers: [
+        {
+          lender: "Example Capital (Demo)",
+          product: "Term loan",
+          offer: {
+            amount_cents: 3_000_000, net_disbursed_cents: 2_940_000, total_repayment_cents: 3_690_000, payment_cents: 307_500, payment_frequency: "Monthly",
+            term_months: 12, term_text: "12 months", rate_text: "24.9% APR, as the lender states it (demo figure)", apr_bp: 2490, apr_basis: "stated",
+            lender_fees_cents: 60_000, fees_text: "Origination fee, 2% of the amount (demo figure)", personal_guarantee: true,
+            expires_on: addDays(today, 10), basis_amount_cents: 3_000_000,
+          },
+        },
+        {
+          lender: "Sample Funding (Demo)",
+          product: "Merchant cash advance",
+          offer: {
+            amount_cents: 3_000_000, net_disbursed_cents: 2_925_000, total_repayment_cents: 3_990_000, payment_cents: 28_500, payment_frequency: "Each business day",
+            term_months: 7, term_text: "About 7 months", rate_text: "1.33 factor (demo figure)", factor_rate: 1.33, apr_bp: 5120, apr_basis: "estimate",
+            holdback_bp: 1000, holdback_text: "10% of daily card sales (demo figure)", lender_fees_cents: 75_000, fees_text: "Underwriting fee (demo figure)",
+            payoff_cents: 990_000, personal_guarantee: false, expires_on: addDays(today, 12), basis_amount_cents: 3_000_000,
+          },
+        },
+      ],
+      stip: { lender: "Sample Funding (Demo)", title: "A voided business check", itemKey: "voided_check", dueOn: addDays(today, 5) },
+      textsSince: clock.ago(12),
+      linkExpiresOn: addDays(today, 14),
+    },
+    history: DESK_HISTORY.map((h) => {
+      const fundedOn = clock.ago(h.daysAgo);
+      const commission = h.dollars * 3; // Example Capital's term loan rule: 3% of the amount funded, in cents
+      return {
+        deal: deal(h.label),
+        fundedOn,
+        cents: h.dollars * 100,
+        paid: h.paid ? { cents: commission, on: addDays(fundedOn, 32) } : null,
+        clawback: h.clawback ? { cents: commission / 3, on: addDays(fundedOn, 70), reason: "The business paid the loan off early, inside the clawback window (sample)" } : null,
+      };
+    }),
+    stopSharing: deal("Expansion term loan"),
   };
 }
 
@@ -1054,6 +1277,8 @@ const SPECS: Spec[] = [
       ["business_funding", "matching", 50000, "Expansion term loan", { custom: FUNDED_DEAL }], ["business_funding", "matching", 20000, "Equipment upgrade"],
       ["business_funding", "submitted", 45000, "Fleet expansion"], ["business_funding", "decisions_in", 30000, "Seasonal inventory"],
       ["business_funding", "offer_accepted", 60000, "Clinic build-out"], ["business_funding", "closing", 35000, "Working capital line"],
+      // Task F1-8: files at Closing that the seed marks funded on earlier days (DESK_HISTORY), so Funding HQ has months of commissions
+      ...DESK_HISTORY.map((h): Row => ["business_funding", "closing", h.dollars, h.label, { custom: { ...FUNDED_DEAL, amount_requested: h.dollars, use_of_funds: h.label, industry: h.industry } }]),
       ["business_funding", "declined_by_all", 60000, "Startup funding"], ["business_funding", "changed_mind", 15000, "Working capital"],
       ["business_funding", "not_qualified", 50000, "Acquisition"],
       ["personal_funding", "new_application", 15000, "Personal loan"], ["personal_funding", "readiness_review", 25000, "Debt consolidation"],
