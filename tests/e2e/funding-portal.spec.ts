@@ -24,6 +24,7 @@ const PINECREST = "Pinecrest Funding (Demo)";
 const STATEMENTS = "Business bank statements, last 3 months, all pages";
 const SHOTS_B = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5b"; // the ledger's design record: never staged
 const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
+const SHOTS_8 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-8"; // Task F1-8's: never staged
 const today = () => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" }).format(new Date());
 let owner: Credentials;
 let clientId = 0;
@@ -406,6 +407,62 @@ test.describe.serial("the client's funding file", () => {
     }
   });
 
+  // Task F1-8 (C470, F1-10 bar (c)): the closing line says which months of statements were read and the day the team confirmed the figures,
+  // in the client's zone, from portal.statements (months and a date, never a number): a gap is named month by month, never as a range;
+  // no "confirmed" part while a number waits
+  test("C470: the closing line names the months read and the day the figures were confirmed", async ({ browser }) => {
+    const link = await fileAt(browser, "funded");
+    const ownerId = localQuery<{ id: string }>(`select id from auth.users where email = '${ownerEmail}'`)[0]!.id;
+    const chicago = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date()).slice(0, 7); // the client's month
+    const back = (n: number) => {
+      const d = new Date(`${chicago}-01T00:00:00Z`);
+      d.setUTCMonth(d.getUTCMonth() - n);
+      return d.toISOString().slice(0, 7);
+    };
+    const [m1, m2, m3] = [back(3), back(2), back(1)];
+    const spans = new Set([m1, m2, m3].map((m) => m.slice(0, 4))).size > 1;
+    const name = (ym: string) => new Intl.DateTimeFormat("en-US", { month: "long", ...(spans ? { year: "numeric" } : {}), timeZone: "UTC" }).format(new Date(`${ym}-01T00:00:00Z`));
+    // a statement stored by staff and read by the reader's save (no file, no model), for one month
+    const read = (month: string) => {
+      const [doc] = localQuery<{ id: number }>(
+        `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+         select o.client_id, o.contact_id, o.id, 'bank_statement', 'statement-${month}.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-portal-${month}-' || o.id from public.opportunities o where o.id = ${link.dealId} returning id`,
+      );
+      const [row] = localQuery<{ id: number }>(
+        `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at)
+         values (${clientId}, ${link.dealId}, ${doc!.id}, 'read', '${ownerId}', sha256(convert_to('portal-${month}-${doc!.id}', 'UTF8')), 2, '{1,2}', now() - interval '1 day') returning id`,
+      );
+      localQuery(
+        `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages)
+         values (${clientId}, ${row!.id}, ${link.dealId}, '1234', '${month}-01', (date '${month}-01' + interval '1 month' - interval '1 day')::date, 9000000, 1, 8000000, 1, ${30 * 1_285_000}, 30, '{2}') returning id`,
+      );
+    };
+    const closing = async (words: string) => {
+      const page = await open(browser, link.token, 1440);
+      await expect(page.locator("main")).toContainText(`${words} We received all 2 of your documents; for your privacy they are not shown here again.`);
+      return page;
+    };
+    // two months with one between them not read: each named, never "to"; no number confirmed yet, so no confirmed part
+    read(m1);
+    read(m3);
+    (await closing(`We read your bank statements for ${name(m1)} and ${name(m3)}.`)).context().close();
+    // the three in a run: a range; the six numbers confirmed after the newest read: the day, as the client's calendar has it
+    read(m2);
+    (await closing(`We read your bank statements for ${name(m1)} to ${name(m3)}.`)).context().close();
+    const [confirmed] = localQuery<{ ms: number }>(
+      `insert into public.statement_figures (client_id, opportunity_id, key, value, corrected, read_ids, confirmed_by, confirmed_at)
+       select ${clientId}, ${link.dealId}, k, 1, false, '{}', '${ownerId}', now() from unnest(array['avg_monthly_deposits', 'lowest_monthly_deposits', 'avg_daily_balance', 'nsfs_90d', 'negative_days_90d', 'positions']) k
+       returning (extract(epoch from confirmed_at) * 1000)::bigint as ms`,
+    );
+    const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" }).format(new Date(Number(confirmed!.ms)));
+    const page = await closing(`We read your bank statements for ${name(m1)} to ${name(m3)}; our team confirmed the figures on ${day}.`);
+    expect(await page.content()).not.toContain("$90,000"); // months and a date only, never a number
+    expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
+    await axe(page);
+    await shot8(page, "portal-closing-line-1440");
+    await page.context().close();
+  });
+
   // C444 (F1-5b re-review N1): a choice made on the page draws the sentence and the route again, with no reload (EN696 M1)
   test("choosing an offer on the page redraws the sentence and the route", async ({ browser }) => {
     const link = await fileAt(browser, "offers");
@@ -430,6 +487,11 @@ async function shotB(page: Page, name: string) {
   mkdirSync(SHOTS_B, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_B}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot8(page: Page, name: string) {
+  mkdirSync(SHOTS_8, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_8}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 async function shot10(page: Page, name: string) {
   mkdirSync(SHOTS_10, { recursive: true });

@@ -156,6 +156,15 @@ describe("the file view, once the page has a file to show", () => {
     expect(html).not.toContain(`aria-label="${LINK_COPY.steps}"`);
   });
 
+  // Task F1-8 (C470): one closing line, the statements first (§13.2's words), then the count; the statements alone before any file is in
+  test("C470: the closing line says the months read and the day confirmed, then the count, in one line", () => {
+    const read = "We read your bank statements for August to October; our team confirmed the figures on Nov 2.";
+    expect(textOf(page({ file: file({ statements: read }), documents, offers }))).toContain(`${read} We received 2 of your 4 documents`);
+    expect(page({ file: file({ statements: read }), documents, offers }).match(/<p class="meta">/g)).toHaveLength(1);
+    expect(textOf(page({ file: file({ statements: read }), documents: [doc(1, "needed")], offers }))).toContain(read);
+    expect(textOf(page({ file: file({ statements: null }), documents, offers }))).not.toContain("We read your");
+  });
+
   test("at Offers, Your offers comes first; each offer is a cheque with what reaches the bank and §13.2's sentence", () => {
     const html = page({ file: file({ first: "offers" }), documents, offers: [offerView({ ...MCA, id: 9, lender: "Example Capital", disclosure_document_id: null, client_choice: null, expired: false })] });
     expect(at(html, LINK_COPY.offers)).toBeLessThan(at(html, LINK_COPY.neededOurs));

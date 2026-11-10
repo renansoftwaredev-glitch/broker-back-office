@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { offerView } from "@/lib/funding/offers";
-import { type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, offerRows, receivedLine, signedCards, stillAsked } from "@/lib/funding/portal";
+import { type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, offerRows, receivedLine, signedCards, statementsLine, stillAsked } from "@/lib/funding/portal";
 
 // The portal's pure pieces (Task F1-5a, funding spec §13.2): whether a link asks the client anything, and the closing line's count.
 
@@ -42,6 +42,36 @@ describe("receivedLine: the closing line's count (§13.2), counts only", () => {
   test("its words pass the claims check", () => {
     for (const [r, t] of [[1, 1], [7, 7], [3, 7], [1, 3]] as const) expect(claimProblems(receivedLine(r, t)!)).toEqual([]);
   });
+});
+
+// Task F1-8 (C470, F1-10 bar (c)): the closing line's statements part from portal.statements (lane 1's F1-2h): the months read and the day
+// the team confirmed the figures, in the client's zone; months and a date only, never a number (§13.5)
+describe("statementsLine: the months read and the day the figures were confirmed (§13.2)", () => {
+  const s = (months: string[], first: string | null, last: string | null, confirmedAt: string | null) => ({ months, firstMonth: first, lastMonth: last, confirmedAt });
+  test("three months in a run, confirmed: the range and the day, as the client's calendar has it", () => {
+    // 03:00Z on Nov 3 is still Nov 2 in Chicago
+    expect(statementsLine(s(["2026-08", "2026-09", "2026-10"], "2026-08", "2026-10", "2026-11-03T03:00:00Z"), "America/Chicago")).toBe(
+      "We read your bank statements for August to October; our team confirmed the figures on Nov 2.",
+    );
+    expect(statementsLine(s(["2026-08", "2026-09", "2026-10"], "2026-08", "2026-10", "2026-11-03T03:00:00Z"), "UTC")).toContain("on Nov 3.");
+  });
+  test("nothing confirmed yet (a number still waits): no confirmed part", () =>
+    expect(statementsLine(s(["2026-08", "2026-09", "2026-10"], "2026-08", "2026-10", null), "America/Chicago")).toBe("We read your bank statements for August to October."));
+  test("a gap (F1-2h's M3): the months themselves, never a range over a month not read", () => {
+    expect(statementsLine(s(["2026-07", "2026-08", "2026-10"], null, null, null), "UTC")).toBe("We read your bank statements for July, August and October.");
+    expect(statementsLine(s(["2026-08", "2026-10"], null, null, null), "UTC")).toBe("We read your bank statements for August and October.");
+  });
+  test("one month; across a year end each month names its year", () => {
+    expect(statementsLine(s(["2026-10"], "2026-10", "2026-10", null), "UTC")).toBe("We read your bank statements for October.");
+    expect(statementsLine(s(["2026-11", "2026-12", "2027-01"], "2026-11", "2027-01", null), "UTC")).toBe("We read your bank statements for November 2026 to January 2027.");
+  });
+  test("no statement read, or no deal: no line", () => {
+    expect(statementsLine(null, "UTC")).toBeNull();
+    expect(statementsLine(undefined, "UTC")).toBeNull();
+    expect(statementsLine(s([], null, null, null), "UTC")).toBeNull();
+  });
+  test("its words pass the claims check", () =>
+    expect(claimProblems(statementsLine(s(["2026-08", "2026-09", "2026-10"], "2026-08", "2026-10", "2026-11-03T03:00:00Z"), "UTC")!)).toEqual([]));
 });
 
 // ---------------------------------------------------------------- Task F1-5b: the file view's pure pieces (§13.2, §13.3, §17.0)
