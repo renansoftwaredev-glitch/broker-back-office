@@ -284,6 +284,16 @@ describe("the lenders' press: across lenders, 20 at a time, and the email's own 
     expect(out.askAll!.stips).toEqual([{ ids: [10], key: "voided_check", title: "A voided business check" }]);
     expect(stipsEmail(out.askAll!.stips, [], [])).toEqual(["A voided business check"]);
   });
+  // the one condition is a live lender's: stip_ask_client refuses a declined or withdrawn submission's, and the press is all or nothing
+  test("N1: Harbor declined: the press asks Bayview's voided check, never Harbor's", () => {
+    const out = band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Bayview"] })], {
+      stips: [
+        { id: 10, itemKey: "voided_check", status: "requested", ended: true },
+        { id: 14, itemKey: "voided_check", status: "requested" },
+      ],
+    })!;
+    expect(out.askAll!.stips).toEqual([{ ids: [14], key: "voided_check", title: "A voided business check" }]);
+  });
   test("M3: 23 conditions: the first 20 in this press, 3 left for the next; the words say so", () => {
     const many = Array.from({ length: 23 }, (_, n) => ({ ids: [100 + n], key: "other", title: `Item ${n + 1}` }));
     const { batch, left } = stipsBatch(many);
