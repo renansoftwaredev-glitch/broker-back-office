@@ -46,6 +46,12 @@ const savedRead = (dealId: number, documentId: number, month: string, deposits: 
   return read!.id;
 };
 let today = "";
+// C465: the statements item is held only by read statements of the 3 months before the client's month, so the Review deal's months move
+// with the client's today (Chicago): months[1..3] are the 3 read, months[0] the older month a later read adds (I2)
+let months: string[] = [];
+const monthShort = (ym: string, year = true) => new Intl.DateTimeFormat("en-US", { month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" }).format(new Date(`${ym}-01T00:00:00Z`));
+// "Aug–Oct 2026", or "Nov 2026–Jan 2027" across a year end
+const monthSpan = (from: string, to: string) => `${monthShort(from, from.slice(0, 4) !== to.slice(0, 4))}–${monthShort(to)}`;
 
 const DANA = { company: "Brightline Plumbing LLC (Demo)", contactFirst: "Dana", contactLast: "Whitfield" };
 const ASK = { product: "Merchant cash advance", amount_requested: 6_000_000, months_in_business: 38, state: "FL", industry: "Plumbing", monthly_revenue_stated: 9_000_000 };
@@ -81,6 +87,11 @@ test.describe.serial("the funding deal page as a route", () => {
     clientId = await createPackClient(people.owner, CLIENT, "funding");
     people.staff = await signedUp(emails.staff, { role: "staff", clientIds: [clientId] });
     today = localDate(new Date(), "America/Chicago");
+    months = [4, 3, 2, 1].map((back) => {
+      const d = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
+      d.setUTCMonth(d.getUTCMonth() - back);
+      return d.toISOString().slice(0, 7);
+    });
     const { active } = await seedFundingLenders(clientId);
     const { third } = await seedSubmissionLenders(clientId);
     Object.assign(lenderIds, { active, third });
@@ -185,9 +196,9 @@ test.describe.serial("the funding deal page as a route", () => {
     review.docs = [1, 2, 3].map((n) => vaultRow(deals.review, "bank_statement", `statement-${n}.pdf`));
     review.unread = vaultRow(deals.review, "bank_statement", "statement-4.pdf");
     review.extra = vaultRow(deals.review, "bank_statement", "statement-5.pdf");
-    savedRead(deals.review, review.docs[0]!, "2026-08", 9_000_000, null);
-    const sep = savedRead(deals.review, review.docs[1]!, "2026-09", 9_000_000, "2026-09-14");
-    savedRead(deals.review, review.docs[2]!, "2026-10", 9_060_000, null);
+    savedRead(deals.review, review.docs[0]!, months[1]!, 9_000_000, null);
+    const sep = savedRead(deals.review, review.docs[1]!, months[2]!, 9_000_000, `${months[2]}-14`);
+    savedRead(deals.review, review.docs[2]!, months[3]!, 9_060_000, null);
     localQuery(`insert into public.statement_flags (client_id, read_id, kind, page, detail) values (${clientId}, ${sep}, 'nsf_not_read', 3, 'Possible NSF line not read on page 3 (1 on the page, 0 listed).') returning id`);
 
     // Closing (§14.2): Dana chose Example Capital, whose condition to fund is still open
@@ -478,14 +489,16 @@ test.describe.serial("the funding deal page as a route", () => {
     const page = await open("owner", deals.review);
     await expect(page.getByRole("heading", { level: 2, name: "Statements are in. Read them next." })).toBeVisible(); // statement-4 and 5 unread
     const reviewPhase = phase(page, "Review");
-    await expect(reviewPhase).toContainText("$84,200true monthly revenue, Aug–Oct 2026");
+    await expect(reviewPhase).toContainText(`$84,200true monthly revenue, ${monthSpan(months[1]!, months[3]!)}`);
     await expect(reviewPhase).toContainText("Read from 3 statements. A person confirms each number before a lender sees it.");
     await expect(reviewPhase).toContainText("6 to check · 0 of 6 confirmed");
     const cards = reviewPhase.getByRole("list", { name: "What the statements say" }).getByRole("listitem");
     await expect(cards).toHaveCount(5);
-    await expect(cards.nth(0)).toContainText("From pages 1–2 of statement-1.pdf, Aug 2026; pages 1–2 of statement-2.pdf, Sep 2026; pages 1–2 of statement-3.pdf, Oct 2026");
+    await expect(cards.nth(0)).toContainText(
+      `From pages 1–2 of statement-1.pdf, ${monthShort(months[1]!)}; pages 1–2 of statement-2.pdf, ${monthShort(months[2]!)}; pages 1–2 of statement-3.pdf, ${monthShort(months[3]!)}`,
+    );
     await expect(cards.nth(0)).toContainText("Leaves out $18,000 of deposits that are not sales");
-    await expect(cards.nth(2)).toContainText("Sep 14, 2026");
+    await expect(cards.nth(2)).toContainText(dayWords(`${months[2]}-14`));
     await expect(cards.nth(3)).toContainText("None found on pages 1–4 of statement-1.pdf; pages 1–4 of statement-2.pdf; pages 1–4 of statement-3.pdf");
     await expect(reviewPhase.getByRole("region", { name: "Check this" })).toContainText("Possible NSF line not read on page 3");
     await expect(reviewPhase.getByRole("button", { name: "Open page 3 of statement-2.pdf" })).toBeVisible();
@@ -558,20 +571,20 @@ test.describe.serial("the funding deal page as a route", () => {
     const page = await open("staff", deals.review);
     await expect(page.getByRole("button", { name: "Read statements" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Confirm / })).toHaveCount(0);
-    expect(await page.content()).not.toContain("statement-2.pdf, Sep 2026");
+    expect(await page.content()).not.toContain(`statement-2.pdf, ${monthShort(months[2]!)}`);
   });
 
   // Task F1-10 fix round 1 (EN745, I2, I3, M7): a statement read after the numbers were confirmed brings them back for a check on the deal
   // page and in Funding HQ alike (one rule); the corrected NSFs show their corrected value and what the statements give now, with Confirm
   // and Keep, which keeps the correction against the new read (fix round 2, EN747, N2: each button names its number)
   test("I2, I3: a later read brings the numbers back on the deal page and in Funding HQ alike; Keep keeps a correction, seen", async () => {
-    // a sixth statement, stored by staff and read now by the reader's save: an older month (July), so no number's proposal moves
+    // a sixth statement, stored by staff and read now by the reader's save: an older month (4 months back), so no number's proposal moves
     const july = vaultRow(deals.review, "bank_statement", "statement-6.pdf");
     const [later] = localQuery<{ id: number }>(
       `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at) values (${clientId}, ${deals.review}, ${july}, 'read', '${ownerId}', sha256(convert_to('later-${july}', 'UTF8')), 2, '{1,2}', now()) returning id`,
     );
     localQuery(
-      `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages) values (${clientId}, ${later!.id}, ${deals.review}, '1234', '2026-07-01', '2026-07-31', 9000000, 1, 9000000, 1, ${31 * 1_285_000}, 31, '{2}') returning id`,
+      `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages) values (${clientId}, ${later!.id}, ${deals.review}, '1234', '${months[0]}-01', (date '${months[0]}-01' + interval '1 month' - interval '1 day')::date, 9000000, 1, 9000000, 1, ${31 * 1_285_000}, 31, '{2}') returning id`,
     );
     const page = await open("owner", deals.review);
     const reviewPhase = phase(page, "Review");
