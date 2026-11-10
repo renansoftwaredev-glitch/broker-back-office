@@ -14,7 +14,7 @@ const stips = [
   { id: 1, title: "A voided business check", requested_on: "2026-11-05", due_on: null, status: "requested", deletable: true },
   { id: 2, title: "A letter from your landlord", requested_on: "2026-11-05", due_on: null, status: "asked_of_client", deletable: false },
 ];
-const html = renderToStaticMarkup(createElement(StipsList, { submissionId: 7, stips, names: { business: "Trifecta", firstName: "Dana" }, open: true }));
+const html = renderToStaticMarkup(createElement(StipsList, { submissionId: 7, stips, names: { business: "Trifecta", firstName: "Dana" }, open: true, press: [1] }));
 
 test("no condition has an Ask of its own: the list says to ask from the Missing band", () => {
   expect(html).not.toMatch(/Ask the client/);
@@ -23,6 +23,15 @@ test("no condition has an Ask of its own: the list says to ask from the Missing 
 });
 
 test("with no condition waiting to be asked, no line", () => {
-  const asked = renderToStaticMarkup(createElement(StipsList, { submissionId: 7, stips: [stips[1]!], names: { business: "Trifecta", firstName: "Dana" }, open: true }));
+  const asked = renderToStaticMarkup(createElement(StipsList, { submissionId: 7, stips: [stips[1]!], names: { business: "Trifecta", firstName: "Dana" }, open: true, press: [1] }));
   expect(textOf(asked)).not.toContain("from Missing");
+});
+
+// fix round 2 (EN747, N4): the line points to Missing's press only when that press holds one of these conditions (no press without a
+// contact or on a closed deal; none for an item already on the link)
+test("a condition the band's press does not hold: no line pointing to it", () => {
+  for (const press of [[], [3]]) {
+    const none = renderToStaticMarkup(createElement(StipsList, { submissionId: 7, stips, names: { business: "Trifecta", firstName: "Dana" }, open: true, press }));
+    expect(textOf(none), JSON.stringify(press)).not.toContain("from Missing");
+  }
 });

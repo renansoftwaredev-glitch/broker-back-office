@@ -36,8 +36,9 @@ const render = (n: ReviewNumber) =>
     }),
   );
 const recheck = (now: string | null) => ({ kind: "recheck" as const, words: "Statements read or removed since it was corrected on Nov 3, 2026", now });
-const confirmNew = /<button[^>]*aria-label="Confirm NSFs, last 90 days: 1"/;
-const again = /<button[^>]*aria-label="Confirm again NSFs, last 90 days: 2"/;
+// fix round 2 (EN747, N2): each button says the number it takes, visibly, and its name starts with those words (WCAG 2.5.3)
+const confirmNew = /<button[^>]*aria-label="Confirm 1 for NSFs, last 90 days"[^>]*>(?:(?!<\/button>)[\s\S])*Confirm 1<\/button>/;
+const again = /<button[^>]*aria-label="Keep 2 for NSFs, last 90 days"[^>]*>(?:(?!<\/button>)[\s\S])*Keep 2<\/button>/;
 
 describe("a number back for a check (I3)", () => {
   test("the corrected value, the statements' number now, Confirm for the new one and Confirm again for the kept one", () => {
@@ -52,26 +53,26 @@ describe("a number back for a check (I3)", () => {
   });
   test("the statements give the same number: Confirm only (Confirm again would be the same press)", () => {
     const html = render(number({ state: recheck("2"), proposed: 2, kept: { value: 2, note: null } }));
-    expect(html).toMatch(/<button[^>]*aria-label="Confirm NSFs, last 90 days: 2"/);
-    expect(html).not.toMatch(/Confirm again/);
+    expect(html).toMatch(/<button[^>]*aria-label="Confirm 2 for NSFs, last 90 days"[^>]*>(?:(?!<\/button>)[\s\S])*Confirm 2<\/button>/);
+    expect(html).not.toMatch(/Keep 2/);
   });
   test("the statements give no number now (a statement only removed): Confirm again and Correct, no Confirm", () => {
     const html = render(number({ state: recheck(null), proposed: null }));
     expect(textOf(html)).toContain("The statements now give no number");
     expect(html).toMatch(again);
-    expect(html).not.toMatch(/aria-label="Confirm NSFs/);
+    expect(html).not.toMatch(/aria-label="Confirm /);
   });
 });
 
 describe("other states", () => {
   test("a confirmed number: Correct only", () => {
     const html = render(number({}));
-    expect(html).not.toMatch(/aria-label="Confirm/);
+    expect(html).not.toMatch(/aria-label="(Confirm|Keep) /);
     expect(html).toMatch(/aria-label="Correct NSFs, last 90 days"/);
   });
   test("nothing confirmed yet: Confirm, never Confirm again", () => {
     const html = render(number({ state: { kind: "check" }, kept: null, value: "1" }));
     expect(html).toMatch(confirmNew);
-    expect(html).not.toMatch(/Confirm again/);
+    expect(html).not.toMatch(/Keep /);
   });
 });

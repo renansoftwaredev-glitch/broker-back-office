@@ -56,7 +56,7 @@ describe("what Ask and Remind send (§15.2)", () => {
     const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client" }, { id: 5, itemKey: "voided_check", status: "requested" }];
     expect(band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Bayview"] })], { stips })!.askAll).toEqual({
       documents: [],
-      stips: [{ ids: [4, 5], key: "voided_check", title: "A voided business check" }],
+      stips: [{ ids: [4], key: "voided_check", title: "A voided business check" }], // fix round 2 (EN747, N1): one request per item
     });
     expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toBeNull();
   });
@@ -269,7 +269,10 @@ test("the one Ask's words: the item itself when it is the only one (N6)", () => 
 // (askClientForStips' limit), the rest left for the next press; M4 the preview counts every open item of those keys on the link, as the
 // email does
 describe("the lenders' press: across lenders, 20 at a time, and the email's own count (M2, M3, M4)", () => {
-  test("M2: Harbor and Bayview both ask for a voided check: both conditions in the one press, the item named once", () => {
+  // fix round 2 (EN747, N1 stopgap): two lenders asking for one item put ONE request on the link (the press asks one of their conditions),
+  // so the client sees one card, the email counts the document once and one upload stops its reminders; the other lender's condition is
+  // lane 1's to mark (carry C474)
+  test("N1: Harbor and Bayview both ask for a voided check: one condition in the press, one card, the email counts it once", () => {
     const out = band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Harbor", "Bayview"] })], {
       stips: [
         { id: 10, itemKey: "voided_check", status: "requested" },
@@ -277,7 +280,9 @@ describe("the lenders' press: across lenders, 20 at a time, and the email's own 
         { id: 15, itemKey: "voided_check", status: "received" },
       ],
     })!;
-    expect(out.askAll!.stips).toEqual([{ ids: [10, 14], key: "voided_check", title: "A voided business check" }]);
+    expect(out.cards).toHaveLength(1);
+    expect(out.askAll!.stips).toEqual([{ ids: [10], key: "voided_check", title: "A voided business check" }]);
+    expect(stipsEmail(out.askAll!.stips, [], [])).toEqual(["A voided business check"]);
   });
   test("M3: 23 conditions: the first 20 in this press, 3 left for the next; the words say so", () => {
     const many = Array.from({ length: 23 }, (_, n) => ({ ids: [100 + n], key: "other", title: `Item ${n + 1}` }));
@@ -310,5 +315,11 @@ describe("the lenders' press: across lenders, 20 at a time, and the email's own 
     expect(stipsEmail(batch, requests, stips)).toEqual(["Letter from the landlord", "Letter explaining the March dip", "A voided business check", "A voided business check"]);
     // a condition the client sent, as the lender records it (received), is not open either
     expect(stipsEmail(batch, requests, stips.map((s) => (s.id === 7 ? { ...s, status: "received" } : s)))).toHaveLength(3);
+  });
+  // fix round 2 (EN747, N3): a condition of a submission that ended (declined, withdrawn) leaves the email, so it leaves the preview too
+  test("N3: an open condition of an ended submission is not in the email, nor in the preview", () => {
+    const requests = [req({ itemKey: "other", stipId: 7, status: "needed" })];
+    const stips = [{ id: 7, itemKey: null, status: "asked_of_client", title: "Letter from the landlord", ended: true }];
+    expect(stipsEmail([{ ids: [9], key: "other", title: "Letter explaining the March dip" }], requests, stips)).toEqual(["Letter explaining the March dip"]);
   });
 });
