@@ -128,7 +128,7 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
       ? Promise.all([
           supabase.from("statement_reads").select("id, vault_document_id, status, error_code, requested_at, read_at, discarded_at, page_count").match({ ...mine, opportunity_id: dealId }).order("id"),
           supabase.from("statement_flags").select("read_id, kind, page, detail, statement_reads!inner(opportunity_id)").match({ ...mine, "statement_reads.opportunity_id": dealId }).order("id"),
-          supabase.from("statement_figures").select("key, value, corrected, note, confirmed_by, confirmed_at, read_ids").match({ ...mine, opportunity_id: dealId }),
+          supabase.from("statement_figures").select("key, value, corrected, note, confirmed_by, confirmed_at, read_ids, proposed").match({ ...mine, opportunity_id: dealId }),
           dealPeriods(supabase, dealId),
         ])
       : null,

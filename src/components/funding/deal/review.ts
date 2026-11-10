@@ -11,11 +11,13 @@ import { localDate } from "@/lib/time";
 
 export type ReadRow = { id: number; vault_document_id: number; status: string; error_code: string | null; requested_at: string; read_at: string | null; discarded_at: string | null; page_count: number | null };
 export type FlagRow = { read_id: number; kind: string; page: number | null; detail: string };
-// read_ids: the reads saved on the deal when the number was confirmed (statement_figure_confirm)
-export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string; read_ids: number[] };
+// read_ids: the reads saved on the deal when the number was confirmed (statement_figure_confirm); proposed (Task F1-8, C471): the server's
+// proposal it was confirmed against (lane 1's F1-2h), null when none was proposed or the row is older than the column
+export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string; read_ids: number[]; proposed?: number | null };
 // recheck (Task F1-10 fix round 1, EN745, I2, I3): a statement was read or removed since the number was confirmed, so it waits for a person
-// (Funding HQ's rule); the value confirmed then stays, `now` is what the statements give now (null: no number)
-export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "recheck"; words: string; now: string | null } | { kind: "none" };
+// (Funding HQ's rule); the value confirmed then stays, `now` is what the statements give now (null: no number). `changed` (C471): whether
+// that differs from the proposal it was confirmed against; null when none was kept (today's words then)
+export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "recheck"; words: string; now: string | null; changed: boolean | null } | { kind: "none" };
 // kept: the confirmed value and its note, for Keep (Task F1-10, N4, M2); null while nothing is confirmed
 export type ReviewNumber = {
   key: FigureKey;
@@ -151,14 +153,17 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     const figure = p.figures[key];
     const proposed = figure.value;
     const c = i.confirmations.find((x) => x.key === key);
+    // C471: Changed only against the proposal kept at confirm; none kept keeps today's words (every read since asks for a look)
+    const changed = c?.proposed == null ? null : proposed !== c.proposed;
     const state: NumberState =
       c === undefined
         ? proposed === null ? { kind: "none" } : { kind: "check" }
         : stale(c)
           ? {
               kind: "recheck",
-              words: `Statements read or removed since it was ${c.corrected ? "corrected" : "confirmed"} on ${day(c.confirmed_at)}`,
+              words: `${changed ? "Changed" : "Statements read or removed"} since it was ${c.corrected ? "corrected" : "confirmed"} on ${day(c.confirmed_at)}`,
               now: proposed === null ? null : say(key, proposed),
+              changed,
             }
           : { kind: "confirmed", words: `Confirmed by ${(c.confirmed_by && i.emails.get(c.confirmed_by)) || "a team member"}, ${day(c.confirmed_at)}${c.corrected ? " · corrected" : ""}` };
     const shown = c !== undefined ? c.value : proposed;

@@ -265,7 +265,9 @@ function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityI
           <span className="meta">Nothing to confirm: type it with Correct</span>
         )}
       </span>
-      {n.state.kind === "recheck" && <span className="text-sm">{n.state.now === null ? "The statements now give no number" : `The statements now give ${n.state.now}`}</span>}
+      {n.state.kind === "recheck" && (
+        <span className="text-sm">{`The statements ${n.state.changed === false ? "still" : "now"} give ${n.state.now ?? "no number"}`}</span>
+      )}
       <FormError id={`${id}-error`} message={error} />
       <div className="flex flex-wrap gap-2">
         {canConfirm && (
