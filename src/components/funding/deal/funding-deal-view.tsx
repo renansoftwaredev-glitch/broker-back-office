@@ -61,6 +61,7 @@ export type FundingExtra = {
   waiting: WaitingRow[];
   footer: string | null;
   applications: (AppRequest & { sent_at: string | null; created_at: string })[];
+  held: string[]; // C463: the items the deal's vault holds (deal_items_held), which count as given
   reader: { reads: ReadRow[]; flags: FlagRow[]; confirmations: ConfirmRow[]; periods: SavedPeriod[] } | null;
   rules: { lender_id: number; product: string | null; rate_bp: number | null; basis: string | null }[] | null;
   barsFee: Record<number, boolean> | null; // by lender: every active agreement bars an extra client fee (money grant only)
@@ -142,7 +143,8 @@ export function FundingDealView(p: {
 
   const x = p.funding;
   // F1-6b (§14.3): what the file needs, as the portal reads it: the product's items, each live lender's required items and every open stip.
-  // Fix round 1 (EN729, I2): from every link of the deal, a request still waiting only on an open link (bandRequests).
+  // Fix round 1 (EN729, I2): from every link of the deal, a request still waiting only on an open link (bandRequests). Task F1-10 (C463):
+  // what the deal's vault holds (a statement or ID staff stored, numbers typed into the vault) counts as given, as on the portal and at send.
   const asked = bandRequests(p.links);
   const wanted = missingItems({
     product: typeof custom.product === "string" ? custom.product : null,
@@ -154,6 +156,7 @@ export function FundingDealView(p: {
     })),
     stips: (x?.stips ?? []).map((t) => ({ id: t.id, submissionId: t.submission_id, itemKey: t.item_key, title: t.title, phase: t.phase === "funding" ? "funding" : "underwriting", dueOn: t.due_on, status: t.status })),
     requests: asked,
+    held: x?.held ?? [],
   });
   const band = missingBand({
     first,
@@ -182,7 +185,7 @@ export function FundingDealView(p: {
         toType: proposed ? reviewed.toType : 0,
         confirmed: reviewed.confirmed,
         proposed,
-        flags: flagsToLook(proposal!, reader!.flags, reader!.reads, reader!.confirmations), // the ones nobody has looked at (concern 4)
+        flags: flagsToLook(proposal!, reader!.flags, reader!.reads, reader!.confirmations, reader!.periods), // the ones nobody has looked at (concern 4, N4)
       }
     : null;
 
@@ -374,7 +377,14 @@ export function FundingDealView(p: {
           content: (
             <div className="flex flex-col gap-4">
               {statements?.proposed && <p className="max-w-[62ch] text-base leading-[1.625rem] max-md:text-[0.9375rem] max-md:leading-6">{reviewed.sentence}</p>}
-              <ReviewPanel opportunityId={p.dealId} files={files} cards={statements?.proposed ? reviewed.cards : []} flags={flags} seenAt={seenAt(reader!.reads)} />
+              <ReviewPanel
+                opportunityId={p.dealId}
+                files={files}
+                cards={statements?.proposed ? reviewed.cards : []}
+                flags={flags}
+                seenAt={seenAt(reader!.reads)}
+                recheck={(statements?.flags ?? 0) > 0}
+              />
               <p className="meta">
                 A number can also be typed by hand in{" "}
                 <a href="#panel-edit" className="text-foreground underline underline-offset-4 hover:no-underline">

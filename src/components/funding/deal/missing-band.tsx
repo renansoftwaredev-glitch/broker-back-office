@@ -9,22 +9,24 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { approveClientMessage } from "@/lib/actions/client-messages";
 import { createDocumentLink } from "@/lib/actions/links";
-import { askClientForStip } from "@/lib/actions/offers";
+import { askClientForStips } from "@/lib/actions/offers";
 import { FOOTER_MISSING } from "@/lib/funding/footer";
 import { renderTemplate } from "@/lib/funding/templates";
 
 const REMINDERS = "Remind by email on day 1, 3 and 7 until it is uploaded";
-// What the Send dialog sends: every catalogue item not asked yet, in one link and one email (fix round 1, EN729, I3), or one card's
-// lender condition (Ask) or item already asked (Remind)
-type Sending = { kind: "all"; documents: AskAll["documents"] } | { kind: "card"; card: BandCard };
+// What the Send dialog sends: every catalogue item not asked yet, in one link and one email (fix round 1, EN729, I3); every lender condition
+// not asked yet, the same way (Task F1-10, C464); or one card's item already asked (Remind)
+type Sending = { kind: "all"; documents: AskAll["documents"] } | { kind: "stips"; stips: AskAll["stips"] } | { kind: "card"; card: BandCard };
+const LENDER_ITEMS = "lender items";
 
 // The Missing band (F1-6b, spec §17.1 item 3): every item the file still needs, one card each (three across at 1440, stacked on a phone).
 // The catalogue items not asked yet are asked together in one press, "Ask Dana for these 5 items" (§14.4: one press): one link that asks
-// for them all, one approval and one email that counts them, never a link and an email chain per item (fix round 1, I3). A lender's
-// condition not asked yet keeps its own Ask (its stip goes on the deal's open link), and an item already asked its own Remind. Each opens
-// the Send dialog (§15.2): the exact email (subject, body with "[your link]" where the link goes, and the footer), to whom, when, and the
-// reminders on day 1, 3 and 7, on by default. Send is the person's approval: the database queues the email (client_message_approve) and
-// the engine sends it with the link's own token. A refusal (FN003, FN010, "already sent") shows in the dialog in its own words.
+// for them all, one approval and one email that counts them, never a link and an email chain per item (fix round 1, I3). The lenders'
+// conditions not asked yet are asked the same way in a press of their own, "Ask Dana for these 3 lender items" (Task F1-10, C464:
+// askClientForStips, one link, one approval, one chain that counts the real items), and an item already asked keeps its own Remind. Each
+// opens the Send dialog (§15.2): the exact email (subject, body with "[your link]" where the link goes, and the footer), to whom, when, and
+// the reminders on day 1, 3 and 7, on by default. Send is the person's approval: the database queues the email (client_message_approve)
+// and the engine sends it with the link's own token. A refusal (FN003, FN010, "already sent") shows in the dialog in its own words.
 export function MissingBand({ heading, cards, askAll, to, business, footer, ids }: {
   heading: string;
   cards: BandCard[];
@@ -45,14 +47,23 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
 
   const card = sending?.kind === "card" ? sending.card : null;
   const ask = card?.ask ?? null;
-  const n = sending?.kind === "all" ? sending.documents.length : 1;
-  const template = sending?.kind === "all" ? "documents_missing" : ask === null ? null : ask.kind === "remind" ? ask.template : ask.kind === "stip" ? "stip_requested" : "documents_missing";
-  // the counts the send fills from the link's items: the items this message names
+  const listed = sending?.kind === "all" ? sending.documents : sending?.kind === "stips" ? sending.stips : null;
+  const n = listed?.length ?? 1;
+  const template = sending?.kind === "all" ? "documents_missing" : sending?.kind === "stips" ? "stip_requested" : ask?.kind === "remind" ? ask.template : null;
+  // the counts and titles the send fills from the link's items: the items this message names
+  const stip = sending?.kind === "stips" ? sending.stips.map((s) => s.title).join(", ") : (card?.title ?? "");
   const email =
     sending && template
-      ? renderTemplate(template, { first_name: to?.first || "there", business, link: "[your link]", missing: String(n), total: String(n), stip: card?.title ?? "", count: "1" })
+      ? renderTemplate(template, { first_name: to?.first || "there", business, link: "[your link]", missing: String(n), total: String(n), stip, count: String(n) })
       : null;
-  const title = sending?.kind === "all" ? askAllLabel(to?.first ?? "", sending.documents) : card ? `${ask?.kind === "remind" ? "Remind" : "Ask"} ${who}: ${card.title}` : "Send";
+  const title =
+    sending?.kind === "all"
+      ? askAllLabel(to?.first ?? "", sending.documents)
+      : sending?.kind === "stips"
+        ? askAllLabel(to?.first ?? "", sending.stips, LENDER_ITEMS)
+        : card
+          ? `Remind ${who}: ${card.title}`
+          : "Send";
 
   function open(next: Sending) {
     setSending(next);
@@ -78,15 +89,17 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
         if (!made.ok) return setError(made.error);
         const done = await approveClientMessage({ opportunity_id: ids.opportunity, template: "documents_missing", item_keys: what.documents.map((d) => d.key), reminders });
         if (!done.ok) unsent = `The ${what.documents.length === 1 ? "item is" : "items are"} now asked on the client's link, but the email did not go: ${done.error} Use Remind to send it.`;
-      } else if (what.card.ask?.kind === "stip") {
-        const done = await askClientForStip({ stip_id: what.card.ask.stipId, reminders });
+      } else if (what.kind === "stips") {
+        // C464: every condition on one link in one call (all or nothing), then one approval of one email for all of them
+        const done = await askClientForStips({ stip_ids: what.stips.map((s) => s.id), reminders });
         if (!done.ok) return setError(done.error);
         unsent = done.data.unsent;
       } else if (what.card.ask?.kind === "remind") {
         const done = await approveClientMessage({ opportunity_id: ids.opportunity, template: what.card.ask.template, item_keys: [what.card.ask.key], reminders });
         if (!done.ok) return setError(done.error);
       }
-      const named = what.kind === "all" ? `${what.documents.length} ${what.documents.length === 1 ? "item" : "items"}` : what.card.title;
+      const count = what.kind === "all" ? what.documents.length : what.kind === "stips" ? what.stips.length : 1;
+      const named = what.kind === "card" ? what.card.title : `${count} ${count === 1 ? "item" : "items"}`;
       setStatus(unsent ?? `Sent for ${named}. The email goes within the minute${reminders ? ", and the reminders on day 1, 3 and 7 until it is uploaded" : ""}.`);
       dialog.current?.close();
       router.refresh();
@@ -104,10 +117,20 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
           {heading}
         </h2>
         {askAll && to && (
-          <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "all", documents: askAll.documents })}>
-            <Send aria-hidden="true" />
-            {askAllLabel(to.first, askAll.documents)}
-          </Button>
+          <div className="flex flex-wrap gap-2 max-md:w-full max-md:flex-col">
+            {askAll.documents.length > 0 && (
+              <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "all", documents: askAll.documents })}>
+                <Send aria-hidden="true" />
+                {askAllLabel(to.first, askAll.documents)}
+              </Button>
+            )}
+            {askAll.stips.length > 0 && (
+              <Button type="button" className="max-md:h-11 max-md:w-full" onClick={() => open({ kind: "stips", stips: askAll.stips })}>
+                <Send aria-hidden="true" />
+                {askAllLabel(to.first, askAll.stips, LENDER_ITEMS)}
+              </Button>
+            )}
+          </div>
         )}
       </div>
       <p role="status" className="mt-1 text-sm empty:hidden">
@@ -118,16 +141,10 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
           <li key={c.id} className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3.5 shadow-xs">
             <h3 className="font-semibold break-words">{c.title}</h3>
             <p className="meta">{c.line}</p>
-            {c.ask && to && (
-              <Button
-                type="button"
-                variant={c.ask.kind === "remind" ? "outline" : "default"}
-                aria-label={`${c.ask.kind === "remind" ? "Remind" : `Ask ${who}`}: ${c.title}`}
-                className="mt-auto self-start max-md:h-11 max-md:w-full"
-                onClick={() => open({ kind: "card", card: c })}
-              >
-                {c.ask.kind === "remind" ? <Bell aria-hidden="true" /> : <Send aria-hidden="true" />}
-                {c.ask.kind === "remind" ? "Remind" : `Ask ${who}`}
+            {c.ask?.kind === "remind" && to && (
+              <Button type="button" variant="outline" aria-label={`Remind: ${c.title}`} className="mt-auto self-start max-md:h-11 max-md:w-full" onClick={() => open({ kind: "card", card: c })}>
+                <Bell aria-hidden="true" />
+                Remind
               </Button>
             )}
           </li>
@@ -144,10 +161,10 @@ export function MissingBand({ heading, cards, askAll, to, business, footer, ids 
               <dt className="text-muted-foreground">Subject</dt>
               <dd className="break-words">{email.subject}</dd>
             </dl>
-            {sending.kind === "all" && (
+            {listed && (
               <ul aria-label="The items asked" className="list-disc pl-5 text-sm">
-                {sending.documents.map((d) => (
-                  <li key={d.key}>{d.title}</li>
+                {listed.map((d, i) => (
+                  <li key={i}>{d.title}</li>
                 ))}
               </ul>
             )}

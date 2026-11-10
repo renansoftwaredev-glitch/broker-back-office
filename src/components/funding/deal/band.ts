@@ -17,8 +17,9 @@ export type Ask =
 // `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link)
 export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null };
 // Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
-// email that counts them ("5 of 5"); never one link and one email chain per item
-export type AskAll = { documents: { key: string; title: string; class: VaultClass }[] };
+// email that counts them ("5 of 5"); never one link and one email chain per item. Task F1-10 (C464): the same for the lenders' conditions
+// not asked yet, in a press of their own (askClientForStips: one link, one approval, one chain that counts them)
+export type AskAll = { documents: { key: string; title: string; class: VaultClass }[]; stips: { id: number; title: string }[] };
 
 const GIVEN = ["received", "accepted", "done"];
 type LinkRow = { state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
@@ -92,25 +93,26 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     const note = ask?.kind === "remind" && ask.key === "other" ? "The email lists every open item from the lender on the link." : null;
     return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note };
   });
-  // the catalogue items are asked all together (I3): their cards hold no button of their own
+  // the catalogue items are asked all together (I3), and so are the lenders' conditions (C464): their cards hold no button of their own
   const documents = cards.flatMap((c) => (c.ask?.kind === "document" ? [{ key: c.ask.key, title: c.ask.title, class: c.ask.class }] : []));
+  const stips = cards.flatMap((c) => (c.ask?.kind === "stip" ? [{ id: c.ask.stipId, title: c.title }] : []));
   return {
     heading,
-    cards: cards.map((c) => (c.ask?.kind === "document" ? { ...c, ask: null } : c)),
-    askAll: documents.length > 0 ? { documents } : null,
+    cards: cards.map((c) => (c.ask?.kind === "document" || c.ask?.kind === "stip" ? { ...c, ask: null } : c)),
+    askAll: documents.length > 0 || stips.length > 0 ? { documents, stips } : null,
   };
 }
 
 /**
  * The one Ask's words (fix round 2, EN731, N6): the item itself when it is the only one ("Ask Dana for operating agreement"), so the
- * button says what it asks for (WCAG 2.4.6), else how many ("Ask Dana for these 5 items").
+ * button says what it asks for (WCAG 2.4.6), else how many ("Ask Dana for these 5 items", "these 3 lender items" for the conditions).
  */
-export function askAllLabel(first: string, documents: AskAll["documents"]): string {
+export function askAllLabel(first: string, items: readonly { title: string }[], noun = "items"): string {
   const who = first || "the client";
-  const only = documents.length === 1 ? documents[0]!.title : null;
+  const only = items.length === 1 ? items[0]!.title : null;
   // a title's first letter in lower case, unless its first word is an abbreviation ("SBA Form 1919")
   const lower = (t: string) => (/^[A-Z]{2,}\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
-  return `Ask ${who} for ${only !== null ? lower(only) : `these ${documents.length} items`}`;
+  return `Ask ${who} for ${only !== null ? lower(only) : `these ${items.length} ${noun}`}`;
 }
 
 // ---------------------------------------------------------------- Cancel reminders

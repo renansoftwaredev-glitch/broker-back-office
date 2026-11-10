@@ -104,13 +104,14 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
 
 // F1-6b: what the funding deal page reads beyond F1-6a's rows (spec §14.3, §15.2, §16.4, §17.1): the offers' new figures, the stips with
 // their items and phases, the approved messages still waiting (Cancel reminders), the footer the Send dialog shows, the application's
-// signing requests (C433, C428), the contact's consents from F1-1's loader (C414) and Do not disturb, and with the vault grant the
-// reader's rows (row-level security gives anyone else none, G1); with the money grant the commission rules. Each through the member's
-// own session.
+// signing requests (C433, C428), the contact's consents and Do not disturb from F1-1's loader (C414; F1-2g gave it dnd, so the page reads
+// no contact_dnd of its own: Task F1-10, EN729), the items the deal's vault holds (C463: deal_items_held, item keys only, whatever the
+// member's own vault grant), and with the vault grant the reader's rows (row-level security gives anyone else none, G1); with the money
+// grant the commission rules. Each through the member's own session.
 async function fundingData(supabase: Supabase, client: { id: number; name: string }, dealId: number, contactId: number | null, vault: boolean, money: boolean) {
   const clientId = client.id;
   const mine = { client_id: clientId };
-  const [stated, stips, waiting, broker, location, applications, consents, dnd, reader, rules] = await Promise.all([
+  const [stated, stips, waiting, broker, location, applications, consents, held, reader, rules] = await Promise.all([
     supabase.from("offers").select("id, lender_fees_cents, payoff_cents, term_text, factor_rate, apr_bp, apr_basis, holdback_bp").match({ ...mine, opportunity_id: dealId }),
     supabase.from("submission_stips").select("id, submission_id, item_key, phase, title, due_on, status, submissions!inner(opportunity_id)").match({ ...mine, "submissions.opportunity_id": dealId }).order("id"),
     supabase.from("client_messages").select("id, template, approved_at, due_at, item_keys").match({ ...mine, opportunity_id: dealId, status: "queued", approval: "person" }).order("id"),
@@ -122,7 +123,7 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
       .match({ ...mine, opportunity_id: dealId, purpose: "funding_application" })
       .order("id"),
     contactId === null ? null : loadFundingConsents(supabase, clientId, contactId),
-    contactId === null ? null : supabase.from("contact_dnd").select("channel").match({ ...mine, contact_id: contactId, channel: "sms" }),
+    supabase.rpc("deal_items_held", { p_opportunity_id: dealId }),
     vault
       ? Promise.all([
           supabase.from("statement_reads").select("id, vault_document_id, status, error_code, requested_at, read_at, discarded_at, page_count").match({ ...mine, opportunity_id: dealId }).order("id"),
@@ -143,7 +144,8 @@ async function fundingData(supabase: Supabase, client: { id: number; name: strin
     })(),
     applications: rows(applications, "load the application"),
     consents,
-    dnd: dnd ? rows(dnd, "load Do not disturb").length > 0 : false,
+    dnd: consents?.dnd ?? false,
+    held: rows(held, "load what the deal's vault holds"),
     reader: reader && {
       reads: rows(reader[0], "load the statement reads"),
       flags: rows(reader[1], "load the statement flags"),
@@ -574,8 +576,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
   if (lenderDeal) {
     // the funding deal page in look C (F1-6a, spec §17.1); the view reads the route from these rows (fix round 1, review m10). The contact
-    // line reads the text consent in force from F1-1's loader (C414), and Do not disturb, which the send gate also refuses a text for (the
-    // loader holds no Do not disturb)
+    // line reads the text consent in force and Do not disturb (which the send gate also refuses a text for) from F1-1's loader (C414, EN729)
     const textsInForce = funding?.consents?.consents.find((c) => c.channel === "sms" && c.purpose === "transactional");
     const sms = { consent: textsInForce ? { status: textsInForce.status, captured_at: textsInForce.since } : null, dnd: funding?.dnd ?? false };
     return (

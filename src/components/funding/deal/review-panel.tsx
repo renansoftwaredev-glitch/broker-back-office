@@ -20,12 +20,13 @@ type Reading = { title: string; files: string[]; run: () => Promise<ActionResult
 // sign-in code is older than 5 minutes, logged with the reason Review; Read again is one file per press, EN717), the files and their reads,
 // the five cards with Confirm and Correct on each number (the browser sends the value, the note and the database time the page loaded,
 // C455), and the "Check this" flags with Open page N (a normal logged vault open). The cards' words are worked out on the server (review.ts).
-export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
+export function ReviewPanel({ opportunityId, files, cards, flags, seenAt, recheck = false }: {
   opportunityId: number;
   files: FileState[];
   cards: ReviewCard[];
   flags: { detail: string; open: { documentId: number; file: string; page: number } | null }[];
   seenAt: string | null; // C455: the newest read or discard time the page loaded, as the database wrote it
+  recheck?: boolean; // N4: a flag nobody has looked at since the numbers were confirmed
 }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -118,7 +119,7 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
           <li key={card.id} className="flex flex-col gap-3 rounded-lg border bg-card px-4 py-3.5 shadow-xs">
             <h3 className="font-heading text-lg leading-6 font-semibold">{card.title}</h3>
             {card.numbers.map((n) => (
-              <FigureRow key={n.key} n={n} opportunityId={opportunityId} seenAt={seenAt} />
+              <FigureRow key={n.key} n={n} opportunityId={opportunityId} seenAt={seenAt} recheck={recheck} />
             ))}
           </li>
         ))}
@@ -187,8 +188,10 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
   );
 }
 
-// One number with its source pages and its state, Confirm (the proposal as it is) and Correct (another value, with a note).
-function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityId: number; seenAt: string | null }) {
+// One number with its source pages and its state, Confirm (the proposal as it is) and Correct (another value, with a note). Task F1-10 (N4,
+// M2): Confirm again keeps the confirmed value and its note, for a corrected number read again since, or for any confirmed number while
+// Check this holds a flag nobody has looked at (`recheck`), so Review is never left needing a person with only Correct to press.
+function FigureRow({ n, opportunityId, seenAt, recheck }: { n: ReviewNumber; opportunityId: number; seenAt: string | null; recheck: boolean }) {
   const router = useRouter();
   const [correcting, setCorrecting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -196,6 +199,7 @@ function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityI
   const [fieldError, setFieldError] = useState<string | null>(null);
   const id = `figure-${n.key}`;
   const canConfirm = seenAt !== null && n.proposed !== null && (n.state.kind === "check" || n.state.kind === "changed");
+  const again = seenAt !== null && n.kept !== null && (n.state.kind === "recheck" || (n.state.kind === "confirmed" && recheck)) ? n.kept : null;
 
   async function confirm(value: number, note: string) {
     setBusy(true);
@@ -245,7 +249,7 @@ function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityI
             <CircleCheck aria-hidden="true" className="size-4 text-success" />
             {n.state.words}
           </>
-        ) : n.state.kind === "changed" ? (
+        ) : n.state.kind === "changed" || n.state.kind === "recheck" ? (
           <>
             <CircleAlert aria-hidden="true" className="size-4 text-warning" />
             {n.state.words}
@@ -264,6 +268,11 @@ function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityI
         {canConfirm && (
           <Button type="button" size="sm" disabled={busy} aria-label={`Confirm ${n.label}: ${n.value}`} className="max-md:h-11" onClick={() => void confirm(n.proposed!, "")}>
             Confirm
+          </Button>
+        )}
+        {again && (
+          <Button type="button" size="sm" disabled={busy} aria-label={`Confirm again ${n.label}: ${n.value}`} className="max-md:h-11" onClick={() => void confirm(again.value, again.note ?? "")}>
+            Confirm again
           </Button>
         )}
         {seenAt !== null && (

@@ -12,8 +12,21 @@ export type ReadRow = { id: number; vault_document_id: number; status: string; e
 export type FlagRow = { read_id: number; kind: string; page: number | null; detail: string };
 // read_ids: the reads saved on the deal when the number was confirmed (statement_figure_confirm)
 export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string; read_ids: number[] };
-export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "changed"; words: string } | { kind: "none" };
-export type ReviewNumber = { key: FigureKey; label: string; value: string; proposed: number | null; input: "money" | "count"; source: string | null; detail: string[]; state: NumberState };
+// recheck (Task F1-10, M2): a corrected number whose reads cannot be rebuilt (one was read again since), so nobody can tell whether its
+// proposal moved: it asks for a look in words that are true, never "Changed"
+export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "changed"; words: string } | { kind: "recheck"; words: string } | { kind: "none" };
+// kept: the confirmed value and its note, for Confirm again (Task F1-10, N4, M2); null while nothing is confirmed
+export type ReviewNumber = {
+  key: FigureKey;
+  label: string;
+  value: string;
+  proposed: number | null;
+  input: "money" | "count";
+  source: string | null;
+  detail: string[];
+  state: NumberState;
+  kept: { value: number; note: string | null } | null;
+};
 export type ReviewCard = { id: string; title: string; numbers: ReviewNumber[] };
 
 const MONEY_KEYS: readonly FigureKey[] = ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance"];
@@ -51,15 +64,24 @@ export function statementFiles(files: { id: number; name: string }[], reads: Rea
   });
 }
 
+// the reads a confirmation rests on, when every one of them is still saved (a read discarded by Read again has no periods left)
+const rebuildable = (ids: number[], reads: ReadRow[]) => ids.every((id) => reads.some((r) => r.id === id && r.status === "read"));
+
 /**
  * The flags nobody has looked at yet (fix round 1, concern 4): every flag before any number is confirmed; after a confirmation, only the
- * flags of reads saved later, and the ones across files (which such a read can change). Review needs a person while there is one.
+ * flags of reads saved later, and the ones across files such a read made new (Task F1-10, N4: two accounts or a gap never go away on their
+ * own, so a later read that changes nothing must not bring them all back). New means not among the flags of the reads the newest
+ * confirmation rests on; when those reads cannot be rebuilt (one read again since), every flag across files counts. Review needs a person
+ * while there is one.
  */
-export function flagsToLook(p: Proposal, rows: FlagRow[], reads: ReadRow[], confirmations: ConfirmRow[]): number {
+export function flagsToLook(p: Proposal, rows: FlagRow[], reads: ReadRow[], confirmations: ConfirmRow[], periods: SavedPeriod[]): number {
   const saved = reads.filter((r) => r.status === "read" && r.read_at !== null);
-  const lastLook = confirmations.reduce<number | null>((t, c) => (t === null || time(c.confirmed_at) > t ? time(c.confirmed_at) : t), null);
-  const fresh = lastLook === null ? saved : saved.filter((r) => time(r.read_at!) > lastLook);
-  return rows.filter((f) => fresh.some((r) => r.id === f.read_id)).length + (fresh.length > 0 ? p.flags.length : 0);
+  const newest = confirmations.reduce<ConfirmRow | null>((n, c) => (n === null || time(c.confirmed_at) > time(n.confirmed_at) ? c : n), null);
+  const fresh = newest === null ? saved : saved.filter((r) => time(r.read_at!) > time(newest.confirmed_at));
+  if (fresh.length === 0) return 0;
+  const then = newest !== null && rebuildable(newest.read_ids, reads) ? proposeFigures(periods.filter((q) => newest.read_ids.includes(q.read_id))).flags.map((f) => f.detail) : null;
+  const across = then === null ? p.flags.length : p.flags.filter((f) => !then.includes(f.detail)).length;
+  return rows.filter((f) => fresh.some((r) => r.id === f.read_id)).length + across;
 }
 
 /** The flags to check: each read's own (with its page to open in its file), then the ones across files. */
@@ -113,7 +135,10 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     ],
   };
   // fix round 1 (M2): a number changed only when the reads it rests on changed (a read saved or discarded since, read_ids), and the
-  // proposal moved with them: from the confirmed value, or, for a corrected one, from what the reads behind it proposed then
+  // proposal moved with them: from the confirmed value, or, for a corrected one, from what the reads behind it proposed then. Task F1-10
+  // (M2's rest): when a read behind a corrected number is gone (Read again), what they proposed then cannot be rebuilt, so the number asks
+  // for a look in true words (recheck), never "Changed" (shortcut: a corrected number read again always asks; upgrade when lane 1 keeps
+  // the proposal at confirm on statement_figures, and say Changed only when it truly differs)
   const now = i.reads.filter((r) => r.status === "read").map((r) => r.id).sort((a, b) => a - b);
   const sameReads = (ids: number[]) => ids.length === now.length && [...ids].sort((a, b) => a - b).every((id, n) => id === now[n]);
   const proposedThen = (key: FigureKey, ids: number[]) => proposeFigures(periods.filter((q) => ids.includes(q.read_id))).figures[key].value;
@@ -121,14 +146,18 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     const figure = p.figures[key];
     const proposed = figure.value;
     const c = i.confirmations.find((x) => x.key === key);
-    const changed = c !== undefined && proposed !== null && !sameReads(c.read_ids) && proposed !== (c.corrected ? proposedThen(key, c.read_ids) : c.value);
+    const moved = c !== undefined && !sameReads(c.read_ids);
+    const recheck = moved && c.corrected && !rebuildable(c.read_ids, i.reads);
+    const changed = moved && !recheck && proposed !== null && proposed !== (c.corrected ? proposedThen(key, c.read_ids) : c.value);
     const state: NumberState =
       c === undefined
         ? proposed === null ? { kind: "none" } : { kind: "check" }
-        : changed
-          ? { kind: "changed", words: `Changed since it was confirmed on ${day(c.confirmed_at)} (was ${say(key, c.value)})` }
-          : { kind: "confirmed", words: `Confirmed by ${(c.confirmed_by && i.emails.get(c.confirmed_by)) || "a team member"}, ${day(c.confirmed_at)}${c.corrected ? " · corrected" : ""}` };
-    const shown = state.kind === "confirmed" ? c!.value : proposed;
+        : recheck
+          ? { kind: "recheck", words: `A statement behind it was read again since it was corrected on ${day(c.confirmed_at)}` }
+          : changed
+            ? { kind: "changed", words: `Changed since it was confirmed on ${day(c.confirmed_at)} (was ${say(key, c.value)})` }
+            : { kind: "confirmed", words: `Confirmed by ${(c.confirmed_by && i.emails.get(c.confirmed_by)) || "a team member"}, ${day(c.confirmed_at)}${c.corrected ? " · corrected" : ""}` };
+    const shown = state.kind === "confirmed" || state.kind === "recheck" ? c!.value : proposed;
     // the source pages, per file and month: "From pages 2–4 of statement-1.pdf, Aug 2026; page 3 of statement-2.pdf, Sep 2026"
     const sources = figure.sources.filter((s) => s.pages.length > 0).map((s) => `${pagesOf(s.pages)} of ${s.file}, ${month(s.month)}`);
     return {
@@ -140,6 +169,7 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
       source: sources.length > 0 ? `From ${sources.join("; ")}` : null,
       detail: detail[key],
       state,
+      kept: c === undefined ? null : { value: c.value, note: c.note },
     };
   };
   const cards: ReviewCard[] = [
