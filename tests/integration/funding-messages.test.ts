@@ -229,3 +229,43 @@ test("I16: a member cannot approve the two system emails, by the action or by th
   }
   expect((await messages()).filter((m) => m.approval === "system")).toEqual([]);
 });
+
+// Task F1-2h, C474 (ruling EN747; task-f1-10-rereview.md N1; spec §14.2): two lenders ask for a voided check on a deal of its own. In one
+// press the link asks it once (the second condition shares the first's request), so the client's file shows one card and the email counts
+// 2 items for 2 documents; one upload marks both conditions received, and the next reminder counts what is left.
+test("C474: two lenders' conditions for one item: one request on the link, one card, counted once; one upload answers both", async () => {
+  const stage = ok(await admin.from("opportunities").select("pipeline_id, stage_id").eq("id", dealId).single(), "read the stage");
+  const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Kai", email: "kai.file@example.test" }).select("id").single(), "a second client").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, ...stage, contact_id: contact, name: "Kai's file", owner_user_id: owner.id }).select("id").single(), "a deal").id;
+  const lenders = ok(await admin.from("lenders").insert([{ client_id: clientId, name: "Harbor Capital", class: "term", status: "active" }, { client_id: clientId, name: "Third Lender", class: "term", status: "active" }])
+    .select("id").order("id"), "two lenders").map((l) => l.id);
+  const subs = ok(await admin.from("submissions").insert(lenders.map((lender_id) => ({ client_id: clientId, opportunity_id: deal, lender_id, product: "Term loan", status: "stips_requested",
+    submitted_at: new Date().toISOString(), authorization_ids: [] }))).select("id").order("id"), "two submissions").map((s) => s.id);
+  const stips = ok(await admin.from("submission_stips").insert([
+    { client_id: clientId, submission_id: subs[0]!, title: "A voided business check", item_key: "voided_check", phase: "funding" },
+    { client_id: clientId, submission_id: subs[1]!, title: "A voided check, please", item_key: "voided_check", phase: "funding" },
+    { client_id: clientId, submission_id: subs[0]!, title: "A letter from your landlord", item_key: "landlord_letter", phase: "funding" },
+  ]).select("id").order("id"), "both lenders ask").map((s) => s.id);
+  const before = await messages();
+  const asked = await askClientForStips({ stip_ids: stips });
+  expect(asked).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//), unsent: null } });
+  const chain = (await messages()).filter((m) => !before.some((b) => b.id === m.id));
+  expect(chain.map((m) => m.item_keys)).toEqual(Array.from({ length: 4 }, () => ["voided_check", "landlord_letter"]));
+  const link = chain[0]!.link_id!;
+  const requests = ok(await admin.from("document_requests").select("id, item_key").eq("link_id", link).order("position"), "read the link's requests");
+  expect(requests.map((r) => r.item_key)).toEqual(["voided_check", "landlord_letter"]);
+  const view = await linkView(scopedDb(admin, clientId), { linkId: link, business: `Approve-${stamp}`, contactId: contact, opportunityId: deal, timeZone: "America/Chicago" });
+  expect(view.documents.map((d) => [d.title, d.status])).toEqual([["A voided business check", "needed"], ["A letter from your landlord", "needed"]]);
+
+  let email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["kai.file@example.test", `Approve-${stamp} needs 2 more items: A voided business check, A letter from your landlord`]]);
+
+  ok(await admin.from("document_requests").update({ status: "received" }).eq("id", requests[0]!.id).select("id"), "Kai uploads one voided check");
+  const statuses = ok(await admin.from("submission_stips").select("status").in("id", stips).order("id"), "read the conditions").map((s) => s.status);
+  expect(statuses).toEqual(["received", "received", "asked_of_client"]);
+  await dueNow(chain[1]!.id);
+  email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => m.subject)).toEqual([`Approve-${stamp} needs one more item: A letter from your landlord`]);
+});
