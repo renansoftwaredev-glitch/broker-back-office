@@ -420,6 +420,16 @@ const EMPTY_AGENCY = "E2E Empty Agency";
 const STAFF_AGENCY = "E2E Staff Agency";
 const DEMO_AGENCY = "E2E Demo Agency";
 
+// The agencies this member belongs to, removed (C468): a spec's afterAll that runs after its beforeAll timed out, before the agency's id was
+// known, still leaves no second agency behind to fail every spec after it ("More than one agency exists").
+export async function deleteAgenciesOf(email: string) {
+  const admin = adminClient();
+  const user = await findUserByEmail(admin, email);
+  if (!user) return;
+  const ids = must(await admin.from("agency_members").select("agency_id").eq("user_id", user.id), "find the member's agencies").map((m) => m.agency_id);
+  if (ids.length > 0) must(await admin.from("agencies").delete().in("id", ids).select("id"), "remove the member's agencies");
+}
+
 // Removes the agencies a crashed run may have left behind (exactly these names, nothing else). Global setup calls it before createMember,
 // which refuses to run while a second agency exists.
 export async function deleteStaleEmptyAgency() {

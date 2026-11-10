@@ -12,6 +12,7 @@ import {
   assignClients,
   createMemberInEmptyAgency,
   createPackClient,
+  deleteAgenciesOf,
   deleteAgency,
   deleteUserByEmail,
   enrollTotp,
@@ -56,7 +57,8 @@ test.describe.serial("plans and entitlements", () => {
     await assignClients(staffEmail, [noPlan, nearCap, atCap]);
   });
   test.afterAll(async () => {
-    await deleteAgency(agencyId); // its clients and plans go with it
+    if (agencyId) await deleteAgency(agencyId); // its clients and plans go with it
+    await deleteAgenciesOf(ownerEmail); // C468: also when beforeAll timed out before it knew the agency's id
     for (const email of [staffEmail, adminEmail, ownerEmail]) await deleteUserByEmail(email);
   });
 

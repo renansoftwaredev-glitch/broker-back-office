@@ -14,6 +14,7 @@ import {
   assignClients,
   createMemberInEmptyAgency,
   createPackClient,
+  deleteAgenciesOf,
   deleteAgency,
   deleteUserByEmail,
   enrollTotp,
@@ -46,7 +47,8 @@ test.describe.serial("proposals", () => {
     staff = { email: staffEmail, password: staffMember.password, totpSecret: await enrollTotp(staffEmail, staffMember.password) };
   });
   test.afterAll(async () => {
-    await deleteAgency(agencyId); // its offer, clients, deals and proposals go with it
+    if (agencyId) await deleteAgency(agencyId); // its offer, clients, deals and proposals go with it
+    await deleteAgenciesOf(ownerEmail); // C468: also when beforeAll timed out before it knew the agency's id
     for (const email of [staffEmail, adminEmail, ownerEmail]) await deleteUserByEmail(email);
   });
 
