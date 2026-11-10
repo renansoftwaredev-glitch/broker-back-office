@@ -3987,14 +3987,14 @@ isOneToOne: false
                   ]
                 },"statement_figures": {
                   Row: {
-                    "client_id": number,"confirmed_at": string,"confirmed_by": string | null,"corrected": boolean,"created_at": string,"id": number,"key": string,"note": string | null,"opportunity_id": number,"read_ids": (number)[],"updated_at": string,"value": number
+                    "client_id": number,"confirmed_at": string,"confirmed_by": string | null,"corrected": boolean,"created_at": string,"id": number,"key": string,"note": string | null,"opportunity_id": number,"proposed": number | null,"read_ids": (number)[],"updated_at": string,"value": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected": boolean,"created_at"?: string,"id"?: never,"key": string,"note"?: string | null,"opportunity_id": number,"read_ids"?: (number)[],"updated_at"?: string,"value": number
+                    "client_id": number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected": boolean,"created_at"?: string,"id"?: never,"key": string,"note"?: string | null,"opportunity_id": number,"proposed"?: number | null,"read_ids"?: (number)[],"updated_at"?: string,"value": number
                   }
                   Update: {
-                    "client_id"?: number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected"?: boolean,"created_at"?: string,"id"?: never,"key"?: string,"note"?: string | null,"opportunity_id"?: number,"read_ids"?: (number)[],"updated_at"?: string,"value"?: number
+                    "client_id"?: number,"confirmed_at"?: string,"confirmed_by"?: string | null,"corrected"?: boolean,"created_at"?: string,"id"?: never,"key"?: string,"note"?: string | null,"opportunity_id"?: number,"proposed"?: number | null,"read_ids"?: (number)[],"updated_at"?: string,"value"?: number
                   }
                   Relationships: [
                     {
