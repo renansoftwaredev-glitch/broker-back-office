@@ -16,7 +16,7 @@ export type ConfirmRow = { key: string; value: number; corrected: boolean; note:
 // recheck (Task F1-10 fix round 1, EN745, I2, I3): a statement was read or removed since the number was confirmed, so it waits for a person
 // (Funding HQ's rule); the value confirmed then stays, `now` is what the statements give now (null: no number)
 export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "recheck"; words: string; now: string | null } | { kind: "none" };
-// kept: the confirmed value and its note, for Confirm again (Task F1-10, N4, M2); null while nothing is confirmed
+// kept: the confirmed value and its note, for Keep (Task F1-10, N4, M2); null while nothing is confirmed
 export type ReviewNumber = {
   key: FigureKey;
   label: string;
@@ -138,7 +138,7 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
   // Task F1-10 fix round 1 (EN745, I2): one rule with Funding HQ's card, lane 1's figuresWaitingFrom over the same rows: a number waits while
   // its confirmation is older than the deal's newest read saved or discarded, whatever that read changed, so the two pages always agree.
   // I3: a number back for a check keeps the value confirmed then and says what the statements give now; the panel offers Confirm (the new
-  // number) and Confirm again (the kept one), never a silent stamp of a stale correction. M5: the words are true for a read again and for
+  // number) and Keep (the kept one), never a silent stamp of a stale correction. M5: the words are true for a read again and for
   // a statement only removed.
   const [waiting] = figuresWaitingFrom(
     i.reads

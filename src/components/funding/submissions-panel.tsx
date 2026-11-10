@@ -36,7 +36,7 @@ export type SubmissionRow = {
 // A sent one shows its clocks and records the lender's answer, its conditions (stips) and its offers. `offers` false: the offers show
 // elsewhere (the funding deal page's Offers phase, F1-6a). `label`: a bare list of that name with no heading, for one lender's row or the
 // other submissions on the funding deal page (fix round 1, EN654 (f)).
-export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures, names, offers = true, label }: {
+export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures, names, offers = true, label, press }: {
   business: string;
   answers: PackageAnswer[];
   canOpen: boolean;
@@ -45,12 +45,13 @@ export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures
   names: MessageNames; // for the messages to the client
   offers?: boolean;
   label?: string;
+  press?: readonly number[]; // the conditions the deal page's Missing press asks (EN747, N4)
 }) {
   if (label)
     return (
       <ul aria-label={label} className="flex flex-col gap-3">
         {rows.map((row) => (
-          <SubmissionItem key={row.id} row={row} business={business} answers={answers} canOpen={canOpen} disclosures={disclosures} names={names} offers={offers} />
+          <SubmissionItem key={row.id} row={row} business={business} answers={answers} canOpen={canOpen} disclosures={disclosures} names={names} offers={offers} press={press} />
         ))}
       </ul>
     );
@@ -62,7 +63,7 @@ export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures
       ) : (
         <ul aria-label={PACKAGE_WORDS.heading} className="flex flex-col gap-3">
           {rows.map((row) => (
-            <SubmissionItem key={row.id} row={row} business={business} answers={answers} canOpen={canOpen} disclosures={disclosures} names={names} offers={offers} />
+            <SubmissionItem key={row.id} row={row} business={business} answers={answers} canOpen={canOpen} disclosures={disclosures} names={names} offers={offers} press={press} />
           ))}
         </ul>
       )}
@@ -70,7 +71,7 @@ export function SubmissionsPanel({ business, answers, canOpen, rows, disclosures
   );
 }
 
-function SubmissionItem({ row, business, answers, canOpen, disclosures, names, offers }: {
+function SubmissionItem({ row, business, answers, canOpen, disclosures, names, offers, press }: {
   row: SubmissionRow;
   business: string;
   answers: PackageAnswer[];
@@ -78,6 +79,7 @@ function SubmissionItem({ row, business, answers, canOpen, disclosures, names, o
   disclosures: Disclosure[];
   names: MessageNames;
   offers: boolean;
+  press?: readonly number[];
 }) {
   const router = useRouter();
   const [message, setMessage] = useState("");
@@ -124,7 +126,7 @@ function SubmissionItem({ row, business, answers, canOpen, disclosures, names, o
       </p>
       {row.sent !== null && (
         <div className="flex flex-col gap-4 border-t pt-3">
-          <StipsList submissionId={row.id} stips={row.stips} names={names} open={open} />
+          <StipsList submissionId={row.id} stips={row.stips} names={names} open={open} press={press} />
           {offers && (
             <SubmissionOffers
               submissionId={row.id}

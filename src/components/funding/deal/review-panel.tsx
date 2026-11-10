@@ -189,8 +189,9 @@ export function ReviewPanel({ opportunityId, files, cards, flags, seenAt }: {
 
 // One number with its source pages and its state, Confirm (the proposal as it is) and Correct (another value, with a note). Task F1-10 fix
 // round 1 (EN745, I3): a number back for a check shows what the statements give now beside the value confirmed then, with Confirm (the
-// statements' number) and Confirm again (the value kept, with its note, stamped against the new read; offered only when it differs), so
+// statements' number) and Keep (the value kept, with its note, stamped against the new read; offered only when it differs), so
 // Review is never left with only Correct to press and a stale correction is never stamped unseen.
+// Fix round 2 (EN747, N2): each button names the number it takes ("Confirm $84,200", "Keep $82,000"), its name starting with those words.
 function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityId: number; seenAt: string | null }) {
   const router = useRouter();
   const [correcting, setCorrecting] = useState(false);
@@ -268,13 +269,13 @@ function FigureRow({ n, opportunityId, seenAt }: { n: ReviewNumber; opportunityI
       <FormError id={`${id}-error`} message={error} />
       <div className="flex flex-wrap gap-2">
         {canConfirm && (
-          <Button type="button" size="sm" disabled={busy} aria-label={`Confirm ${n.label}: ${confirmName}`} className="max-md:h-11" onClick={() => void confirm(n.proposed!, "")}>
-            Confirm
+          <Button type="button" size="sm" disabled={busy} aria-label={`Confirm ${confirmName} for ${n.label}`} className="max-md:h-11" onClick={() => void confirm(n.proposed!, "")}>
+            {`Confirm ${confirmName}`}
           </Button>
         )}
         {again && (
-          <Button type="button" size="sm" disabled={busy} aria-label={`Confirm again ${n.label}: ${n.value}`} className="max-md:h-11" onClick={() => void confirm(again.value, again.note ?? "")}>
-            Confirm again
+          <Button type="button" size="sm" disabled={busy} aria-label={`Keep ${n.value} for ${n.label}`} className="max-md:h-11" onClick={() => void confirm(again.value, again.note ?? "")}>
+            {`Keep ${n.value}`}
           </Button>
         )}
         {seenAt !== null && (

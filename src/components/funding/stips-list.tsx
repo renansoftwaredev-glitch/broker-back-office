@@ -17,12 +17,13 @@ export type MessageNames = { business: string; firstName: string }; // the clien
 // Delete is offered only while the database allows it (Task 23 M2: before the client answered). Task F1-10 fix round 1 (EN745, I1, C464):
 // no condition is asked from here: the deal page's Missing band asks every condition not asked yet in one press (one link, one email
 // chain that counts them), so a condition never starts a chain of its own; the list says so while one waits to be asked.
-export function StipsList({ submissionId, stips, names, open }: { submissionId: number; stips: StipRow[]; names: MessageNames; open: boolean }) {
+// Fix round 2 (EN747, N4): `press`, the conditions Missing's press would ask: the line shows only when it holds one of these.
+export function StipsList({ submissionId, stips, names, open, press = [] }: { submissionId: number; stips: StipRow[]; names: MessageNames; open: boolean; press?: readonly number[] }) {
   const [status, setStatus] = useState("");
   return (
     <div className="flex flex-col gap-2">
       <h5 className="font-medium">{W.stips}</h5>
-      {open && stips.some((s) => s.status === "requested") && (
+      {open && stips.some((s) => press.includes(s.id)) && (
         <p className="meta">{`Ask ${names.firstName || "the client"} for these from Missing, at the top of the page: one press asks for every condition not asked yet.`}</p>
       )}
       {stips.length === 0 ? (

@@ -30,7 +30,7 @@ import { AUTH_KIND_LABELS } from "@/lib/funding/authorizations";
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import { cap, consentLine, headline, mostCash, money, phaseLines } from "@/lib/funding/headline";
 import { MONEY_WORDS } from "@/lib/funding/money";
-import { missingItems } from "@/lib/funding/missing";
+import { missingItems, submissionEnded } from "@/lib/funding/missing";
 import { clocks, costPerDollar, declineWords, OFF_LINK_STATUSES, STIP_STATUS_WORDS } from "@/lib/funding/offers";
 import { clientPhase, dealPhase, fileStagePhase, type Phase, routeStops } from "@/lib/funding/phases";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
@@ -158,11 +158,16 @@ export function FundingDealView(p: {
     requests: asked,
     held: x?.held ?? [],
   });
+  // fix round 2 (EN747, N1, N3): a condition of an ended submission is never asked, and the email leaves it out
+  const ended = new Set(p.submissions.filter((s) => submissionEnded(s, p.submissions)).map((s) => s.id));
+  const bandStips = (x?.stips ?? [])
+    .filter((t) => t.status !== "cleared")
+    .map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status, title: t.title, ended: ended.has(t.submission_id) }));
   const band = missingBand({
     first,
     missing: wanted.missing,
     requests: asked,
-    stips: (x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status, title: t.title })),
+    stips: bandStips,
     timeZone,
     canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
   });
@@ -282,7 +287,9 @@ export function FundingDealView(p: {
         { status: s.status, channel: s.channel, clock: clocks(s, p.now)[0] ?? null, decline: declineWords(s.decline_code), openStips: CLOSED_STATUSES.includes(s.status) ? 0 : s.stips.filter((t) => t.status !== "cleared").length },
       ]),
   );
-  // each joined lender's submissions fold into its row; the others' follow the list (EN654 (f))
+  // each joined lender's submissions fold into its row; the others' follow the list (EN654 (f)). `press`: the conditions Missing's press
+  // asks, so a list points to it only when it is there (EN747, N4)
+  const press = band?.askAll?.stips.flatMap((s) => s.ids) ?? [];
   const joinedIds = new Set(joined.map((m) => m.lenderId));
   const rowsOf = (keep: (lenderId: number) => boolean) => p.submissionRows.filter((_, i) => keep(p.submissions[i]!.lender_id));
   const perLender: Record<number, LenderSubmissions> = Object.fromEntries(
@@ -290,7 +297,7 @@ export function FundingDealView(p: {
       const rows = rowsOf((id) => id === lenderId);
       return rows.length === 0
         ? []
-        : [[lenderId, { packaged: rows.some((r) => r.status === "packaged"), node: <SubmissionsPanel {...p.submissionProps} rows={rows} offers={false} label={`Submissions: ${lenderName(lenderId)}`} /> }]];
+        : [[lenderId, { packaged: rows.some((r) => r.status === "packaged"), node: <SubmissionsPanel {...p.submissionProps} rows={rows} offers={false} label={`Submissions: ${lenderName(lenderId)}`} press={press} /> }]];
     }),
   );
   const otherRows = rowsOf((id) => !joinedIds.has(id));
@@ -468,7 +475,7 @@ export function FundingDealView(p: {
           programsHref={`/clients/${clientId}/funding/programs`}
           submissions={perLender}
           // keyed: React's dev check took this server-made panel for an unkeyed list child in LenderMatchPanel (F1-6b concern 8, EN729)
-          otherSubmissions={otherRows.length > 0 ? <SubmissionsPanel key="other" {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" /> : null}
+          otherSubmissions={otherRows.length > 0 ? <SubmissionsPanel key="other" {...p.submissionProps} rows={otherRows} offers={false} label="Other submissions" press={press} /> : null}
         />
       ) : (
         <p className="rounded-lg border bg-card px-4 py-3 text-sm">The lender hub is not on this client&rsquo;s plan, so lenders are not matched or sent from here.</p>
@@ -629,7 +636,7 @@ export function FundingDealView(p: {
             cards={band.cards}
             askAll={band.askAll}
             requests={asked}
-            stips={(x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status, title: t.title }))}
+            stips={bandStips}
             to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email } : null}
             business={p.clientName}
             footer={x?.footer ?? null}

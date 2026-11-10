@@ -7,7 +7,8 @@ import { localDate } from "@/lib/time";
 import type { VaultClass } from "@/lib/vault/files";
 
 export type BandRequest = { itemKey: string | null; stipId: number | null; status: string; createdAt: string; receivedAt: string | null };
-export type BandStip = { id: number; itemKey: string | null; status: string; title?: string }; // the deal's stips not cleared
+// the deal's stips not cleared; `ended`: its submission ended (submissionEnded): never asked, and the email leaves it out (EN747, N1, N3)
+export type BandStip = { id: number; itemKey: string | null; status: string; title?: string; ended?: boolean };
 // What a card's button sends through the Send dialog (§15.2): a lender's conditions asked through their stips (every open one of the item,
 // across lenders: stips_ask_client, then one email); a catalogue item through a link that asks for it, then the documents email; an item
 // already asked, the email again (Remind).
@@ -81,8 +82,10 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
                 : "Not asked yet";
     const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
     const stipItem = item.stipId !== null || stips.length > 0;
-    // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link)
-    const toAsk = stips.filter((s) => s.status === "requested" || s.status === "asked_of_client").map((s) => s.id);
+    // fix round 1 (EN745, M2): a condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link). Fix
+    // round 2 (EN747, N1 stopgap): only ONE per item, a live lender's, so the link holds one request per key: one card, counted once,
+    // stopped by one upload. Marking another lender's condition of the key asked too is lane 1's (carry C474); staff mark it meanwhile.
+    const toAsk = stips.filter((s) => !s.ended && (s.status === "requested" || s.status === "asked_of_client")).slice(0, 1).map((s) => s.id);
     const known = isItemKey(item.key) ? itemOf(item.key) : null;
     const ask: Ask | null =
       !i.canAsk || item.state === "received"
@@ -147,7 +150,7 @@ export function stipsEmail(batch: readonly AskStip[], requests: readonly BandReq
   const now = new Set(batch.flatMap((s) => s.ids));
   const keys = new Set(batch.map((s) => s.key));
   const before = requests.flatMap((r) => {
-    const s = r.stipId === null || now.has(r.stipId) ? undefined : stips.find((x) => x.id === r.stipId);
+    const s = r.stipId === null || now.has(r.stipId) ? undefined : stips.find((x) => x.id === r.stipId && !x.ended); // N3: as the send
     const open = (r.status === "needed" || r.status === "replace") && s !== undefined && s.status !== "received" && s.status !== "sent_to_lender";
     return open && keys.has(r.itemKey ?? "other") ? [s.title ?? ""] : [];
   });
