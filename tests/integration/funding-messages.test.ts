@@ -269,3 +269,41 @@ test("C474: two lenders' conditions for one item: one request on the link, one c
   await tick({ providers: { email: email.sender } });
   expect(email.sent.map((m) => m.subject)).toEqual([`Approve-${stamp} needs one more item: A letter from your landlord`]);
 });
+
+// Task F1-2h fix round 1 (EN749, review I1): the condition that owns a shared request ends (North declines). The open request passes to
+// South's condition, which still waits: the client's file still shows the voided check, Remind is approved and emailed, and one upload
+// marks South's condition received.
+test("I1: when the lender whose condition owns a shared request declines, the other lender's item stays asked", async () => {
+  const stage = ok(await admin.from("opportunities").select("pipeline_id, stage_id").eq("id", dealId).single(), "read the stage");
+  const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Lea", email: "lea.file@example.test" }).select("id").single(), "a third client").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, ...stage, contact_id: contact, name: "Lea's file", owner_user_id: owner.id }).select("id").single(), "a deal").id;
+  const lenders = ok(await admin.from("lenders").insert([{ client_id: clientId, name: "North Lender", class: "term", status: "active" }, { client_id: clientId, name: "South Lender", class: "term", status: "active" }])
+    .select("id").order("id"), "two lenders").map((l) => l.id);
+  const subs = ok(await admin.from("submissions").insert(lenders.map((lender_id) => ({ client_id: clientId, opportunity_id: deal, lender_id, product: "Term loan", status: "stips_requested",
+    submitted_at: new Date().toISOString(), authorization_ids: [] }))).select("id").order("id"), "two submissions").map((s) => s.id);
+  const stips = ok(await admin.from("submission_stips").insert([
+    { client_id: clientId, submission_id: subs[0]!, title: "A voided business check", item_key: "voided_check", phase: "funding" },
+    { client_id: clientId, submission_id: subs[1]!, title: "A voided check, please", item_key: "voided_check", phase: "funding" },
+  ]).select("id").order("id"), "both lenders ask").map((s) => s.id);
+  const asked = await askClientForStips({ stip_ids: stips });
+  if (!asked.ok) throw new Error(asked.error);
+  const link = ok(await admin.from("document_links").select("id").eq("opportunity_id", deal).single(), "the deal's link").id;
+  let email = fakeEmail();
+  await tick({ providers: { email: email.sender } }); // the press's own first email
+  expect(email.sent.map((m) => m.subject)).toEqual([`Approve-${stamp} needs one more item: A voided business check`]);
+
+  ok(await admin.from("submissions").update({ status: "declined", decline_code: "credit", decided_at: new Date().toISOString() }).eq("id", subs[0]!).select("id"), "North declines");
+  const view = await linkView(scopedDb(admin, clientId), { linkId: link, business: `Approve-${stamp}`, contactId: contact, opportunityId: deal, timeZone: "America/Chicago" });
+  expect(view.documents.map((d) => [d.title, d.status])).toEqual([["A voided business check", "needed"]]);
+  const before = await messages();
+  expect(await approveClientMessage({ opportunity_id: deal, template: "stip_requested", item_keys: ["voided_check"], reminders: false })).toMatchObject({ ok: true });
+  const remind = (await messages()).filter((m) => !before.some((b) => b.id === m.id));
+  expect(remind.map((m) => [m.template, m.item_keys, m.link_id])).toEqual([["stip_requested", ["voided_check"], link]]);
+  email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["lea.file@example.test", `Approve-${stamp} needs one more item: A voided business check`]]);
+
+  ok(await admin.from("document_requests").update({ status: "received" }).eq("link_id", link).select("id"), "Lea uploads the voided check");
+  const statuses = ok(await admin.from("submission_stips").select("status").in("id", stips).order("id"), "read the conditions").map((s) => s.status);
+  expect(statuses[1]).toBe("received"); // South's
+});

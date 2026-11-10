@@ -330,10 +330,16 @@ test("portalView gives empty lists and nulls when the reads find nothing (a link
 // (an older answer, no read statement, a deal no longer the contact's) reads as null.
 test("C470: portalView maps the statements' first and last month and their confirmation date", async () => {
   fake.ok("rpc.link_held_boxes", []);
-  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, statements: { first_month: "2026-08", last_month: "2026-10", confirmed_at: "2026-11-02T15:00:00+00:00" } });
-  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toEqual({ firstMonth: "2026-08", lastMonth: "2026-10", confirmedAt: "2026-11-02T15:00:00+00:00" });
-  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, statements: { first_month: "2026-08", last_month: "2026-10", confirmed_at: null } });
-  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toEqual({ firstMonth: "2026-08", lastMonth: "2026-10", confirmedAt: null });
+  fake.ok("rpc.link_portal_view", {
+    ...FILE_VIEW,
+    statements: { months: ["2026-08", "2026-09", "2026-10"], first_month: "2026-08", last_month: "2026-10", confirmed_at: "2026-11-02T15:00:00+00:00" },
+  });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toEqual({
+    months: ["2026-08", "2026-09", "2026-10"], firstMonth: "2026-08", lastMonth: "2026-10", confirmedAt: "2026-11-02T15:00:00+00:00",
+  });
+  // fix round 1 (M3): months with a gap come as a list only, never as a range
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, statements: { months: ["2026-07", "2026-08", "2026-10"], first_month: null, last_month: null, confirmed_at: null } });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toEqual({ months: ["2026-07", "2026-08", "2026-10"], firstMonth: null, lastMonth: null, confirmedAt: null });
   for (const raw of [{ ...FILE_VIEW, statements: null }, FILE_VIEW, null]) {
     fake.ok("rpc.link_portal_view", raw);
     expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toBeNull();

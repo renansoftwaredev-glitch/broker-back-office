@@ -70,13 +70,14 @@ select is(pg_temp.view('None'), 'null'::jsonb, 'no read statement: no statements
 -- Read: four months read 3 hours ago and one file still waiting to be read
 select pg_temp.read('Read', 'read', interval '3 hours', n) from generate_series(1, 4) n;
 select pg_temp.read('Read', 'queued', interval '0');
-select is(pg_temp.view('Read'), jsonb_build_object('first_month', pg_temp.month(3), 'last_month', pg_temp.month(1), 'confirmed_at', null),
+select is(pg_temp.view('Read'), jsonb_build_object('months', jsonb_build_array(pg_temp.month(3), pg_temp.month(2), pg_temp.month(1)), -- fix round 1 (M3)
+                                                   'first_month', pg_temp.month(3), 'last_month', pg_temp.month(1), 'confirmed_at', null),
   'the months the newest 3 statement months span, and no confirmation yet');
 select pg_temp.confirm('Read', interval '2 hours', 5);
 select is(pg_temp.view('Read') -> 'confirmed_at', 'null'::jsonb, 'five of the six numbers confirmed: still no confirmation date');
 select pg_temp.confirm('Read', interval '1 hour', 6);
 select is((pg_temp.view('Read') ->> 'confirmed_at')::timestamptz, now() - interval '1 hour', 'all six confirmed since the newest read: the newest confirmation''s time');
-select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.view('Read')) k), array['confirmed_at', 'first_month', 'last_month'],
+select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.view('Read')) k), array['confirmed_at', 'first_month', 'last_month', 'months'],
   'months and a date only: no number, page, file or flag');
 select pg_temp.read('Read', 'read', interval '30 minutes', 1);
 select is(pg_temp.view('Read') -> 'confirmed_at', 'null'::jsonb, 'a statement read after the confirmations: the numbers wait again, so no date (Funding HQ''s rule)');
@@ -86,7 +87,8 @@ select pg_temp.read('Discard', 'read', interval '3 hours', n) from generate_seri
 select pg_temp.confirm('Discard', interval '2 hours');
 select is(pg_temp.view('Discard') -> 'confirmed_at' is not null and pg_temp.view('Discard') -> 'confirmed_at' <> 'null'::jsonb, true, 'Discard: confirmed');
 select pg_temp.read('Discard', 'discarded', interval '1 hour', 0); -- its month, this one, would be the newest if it counted
-select is(pg_temp.view('Discard'), jsonb_build_object('first_month', pg_temp.month(3), 'last_month', pg_temp.month(1), 'confirmed_at', null),
+select is(pg_temp.view('Discard'), jsonb_build_object('months', jsonb_build_array(pg_temp.month(3), pg_temp.month(2), pg_temp.month(1)),
+                                                      'first_month', pg_temp.month(3), 'last_month', pg_temp.month(1), 'confirmed_at', null),
   'a read discarded after the confirmations: no date; a discarded read''s months are not counted');
 
 -- Moved: the deal moved to another contact after the link was made
