@@ -182,3 +182,107 @@ passed, and a db reset followed.
    - Demo and e2e: on a co-owner deal, accepting one owner's link upload now adds a request. Any e2e that counts the link's items or
      expects "documents in" on such a deal must upload and accept one ID per owner, or store them as staff. This extends F1-2h's C466
      follow-up.
+
+## Fix round 1 (EN754)
+
+**Status: M1, M2 and M3 closed.**
+- Head `73c6e5f3`, pushed as `origin/feat/lane1-f1-2i` (fast-forward `a4623900..73c6e5f3`).
+- Package: `task-f1-2i-package-fix-1.diff` (`git diff a4623900..HEAD`, outside `.superpowers` and `.claude`; 4 files, +161 -5).
+
+| Commit | Subject |
+|---|---|
+| b9c85621 | test(funding): F1-2i fix round 1 failing first: the link row lock, an answered condition, the open count |
+| 73c6e5f3 | fix(funding): F1-2i fix round 1: the link row lock; an answered condition waits for the owners |
+
+There is one new migration, `20261110115512_funding_f1_owner_id_lock`, made with `supabase migration new`. No committed migration was
+edited.
+
+### Each item
+
+- **M1, closed.**
+  - Change: `private.owner_id_requests_add` is re-created from its newest body (`20261110112555_funding_f1_owner_id_requests_fix`).
+    The advisory lock line becomes `perform 1 from public.document_links l where l.client_id = new.client_id and l.id = new.link_id
+    for update;`. That is the row lock `stip_ask_client` and `offer_publish` take before they read the link's last position. Every
+    other rule is kept: security definer, search_path `''`, the revokes, and the unchanged trigger.
+  - Two acceptances on one link still count each other.
+  - The lock order (request, checklist task, link, link task) is the review's, with no cycle through the app.
+  - Race on the stack (two sessions, committed fixtures, removed by the gate's db reset). A colleague session locks the link `for
+    update`, appends at the next position and holds for 4 s; a member's real `document_request_review` on the link's photo ID starts
+    1.5 s later.
+    - Before the fix: the acceptance failed with `duplicate key value violates unique constraint "document_requests_position_key"`
+      and nothing was accepted.
+    - After the fix: the acceptance waited 2.6 s and succeeded. The link reads 1 photo ID (accepted), 2 articles (the colleague's), 3
+      "Photo ID, owner 2 of 2" (needed).
+  - pgTAP pins the change: no lock on the trigger's own advisory key is held after the acceptances in the file's transaction. The
+    race itself cannot run in pgTAP.
+- **M2, closed.**
+  - Change in `missing.ts`: while owners are short (`held` lacks `owner_id`) and a catalogue photo ID request is needed, received or
+    replace, a lender's accepted photo ID condition request no longer marks the item accepted. The open catalogue request decides.
+  - Only a catalogue request counts as open: another lender's open condition leaves the answered one as F1-2h left it.
+  - With nothing open on the link, or once one ID per owner is held, the item reads accepted as before.
+  - Unit: the new M2 test in `missing.test.ts`:
+    - the review's three-owner probe reads "asked" (it was "accepted");
+    - two owners with the catalogue file received or sent back read "received" or "replace";
+    - nothing open reads "accepted";
+    - another lender's open condition reads "accepted";
+    - one ID per owner held reads "accepted".
+  - The earlier F1-2i case (an answered condition with no open catalogue request reads accepted) stays green.
+- **M3, closed.** pgTAP `funding_f1_owner_id_requests.test.sql` now has 26 tests:
+  - Resent, the review's sequence: Dana's ID accepted; Ravi's uploaded on "owner 2 of 2"; Dana's sent back and re-sent; Dana's
+    accepted again. No new request while Ravi's is received, and none while Ravi's is sent back (replace).
+  - Expired and Moved: a link past its expiry, or a deal now held by another contact of the company, gains nothing.
+  - OtherDeal, NotId and NotStored: an accepted request whose file is on the contact only, of another class, or not stored asks for
+    nothing.
+  - Later: an owner added later is asked on the next acceptance, numbered after the request still open ("owner 3 of 3").
+  - LenderOpen: a lender's open photo ID condition on the same link does not stop the second owner's catalogue request. This pins
+    today's choice.
+  - The M1 lock case.
+
+### Failing first (b9c85621, against the code before the fix)
+
+| Test | Before |
+|---|---|
+| pgTAP funding_f1_owner_id_requests | 26: 1 failed (the lock case; the M3 cases pass on the code and are proven by the mutants below) |
+| unit missing.test.ts | 12: 1 failed (M2) |
+
+Two test changes landed with the fix in 73c6e5f3:
+- The first lock case counted every advisory lock this backend held. Other functions in the file take their own, so it stayed red
+  after the fix. I narrowed it to the trigger's own key. It fails against the old body (mutant 9 below) and passes on the new one.
+- One unit line pins "only a catalogue request decides" (it kills mutant M2-c below).
+
+### Mutants (each killed)
+
+| Rule | Mutant | Killed by |
+|---|---|---|
+| received and replace count as open (review mutant 1) | open count `needed` only | owner_id_requests 17, 18 (Resent) |
+| the place counts the open requests (2) | title `v_ids + n` | 21 (Later) |
+| an expired link gains nothing (3) | expiry check dropped | 19 |
+| the deal must be the link contact's (4) | link-contact check dropped | 19 (Moved) |
+| the file is on the deal (5) | `d.opportunity_id = v_deal_id` dropped | 20 |
+| the file is a photo ID (6) | class check dropped | 20 |
+| the file is stored (7) | stored check dropped | 20 |
+| a lender's condition is not an owner's open request (8) | open count without `kind = 'document'` and `stip_id is null` | 23 (LenderOpen) |
+| M1: the link row lock (9) | the advisory lock back in place of the row lock | 24 |
+| M2-a | an answered condition counts again (`r.stipId === null` only) | unit M2 |
+| M2-b | open means `needed` only | unit M2 |
+| M2-c | an open lender condition counts as an owner's open request | unit M2 (the added line) |
+
+The SQL mutants were applied with `create or replace` from the new migration's body and the pgTAP file run against each. The real body
+was then restored and passed, and a db reset followed. Dropping the lock line entirely cannot be killed in one pgTAP session; the race
+above covers it.
+
+### Gate (EN501, EN688)
+
+| Step | Result |
+|---|---|
+| db reset (11:57Z) and seed:packs | pass; 14 new packs seeded, 0 already up to date |
+| gen:types after the reset | no diff (one private function re-created); the line-endings-only rewrite was restored, not staged |
+| test:db: every funding, vault and lender pgTAP file plus access, link_tokens, query_speed, rls, submissions | PASS: **40 files, 2,195 tests** |
+| typecheck (`.next` cleared) | exit 0 |
+| lint | exit 0: 0 errors, the 2 known ledger mock warnings |
+| Lock | free; taken atomically at 12:00:02Z as `lane1 F1-2i fix 1 2026-11-10T12:00:02Z`, held through both runs, removed at 12:02:13Z after checking the line was ours |
+| WHOLE unit suite | **443/443 files, 10,199/10,199 tests**, 0 failed |
+| Integration (funding-hq-files, funding-hq-reads, funding-intake, funding-messages, funding-money, funding-signing, funding-statements, lenders, vault; 4096 MB) | **9/9 files, 65/65 tests**, 0 failed |
+| Flakes | none |
+
+Not run: e2e (EN501) and the paid statement eval. No test called the real model.
