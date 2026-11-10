@@ -252,3 +252,98 @@ below).
   (kind `document`) and a condition (kind `stip`) still make two requests (not N1's case; base items stay separate from conditions, F1-2g I1).
 - C472's check runs only when the page posts the hash (backward compatible for lane 2 until F1-8).
 - The paid statement eval was not run; no test called the real model.
+
+## Fix round 1 (EN749)
+
+**Status: I1, M1, M3 and M4 closed; M2 stopped (large, sized below).** Head `35b6708d`, pushed as `origin/feat/lane1-f1-2h` (fast-forward).
+Package: `task-f1-2h-package-fix-1.diff` (`git diff c6d07e10..HEAD`, outside `.superpowers` and `.claude`).
+
+| Commit | Subject |
+|---|---|
+| 6b784c3d | test(funding): F1-2h fix round 1 failing first: a shared request outlives its owner; due dates; months as a list |
+| 35b6708d | fix(funding): F1-2h fix round 1: a shared request passes to a waiting condition; due dates; months as a list |
+
+One new migration, `20261110084637_funding_f1_followups_fix` (from `supabase migration new`); no committed migration edited.
+
+### Each item
+
+- **I1, closed.** When the condition owning a shared request stops waiting while the request is open (its submission declined, withdrawn,
+  or ended by another lender's funding, C442; or staff clear it), `private.stip_request_handoff` passes the request to a sharer that still
+  waits (earliest due date, then lowest id): `document_requests.stip_id` becomes that condition and its `shared_request_id` is cleared; the
+  other sharers already point at the request id. It runs from one security definer trigger function, `private.stip_request_handoff_fire`
+  (search_path '', no API role's), on two triggers: a submission's status changing, and a condition leaving `asked_of_client`. Every reader
+  then reads a waiting condition: the portal's card (named for the lender still waiting), the email, `client_message_approve` (Remind) and
+  `missingItems`. With no condition waiting, nothing moves and the request leaves the link as before. The requests guard
+  (`private.document_requests_guard`, re-created from its newest body `20261107020142`, every guard kept) refused any `stip_id` change in a
+  member's session, and staff withdraw through `submission_set_status` in theirs, so the guard now lets the hand-off change `stip_id`, and
+  nothing else, while the transaction-local `trifecta.stip_handoff` names that request (the guard's existing flag pattern). The old owner
+  is left as it is. pgTAP: Harbor declines; Harbor withdrawn by staff (the action's definer, in a member's session) after the client picked
+  Bayview's offer; Harbor's condition cleared; both lenders decline. Each time the card stays (now Bayview's), Remind is approved, the
+  email lists the item, one upload marks Bayview's condition received; with both ended the request leaves the link. Integration
+  (`funding-messages.test.ts`): North declines; Lea's file still shows the voided check, Remind is approved and emailed, one upload marks
+  South's condition received. C474's own "Ends" case now expects the hand-off (Bayview's condition is asked, not asked again).
+- **M1, closed.** `link_portal_view` (re-created from `20261110063821`, every guard kept) gives a card's `due_on` as the earliest of the
+  request's own condition's and the waiting sharers' due dates (`least`, so a request nobody shares is unchanged). pgTAP: Harbor Nov 20,
+  Bayview Nov 12: one card, due Nov 12.
+- **M3, closed.** `statements` gains `months` (the newest 3 months read, oldest first, "YYYY-MM"); `first_month` and `last_month` are given
+  only when those months run without a gap (`private.months_apart`, new, immutable, no API role's), else null, so the line never claims a
+  range over a month not read. `portalView` gives `{ months, firstMonth | null, lastMonth | null, confirmedAt }`; `statements` stays
+  optional on the type (lane 2 reads it in F1-8). pgTAP: a gap (list only) and a run (list plus first and last); C470's three shape cases
+  gain `months`; the unit mapping is updated.
+- **M4, closed.** pgTAP: three statements from the 15th to the 14th count the month each ends in, on the statements line and in the held
+  rule. (The line's month is now `date_trunc(...)::date`, a date, as the held rule's.)
+- **M2, stopped: large.** The ruled shape is "the link's request stays open, worded per owner count, until one ID per owner is accepted".
+  Today a link request holds one file: `link_document_complete` sets its single `vault_document_id`, and the held rule knows a client's file
+  was accepted only through that request's `vault_document_id` with status `accepted`. Keeping the same request open past one accepted ID
+  needs: (1) a per-file acceptance record (a column on `vault_documents` or a small table) and `private.funding_items_held` re-created to
+  read it; (2) `document_request_review` (or a trigger on it) reopening an `owner_id` request while owners outnumber accepted IDs, and
+  rewording its title ("1 of 2 photo IDs"), which the requests guard forbids in a member's session (one more guard allowance); (3)
+  `link_document_complete`, a public link definer, taking a further file on the reopened request without dropping the first; (4) the
+  title and the open state kept in step when step 2 names more owners (`link_application_answers` re-created again) and when staff store
+  an ID (a vault trigger); (5) `missingItems` and the email's received-skip counting accepted IDs against owners; (6) lane 2's card and
+  deal-page words. That is four or five re-created definers (two public link definers), a schema change, a guard change, about 15 to 20
+  pgTAP cases and two integration tests: a task of its own with a re-review. A smaller variant, if the controller prefers it: on an
+  accepted `owner_id` request while owners outnumber accepted IDs, a definer trigger adds one more `owner_id` request to the link ("A photo
+  ID for the next owner: 1 of 2 received"), and `missingItems` reads the item accepted only when `held` says so: one trigger, a `missing.ts`
+  change and tests (about half a day), but it is a second request, not "the link's request stays open".
+
+### Failing first (6b784c3d, against the code before the fix)
+
+| Test | Before |
+|---|---|
+| pgTAP funding_f1_followups_fix (new) | 20: 13 failed, 7 passed (the M4 held-rule case and the cases that hold either way pass) |
+| pgTAP funding_f1_portal_statements | 9: 3 failed (the shape cases gain `months`) |
+| unit vault/link.test.ts | 33: 1 failed |
+| integration funding-messages.test.ts | 11: 1 failed (the voided check gone from Lea's file) |
+
+### Mutants (each killed)
+
+| Fix | Mutant | Killed by |
+|---|---|---|
+| I1 | no hand-off (the stip_id update dropped) | followups_fix 2-5, 7-9, 11-12 |
+| I1 | the guard's allowance missing | followups_fix 6, 8 (the member-session withdrawal is refused) |
+| M1 | the owner's due date only (`coalesce` for `least`) | followups_fix 14 |
+| M3 | first and last month given over a gap | followups_fix 15 |
+| M4 | the start month on the statements line | followups_fix 17 |
+| M4 | the start month in the held rule (C466's body, re-applied, then restored) | followups_fix 18 |
+
+### Gate (EN501, EN688)
+
+| Step | Result |
+|---|---|
+| db reset (08:49Z) and seed:packs | pass; 14 new packs seeded, 0 already up to date |
+| gen:types after the reset | no diff (the migration adds private functions and re-creates two with the same signatures) |
+| test:db: every funding, vault and lender pgTAP file plus access, link_tokens, query_speed, rls, submissions | PASS: **38 files, 2,155 tests** |
+| typecheck (`.next` cleared) | exit 0 |
+| lint | exit 0: 0 errors, the 2 known ledger mock warnings |
+| Lock | free; taken atomically at 08:52:13Z as `lane1 F1-2h fix 1 2026-11-10T08:52:13Z`, held through both runs, removed at 08:54:07Z after checking the line was ours |
+| WHOLE unit suite | **441/441 files, 10,143/10,143 tests**, 0 failed |
+| Integration (funding-hq-files, funding-hq-reads, funding-intake, funding-messages, funding-money, funding-signing, funding-statements, lenders, vault; 4096 MB) | **9/9 files, 64/64 tests**, 0 failed |
+| Flakes | none |
+
+### Notes
+
+- The hand-off fires on a submission status change (made by `deal_mark_funded`, `submission_set_status` and the like in their own
+  transactions); it locks only the deal's open stip requests (no task row), so it adds no lock-order path to the link task.
+- Lane 2's F1-8 follow-ups from the review stand; for M3, word the closing line from `months` whenever `firstMonth` is null.
+- Not run: e2e (EN501); the paid statement eval; no test called the real model.
