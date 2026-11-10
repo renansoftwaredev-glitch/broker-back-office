@@ -315,3 +315,61 @@ The five, settled:
 **What settles the last two.** Run the whole `funding-hq.spec.ts` alone on `bd7b6747` under the lock after 06:00Z. Then `:392` should pass
 too, and `:464` and `:586` run behind it. The only other way is a change to the test (for example, `:464` and `:586` seeding their own
 state), which is a code change for C469's task, not something for this gate.
+
+## Settle 2 (EN743)
+
+EN743 asks for the whole `funding-hq.spec.ts` to be run alone after Chicago's midnight, so that C469's window is over and `:464` and `:586`
+run behind `:392`. The script is `scratchpad\merge-f1-2g\settle2.sh`; its logs are the `settle2-*` and `50-hq-1.*` files there.
+
+**How the script checked the head (EN743's correction).** The controller added ledger commits after `bd7b6747`, so the script did not
+require HEAD to equal it. Once it held the lock, it required three things:
+- `git merge-base --is-ancestor bd7b6747 HEAD`;
+- an empty `git diff --name-only bd7b6747 HEAD -- . ':!.superpowers'`;
+- no tracked changes outside `.superpowers`.
+
+At 06:05Z, HEAD was `d77e8af1`: `bd7b6747` plus 4 ledger commits (`14fcc797`, `d3ccf7c9`, `d78504fe`, `d77e8af1`), with no change outside
+`.superpowers`. So the code under test was exactly `bd7b6747`'s.
+
+| Step | Result |
+|---|---|
+| Wait | a background wait from 01:33Z to 06:05:01Z |
+| Lock | Free at 06:05:01Z. Taken atomically (noclobber) as `lane1 Merge F1-2g settle 2 2026-11-10T06:05:01Z`, held until 06:07:53Z (after demo:reset), removed after checking the holder line was its own. Lane 2 took it at once (`lane2 F1-10 fix 1 2026-11-10T06:07:53Z`); I did not touch that. |
+| demo:seed | refused because the demo already exists (not a failure) |
+| `.next` and port 3100 | `.next` cleared; port 3100 free |
+| **whole `funding-hq.spec.ts`**, `--workers=1` (06:05:08Z-06:07:37Z) | **7 passed, 0 failed** (2.5 min). No second run was needed. |
+| C420 | 10 tracked files restored with `git checkout --`, all `f1-9` screenshots |
+| demo:reset | exit 0; nothing listening on 3100 |
+| CPU | 6 samples, median 50.5% (26 to 88%); Roblox Studio open; no VALORANT |
+
+| Test | Time | Result |
+|---|---|---|
+| `:159` Dave's path | 40.5 s | passed |
+| `:392` staff without the money grant (the C469 test) | 7.7 s | passed |
+| `:464` All processors | 9.7 s | passed |
+| `:513` the scorecard's period | 2.8 s | passed |
+| `:529` C453, New deal's staff form | 5.2 s | passed |
+| `:577` a 404 for non-funding clients | 1.6 s | passed |
+| `:586` 390 px, 200% text, 24 px, axe; Start the application | 10.0 s | passed |
+
+This confirms the cause of the gate's red. Once Chicago's day had turned, `:392` showed "Next lender to join: E2E Join Capital." and
+passed. `:586`'s "Start the application" button was there, and its click worked.
+
+**Restored files (C420).** The 10 restored files are all under `design/built/f1-9/`:
+- `hq-money-1440`, `hq-money-390`, `hq-money-200-percent`, `hq-money-processor-1440` and `hq-money-processor-390`;
+- `hq-staff-1440`, `hq-staff-390`, `hq-staff-processor-1440` and `hq-staff-processor-390`;
+- `staff-form-required-field-1440`.
+
+**Five other tracked changes are not mine, and I left them.** These are five `design/built/f1-10/` screenshots:
+- `deal-conditions-asked-390`, `deal-conditions-one-press-1440`;
+- `hq-no-hub-staff-1440`, `hq-numbers-waiting-1440`, `hq-numbers-waiting-390`.
+
+They were already changed in the worktree before the run: the script records the changed files before each run and leaves those alone.
+They are lane 2's F1-10 screenshots, which `funding-hq.spec.ts` does not write.
+
+**Result.** Every test of the whole gate has now passed on `bd7b6747`'s code:
+- `funding-hq.spec.ts` 7/7 here;
+- every other e2e file in the whole run or the batch;
+- every other step as listed above.
+
+`:392`'s failures were C469's time-of-day bug (EN742). feat can be fast-forwarded from `bd7e50ea` to `bd7b6747`, or to the current local
+head `d77e8af1`, which adds only ledger commits.
