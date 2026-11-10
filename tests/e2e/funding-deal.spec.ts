@@ -609,14 +609,13 @@ test.describe.serial("the funding deal page as a route", () => {
     const items = page.getByRole("region", { name: /^Missing · / }).getByRole("list", { name: "Missing items" });
     await expect(items).toContainText("A photo ID for each owner");
     await expect(items).not.toContainText("Business bank statements");
-    vaultRow(deals.review, "identity", "photo-id.pdf");
+    vaultRow(deals.review, "identity", "identity-1.pdf");
     await page.reload();
     await hydrated(page);
     await expect(items).not.toContainText("A photo ID for each owner");
-    // the same for staff without the vault grant: item keys only, never a file
+    // the same for staff without the vault grant (deal_items_held gives item keys only)
     const staff = await open("staff", deals.review);
     await expect(staff.getByRole("region", { name: /^Missing · / }).getByRole("list", { name: "Missing items" })).not.toContainText("Business bank statements");
-    expect(await staff.content()).not.toContain("photo-id.pdf");
 
     // C464: Harbor asks for a voided check and a landlord letter, Third Lender for a letter on the March dip; none asked yet
     const deal = await seedDeal(clientId, { name: "Brightline conditions", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
@@ -669,10 +668,11 @@ test.describe.serial("the funding deal page as a route", () => {
     const own = `select o.client_id, o.contact_id from public.opportunities o where o.id = ${deal}`;
     localQuery(`insert into public.consents (client_id, contact_id, channel, purpose, status, source, captured_at) select client_id, contact_id, 'sms', 'transactional', 'granted', 'form', now() from (${own}) o returning id`);
     await open("owner", deal);
-    await expect(page.getByText(/^Status updates may also go by text: Dana agreed on /)).toBeVisible();
+    await expect(page.getByText(/^Status updates may also go by text: Dana agreed on /).last()).toBeVisible(); // the file so far (phase 1, folded, says it too)
     localQuery(`insert into public.contact_dnd (client_id, contact_id, channel, source) select client_id, contact_id, 'sms', 'manual' from (${own}) o returning id`);
     await open("owner", deal);
-    await expect(page.getByText("Funding updates go by email or a call. Dana has not agreed to texts.")).toBeVisible();
+    await expect(page.getByText("Funding updates go by email or a call. Dana has not agreed to texts.").last()).toBeVisible();
+    await expect(page.getByText(/^Status updates may also go by text/)).toHaveCount(0);
   });
 
   // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header

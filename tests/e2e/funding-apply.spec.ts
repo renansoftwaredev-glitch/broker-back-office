@@ -376,7 +376,7 @@ test.describe.serial("the online application", () => {
     expect(kept!.lines).toContain(CERTIFICATION);
     for (const line of kept!.lines) expect(signedPage, line).toContain(line.replace(/\s+/g, " "));
     // C441: What you signed's application card, View on that exact text
-    const application = page.getByRole("region", { name: "What you signed" }).getByRole("listitem").filter({ hasText: "Application" });
+    const application = page.getByRole("region", { name: "What you signed" }).getByRole("listitem").filter({ has: page.getByText("Application", { exact: true }) });
     await application.locator("summary", { hasText: "View" }).click();
     for (const line of [CERTIFICATION, "Business funding application", "SSN: on file, ending 6789", "I agree to use electronic records and signatures for this application."]) await expect(application).toContainText(line);
     await expect(application).not.toContainText("Text version");

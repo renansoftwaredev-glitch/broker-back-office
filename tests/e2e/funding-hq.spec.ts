@@ -33,6 +33,7 @@ const PLAIN = "E2E Funding HQ Plain";
 const EXAMPLE = "Example Capital (Demo)";
 const DEAL = "Bakery expansion";
 const STALLED = "Stalled bakery file";
+const WAITING = "Waiting bakery file"; // Task F1-10: a file whose statement numbers wait to be confirmed
 const emails = { owner: "e2e-fundinghq-owner@example.com", staff: "e2e-fundinghq-staff@example.com" };
 const people = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
@@ -334,7 +335,7 @@ test.describe.serial("Funding HQ", () => {
     await client.goto(linkUrl);
     await hydrated(client);
     const offer = client.getByRole("article", { name: EXAMPLE });
-    await expect(offer).toContainText("$50,000.00");
+    await expect(offer).toContainText("$50,000"); // F1-10: the file view writes money with no cents as "$50,000"
     await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toBeVisible();
     await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) }).click();
     await expect(offer.getByRole("status")).toHaveText(LINK_COPY.chosen);
@@ -641,31 +642,37 @@ test.describe.serial("Funding HQ", () => {
   // one action that opens that deal's Review. Statement rows are the vault grant's (G1): staff without it get no card. All processors
   // keeps one owner's.
   test("Needs you: the statement numbers waiting to be confirmed, one card, Review the numbers; vault holders only", async () => {
-    // the stalled file's statement, stored by staff and read by the reader, its six numbers not confirmed yet
+    // a file in Review of its own (so this test needs no earlier one's state): its statement, stored by staff and read by the reader, its
+    // six numbers not confirmed yet
+    const waitingId = await seedDeal(clientId, {
+      name: WAITING, stageKey: "in_review", pipelineKey: "business_funding", company: "Acme Bakery Three LLC", contactFirst: "Robin", contactLast: "Wait",
+      ownerEmail: emails.owner, custom: {},
+    });
     const [document] = localQuery<{ id: number }>(
       `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
-       select o.client_id, o.contact_id, o.id, 'bank_statement', 'statement-oct.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-hq-statement' from public.opportunities o where o.id = ${stalledId} returning id`,
+       select o.client_id, o.contact_id, o.id, 'bank_statement', 'statement-1.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-hq-statement' from public.opportunities o where o.id = ${waitingId} returning id`,
     );
     const [read] = localQuery<{ id: number }>(
       `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at)
-       values (${clientId}, ${stalledId}, ${document!.id}, 'read', '${userId(emails.owner)}', sha256(convert_to('e2e-hq', 'UTF8')), 2, '{1,2}', now() - interval '1 minute') returning id`,
+       values (${clientId}, ${waitingId}, ${document!.id}, 'read', '${userId(emails.owner)}', sha256(convert_to('e2e-hq', 'UTF8')), 2, '{1,2}', now() - interval '1 minute') returning id`,
     );
     localQuery(
       `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages)
-       values (${clientId}, ${read!.id}, ${stalledId}, '1234', date_trunc('month', current_date - interval '1 month')::date, (date_trunc('month', current_date) - interval '1 day')::date, 4000000, 1, 3500000, 1, 30000000, 30, '{2}') returning id`,
+       values (${clientId}, ${read!.id}, ${waitingId}, '1234', date_trunc('month', current_date - interval '1 month')::date, (date_trunc('month', current_date) - interval '1 day')::date, 4000000, 1, 3500000, 1, 30000000, 30, '{2}') returning id`,
     );
     const owner = await open("owner", hqPath());
     const card = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Statement numbers" });
-    await expect(card).toContainText(STALLED);
+    await expect(card).toContainText(WAITING);
     await expect(card).toContainText(`6 numbers wait to be confirmed since ${dayText(today)}.`);
     const review = card.getByRole("link", { name: /^Review the numbers/ });
-    await expect(review).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalledId}#phase-review`);
+    await expect(review).toHaveAttribute("href", `/clients/${clientId}/opportunities/${waitingId}#phase-review`);
     await axe(owner);
     await shot10(owner, "hq-numbers-waiting-1440");
     // the one action opens the deal at its Review
     await review.click();
-    await expect(owner).toHaveURL(new RegExp(`/opportunities/${stalledId}#phase-review$`));
-    await expect(owner.locator("#phase-review")).toBeVisible();
+    // the deal opens its Review phase and moves focus to its heading; the fragment then comes off the address (phase.tsx useFragment)
+    await expect(owner.getByRole("heading", { level: 2, name: /^Phase [1-6] of 6, Review(,|:|$)/ })).toBeFocused({ timeout: 15_000 });
+    await expect(owner).toHaveURL(new RegExp(`/opportunities/${waitingId}$`));
     // All processors: the file is Dave's, so S's view has no card and Dave's has it
     await open("owner", `${hqPath()}?owner=${userId(emails.staff)}`);
     await expect(owner.getByRole("region", { name: /^Needs you/ }).getByText("Statement numbers", { exact: true })).toHaveCount(0);

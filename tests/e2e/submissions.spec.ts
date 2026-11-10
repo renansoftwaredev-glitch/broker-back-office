@@ -474,7 +474,7 @@ test.describe.serial("matching, packaging and submit", () => {
       await look.goto(url);
       await hydrated(look);
       const onLink = look.getByRole("article", { name: EXAMPLE });
-      for (const words of ["$50,000.00", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500.00", LINK_COPY.lenderAcceptance]) await expect(onLink).toContainText(words);
+      for (const words of ["$50,000", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500", LINK_COPY.lenderAcceptance]) await expect(onLink).toContainText(words);
       await expect(onLink).not.toContainText("Read this offer's disclosure before its figures"); // the disclosure-first lead is gone (C416)
       await expect(onLink.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toBeVisible();
       await expect(onLink.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toBeVisible();
@@ -493,7 +493,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) }).click();
     await expect(offer.locator(`iframe[title="${LINK_COPY.disclosureFrame}"]`)).toHaveAttribute("src", /^blob:/);
     await expect(offer.getByRole("link", { name: LINK_COPY.disclosureTab })).toHaveAttribute("href", /^blob:/);
-    for (const words of ["$50,000.00", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500.00", LINK_COPY.lenderAcceptance]) await expect(offer).toContainText(words);
+    for (const words of ["$50,000", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500", LINK_COPY.lenderAcceptance]) await expect(offer).toContainText(words);
     expect(claimProblems(await offer.innerText())).toEqual([]);
     await axe(client, "iframe"); // the disclosure itself is the lender's PDF in the browser's own viewer
     await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) }).click();
@@ -569,7 +569,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await client.goto(offerLinkUrl);
     await hydrated(client);
     const offer = client.getByRole("article", { name: "Sample Funding (Demo)" });
-    await expect(offer).toContainText("$40,000.00"); // no disclosure to open first
+    await expect(offer).toContainText("$40,000"); // no disclosure to open first (F1-10: the file view writes money with no cents as "$40,000")
     await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) })).toHaveCount(0);
     await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) }).click();
     await expect(offer.getByRole("status")).toHaveText(LINK_COPY.chosen);
