@@ -72,9 +72,11 @@ export function missingItems(deal: DealItems): { items: WantedItem[]; missing: W
     if (item.stipId === null && item.stipIds.length === 0 && deal.held?.includes(item.key)) item.state = "accepted";
     // F1-2i (C476): photo IDs count against owners: one owner's accepted ID on the link is not the item while held says an owner's is missing
     const ownersShort = item.key === "owner_id" && deal.held !== undefined && !deal.held.includes("owner_id");
+    // fix round 1 (EN754, M2): while an owner's request is still open on the link, a lender's answered condition does not mark it accepted
+    const ownerOpen = ownersShort && deal.requests.some((r) => r.itemKey === "owner_id" && r.stipId === null && ["needed", "received", "replace"].includes(r.status));
     for (const r of deal.requests) {
       const mine = item.stipId === null ? r.itemKey === item.key || (r.stipId !== null && item.stipIds.includes(r.stipId)) : r.stipId === item.stipId;
-      if (mine && ownersShort && r.stipId === null && stateOf(r.status) === "accepted") continue;
+      if (mine && ownersShort && (r.stipId === null || ownerOpen) && stateOf(r.status) === "accepted") continue;
       if (mine && RANK[stateOf(r.status)] > RANK[item.state]) item.state = stateOf(r.status);
     }
   }

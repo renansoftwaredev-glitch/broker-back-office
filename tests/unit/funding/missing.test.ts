@@ -173,6 +173,8 @@ test("M2: a lender's answered photo ID condition does not mark the item accepted
   expect(ids([{ itemKey: "owner_id", stipId: null, status: "received" }, harbor], [])).toBe("received"); // two owners: the catalogue file waits for review
   expect(ids([{ itemKey: "owner_id", stipId: null, status: "replace" }, harbor], [])).toBe("replace");
   expect(ids([{ itemKey: "owner_id", stipId: null, status: "accepted" }, harbor], [])).toBe("accepted"); // nothing open on the link: as F1-2h left it
+  // only an owner's catalogue request decides: another lender's open condition leaves the answered one as F1-2h left it
+  expect(ids([{ itemKey: "owner_id", stipId: null, status: "accepted" }, harbor, { itemKey: "owner_id", stipId: 11, status: "needed" }], [])).toBe("accepted");
   expect(ids([...three, harbor], ["owner_id"])).toBe("accepted"); // one ID per owner held
 });
 

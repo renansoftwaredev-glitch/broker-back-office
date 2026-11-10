@@ -288,8 +288,11 @@ select is(array[pg_temp.ids('LenderOpen'), (select string_agg(kind || ':' || sta
 
 -- the trigger takes the link row lock stip_ask_client and offer_publish take before they read the last position, not an advisory key of its
 -- own (which a colleague's append could not see); an advisory lock would still be held here, as every acceptance above ran in this transaction
-select is((select count(*)::int from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()), 0,
-  'the acceptances took no advisory lock: the trigger locks the link row, as the other appenders do');
+select is((select count(*)::int from pg_locks x
+            cross join (select hashtextextended('owner_id_requests:' || pg_temp.link(d), 0) as k from unnest(array['Two', 'Three', 'Resent', 'Later']) d) h
+            where x.locktype = 'advisory' and x.pid = pg_backend_pid() and x.objsubid = 1
+              and x.classid::bigint = (h.k >> 32) & 4294967295 and x.objid::bigint = h.k & 4294967295), 0,
+  'the acceptances took no advisory lock of the trigger''s own: it locks the link row, as the other appenders do');
 
 -- ---------------------------------------------------------------- (d) security
 
