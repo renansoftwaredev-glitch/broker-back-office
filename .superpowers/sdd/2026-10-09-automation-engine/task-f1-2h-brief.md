@@ -39,3 +39,6 @@ failure); typecheck and lint clean; gen:types only your migration. Lock, never-r
 - **C471:** `statement_figures` keeps the proposal each confirmation was made against (the proposed value at confirm time), readable by
   the deal page's members with the vault grant, so Review says "Changed" only when a later read truly differs (F1-6b M2's remainder).
   pgTAP and unit.
+- **C472 (from F1-10's review M1):** the portal's sign route refuses a signature whose shown document or disclosure differs from what the
+  route would build now: the page posts a hash of the lines it showed, and the route compares it with its own (refusal in plain words,
+  "This page changed. Reload it and check the application again."). Lane 2's one line (post the hash) goes with F1-8. Unit and integration.

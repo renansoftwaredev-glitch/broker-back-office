@@ -44,3 +44,6 @@ clean; C420 restores. Never a real model call or the paid eval. Lock, never-rule
 
 **Added (EN744, lane 2 follow-ups that land with F1-8, after Merge F1-2h):** the portal's closing line on the reader's read date from
 F1-2h's C470 (F1-10 bar (c)); Review's "Changed" from F1-2h's C471 (M2's remainder). Each with a unit and an e2e line.
+- **C472's lane 2 line:** step 5 posts the hash of the lines it showed with Sign and send (after Merge F1-2h).
+- **C473:** the portal's offer cards show "Our fee, as you agreed" only where a fee is billed, using F1-6b's `noFeeReason` rule ("No fee"
+  with its reason otherwise); unit and e2e.
