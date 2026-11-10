@@ -175,3 +175,110 @@ Demo walk-through at 1440 and 390: `hq`, `deal-apply`, `deal-signed`, `deal-docu
    reset after a walk-through.
 8. The demo e2e joins the demo agency with its own admin for the run (as demo-readiness.spec.ts does) and ends with demo:reset, which gives
    the demo owner a new password; the gate's later specs do not use the demo login.
+
+## Fix round 1 (EN756)
+
+**Status: I1, I2 and M1 closed; M2 and M3 left as lane 1 and lane 2 carries (as ruled).** Head `a782400c`, pushed as
+`origin/feat/lane2-f1-8` (fast-forward). Package: `task-f1-8-package-fix-1.diff` (`git diff 1a0037aa..HEAD`, outside `.superpowers` and
+`.claude`): 5 files, +270 -55. Lane 2 files only.
+
+| Commit | Subject |
+|---|---|
+| aebc6127 | test(demo): F1-8 fix round 1 failing first: year-proof dates, records in order, fitting deals, the owner's |
+| 0a69333f | fix(demo): F1-8 fix round 1: year-proof history dates, records in order, fitting files, the owner's |
+| 6157dda1 | fix(demo): F1-8 fix round 1: the seed dates every record after what it rests on |
+| ccb58f7a | test(e2e): F1-8 fix round 1: year-proof HQ checks, records in order, the fitting Lenders file, the owner named |
+| a782400c | docs(demo): F1-8 fix round 1: the walk-through's dates, files and flags as the demo now has them |
+
+### Each item
+
+- **I1, closed.** `deskFundedOn` (demo-data.ts) dates each history file. The files the commissions table must show are always funded in
+  the client's current year:
+  - the paid ones, the clawed-back one (Delivery van, $300) and the not-due one, at any date;
+  - early in a year they are spread over its days so far, in their November order: days back = daysAgo × min(1, days into the year / 130).
+  Two files cannot be this year's at every date:
+  - a commission is late only 30 days and 5 business days after funding, so the late file (Salon chairs, $750) joins this year from 40 days
+    in and before then funded last year;
+  - the renewal file (Bakery ovens) is always 190 days back, since its check falls due 180 days after funding.
+  Both always show on Needs you (not year-bound). Paid and clawback days are worked out from the funding day and never pass today.
+  - Pinned at fixed clocks:
+    - Jan 10, 2027: Delivery van Jan 1, Second kitchen Jan 6, Cold storage Jan 8; Salon chairs 2026-10-07 and Bakery ovens 2026-07-04
+      (last year).
+    - Nov 10, 2026: May 4, Jul 3, Aug 7, Sep 11, Oct 16 (five months).
+  - The demo e2e checks the table for "$300 clawback" at any date and "$750 late" when the late file funded this year (read from its row).
+  - The docs' "move From back" sentence is gone; they say what the table shows early in a year.
+- **I2, closed.**
+  - The file at Offers is sent a millisecond after the client's last agreement, as the database stamped it. Its submissions list those
+    agreements, its offers are published after the send, and the portal reads "Sent Nov 10" with What you signed on Nov 10
+    (portal-offers-390).
+  - Each history file now has the client's permissions to share with Example Capital and for its soft credit check: rows on the local stack
+    dated 14 days before funding, since `link_authorize` stamps only now. Then come the send (12 days before), the lender's answer (10 days
+    before) and the funding. After Mark funded, the file's close and its move to Funded are put on its funding day.
+  - Statements are read once their files are stored: they were dated 2 days before the files existed. The six numbers are confirmed
+    against the newest read as the database wrote it, no longer against the Node clock.
+  - Checks: a unit check over the plan at ten clocks (contact, deal, moves, permission, send, answer, funding, payment, clawback, texts
+    consent), and a demo e2e query over every row of the funding client. That query covers sends before the permission or the deal, answers
+    or offers before the send, reads before their file, numbers before a read, moves before the deal, close, funding or payment out of order,
+    and consents and permissions before their contact. It finds none.
+- **M1, closed (data only).**
+  - The demo owner is "Morgan Avery" (`user_metadata.full_name`). The walk-through's files (Seasonal inventory, Equipment upgrade, Payroll
+    bridge, Inventory for the busy season, Expansion term loan, the five history files) and the two online applications' files are theirs,
+    so the specialist card names them (portal-offers-390).
+  - Seasonal inventory (Offers) and Equipment upgrade, now the walk-through's Lenders step at Matching, are term loans both active lenders
+    fit by `matchLenders`: "2 of 2 lenders you work with fit this file". Sample Funding now states term loan criteria too, a second criteria
+    row.
+  - Fleet expansion stays a background deal: the walk-through no longer uses a stage-only "Submitted" file.
+  - The history files are opened 21 days before they funded, their moves are before then, and their contact is on file before they opened:
+    an old contact's first record moves back when needed, and its import date with it.
+- **Other self-contradictions found and fixed:**
+  - the statements dated before their files;
+  - the confirm's `p_seen_at` taken from the Node clock;
+  - the texts consent possibly before its contact existed (it is now given when the file opened);
+  - the history files' close and Funded move dated today.
+  - Docs: HQ now shows two flags for the funding client, "Funding files stuck" and "Overdue work". The overdue tasks are the walk-through's
+    own: check the late commission arrived, and the renewal check, 10 days past.
+- **M2, M3:** not touched (carries, as ruled).
+
+### Failing first
+
+| Test | Before |
+|---|---|
+| unit demo-data (fix round 1's four cases, at aebc6127) | 130: 4 failed, 126 passed |
+
+Two expectations of the earlier desk tests changed with the fix: `textsAt` for `textsSince`, and a spread of at least 3 months early in a
+year (5 in November, pinned in the new test). The e2e changes were run after the fix.
+
+### Mutants (each killed)
+
+| Rule | Mutant | Killed by |
+|---|---|---|
+| I1 | dates never kept in this year; the late file put in this year before it can be late | demo-data (pinned clocks, every clock) |
+| I2 | the permission after the send; a history file opened after it funded; the texts consent before its contact existed | demo-data (order) |
+| M1 | no Sample Funding term loan criteria; the walk-through files not the owner's | demo-data (fit, owner) |
+
+7 mutants, 7 killed. A first texts-consent mutant (40 days back) survived because it was equivalent: that contact is older than 40 days at
+those clocks. It was replaced with one dated before the contact existed, which was killed.
+
+### Gate (EN501, EN688)
+
+| Step | Result |
+|---|---|
+| Own unit files (8) | 309/309 |
+| typecheck (`.next` cleared) | exit 0 |
+| lint | exit 0: 0 errors, the 2 known ledger mock warnings |
+| db reset, seed:packs | pass (12:50:25Z); 14 new packs |
+| demo:seed twice | 1st builds (12:50:54Z); 2nd stops as documented ("already exists") |
+| demo:reset twice | both pass (12:51:23Z, 12:51:51Z), "Deleted 1 demo workspace(s) and 20 vault file(s)" |
+| Lock | lane 1's Merge F1-2i held it from 12:20:26Z; waited; taken atomically at 14:08:11Z as `lane2 F1-8 fix 1 2026-11-10T14:08:11Z`, held through both runs, removed at 14:18:46Z after checking the holder line |
+| WHOLE unit suite | **443/443 files, 10,222/10,222 tests**, 0 failed (14:08:11Z-14:08:57Z) |
+| e2e, one worker: demo-funding 10, funding-deal 18, funding-hq 9, funding-portal 10 | **47/47 passed on the first run** (14:08:58Z-14:18:11Z) |
+| C420 | 52 tracked screenshots restored with `git checkout --`; none committed |
+| Flakes | none |
+| Model / paid eval | never; nothing queued for the reader |
+
+Screenshots: the 34 in `LEDGER\design\built\f1-8\` were refreshed from this run.
+
+### Left as they are
+
+- From Jan 1 to about Feb 9 the late commission's file is last year's, so the table shows no late row; its Needs you card shows it.
+- C473 still waits for lane 1's read (unchanged).

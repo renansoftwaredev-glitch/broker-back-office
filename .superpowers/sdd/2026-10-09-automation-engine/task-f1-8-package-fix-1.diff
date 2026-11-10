@@ -1,0 +1,670 @@
+diff --git a/docs/demo.md b/docs/demo.md
+index 9f2bb929..fdd9b55d 100644
+--- a/docs/demo.md
++++ b/docs/demo.md
+@@ -53,7 +53,7 @@ All six have 24 to 31 contacts (some created this week by hand, some imported ea
+ | Summit Roofing (Demo) | Roofing, Denver | **A custom build on top of the pack: "we build your CRM around you".** An extra pipeline "Insurance supplements" (Supplement needed, Photos and measurements sent, Adjuster reviewing, Approved, Denied) with eight deals, three extra fields (Supplement claim number, Carrier as a dropdown, Approved supplement amount in dollars) and two extra tags (supplement in progress, supplement approved), next to the pack's own Retail sales, Production and Insurance claim pipelines. Also **a renewal coming up**: the billing term ends in 20 days, so HQ shows "Renewal due". 30 contacts, 32 deals. |
+ | Hartley & Cole Law (Demo) | Law firm, New York | **A client still onboarding.** Billing started 15 business days ago and there is no go-live date, so HQ shows "Onboarding slow". 24 contacts, 22 deals: all nine open stages of Intake (conflict check, consultation, engagement letter), plus Long-cycle nurture, Past client / referral and Referral partners. Practice area, fee type, conflict status and statute-of-limitations dates. |
+ | Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists on four deals (Discovery held, Proposal sent and Contract out in Sales, and Hartley & Cole's onboarding in Build), added by its two stage-checklist workflows, which are on, when each deal entered its stage. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. Plus **two audited prospects**: Lumen Aesthetics (Demo) (a contact and a deal at Discovery held, with a reviewed audit and a proposal draft that uses it) and Quillwhistle Air & Heat (Demo) (a contact and a deal at Discovery held, with a finished owner interview and a two-page report, page 2 "Your time-back plan"); see "Audit". |
+-| Trifecta Funding (Demo) | Funding, New York | **The funding brokerage, end to end.** See "The funding client" and "The funding walk-through" below. 28 contacts and 31 deals (two of each from its online application). No billing record (Trifecta's own business), so HQ shows "No billing record" and one flag: "Funding files stuck". |
++| Trifecta Funding (Demo) | Funding, New York | **The funding brokerage, end to end.** See "The funding client" and "The funding walk-through" below. 28 contacts and 31 deals (two of each from its online application). No billing record (Trifecta's own business), so HQ shows "No billing record" and two flags: "Funding files stuck" and "Overdue work" (the overdue tasks are the walk-through's own: check the late commission arrived, and the renewal check). |
+ 
+ On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, one workflow failing (Clearflow), four clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
+ 
+@@ -109,21 +109,23 @@ The demo staff member is not assigned to this client.
+ 
+ Task F1-8 gives every F-1 screen real-looking records, so a client can be walked through the funding desk. Every person, business, lender, amount and date is sample data (names end in "(Demo)", emails are `@example.com`, phones are 555-01xx, lenders' figures say "demo figure"), and nothing in it claims a real result. The statements are read as rows the way the reader saves them: the seed never calls the model and never queues a read a worker could take. Everything belongs to the demo agency's funding client, so `npm run demo:reset` deletes all of it, rows and vault files (`tests/e2e/demo-funding.spec.ts` checks that nothing of the old run is left).
+ 
++Every record is dated after what it rests on: a file is opened before it moves, the client agrees to share it before it goes to a lender, the lender answers after it is sent, and files funded on earlier days were opened, agreed, sent and answered before then (`tests/e2e/demo-funding.spec.ts` checks the rows).
++
+ Sign in as the demo owner, open Trifecta Funding (Demo), then go in this order:
+ 
+ | # | Open | What it shows |
+ | --- | --- | --- |
+-| 1 | **Funding HQ** (Funding, Funding HQ) | The headline with the month's funded total and the files open by phase. Needs you: the stuck file (Inventory for the busy season, 8 days in Docs Needed), Example Capital's $750 commission late since its date (Salon chairs), the renewal check that was due on Bakery ovens (180 days after it funded), "2 new applications" from the online application, and "6 numbers wait to be confirmed" on Payroll bridge. Commissions, promised and paid: five files funded 25 to 190 days back (in a November demo: May, July, August, September and October), three paid in full, one of them with a $300 clawback (Delivery van), the late one and one not due yet, and this month's Expansion term loan. In the first months of a year, set the period's From back into last year to see them all. The lender scorecard. |
++| 1 | **Funding HQ** (Funding, Funding HQ) | The headline with the month's funded total and the files open by phase. Needs you: the stuck file (Inventory for the busy season, 8 days in Docs Needed), Example Capital's $750 commission late since its date (Salon chairs), the renewal check that was due on Bakery ovens (180 days after it funded), "2 new applications" from the online application, and "6 numbers wait to be confirmed" on Payroll bridge. Commissions, promised and paid (this year's files only): three paid in full, one of them with a $300 clawback (Delivery van), the late one (Salon chairs), one not due yet (Cold storage), and this month's Expansion term loan; in a November demo they spread from May to October. Early in a year these files are spread over the year's first days instead, so the table always shows them, except two: a commission is late only 30 days and 5 business days after funding, so until about 40 days into the year the late file funded last year (its Needs you card shows it all year), and Bakery ovens always funded 190 days back (its renewal check is due 180 days after funding). The lender scorecard. |
+ | 2 | **Raman Floral Studio LLC (Demo)** (Deals, New Application) | The deal page at **Apply**: "Application started. Priya signs next." Priya applied on the online application and stopped after step 2. |
+ | 3 | **Bell & Daughters Bakery LLC (Demo)** | Apply is **done**: Marcus signed the application in the portal; open Apply to see "Marcus signed the application on …". The file is at Documents. |
+ | 4 | **Inventory for the busy season** | **Documents**, 8 days in Docs Needed (the stuck file). |
+ | 5 | **Payroll bridge** | **Review**: three months of statements read (the 3 months before this one), "6 to check · 0 of 6 confirmed", each number with the pages it came from and Confirm or Correct, and one flag under Check this ("Possible lender payment not read on page 3"). |
+-| 6 | **Fleet expansion** | **Lenders**: each lender's stated rules checked against the file's fields, with what is missing for each; not sent yet. |
+-| 7 | **Seasonal inventory** | **Offers**: two offers, Example Capital's term loan and Sample Funding's advance, each with the lender's figures as stated (factor, APR, holdback, fees, term) beside its own words, and the commission rows for the money grant only. Its statements are read with all six numbers confirmed and one flag. The contact agreed to texts on a form 12 days ago, so status updates may go by text. |
++| 6 | **Equipment upgrade** | **Lenders**: a term loan; each lender's stated rules checked against the file's fields, "2 of 2 lenders you work with fit this file"; not sent yet. |
++| 7 | **Seasonal inventory** | **Offers**: a term loan both lenders fit; the client agreed to share it with both, then it went to them, and two offers came back: Example Capital's term loan and Sample Funding's advance, each with the lender's figures as stated (factor, APR, holdback, fees, term) beside its own words, and the commission rows for the money grant only. Its statements are read with all six numbers confirmed and one flag. The contact agreed to texts on the form the file was opened with, so status updates may go by text. |
+ | 8 | **Expansion term loan** | **Funded**: the $50,000 funded today, the fee line and the commission. The contact page's consent card shows "Sharing with lenders" revoked today. |
+ | 9 | **Broker profile** (Funding, Broker profile) | The legal name, the business address and phone every footer and the portal's disclosure read: Trifecta Funding (Demo) LLC, 500 Meridian Avenue, Suite 900, New York, NY 10001, (212) 555-0142. |
+ | 10 | **The online application**, `/apply/trifecta-funding-demo` (no login) | Step 1 of the application as a new client sees it, with the broker's footer. |
+-| 11 | **Seasonal inventory's portal** (the first link for it in `.demo/login.md`, no login) | The client's file at Offers: "Two offers are ready for you", the two offers as cheques with what reaches the bank, Still needed (a photo ID, and Sample Funding's voided business check, due in 5 days), What you signed, and the closing line: "We read your bank statements for … to …; our team confirmed the figures on …". No commission figure reaches the page. |
++| 11 | **Seasonal inventory's portal** (the first link for it in `.demo/login.md`, no login) | The client's file at Offers: "Two offers are ready for you", the specialist card with the demo owner (Morgan Avery, who owns the walk-through's files), the two offers as cheques with what reaches the bank, Still needed (a photo ID, and Sample Funding's voided business check, due in 5 days), What you signed, and the closing line: "We read your bank statements for … to …; our team confirmed the figures on …". No commission figure reaches the page. |
+ | 12 | **Priya's portal** | The application at step 3, "What you need". |
+ | 13 | **Marcus's portal** | His file: What you signed, with View on the exact application text he signed. |
+ | 14 | **Expansion term loan's portal** | What you signed: sharing with lenders says when it stopped. |
+diff --git a/scripts/demo-data.ts b/scripts/demo-data.ts
+index 1c36b64b..a97a4885 100644
+--- a/scripts/demo-data.ts
++++ b/scripts/demo-data.ts
+@@ -27,7 +27,7 @@ import type { FlagKind, StatementPeriod } from "@/lib/funding/statements";
+ import type { PackDefinition } from "@/lib/packs/schema";
+ import { clientCap, offerSetup, type UsageMetric } from "@/lib/plans/setup";
+ import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
+-import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
++import { addDays, daysBetween, localDate, localPeriod, wallClockToIso } from "@/lib/time";
+ import { fromBase64, seal } from "@/lib/vault/crypto";
+ import { documentContext, type VaultClass } from "@/lib/vault/files";
+ import type { HOW, InterviewAnswers } from "@/lib/business-audit/readiness-registry";
+@@ -201,17 +201,29 @@ export type DemoDesk = {
+   slug: string; // the client's booking slug: its online application is /apply/<slug>
+   applicants: DemoApplicant[];
+   review: DemoStatements; // read, the six numbers waiting for a person (Review, and Funding HQ's card)
++  lendersDeal: number; // the walk-through's file at Lenders: a term loan both active lenders fit, not sent yet
++  stuck: number; // the walk-through's stuck file
+   // the client's file at Offers: two published offers with the new figures, a lender's item asked, texts agreed
+   portal: {
+     deal: number;
+     statements: DemoStatements;
+     offers: DemoDeskOffer[];
+     stip: { lender: string; title: string; itemKey: string; dueOn: string };
+-    textsSince: string;
++    textsAt: string; // the contact's texts consent: given on the form when the file was opened
+     linkExpiresOn: string;
+   };
+   // files funded in earlier months through Mark funded, with what the lender paid and a clawback (Funding HQ's commissions by month)
+-  history: { deal: number; fundedOn: string; cents: number; paid: { cents: number; on: string } | null; clawback: { cents: number; on: string; reason: string } | null }[];
++  // each in order (fix round 1, I2): opened, the permission to share with the lender, the send, the lender's answer, the funding
++  history: {
++    deal: number;
++    fundedOn: string;
++    cents: number;
++    agreedAt: string;
++    sentAt: string;
++    decidedAt: string;
++    paid: { cents: number; on: string } | null;
++    clawback: { cents: number; on: string; reason: string } | null;
++  }[];
+   stopSharing: number; // the deal whose contact stops sharing with lenders after funding (What you signed: "Stopped on")
+ };
+ 
+@@ -733,7 +745,7 @@ type Row = readonly [
+   stage: string,
+   dollars: number,
+   label: string,
+-  opts?: { who?: string; lastMonth?: boolean; stuckDays?: number; custom?: Record<string, unknown>; checklist?: true },
++  opts?: { who?: string; lastMonth?: boolean; stuckDays?: number; custom?: Record<string, unknown>; checklist?: true; funded?: DeskFunded; mine?: true },
+ ];
+ 
+ type Spec = {
+@@ -880,7 +892,11 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
+         portalUrl: null,
+         bansDoubleFunding: true,
+         turnTimeHours: null,
+-        criteria: [{ product: "Merchant cash advance", values: { min_months: 6, min_avg_deposits_cents: 1_500_000, max_positions: 1, pull_type: "soft" } }],
++        criteria: [
++          { product: "Merchant cash advance", values: { min_months: 6, min_avg_deposits_cents: 1_500_000, max_positions: 1, pull_type: "soft" } },
++          // Task F1-8 fix round 1 (M1): short term loans too, so the walk-through's term loan files fit both active lenders
++          { product: "Term loan", values: { min_months: 12, min_monthly_revenue_cents: 2_000_000, max_amount_cents: 15_000_000, pull_type: "soft" } },
++        ],
+         agreement: { signedOn: clock.ago(60), signedFile: true, terms: { auto_renew: true, clawback_days: 90 }, commission: null },
+       },
+       {
+@@ -961,22 +977,36 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
+         },
+       ],
+     },
+-    desk: deskPlan(clock, deal),
++    desk: deskPlan(clock, deal, deals),
+   };
+ }
+ 
+ // ---------------------------------------------------------------- the funding desk (Task F1-8)
+ 
+ const RENEWAL_CHECK_DAYS = 180; // Example Capital's agreement: a renewal check 180 days after funding (SAMPLE)
+-// The files funded before today, each through Example Capital's term loan rule (3% of the amount, paid 30 days after funding): days ago,
+-// the amount, and what came of the commission (SAMPLE). Spread over the months before this one; the oldest is due for its renewal check.
++/** The demo owner's name (the specialist card names the deal's owner). Made up. */
++export const DEMO_OWNER_NAME = "Morgan Avery";
++// The files funded before today, each through Example Capital's term loan rule (3% of the amount, paid 30 days after funding): the days
++// back it is funded, the amount, and what came of the commission (SAMPLE). Fix round 1 (EN756, I1): Funding HQ's commissions table shows
++// this year only, so the files it shows are funded this year whatever the date (`inYear`); `minDaysAgo`: a commission is late only 30 days
++// and 5 business days after funding, so the late file joins this year from 40 days in; the renewal file is always 190 days back (its check
++// falls due 180 days after funding, on the renewal card, which reads every year).
+ export const DESK_HISTORY = [
+-  { label: "Bakery ovens", industry: "Bakery", daysAgo: 190, dollars: 40_000, paid: true, clawback: false },
+-  { label: "Delivery van", industry: "Florist", daysAgo: 130, dollars: 30_000, paid: true, clawback: true },
+-  { label: "Salon chairs", industry: "Hair salon", daysAgo: 95, dollars: 25_000, paid: false, clawback: false }, // not paid: late
+-  { label: "Second kitchen", industry: "Restaurant", daysAgo: 60, dollars: 45_000, paid: true, clawback: false },
+-  { label: "Cold storage", industry: "Grocery", daysAgo: 25, dollars: 35_000, paid: false, clawback: false }, // not due yet
++  { label: "Bakery ovens", industry: "Bakery", daysAgo: 190, minDaysAgo: 0, inYear: false, dollars: 40_000, paid: true, clawback: false },
++  { label: "Delivery van", industry: "Florist", daysAgo: 130, minDaysAgo: 0, inYear: true, dollars: 30_000, paid: true, clawback: true },
++  { label: "Salon chairs", industry: "Hair salon", daysAgo: 95, minDaysAgo: 40, inYear: true, dollars: 25_000, paid: false, clawback: false }, // late
++  { label: "Second kitchen", industry: "Restaurant", daysAgo: 60, minDaysAgo: 0, inYear: true, dollars: 45_000, paid: true, clawback: false },
++  { label: "Cold storage", industry: "Grocery", daysAgo: 25, minDaysAgo: 0, inYear: true, dollars: 35_000, paid: false, clawback: false }, // not due yet
+ ] as const;
++type DeskFunded = (typeof DESK_HISTORY)[number];
++const DESK_SPAN = 130; // the longest days back of a file kept in this year: early in the year the others shrink with it, in order
++
++/** The day a history file funded (fix round 1, I1): `daysAgo` back once the year is old enough, else spread over this year's days so far. */
++export function deskFundedOn(today: string, h: Pick<DeskFunded, "daysAgo" | "minDaysAgo" | "inYear">): string {
++  const into = daysBetween(`${today.slice(0, 4)}-01-01`, today);
++  const back = h.inYear && into >= h.minDaysAgo ? Math.max(h.minDaysAgo, Math.round((h.daysAgo * Math.min(DESK_SPAN, into)) / DESK_SPAN)) : h.daysAgo;
++  return addDays(today, -back);
++}
+ 
+ // Three months of a business's statements (SAMPLE): the 3 months before the client's month, deposits a little higher each month, the
+ // deposits that are not sales left out, one NSF in the middle month; the flag is one the reader's own page check raises (its words).
+@@ -1005,7 +1035,7 @@ function deskStatements(clock: Clock, deal: number, depositsCents: number, confi
+   };
+ }
+ 
+-function deskPlan(clock: Clock, deal: (label: string) => number): DemoDesk {
++function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal[]): DemoDesk {
+   const today = clock.today;
+   return {
+     broker: {
+@@ -1047,6 +1077,8 @@ function deskPlan(clock: Clock, deal: (label: string) => number): DemoDesk {
+       },
+     ],
+     review: deskStatements(clock, deal("Payroll bridge"), 4_900_000, false),
++    lendersDeal: deal("Equipment upgrade"),
++    stuck: deal("Inventory for the busy season"),
+     portal: {
+       deal: deal("Seasonal inventory"),
+       statements: deskStatements(clock, deal("Seasonal inventory"), 6_150_000, true),
+@@ -1074,18 +1106,25 @@ function deskPlan(clock: Clock, deal: (label: string) => number): DemoDesk {
+         },
+       ],
+       stip: { lender: "Sample Funding (Demo)", title: "A voided business check", itemKey: "voided_check", dueOn: addDays(today, 5) },
+-      textsSince: clock.ago(12),
++      textsAt: deals[deal("Seasonal inventory")]!.createdAt,
+       linkExpiresOn: addDays(today, 14),
+     },
+     history: DESK_HISTORY.map((h) => {
+-      const fundedOn = clock.ago(h.daysAgo);
++      const fundedOn = deskFundedOn(today, h);
++      const at = clock.at(fundedOn, "11:00"); // as the builder opens the file 21 days before (buildClient)
++      const paidOn = addDays(fundedOn, Math.min(32, daysBetween(fundedOn, today)));
+       const commission = h.dollars * 3; // Example Capital's term loan rule: 3% of the amount funded, in cents
+       return {
+         deal: deal(h.label),
+         fundedOn,
+         cents: h.dollars * 100,
+-        paid: h.paid ? { cents: commission, on: addDays(fundedOn, 32) } : null,
+-        clawback: h.clawback ? { cents: commission / 3, on: addDays(fundedOn, 70), reason: "The business paid the loan off early, inside the clawback window (sample)" } : null,
++        agreedAt: iso(at - 14 * DAY),
++        sentAt: iso(at - 12 * DAY),
++        decidedAt: iso(at - 10 * DAY),
++        paid: h.paid ? { cents: commission, on: paidOn } : null,
++        clawback: h.clawback
++          ? { cents: commission / 3, on: addDays(paidOn, Math.min(38, daysBetween(paidOn, today))), reason: "The business paid the loan off early, inside the clawback window (sample)" }
++          : null,
+       };
+     }),
+     stopSharing: deal("Expansion term loan"),
+@@ -1272,13 +1311,16 @@ const SPECS: Spec[] = [
+     deals: [
+       ["business_funding", "new_application", 35000, "Working capital"], ["business_funding", "new_application", 60000, "Equipment purchase"],
+       ["business_funding", "pre_qualified", 40000, "Second location"],
+-      ["business_funding", "docs_needed", 45000, "Inventory for the busy season", { stuckDays: 8 }], ["business_funding", "docs_needed", 25000, "Truck down payment"],
+-      ["business_funding", "docs_complete", 55000, "Kitchen remodel"], ["business_funding", "in_review", 30000, "Payroll bridge"],
+-      ["business_funding", "matching", 50000, "Expansion term loan", { custom: FUNDED_DEAL }], ["business_funding", "matching", 20000, "Equipment upgrade"],
+-      ["business_funding", "submitted", 45000, "Fleet expansion"], ["business_funding", "decisions_in", 30000, "Seasonal inventory"],
++      ["business_funding", "docs_needed", 45000, "Inventory for the busy season", { stuckDays: 8, mine: true }], ["business_funding", "docs_needed", 25000, "Truck down payment"],
++      ["business_funding", "docs_complete", 55000, "Kitchen remodel"], ["business_funding", "in_review", 30000, "Payroll bridge", { mine: true }],
++      ["business_funding", "matching", 50000, "Expansion term loan", { custom: FUNDED_DEAL, mine: true }],
++      // Task F1-8 fix round 1 (M1): the walk-through's Lenders and Offers files are term loans both active lenders fit, the owner's
++      ["business_funding", "matching", 20000, "Equipment upgrade", { custom: { ...FUNDED_DEAL, amount_requested: 20000, use_of_funds: "Equipment upgrade", industry: "Auto repair" }, mine: true }],
++      ["business_funding", "submitted", 45000, "Fleet expansion"],
++      ["business_funding", "decisions_in", 30000, "Seasonal inventory", { custom: { ...FUNDED_DEAL, amount_requested: 30000, use_of_funds: "Seasonal inventory", industry: "Retail" }, mine: true }],
+       ["business_funding", "offer_accepted", 60000, "Clinic build-out"], ["business_funding", "closing", 35000, "Working capital line"],
+       // Task F1-8: files at Closing that the seed marks funded on earlier days (DESK_HISTORY), so Funding HQ has months of commissions
+-      ...DESK_HISTORY.map((h): Row => ["business_funding", "closing", h.dollars, h.label, { custom: { ...FUNDED_DEAL, amount_requested: h.dollars, use_of_funds: h.label, industry: h.industry } }]),
++      ...DESK_HISTORY.map((h): Row => ["business_funding", "closing", h.dollars, h.label, { custom: { ...FUNDED_DEAL, amount_requested: h.dollars, use_of_funds: h.label, industry: h.industry }, funded: h, mine: true }]),
+       ["business_funding", "declined_by_all", 60000, "Startup funding"], ["business_funding", "changed_mind", 15000, "Working capital"],
+       ["business_funding", "not_qualified", 50000, "Acquisition"],
+       ["personal_funding", "new_application", 15000, "Personal loan"], ["personal_funding", "readiness_review", 25000, "Debt consolidation"],
+@@ -1387,16 +1429,23 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
+     const lastMonth = kind === "won" && opts?.lastMonth === true;
+     // a stuck deal entered its stage at local noon `stuckDays` days ago (a whole number of calendar days, whatever the daylight saving)
+     const stuckMs = kind === "open" && opts?.stuckDays !== undefined ? clock.at(clock.ago(opts.stuckDays), "12:00") : null;
++    // Task F1-8 fix round 1 (M1, I2): a file the seed marks funded on an earlier day was opened 21 days before it and moved to Closing by then
++    const fundedMs = kind === "open" && opts?.funded !== undefined ? clock.at(deskFundedOn(clock.today, opts.funded), "11:00") : null;
+     let contact = opts?.who === undefined ? undefined : contactFor.get(opts.who);
+     if (contact === undefined) {
+       contact = early
+         ? freshIds[used.fresh++ % freshIds.length]!
+-        : lastMonth || stuckMs !== null
++        : lastMonth || stuckMs !== null || fundedMs !== null
+           ? oldIds[used.old++ % oldIds.length]!
+           : olderIds[used.older++ % olderIds.length]!;
+       if (opts?.who !== undefined) contactFor.set(opts.who, contact);
+     }
+     const person = contacts[contact]!;
++    if (fundedMs !== null && Date.parse(person.createdAt) > fundedMs - 23 * DAY) {
++      // the person was on file before the file opened: an older contact's first record moves back to then (imported then too, if it was)
++      person.createdAt = iso(fundedMs - 23 * DAY);
++      if (person.importedAt !== null) person.importedAt = person.createdAt;
++    }
+     const contactMs = Date.parse(person.createdAt);
+ 
+     let createdMs: number;
+@@ -1404,6 +1453,8 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
+     if (stuckMs !== null) {
+       // made 3 days before it entered the stage, or then when the stage is the pipeline's first (no stage change to date it)
+       createdMs = stagesOf(pipeline).find((s) => s.kind === "open")?.key === stage ? stuckMs : stuckMs - 3 * DAY;
++    } else if (fundedMs !== null) {
++      createdMs = fundedMs - 21 * DAY;
+     } else if (kind === "open") {
+       createdMs =
+         early && contactMs >= clock.weekStart
+@@ -1419,7 +1470,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
+       }
+       createdMs = lerp(contactMs, closedMs, 0.1 + 0.5 * r());
+     }
+-    const endMs = closedMs ?? now;
++    const endMs = closedMs ?? (fundedMs !== null ? fundedMs - DAY : now);
+ 
+     // stage_change history: the last three hops of the path from the pipeline's first stage to this one
+     const open = stagesOf(pipeline).filter((s) => s.kind === "open").map((s) => s.key);
+@@ -1443,7 +1494,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
+       updatedAt: iso(closedMs ?? (moves.length ? Date.parse(moves[moves.length - 1]!.at) : createdMs)),
+       closedAt: closedMs === null ? null : iso(closedMs),
+       custom: { ...flavor.dealCustom(ctx, info), ...opts?.custom },
+-      mine: chance(r, 0.6),
++      mine: chance(r, 0.6) || opts?.mine === true, // drawn either way, so the other draws stay as they were
+       moves,
+     };
+   });
+diff --git a/scripts/seed-demo.ts b/scripts/seed-demo.ts
+index fd773311..2249e234 100644
+--- a/scripts/seed-demo.ts
++++ b/scripts/seed-demo.ts
+@@ -61,6 +61,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { documentContext, type VaultClass } from "@/lib/vault/files";
+ import {
+   DEMO_CALENDAR_EMAILS,
++  DEMO_OWNER_NAME,
+   DEMO_SOURCE,
+   DEMO_STAFF,
+   DEMO_WEEK,
+@@ -126,9 +127,9 @@ function inOrder(rows: { id: number }[], count: number, what: string): number[]
+ type DemoUser = { email: string; userId: string; password: string; totpUri: string; session: Db };
+ 
+ // A fresh demo user: confirmed, random password, one TOTP factor, and a session at aal2 (the same steps as the e2e helper enrollTotp).
+-async function createDemoUser(db: Db, email: string): Promise<DemoUser> {
++async function createDemoUser(db: Db, email: string, name?: string): Promise<DemoUser> {
+   const password = randomBytes(18).toString("base64url");
+-  const { data: created, error } = await db.auth.admin.createUser({ email, password, email_confirm: true });
++  const { data: created, error } = await db.auth.admin.createUser({ email, password, email_confirm: true, ...(name && { user_metadata: { full_name: name } }) });
+   if (error) throw error;
+ 
+   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+@@ -712,7 +713,7 @@ async function readStatements(db: Db, owner: DemoUser, kek: Uint8Array, clientId
+     const p = statementPeriod(m);
+     const [read] = localSql<{ id: number }>(
+       `with r as (insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at)
+-                  values (${clientId}, ${dealId}, ${documentId}, 'read', '${owner.userId}', '\\x${sha}'::bytea, 4, '{1,2,3,4}', now() - interval '2 days') returning id)
++                  values (${clientId}, ${dealId}, ${documentId}, 'read', '${owner.userId}', '\\x${sha}'::bytea, 4, '{1,2,3,4}', clock_timestamp()) returning id)
+        insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, beginning_cents, beginning_page, ending_cents, ending_page,
+                                              deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, non_sales_cents, non_sales_pages, balance_sum_cents, balance_days,
+                                              balance_pages, lowest_balance_cents, nsf_dates, nsf_pages, negative_dates, negative_pages, positions, unread_pages)
+@@ -730,7 +731,8 @@ async function readStatements(db: Db, owner: DemoUser, kek: Uint8Array, clientId
+   );
+   if (!s.confirmed) return;
+   const proposal = proposeFigures(saved);
+-  const seen = new Date().toISOString(); // after every read above (FN008 refuses a confirm only for a read newer than this)
++  // after every read above, as the database wrote them (FN008 refuses a confirm only for a read newer than this)
++  const seen = localSql<{ at: string }>(`select to_char(max(read_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from public.statement_reads where client_id = ${clientId} and opportunity_id = ${dealId}`)[0]!.at;
+   for (const [key, figure] of Object.entries(proposal.figures) as [FigureKey, { value: number | null }][]) {
+     if (figure.value === null) throw new Error(`The demo statements give no ${key}`);
+     done(
+@@ -766,6 +768,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
+     "find the application's link",
+   );
+   const dealId = link.opportunity_id!;
++  must(await owner.session.from("opportunities").update({ owner_user_id: owner.userId }).eq("id", dealId).select("id"), "take the new file"); // the specialist card names them
+   const { token, hash } = newLinkToken();
+   done(await db.rpc("link_token_add", { p_client_id: clientId, p_link_id: link.id, p_token_hash: hash, p_reason: "continue" }), "add the application's token");
+   const on = { p_client_id: clientId, p_token_hash: hash };
+@@ -849,17 +852,28 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
+   must(await owner.session.from("broker_profiles").upsert({ ...mine, ...d.broker }, { onConflict: "client_id" }).select("id"), "save the broker profile");
+   must(await db.from("clients").update({ booking_slug: d.slug }).eq("id", clientId).select("id"), "set the online application's address");
+ 
+-  // files funded on earlier days: Example Capital's submission, sent 12 days before and accepted (a row, as the e2e fixtures seed it), the
+-  // funding confirmation stored, then Mark funded on that day; then what the lender paid, and a clawback
++  // files funded on earlier days (fix round 1, EN756 I2: each record after what it rests on): the client's permissions to share the file with
++  // Example Capital and for its soft credit check, on the day the plan gives (rows on the local stack, as the link's agreement leaves
++  // them; link_authorize stamps only now); Example Capital's submission after them, sent and accepted (a row, as the e2e fixtures seed it);
++  // the funding confirmation stored, then Mark funded on its day, whose close and stage change are put on that day too; then what the
++  // lender paid, and a clawback
++  const capital = lenderOf("Example Capital (Demo)");
++  const capitalNamed = `jsonb_build_object('lender_ids', jsonb_build_array(${capital}), 'lender_names', jsonb_build_array('Example Capital (Demo)'))`;
+   for (const h of d.history) {
+     const dealId = ids.dealIds[h.deal]!;
+-    const sent = new Date(`${h.fundedOn}T15:00:00Z`).getTime() - 12 * DAY_MS;
++    const grants = localSql<{ id: number }>(
++      `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, status, text_id, text_sha256, scope, captured_at, user_agent)
++       select ${clientId}, ${contactOf(h.deal)}, ${dealId}, t.kind, 'granted', t.id, t.body_sha256,
++              ${capitalNamed} || case t.kind when 'data_sharing' then '{"data_classes": ["Application", "Bank statements"]}'::jsonb else '{"pull_type": "soft"}'::jsonb end,
++              ${sqlText(h.agreedAt)}::timestamptz, ${sqlText(CLIENT_AGENT)}
++       from public.authorization_texts t where t.client_id = ${clientId} and t.kind in ('data_sharing', 'credit_pull') order by t.kind returning id`,
++    );
+     must(
+       await db
+         .from("submissions")
+         .insert({
+-          ...mine, opportunity_id: dealId, lender_id: lenderOf("Example Capital (Demo)"), product: "Term loan", authorization_ids: [], status: "accepted",
+-          submitted_at: new Date(sent).toISOString(), offer_at: new Date(sent + 2 * DAY_MS).toISOString(), decided_at: new Date(sent + 2 * DAY_MS).toISOString(),
++          ...mine, opportunity_id: dealId, lender_id: capital, product: "Term loan", authorization_ids: grants.map((g) => g.id), status: "accepted",
++          submitted_at: h.sentAt, offer_at: h.decidedAt, decided_at: h.decidedAt,
+         })
+         .select("id"),
+       `send ${plan.deals[h.deal]!.name} to Example Capital`,
+@@ -872,6 +886,13 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
+       `mark ${plan.deals[h.deal]!.name} funded`,
+     ) as { commission?: string };
+     if (marked.commission !== "created") throw new Error(`Mark funded made no commission for ${plan.deals[h.deal]!.name}: ${JSON.stringify(marked)}`);
++    // Mark funded closes the deal and logs its move to Funded now; the file funded on its own day, so both are put on that day
++    const fundedAt = `${h.fundedOn}T16:00:00Z`;
++    localSql(
++      `with o as (update public.opportunities set closed_at = '${fundedAt}' where client_id = ${clientId} and id = ${dealId} returning id)
++       update public.activities a set created_at = '${fundedAt}' from o
++       where a.client_id = ${clientId} and a.opportunity_id = o.id and a.type = 'stage_change' and a.created_at > now() - interval '10 minutes' returning a.id`,
++    );
+     const commission = must(await owner.session.from("commissions").select("id").eq("opportunity_id", dealId).single(), "find the commission");
+     if (h.paid) done(await owner.session.rpc("commission_record", { p_commission_id: commission.id, p_received_cents: h.paid.cents, p_received_on: h.paid.on }), "record the lender's payment");
+     if (h.clawback) {
+@@ -895,11 +916,11 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
+   const p = d.portal;
+   const dealId = ids.dealIds[p.deal]!;
+   const contactId = contactOf(p.deal);
+-  // texts agreed on the online form 12 days ago (the contact's consent on record)
++  // texts agreed on the form the file was opened with (the contact's consent on record)
+   must(
+     await db
+       .from("consents")
+-      .insert({ ...mine, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: `${p.textsSince}T15:00:00Z`, evidence: "Demo data: ticked on a sample form" })
++      .insert({ ...mine, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: p.textsAt, evidence: "Demo data: ticked on a sample form" })
+       .select("id"),
+     "record the texts consent",
+   );
+@@ -928,13 +949,19 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
+   for (const r of must(await db.from("document_requests").select("id").eq("link_id", linkId).eq("kind", "authorization"), "read the link's permissions")) {
+     must(await db.rpc("link_authorize", { p_client_id: clientId, p_token_hash: hash, p_request_id: r.id, p_ip: null as unknown as string, p_user_agent: CLIENT_AGENT }), "agree on the link");
+   }
+-  // each lender's submission, sent and answered with an offer (rows, as the e2e fixtures seed them), Sample Funding's condition asked of
+-  // the client in the band's one press, then each offer recorded with its disclosure stored and published onto the link
++  // each lender's submission, sent after the client agreed to share the file and answered with an offer (rows, as the e2e fixtures seed
++  // them; fix round 1, EN756 I2: never dated before the agreement they rest on), Sample Funding's condition asked of the client in the band's
++  // one press, then each offer recorded with its disclosure stored and published onto the link
++  const agreed = must(
++    await db.from("authorizations").select("id, captured_at").eq("client_id", clientId).eq("opportunity_id", dealId).eq("status", "granted").order("captured_at", { ascending: false }),
++    "read the client's agreements",
++  );
++  const sentAt = new Date(Date.parse(agreed[0]!.captured_at) + 1).toISOString(); // a millisecond after the last of them
+   for (const [i, o] of p.offers.entries()) {
+     const submission = must(
+       await db
+         .from("submissions")
+-        .insert({ ...mine, opportunity_id: dealId, lender_id: lenders[i]!.id, product: o.product, authorization_ids: [], status: "offer", submitted_at: new Date(Date.now() - 5 * DAY_MS).toISOString() })
++        .insert({ ...mine, opportunity_id: dealId, lender_id: lenders[i]!.id, product: o.product, authorization_ids: agreed.map((a) => a.id), status: "offer", submitted_at: sentAt, offer_at: sentAt })
+         .select("id")
+         .single(),
+       `send the file to ${o.lender}`,
+@@ -1749,7 +1776,7 @@ async function main() {
+     throw new Error(`Could not seed the packs:\n${(e as { stderr?: string }).stderr ?? (e instanceof Error ? e.message : String(e))}`);
+   }
+ 
+-  const owner = await createDemoUser(db, OWNER_EMAIL);
++  const owner = await createDemoUser(db, OWNER_EMAIL, DEMO_OWNER_NAME); // Task F1-8 fix round 1 (M1): the portal's specialist card names them
+   const agency = must(await db.from("agencies").insert({ name: AGENCY_NAME, is_demo: true }).select("id").single(), "create the demo agency");
+   must(await db.from("agency_members").insert({ agency_id: agency.id, user_id: owner.userId, role: "owner" }).select("id").single(), "add the demo owner");
+   // R6a-1 (EN434): locally the demo agency is the platform owner, so Trifecta (Demo) prospects and reads open map data (OB001, OB018).
+diff --git a/tests/e2e/demo-funding.spec.ts b/tests/e2e/demo-funding.spec.ts
+index 2f61df35..9cb8a920 100644
+--- a/tests/e2e/demo-funding.spec.ts
++++ b/tests/e2e/demo-funding.spec.ts
+@@ -46,6 +46,34 @@ function portalPath(linkId: number): string {
+   localQuery(`select public.link_token_add(${clientId}, ${linkId}, '${hash}'::bytea, 'staff')`);
+   return `/d/${token}`;
+ }
++// whether the late commission's file (Salon chairs) funded in the client's current year (New York)
++const lateThisYear = () =>
++  localQuery<{ yes: boolean }>(
++    `select (custom ->> 'funded_on')::date >= date_trunc('year', now() at time zone 'America/New_York')::date as yes from public.opportunities where client_id = ${clientId} and name like 'Salon chairs%'`,
++  )[0]!.yes;
++// every pair of seeded records where one rests on the other, the later dated before the earlier: none may be found
++const ORDER_SQL = (client: number) => `
++  select 'a send before the deal' as what, o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id where s.client_id = ${client} and s.submitted_at < o.created_at
++  union all select 'a send before the permission to share', o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id
++    where s.client_id = ${client} and s.submitted_at is not null and not exists (select 1 from public.authorizations a
++      where a.client_id = s.client_id and a.contact_id = o.contact_id and a.kind = 'data_sharing' and a.status = 'granted' and a.captured_at <= s.submitted_at)
++  union all select 'a decision before the send', o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id
++    where s.client_id = ${client} and (s.decided_at < s.submitted_at or s.offer_at < s.submitted_at)
++  union all select 'an offer published before the send', o.name from public.offers f join public.submissions s on s.id = f.submission_id join public.opportunities o on o.id = f.opportunity_id
++    where f.client_id = ${client} and f.published_at < s.submitted_at
++  union all select 'a read before its file', o.name from public.statement_reads r join public.vault_documents v on v.id = r.vault_document_id join public.opportunities o on o.id = r.opportunity_id
++    where r.client_id = ${client} and r.read_at < v.created_at
++  union all select 'a number confirmed before a read', o.name from public.statement_figures f join public.opportunities o on o.id = f.opportunity_id
++    where f.client_id = ${client} and exists (select 1 from public.statement_reads r where r.opportunity_id = f.opportunity_id and r.read_at > f.confirmed_at)
++  union all select 'a move before the deal', o.name from public.activities a join public.opportunities o on o.id = a.opportunity_id
++    where a.client_id = ${client} and a.type = 'stage_change' and a.created_at < o.created_at
++  union all select 'closed before opened', o.name from public.opportunities o where o.client_id = ${client} and o.closed_at < o.created_at
++  union all select 'funded before opened', o.name from public.opportunities o where o.client_id = ${client} and (o.custom ->> 'funded_on')::date < (o.created_at at time zone 'America/New_York')::date
++  union all select 'a payment before the funding', o.name from public.commissions m join public.opportunities o on o.id = m.opportunity_id
++    where m.client_id = ${client} and m.received_on < (o.custom ->> 'funded_on')::date
++  union all select 'a deal before its contact', o.name from public.opportunities o join public.contacts k on k.id = o.contact_id where o.client_id = ${client} and o.created_at < k.created_at
++  union all select 'a consent before its contact', k.last_name from public.consents n join public.contacts k on k.id = n.contact_id where n.client_id = ${client} and n.captured_at < k.created_at
++  union all select 'a permission before its contact', k.last_name from public.authorizations a join public.contacts k on k.id = a.contact_id where a.client_id = ${client} and a.captured_at < k.created_at`;
+ const linkOf = (dealId: number, source?: string) =>
+   localQuery<{ id: number }>(`select id from public.document_links where client_id = ${clientId} and opportunity_id = ${dealId}${source ? ` and source = '${source}'` : ""} and revoked_at is null order by id desc limit 1`)[0]!.id;
+ async function portal(browser: Browser) {
+@@ -89,12 +117,20 @@ test.describe("the funding demo, screen by screen", () => {
+       await expect(needs).toContainText(/\$750 commission, late since /);
+       await expect(needs.getByRole("listitem").filter({ hasText: /Renewal check (was )?due / })).toContainText("Example Capital (Demo)"); // the lender it funded through
+       await expect(p.getByRole("main")).toContainText("Inventory for the busy season");
++      // the table shows this year's files only (fix round 1, EN756 I1): the clawed-back file is this year's at any date; the late one is
++      // from 40 days into the year (a commission is late 30 days and 5 business days after funding), before then on the card above only
+       const money = p.getByRole("region", { name: "Commissions, promised and paid" });
+-      await expect(money).toContainText("$750"); // the late one
+-      await expect(money).toContainText("$300"); // the clawback
++      await expect(money).toContainText("$300 clawback");
++      if (lateThisYear()) await expect(money).toContainText("$750 late");
+     });
+   });
+ 
++  // fix round 1 (EN756, I2): no seeded record of the funding client is dated before what it rests on, the showcase file's sends after the
++  // client's agreement to share above all; one query, as the rows stand
++  test("no record of the funding demo is dated before what it depends on", () => {
++    expect(localQuery(ORDER_SQL(clientId))).toEqual([]);
++  });
++
+   // the deal page at each phase (§17.1): the route names the current one, and the phase holds its seeded records
+   const PHASES: [string, string, string, (page: Page) => Promise<void>][] = [
+     ["Raman Floral Studio", "Apply", "deal-apply", async (p) => await expect(p.getByRole("heading", { level: 2, name: "Application started. Priya signs next." })).toBeVisible()],
+@@ -114,7 +150,8 @@ test.describe("the funding demo, screen by screen", () => {
+         await expect(p.getByRole("region", { name: "Check this" })).toContainText("Possible lender payment not read on page 3");
+       },
+     ],
+-    ["Fleet expansion", "Lenders", "deal-lenders", async (p) => await expect(p.getByRole("main")).toContainText("Fleet expansion")],
++    // fix round 1 (M1): a term loan both active lenders fit, not sent yet
++    ["Equipment upgrade", "Lenders", "deal-lenders", async (p) => await expect(p.getByRole("main")).toContainText(/2 of 2\s*lenders you work with fit this file/)],
+     [
+       "Seasonal inventory",
+       "Offers",
+@@ -123,6 +160,7 @@ test.describe("the funding demo, screen by screen", () => {
+         for (const lender of ["Example Capital (Demo)", "Sample Funding (Demo)"]) await expect(p.getByRole("article", { name: `Offer from ${lender}` })).toBeVisible();
+         await expect(p.getByRole("article", { name: "Offer from Sample Funding (Demo)" })).toContainText("Factor1.33as stated: 1.33 factor (demo figure)");
+         await expect(p.getByRole("main")).toContainText("Status updates may also go by text"); // texts agreed on the form
++        await expect(p.getByRole("main")).not.toContainText("No lender fits"); // fix round 1 (M1): the file fits both lenders that answered
+       },
+     ],
+     ["Expansion term loan", "Funded", "deal-funded", async (p) => await expect(p.getByRole("main")).toContainText("$50,000")],
+@@ -182,6 +220,9 @@ test.describe("the funding demo, screen by screen", () => {
+       await expect(main).toContainText(`We read your bank statements for ${monthsRead()}; our team confirmed the figures on `);
+       await expect(main.locator("footer")).toContainText("500 Meridian Avenue, Suite 900, New York, NY 10001");
+       await expect(main).toContainText("(212) 555-0142");
++      // fix round 1 (M1): the specialist card names the deal's owner, the demo owner
++      const owner = localQuery<{ name: string }>(`select raw_user_meta_data ->> 'full_name' as name from auth.users where email = 'demo-owner@trifecta.test'`)[0]!.name;
++      await expect(p.getByRole("region", { name: owner })).toContainText("Your funding specialist");
+       for (const body of [await p.content()]) expect(body.toLowerCase()).not.toMatch(/commission|basis_amount/); // a client never sees commission data
+     });
+     await page.context().close();
+diff --git a/tests/unit/scripts/demo-data.test.ts b/tests/unit/scripts/demo-data.test.ts
+index 49bea863..82bbbe1b 100644
+--- a/tests/unit/scripts/demo-data.test.ts
++++ b/tests/unit/scripts/demo-data.test.ts
+@@ -15,8 +15,10 @@ import { checklistTasks } from "@/lib/checklists";
+ import { normalizePhone } from "@/lib/contacts/phone";
+ import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
+ import { claimProblems } from "@/lib/funding/claims";
++import { dealFacts } from "@/lib/funding/deal-facts";
+ import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
+ import { step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
++import { type Criteria, matchLenders } from "@/lib/funding/match";
+ import { FLAG_WORDS, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
+ import { feeCents, noFeeReason } from "@/lib/funding/money";
+ import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
+@@ -48,6 +50,7 @@ import {
+   demoKek,
+   demoSendingRules,
+   demoWorkflows,
++  DEMO_OWNER_NAME,
+   DESK_HISTORY,
+   type DemoStatements,
+   generateDemo,
+@@ -473,7 +476,7 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
+       }
+       expect(d.portal.offers[1]!.offer).toMatchObject({ factor_rate: 1.33, holdback_bp: 1000 });
+       expect(d.portal.offers.map((o) => o.lender)).toContain(d.portal.stip.lender);
+-      expect(d.portal.stip.dueOn > today && d.portal.textsSince < today && d.portal.linkExpiresOn > today).toBe(true);
++      expect(d.portal.stip.dueOn > today && localDate(new Date(d.portal.textsAt), funding.timezone) <= today && d.portal.linkExpiresOn > today).toBe(true);
+       expect(funding.deals[d.stopSharing]!.name).toMatch(/^Expansion term loan: /);
+     }
+   });
+@@ -488,15 +491,16 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
+         const deal = funding.deals[h.deal]!;
+         // at Closing in the plan (won funding deals come only from Mark funded), a term loan, so Example Capital's rule makes the commission
+         expect([deal.pipeline, deal.stage, deal.status, deal.custom.product]).toEqual(["business_funding", "closing", "open", rule.product]);
+-        expect(h.fundedOn < today && lender.agreement.signedOn < h.fundedOn).toBe(true);
++        expect(h.fundedOn <= today && lender.agreement.signedOn < h.fundedOn).toBe(true);
+         if (h.paid) expect([h.paid.cents, h.paid.on <= today]).toEqual([(h.cents * rule.rate_bp) / 10_000, true]);
+-        if (h.clawback) expect(h.paid !== null && h.clawback.cents <= h.paid.cents && h.clawback.on <= today && h.clawback.on > h.paid.on).toBe(true);
++        if (h.clawback) expect(h.paid !== null && h.clawback.cents <= h.paid.cents && h.clawback.on <= today && h.clawback.on >= h.paid.on).toBe(true);
+       }
+       const due = (h: (typeof d.history)[number]) => addDays(h.fundedOn, rule.payout_days);
+       expect(d.history.filter((h) => !h.paid && businessDays(due(h), 5) < today).length, "one late commission").toBe(1);
+       expect(d.history.filter((h) => !h.paid && today < due(h)).length, "one not due yet").toBe(1);
+       expect(d.history.filter((h) => h.clawback).length).toBe(1);
+-      expect(new Set(d.history.map((h) => h.fundedOn.slice(0, 7))).size, "spread over months").toBeGreaterThanOrEqual(4);
++      // spread over months (fix round 1, I1: early in the year the files kept in this year share its first months; five in November)
++      expect(new Set(d.history.map((h) => h.fundedOn.slice(0, 7))).size, "spread over months").toBeGreaterThanOrEqual(3);
+       // the renewal check: Example Capital's renewal_check_days after funding; Funding HQ lists checks from 90 days back to 30 days ahead
+       const checks = d.history.map((h) => addDays(h.fundedOn, lender.agreement.terms.renewal_check_days!));
+       expect(checks.filter((c) => c >= addDays(today, -90) && c <= addDays(today, 30)).length, "one renewal check due").toBe(1);
+@@ -504,6 +508,95 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
+   });
+ });
+ 
++// Task F1-8 fix round 1 (EN756): I1 the commission rows the walk-through reads are this year's, as Funding HQ's table shows only this year;
++// I2 no desk record is dated before what it depends on; M1 the Offers and Lenders deals fit the demo lenders, the walk-through deals are the
++// owner's, and the history files were opened before they were funded.
++describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756)", () => {
++  const JAN = new Date("2027-01-10T17:00:00Z"); // noon Jan 10 in New York: 9 days into the year
++  const FEB = new Date("2027-02-20T17:00:00Z"); // 50 days into the year
++  const NOV = new Date("2026-11-10T17:00:00Z");
++  const CLOCKS = [...NOWS, JAN, FEB, NOV];
++  const planAt = (now: Date) => {
++    const funding = client(plan(now), "funding");
++    return { funding, d: funding.funding!.desk, today: localDate(now, funding.timezone) };
++  };
++  const fundedOn = (d: ReturnType<typeof planAt>["d"], label: string) => d.history[DESK_HISTORY.findIndex((h) => h.label === label)]!.fundedOn;
++
++  test("I1: at a fixed January and November clock, the files the commissions table shows are funded on these days", () => {
++    const at = (now: Date) => Object.fromEntries(DESK_HISTORY.map((h) => [h.label, fundedOn(planAt(now).d, h.label)]));
++    // January: the paid, the clawed back and the not-due files spread over this year's 9 days; a commission is late only 30 days and 5
++    // business days after funding, so the late file is last year's; the renewal file is always 190 days back
++    expect(at(JAN)).toEqual({ "Bakery ovens": "2026-07-04", "Delivery van": "2027-01-01", "Salon chairs": "2026-10-07", "Second kitchen": "2027-01-06", "Cold storage": "2027-01-08" });
++    // November: as the walk-through tells it, May to October
++    expect(at(NOV)).toEqual({ "Bakery ovens": "2026-05-04", "Delivery van": "2026-07-03", "Salon chairs": "2026-08-07", "Second kitchen": "2026-09-11", "Cold storage": "2026-10-16" });
++  });
++
++  test("I1: at every clock the paid, clawed-back and not-due files are this year's, and the late one is from 40 days into the year", () => {
++    for (const now of CLOCKS) {
++      const { d, today } = planAt(now);
++      const year = today.slice(0, 4);
++      for (const label of ["Delivery van", "Second kitchen", "Cold storage"]) expect(fundedOn(d, label).slice(0, 4), `${now.toISOString()} ${label}`).toBe(year);
++      expect(fundedOn(d, "Salon chairs").slice(0, 4) === year, `${now.toISOString()} the late file`).toBe(daysBetween(`${year}-01-01`, today) >= 40);
++      const clawback = d.history[DESK_HISTORY.findIndex((h) => h.label === "Delivery van")]!.clawback!;
++      expect(clawback.on.slice(0, 4), "the clawback is recorded this year").toBe(year);
++    }
++    // in November the files spread over five months
++    expect(new Set(planAt(NOV).d.history.map((h) => h.fundedOn.slice(0, 7))).size).toBe(5);
++  });
++
++  test("I2, M1: no desk record is dated before what it depends on: contact, deal, its moves, permission, send, decision, funding, payment", () => {
++    for (const now of CLOCKS) {
++      const { funding, d, today } = planAt(now);
++      const tz = funding.timezone;
++      const day = (iso: string) => localDate(new Date(iso), tz);
++      for (const deal of funding.deals) {
++        const contact = funding.contacts[deal.contact]!;
++        expect(ms(deal.createdAt) >= ms(contact.createdAt), `${deal.name}: made after its contact`).toBe(true);
++        for (const m of deal.moves) expect(ms(m.at) >= ms(deal.createdAt) && ms(m.at) <= now.getTime(), `${deal.name}: its moves`).toBe(true);
++      }
++      for (const h of d.history) {
++        const deal = funding.deals[h.deal]!;
++        const label = `${now.toISOString()} ${deal.name}`;
++        // opened, then the permission to share, then the send, the lender's answer, the funding, the payment and the clawback
++        expect(ms(deal.createdAt) < ms(h.agreedAt) && ms(h.agreedAt) < ms(h.sentAt) && ms(h.sentAt) < ms(h.decidedAt), label).toBe(true);
++        expect(day(h.decidedAt) <= h.fundedOn && h.fundedOn <= today, label).toBe(true);
++        for (const m of deal.moves) expect(day(m.at) <= h.fundedOn, `${label}: moved to Closing before it funded`).toBe(true);
++        if (h.paid) expect(h.fundedOn <= h.paid.on && h.paid.on <= today, label).toBe(true);
++        if (h.clawback) expect(h.paid!.on <= h.clawback.on && h.clawback.on <= today, label).toBe(true);
++      }
++      // the texts consent of the file at Offers: given when its contact applied, never before the contact existed
++      const portal = funding.deals[d.portal.deal]!;
++      expect(ms(d.portal.textsAt) >= ms(funding.contacts[portal.contact]!.createdAt) && ms(d.portal.textsAt) <= now.getTime()).toBe(true);
++    }
++  });
++
++  test("M1: the Offers and Lenders deals are term loans both active lenders fit, by the app's own match; the walk-through deals are the owner's", () => {
++    const { funding, d } = planAt(NOWS[0]!);
++    const pack = packs.find((p) => p.key === "funding")!;
++    const defs = pack.fields.filter((f) => f.object === "opportunity");
++    // a criteria row as the table holds it: every column the plan leaves out is null
++    const row = (product: string, values: Record<string, unknown>) =>
++      new Proxy({ product, ...values } as Record<string, unknown>, { get: (t, k) => (typeof k === "string" && k in t ? t[k] : null) }) as unknown as Criteria;
++    const lenders = funding.funding!.lenders.map((l, id) => ({
++      id, name: l.name, status: l.status, hasActiveAgreement: true, bans_double_funding: l.bansDoubleFunding, criteria: l.criteria.map((c) => row(c.product, c.values)),
++    }));
++    for (const index of [d.portal.deal, d.lendersDeal]) {
++      const deal = funding.deals[index]!;
++      const stored = validateCustom(defs, deal.custom);
++      if (!stored.ok) throw new Error(JSON.stringify(stored));
++      const fits = matchLenders(dealFacts(stored.value as Record<string, unknown>, [], []), lenders).filter((m) => m.result.kind === "fits").map((m) => m.name);
++      expect(fits.sort(), deal.name).toEqual(["Example Capital (Demo)", "Sample Funding (Demo)"]);
++    }
++    expect([funding.deals[d.portal.deal]!.stage, funding.deals[d.lendersDeal]!.stage]).toEqual(["decisions_in", "matching"]);
++    for (const index of [d.portal.deal, d.lendersDeal, d.review.deal, d.stopSharing, d.stuck, ...d.history.map((h) => h.deal)]) {
++      expect(funding.deals[index]!.mine, funding.deals[index]!.name).toBe(true);
++    }
++    expect(funding.deals[d.stuck]!.name).toMatch(/^Inventory for the busy season: /);
++    expect(DEMO_OWNER_NAME.split(" ")).toHaveLength(2);
++    expect(claimProblems(DEMO_OWNER_NAME)).toEqual([]);
++  });
++});
++
+ describe("workflows", () => {
+   const now = NOWS[0]!;
+   const clients = plan(now);
+@@ -908,8 +1001,9 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
+   // newest stage change, else when the deal was made. The seed adds links and submissions to the funded deal only, which leaves Matching.
+   const stuckTexts = (c: DemoClient): string[][] => {
+     const pack = packs.find((p) => p.key === c.packKey)!;
+-    return c.deals.flatMap((d) => {
+-      if (d.pipeline !== "business_funding" && d.pipeline !== "personal_funding") return [];
++    const funded = new Set(c.funding?.desk.history.map((h) => h.deal)); // marked funded by the seed (Task F1-8): not open in the database
++    return c.deals.flatMap((d, i) => {
++      if ((d.pipeline !== "business_funding" && d.pipeline !== "personal_funding") || funded.has(i)) return [];
+       const stage = pack.pipelines.find((p) => p.key === d.pipeline)!.stages.find((s) => s.key === d.stage)!;
+       const file: FundingFile = {
+         client_id: 1, opportunity_id: 1, name: d.name, pipeline_key: d.pipeline, stage_name: stage.name, stage_kind: stage.kind, created_on: null, closed_on: null,
