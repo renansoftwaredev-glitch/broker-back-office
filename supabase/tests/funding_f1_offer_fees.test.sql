@@ -104,6 +104,9 @@ select pg_temp.offer('Main', 'Harbor', p, 'offer', true, 6000000 + (6 + n) * 100
 select pg_temp.offer('Main', 'Harbor', 'Line of credit', 'offer', false);
 select pg_temp.offer('Main', 'Bayview', 'Equipment');
 update submissions set status = 'declined', decline_code = 'other' where product = 'Equipment';
+-- fix round 2 (EN763, task-f1-2j-review.md M4): Cove's Revenue-based financing offer, published, then the file withdrawn from Cove
+select pg_temp.offer('Main', 'Cove', 'Revenue-based financing');
+update submissions set status = 'withdrawn' where product = 'Revenue-based financing';
 select pg_temp.offer(d, 'Harbor', 'Term loan') from unnest(array['Flags', 'Fixed', 'Net', 'Revoked', 'Legacy', 'None', 'Moved']) d;
 select pg_temp.offer('Net', 'Harbor', 'Line of credit', 'offer', true, null);
 
@@ -141,7 +144,7 @@ select is(pg_temp.fees('Main'),
   'Harbor Term loan: true false false false | Bayview Term loan: true false false true | Cove Term loan: true false false false | '
   'Delta Term loan: true false false false | Eagle Term loan: true false false false | Fern Term loan: true false false false | '
   'Harbor SBA: true true false false | Harbor Business credit card: true false true false | Harbor 0% card: true false true false',
-  'Main: one line per offer the client sees, oldest first; an unpublished offer and a declined submission''s are not there');
+  'Main: one line per offer the client sees, oldest first; an unpublished offer and a declined or withdrawn submission''s are not there');
 select is((pg_temp.view('Main') -> 'offer_fees' -> 1 ->> 'lender_bars_fee')::boolean, true, '... a lender whose agreement bars a client fee bars it');
 select is(array[(pg_temp.view('Main') -> 'offer_fees' -> 2 ->> 'lender_bars_fee')::boolean, (pg_temp.view('Main') -> 'offer_fees' -> 3 ->> 'lender_bars_fee')::boolean],
   array[false, false], '... an agreement that does not state it, or no agreement, does not bar it');

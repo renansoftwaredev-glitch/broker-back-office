@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(10);
+select plan(14);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -20,7 +20,8 @@ end $$;
 -- Each deal's applicant has a company with one more owner (a 50% share) and one link (token "kind-<deal>") asking for the catalogue's
 -- photo ID. CoOwner: the applicant's ID accepted (so F1-2i adds "Photo ID, owner 2 of 2", needed), then Harbor asks a photo ID condition,
 -- Requested (not asked on the link). Asked: the same, but Harbor's condition is asked on the link as a lender's item. Solo: one owner only,
--- so the accepted photo ID asks nothing more, and Harbor's condition is Requested.
+-- so the accepted photo ID asks nothing more, and Harbor's condition is Requested. Fix round 2 (EN763, task-f1-2j-review.md M1): on Asked,
+-- a catalogue voided check is asked too (mixed keys), then the client sends Harbor's photo ID (a lender's item received).
 insert into auth.users (id) values ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-4444-4444-444444444444', 'staff' from agencies;
@@ -124,6 +125,29 @@ select lives_ok($$select pg_temp.remind('asked', 'Asked')$$, 'Asked: a key the l
 reset role;
 select is((select template from client_messages where id = (select id from messages where name = 'asked')), 'stip_requested',
   '... with the stip email, as before');
+
+-- fix round 2 (M1): the switch is checked key by key. (a) Mixed keys while a lender's item still waits: Harbor's photo ID waits as a
+-- lender's item and a catalogue voided check waits too. The stip email cannot carry the voided check, so it is refused with FN010, as
+-- before F1-2j, and is never swapped for the documents email.
+insert into document_requests (client_id, link_id, kind, position, title, class, item_key)
+  select pg_temp.a(), pg_temp.link('Asked'), 'document', max(position) + 1, 'A voided business check', 'business_document', 'voided_check'
+  from document_requests where link_id = pg_temp.link('Asked');
+select pg_temp.as_s();
+select throws_ok($$insert into messages select 'mixed', public.client_message_approve(pg_temp.deal_id('Asked'), 'stip_requested', '{}', '{owner_id,voided_check}', false)$$,
+  'FN010', 'No open link of this deal asks for these items. Ask for them on the client''s link first.',
+  'Asked, mixed keys: a lender''s item still waits, so the stip email is refused (FN010), never swapped for the documents email');
+reset role;
+-- (b) A lender's item already received, with a catalogue request of the key still waiting: Remind goes as the documents email
+select pg_temp.upload((select id from document_requests where link_id = pg_temp.link('Asked') and stip_id is not null));
+select pg_temp.as_s();
+select lives_ok($$select pg_temp.remind('received', 'Asked')$$, 'Asked, Harbor''s photo ID received: Remind of the photo ID is approved');
+reset role;
+select is((select template from client_messages where id = (select id from messages where name = 'received')), 'documents_missing',
+  '... as the documents email: the open request of the key is the catalogue''s "Photo ID, owner 2 of 2"');
+set local role service_role;
+select is(pg_temp.items('received'), 'owner_id:accepted,owner_id:needed,owner_id:received',
+  '... listing the second owner''s ID as still missing and the lender''s copy as received');
+reset role;
 select pg_temp.as_s();
 select throws_ok($$select pg_temp.remind('none', 'CoOwner', 'voided_check')$$, 'FN010',
   'No open link of this deal asks for these items. Ask for them on the client''s link first.',

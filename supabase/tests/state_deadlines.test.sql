@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(87);
+select plan(92);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -309,6 +309,30 @@ select is(state_deadline_done((select b from fx), 'CA', 'annual_report'), true, 
 reset role;
 select is((select status || ' ' || done_by || ' ' || (done_at = now()) from registrations where client_id = (select b from fx) and state = 'CA'),
   'active 55555555-5555-5555-5555-555555555555 true', 'the existing record is active again, with the new who and when');
+
+-- ---------------------------------------------------------------- Task F1-2j fix round 2 (EN763, EN757): the job's open tasks closed
+
+-- The migration that unschedules the job closes, never deletes, every task the job made that is still open, as state_deadline_done closes
+-- a deadline's task (done_at), matched by the job's engine_key: 'deadline:<state>:<kind>:<date>' of a deadline in private.state_deadlines.
+-- Other tasks are left as they are: no key, another engine's key, a key of no deadline (TX's commercial broker), one already closed.
+insert into tasks (client_id, title, engine_key)
+select (select b from fx), v.t, v.k from (values ('b-engine', 'workflow:1:2'), ('b-mo', 'deadline:MO:commercial_broker:2027-06-30')) v (t, k);
+create temp table tasks_before as select count(*) as n from tasks;
+select ok(private.state_deadline_tasks_close() > 0, 'closing the deadline job''s open tasks closes them');
+select is((select array_agg(title || ':' || case when done_at is null then 'open' when done_at = now() then 'closed now'
+                                                  else to_char(done_at at time zone 'UTC', 'YYYY-MM-DD') end order by title)
+           from tasks where client_id = (select b from fx) and title like 'b-%'),
+  array['b-ca-closed:2026-04-01', 'b-ca-later:closed now', 'b-engine:open', 'b-mo:closed now', 'b-plain:open', 'b-tx-broker:open',
+        'b-tx-closed:2026-01-02', 'b-va:closed now'],
+  '... each of B''s deadline tasks still open is closed; a task with no key, another engine''s, a key of no deadline or one already closed stays as it was');
+select is((select count(*)::int from tasks t where t.done_at is null
+             and exists (select 1 from private.state_deadlines s where starts_with(t.engine_key, 'deadline:' || s.state || ':' || s.kind || ':'))),
+  0, '... no task the job made is open on any client');
+select is((select count(*) from tasks), (select n from tasks_before), '... and no task is deleted');
+select is((select p.prosecdef::text || ':' || coalesce(array_to_string(p.proconfig, ','), '') || ':'
+                  || (select coalesce(bool_or(has_function_privilege(r, p.oid, 'execute')), false) from unnest(array['anon', 'authenticated', 'service_role']) r)
+           from pg_proc p where p.oid = 'private.state_deadline_tasks_close()'::regprocedure),
+  'false:search_path="":false', 'the close is a private helper with search_path '''' that no API role can run');
 
 select * from finish();
 rollback;
