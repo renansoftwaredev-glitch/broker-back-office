@@ -209,3 +209,192 @@ the only funding-hq failure; not chased.
    the base has). Not amended.
 9. The portal's fee line on each offer ("Our fee, as you agreed on …", §13.2) is not built; it is not in the bar and needs the fee terms'
    scope on the link.
+
+## Fix round 1 (EN745)
+
+Same implementer, lane 2, from `3f461875`. Read `task-f1-10-review.md` in full and the coordinator's ruling. Lane 2 files only; no lane 1
+file, no migration, no gen:types change. M1 is carry C472 (lane 1, F1-2h), "Our fee, as you agreed" carry C473 (F1-8); M6 accepted as ruled
+(no code change).
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| `5df9b3f2` | test(funding): F1-10 fix round 1 (EN745) failing first: no Ask per condition, the press across lenders and 20 at a time with the email's count, one waiting rule with HQ, Confirm and Confirm again |
+| `69408ef4` | fix(funding): F1-10 fix round 1 (EN745): lender conditions asked only by the band's one press, one waiting rule with HQ, Confirm beside Confirm again |
+| `e741b1e8` | test(funding): F1-10 fix round 1 (EN745) end to end: conditions only through the band, across lenders; numbers back for a check on the deal page and in HQ alike; the HQ card's phone action |
+| `cfe03fc0` | test(e2e): F1-10 fix round 1 gate fixes: the Review test waits on each number's own row; the later read uses a statement of its own |
+| `159d03ef` | test(e2e): F1-10 fix round 1: the Review test's two rows as two locators (typecheck: no possibly-undefined array item) |
+Package: `task-f1-10-package-fix-1.diff` (`git diff 3f461875..HEAD -- . ':!.superpowers' ':!.claude'`): 14 files, +432 -200; new head `159d03ef`, backup `origin/feat/lane2-f1-10` fast-forwarded `3f461875..159d03ef` (no force).
+
+### Each item
+
+- **I1 (C464), closed.** `StipsList` (`src/components/funding/stips-list.tsx`) has no "Ask the client" any more. It is rendered only on
+  the funding deal page (through `SubmissionsPanel`, whose only caller is `FundingDealView`), so no other pack's page changes. While a
+  condition waits to be asked the list says "Ask Dana for these from Missing, at the top of the page: one press asks for every condition not
+  asked yet."; Delete and Change stay. The band's press is the only way to ask a lender condition, through the Send dialog. Unit
+  `stips-list.test.ts`; e2e `funding-deal.spec.ts` (no "Ask the client" anywhere in Lenders, which points to Missing) and
+  `submissions.spec.ts` (the two tests that pressed the per-condition Ask now ask through the band: one with the deal's open link, one
+  with no open link, where the press makes a new link and the approved chain of four goes on it).
+- **Concern 5, closed.** A condition asked only on a link no longer open (its stip `asked_of_client`, its item not asked, nothing received)
+  goes into the press, keyed or title-only (F1-2g's `stip_ask_client` asks it again); its card says "Asked on a link that is no longer
+  open · for Bayview"; the "set the condition back to Requested in Lenders" advice is gone. Unit `deal-band.test.ts`.
+- **M2, closed.** The press carries every open condition of an item's key across lenders (`requested`, or `asked_of_client` on a dead link),
+  one entry per item (`AskStip { ids, key, title }`). E2E: Harbor and Third Lender both ask for a voided check; the press asks four
+  conditions for three items, four requests on one link, one chain of four messages naming three keys.
+- **M3, closed.** `stipsBatch` takes items while their conditions fit in 20 (`askClientForStips`' limit); the press reads "Ask Dana for the
+  first 20 of these 23 lender items", sends those, and the status line says "3 more lender items wait: press again to ask for them."; the
+  press stays on the band for the rest. Unit.
+- **M4, closed.** The Send dialog's lenders email lists and counts what the send will fill (`approvedState` over
+  `client_message_link_items`): every condition of the press's keys still open on the link (needed or replace, its stip not received),
+  the ones asked before first, then each condition asked now, one per lender (`stipsEmail`). Unit; e2e "needs 4 more items" with four
+  items listed.
+- **I2, closed.** The deal page's Review reads waiting numbers by Funding HQ's own rule: `review()` calls lane 1's `figuresWaitingFrom` on
+  the deal's read and confirmation rows, and a number waits while its confirmation is older than the newest read saved or discarded. HQ's
+  card and the deal page therefore count the same numbers. The N4-era path "Confirm again on a confirmed number while a flag waits" is gone:
+  under this rule a confirmed number can no longer coexist with a flag of a later read (`flagsToLook` keeps N4's new-only counting).
+  Unit `deal-review.test.ts` runs both against the same rows in six cases (none confirmed; all six after the reads; a later read that
+  moves nothing; all six corrected then Read again; two after and four before the newest read; a read still waiting) and checks every
+  waiting number has something to press. E2E: a later read brings all six back on the deal page ("6 to check") and HQ's card ("6 numbers
+  wait"); after Confirm again on one, both say five.
+- **I3, closed.** A number back for a check keeps the value confirmed then as its large number and shows "The statements now give $X" (or
+  "no number"), with **Confirm** (the statements' number; its accessible name carries that number) and **Confirm again** (the kept value and
+  its note, stamped against the new read; shown only when the two differ). Never a silent stamp of a stale correction. Unit
+  `review-panel.test.ts` (both buttons; the same number: Confirm only; no number now: Confirm again only), `deal-review.test.ts`; e2e: the
+  corrected NSFs show 2, "The statements now give 1", both buttons; Confirm again keeps 2, corrected, with its note, confirmed after the new
+  read.
+- **M5, closed.** "Statements read or removed since it was confirmed (or corrected) on Nov 3, 2026", true for a read again, a new read and a
+  statement only disposed of. Unit (a disposal with no new read: the same words, "no number").
+- **M6, ruled (no code change).**
+- **M7, closed.** The HQ card's action at 390 is now checked for 44 px (e2e); it was 32 px, so `src/components/attention-list.tsx`'s
+  Needs you actions are 44 px below md (§17.7; Agency HQ's list gets the same, nothing else changes). Confirm again, N4 and M2 are now
+  pressed in a browser (the e2e above); the C464 e2e looks at Lenders.
+
+### Failing first (`5df9b3f2`)
+
+17 of 66 in 4 files: `deal-band` 7/28, `review-panel` 3/5, `stips-list` 1/2, `deal-review` 6/31.
+
+### Mutants (each alone, its test file run, the file restored from HEAD; all killed)
+
+Unit 10/10: concern5-dead (a dead-link condition not asked), M2-across (one condition per item), M3-limit (25 a press), M4-email (only
+this press's titles), I2-rule (only corrected numbers come back), I3-now (no number shown now), I3-confirm (no Confirm on a number back for a
+check), I3-again (no Confirm again), M5-words ("read again"), I1-ask-back (stips-list.tsx as it was at `3f461875`). E2E: 1/1, M7 (the attention list's phone height removed: the HQ card's action measured 32 px, the 44 px check fails).
+
+### Gate (lock "lane2 F1-10 fix 1 …", taken with noclobber, held without a gap in each session, removed (mine) at the end of each)
+
+| Run | Result |
+|---|---|
+| whole unit, under the lock (04:06:40Z-04:07:22Z) | 440 files, **10,170/10,170** |
+| e2e run 1 (04:07Z-04:09:28Z): funding-deal, funding-portal, funding-apply, submissions, client-messages | setup error: next/font fetch, webServer timeout; nothing ran; retried |
+| e2e run 2 (04:09Z-04:16:26Z), the same five | 36 passed, 1 failed, 8 did not run: funding-deal `:476` Review, a race in this round's new lines (it waited for "one Confirmed by" in the revenue card, which the stale average satisfied before the refresh); test fixed |
+| funding-deal alone (04:16Z-04:19:09Z) | 11 passed, 1 failed (the new I2/I3 test's insert hit `statement_reads_live_idx`: the statement already had a live read; test fixed), 6 did not run |
+| funding-deal alone (04:19Z-04:22:44Z) | **18/18** |
+| **final run** (04:23:09Z-04:30:55Z), the same five | **45/45**: funding-deal 18, funding-portal 9, funding-apply 5, submissions 12, client-messages 1; no key warning |
+| typecheck (`.next` cleared) | first exit 2: the e2e's destructured locators (`noUncheckedIndexedAccess`), fixed in `159d03ef` (two locators, same behaviour); then exit 0 |
+| lint | 0 errors, the 2 known warnings (untracked mock-src) |
+| funding-hq, the runnable set `-g` (lock 04:33:28Z-04:41:56Z, 04:33Z-04:35:46Z): `:168`, `:522`, `:538`, `:586`, `:644`, `:697` | **6/6** (the card's action 44 px at 390) |
+| funding-deal alone on the final head `159d03ef` (04:38Z-04:41:45Z) | **18/18** |
+| **funding-hq whole**, after Merge F1-2g's settle released the lock (lock 06:07:53Z-06:11:04Z; run 06:08Z-06:10:58Z) | **9/9**, `:401` included (past the C469 window) |
+
+C420: after every run the screenshots it rewrote were restored with `git checkout --` (33 after the final run, 17 after the HQ set and the deal rerun, 9 after funding-hq whole).
+Lock sessions (mine, noclobber, each removed by me): 04:06:40Z-04:31:48Z, 04:33:28Z-04:41:56Z, 06:07:53Z-06:11:04Z (taken after lane 1's "Merge F1-2g settle 2", 06:05:01Z, released it).
+**Flakes:** none this round. **Setup errors:** run 1 (next/font fetch).
+
+### Release conditions re-checked
+
+- **C440, C448, C460:** unchanged code this round; funding-portal 9/9 and funding-apply 5/5 in the final run.
+- **C463:** unchanged; its e2e passed in funding-deal 18/18.
+- **C464:** now met on the whole deal page: no per-condition Ask anywhere (unit and e2e), the band's one press asks every open condition of
+  the deal (dead-link ones and other lenders' of the same key included), 20 at a time, one link and one chain; the dialog shows the email as
+  sent.
+
+### Screenshots (added to `LEDGER\design\built\f1-10\`)
+
+`deal-recheck-1440.png` (Review with the numbers back for a check, the corrected NSFs with Confirm and Confirm again); the earlier ones
+regenerated by the runs (`deal-conditions-one-press-1440.png` now shows four conditions for three items).
+
+### Not tested
+
+- Screen readers; 200% text on the Review card's new line.
+- M3 with more than 20 real conditions in a browser (unit only).
+
+### Concerns
+
+1. The per-condition Ask is gone everywhere it existed (only the funding deal page rendered it). A deal without the lender hub shows no
+   Lenders list, so nothing changes there.
+2. Two lenders' conditions of one key are two requests on the link, so the client's email lists that title twice ("A voided business check,
+   A voided business check"); the preview shows the same. Lane 1 could word repeated titles once with "(2 lenders)".
+3. Under the one rule, a later read that moves nothing brings every confirmed number back for a check (HQ's rule since F1-3b); each has
+   Confirm (same number) one press away. If the controller wants fewer presses, lane 1 keeps the proposal at confirm (C472's neighbour)
+   and both pages change together.
+
+## Fix round 2 (EN747)
+
+Ruling EN747 after the re-review (task-f1-10-rereview.md, verdict ready to merge): four small lane 2 fixes before the merge. Failing tests
+first, then the fix; one mutant per rule, each killed. Branch `feat/lane2-f1-10`, from 159d03ef.
+
+### Commits
+
+- 40bbe116 test(funding): F1-10 fix round 2 (EN747): failing tests for N1 to N4 (unit: 8 failed, 29 passed in deal-band, review-panel
+  and stips-list; e2e expectations in funding-deal.spec updated)
+- 22adb76d test(funding): F1-10 fix round 2 (EN747, N1): the press's one condition is a live lender's (deal-band: 4 failed, 26 passed)
+- 73845e78 fix(funding): F1-10 fix round 2 (EN747): one request per item, numbered Review buttons, live conditions in the preview, the
+  hint only with a press
+
+### The items
+
+- **N1 (stopgap): done in lane 2; one part stopped, carry C474.** When two lenders ask for the same item, the band's press now puts ONE of
+  their conditions on the link (`band.ts`: `toAsk` keeps one condition per item, and only a live lender's, because `stips_ask_client`
+  refuses a declined or withdrawn submission's condition and the press is all or nothing). The link then holds one request per item
+  key: the client sees one card, the email counts the document once, and one upload stops the reminders.
+  **Stopped:** "mark both conditions asked" cannot be done in lane 2. The other lender's condition stays Requested. `stips_ask_client`
+  marks only the conditions it puts on the link, and `saveStip`'s statuses (lane 1, `STIP_SET_STATUSES`) do not include
+  `asked_of_client`, so lane 2 has no write that marks it. Staff mark it received by hand when the upload comes in. Carry C474 (lane 1):
+  when a key's request is on the link, mark every open condition of that key asked (or hang the second condition on the request already
+  there), and on upload mark them all received.
+  - Unit (deal-band): "N1: Harbor and Bayview both ask for a voided check" (one card, the press `[{ ids: [10] }]`, `stipsEmail` gives the
+    title once); "N1: Harbor declined: the press asks Bayview's voided check, never Harbor's"; the I3/C464 case now expects `ids: [4]`.
+  - E2E (funding-deal, the C463/C464 test): Harbor and Third Lender both ask for a voided check, plus Harbor's landlord letter and Third's
+    March-dip letter. The dialog says "needs 3 more items" and lists 3. The link holds one request per item key (landlord_letter 1,
+    other 1, voided_check 1). One chain: 4 messages, 1 link, 3 keys, person approval. 3 conditions asked_of_client, 1 Requested. One
+    voided-check card, 3 Remind buttons.
+- **N2: done.** Review's buttons name the number they take: "Confirm $84,200" (the number the statements give now, or the proposal) and
+  "Keep $82,000" (the kept correction; the button was "Confirm again"). Accessible names start with the visible words ("Confirm $84,200
+  for Average", "Keep 2 for NSFs, last 90 days"), so WCAG 2.5.3 label-in-name holds. Unit (review-panel, 4 cases): Confirm and Keep each
+  named; the same number gives Confirm only; no number now gives Keep and Correct; nothing confirmed gives Confirm with its number. E2E
+  names updated in funding-deal (the Review test and the I2/I3 test); the I2/I3 test also checks the visible text "Confirm 1" and "Keep 2".
+- **N3: done.** The Send dialog's list leaves out conditions of ended submissions, as the email does: `BandStip.ended` (from
+  `submissionEnded` in missing.ts, set in funding-deal-view), and `stipsEmail` skips an ended condition's open request. Unit (deal-band):
+  "N3: an open condition of an ended submission is not in the email, nor in the preview".
+- **N4: done.** A submission's condition list says "Ask Dana for these from Missing ..." only when Missing's press holds one of its
+  conditions: funding-deal-view passes the press's ids (`band.askAll.stips`) to SubmissionsPanel, which passes them to StipsList. No
+  press (no contact, deal not open, item already on the link) means no hint. Unit (stips-list): "a condition the band's press does not
+  hold: no line pointing to it" (press `[]` and `[3]`). E2E: after the press, Lenders shows no hint (Third's voided check is still
+  Requested, but no press holds it).
+
+### Mutants (one per rule, all killed)
+
+N1-one (every condition back in the press): deal-band 2 failed. N1-live (an ended lender's condition allowed): deal-band 1 failed.
+N3-ended (ended conditions back in the email list): deal-band 1 failed. N2-confirm (visible "Confirm" alone): review-panel 3 failed.
+N2-keep (visible "Keep" alone): review-panel 2 failed. N4-press (the hint on any Requested condition): stips-list 1 failed.
+
+### Gate
+
+All under the lock "lane2 F1-10 fix 2 2026-11-10T06:23:35Z" (taken 06:23:35Z, released 06:31:40Z, no gap), on 73845e78:
+- Unit, the whole suite once: 440 files, 10,173 of 10,173 passed.
+- E2E (--workers=1), funding-deal.spec and submissions.spec in one run, 06:23:39Z to 06:29:27Z: 30 passed, 0 failed, 0 flaky, no
+  reruns needed.
+- Typecheck (`npm run typecheck`: next typegen and tsc, .next cleared first): clean.
+- Lint (`npm run lint`): 0 errors; 2 warnings, both in `.superpowers/.../design/mock-src/partners.mjs` (not this round's files).
+- C420: the run changed 24 tracked screenshots (f1-5a and f1-6b under .superpowers); all 24 restored with `git checkout --`, none
+  committed. The tree had no tracked change after.
+- Pushed: origin/feat/lane2-f1-10 fast-forward 159d03ef..73845e78.
+
+### Not done or not checked
+
+- C474 (lane 1): the second lender's condition of a key is not marked asked; staff mark it by hand until then.
+- Screenshots: the run took three f1-10 shots again (untracked in lane 2, so not a C420 restore), copied to the ledger's
+  designuilt1-10\: deal-recheck-1440 ("Confirm 1" and "Keep 2"), deal-conditions-one-press-1440 (the dialog: 3 lender items, "needs
+  3 more items", the voided check once), deal-conditions-asked-390.
+- Not re-run this round: funding-hq, funding-portal, funding-apply and client-messages e2e (EN747 scoped the gate to funding-deal and
+  submissions; this round touched no file those pages render apart from SubmissionsPanel and StipsList, which submissions.spec covers).

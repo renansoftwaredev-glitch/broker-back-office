@@ -47,3 +47,8 @@ F1-2h's C470 (F1-10 bar (c)); Review's "Changed" from F1-2h's C471 (M2's remaind
 - **C472's lane 2 line:** step 5 posts the hash of the lines it showed with Sign and send (after Merge F1-2h).
 - **C473:** the portal's offer cards show "Our fee, as you agreed" only where a fee is billed, using F1-6b's `noFeeReason` rule ("No fee"
   with its reason otherwise); unit and e2e.
+- **C474's lane 2 line:** after F1-2h's C474, the band's press passes every open condition of a key (not one per key), so the second
+  lender's condition is marked asked too; unit and e2e (two lenders, one item: one card, both conditions asked).
+- **C475 (test-only, from Merge F1-10):** `tests/e2e/funding-portal.spec.ts:367` writes a revocation at `now() - interval '2 hours'` and
+  expects "Stopped on" today's Chicago date, so it fails whenever it runs between 06:00Z and 08:00Z (the page is right). Compute the
+  expected date from the written timestamp in the client's zone, or write the revocation at a fixed time inside today's Chicago day.
