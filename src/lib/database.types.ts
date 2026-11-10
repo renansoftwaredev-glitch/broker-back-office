@@ -4129,14 +4129,14 @@ isOneToOne: false
                   ]
                 },"submission_stips": {
                   Row: {
-                    "client_id": number,"created_at": string,"due_on": string | null,"id": number,"item_key": string | null,"phase": string,"requested_on": string,"status": string,"submission_id": number,"title": string,"updated_at": string
+                    "client_id": number,"created_at": string,"due_on": string | null,"id": number,"item_key": string | null,"phase": string,"requested_on": string,"shared_request_id": number | null,"status": string,"submission_id": number,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"item_key"?: string | null,"phase"?: string,"requested_on"?: string,"status"?: string,"submission_id": number,"title": string,"updated_at"?: string
+                    "client_id": number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"item_key"?: string | null,"phase"?: string,"requested_on"?: string,"shared_request_id"?: number | null,"status"?: string,"submission_id": number,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"item_key"?: string | null,"phase"?: string,"requested_on"?: string,"status"?: string,"submission_id"?: number,"title"?: string,"updated_at"?: string
+                    "client_id"?: number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"item_key"?: string | null,"phase"?: string,"requested_on"?: string,"shared_request_id"?: number | null,"status"?: string,"submission_id"?: number,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {

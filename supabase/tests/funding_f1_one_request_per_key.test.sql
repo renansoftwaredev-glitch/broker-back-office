@@ -33,7 +33,7 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
 insert into lenders (client_id, name, class, status) select c.id, v.n, 'term', 'active' from clients c, (values ('Harbor'), ('Bayview')) v (n);
 insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
   select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l;
--- each deal's conditions: "<deal>:<lender>:<what>", keyed as given (null: a title-only condition)
+-- each deal's conditions: "<deal>:<lender>:<what>", keyed as given (null: a title-only condition; a condition never holds 'other')
 insert into submission_stips (client_id, submission_id, title, item_key, status)
   select u.client_id, u.id, o.name || ':' || l.name || ':' || v.t, v.k, 'requested'
   from submissions u join opportunities o on o.id = u.opportunity_id join lenders l on l.id = u.lender_id
