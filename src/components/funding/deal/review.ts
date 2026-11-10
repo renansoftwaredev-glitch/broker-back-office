@@ -5,6 +5,7 @@
 import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): this file is the server view's only
 import { dayWords } from "@/lib/format";
 import { cap, money } from "@/lib/funding/headline";
+import { figuresWaitingFrom } from "@/lib/funding/hq";
 import { type FigureKey, type Proposal, pageRanges, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
 import { localDate } from "@/lib/time";
 
@@ -12,9 +13,9 @@ export type ReadRow = { id: number; vault_document_id: number; status: string; e
 export type FlagRow = { read_id: number; kind: string; page: number | null; detail: string };
 // read_ids: the reads saved on the deal when the number was confirmed (statement_figure_confirm)
 export type ConfirmRow = { key: string; value: number; corrected: boolean; note: string | null; confirmed_by: string | null; confirmed_at: string; read_ids: number[] };
-// recheck (Task F1-10, M2): a corrected number whose reads cannot be rebuilt (one was read again since), so nobody can tell whether its
-// proposal moved: it asks for a look in words that are true, never "Changed"
-export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "changed"; words: string } | { kind: "recheck"; words: string } | { kind: "none" };
+// recheck (Task F1-10 fix round 1, EN745, I2, I3): a statement was read or removed since the number was confirmed, so it waits for a person
+// (Funding HQ's rule); the value confirmed then stays, `now` is what the statements give now (null: no number)
+export type NumberState = { kind: "confirmed"; words: string } | { kind: "check" } | { kind: "recheck"; words: string; now: string | null } | { kind: "none" };
 // kept: the confirmed value and its note, for Confirm again (Task F1-10, N4, M2); null while nothing is confirmed
 export type ReviewNumber = {
   key: FigureKey;
@@ -134,30 +135,33 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
       ...noText,
     ],
   };
-  // fix round 1 (M2): a number changed only when the reads it rests on changed (a read saved or discarded since, read_ids), and the
-  // proposal moved with them: from the confirmed value, or, for a corrected one, from what the reads behind it proposed then. Task F1-10
-  // (M2's rest): when a read behind a corrected number is gone (Read again), what they proposed then cannot be rebuilt, so the number asks
-  // for a look in true words (recheck), never "Changed" (shortcut: a corrected number read again always asks; upgrade when lane 1 keeps
-  // the proposal at confirm on statement_figures, and say Changed only when it truly differs)
-  const now = i.reads.filter((r) => r.status === "read").map((r) => r.id).sort((a, b) => a - b);
-  const sameReads = (ids: number[]) => ids.length === now.length && [...ids].sort((a, b) => a - b).every((id, n) => id === now[n]);
-  const proposedThen = (key: FigureKey, ids: number[]) => proposeFigures(periods.filter((q) => ids.includes(q.read_id))).figures[key].value;
+  // Task F1-10 fix round 1 (EN745, I2): one rule with Funding HQ's card, lane 1's figuresWaitingFrom over the same rows: a number waits while
+  // its confirmation is older than the deal's newest read saved or discarded, whatever that read changed, so the two pages always agree.
+  // I3: a number back for a check keeps the value confirmed then and says what the statements give now; the panel offers Confirm (the new
+  // number) and Confirm again (the kept one), never a silent stamp of a stale correction. M5: the words are true for a read again and for
+  // a statement only removed.
+  const [waiting] = figuresWaitingFrom(
+    i.reads
+      .filter((r) => r.status === "read" || r.status === "discarded")
+      .map((r) => ({ opportunity_id: 0, name: "", status: r.status, read_at: r.read_at, discarded_at: r.discarded_at })),
+    i.confirmations.map((c) => ({ opportunity_id: 0, confirmed_at: c.confirmed_at })),
+  );
+  const stale = (c: ConfirmRow) => waiting !== undefined && Date.parse(c.confirmed_at) < Date.parse(waiting.since);
   const number = (key: FigureKey, label: string): ReviewNumber => {
     const figure = p.figures[key];
     const proposed = figure.value;
     const c = i.confirmations.find((x) => x.key === key);
-    const moved = c !== undefined && !sameReads(c.read_ids);
-    const recheck = moved && c.corrected && !rebuildable(c.read_ids, i.reads);
-    const changed = moved && !recheck && proposed !== null && proposed !== (c.corrected ? proposedThen(key, c.read_ids) : c.value);
     const state: NumberState =
       c === undefined
         ? proposed === null ? { kind: "none" } : { kind: "check" }
-        : recheck
-          ? { kind: "recheck", words: `A statement behind it was read again since it was corrected on ${day(c.confirmed_at)}` }
-          : changed
-            ? { kind: "changed", words: `Changed since it was confirmed on ${day(c.confirmed_at)} (was ${say(key, c.value)})` }
-            : { kind: "confirmed", words: `Confirmed by ${(c.confirmed_by && i.emails.get(c.confirmed_by)) || "a team member"}, ${day(c.confirmed_at)}${c.corrected ? " · corrected" : ""}` };
-    const shown = state.kind === "confirmed" || state.kind === "recheck" ? c!.value : proposed;
+        : stale(c)
+          ? {
+              kind: "recheck",
+              words: `Statements read or removed since it was ${c.corrected ? "corrected" : "confirmed"} on ${day(c.confirmed_at)}`,
+              now: proposed === null ? null : say(key, proposed),
+            }
+          : { kind: "confirmed", words: `Confirmed by ${(c.confirmed_by && i.emails.get(c.confirmed_by)) || "a team member"}, ${day(c.confirmed_at)}${c.corrected ? " · corrected" : ""}` };
+    const shown = c !== undefined ? c.value : proposed;
     // the source pages, per file and month: "From pages 2–4 of statement-1.pdf, Aug 2026; page 3 of statement-2.pdf, Sep 2026"
     const sources = figure.sources.filter((s) => s.pages.length > 0).map((s) => `${pagesOf(s.pages)} of ${s.file}, ${month(s.month)}`);
     return {

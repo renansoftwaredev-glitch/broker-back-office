@@ -7,19 +7,22 @@ import { localDate } from "@/lib/time";
 import type { VaultClass } from "@/lib/vault/files";
 
 export type BandRequest = { itemKey: string | null; stipId: number | null; status: string; createdAt: string; receivedAt: string | null };
-export type BandStip = { id: number; itemKey: string | null; status: string }; // the deal's stips not cleared
-// What a card's button sends through the Send dialog (§15.2): a lender's condition asked through its stip (stip_ask_client, then its
-// email); a catalogue item through a link that asks for it, then the documents email; an item already asked, the email again (Remind).
+export type BandStip = { id: number; itemKey: string | null; status: string; title?: string }; // the deal's stips not cleared
+// What a card's button sends through the Send dialog (§15.2): a lender's conditions asked through their stips (every open one of the item,
+// across lenders: stips_ask_client, then one email); a catalogue item through a link that asks for it, then the documents email; an item
+// already asked, the email again (Remind).
 export type Ask =
-  | { kind: "stip"; stipId: number }
+  | { kind: "stip"; stipIds: number[]; key: string }
   | { kind: "document"; key: string; title: string; class: VaultClass }
   | { kind: "remind"; template: "documents_missing" | "stip_requested"; key: string };
 // `note`: a line the Send dialog adds (M8: a Remind for a lender's title-only item names every open one on the link)
 export type BandCard = { id: string; title: string; line: string; ask: Ask | null; note: string | null };
 // Fix round 1 (EN729, I3): every catalogue item not asked yet, asked in one press: one link that asks for them all, one approval and one
 // email that counts them ("5 of 5"); never one link and one email chain per item. Task F1-10 (C464): the same for the lenders' conditions
-// not asked yet, in a press of their own (askClientForStips: one link, one approval, one chain that counts them)
-export type AskAll = { documents: { key: string; title: string; class: VaultClass }[]; stips: { id: number; title: string }[] };
+// not asked yet, in a press of their own (askClientForStips: one link, one approval, one chain that counts them). Fix round 1 (EN745, M2):
+// an item's every open condition, across lenders (`ids`), under the item's own key
+export type AskStip = { ids: number[]; key: string; title: string };
+export type AskAll = { documents: { key: string; title: string; class: VaultClass }[]; stips: AskStip[] };
 
 const GIVEN = ["received", "accepted", "done"];
 type LinkRow = { state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
@@ -61,9 +64,9 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     const who = `for ${list(forWhom(item.askedBy))}`;
     const due = item.dueOn ? [`due ${dayWords(item.dueOn)}`] : [];
     const details = item.key === "details"; // never on a staff link (createDocumentLink refuses it): the client gives them on the application
-    // fix round 2 (EN731, N1): a lender's condition with no item key, asked on a link no longer open: its stip is past "requested", so asking
-    // it again is refused (stip_ask_client); staff set it back to Requested first
-    const dead = item.stipId !== null && item.state === "not_asked" && stips.some((s) => s.status !== "requested");
+    // fix round 2 (EN731, N1), then Task F1-10 fix round 1 (EN745): a condition asked only on a link no longer open, with nothing received
+    // (else the item would read received), is asked again by the band's press: F1-2g's stip_ask_client takes it
+    const dead = item.state === "not_asked" && stips.some((s) => s.status === "asked_of_client");
     const state =
       item.state === "received"
         ? `Received ${lastIn ? `${day(lastIn)} ` : ""}· accept it in Documents`
@@ -76,17 +79,18 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
               : dead
                 ? "Asked on a link that is no longer open"
                 : "Not asked yet";
-    const line = details && item.state === "not_asked" ? state : [state, who, ...due, ...(dead ? ["to ask again, set the condition back to Requested in Lenders"] : [])].join(" · ");
+    const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
     const stipItem = item.stipId !== null || stips.length > 0;
-    const toAsk = item.stipId ?? stips.find((s) => s.status === "requested")?.id ?? null;
+    // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link)
+    const toAsk = stips.filter((s) => s.status === "requested" || s.status === "asked_of_client").map((s) => s.id);
     const known = isItemKey(item.key) ? itemOf(item.key) : null;
     const ask: Ask | null =
-      !i.canAsk || item.state === "received" || dead
+      !i.canAsk || item.state === "received"
         ? null
         : item.state === "asked" || item.state === "replace"
           ? { kind: "remind", template: stipItem ? "stip_requested" : "documents_missing", key: item.key }
-          : toAsk !== null
-            ? { kind: "stip", stipId: toAsk }
+          : toAsk.length > 0
+            ? { kind: "stip", stipIds: toAsk, key: item.key }
             : known?.class // never the identity numbers: they have no class, and a staff link never asks for them
               ? { kind: "document", key: item.key, title: item.title, class: known.class }
               : null;
@@ -95,7 +99,7 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
   });
   // the catalogue items are asked all together (I3), and so are the lenders' conditions (C464): their cards hold no button of their own
   const documents = cards.flatMap((c) => (c.ask?.kind === "document" ? [{ key: c.ask.key, title: c.ask.title, class: c.ask.class }] : []));
-  const stips = cards.flatMap((c) => (c.ask?.kind === "stip" ? [{ id: c.ask.stipId, title: c.title }] : []));
+  const stips = cards.flatMap((c) => (c.ask?.kind === "stip" ? [{ ids: c.ask.stipIds, key: c.ask.key, title: c.title }] : []));
   return {
     heading,
     cards: cards.map((c) => (c.ask?.kind === "document" || c.ask?.kind === "stip" ? { ...c, ask: null } : c)),
@@ -113,6 +117,41 @@ export function askAllLabel(first: string, items: readonly { title: string }[], 
   // a title's first letter in lower case, unless its first word is an abbreviation ("SBA Form 1919")
   const lower = (t: string) => (/^[A-Z]{2,}\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
   return `Ask ${who} for ${only !== null ? lower(only) : `these ${items.length} ${noun}`}`;
+}
+
+// Fix round 1 (EN745, M3): askClientForStips takes at most 20 conditions a press; the items whose conditions fit go now, in order, and the
+// rest stay on the band for the next press
+export const STIPS_PER_PRESS = 20;
+export function stipsBatch(stips: readonly AskStip[]): { batch: AskStip[]; left: number } {
+  const batch: AskStip[] = [];
+  let taken = 0;
+  for (const s of stips) {
+    if (taken + s.ids.length > STIPS_PER_PRESS) break;
+    batch.push(s);
+    taken += s.ids.length;
+  }
+  return { batch, left: stips.length - batch.length };
+}
+
+/** The lenders' press, in words: the item itself, "these 3 lender items", or "the first 20 of these 23 lender items" (M3). */
+export function askStipsLabel(first: string, stips: readonly AskStip[]): string {
+  const { batch, left } = stipsBatch(stips);
+  return left === 0 ? askAllLabel(first, stips, "lender items") : `Ask ${first || "the client"} for the first ${batch.length} of these ${stips.length} lender items`;
+}
+
+/**
+ * The titles the lenders' email lists, as its send fills them (M4, approvedState over client_message_link_items): every condition of the
+ * press's keys still open on the link, the ones asked before first (the link's order), then each condition asked now, one per lender.
+ */
+export function stipsEmail(batch: readonly AskStip[], requests: readonly BandRequest[], stips: readonly BandStip[]): string[] {
+  const now = new Set(batch.flatMap((s) => s.ids));
+  const keys = new Set(batch.map((s) => s.key));
+  const before = requests.flatMap((r) => {
+    const s = r.stipId === null || now.has(r.stipId) ? undefined : stips.find((x) => x.id === r.stipId);
+    const open = (r.status === "needed" || r.status === "replace") && s !== undefined && s.status !== "received" && s.status !== "sent_to_lender";
+    return open && keys.has(r.itemKey ?? "other") ? [s.title ?? ""] : [];
+  });
+  return [...before, ...batch.flatMap((s) => s.ids.map(() => s.title))];
 }
 
 // ---------------------------------------------------------------- Cancel reminders

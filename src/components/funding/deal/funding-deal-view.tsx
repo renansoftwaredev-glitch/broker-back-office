@@ -162,7 +162,7 @@ export function FundingDealView(p: {
     first,
     missing: wanted.missing,
     requests: asked,
-    stips: (x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status })),
+    stips: (x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status, title: t.title })),
     timeZone,
     canAsk: p.hub && p.deal.contactId !== null && p.deal.status === "open",
   });
@@ -383,7 +383,6 @@ export function FundingDealView(p: {
                 cards={statements?.proposed ? reviewed.cards : []}
                 flags={flags}
                 seenAt={seenAt(reader!.reads)}
-                recheck={(statements?.flags ?? 0) > 0}
               />
               <p className="meta">
                 A number can also be typed by hand in{" "}
@@ -629,6 +628,8 @@ export function FundingDealView(p: {
             heading={band.heading}
             cards={band.cards}
             askAll={band.askAll}
+            requests={asked}
+            stips={(x?.stips ?? []).filter((t) => t.status !== "cleared").map((t) => ({ id: t.id, itemKey: t.item_key, status: t.status, title: t.title }))}
             to={contact && p.deal.contactId ? { first, name: contactName(contact), email: contact.email } : null}
             business={p.clientName}
             footer={x?.footer ?? null}

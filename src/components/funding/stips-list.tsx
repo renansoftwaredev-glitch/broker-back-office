@@ -3,35 +3,34 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
-import { LinkShownOnce } from "@/components/funding/link-panel";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { askClientForStip, deleteStip, saveStip } from "@/lib/actions/offers";
+import { deleteStip, saveStip } from "@/lib/actions/offers";
 import { OFFER_WORDS as W, STIP_SET_STATUSES, STIP_STATUS_WORDS, stipWords } from "@/lib/funding/offers";
 import { dayWords } from "@/lib/format";
-import { renderTemplate } from "@/lib/funding/templates";
 
 export type StipRow = { id: number; title: string; requested_on: string; due_on: string | null; status: string; deletable: boolean };
 export type MessageNames = { business: string; firstName: string }; // the client's business name and the contact's first name
 
 // A sent submission's stips (conditions; Funding Task 25, spec §5.6): each with when it was asked, when it is due and its status in words.
-// "Ask the client" puts a stip still only requested on the client's link (a new link, shown once here, when none is open) and adds the
-// message task. Delete is offered only while the database allows it (Task 23 M2: before the client answered).
+// Delete is offered only while the database allows it (Task 23 M2: before the client answered). Task F1-10 fix round 1 (EN745, I1, C464):
+// no condition is asked from here: the deal page's Missing band asks every condition not asked yet in one press (one link, one email
+// chain that counts them), so a condition never starts a chain of its own; the list says so while one waits to be asked.
 export function StipsList({ submissionId, stips, names, open }: { submissionId: number; stips: StipRow[]; names: MessageNames; open: boolean }) {
-  const [made, setMade] = useState<{ path: string; title: string } | null>(null);
   const [status, setStatus] = useState("");
-  const message = (title: string) => (url: string) => renderTemplate("stip_requested", { first_name: names.firstName || "there", business: names.business, stip: title, link: url }).body;
   return (
     <div className="flex flex-col gap-2">
       <h5 className="font-medium">{W.stips}</h5>
-      {made && <LinkShownOnce path={made.path} message={message(made.title)} />}
+      {open && stips.some((s) => s.status === "requested") && (
+        <p className="meta">{`Ask ${names.firstName || "the client"} for these from Missing, at the top of the page: one press asks for every condition not asked yet.`}</p>
+      )}
       {stips.length === 0 ? (
         <p className="meta">{W.stipsEmpty}</p>
       ) : (
         <ul aria-label={W.stips} className="flex flex-col gap-2">
           {stips.map((stip) => (
-            <StipItem key={stip.id} submissionId={submissionId} stip={stip} open={open} onMade={setMade} onDeleted={setStatus} />
+            <StipItem key={stip.id} submissionId={submissionId} stip={stip} open={open} onDeleted={setStatus} />
           ))}
         </ul>
       )}
@@ -47,25 +46,9 @@ export function StipsList({ submissionId, stips, names, open }: { submissionId: 
   );
 }
 
-function StipItem({ submissionId, stip, open, onMade, onDeleted }: {
-  submissionId: number;
-  stip: StipRow;
-  open: boolean;
-  onMade: (made: { path: string; title: string }) => void;
-  onDeleted: (status: string) => void;
-}) {
+function StipItem({ submissionId, stip, open, onDeleted }: { submissionId: number; stip: StipRow; open: boolean; onDeleted: (status: string) => void }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
-  const [status, setStatus] = useState("");
-
-  async function onAsk(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const asked = await submit(() => askClientForStip({ stip_id: stip.id }));
-    if (!asked) return;
-    if (asked.link) onMade({ path: asked.link, title: stip.title });
-    setStatus(asked.unsent ?? W.asked);
-    router.refresh();
-  }
 
   async function onDelete(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,23 +64,12 @@ function StipItem({ submissionId, stip, open, onMade, onDeleted }: {
         <span>{stipWords(stip.status)}</span>
       </div>
       <p className="meta">{[`${W.requestedOn} ${dayWords(stip.requested_on)}`, ...(stip.due_on ? [`${W.dueOn} ${dayWords(stip.due_on)}`] : [])].join(", ")}</p>
-      {open && (
-        <div className="flex flex-wrap items-start gap-3">
-          {stip.status === "requested" && (
-            <form method="post" onSubmit={onAsk}>
-              <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`${W.askClient}: ${stip.title}`}>
-                {W.askClient}
-              </Button>
-            </form>
-          )}
-          {stip.deletable && (
-            <form method="post" onSubmit={onDelete}>
-              <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`${W.deleteStip}: ${stip.title}`}>
-                {W.deleteStip}
-              </Button>
-            </form>
-          )}
-        </div>
+      {open && stip.deletable && (
+        <form method="post" onSubmit={onDelete}>
+          <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`${W.deleteStip}: ${stip.title}`}>
+            {W.deleteStip}
+          </Button>
+        </form>
       )}
       {open && (
         <Collapsible flat title={`${W.changeStip}: ${stip.title}`}>
@@ -105,9 +77,6 @@ function StipItem({ submissionId, stip, open, onMade, onDeleted }: {
         </Collapsible>
       )}
       <FormError id={`stip-${stip.id}-error`} message={error} />
-      <p role="status" className="text-sm">
-        {status}
-      </p>
     </li>
   );
 }
