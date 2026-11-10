@@ -8,8 +8,8 @@ import { linkNotFound, linkReply, linkRoute, saveAnswers, smallBody } from "@/li
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/answers">) {
   if (!smallBody(request, 8192)) return linkNotFound(); // before anything is read or looked up; three owners fit
   const { token } = await params;
-  return linkRoute(createAdminSupabase(), token, "save an application's answers", async (_link, db) => {
-    const saved = await saveAnswers(db, token, await request.json().catch(() => null));
+  return linkRoute(createAdminSupabase(), token, "save an application's answers", async (link, db) => {
+    const saved = await saveAnswers(db, token, await request.json().catch(() => null), link.timeZone); // C469: the client's calendar
     if (saved.ok) return linkReply({ ok: true });
     if (saved.error === "invalid") return linkReply({ error: "invalid", fieldErrors: saved.fieldErrors }, 400);
     if (saved.error === "closed") return linkReply({ error: "closed" }, 409);

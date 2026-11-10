@@ -483,12 +483,14 @@ export function signedApplicationText(document: string[], boxes: { title: string
 
 // The answers of steps 2 and 3, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers.
 // "invalid" with each field's message; "closed" when the link asks for no application, it is signed, the file is closed or the client
-// attested figures that would change (CR021). Nothing here logs an answer.
+// attested figures that would change (CR021). Nothing here logs an answer. Dates are checked on the client's calendar (`timeZone`), as the
+// page checks them, never on UTC's (C469); the zone defaults to UTC for callers that pass none.
 export type AnswersResult = { ok: true } | { ok: false; error: "invalid"; fieldErrors: Record<string, string> } | { ok: false; error: "closed" | "gone" };
-export async function saveAnswers(db: ScopedDb, token: string, input: unknown): Promise<AnswersResult> {
+export async function saveAnswers(db: ScopedDb, token: string, input: unknown, timeZone = "UTC"): Promise<AnswersResult> {
   const step = isRecord(input) ? input.step : undefined;
   const raw = isRecord(input) ? input.answers : null;
-  const parsed = step === 2 ? step2Schema().safeParse(raw) : step === 3 ? step3Schema().safeParse(raw) : null;
+  const today = new Date(`${localDate(new Date(), timeZone)}T12:00:00Z`); // the client's today, as the page takes it (application-steps.tsx)
+  const parsed = step === 2 ? step2Schema(today).safeParse(raw) : step === 3 ? step3Schema(today).safeParse(raw) : null;
   if (!parsed) return { ok: false, error: "invalid", fieldErrors: { step: "Not a step" } };
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};

@@ -3,7 +3,7 @@
 // actions import it, and it touches no database. The hub (Task 22) shows each gap in words and never a score.
 import { plural } from "@/lib/format";
 import { usd } from "@/lib/proposals/figure";
-import { DAY_MS } from "@/lib/time";
+import { DAY_MS, localDate } from "@/lib/time";
 import type { LENDER_CLASS_LABELS } from "./authorizations";
 import directory from "./program-directory.json" with { type: "json" }; // the attribute lets Node and Playwright load it too
 
@@ -77,8 +77,8 @@ function ymd(iso: string): Ymd | null {
 const dayNo = ([y, mo, d]: Ymd) => Date.UTC(y, mo - 1, d) / DAY_MS;
 const https = (url: string | null) => url !== null && /^https:\/\/\S+$/i.test(url.trim());
 
-// ponytail: a timestamp counts on its UTC day, so one sent near midnight in another zone can fall a day either side of the 30-day edge.
-// Upgrade path: pass the client's time zone and count on its local day.
+// `today` is the client's date and `timeZone` its zone: a submission counts on the client's own day (C469: on UTC's, one sent after 6 pm in
+// Chicago fell on tomorrow and was skipped until midnight). The zone defaults to UTC for callers that pass none.
 export function brokerFigures(
   input: {
     formed_on: string | null;
@@ -90,6 +90,7 @@ export function brokerFigures(
     activeLenders: number;
   },
   today: string,
+  timeZone = "UTC",
 ): BrokerFigures {
   const now = ymd(today);
   if (!now) throw new RangeError("brokerFigures needs today as YYYY-MM-DD");
@@ -108,9 +109,11 @@ export function brokerFigures(
     if (back >= 0 && back < 30) funded30dCents += cents;
   }
   const submissions30d = input.submissions.filter(({ submitted_at }) => {
-    const sent = Date.parse(submitted_at);
-    const back = todayNo - Math.floor(sent / DAY_MS);
-    return !Number.isNaN(sent) && back >= 0 && back < 30;
+    const sent = new Date(submitted_at);
+    if (Number.isNaN(sent.getTime())) return false;
+    const day = ymd(localDate(sent, timeZone));
+    const back = day ? todayNo - dayNo(day) : -1;
+    return back >= 0 && back < 30;
   }).length;
   // In date only before its expiry day: a policy can end at 12:01 am on the date it names (M8).
   const expires = input.insurance_expires_on === null ? null : ymd(input.insurance_expires_on);

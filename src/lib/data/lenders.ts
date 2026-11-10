@@ -24,14 +24,15 @@ const BROKER_PROFILE_COLUMNS =
 
 // What the broker profile, its computed figures and the application packs read (Task 22, spec §5.2): the profile row (null before it is
 // first saved), the figures (brokerFigures: computed from records, never typed), the active lenders by name, and the broker's own vault
-// items: numbers with no contact, and broker kit documents on no contact or deal. `today` is the client's local date.
+// items: numbers with no contact, and broker kit documents on no contact or deal. `today` is the client's local date (C469: the client's
+// zone is read here, so a submission counts on the client's own day, whoever calls).
 //  * Funded: won deals whose funding pack fields funded_on and funded_amount (cents) are set, as Mark funded writes them (Task 26),
 //    funded in the last 90 days.
-//  * Submissions: the client's submissions sent (submitted_at) since the start of the UTC day 29 days before today; brokerFigures keeps
-//    the last 30 days (Task 23).
+//  * Submissions: the client's submissions sent (submitted_at) since the start of the UTC day 30 days before today (a client's day 29 days
+//    back starts up to 14 hours before UTC's, east of UTC); brokerFigures keeps the last 30 days on the client's calendar (Task 23, C469).
 export async function loadBroker(db: SupabaseClient<Database>, clientId: number, today: string) {
   const mine = { client_id: clientId };
-  const [profile, funded, active, values, kit, sent] = await Promise.all([
+  const [profile, funded, active, values, kit, sent, zone] = await Promise.all([
     db.from("broker_profiles").select(BROKER_PROFILE_COLUMNS).match(mine).maybeSingle(),
     db
       .from("opportunities")
@@ -47,9 +48,10 @@ export async function loadBroker(db: SupabaseClient<Database>, clientId: number,
       .is("contact_id", null)
       .is("opportunity_id", null)
       .order("id"),
-    db.from("submissions").select("submitted_at").match(mine).gte("submitted_at", `${addDays(today, -29)}T00:00:00Z`),
+    db.from("submissions").select("submitted_at").match(mine).gte("submitted_at", `${addDays(today, -30)}T00:00:00Z`),
+    db.from("clients").select("timezone").eq("id", clientId).maybeSingle(),
   ]);
-  const failed = [profile, funded, active, values, kit, sent].find((result) => result.error);
+  const failed = [profile, funded, active, values, kit, sent, zone].find((result) => result.error);
   if (failed?.error) {
     console.error("could not load the broker profile", { code: failed.error.code }); // the code only: a message can carry row values
     throw new Error("Could not load the broker profile.");
@@ -68,6 +70,7 @@ export async function loadBroker(db: SupabaseClient<Database>, clientId: number,
       activeLenders: active.data?.length ?? 0,
     },
     today,
+    zone.data?.timezone ?? "UTC",
   );
   return {
     profile: p,
