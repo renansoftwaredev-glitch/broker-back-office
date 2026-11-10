@@ -12,7 +12,9 @@ import { StepDots } from "./apply-frame";
 // What the sign route's refusal codes say, in the page's own words (FC32: never the route's text).
 const REFUSED: Record<string, string> = {
   invalid: LINK_COPY.signBoxes,
-  BOXES: LINK_COPY.signBoxAdded, // Task F1-11 part B (M2): the page loads the box by itself, so it never says to open the page again
+  // Task F1-11 part B (M2): the page loads the boxes by itself, so it never says to open the page again; fix round 1 (B4): neutral until the
+  // reload shows whether a box was added (boxesWords)
+  BOXES: LINK_COPY.signBoxesChanged,
   E_RECORDS: LINK_COPY.signERecords,
   NAME: LINK_COPY.signName,
   CLOSED: LINK_COPY.signClosed,
@@ -32,6 +34,9 @@ export function signRefusal(code: string | undefined, message: string): { words:
     reload: code === "CHANGED" || code === "BOXES",
   };
 }
+
+/** Fix round 1 (EN771, B4): after a BOXES reload, "a box was added" only when it added one; else the page changed, read the boxes again. */
+export const boxesWords = (added: readonly string[]): string => (added.length > 0 ? LINK_COPY.signBoxAdded : LINK_COPY.signBoxesChanged);
 
 // Step 5, Review and sign (Task F1-4, funding spec §12, §17.4, §20): "Application for business funding" as a page, with the business and the
 // amount and Review answers; the boxes (each the link's own permission, in its published words, with its scope in words); the one e-records
@@ -90,6 +95,7 @@ export function SignStep({
   function stop(text: string, field: string | null) {
     setResult({ text, error: true });
     setMarked(new Set(field ? [field] : []));
+    setShownBefore(null); // a later refusal says its own words
     if (field) queueMicrotask(() => formRef.current?.querySelector<HTMLElement>(`#${field}`)?.focus());
   }
 
@@ -111,8 +117,9 @@ export function SignStep({
       setBusy(false);
       const refused = signRefusal(answer.code, answer.message);
       if (refused.reload) onChanged();
+      stop(refused.words, refused.field);
       if (answer.code === "BOXES") setShownBefore(new Set(boxes.map((box) => box.requestId)));
-      return stop(refused.words, refused.field);
+      return;
     }
     setResult({ text: LINK_COPY.signDone, error: false });
     router.refresh(); // the application is signed: the server draws the file view
@@ -231,7 +238,7 @@ export function SignStep({
       </div>
       <p className="text-[0.8125rem] text-[oklch(0.45_0.02_262)]">{LINK_COPY.smallPrint}</p>
       <p id="sign-status" role="status" className={result?.error ? "text-sm font-medium text-destructive" : "text-sm font-medium"}>
-        {result?.text}
+        {shownBefore && !waiting ? boxesWords(added) : result?.text}
       </p>
       <div className="flex items-center justify-between gap-3 max-sm:flex-col-reverse max-sm:items-stretch">
         <Button type="button" variant="ghost" onClick={onBack} className="max-sm:h-11">

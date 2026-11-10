@@ -95,7 +95,7 @@ export function FundingDealView(p: {
   next: { id: number; name: string } | null;
   custom: Record<string, unknown>;
   fields: Field[];
-  links: { state: string; document_requests: LinkRequest[] }[];
+  links: { id: number; created_at: string; state: string; document_requests: LinkRequest[] }[];
   grants: (GrantRow & { captured_at: string })[] | null; // null: no vault (never on a funding deal)
   hub: boolean;
   lenders: { id: number; name: string; criteria?: { product: string; required_items: string[] }[] }[];

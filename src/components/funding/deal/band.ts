@@ -6,8 +6,18 @@ import type { WantedItem } from "@/lib/funding/missing";
 import { localDate } from "@/lib/time";
 import type { VaultClass } from "@/lib/vault/files";
 
-// `open`: on a link still open (Task F1-11 part B: the requests an email sent now lists)
-export type BandRequest = { itemKey: string | null; stipId: number | null; status: string; createdAt: string; receivedAt: string | null; open: boolean };
+// `open`: on a link still open (Task F1-11 part B: the requests an email sent now lists); `linkId`, `linkMade`: that link and when it was made
+// (fix round 1, B2: an email reads one link, the newest that asks)
+export type BandRequest = {
+  itemKey: string | null;
+  stipId: number | null;
+  status: string;
+  createdAt: string;
+  receivedAt: string | null;
+  open: boolean;
+  linkId: number;
+  linkMade: string;
+};
 // the deal's stips not cleared; `ended`: its submission ended (submissionEnded): never asked, and the email leaves it out (EN747, N1, N3);
 // `lender`: the lender that asked it, by name (F1-11 part B, M1: the card names a lender whose ask is not on the link)
 export type BandStip = { id: number; itemKey: string | null; status: string; title?: string; ended?: boolean; lender?: string };
@@ -29,7 +39,7 @@ export type AskStip = { ids: number[]; key: string; title: string };
 export type AskAll = { documents: { key: string; title: string; class: VaultClass }[]; stips: AskStip[] };
 
 const GIVEN = ["received", "accepted", "done"];
-type LinkRow = { state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
+type LinkRow = { id: number; created_at: string; state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
 /**
  * The requests the band and missingItems read (fix round 1, EN729, I2): every request of an open link; on a link turned off or expired,
  * only the ones received, accepted or given, which are on the deal wherever they sit. One still waiting there is not asked any more: no
@@ -39,12 +49,19 @@ export const bandRequests = (links: LinkRow[]): BandRequest[] =>
   links.flatMap((l) =>
     l.document_requests
       .filter((q) => l.state === "active" || GIVEN.includes(q.status))
-      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null, open: l.state === "active" })),
+      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null, open: l.state === "active", linkId: l.id, linkMade: l.created_at })),
   );
 
 const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 const waits = (r: BandRequest) => r.status === "needed" || r.status === "replace";
 const SENT = ["received", "sent_to_lender"]; // a condition whose file the client sent: its request no longer waits (client_message_link_items)
+// Fix round 1 (B2): the newest link these requests sit on, as client_message_approve and stip_ask_client order links (made last, then the
+// higher id); null with none
+const newestLink = (requests: readonly BandRequest[]) =>
+  requests.reduce<BandRequest | null>((a, r) => {
+    const [made, was] = [Date.parse(r.linkMade), a === null ? 0 : Date.parse(a.linkMade)];
+    return a === null || made > was || (made === was && r.linkId > a.linkId) ? r : a;
+  }, null)?.linkId ?? null;
 const forWhom = (askedBy: (string | null)[]) => {
   const names = [...new Set(askedBy.map((by) => by ?? "the application"))];
   return names.includes("the application") ? ["the application", ...names.filter((n) => n !== "the application")] : names;
@@ -86,7 +103,7 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     // and (part B, F1-11's review M3) one asked on a link no longer open while no lender's request of the key waits on an open link. By key,
     // not by condition: C474's shared request carries only its first condition's id
     const offLink =
-      item.state === "asked" || item.state === "replace" ? live.filter((s) => s.status === "requested" || (s.status === "asked_of_client" && !asLender.some(waits))) : [];
+      item.state === "asked" || item.state === "replace" ? live.filter((s) => s.status === "requested" || (s.status === "asked_of_client" && !asLender.some(isOpen))) : []; // fix round 1 (B5): open, not raw waits
     // F1-11's review M1: the card names as asked only those whose ask is on the link, and says which lender's is not yet
     const named = (pick: (s: BandStip) => boolean) => [...new Set(offLink.filter(pick).map((s) => s.lender ?? "a lender"))];
     const notYet = named((s) => s.status === "requested");
@@ -119,7 +136,10 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
     // catalogue request of it waits there, key by key as client_message_approve sends it (F1-2j fix round 2); with the values the send
     // fills from the link's requests (approvedState): the documents email counts them, the stip email names the lenders' still open
     const template = asLender.some(isOpen) ? "stip_requested" : onLink.some((r) => r.stipId === null && isOpen(r)) ? "documents_missing" : stipItem ? "stip_requested" : "documents_missing";
-    const listed = template === "stip_requested" ? asLender : onLink;
+    // fix round 1 (B2): the approval sends on one link, the newest open link that asks the key under the template, and the send reads it alone
+    const asks = template === "stip_requested" ? asLender : onLink;
+    const link = newestLink(asks);
+    const listed = asks.filter((r) => r.linkId === link);
     const waiting = listed.filter(isOpen);
     const values: Record<string, string> =
       listed.length === 0
@@ -193,13 +213,18 @@ export function askStipsLabel(first: string, stips: readonly AskStip[]): string 
 export function stipsEmail(batch: readonly AskStip[], requests: readonly BandRequest[], stips: readonly BandStip[]): string[] {
   const now = new Set(batch.flatMap((s) => s.ids));
   const keys = new Set(batch.map((s) => s.key));
+  const link = newestLink(requests.filter((r) => r.open)); // fix round 1 (B2): the press goes to the newest open link, and the email reads it alone
   const before = requests.flatMap((r) => {
+    if (r.linkId !== link) return [];
     const s = r.stipId === null || now.has(r.stipId) ? undefined : stips.find((x) => x.id === r.stipId && !x.ended); // N3: as the send
     const open = (r.status === "needed" || r.status === "replace") && s !== undefined && s.status !== "received" && s.status !== "sent_to_lender";
     return open && keys.has(r.itemKey ?? "other") ? [{ key: r.itemKey ?? "other", title: s.title ?? "" }] : [];
   });
   const open = new Set(before.map((b) => b.key));
-  return [...before.map((b) => b.title), ...batch.filter((s) => s.key === "other" || !open.has(s.key)).map((s) => s.title)];
+  // fix round 1 (B1): each item asked now by the title its request will carry: stip_ask_client writes the first condition's own title (the
+  // others of the key share that request), never the card's
+  const title = (s: AskStip) => stips.find((x) => x.id === s.ids[0])?.title ?? s.title;
+  return [...before.map((b) => b.title), ...batch.filter((s) => s.key === "other" || !open.has(s.key)).map(title)];
 }
 
 // ---------------------------------------------------------------- Cancel reminders

@@ -284,6 +284,7 @@ export function feeLine(fee: OfferFee | undefined, timeZone: string): string | n
   if (!fee) return null;
   if (!fee.billed) return NO_FEE[fee.reason];
   const { cents, bp, basis, agreedAt } = fee.terms;
+  if (cents === 0 || bp === 0) return LINK_COPY.feeNone; // fix round 1 (B3): a fee agreed as 0% or $0 is no fee, never "about $0 ... billed"
   const of = basis === "funded_amount" ? LINK_COPY.feeOfFunded : LINK_COPY.feeOfNet; // the fee line's own default is the net disbursed
   const terms = cents !== null ? money(cents) : bp !== null ? `${bp / 100}% ${of}` : null;
   if (terms === null) return null;

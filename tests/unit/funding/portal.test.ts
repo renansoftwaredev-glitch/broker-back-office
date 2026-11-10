@@ -527,7 +527,7 @@ describe("feeLine: the fee on an offer card (C477)", () => {
     ];
     for (const line of lines) {
       expect(claimProblems(line!), line!).toEqual([]);
-      expect(line!.toLowerCase(), line!).not.toMatch(/commission|fee line|agreement|points?\b/);
+      expect(line!.toLowerCase(), line!).not.toMatch(/commission|fee line|lender's agreement|agreement with|points?\b/); // B7's words name no lender's
     }
   });
 });

@@ -103,7 +103,7 @@ export const LINK_COPY = {
   feeAgreed: "Our fee, as you agreed on {date}: {terms}, billed after your funds arrive.",
   feeAbout: "about {fee} if {amount} is funded",
   feeNone: "No fee from us on this offer.",
-  feeNoneAgreed: "No fee from us on this offer: you have not agreed to a fee.",
+  feeNoneAgreed: "No fee from us on this offer: there is no fee agreement between us.", // fix round 1 (B7): no consent, or one withdrawn
   feeNoneSba: "No fee from us on this offer: it is SBA financing.",
   feeNoneCard: "No fee from us on this offer: it is a credit card.",
   feeNoneLender: "No fee from us on this offer: we charge no fee on this lender's offers.",
@@ -316,6 +316,8 @@ export const LINK_COPY = {
   signBoxes: "Tick each box to sign and send.",
   // Task F1-11 part B (F1-11's review M2): the route refused a box the page did not show; the page loads it by itself and points to it
   signBoxAdded: "A box was added to this page. Read it and tick it, then sign.",
+  // fix round 1 (EN771, B4): until the page has loaded again, and when nothing was added (a box it cannot complete, or a ticked box gone)
+  signBoxesChanged: "This page changed. Read the boxes again and tick each one, then sign.",
   signERecords: "Tick the box to agree to use electronic records and signatures for this application.",
   signName: "Type your full name, 200 characters or fewer.",
   signClosed: "This application can no longer be signed here. Your funding specialist can help.",
