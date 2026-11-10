@@ -17,6 +17,7 @@ const REFUSED: Record<string, string> = {
   NAME: LINK_COPY.signName,
   CLOSED: LINK_COPY.signClosed,
   SIGNED: LINK_COPY.signSigned,
+  CHANGED: LINK_COPY.signChanged, // C472
 };
 const CONTROL = /\p{Cc}/u;
 
@@ -27,7 +28,8 @@ const CONTROL = /\p{Cc}/u;
 // send, which posts to /d/<token>/sign (lane 1). Signed, the server draws the page again as the file. Task F1-10 (C460): Review answers holds
 // the application's own words as its PDF prints them (owners and shares, identity numbers as their last 4, the certification), the lines the
 // sign route keeps with the signature, and the certification stands by the signature; while the page reloads them (`waiting`), Sign and send
-// waits, so no one signs words the page did not show.
+// waits, so no one signs words the page did not show. Task F1-8 (C472): the form carries `shown`, the hash page.tsx made of exactly the lines
+// it renders here, posted with Sign and send; the route refuses a page whose lines changed since (409 CHANGED), and `onChanged` loads them again.
 export function SignStep({
   titleRef,
   heading,
@@ -36,8 +38,10 @@ export function SignStep({
   boxes,
   disclosure,
   today,
+  shown,
   waiting = false,
   onBack,
+  onChanged,
 }: {
   titleRef: Ref<HTMLHeadingElement>;
   heading: string; // "Brightline Plumbing LLC · $60,000"
@@ -46,8 +50,10 @@ export function SignStep({
   boxes: LinkAuthorization[];
   disclosure: readonly string[];
   today: string;
+  shown: string; // shownHash(document, disclosure), made on the server (C472)
   waiting?: boolean; // the page is loading the application's words again
   onBack: () => void;
+  onChanged: () => void; // the route said the page's lines changed: load them again
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -74,9 +80,10 @@ export function SignStep({
     setBusy(true);
     setMarked(new Set());
     setResult(null);
-    const answer = await post("/sign", { requestIds: ticked, eRecords: true, name }, LINK_COPY.signFailed);
+    const answer = await post("/sign", { requestIds: ticked, eRecords: true, name, shown: String(data.get("shown")) }, LINK_COPY.signFailed);
     if (!answer.ok) {
       setBusy(false);
+      if (answer.code === "CHANGED") onChanged();
       const words = (answer.code && REFUSED[answer.code]) || answer.message;
       return stop(words, answer.code === "E_RECORDS" ? "sign-erecords" : answer.code === "NAME" ? "sign-name" : null);
     }
@@ -95,6 +102,7 @@ export function SignStep({
       className="flex min-w-0 flex-col gap-5 rounded-sm bg-white p-8 text-[oklch(0.205_0.032_262)] shadow-[0_2px_4px_oklch(0.205_0.032_262/0.06),0_18px_36px_-14px_oklch(0.205_0.032_262/0.22)] max-md:p-5"
     >
       <StepDots current={5} />
+      <input type="hidden" name="shown" value={shown} />
       <div className="flex flex-col gap-2 border-b border-current pb-3">
         <h2 id="apply-step-title" ref={titleRef} tabIndex={-1} className="font-heading text-[1.625rem] leading-8 font-medium">
           {LINK_COPY.signTitle}

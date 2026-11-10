@@ -307,6 +307,7 @@ export const LINK_COPY = {
   signClosed: "This application can no longer be signed here. Your funding specialist can help.",
   signSigned: "You already signed this application.",
   signFailed: "Your application was not sent. Please try again.",
+  signChanged: "This page changed. Check the application again, then sign.", // C472: the page loads its lines again by itself
   signDone: "Signed and sent. Thank you.",
   answersClosed: "This application can no longer be changed here. Your funding specialist can help.",
   answersFailed: "Your answers were not saved. Please try again.",

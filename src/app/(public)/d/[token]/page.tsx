@@ -8,7 +8,7 @@ import { LinkPage } from "@/components/funding/link-page";
 import type { OnRecordChoices } from "@/components/funding/portal-footer";
 import { FileHero, WhatYouSigned } from "@/components/funding/portal-file";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
-import { composeApplication } from "@/lib/funding/application-server";
+import { composeApplication, shownHash } from "@/lib/funding/application-server";
 import { intakePage } from "@/lib/funding/intake-server";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -29,7 +29,8 @@ import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 // unfinished on an open funding file, the page is its steps 2 to 5 (§11, §17.4), with the boxes held from step 1 (C419), §11.3's summary for
 // the notes, the permissions signed with it, and exactly the disclosure signing's consent hashes (C425); the footer's preferences show the
 // held boxes on every page. Task F1-10: step 5 shows the application's own words as its PDF prints them, the lines the sign route keeps (C460);
-// What you signed says when a permission stopped (C440) and shows the application's kept text (C441).
+// What you signed says when a permission stopped (C440) and shows the application's kept text (C441). Task F1-8 (C472): step 5 posts the hash
+// of the very lines it renders, so the sign route refuses a signature over lines that changed after the page loaded.
 const resolve = cache((token: string) => resolveDocumentLink(createAdminSupabase(), token)); // one lookup for the metadata and the page
 
 export async function generateMetadata({ params }: PageProps<"/d/[token]">): Promise<Metadata> {
@@ -74,6 +75,8 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       // a deal or applicant no longer there: no words to show, and the sign route answers that it can no longer be signed here (EN674 M7)
       link.opportunityId === null ? null : composeApplication(db, link.opportunityId, link.business).catch((caught: unknown) => ((caught as { code?: unknown })?.code === "NOT_FOUND" ? null : Promise.reject(caught))),
     ]);
+    const document = application?.text ?? [];
+    const disclosure = (await portalDisclosure(db, link.business)).lines; // C448 (EN724): the lines the portal's sign route records (version 3)
     return (
       <ApplicationSteps
         business={link.business}
@@ -86,11 +89,12 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         helpers={Object.fromEntries(portal.items.map((i) => [i.requestId, i.itemKey && i.itemKey !== "other" && isItemKey(i.itemKey) ? itemOf(i.itemKey).helper : null]))}
         details={portal.details}
         boxes={view.authorizations.filter((box) => SIGN_BOXES.includes(box.kind))}
-        disclosure={(await portalDisclosure(db, link.business)).lines} // C448 (EN724): the lines the portal's sign route records (version 3)
-        document={application?.text ?? []}
+        disclosure={disclosure}
+        document={document}
         certification={CERTIFICATION}
         today={portalDate(now.toISOString(), link.timeZone, true)}
         todayIso={localDate(now, link.timeZone)}
+        shown={shownHash(document, disclosure)}
         footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices, canClose: common.canClose }}
       />
     );

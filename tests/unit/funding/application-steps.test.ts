@@ -208,7 +208,7 @@ describe("step 5, Review and sign: a page to sign", () => {
     const step = renderToStaticMarkup(
       createElement(SignStep, { titleRef: null, heading: "", document: DOCUMENT, certification: CERTIFICATION, boxes: [], disclosure: DISCLOSURE, today: "Nov 8, 2026", shown, onBack: () => {}, onChanged: () => {} }),
     );
-    expect(step).toMatch(new RegExp(`<form[^>]*>(?:(?!</form>)[\s\S])*<input type="hidden" name="shown" value="${shown}"/>`));
+    expect(step).toMatch(/<form[^>]*>(?:(?!<\/form>)[\s\S])*<input type="hidden" name="shown" value="(?:3f){32}"\/>/);
     expect(render({ startAt: 5, shown })).toContain(`<input type="hidden" name="shown" value="${shown}"/>`);
     expect(LINK_COPY.signChanged).toBe("This page changed. Check the application again, then sign.");
     expect(claimProblems(LINK_COPY.signChanged)).toEqual([]);

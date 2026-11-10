@@ -71,6 +71,7 @@ export type ApplicationStepsProps = {
   certification: string; // the application's certification, shown again by the signature (C460)
   today: string; // "Nov 8, 2026" in the client's zone
   todayIso: string;
+  shown: string; // C472: the hash of `document` and `disclosure` as shown, posted with Sign and send
   footer: { line: string | null; privacyUrl: string | null; preferences: OnRecordChoices; canClose: boolean };
 };
 
@@ -349,8 +350,10 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
           boxes={p.boxes}
           disclosure={p.disclosure}
           today={p.today}
+          shown={p.shown}
           waiting={reloading}
           onBack={() => go(4)}
+          onChanged={() => reload(() => router.refresh())}
         />
       )}
       <PortalFooter
