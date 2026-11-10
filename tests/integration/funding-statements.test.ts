@@ -289,10 +289,12 @@ test("confirm works the proposal out on the server: the browser's corrected flag
   const browser = { corrected: true, proposed: 1 } as object; // what a tampered page might add
   expect(await confirmStatementFigure({ opportunity_id: dealId, key: "avg_monthly_deposits", value: proposal, note: "", seen_at: new Date().toISOString(), ...browser })).toEqual({ ok: true, data: { confirmed: true } });
   expect(await confirmStatementFigure({ opportunity_id: dealId, key: "nsfs_90d", value: 4, note: "Two more on page 3", seen_at: new Date().toISOString(), ...browser })).toEqual({ ok: true, data: { confirmed: true } });
-  const figures = ok(await admin.from("statement_figures").select("key, value, corrected, note").eq("opportunity_id", dealId).order("key"), "read the figures");
+  // C471 (Task F1-2h): each confirmation keeps the proposal it was made against, the server's, never the browser's
+  const nsfs = proposeFigures(await dealPeriods(admin, dealId)).figures.nsfs_90d.value;
+  const figures = ok(await admin.from("statement_figures").select("key, value, corrected, note, proposed").eq("opportunity_id", dealId).order("key"), "read the figures");
   expect(figures).toEqual([
-    { key: "avg_monthly_deposits", value: proposal, corrected: false, note: null },
-    { key: "nsfs_90d", value: 4, corrected: true, note: "Two more on page 3" },
+    { key: "avg_monthly_deposits", value: proposal, corrected: false, note: null, proposed: proposal },
+    { key: "nsfs_90d", value: 4, corrected: true, note: "Two more on page 3", proposed: nsfs },
   ]);
   const audits = ok(await admin.from("audit_log").select("after").eq("action", "statement.figure_confirmed").eq("object_id", String(dealId)).order("id"), "read the audit");
   expect(audits.map((a) => (a.after as { proposed: number }).proposed)).toEqual([proposal, proposeFigures(await dealPeriods(admin, dealId)).figures.nsfs_90d.value]);
