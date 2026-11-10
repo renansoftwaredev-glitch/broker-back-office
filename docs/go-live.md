@@ -477,7 +477,6 @@ Each job is listed once, `active` = `true`:
 | `signing-stuck` | `47 * * * *` | A signing email stuck in sending for 15 minutes shows as unknown on its request |
 | `signing-written-sweep` | `11 4 * * *` | Earlier versions of written templates that no request uses leave the vault; their files go at the next `vault-dispose` |
 | `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows |
-| `state-deadlines` | `7 * * * *` | Funding clients' state filing deadlines: makes the task and alerts the owners |
 | `statement-worker` | `* * * * *` | Reads the bank statements a person asked to read, one file a run, only while a read is due (section 3; Task F1-3b) |
 | `subscription-reminders` | `17 * * * *` | Starts the "Subscription charge upcoming" workflows 3 days before a subscription's next charge |
 | `sync-worker` | `* * * * *` | The GoHighLevel sync |
@@ -485,7 +484,7 @@ Each job is listed once, `active` = `true`:
 | `vault-orphans` | `5 4 * * *` | Lists vault files whose client no longer exists, for `vault-dispose` to remove |
 | `workflow-purge` | `27 3 * * *` | Empties the workflows' Deleted after 90 days |
 
-`tests/unit/docs/go-live-lists.test.ts` checks this table against the migrations (every `cron.schedule`, the newest per name), so a release that adds, renames or reschedules a job fails `npm test` until its row is here. Right after a deploy that adds an hourly job (for example `state-deadlines`), Health (h) may flag that job once as late, until its first run within the hour; it clears by itself. The next day, check that each job's last run succeeded:
+`tests/unit/docs/go-live-lists.test.ts` checks this table against the migrations (every `cron.schedule`, the newest per name), so a release that adds, renames or reschedules a job fails `npm test` until its row is here. Right after a deploy that adds an hourly job (for example `invoice-overdue-sweep`), Health (h) may flag that job once as late, until its first run within the hour; it clears by itself. The next day, check that each job's last run succeeded:
 
 ```sql
 select distinct on (j.jobname) j.jobname, d.status, d.start_time, d.return_message

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(22);
+select plan(23);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -172,6 +172,11 @@ select is((select array_agg(n order by n) from jsonb_array_elements(pg_temp.numb
   null, 'Main: no commission rate or amount, no fee line, and no other client''s or contact''s fee is anywhere in the view');
 select ok(pg_temp.view('Main')::text !~* 'commission|expected|clawback|payout|fee_line|amount_cents', '... nor any key of them');
 select is(public.link_portal_view(pg_temp.c('A'), sha256(convert_to('fees-Other', 'UTF8'))), null, 'B''s token read as A''s client finds no link');
+reset role;
+-- offers are the lender hub's (PL17): on a plan without it the portal shows none, so it gives no offer facts either
+update client_plans set internal = false, plan_key = 'starter', addons = '{}' where client_id = pg_temp.c('A');
+set local role service_role;
+select is(pg_temp.view('Main') -> 'offer_fees', '[]'::jsonb, 'Main without the lender hub: no offer facts');
 reset role;
 
 select is((select p.prosecdef::text || ':' || coalesce(array_to_string(p.proconfig, ','), '') from pg_proc p

@@ -20,7 +20,8 @@ const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntr
 // the boxes the applicant ticks with the signature (§12): data sharing (the class grant), the soft credit check, and Trifecta's fee once
 // staff set it (FX-0's text); each is the link's own authorization request, recorded through link_authorize as the authorizations route does
 const BOXES = ["data_sharing", "credit_pull", "fee_terms"];
-// `shown` (C472): the hash of the lines the page showed (shownHash); optional until the page posts it (lane 2, F1-8), then checked
+// `shown` (C472): the hash of the lines the page showed (shownHash). Required (Task F1-2j, C478), but left optional here so that a post
+// without it (a page loaded before the check) is told "This page changed" (CHANGED, below), never that its input was refused
 const input = z.object({
   requestIds: z.array(z.int().positive()).max(LINK_MAX_ITEMS),
   eRecords: z.unknown().optional(),
@@ -49,8 +50,8 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 // true, name }. The body cap and the link as the other /d/ routes; an Origin of another site is refused (the page's own posts send
 // "Origin: null" under its no-referrer policy, or none). Every check comes before any write, so a refusal changes nothing (no request, no
 // document, no token): the boxes, the e-records box (signing's own consent to the portal's own disclosure, PORTAL_DISCLOSURE_VERSION since
-// Task F1-2f's C448, the one e-records record), the name; then (C472) the hash of the lines the page showed, when it posts one: the
-// application's and the disclosure's, built again here, or "This page changed"; then
+// Task F1-2f's C448, the one e-records record), the name; then (C472) the hash of the lines the page showed: the
+// application's and the disclosure's, built again here, or "This page changed" (also when the page posted none, C478); then
 // link_application_sign without a document (hash first: an unsigned request of the same answers is reused, else the document is begun,
 // sealed and stored, then the request made, with no invite email). Then the exact text step 5 showed, kept with the request (Task F1-2f,
 // C441: link_application_text), then the permissions through link_authorize, a signer token the server
@@ -93,7 +94,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (!doc) return refuse("CLOSED", 409);
     // C472: what the page showed is what is signed: the application's lines and the disclosure, built again here, before anything is written
     const disclosure = await portalDisclosure(db, link.business);
-    if (parsed.data.shown !== undefined && parsed.data.shown !== shownHash(doc.text, disclosure.lines)) return refuse("CHANGED", 409);
+    if (parsed.data.shown !== shownHash(doc.text, disclosure.lines)) return refuse("CHANGED", 409);
     const sign = (documentId: number | null) =>
       db.rpc("link_application_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(doc.sha256), p_page_count: doc.pages });
     let answer = await sign(null);

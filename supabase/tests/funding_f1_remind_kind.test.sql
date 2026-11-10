@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(10);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -19,7 +19,8 @@ end $$;
 -- Fixtures (superuser; rolled back at the end): client A (funding, an internal plan: the lender hub); S = staff on A with the vault grant.
 -- Each deal's applicant has a company with one more owner (a 50% share) and one link (token "kind-<deal>") asking for the catalogue's
 -- photo ID. CoOwner: the applicant's ID accepted (so F1-2i adds "Photo ID, owner 2 of 2", needed), then Harbor asks a photo ID condition,
--- Requested (not asked on the link). Asked: the same, but Harbor's condition is asked on the link as a lender's item.
+-- Requested (not asked on the link). Asked: the same, but Harbor's condition is asked on the link as a lender's item. Solo: one owner only,
+-- so the accepted photo ID asks nothing more, and Harbor's condition is Requested.
 insert into auth.users (id) values ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-4444-4444-444444444444', 'staff' from agencies;
@@ -82,10 +83,11 @@ create function pg_temp.items(p_name text) returns text language sql as $$
 $$;
 grant execute on all functions in schema pg_temp to authenticated, service_role;
 
-select pg_temp.deal(d) from unnest(array['CoOwner', 'Asked']) d;
-select pg_temp.upload(pg_temp.req(d, 'A photo ID for each owner')) from unnest(array['CoOwner', 'Asked']) d;
+select pg_temp.deal(d) from unnest(array['CoOwner', 'Asked', 'Solo']) d;
+delete from contacts where first_name = 'SoloOwner';
+select pg_temp.upload(pg_temp.req(d, 'A photo ID for each owner')) from unnest(array['CoOwner', 'Asked', 'Solo']) d;
 select pg_temp.as_s();
-select public.document_request_review(pg_temp.req(d, 'A photo ID for each owner'), 'accepted', null) from unnest(array['CoOwner', 'Asked']) d;
+select public.document_request_review(pg_temp.req(d, 'A photo ID for each owner'), 'accepted', null) from unnest(array['CoOwner', 'Asked', 'Solo']) d;
 reset role;
 insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
   select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l;
@@ -126,6 +128,9 @@ select pg_temp.as_s();
 select throws_ok($$select pg_temp.remind('none', 'CoOwner', 'voided_check')$$, 'FN010',
   'No open link of this deal asks for these items. Ask for them on the client''s link first.',
   'a key no link of the deal asks is still refused with FN010');
+select throws_ok($$select pg_temp.remind('solo', 'Solo')$$, 'FN010',
+  'No open link of this deal asks for these items. Ask for them on the client''s link first.',
+  'Solo: with nothing open on the link for the key, the lender''s Requested condition still needs asking (FN010), not "we already have everything"');
 reset role;
 
 select * from finish();
