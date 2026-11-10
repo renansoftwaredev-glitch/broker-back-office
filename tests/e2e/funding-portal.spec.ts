@@ -373,14 +373,16 @@ test.describe.serial("the client's funding file", () => {
     await expect(sharing(page)).toHaveCount(1);
     await expect(sharing(page)).not.toContainText("Stopped");
     await page.context().close();
-    // staff stop sharing (a revocation naming the grant, as the consent card's Stop sharing writes it)
-    localQuery(
+    // staff stop sharing (a revocation naming the grant, as the consent card's Stop sharing writes it). Task F1-8 (C475): the day expected is
+    // the written time's day in the client's zone (2 hours back is yesterday in Chicago between 06:00Z and 08:00Z)
+    const [stopped] = localQuery<{ ms: number }>(
       `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, status, revokes_id, captured_at, note)
        select client_id, contact_id, opportunity_id, kind, 'revoked', id, now() - interval '2 hours', 'E2E stop' from public.authorizations
-       where contact_id = ${link.contactId} and kind = 'data_sharing' and status = 'granted' returning id`,
+       where contact_id = ${link.contactId} and kind = 'data_sharing' and status = 'granted' returning (extract(epoch from captured_at) * 1000)::bigint as ms`,
     );
+    const stoppedOn = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" }).format(new Date(Number(stopped!.ms)));
     page = await open(browser, link.token, 1440);
-    await expect(sharing(page)).toContainText(`Stopped on ${today()}, ${new Date().getFullYear()}`);
+    await expect(sharing(page)).toContainText(`Stopped on ${stoppedOn}`);
     await expect(page.getByRole("region", { name: LINK_COPY.signedTitle })).not.toContainText(/in force/i);
     await sharing(page).locator("summary", { hasText: LINK_COPY.view }).click();
     await expect(sharing(page)).toContainText(LINK_TEXTS.data_sharing.body); // the words agreed stay there to read
