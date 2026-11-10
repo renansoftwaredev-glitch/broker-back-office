@@ -476,7 +476,7 @@ async function seedFunding(db: Db, owner: DemoUser, plan: DemoClient, ids: Seede
   const mine = { client_id: clientId };
 
   // The program directory, as the lender page's reload adds it (real public programs, status prospect). Task F1-8: no state rules are loaded
-  // (Renan 2026-11-07: no state rules, warnings or registration tracker), so no state deadline shows on Funding HQ; every offer of the demo
+  // (Renan 2026-11-07: no state rules, warnings or registration tracker; EN757: no state deadline shows on either HQ); every offer of the demo
   // is published with the lender's disclosure, which needs none.
   const directory = await addLenderDirectory(owner.session, clientId);
   if (directory.error) throw new Error(`Could not load the program directory: ${directory.error.message ?? directory.error.code}`);
@@ -886,11 +886,11 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, 
       `mark ${plan.deals[h.deal]!.name} funded`,
     ) as { commission?: string };
     if (marked.commission !== "created") throw new Error(`Mark funded made no commission for ${plan.deals[h.deal]!.name}: ${JSON.stringify(marked)}`);
-    // Mark funded closes the deal and logs its move to Funded now; the file funded on its own day, so both are put on that day
-    const fundedAt = `${h.fundedOn}T16:00:00Z`;
+    // Mark funded closes the deal and logs its move to Funded now; the file funded on its own day, so both are put on that day (C483: at
+    // 11:00, or now when the file funds today and it is not 11:00 yet)
     localSql(
-      `with o as (update public.opportunities set closed_at = '${fundedAt}' where client_id = ${clientId} and id = ${dealId} returning id)
-       update public.activities a set created_at = '${fundedAt}' from o
+      `with o as (update public.opportunities set closed_at = ${sqlText(h.fundedAt)}::timestamptz where client_id = ${clientId} and id = ${dealId} returning id)
+       update public.activities a set created_at = ${sqlText(h.fundedAt)}::timestamptz from o
        where a.client_id = ${clientId} and a.opportunity_id = o.id and a.type = 'stage_change' and a.created_at > now() - interval '10 minutes' returning a.id`,
     );
     const commission = must(await owner.session.from("commissions").select("id").eq("opportunity_id", dealId).single(), "find the commission");

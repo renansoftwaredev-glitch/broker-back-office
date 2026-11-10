@@ -217,6 +217,7 @@ export type DemoDesk = {
   history: {
     deal: number;
     fundedOn: string;
+    fundedAt: string; // Task F1-11 (C483): the close and the move to Funded, 11:00 on the funding day, never after now
     cents: number;
     agreedAt: string;
     sentAt: string;
@@ -1117,6 +1118,7 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
       return {
         deal: deal(h.label),
         fundedOn,
+        fundedAt: iso(Math.min(at, clock.now)),
         cents: h.dollars * 100,
         agreedAt: iso(at - 14 * DAY),
         sentAt: iso(at - 12 * DAY),

@@ -9,29 +9,24 @@ import { HqOutreach } from "@/components/hq-outreach";
 import { HqNumbers, HqTable } from "@/components/hq-panels";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
-import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
-import { deadlineLine } from "@/lib/funding/deadlines";
+import { getMemberRoles } from "@/lib/data/load";
 import { loadAgencyChecklist } from "@/lib/home/load";
 import { needsYou } from "@/lib/hq/attention";
 import { loadHealth } from "@/lib/hq/health";
 import { loadHq } from "@/lib/hq/load";
 import { loadOutreachTile } from "@/lib/hq/outreach";
 import { filterHq, parseShow } from "@/lib/hq/summary";
-import { createServerSupabase } from "@/lib/supabase/server";
-import { localDate } from "@/lib/time";
 import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "HQ" };
 
 const SHOWING = { attention: "clients that need attention", renewals: "renewals due", billed: "billed clients" } as const;
 
-// The agency's front door (Task 98-1c, mock-98-hq): what needs a person first (every client's flags, the state deadlines of its funding
-// clients and its stuck funding files, each with one button to where it is fixed), then four numbers, then one row per client, then one
-// line of system health for owners. The tiles link here with ?show= (words only, no ids). Task R6e-1: "Outreach needs you" for a member of
-// Trifecta's own account, under Needs you. Marking a deadline done or not applying happens on
-// the client's Funding HQ, where its official source is.
+// The agency's front door (Task 98-1c, mock-98-hq): what needs a person first (every client's flags and its stuck funding files, each with
+// one button to where it is fixed), then four numbers, then one row per client, then one line of system health for owners. The tiles link
+// here with ?show= (words only, no ids). Task R6e-1: "Outreach needs you" for a member of Trifecta's own account, under Needs you. Task
+// F1-11 (C482, EN757): no state deadline line (Renan: "Remove them").
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
-  const supabase = await createServerSupabase();
   // Each read starts as soon as what it needs is known (Task 99): Health and Errors (Task 89) are for the owners of the platform's own
   // agency (R6f-3; asked only of owners here), and the database shows them to nobody else; the agency's own Getting started (Task 96d) is
   // for owners and admins, until its four steps are done.
@@ -39,25 +34,18 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const hqClients = hq.then((read) => read.clients);
   hqClients.catch(() => {}); // unread for staff (no checklist): hq's own failure surfaces through the Promise.all below
   const rolesRead = getMemberRoles();
-  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows, health, ready, outreach] = await Promise.all([
+  const [{ clients, tiles, money, stuck, setUp }, health, ready, outreach] = await Promise.all([
     hq,
-    rolesRead,
-    supabase.rpc("state_deadlines_due"),
     rolesRead.then((all) => (all.some((member) => member.role === "owner") ? loadHealth() : null)),
     rolesRead.then((all) => loadAgencyChecklist(all, hqClients)),
     loadOutreachTile(),
   ]);
-  const now = new Date();
-  const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
-  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
-    deadlineLine(r, { today: localDate(now, zones.get(r.client_id) ?? "UTC"), canMark: canManageBilling(roles, r.agency_id), named: true }),
-  );
   const requested = parseShow((await searchParams).show);
   // Staff have no billing data, so the money filters mean nothing to them: the page shows everyone and does not say it is filtered.
   const show = !money && (requested === "renewals" || requested === "billed") ? null : requested;
   const shown = filterHq(clients, show, money);
   const count = clients.length;
-  const items = needsYou(clients, deadlines, stuck);
+  const items = needsYou(clients, stuck);
   return (
     <div className="flex flex-col gap-7">
       <PageHeader

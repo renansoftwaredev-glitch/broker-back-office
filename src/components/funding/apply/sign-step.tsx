@@ -21,6 +21,18 @@ const REFUSED: Record<string, string> = {
 };
 const CONTROL = /\p{Cc}/u;
 
+/**
+ * A refusal of Sign and send: its words (the page's own), the field it points to, and whether the page loads its lines again. CHANGED
+ * (C472) and BOXES do (Task F1-11, C478: a box added after the page loaded is shown, unticked, before the page can sign).
+ */
+export function signRefusal(code: string | undefined, message: string): { words: string; field: string | null; reload: boolean } {
+  return {
+    words: (code && REFUSED[code]) || message,
+    field: code === "E_RECORDS" ? "sign-erecords" : code === "NAME" ? "sign-name" : null,
+    reload: code === "CHANGED" || code === "BOXES",
+  };
+}
+
 // Step 5, Review and sign (Task F1-4, funding spec §12, §17.4, §20): "Application for business funding" as a page, with the business and the
 // amount and Review answers; the boxes (each the link's own permission, in its published words, with its scope in words); the one e-records
 // box, whose "What this means" shows exactly `disclosure` (portal signing's own, version 3: its SHA-256 is the consent signing records, C425,
@@ -30,6 +42,7 @@ const CONTROL = /\p{Cc}/u;
 // sign route keeps with the signature, and the certification stands by the signature; while the page reloads them (`waiting`), Sign and send
 // waits, so no one signs words the page did not show. Task F1-8 (C472): the form carries `shown`, the hash page.tsx made of exactly the lines
 // it renders here, posted with Sign and send; the route refuses a page whose lines changed since (409 CHANGED), and `onChanged` loads them again.
+// Task F1-11 (C478): so does a refusal for a box the page does not show (400 BOXES).
 export function SignStep({
   titleRef,
   heading,
@@ -53,7 +66,7 @@ export function SignStep({
   shown: string; // shownHash(document, disclosure), made on the server (C472)
   waiting?: boolean; // the page is loading the application's words again
   onBack: () => void;
-  onChanged: () => void; // the route said the page's lines changed: load them again
+  onChanged: () => void; // the route said the page's lines or boxes changed: load them again
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -83,9 +96,9 @@ export function SignStep({
     const answer = await post("/sign", { requestIds: ticked, eRecords: true, name, shown: String(data.get("shown")) }, LINK_COPY.signFailed);
     if (!answer.ok) {
       setBusy(false);
-      if (answer.code === "CHANGED") onChanged();
-      const words = (answer.code && REFUSED[answer.code]) || answer.message;
-      return stop(words, answer.code === "E_RECORDS" ? "sign-erecords" : answer.code === "NAME" ? "sign-name" : null);
+      const refused = signRefusal(answer.code, answer.message);
+      if (refused.reload) onChanged();
+      return stop(refused.words, refused.field);
     }
     setResult({ text: LINK_COPY.signDone, error: false });
     router.refresh(); // the application is signed: the server draws the file view

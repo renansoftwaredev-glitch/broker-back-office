@@ -56,7 +56,7 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
   const parts = forWhom(i.missing.flatMap((m) => m.askedBy));
   const n = i.missing.length;
   const heading = `Missing · ${n} ${n === 1 ? "item" : "items"}, ${parts.length === 1 && n > 1 ? "all " : ""}for ${list(parts)}`;
-  const cards = i.missing.map((item): BandCard => {
+  const rows = i.missing.map((item): { card: BandCard; behind: AskStip | null } => {
     const stips = i.stips.filter((s) => (item.stipId !== null ? s.id === item.stipId : s.itemKey === item.key));
     // the requests that are this item's, as missing.ts matches them: a title-only stip by its own id, else by key or by its stips
     const mine = i.requests.filter((r) => (item.stipId !== null ? r.stipId === item.stipId : r.itemKey === item.key || (r.stipId !== null && stips.some((s) => s.id === r.stipId))));
@@ -81,11 +81,13 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
                 ? "Asked on a link that is no longer open"
                 : "Not asked yet";
     const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
-    const stipItem = item.stipId !== null || stips.length > 0;
+    // Task F1-11 (C480): only a live lender's condition makes the item a lender's (an ended submission's asks for nothing, N3)
+    const live = stips.filter((s) => !s.ended);
+    const stipItem = item.stipId !== null || live.length > 0;
     // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link), a
     // live lender's only (N3). Task F1-8 (C474): stip_ask_client puts the first on the link and the others share its request, so the link
     // holds one request per key (one card, counted once, stopped by one upload) and every condition is marked asked
-    const toAsk = stips.filter((s) => !s.ended && (s.status === "requested" || s.status === "asked_of_client")).map((s) => s.id);
+    const toAsk = live.filter((s) => s.status === "requested" || s.status === "asked_of_client").map((s) => s.id);
     const known = isItemKey(item.key) ? itemOf(item.key) : null;
     const ask: Ask | null =
       !i.canAsk || item.state === "received"
@@ -98,11 +100,16 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
               ? { kind: "document", key: item.key, title: item.title, class: known.class }
               : null;
     const note = ask?.kind === "remind" && ask.key === "other" ? "The email lists every open item from the lender on the link." : null;
-    return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note };
+    // Task F1-11 (C480, F1-8's review M3): a catalogue request makes the item read asked (F1-2i's "Photo ID, owner 2 of 2"), but a lender's
+    // condition of it still Requested is not on the link: it goes in the lenders' press too, as its own request (F1-2h keeps them apart)
+    const requested = ask?.kind === "remind" ? live.filter((s) => s.status === "requested").map((s) => s.id) : [];
+    const behind = requested.length > 0 ? { ids: requested, key: item.key, title: item.title } : null;
+    return { card: { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note }, behind };
   });
+  const cards = rows.map((r) => r.card);
   // the catalogue items are asked all together (I3), and so are the lenders' conditions (C464): their cards hold no button of their own
   const documents = cards.flatMap((c) => (c.ask?.kind === "document" ? [{ key: c.ask.key, title: c.ask.title, class: c.ask.class }] : []));
-  const stips = cards.flatMap((c) => (c.ask?.kind === "stip" ? [{ ids: c.ask.stipIds, key: c.ask.key, title: c.title }] : []));
+  const stips = rows.flatMap(({ card: c, behind }) => (c.ask?.kind === "stip" ? [{ ids: c.ask.stipIds, key: c.ask.key, title: c.title }] : behind ? [behind] : []));
   return {
     heading,
     cards: cards.map((c) => (c.ask?.kind === "document" || c.ask?.kind === "stip" ? { ...c, ask: null } : c)),

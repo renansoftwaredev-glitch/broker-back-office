@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { expect, type Page, test } from "@playwright/test";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserByEmail, enrollTotp } from "./users";
 
@@ -11,6 +12,11 @@ const ownerEmail = "e2e-deadlines-owner@example.com";
 const CLIENT = "E2E Deadlines Funding";
 // what a deadline line said on either HQ (the client's own name holds "Deadlines", so not that word alone)
 const DEADLINE_WORDS = /State deadline|Texas|California|Virginia|Mark as done|Does not apply|Not applying|Official source|Open deadlines/;
+const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-11"; // Task F1-11's design record: never staged
+async function shot(page: Page, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
 let owner: Credentials;
 let agencyId = 0;
 let clientId = 0;
@@ -59,6 +65,7 @@ test.describe.serial("state deadlines", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByText("Install the app on your phone")).toBeHidden(); // the menu has closed before the check
     await axe(page);
+    await shot(page, "agency-hq-1440");
 
     await page.goto(`/clients/${clientId}/funding`);
     await hydrated(page);
@@ -69,6 +76,15 @@ test.describe.serial("state deadlines", () => {
     await expect(page.getByRole("region", { name: "Not applying" })).toHaveCount(0);
     await expect(page.locator("main").getByRole("button", { name: /^(Mark as done|Does not apply|Undo)/ })).toHaveCount(0);
     await axe(page);
+    await shot(page, "funding-hq-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await hydrated(page);
+    await expect(needs.getByText(/^Nothing needs you today/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "no sideways scroll at 390 px").toBe(true);
+    await axe(page);
+    await shot(page, "funding-hq-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     // C25: the registrations page still says who marked Virginia's deadline done, and when
     await page.goto(`/clients/${clientId}/settings/registrations`);

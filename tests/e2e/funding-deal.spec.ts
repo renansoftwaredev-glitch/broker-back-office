@@ -30,6 +30,11 @@ let docsLink = 0; // the Documents deal's first link
 const lenderIds = { active: 0, third: 0 }; // Task F1-10: the two lenders the conditions come from
 const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
 const SHOTS_8 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-8"; // Task F1-8's: never staged
+const SHOTS_11 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-11"; // Task F1-11's: never staged
+async function shot11(page: Page, name: string) {
+  mkdirSync(SHOTS_11, { recursive: true });
+  await page.screenshot({ path: `${SHOTS_11}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
 // a stored bank statement (or contract) row of a deal: no file, as the reader's seeded reads need none
 const vaultRow = (dealId: number, cls: string, name: string) =>
   localQuery<{ id: number }>(
@@ -819,11 +824,13 @@ test.describe.serial("the funding deal page as a route", () => {
     const card = missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "A photo ID for each owner" });
     await expect(card).toContainText("Asked on Dana's link");
     await expect(card.getByRole("button", { name: /^Remind: / })).toBeVisible();
+    await shot11(page, "deal-condition-behind-request-1440");
     await missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" }).click();
     const dialog = page.getByRole("dialog", { name: "Ask Dana for a photo ID for each owner" });
     await expect(dialog.getByRole("list", { name: "The items asked" })).toContainText("A photo ID for each owner");
     expect(claimProblems(await dialog.innerText())).toEqual([]);
     await axe(page);
+    await shot11(page, "deal-condition-ask-1440");
     await dialog.getByRole("button", { name: "Send", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(missing.getByRole("status")).toContainText("Sent for ");

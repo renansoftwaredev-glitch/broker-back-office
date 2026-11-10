@@ -21,6 +21,7 @@ const DOMAIN = "apply.e2e.example";
 const APPLICANT = "dana.applyfield@example.com";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-4"; // the ledger's design record: never staged
 const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
+const SHOTS_11 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-11"; // Task F1-11's: never staged
 const CERTIFICATION = "The facts above are true and complete to the best of my knowledge.";
 const CHECK_BODY = "If we can continue your application, a link is on its way. It can take a few minutes, and it may land in spam.";
 const SHARING = { title: "Share my application", body: "Send it, with my bank statements, to business lenders for this request. Trifecta names each lender to me first." };
@@ -34,6 +35,10 @@ let token = "";
 async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot11(page: Page, name: string) {
+  mkdirSync(SHOTS_11, { recursive: true });
+  await page.screenshot({ path: `${SHOTS_11}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 async function shot10(page: Page, name: string) {
   mkdirSync(SHOTS_10, { recursive: true });
@@ -400,6 +405,8 @@ test.describe.serial("the online application", () => {
     await expect(fee).not.toBeChecked({ timeout: PAGE_LOAD_MS }); // shown now, unticked
     await expect(sign).toContainText(`${LINK_COPY.scopeFee}3% ${LINK_COPY.feeOfFunded}, ${LINK_COPY.feeAfterFunding}`);
     await expect(page.getByRole("button", { name: "Sign and send" })).toBeEnabled();
+    await axe(page);
+    await shot11(page, "step-5-box-added-390");
     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
     await fee.check();
     const shown = await page.locator("#sign-disclosure li").allTextContents();

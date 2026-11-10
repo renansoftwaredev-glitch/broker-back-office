@@ -1,6 +1,5 @@
 import {
-  AlarmClock, CalendarClock, ChevronDown, CircleCheck, CreditCard, FileClock, Handshake, Hourglass, Landmark, type LucideIcon, RefreshCwOff, ShieldAlert, TrendingDown,
-  Workflow,
+  AlarmClock, CalendarClock, ChevronDown, CircleCheck, CreditCard, FileClock, Handshake, Hourglass, type LucideIcon, RefreshCwOff, ShieldAlert, TrendingDown, Workflow,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -15,7 +14,6 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
   payment_problem: CreditCard,
   workflow_failing: Workflow,
   sync_failed: RefreshCwOff,
-  deadline: Landmark,
   funding_stuck: FileClock,
   overdue_work: AlarmClock,
   onboarding_slow: Hourglass,
@@ -30,35 +28,28 @@ const TONES: Record<AttentionTone, string> = {
   info: "bg-info-soft text-info",
 };
 
-/** A line: an AttentionItem, or one whose own `controls` (buttons that act in place, such as a state deadline's) take the link's place.
- *  `note`: more after the sentence (a deadline's official source). */
-export type AttentionLine = Omit<AttentionItem, "action"> & { action: AttentionItem["action"] | null; controls?: ReactNode; note?: ReactNode };
-
 // `limit` (review I-3): the first lines in their order, the rest behind a native "Show N more" in the same card; the heading counts them all.
-// Funding HQ (Task 98-3a): `anchor` is the section's id (the place other pages link to), `status` a status line under the heading, `footer`
-// what follows the card (deadlines marked as not applying); the heading takes focus when an action makes its own line go.
-export function AttentionList({ id, title, items, aside, empty, limit = Infinity, anchor, status, footer }: {
+// Funding HQ (Task 98-3a): `anchor` is the section's id (the place other pages link to). Task F1-11 (C482, EN757): every line has its one
+// link; no line acts in place any more, so nothing follows the card.
+export function AttentionList({ id, title, items, aside, empty, limit = Infinity, anchor }: {
   id: string;
   title: string;
-  items: AttentionLine[];
+  items: AttentionItem[];
   aside?: ReactNode;
   empty: string;
   limit?: number;
   anchor?: string;
-  status?: ReactNode;
-  footer?: ReactNode;
 }) {
   const [first, rest] = [items.slice(0, limit), items.slice(limit)];
   return (
     <section id={anchor} aria-labelledby={`${id}-heading`} className="flex scroll-mt-6 flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id={`${id}-heading`} tabIndex={-1} className="section-title">
+        <h2 id={`${id}-heading`} className="section-title">
           {title}
           {items.length > 0 && <span className="ml-1.5 font-sans text-sm font-medium text-muted-foreground">{items.length}</span>}
         </h2>
         {aside}
       </div>
-      {status}
       {items.length === 0 ? (
         <p className="card flex items-center gap-2 px-5 py-4 text-sm text-muted-foreground">
           <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />
@@ -79,12 +70,11 @@ export function AttentionList({ id, title, items, aside, empty, limit = Infinity
           )}
         </div>
       )}
-      {footer}
     </section>
   );
 }
 
-function Line({ item }: { item: AttentionLine }) {
+function Line({ item }: { item: AttentionItem }) {
   const Icon = ICONS[item.kind];
   return (
     <li className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 px-4 py-3 md:grid-cols-[2.25rem_minmax(0,1fr)_auto] md:px-5">
@@ -94,24 +84,15 @@ function Line({ item }: { item: AttentionLine }) {
       <span className="flex min-w-0 flex-col">
         {item.who && <span className="text-xs leading-4 font-semibold tracking-[0.02em] text-muted-foreground [overflow-wrap:anywhere]">{item.who}</span>}
         <span className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">{item.title}</span>
-        <span className="meta">
-          {item.sentence}
-          {item.note && <> {item.note}</>}
-        </span>
+        <span className="meta">{item.sentence}</span>
       </span>
-      {item.controls ? (
-        <div className="col-start-2 justify-self-start md:col-start-3 md:justify-self-end">{item.controls}</div>
-      ) : (
-        item.action && (
-          <Link
-            href={item.action.href}
-            aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start max-md:h-11 md:col-start-3 md:justify-self-end")}
-          >
-            {item.action.label}
-          </Link>
-        )
-      )}
+      <Link
+        href={item.action.href}
+        aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
+        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start max-md:h-11 md:col-start-3 md:justify-self-end")}
+      >
+        {item.action.label}
+      </Link>
     </li>
   );
 }

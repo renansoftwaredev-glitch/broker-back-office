@@ -4,11 +4,11 @@ import type { FlagKey } from "@/lib/hq/flags";
 import type { HqListClient } from "@/lib/hq/summary";
 import { daysBetween } from "@/lib/time";
 
-// Agency HQ's "Needs you" list (Task 98-1c, audit S9): every flag of every client, each state deadline due and each stuck funding file, as
-// one line each with one place to fix it, the most urgent first. Pure: the page reads the rows, this says them in words. Only what the
-// rows hold is said: no guess at a cause.
+// Agency HQ's "Needs you" list (Task 98-1c, audit S9): every flag of every client and each stuck funding file, as one line each with one
+// place to fix it, the most urgent first. Pure: the page reads the rows, this says them in words. Only what the rows hold is said: no guess
+// at a cause. Task F1-11 (C482, EN757): no state deadline line (Renan: "Remove them").
 
-export type AttentionKind = FlagKey | "deadline" | "upkeep" | "vault_alert"; // the last two: Funding HQ only (Task 98-3a)
+export type AttentionKind = FlagKey | "upkeep" | "vault_alert"; // the last two: Funding HQ only (Task 98-3a)
 export type AttentionTone = "danger" | "warning" | "info";
 export type AttentionItem = {
   key: string;
@@ -23,12 +23,9 @@ export type AttentionItem = {
 /** A stuck funding file: the client, the deal and the first reason it is stuck ("8 days in Docs Needed"). */
 export type StuckFile = { clientId: number; dealId: number; name: string; why: string };
 
-/** A state deadline line, as the funding deadlines code builds it (deadlineLine). */
-export type DeadlineNeed = { clientId: number; clientName: string | null; text: string; pastDue: boolean; appliesTo: string | null };
-
-// The order the list is read in: money and broken work first, then dates the law sets, then work waiting, then what is only coming up.
+// The order the list is read in: money and broken work first, then work waiting, then what is only coming up.
 export const ATTENTION_ORDER: readonly AttentionKind[] = [
-  "payment_problem", "workflow_failing", "sync_failed", "deadline", "funding_stuck", "overdue_work", "onboarding_slow", "no_leads", "renewal_due",
+  "payment_problem", "workflow_failing", "sync_failed", "funding_stuck", "overdue_work", "onboarding_slow", "no_leads", "renewal_due",
 ];
 
 /** Each open file with a stuck reason, with its first reason. A file whose dates cannot be read is left out (as Agency HQ counts them). */
@@ -117,24 +114,8 @@ function flagItem(client: HqListClient, flag: FlagKey, stuck: StuckFile[]): Atte
 }
 
 /** The "Needs you" lines, most urgent first; within a kind, in the clients' order (most flagged first). */
-export function needsYou(clients: HqListClient[], deadlines: DeadlineNeed[], stuck: StuckFile[]): AttentionItem[] {
+export function needsYou(clients: HqListClient[], stuck: StuckFile[]): AttentionItem[] {
   const items: AttentionItem[] = clients.flatMap((client) => client.flags.map((flag) => flagItem(client, flag, stuck)));
-  // One line per client: its first deadline (a past-due one first) named in full, the others after it. They are all fixed in one place.
-  for (const clientId of new Set(deadlines.map((line) => line.clientId))) {
-    const lines = deadlines.filter((line) => line.clientId === clientId).sort((a, b) => Number(b.pastDue) - Number(a.pastDue));
-    const [line, ...rest] = lines as [DeadlineNeed, ...DeadlineNeed[]];
-    items.push({
-      key: `deadline-${clientId}`,
-      kind: "deadline",
-      tone: line.pastDue ? "danger" : "warning",
-      who: line.clientName,
-      title: line.pastDue ? `Past due. ${line.text}` : line.text,
-      sentence: rest.length
-        ? `Also due: ${rest.map((other) => (other.pastDue ? `${other.text} (past due)` : other.text)).join("; ")}.`
-        : (line.appliesTo ?? "Funding HQ has the official source and marks it done."),
-      action: { label: "Open deadlines", href: `/clients/${clientId}/funding#needs` },
-    });
-  }
-  const rank = (item: AttentionItem) => ATTENTION_ORDER.indexOf(item.kind) * 2 + (item.kind === "deadline" && item.tone === "warning" ? 1 : 0);
+  const rank = (item: AttentionItem) => ATTENTION_ORDER.indexOf(item.kind);
   return items.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item) - rank(b.item) || a.i - b.i).map(({ item }) => item);
 }
