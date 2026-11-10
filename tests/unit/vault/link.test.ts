@@ -326,6 +326,20 @@ test("portalView gives empty lists and nulls when the reads find nothing (a link
   });
 });
 
+// Task F1-2h, C470 (funding spec §13.2's closing line, §13.5): the statements line's facts, months and a date, never a number; absent or null
+// (an older answer, no read statement, a deal no longer the contact's) reads as null.
+test("C470: portalView maps the statements' first and last month and their confirmation date", async () => {
+  fake.ok("rpc.link_held_boxes", []);
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, statements: { first_month: "2026-08", last_month: "2026-10", confirmed_at: "2026-11-02T15:00:00+00:00" } });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toEqual({ firstMonth: "2026-08", lastMonth: "2026-10", confirmedAt: "2026-11-02T15:00:00+00:00" });
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, statements: { first_month: "2026-08", last_month: "2026-10", confirmed_at: null } });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toEqual({ firstMonth: "2026-08", lastMonth: "2026-10", confirmedAt: null });
+  for (const raw of [{ ...FILE_VIEW, statements: null }, FILE_VIEW, null]) {
+    fake.ok("rpc.link_portal_view", raw);
+    expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).statements).toBeNull();
+  }
+});
+
 // Task F1-2g (C463, funding spec §14.3): the portal reads what the deal's vault holds (link_items_held, link_portal_view's held) as the deal
 // page and the send do: a request whose item the vault holds reads as accepted, so the client is never asked for it again.
 test("C463: on a deal's link, a request whose item the deal's vault holds shows as accepted; the others keep their status", async () => {
