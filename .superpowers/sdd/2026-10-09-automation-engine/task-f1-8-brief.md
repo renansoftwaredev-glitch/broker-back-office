@@ -52,3 +52,7 @@ F1-2h's C470 (F1-10 bar (c)); Review's "Changed" from F1-2h's C471 (M2's remaind
 - **C475 (test-only, from Merge F1-10):** `tests/e2e/funding-portal.spec.ts:367` writes a revocation at `now() - interval '2 hours'` and
   expects "Stopped on" today's Chicago date, so it fails whenever it runs between 06:00Z and 08:00Z (the page is right). Compute the
   expected date from the written timestamp in the client's zone, or write the revocation at a fixed time inside today's Chicago day.
+- **After F1-2h (from its report):** `tests/e2e/funding-deal.spec.ts:188-190` uses fixed months (Aug-Oct 2026); make them relative to
+  the client's month so C465 does not fail it from Dec 1; any e2e or demo deal with co-owners gets one photo ID each (C466); re-check the
+  Send dialog's count after C474 (each item once); read `portal.statements` (C470) and `statement_figures.proposed` (C471); post `shown`
+  (C472).
