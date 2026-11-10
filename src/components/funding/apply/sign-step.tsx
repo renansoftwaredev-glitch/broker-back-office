@@ -2,7 +2,7 @@
 
 import { PenLine } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, type Ref, useRef, useState } from "react";
+import { type FormEvent, type Ref, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { LinkAuthorization } from "@/lib/vault/link";
@@ -22,24 +22,31 @@ const CONTROL = /\p{Cc}/u;
 
 // Step 5, Review and sign (Task F1-4, funding spec §12, §17.4, §20): "Application for business funding" as a page, with the business and the
 // amount and Review answers; the boxes (each the link's own permission, in its published words, with its scope in words); the one e-records
-// box, whose "What this means" shows exactly `disclosure` (disclosureText for this business: its SHA-256 is the consent signing records,
-// C425); the typed full name in the script face over a rule labelled "Signature: type your full name"; the date; the small print; Sign and
-// send, which posts to /d/<token>/sign (lane 1). Signed, the server draws the page again as the file.
+// box, whose "What this means" shows exactly `disclosure` (portal signing's own, version 3: its SHA-256 is the consent signing records, C425,
+// C448); the typed full name in the script face over a rule labelled "Signature: type your full name"; the date; the small print; Sign and
+// send, which posts to /d/<token>/sign (lane 1). Signed, the server draws the page again as the file. Task F1-10 (C460): Review answers holds
+// the application's own words as its PDF prints them (owners and shares, identity numbers as their last 4, the certification), the lines the
+// sign route keeps with the signature, and the certification stands by the signature; while the page reloads them (`waiting`), Sign and send
+// waits, so no one signs words the page did not show.
 export function SignStep({
   titleRef,
   heading,
-  answers,
+  document,
+  certification,
   boxes,
   disclosure,
   today,
+  waiting = false,
   onBack,
 }: {
   titleRef: Ref<HTMLHeadingElement>;
   heading: string; // "Brightline Plumbing LLC · $60,000"
-  answers: ReactNode; // Review answers' list
+  document: readonly string[]; // the application's lines, as its PDF prints them (C460)
+  certification: string; // its certification, shown again by the signature
   boxes: LinkAuthorization[];
   disclosure: readonly string[];
   today: string;
+  waiting?: boolean; // the page is loading the application's words again
   onBack: () => void;
 }) {
   const router = useRouter();
@@ -97,7 +104,13 @@ export function SignStep({
         <span>{heading}</span>
         <details className="group w-full sm:w-auto">
           <summary className="flex min-h-11 cursor-pointer items-center font-medium underline underline-offset-4 sm:min-h-6 sm:justify-end">{LINK_COPY.reviewAnswers}</summary>
-          <div className="mt-2 rounded-md border p-3 text-sm text-[oklch(0.205_0.032_262)]">{answers}</div>
+          <div className="mt-2 flex flex-col gap-1 rounded-md border p-3 text-sm text-[oklch(0.205_0.032_262)] [overflow-wrap:anywhere]">
+            {document.map((line, i) => (
+              <p key={i} className="whitespace-pre-line">
+                {line}
+              </p>
+            ))}
+          </div>
         </details>
       </div>
       <ul className="flex flex-col">
@@ -159,6 +172,7 @@ export function SignStep({
           </div>
         </li>
       </ul>
+      <p className="text-sm font-medium">{certification}</p>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-6 gap-y-1 max-sm:grid-cols-1">
         <div className="flex min-w-0 flex-col">
           <input
@@ -188,7 +202,7 @@ export function SignStep({
         <Button type="button" variant="ghost" onClick={onBack} className="max-sm:h-11">
           {LINK_COPY.back}
         </Button>
-        <Button type="submit" size="lg" disabled={busy} className="max-sm:h-11">
+        <Button type="submit" size="lg" disabled={busy || waiting} className="max-sm:h-11">
           <PenLine aria-hidden="true" />
           {busy ? LINK_COPY.signing : LINK_COPY.signSend}
         </Button>

@@ -363,6 +363,8 @@ describe("offerRows: an offer card's figures, number over text (C445, C462)", ()
     expect(byLabel(list, LINK_COPY.figurePayment)?.value).toBe("$314.29");
     expect(byLabel(list, LINK_COPY.figureTotalCost)?.value).toBe("$20,400");
     expect(byLabel(list, LINK_COPY.figureRate)?.value).toBe("Paid back at 1.00");
+    // what reaches the bank not stated: no large number, so its row says so
+    expect(byLabel(rows({ net_disbursed_cents: null as unknown as number }), LINK_COPY.figureNetDisbursed)?.value).toBe(LINK_COPY.notStated);
   });
 
   test("never a commission, our fee or a basis amount, and every word passes the claims check", () => {

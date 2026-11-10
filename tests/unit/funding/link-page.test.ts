@@ -160,7 +160,8 @@ describe("the file view, once the page has a file to show", () => {
     const html = page({ file: file({ first: "offers" }), documents, offers: [offerView({ ...MCA, id: 9, lender: "Example Capital", disclosure_document_id: null, client_choice: null, expired: false })] });
     expect(at(html, LINK_COPY.offers)).toBeLessThan(at(html, LINK_COPY.neededOurs));
     const cheque = textOf(article(html, "Example Capital"));
-    expect(cheque).toContain(`${LINK_COPY.reachesBank} $48,500.00`);
+    expect(cheque).toContain(`${LINK_COPY.reachesBank} $48,500`); // Task F1-10: money in the page's one style, cents only when there are some
+    expect(cheque).not.toContain("$48,500.00");
     expect(cheque).not.toContain(LINK_COPY.figureNetDisbursed); // the large number, not a line again
     expect(cheque).toContain(LINK_COPY.lenderAcceptance);
   });

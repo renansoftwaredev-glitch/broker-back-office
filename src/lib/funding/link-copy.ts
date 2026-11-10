@@ -191,6 +191,13 @@ export const LINK_COPY = {
   signedApplication: "Application",
   view: "View",
   textVersion: "Text version {version}",
+  // Task F1-10 (C440): a permission that stopped (authorization_in_force's rule), never shown as in force
+  signedStopped: "Stopped on {date}",
+  // Task F1-10 (C445, C462, §17.6 R5): F1-2b's figures as the lender states them; a number over the lender's own words
+  figurePayoff: "Pays off your current advance",
+  figureApr: "APR, as the lender states it",
+  figureAprEstimate: "APR estimate, as the lender states it",
+  asStated: "as stated: {words}",
   privacy: "Privacy policy",
   // Task F1-4 (funding spec §11, §12, §13.4, §17.4, §20): the online application, step 1 on /apply/<slug> and steps 2 to 5 on the link. The
   // boxes' own words are intake.ts's (INTAKE_WORDS: their SHA-256 is each consent row's evidence); the e-records lines are signing's

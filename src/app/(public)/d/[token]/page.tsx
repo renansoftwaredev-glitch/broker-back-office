@@ -6,12 +6,14 @@ import { ApplicationSteps } from "@/components/funding/apply/application-steps";
 import { heldGroups, startStep } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
 import type { OnRecordChoices } from "@/components/funding/portal-footer";
+import { FileHero, WhatYouSigned } from "@/components/funding/portal-file";
+import { CERTIFICATION } from "@/lib/funding/application-pdf";
+import { composeApplication } from "@/lib/funding/application-server";
 import { intakePage } from "@/lib/funding/intake-server";
-import { FileHero, type SignedCard, WhatYouSigned } from "@/components/funding/portal-file";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { isRoutePipeline } from "@/lib/funding/phases";
-import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, stillAsked } from "@/lib/funding/portal";
+import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, stillAsked } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalDisclosure } from "@/lib/signing/steps";
@@ -26,7 +28,8 @@ import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 // only, Close my file an open deal's only (C431), and the preferences start from what is on record (C430). Task F1-4: while the application is
 // unfinished on an open funding file, the page is its steps 2 to 5 (§11, §17.4), with the boxes held from step 1 (C419), §11.3's summary for
 // the notes, the permissions signed with it, and exactly the disclosure signing's consent hashes (C425); the footer's preferences show the
-// held boxes on every page.
+// held boxes on every page. Task F1-10: step 5 shows the application's own words as its PDF prints them, the lines the sign route keeps (C460);
+// What you signed says when a permission stopped (C440) and shows the application's kept text (C441).
 const resolve = cache((token: string) => resolveDocumentLink(createAdminSupabase(), token)); // one lookup for the metadata and the page
 
 export async function generateMetadata({ params }: PageProps<"/d/[token]">): Promise<Metadata> {
@@ -65,7 +68,12 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
   const applying = funding && portal.application.asked && !portal.application.signed && portal.file?.status === "open";
   if (applying) {
     const now = new Date();
-    const summary = await noteSummary(link.clientId);
+    // C460: the application's words now, composed as the sign route composes them, so step 5 shows every line the signature keeps
+    const [summary, application] = await Promise.all([
+      noteSummary(link.clientId),
+      // a deal or applicant no longer there: no words to show, and the sign route answers that it can no longer be signed here (EN674 M7)
+      link.opportunityId === null ? null : composeApplication(db, link.opportunityId, link.business).catch((caught: unknown) => ((caught as { code?: unknown })?.code === "NOT_FOUND" ? null : Promise.reject(caught))),
+    ]);
     return (
       <ApplicationSteps
         business={link.business}
@@ -79,6 +87,8 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         details={portal.details}
         boxes={view.authorizations.filter((box) => SIGN_BOXES.includes(box.kind))}
         disclosure={(await portalDisclosure(db, link.business)).lines} // C448 (EN724): the lines the portal's sign route records (version 3)
+        document={application?.text ?? []}
+        certification={CERTIFICATION}
         today={portalDate(now.toISOString(), link.timeZone, true)}
         todayIso={localDate(now, link.timeZone)}
         footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices, canClose: common.canClose }}
@@ -119,14 +129,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       },
     ]),
   );
-  const boxes = new Map(view.authorizations.map((box) => [box.requestId, box]));
-  const signed: SignedCard[] = [
-    ...(file.signedAt ? [{ key: "application", title: LINK_COPY.signedApplication, date: portalDate(file.signedAt, tz, true), text: null }] : []),
-    ...portal.signed.flatMap((s) => {
-      const box = boxes.get(s.requestId);
-      return box ? [{ key: String(s.requestId), title: box.title, date: portalDate(s.agreedAt, tz, true), text: { body: box.body, version: s.version, scope: box.scope } }] : [];
-    }),
-  ];
+  const signed = signedCards(portal, view.authorizations, tz);
   return (
     <>
       <BusinessBar business={link.business} phone={portal.specialist.phone} logoUrl={portal.logoUrl} />

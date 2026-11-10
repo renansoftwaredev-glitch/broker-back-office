@@ -1,11 +1,13 @@
 // The client portal's pure pieces (Tasks F1-5a and F1-5b, funding spec §13.2, §13.3, §17.0): whether a link asks the client anything, the
 // closing line's count of the documents received (counts only: the link never reads a document back, FS §7), and the file view's sentence,
-// stops, section order, Still needed's groups and the specialist's hours. Client-safe: the page's client part imports it, and it imports
-// only pure modules.
+// stops, section order, Still needed's groups and the specialist's hours; Task F1-10: an offer card's figures and What you signed. Client-safe:
+// the page's client part imports it, and it imports only pure modules.
 import { formatPhone } from "@/lib/contacts/phone";
 import type { HoursRange } from "@/lib/conversations/hours";
-import type { PortalFile } from "@/lib/vault/link";
+import type { PortalFile, PortalView, ScopeView } from "@/lib/vault/link";
+import { money } from "./headline";
 import { LINK_COPY } from "./link-copy";
+import { numberOverText, type OfferView } from "./offers";
 import { clientPhase, clientStop, clientStopWords, fileStagePhase, type Phase, PHASES } from "./phases";
 
 /**
@@ -197,4 +199,83 @@ export function hoursLine(hours: readonly HoursRange[], timeZone: string): strin
   });
   if (runs.length === 0) return null;
   return `${runs.map((r) => `${r.from === r.to ? DAYS[r.from] : `${DAYS[r.from]}–${DAYS[r.to]}`}, ${r.text}`).join("; ")} (${zoneName(timeZone)})`;
+}
+
+// ---------------------------------------------------------------- Task F1-10
+
+export type OfferRow = { label: string; value: string; asStated: string | null };
+const MONEY_ROWS: readonly string[] = [LINK_COPY.figureAmount, LINK_COPY.figureTotalRepayment, LINK_COPY.figurePayment, LINK_COPY.figureTotalCost];
+const percent = (bp: number) => `${bp / 100}%`;
+
+/**
+ * An offer card's figures on the file view (C445, C462, §13.2, §13.5, §17.6 R5), after "Reaches your bank" (the large number, not a row
+ * again): the display rows as the link gives them, with F1-2b's numbers paired to them by label, each number over the lender's own words
+ * ("as stated"; the words alone when no number is stated), the payoff and the APR as the lender states them (no row when not stated: there
+ * may be nothing to pay off, and no APR is ever worked out), and money in the page's one style ("$58,800"). The view holds no commission and
+ * no money-grant figure, so none can show.
+ */
+export function offerRows(offer: Pick<OfferView, "figures" | "stated">): OfferRow[] {
+  const s = offer.stated;
+  const numbers: Record<string, string | null> = {
+    [LINK_COPY.figureFees]: s.lenderFeesCents === null ? null : money(s.lenderFeesCents),
+    [LINK_COPY.figureHoldback]: s.holdbackBp === null ? null : percent(s.holdbackBp),
+    [LINK_COPY.figureRate]: s.factorRate === null ? null : String(s.factorRate),
+  };
+  const row = (label: string, figure: { value: string | null; asStated: string | null }): OfferRow => ({
+    label,
+    value: figure.value ?? LINK_COPY.notStated,
+    asStated: figure.asStated && LINK_COPY.asStated.replace("{words}", () => figure.asStated!),
+  });
+  return offer.figures.flatMap((f): OfferRow[] => {
+    if (f.label === LINK_COPY.figureNetDisbursed && f.value !== LINK_COPY.notStated) return []; // the large number above the rows
+    const words = f.value === LINK_COPY.notStated ? null : f.value;
+    if (f.label === LINK_COPY.figureTerm) return [row(f.label, numberOverText(words, s.termText))]; // the months over the term as stated
+    if (Object.hasOwn(numbers, f.label)) return [row(f.label, numberOverText(numbers[f.label]!, words))];
+    // money the link worded with cents: "$60,000.00" reads "$60,000" (never the lender's own words, which stay as typed)
+    const shown = { label: f.label, value: MONEY_ROWS.includes(f.label) ? f.value.replace(/\.00$/, "") : f.value, asStated: null };
+    return f.label === LINK_COPY.figureAmount && s.payoffCents !== null ? [shown, { label: LINK_COPY.figurePayoff, value: money(s.payoffCents), asStated: null }] : [shown];
+  }).flatMap((r) =>
+    // the APR right under the rate, only as the lender states it
+    r.label === LINK_COPY.figureRate && s.aprBp !== null
+      ? [r, { label: s.aprBasis === "estimate" ? LINK_COPY.figureAprEstimate : LINK_COPY.figureApr, value: percent(s.aprBp), asStated: null }]
+      : [r],
+  );
+}
+
+export type SignedCard = { key: string; title: string; date: string; stopped: string | null; text: { body: string; version: number | null; scope: ScopeView | null } | null };
+
+/**
+ * What you signed (§13.2): each application the link's contact signed, oldest first, with View on the exact text kept at sign (C441; none
+ * for one signed before it was kept, so nothing false is said about it), then each permission given on the link, with View on its
+ * published words and, once it stopped, "Stopped on {date}" from the view's stoppedAt (C440, authorization_in_force's rule), never as in
+ * force. A permission the link has no box for cannot be named, so it is left out.
+ */
+export function signedCards(
+  portal: Pick<PortalView, "applications" | "signed">,
+  boxes: readonly { requestId: number; title: string; body: string; scope: ScopeView | null }[],
+  timeZone: string,
+): SignedCard[] {
+  const day = (iso: string) => portalDate(iso, timeZone, true);
+  return [
+    ...portal.applications.map((a) => ({
+      key: `application-${a.requestId}`,
+      title: LINK_COPY.signedApplication,
+      date: day(a.signedAt),
+      stopped: null,
+      text: a.text && { body: a.text.join("\n"), version: null, scope: null },
+    })),
+    ...portal.signed.flatMap((s, i) => {
+      const box = boxes.find((b) => b.requestId === s.requestId);
+      if (!box) return [];
+      // a request agreed again after it stopped has a row each: a key each
+      const again = portal.signed.findIndex((x) => x.requestId === s.requestId) !== i;
+      return [{
+        key: again ? `${s.requestId}-${i}` : String(s.requestId),
+        title: box.title,
+        date: day(s.agreedAt),
+        stopped: s.stoppedAt && LINK_COPY.signedStopped.replace("{date}", day(s.stoppedAt)),
+        text: { body: box.body, version: s.version, scope: box.scope },
+      }];
+    }),
+  ];
 }

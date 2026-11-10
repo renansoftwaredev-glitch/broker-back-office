@@ -11,22 +11,30 @@ export type HeldGroup = { key: "marketing" | "texts"; words: string; since: stri
 
 /** What is on record for the two choices the preferences save: the newest consent row of each, null when there is none. */
 export type OnRecordChoices = { emailMarketing: "granted" | "revoked" | null; texts: "granted" | "revoked" | null };
-type Answers = { emailMarketing: boolean; texts: boolean };
+// null: leave it as it is (C452, Task F1-2f: link_preferences_set writes nothing for a question sent as null)
+type Answers = { emailMarketing: boolean | null; texts: boolean | null };
 
 /**
- * What the preferences save sends (link_preferences_set takes both answers): a held box says yes while ticked and no once unticked, so the
- * no is on record before step 2 confirms the rest (C419); a question with no held box keeps `other` (the form's answer, or what is on record).
+ * What the preferences save sends: a held box says yes while ticked and no once unticked, so the no is on record before step 2 confirms the
+ * rest (C419); a question with no held box keeps `other` (the footer form's answer).
  */
 export function preferencesToSave(held: readonly HeldGroup[], ticked: ReadonlySet<HeldGroup["key"]>, other: Answers): Answers {
-  const answer = (key: HeldGroup["key"], otherwise: boolean) => (held.some((g) => g.key === key) ? ticked.has(key) : otherwise);
+  const answer = (key: HeldGroup["key"], otherwise: boolean | null) => (held.some((g) => g.key === key) ? ticked.has(key) : otherwise);
   return { emailMarketing: answer("marketing", other.emailMarketing), texts: answer("texts", other.texts) };
 }
 
-/** The answers on record now, for a question with no held box: only a grant is a yes. */
-export const recordedAnswers = (record: OnRecordChoices): Answers => ({ emailMarketing: record.emailMarketing === "granted", texts: record.texts === "granted" });
+/**
+ * Step 2's save (C452): it asks only the held boxes, so a question with no held box goes as null and what is on record stands, an opt-out
+ * made elsewhere while the page was open (an unsubscribe link, staff on the consent card) included; never an answer from page load.
+ */
+export const step2Preferences = (held: readonly HeldGroup[], ticked: ReadonlySet<HeldGroup["key"]>): Answers =>
+  preferencesToSave(held, ticked, { emailMarketing: null, texts: null });
 
-/** What is on record once a preferences save went through: link_preferences_set leaves each choice's newest row as sent. */
-export const recordAfterSave = (sent: Answers): OnRecordChoices => ({ emailMarketing: sent.emailMarketing ? "granted" : "revoked", texts: sent.texts ? "granted" : "revoked" });
+/** What is on record once a preferences save went through: link_preferences_set leaves each answered choice's newest row as sent, and a null as it was. */
+export const recordAfterSave = (sent: Answers, record: OnRecordChoices): OnRecordChoices => ({
+  emailMarketing: sent.emailMarketing === null ? record.emailMarketing : sent.emailMarketing ? "granted" : "revoked",
+  texts: sent.texts === null ? record.texts : sent.texts ? "granted" : "revoked",
+});
 
 /** What is on record once step 2 confirmed the boxes still held: each written as a grant (EN665); the rest as they were. */
 export function recordAfterConfirm(record: OnRecordChoices, confirmed: readonly HeldGroup[]): OnRecordChoices {

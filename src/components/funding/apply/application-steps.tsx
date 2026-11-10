@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowLeft, ArrowRight, Save } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { formatMoneyShort } from "@/lib/money";
 import { FUNDING_KINDS, type IntakeFacts, type IntakeSummary, step2Schema, step3Schema } from "@/lib/funding/intake";
@@ -15,8 +16,8 @@ import { BusinessFields, focusFirstInvalid, issuesToErrors, NeedFields, OwnerFie
 import { HeldBoxes } from "./held-boxes";
 import { SecureDetails } from "./secure-details";
 import { SignStep } from "./sign-step";
-import { heldAfterSave, recordAfterConfirm, recordAfterSave, recordedAnswers } from "./held";
-import { answerNotes, dollarsText, type HeldGroup, moneyCents, preferencesToSave } from "./steps";
+import { heldAfterSave, recordAfterConfirm, recordAfterSave, step2Preferences } from "./held";
+import { answerNotes, dollarsText, type HeldGroup, moneyCents } from "./steps";
 
 type Answers = PortalView["application"]["answers"];
 type Step = 2 | 3 | 4 | 5;
@@ -65,7 +66,9 @@ export type ApplicationStepsProps = {
   helpers: Record<number, string | null>;
   details: PortalView["details"];
   boxes: LinkAuthorization[]; // the permissions signed with the application (§12)
-  disclosure: string[]; // disclosureText for this business (C425)
+  disclosure: string[]; // portal signing's own disclosure for this business, the lines its consent records (C425, C448)
+  document: string[]; // the application's own words as its PDF prints them, the lines the sign route keeps (C460)
+  certification: string; // the application's certification, shown again by the signature (C460)
   today: string; // "Nov 8, 2026" in the client's zone
   todayIso: string;
   footer: { line: string | null; privacyUrl: string | null; preferences: OnRecordChoices; canClose: boolean };
@@ -104,6 +107,9 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     ),
   );
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
+  // C460: step 5 shows the application's words as the server composes them now; a step's answers saved since page load reload them first
+  const [reloading, reload] = useTransition();
   const [failed, setFailed] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [closed, setClosed] = useState(false);
@@ -147,18 +153,19 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
     setBusy(true);
     setErrors({});
     setFailed(null);
-    // C419: each held box unticked is a no on record before step 2 confirms the rest; the other question says what is on record now (I1)
+    // C419: each held box unticked is a no on record before step 2 confirms the rest; the other question goes as null, so what is on record
+    // stands, an opt-out made elsewhere while the page was open included (C452)
     const kept = new Set(held.filter((g) => data.has(`held-${g.key}`)).map((g) => g.key));
     let record = onRecord;
     let confirming = held;
     if (kept.size < held.length) {
-      const prefs = preferencesToSave(held, kept, recordedAnswers(onRecord));
+      const prefs = step2Preferences(held, kept);
       const saved = await post("/preferences", prefs, LINK_COPY.answersFailed).catch(() => ({ ok: false as const, message: LINK_COPY.answersFailed }));
       if (!saved.ok) {
         setBusy(false);
         return refused(saved.message);
       }
-      record = recordAfterSave(prefs);
+      record = recordAfterSave(prefs, onRecord);
       confirming = heldAfterSave(held, kept);
       setOnRecord(record);
       setHeld(confirming);
@@ -230,21 +237,6 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
   );
 
   const company = text(answers.dba) || text(answers.legal_name);
-  const review: [string, string][] = [
-    [LINK_COPY.legalName, text(answers.legal_name)],
-    [LINK_COPY.dba, text(answers.dba)],
-    [LINK_COPY.entityType, text(answers.entity_type)],
-    [LINK_COPY.industry, text(answers.industry)],
-    [LINK_COPY.state, text(answers.state)],
-    [LINK_COPY.started, text(answers.started)],
-    [LINK_COPY.monthlySales, typeof answers.monthly_sales_cents === "number" ? formatMoneyShort(answers.monthly_sales_cents) : ""],
-    [LINK_COPY.advances, [LINK_COPY.advancesNone, LINK_COPY.advancesOne, LINK_COPY.advancesMore][Number(answers.existing_advances)] ?? ""],
-    [LINK_COPY.credit, text(answers.credit_range)],
-    [LINK_COPY.amount, typeof answers.amount_cents === "number" ? formatMoneyShort(answers.amount_cents) : ""],
-    [LINK_COPY.useOfFunds, text(answers.use_of_funds)],
-    [LINK_COPY.neededBy, text(answers.needed_by)],
-    [LINK_COPY.kind, kind],
-  ];
 
   return (
     <ApplyFrame
@@ -340,6 +332,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
               noValidate
               onSubmit={(event) => {
                 event.preventDefault();
+                reload(() => router.refresh()); // C460: the application's words as they are now, the answers saved on steps 2 to 4 included
                 go(5);
               }}
             >
@@ -351,21 +344,12 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
         <SignStep
           titleRef={titleRef}
           heading={[company, typeof answers.amount_cents === "number" ? formatMoneyShort(answers.amount_cents) : ""].filter(Boolean).join(" · ")}
-          answers={
-            <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-              {review
-                .filter(([, value]) => value)
-                .map(([label, value]) => (
-                  <div key={label} className="contents">
-                    <dt className="text-[oklch(0.45_0.02_262)]">{label}</dt>
-                    <dd className="font-medium">{value}</dd>
-                  </div>
-                ))}
-            </dl>
-          }
+          document={p.document}
+          certification={p.certification}
           boxes={p.boxes}
           disclosure={p.disclosure}
           today={p.today}
+          waiting={reloading}
           onBack={() => go(4)}
         />
       )}
@@ -375,7 +359,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
         preferences={onRecord}
         held={held}
         onSaved={(sent, ticked) => {
-          setOnRecord(recordAfterSave(sent));
+          setOnRecord((was) => recordAfterSave(sent, was));
           setHeld((was) => heldAfterSave(was, ticked));
         }}
         canClose={p.footer.canClose}

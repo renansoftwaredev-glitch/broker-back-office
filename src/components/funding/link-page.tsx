@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { receivedLine } from "@/lib/funding/portal";
+import { type OfferRow, offerRows, receivedLine } from "@/lib/funding/portal";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import type { OfferView } from "@/lib/funding/offers";
 import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
@@ -161,6 +161,23 @@ function Lines({ lines }: { lines: ScopeLine[] }) {
   );
 }
 
+// An offer card's figures on the file view (Task F1-10, C445, C462): each a number over the lender's own words, "as stated" under it.
+function OfferLines({ rows }: { rows: OfferRow[] }) {
+  return (
+    <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+      {rows.map((row) => (
+        <div key={row.label} className="contents">
+          <dt className="text-muted-foreground">{row.label}</dt>
+          <dd className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
+            <span className="font-medium">{row.value}</span>
+            {row.asStated && <span className="meta">{row.asStated}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 // One authorization: its published text, then every scope key in words (FR27), then its own unticked box. A box whose scope the page
 // cannot say in full has no tick. The section's one Confirm records the ticks; a tick never records on its own (WCAG 3.2.2).
 function AuthorizationBox({ box, done, failed }: { box: LinkAuthorization; done: boolean; failed: boolean }) {
@@ -273,7 +290,7 @@ function Authorizations({ boxes, agreed, onAgreed, heading = "section-title" }: 
 // One published offer (Task 25): the lender's figures and the choice at once. A disclosure staff attached is there to view, never first, and
 // choosing never waits on it (C416, EN661 m-7; EN642: the lender sends its own). The disclosure is unsealed here, from a 60-second URL, and
 // shown in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the
-// lender.
+// lender. Task F1-10: the file view's cheque shows F1-2b's figures, each number over the lender's own words (offerRows, C445, C462).
 function OfferItem({ offer, onChosen, cheque = false }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean }) {
   const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
   const [choice, setChoice] = useState(offer.choice);
@@ -329,12 +346,12 @@ function OfferItem({ offer, onChosen, cheque = false }: { offer: OfferView; onCh
       {!offer.expired && net && (
         <p className="flex flex-col">
           <span className="text-sm font-semibold text-success">{LINK_COPY.reachesBank}</span>
-          <span className="font-heading text-5xl leading-[3.25rem] font-semibold tracking-[-0.03em] text-success tabular-nums max-md:text-4xl">{net.value}</span>
+          <span className="font-heading text-5xl leading-[3.25rem] font-semibold tracking-[-0.03em] text-success tabular-nums max-md:text-4xl">{net.value.replace(/\.00$/, "")}</span>
         </p>
       )}
       {!offer.expired && (
         <>
-          <Lines lines={net ? offer.figures.filter((f) => f !== net) : offer.figures} />
+          {cheque ? <OfferLines rows={offerRows(offer)} /> : <Lines lines={offer.figures} />}
           <p className="meta">{LINK_COPY.computedNote}</p>
         </>
       )}

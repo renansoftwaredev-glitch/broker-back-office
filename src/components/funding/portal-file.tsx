@@ -4,8 +4,7 @@ import { Node } from "@/components/funding/deal/node";
 import { buttonVariants } from "@/components/ui/button";
 import { formatPhone } from "@/lib/contacts/phone";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import type { ClientStopState, ClientStopView } from "@/lib/funding/portal";
-import type { ScopeView } from "@/lib/vault/link";
+import type { ClientStopState, ClientStopView, SignedCard } from "@/lib/funding/portal";
 
 // The client's funding file, its top and What you signed (Task F1-5b, funding spec §13.2, §17.3, §17.7, look C): the business line (the
 // page's heading), the large sentence with its line and the specialist card beside it, then the client's route as five stops in a row (a
@@ -147,11 +146,10 @@ export function FileHero({
   );
 }
 
-export type SignedCard = { key: string; title: string; date: string; text: { body: string; version: number; scope: ScopeView | null } | null };
-
 /**
  * What you signed (§13.2): one card per permission and the application, each with its date, and View, which shows the exact text agreed
- * and its version, never a stored file. No card says a permission is in force: the view cannot tell one revoked later (C434).
+ * and its version, never a stored file (the application's: the lines kept at sign, C441). No card says a permission is in force; one that
+ * stopped says "Stopped on {date}" and loses the agreed card's green rule (C440: words and shape, not colour alone).
  */
 export function WhatYouSigned({ cards }: { cards: SignedCard[] }) {
   if (cards.length === 0) return null;
@@ -162,9 +160,10 @@ export function WhatYouSigned({ cards }: { cards: SignedCard[] }) {
       </h2>
       <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((card) => (
-          <li key={card.key} className="flex min-w-0 flex-col gap-1 rounded-b-lg border-t-2 border-success bg-card p-4 text-sm shadow-xs">
+          <li key={card.key} className={cn("flex min-w-0 flex-col gap-1 rounded-b-lg border-t-2 bg-card p-4 text-sm shadow-xs", card.stopped ? "border-dashed border-muted-foreground" : "border-success")}>
             <p className="font-semibold [overflow-wrap:anywhere]">{card.title}</p>
             <p className="meta">{card.date}</p>
+            {card.stopped && <p className="font-medium">{card.stopped}</p>}
             {card.text && (
               <details className="group mt-1">
                 <summary className="inline-flex min-h-6 w-fit cursor-pointer list-none items-center font-medium underline underline-offset-4 max-md:min-h-11 [&::-webkit-details-marker]:hidden">
@@ -183,7 +182,7 @@ export function WhatYouSigned({ cards }: { cards: SignedCard[] }) {
                       ))}
                     </dl>
                   )}
-                  <p className="meta">{LINK_COPY.textVersion.replace("{version}", String(card.text.version))}</p>
+                  {card.text.version !== null && <p className="meta">{LINK_COPY.textVersion.replace("{version}", String(card.text.version))}</p>}
                 </div>
               </details>
             )}

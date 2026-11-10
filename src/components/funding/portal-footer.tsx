@@ -25,7 +25,7 @@ const QUESTIONS: readonly { name: "email-marketing" | "texts"; legend: string; h
 export type { OnRecordChoices } from "./apply/held";
 const RECORD_KEY = { "email-marketing": "emailMarketing", texts: "texts" } as const;
 // What a save sent, and which held boxes were ticked in it
-type SavedHandler = (sent: { emailMarketing: boolean; texts: boolean }, ticked: ReadonlySet<HeldGroup["key"]>) => void;
+type SavedHandler = (sent: { emailMarketing: boolean | null; texts: boolean | null }, ticked: ReadonlySet<HeldGroup["key"]>) => void;
 
 // Each choice is its own question, yes or no. What is on record is the starting answer (F1-5b, C430); with nothing on record nothing is
 // chosen for the client, so a save never states a choice the client did not make. A question whose box is held from step 1 is that box
