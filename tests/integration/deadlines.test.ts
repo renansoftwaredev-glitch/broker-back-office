@@ -45,6 +45,13 @@ test("the database holds exactly the deadlines of state-rules.json", async () =>
   expect(stored).toEqual(expected);
 });
 
+// Task F1-2j (ruling EN757, C481; Renan: remove the state deadline cards): the hourly job is unscheduled, so nothing alerts or makes a task
+// by itself any more. The function and the deadlines' tables and rows stay (the tests below run it by hand, as the job did).
+test("C481: the hourly state-deadlines job is no longer scheduled; the deadlines are kept", () => {
+  expect(superuserQuery("select count(*)::int as n from cron.job where jobname = 'state-deadlines' or command like '%state_deadline_alerts%'")).toEqual([{ n: 0 }]);
+  expect(superuserQuery("select count(*)::int as n from private.state_deadlines")).toEqual([{ n: STATE_DEADLINES.length }]);
+});
+
 test("alerts at 60, 30 and 7 days with a fixed clock, one task, and none once marked done", async () => {
   const TEXAS = "Texas: register your business with the state by Dec 31, 2026";
   expect(run("2026-10-31")).toBe(0); // 61 days before

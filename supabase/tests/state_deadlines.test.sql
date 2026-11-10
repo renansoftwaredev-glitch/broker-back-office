@@ -62,7 +62,9 @@ $$;
 
 select is((select count(*) from private.state_deadlines), 5::bigint, 'five dated duties, as in state-rules.json');
 select is((select due_on from private.state_deadlines where state = 'TX'), '2026-12-31'::date, 'Texas: register by 2026-12-31');
-select is((select schedule from cron.job where jobname = 'state-deadlines'), '7 * * * *', 'the deadline job runs hourly');
+-- Task F1-2j (ruling EN757, C481; Renan: remove the state deadline cards): the hourly job is unscheduled, so nothing alerts or makes a
+-- task any more; the function, the tables and their rows stay, and the cases below run it by hand
+select is((select count(*) from cron.job where jobname = 'state-deadlines'), 0::bigint, 'C481: the deadline job is no longer scheduled');
 
 -- ---------------------------------------------------------------- the list, until done
 

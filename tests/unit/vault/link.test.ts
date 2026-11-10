@@ -346,6 +346,46 @@ test("C470: portalView maps the statements' first and last month and their confi
   }
 });
 
+// Task F1-2j, C477 (a release condition; funding spec §13.2, §13.5): per published offer, whether Trifecta's fee is billed if that offer funds,
+// by deal_mark_funded's order (noFeeReason on the offer's facts, then a fee consent in force naming a fee: no_fee_agreed), and when it is,
+// the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page.
+test("C477: portalView gives each offer's fee: billed with the agreed terms, or the reason there is none", async () => {
+  fake.ok("rpc.link_held_boxes", []);
+  const offer = (id: number, facts: Record<string, boolean> = {}) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, ...facts });
+  const rate = { cents: null, bp: 300, basis: "funded_amount", agreed_at: "2026-10-30T14:00:00+00:00" };
+  fake.ok("rpc.link_portal_view", {
+    ...FILE_VIEW,
+    offer_fees: [offer(41), offer(42, { sba: true, card: true, lender_bars_fee: true }), offer(43, { card: true, lender_bars_fee: true }), offer(44, { lender_bars_fee: true }), offer(45, { submitted: false, sba: true })],
+    fee_terms: rate,
+  });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
+    { offerId: 41, billed: true, terms: { cents: null, bp: 300, basis: "funded_amount", agreedAt: "2026-10-30T14:00:00+00:00" } },
+    { offerId: 42, billed: false, reason: "sba" },
+    { offerId: 43, billed: false, reason: "card_product" },
+    { offerId: 44, billed: false, reason: "lender_bars_fee" },
+    { offerId: 45, billed: false, reason: "never_submitted" },
+  ]);
+  // an amount
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41)], fee_terms: { cents: 150000, bp: null, basis: null, agreed_at: "2026-10-02T10:00:00+00:00" } });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
+    { offerId: 41, billed: true, terms: { cents: 150000, bp: null, basis: null, agreedAt: "2026-10-02T10:00:00+00:00" } },
+  ]);
+  // no consent in force names a fee: an offer the facts allow reads no_fee_agreed; one the facts bar keeps its own reason
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [offer(41), offer(42, { sba: true })], fee_terms: null });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([
+    { offerId: 41, billed: false, reason: "no_fee_agreed" },
+    { offerId: 42, billed: false, reason: "sba" },
+  ]);
+  // only the named fields reach the view, whatever else a read carries
+  fake.ok("rpc.link_portal_view", { ...FILE_VIEW, offer_fees: [{ ...offer(41), commission_cents: 654321 }], fee_terms: { ...rate, fee_line_cents: 876543 } });
+  expect(JSON.stringify((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees)).not.toMatch(/654321|876543|commission|fee_line/);
+  // an older answer, or a link that died after it was resolved: no offers
+  for (const raw of [FILE_VIEW, null]) {
+    fake.ok("rpc.link_portal_view", raw);
+    expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerFees).toEqual([]);
+  }
+});
+
 // Task F1-2g (C463, funding spec §14.3): the portal reads what the deal's vault holds (link_items_held, link_portal_view's held) as the deal
 // page and the send do: a request whose item the vault holds reads as accepted, so the client is never asked for it again.
 test("C463: on a deal's link, a request whose item the deal's vault holds shows as accepted; the others keep their status", async () => {
@@ -731,6 +771,22 @@ test("the link page's browser code reaches none of the modules that hold the too
   // the guard itself: it does find them from the files that use them, through re-exports and relative paths
   expect([...reached("src/lib/funding/templates.ts")]).toEqual(expect.arrayContaining(["src/lib/funding/claims.ts", "src/lib/proposals/modules.ts"]));
   expect([...reached("src/lib/funding/sensitive.ts")]).toContain("src/lib/funding/itin.ts");
+});
+
+// C479 (Task F1-2j, task-f1-8-review.md M2): the scope words and the kept signed text are pure and live where the demo seed can import
+// them (scripts run outside the Next.js server, where "server-only" throws); link.ts gives the same functions on
+const SIGNED_TEXT_MODULE = "src/lib/vault/link-text.ts";
+const serverOnly = (file: string) => /^\s*import\s+["']server-only["']/m.test(readFileSync(file, "utf8"));
+
+test("C479: describeScope and signedApplicationText live in a module that reaches no server-only code; link.ts gives the same ones", async () => {
+  expect(existsSync(SIGNED_TEXT_MODULE)).toBe(true);
+  expect([...reached(SIGNED_TEXT_MODULE)].filter(serverOnly)).toEqual([]);
+  expect(readFileSync(SIGNED_TEXT_MODULE, "utf8")).not.toMatch(/["'](server-only|next\/[^"']*|@\/lib\/supabase\/[^"']*)["']/);
+  const text = await import("@/lib/vault/link-text");
+  expect(text.describeScope).toBe(describeScope);
+  expect(text.signedApplicationText).toBe(signedApplicationText);
+  // the guard itself: link.ts is server-only
+  expect([...reached("src/lib/vault/link.ts")].filter(serverOnly)).toContain("src/lib/vault/link.ts");
 });
 
 // C452 (Task F1-2f, F1-4 re-review N2): the preferences save takes null for a question left as it is (step 2 sends null for a question with

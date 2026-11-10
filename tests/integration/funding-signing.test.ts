@@ -135,8 +135,18 @@ async function file(first: string) {
   if (issued.error) throw new Error(`fixture: could not issue the link's token: ${issued.error.code}`);
   return { contact, deal, linkId, token, boxes: requests.filter((r) => r.kind === "authorization").map((r) => r.id), email: `${first.toLowerCase()}.${stamp}@example.test` };
 }
-const sign = (f: Awaited<ReturnType<typeof file>>, body: Record<string, unknown> = {}) =>
-  portalSign(json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Dee Reyes", ...body }), ctx(f.token));
+// C478 (Task F1-2j): the page posts the hash of the lines it shows (required now), built here as the page builds it; a body that names
+// `shown` (undefined included) posts its own
+const shownNow = async (deal: number) => {
+  const db = scopedDb(admin, clientId);
+  const business = `Trifecta Funding ${stamp}`;
+  return shownHash((await composeApplication(db, deal, business)).text, (await portalDisclosure(db, business)).lines);
+};
+const sign = async (f: Awaited<ReturnType<typeof file>>, body: Record<string, unknown> = {}) =>
+  portalSign(
+    json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Dee Reyes", ...(Object.hasOwn(body, "shown") ? {} : { shown: await shownNow(f.deal) }), ...body }),
+    ctx(f.token),
+  );
 const requestsOf = async (deal: number) =>
   ok(await admin.from("signing_requests").select("id, status, purpose, original_document_id, signed_document_id, signed_sha256, remind_every_days").eq("opportunity_id", deal).order("id"), "read the requests");
 const eventsOf = async (requestId: number) =>
@@ -387,6 +397,15 @@ test("the staff send reuses the same answers' request and voids an older one whe
   expect(await resolveSigningLink(admin, secondLink)).toBeNull();
   expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]);
   expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "sent", request_id: third.data.request_id } });
+});
+
+// C478 (Task F1-2j): a page loaded before the check posts no hash; it is told the page changed, and nothing is written
+test("C478: a sign with no shown hash is answered This page changed, and nothing is written", async () => {
+  const f = await file("Uma");
+  const refused = await sign(f, { shown: undefined });
+  expect([refused.status, await refused.json()]).toEqual([409, { error: "CHANGED", message: "This page changed. Reload it and check the application again." }]);
+  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact), await application(f.linkId)]).toEqual([[], [], [], "needed"]);
+  expect(await (await sign(f)).json()).toEqual({ done: "signed" }); // the page reloaded posts its hash
 });
 
 // Task F1-2h, C472 (task-f1-10-review.md M1): the page posts the hash of the lines it showed (the application's words and the disclosure),

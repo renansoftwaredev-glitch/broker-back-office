@@ -49,6 +49,15 @@ function post(body: unknown, headers: Record<string, string> = {}) {
     { params: Promise.resolve({ token: TOKEN }) },
   );
 }
+// C478 (Task F1-2j): `shown` is required, so a post that is to pass the check carries the hash of what the page shows now (the fake's
+// answers and disclosure, as the route builds them again); the calls that reads makes are cleared
+async function shownNow(): Promise<string> {
+  const db = scopedDb(fake.client() as unknown as Parameters<typeof scopedDb>[0], 7);
+  const shown = shownHash((await composeApplication(db, 13, "Trifecta Funding")).text, (await portalDisclosure(db, "Trifecta Funding")).lines);
+  fake.calls = [];
+  return shown;
+}
+const signable = async () => ({ ...GOOD, shown: await shownNow() });
 const WRITES = /\.(insert|update|upsert|delete)$|^rpc\.(link_application_document_begin|signing_issue_token|link_authorize|signing_consent|signing_complete)$/;
 const writes = () => fake.calls.filter((c) => WRITES.test(c.key) || (c.key === "rpc.link_application_sign" && (c.payload as { p_document_id: unknown }).p_document_id !== null));
 
@@ -67,7 +76,8 @@ test("another site's Origin is refused before anything; the page's own (null und
     fake.calls = [];
     fake.ok("rpc.link_application_sign", null);
     fake.failOnce("rpc.link_application_sign", { code: "22023", message: "already signed" });
-    expect((await post(GOOD, { origin })).status).toBe(409);
+    const response = await post(await signable(), { origin });
+    expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
   }
 });
 
@@ -112,13 +122,13 @@ test("the definer's refusals answer in plain words, with no document, token or p
   for (const [message, code] of [["already signed", "SIGNED"], ["no application to sign", "CLOSED"], ["no open file", "CLOSED"], ["not a funding file", "CLOSED"]] as const) {
     fake.calls = [];
     fake.failOnce("rpc.link_application_sign", { code: "22023", message });
-    const response = await post(GOOD);
+    const response = await post(await signable());
     expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([409, code]);
     expect(fake.one("rpc.link_application_sign").payload).toMatchObject({ p_document_id: null }); // hash first
     expect(writes()).toEqual([]);
   }
   fake.failOnce("rpc.link_application_sign", { code: "22023", message: "link not found" });
-  expect((await post(GOOD)).status).toBe(404);
+  expect((await post(await signable())).status).toBe(404);
 });
 
 // bar (a): hash first, so a reuse found at once stores nothing; a document begun before a reuse was found (two signs at once), or begun
@@ -140,7 +150,7 @@ test("a document begun and then not used is removed, row and file", async () => 
     else fake.failOnce("rpc.link_application_sign", { code: "22023", message: "no open file" });
     fake.ok("rpc.link_application_document_begin", [{ id: 41, storage_path: PATH }]);
     fake.ok("vault_documents.delete", [{ storage_path: PATH }]);
-    const response = await post(GOOD);
+    const response = await post(await signable());
     expect(uploaded.at(-1)).toBe(PATH); // the document was sealed and stored first
     expect(fake.one("vault_documents.delete").filters).toEqual(expect.arrayContaining([["in", "id", [41]], ["eq", "status", "pending"], ["eq", "source", "signing"]]));
     expect(removed).toEqual([[PATH]]);
@@ -178,7 +188,7 @@ test("C441: the text step 5 showed is kept for the request before any permission
   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
   fake.ok("rpc.link_application_text", null);
   fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
-  expect((await post(GOOD)).status).toBe(500);
+  expect((await post(await signable())).status).toBe(500);
   const keys = fake.calls.map((c) => c.key);
   expect(keys.indexOf("rpc.link_application_text")).toBeGreaterThan(-1);
   expect(keys.indexOf("rpc.link_application_text")).toBeLessThan(keys.indexOf("rpc.link_authorize"));
@@ -204,7 +214,7 @@ test("C1: a multi-line answer with a tab is kept as the document's lines and sig
   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
   fake.ok("rpc.link_application_text", null);
   fake.fail("rpc.link_authorize", { code: "XX000", message: "stop here" });
-  await post(GOOD);
+  await post(await signable());
   const lines = (fake.one("rpc.link_application_text").payload as { p_lines: string[] }).p_lines;
   expect(lines).toEqual(expect.arrayContaining(["Use of the money: Buy a second oven.", "Hire one baker."]));
   expect(lines.some((line) => /\p{Cc}/u.test(line))).toBe(false);
@@ -219,7 +229,7 @@ test("M1: on a retry the boxes already agreed stay in the kept text, in the page
   fake.ok("rpc.link_application_text", null);
   fake.ok("rpc.link_authorize", 99);
   fake.fail("rpc.signing_issue_token", { code: "XX000", message: "stop here" });
-  expect((await post({ ...GOOD, requestIds: [22] })).status).toBe(500);
+  expect((await post({ ...(await signable()), requestIds: [22] })).status).toBe(500);
   const lines = (fake.one("rpc.link_application_text").payload as { p_lines: string[] }).p_lines;
   expect(lines.indexOf("Share my application")).toBeGreaterThan(-1);
   expect(lines.indexOf("Share my application")).toBeLessThan(lines.indexOf("A soft credit check on me"));
@@ -230,7 +240,7 @@ test("M1: on a retry the boxes already agreed stay in the kept text, in the page
 test("C441: when the text cannot be kept, nothing is signed: no permission, token, consent or signature", async () => {
   fake.okOnce("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
   fake.fail("rpc.link_application_text", { code: "CR020", message: "Sensitive number: store it in the vault" });
-  expect((await post(GOOD)).status).toBe(500);
+  expect((await post(await signable())).status).toBe(500);
   expect(fake.calls.filter((c) => /^rpc\.(link_authorize|signing_issue_token|signing_consent|signing_complete)$/.test(c.key))).toEqual([]);
 });
 
@@ -241,8 +251,7 @@ test("C441: a box with no published words is never signed with (the page cannot 
 });
 
 // Task F1-2h, C472 (task-f1-10-review.md M1): the page posts `shown`, the hash of the application's lines and the disclosure's it showed;
-// the route builds both again and refuses, before anything is written, when they differ. A page that posts no hash (lane 2 adds it with
-// F1-8) is not checked, as before.
+// the route builds both again and refuses, before anything is written, when they differ. Task F1-2j (C478): the hash is required.
 test("C472: a shown hash that is not what the route builds now is refused in plain words before anything; the same hash goes on", async () => {
   fake.ok("messaging_settings.select", { email_provider: "gmail" });
   fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
@@ -260,6 +269,20 @@ test("C472: a shown hash that is not what the route builds now is refused in pla
   const same = await post({ ...GOOD, shown });
   expect([same.status, ((await same.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
   expect(fake.all("rpc.link_application_sign")).toHaveLength(1);
+});
+
+// C478 (Task F1-2j, task-f1-8-review.md, the C472 follow-up): a post with no hash is a page loaded before the check, so it is told "This page
+// changed. Reload it..." (409 CHANGED), never "Tick each box..." (400 invalid), and nothing is signed or written
+test("C478: a post without shown is answered This page changed, before anything is written", async () => {
+  fake.ok("rpc.link_application_sign", { request_id: 5, signer_id: 6, email: "dee@example.test", reused: true });
+  for (const body of [GOOD, { ...GOOD, shown: undefined }]) {
+    fake.calls = [];
+    const response = await post(body);
+    const answer = (await response.json()) as { error: string; message: string };
+    expect([response.status, answer], JSON.stringify(body)).toEqual([409, { error: "CHANGED", message: "This page changed. Reload it and check the application again." }]);
+    expect(fake.all("rpc.link_application_sign")).toEqual([]);
+    expect(writes()).toEqual([]);
+  }
 });
 
 test("C472: a shown hash that is not 64 hex characters is the page's input refused", async () => {
