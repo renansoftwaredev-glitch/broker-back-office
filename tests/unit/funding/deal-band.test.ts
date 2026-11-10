@@ -46,10 +46,15 @@ describe("each card's line", () => {
 });
 
 describe("what Ask and Remind send (§15.2)", () => {
-  test("not asked: a lender's condition is asked through its stip; catalogue items only all together (fix round 1, I3)", () => {
-    expect(band([item({ key: "other", stipId: 9, askedBy: ["Bayview"] })])!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 9 });
+  test("not asked: a lender's condition is asked through its stip, catalogue items and conditions each only all together (I3, C464)", () => {
+    const other = band([item({ key: "other", stipId: 9, title: "Letter", askedBy: ["Bayview"] })])!;
+    expect(other.cards[0]!.ask).toBeNull();
+    expect(other.askAll).toEqual({ documents: [], stips: [{ id: 9, title: "Letter" }] });
     const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client" }, { id: 5, itemKey: "voided_check", status: "requested" }];
-    expect(band([item({ key: "voided_check", askedBy: ["Bayview"] })], { stips })!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 5 });
+    expect(band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Bayview"] })], { stips })!.askAll).toEqual({
+      documents: [],
+      stips: [{ id: 5, title: "A voided business check" }],
+    });
     expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toBeNull();
   });
   test("asked: Remind, the stip email for a lender's condition, else the documents email", () => {
@@ -156,8 +161,9 @@ describe("Ask for every catalogue item not asked yet, in one press (I3)", () => 
         { key: "ein_letter", title: "EIN letter", class: "business_document" },
         { key: "operating_agreement", title: "Operating agreement", class: "business_document" },
       ],
+      stips: [{ id: 9, title: "Letter" }],
     });
-    expect(out.cards.filter((c) => c.ask !== null).map((c) => c.ask!.kind)).toEqual(["remind", "stip"]);
+    expect(out.cards.filter((c) => c.ask !== null).map((c) => c.ask!.kind)).toEqual(["remind"]);
   });
   test("nothing of the catalogue left to ask: no action", () => expect(band([item({ state: "asked" }), item({ key: "details" })])!.askAll).toBeNull());
 });
@@ -202,7 +208,46 @@ test("a title-only condition asked on a link no longer open: no Ask, and the lin
     ask: null,
     line: "Asked on a link that is no longer open · for Bayview · to ask again, set the condition back to Requested in Lenders",
   });
-  expect(band([condition], { stips: [{ id: 9, itemKey: null, status: "requested" }] })!.cards[0]!.ask).toEqual({ kind: "stip", stipId: 9 });
+  expect(band([condition], { stips: [{ id: 9, itemKey: null, status: "requested" }] })!.askAll).toEqual({ documents: [], stips: [{ id: 9, title: "Letter explaining the March dip" }] });
+});
+
+// Task F1-10, C464 (release condition; EN731 N2, F1-2g's askClientForStips): a lender's conditions not asked yet are asked in one press,
+// one link and one approval whose one email chain counts them, never one chain per condition; the conditions of every lender of the deal
+// in one press (askClientForStips takes one deal's), the ones already asked, received or past Requested left out
+describe("Ask for every lender condition not asked yet, in one press (C464)", () => {
+  test("three conditions of two lenders, keyed and title-only: one action holding all three; none keeps a button of its own", () => {
+    const out = band(
+      [
+        item({ key: "voided_check", title: "A voided business check", askedBy: ["Harbor"] }),
+        item({ key: "landlord_letter", title: "A letter from the landlord", askedBy: ["Harbor"] }),
+        item({ key: "other", stipId: 12, title: "Letter explaining the March dip", askedBy: ["Bayview"] }),
+        item({ key: "payoff_letter", title: "A payoff letter", askedBy: ["Bayview"], state: "asked" }),
+      ],
+      {
+        stips: [
+          { id: 10, itemKey: "voided_check", status: "requested" },
+          { id: 11, itemKey: "landlord_letter", status: "requested" },
+          { id: 12, itemKey: null, status: "requested" },
+          { id: 13, itemKey: "payoff_letter", status: "asked_of_client" },
+        ],
+      },
+    )!;
+    expect(out.askAll).toEqual({
+      documents: [],
+      stips: [
+        { id: 10, title: "A voided business check" },
+        { id: 11, title: "A letter from the landlord" },
+        { id: 12, title: "Letter explaining the March dip" },
+      ],
+    });
+    expect(out.cards.map((c) => c.ask?.kind ?? null)).toEqual([null, null, null, "remind"]);
+  });
+  test("nobody to ask: no action", () => expect(band([item({ key: "other", stipId: 9, askedBy: ["Bayview"] })], { canAsk: false })!.askAll).toBeNull());
+  test("the press's words: the condition itself when it is the only one, else how many, for the lenders", () => {
+    expect(askAllLabel("Dana", [{ title: "A voided business check" }], "lender items")).toBe("Ask Dana for a voided business check");
+    expect(askAllLabel("Dana", [{ title: "A" }, { title: "B" }, { title: "C" }], "lender items")).toBe("Ask Dana for these 3 lender items");
+    expect(claimProblems("Ask Dana for these 3 lender items")).toEqual([]);
+  });
 });
 
 // Fix round 2 (EN731, re-review N6): the one Ask names its item when it is the only one (WCAG 2.4.6), else counts them

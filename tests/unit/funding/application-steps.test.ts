@@ -5,19 +5,33 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+import { SignStep } from "@/components/funding/apply/sign-step";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { claimProblems } from "@/lib/funding/claims";
 import { INTAKE_WORDS } from "@/lib/funding/intake";
-import { disclosureSha256, disclosureText } from "@/lib/signing/disclosure";
-import type { LinkAuthorization, LinkDocument } from "@/lib/vault/link";
+import { type ApplicationAnswers, applicationText, CERTIFICATION } from "@/lib/funding/application-pdf";
+import { disclosureSha256, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
+import { type LinkAuthorization, type LinkDocument, signedApplicationText } from "@/lib/vault/link";
 import { textOf } from "../actions/fake-supabase";
 
 // Steps 2 to 5 of the online application inside the portal link (Task F1-4, funding spec §11, §12, §13.4, §17.4, §20): the same layout as
 // step 1, the side route and five dots with "Step N of 5", one card per step with Back and Continue, Save and finish later in the header
-// (C417); step 2's held boxes (C419, EN673 (4)); step 4's upload cards and secure details; step 5's page to sign, showing exactly
-// disclosureText(...) (C425: its SHA-256 is the recorded consent).
+// (C417); step 2's held boxes (C419, EN673 (4)); step 4's upload cards and secure details; step 5's page to sign, showing exactly portal
+// signing's own disclosure (C425, C448: its SHA-256 is the recorded consent) and every line the signed text keeps (C460).
 
-const DISCLOSURE = disclosureText({ name: "Trifecta Funding", replyTo: "office@trifecta.example" });
+const DISCLOSURE = portalDisclosureText({ name: "Trifecta Funding", email: "office@trifecta.example", phone: "(312) 555-0100" });
+// Task F1-10, C460: the application's own words, as its PDF prints them (owners and shares, identity numbers as their last 4 only, the
+// certification), the lines the sign route keeps with the signature
+const SIGNED_ANSWERS: ApplicationAnswers = {
+  business: { legalName: "Brightline Plumbing LLC", dba: null, entityType: "LLC", industry: "Plumbing", state: "FL", startedOn: "2023-08-01", ein: "6789" },
+  owners: [
+    { name: "Dana Applyfield", email: "dana@example.com", phone: "+14075550186", percent: 70, applicant: true, ssn: "4321", itin: null },
+    { name: "Sam Partner", email: "sam@example.com", phone: null, percent: 30, applicant: false, ssn: null, itin: null },
+  ],
+  need: { amountCents: 6_000_000, product: "Term loan", useOfFunds: "A second van", neededBy: null },
+  stated: { monthlySalesCents: 9_000_000, existingAdvances: 1, creditRange: "700-749" },
+};
+const DOCUMENT = applicationText(SIGNED_ANSWERS, "Trifecta Funding");
 const doc = (requestId: number, title: string, status: LinkDocument["status"] = "needed"): LinkDocument => ({ requestId, title, status, reason: null, plainText: false });
 const box = (requestId: number, kind: LinkAuthorization["kind"], title: string, body: string): LinkAuthorization => ({
   requestId,
@@ -61,6 +75,8 @@ const BASE: Props = {
     box(5, "credit_pull", "A soft credit check on me", "It does not change my credit score."),
   ],
   disclosure: DISCLOSURE,
+  document: DOCUMENT,
+  certification: CERTIFICATION,
   today: "Nov 8, 2026",
   todayIso: "2026-11-08",
   footer: { line: "Trifecta Funding LLC · 1 Main St · (312) 555-0100", privacyUrl: null, preferences: { emailMarketing: null, texts: null }, canClose: true },
@@ -143,11 +159,43 @@ describe("step 5, Review and sign: a page to sign", () => {
     expect(text).toContain("This is an application, not an approval. Each lender decides on its own and states its own terms. We record the time and this device with your signature.");
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*>(?:(?!<\/button>)[\s\S])*Sign and send/);
   });
-  test("C425: What this means shows exactly disclosureText(...), whose SHA-256 is the consent signing records", () => {
+  test("C425, C448: What this means shows exactly portal signing's own disclosure (version 3), whose SHA-256 is the consent signing records", () => {
     const shown = [...(html.match(/<details[^>]*id="sign-disclosure"[^>]*>(?:(?!<\/details>)[\s\S])*<\/details>/)?.[0] ?? "").matchAll(/<li>((?:(?!<\/li>)[\s\S])*)<\/li>/g)].map((m) =>
       m[1]!.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&"),
     );
+    expect(PORTAL_DISCLOSURE_VERSION).toBe(3);
     expect(shown).toEqual(DISCLOSURE);
     expect(createHash("sha256").update(shown.join("\n"), "utf8").digest("hex")).toBe(disclosureSha256(DISCLOSURE));
+    // no screen promises a control the portal lacks (C448): the signer link's "Ask for paper instead" is not on this page
+    expect(text).not.toContain("Ask for paper instead");
+    expect(text).toContain("email office@trifecta.example or call (312) 555-0100 to ask for paper instead");
+  });
+
+  // Task F1-10, C460 (release condition): the signer agrees to no word the page did not show. Every line the sign route keeps with the
+  // signature (signedApplicationText: the document's own lines, each box with its scope, the e-records line and What this means, the small
+  // print) is on the page; the certification sits above the signature, outside any fold.
+  test("C460: every line of the text kept at sign is on the page, the owners, the masked identity numbers and the certification included", () => {
+    const shown = textOf(html.replace(/<\/dt>\s*<dd[^>]*>/g, ": "));
+    const kept = signedApplicationText(DOCUMENT, BASE.boxes.map((b) => ({ title: b.title, body: b.body, scope: b.scope })), DISCLOSURE);
+    for (const line of ["Sam Partner: 30%", "SSN: on file, ending 4321", "EIN: on file, ending 6789", CERTIFICATION]) expect(kept).toContain(line);
+    for (const line of kept) expect(shown, line).toContain(textOf(line));
+    expect(textOf(html.replace(/<details[\s\S]*?<\/details>/g, ""))).toContain(CERTIFICATION);
+    expect(html).not.toMatch(/\d{3}-?\d{2}-?4321/); // only the last 4, as the PDF prints it
+  });
+
+  test("C460: Review answers holds the application's own words, line by line, in the PDF's order", () => {
+    const review = html.match(/<details(?:(?!<\/details>)[\s\S])*Review answers(?:(?!<\/details>)[\s\S])*<\/details>/)?.[0] ?? "";
+    const lines = [...review.matchAll(/<p[^>]*>((?:(?!<\/p>)[\s\S])*)<\/p>/g)].map((m) => textOf(m[1]!).trim());
+    expect(lines).toEqual(DOCUMENT.map((line) => textOf(line).trim()));
+  });
+
+  test("C460: while the page reloads the application's words (after a step's answers changed), Sign and send waits", () => {
+    const sign = (waiting: boolean) =>
+      renderToStaticMarkup(
+        createElement(SignStep, { titleRef: null, heading: "", document: DOCUMENT, certification: CERTIFICATION, boxes: [], disclosure: DISCLOSURE, today: "Nov 8, 2026", waiting, onBack: () => {} }),
+      );
+    const submit = /<button[^>]*type="submit"[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Sign and send/;
+    expect(sign(true)).toMatch(submit);
+    expect(sign(false)).not.toMatch(submit);
   });
 });

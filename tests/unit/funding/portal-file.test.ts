@@ -74,8 +74,8 @@ describe("the file view's top", () => {
 
 describe("What you signed (§13.2)", () => {
   const cards = [
-    { key: "application", title: LINK_COPY.signedApplication, date: "Oct 30, 2026", text: null },
-    { key: "11", title: "Share my application", date: "Oct 30, 2026", text: { body: "Send it, with my bank statements, to business lenders.", version: 3, scope: null } },
+    { key: "application", title: LINK_COPY.signedApplication, date: "Oct 30, 2026", stopped: null, text: null },
+    { key: "11", title: "Share my application", date: "Oct 30, 2026", stopped: null, text: { body: "Send it, with my bank statements, to business lenders.", version: 3, scope: null } },
   ];
   const html = renderToStaticMarkup(createElement(WhatYouSigned, { cards }));
 
@@ -98,4 +98,28 @@ describe("What you signed (§13.2)", () => {
   test("nothing signed yet: no section", () => expect(renderToStaticMarkup(createElement(WhatYouSigned, { cards: [] }))).toBe(""));
 
   test("its words pass the claims check", () => expect(claimProblems(textOf(html + hero()))).toEqual([]));
+
+  // Task F1-10, C440 (release condition): a permission that stopped says so on its card, in words, never as in force
+  test("a stopped permission: Stopped on its date, in words on its card, and its View still there", () => {
+    const stopped = renderToStaticMarkup(
+      createElement(WhatYouSigned, { cards: [{ ...cards[1]!, stopped: "Stopped on Nov 3, 2026" }, { ...cards[1]!, key: "12", date: "Nov 5, 2026" }] }),
+    );
+    const [first, second] = [...stopped.matchAll(/<li[\s\S]*?<\/li>/g)].map((m) => m[0]);
+    expect(textOf(first!)).toContain("Stopped on Nov 3, 2026");
+    expect(first).toMatch(/<details/);
+    expect(textOf(second!)).not.toContain("Stopped");
+    expect(first).not.toContain("border-success"); // a stopped card loses the agreed card's green rule: shape and words, not colour alone
+    expect(second).toContain("border-success");
+  });
+
+  // Task F1-10, C441: the application's View shows the exact lines kept at sign, one per line, with no text version (it is not a box's)
+  test("the application's View: the text kept at sign, line by line, and no text version", () => {
+    const app = renderToStaticMarkup(
+      createElement(WhatYouSigned, { cards: [{ key: "application-8", title: LINK_COPY.signedApplication, date: "Nov 6, 2026", stopped: null, text: { body: "Business funding application\nLegal name: Brightline", version: null, scope: null } }] }),
+    );
+    expect(app).toMatch(/<details/);
+    expect(textOf(app)).toContain("Business funding application");
+    expect(textOf(app)).toContain("Legal name: Brightline");
+    expect(textOf(app)).not.toContain("Text version");
+  });
 });

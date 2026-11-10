@@ -4,12 +4,12 @@
 import { describe, expect, test } from "vitest";
 import { scoreColumns } from "@/components/funding/hq/scorecard";
 import {
-  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, olderLine, periodWords, phaseLine,
-  renewalWhen, scoreRows, upkeepLines,
+  asOfWords, feesLine, figuresCard, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, olderLine, periodWords, phaseLine,
+  renewalWhen, scoreRows, upkeepLines, withFigures,
 } from "@/components/funding/hq/words";
 import { claimProblems } from "@/lib/funding/claims";
 import type { Part } from "@/lib/funding/headline";
-import type { HqMoney, HqRoute, HqScorecard, LenderStat } from "@/lib/funding/hq";
+import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds, type LenderStat } from "@/lib/funding/hq";
 
 const TODAY = "2026-11-09";
 const phase = (over: Partial<HqRoute["phases"][number]> & Pick<HqRoute["phases"][number], "phase">): HqRoute["phases"][number] => ({
@@ -336,6 +336,39 @@ describe("M5: on a phone every scorecard value keeps its label", () => {
     }
     const late = scoreColumns(7, true).find((c) => c.header === "Late or short")!;
     expect(typeof late.unit === "function" ? late.unit(quiet) : late.unit).toBe("late or short");
+  });
+});
+
+// Task F1-10 (§17.2 item 3, F1-3b's figuresWaiting): numbers waiting to be confirmed, one card for the file that has waited longest, with one
+// action that opens that deal's Review; placed in the spec's order, before a missing business address
+describe("numbers waiting to be confirmed (F1-10)", () => {
+  const waiting = [
+    { opportunity_id: 31, name: "Brightline Plumbing", waiting: 6, since: "2026-11-03T03:00:00Z" },
+    { opportunity_id: 32, name: "Coastal Auto Glass", waiting: 1, since: "2026-11-05T15:00:00Z" },
+  ];
+  test("the oldest file waiting: how many numbers, since when on the client's calendar, how many more files; Review the numbers", () => {
+    expect(figuresCard(7, waiting, "America/Chicago")).toEqual({
+      key: "figures-31",
+      kind: "overdue_work",
+      tone: "info",
+      who: "Statement numbers",
+      title: "Brightline Plumbing",
+      sentence: "6 numbers wait to be confirmed since Nov 2, 2026. 1 more file waits.",
+      action: { label: "Review the numbers", href: "/clients/7/opportunities/31#phase-review" },
+    });
+    expect(figuresCard(7, waiting.slice(1), "America/Chicago")?.sentence).toBe("1 number waits to be confirmed since Nov 5, 2026.");
+  });
+  test("nothing waiting: no card", () => expect(figuresCard(7, [], "America/Chicago")).toBeNull());
+  test("in §17.2's order: after the other needs, before a missing business address; nothing added without a card", () => {
+    const card = figuresCard(7, waiting, "America/Chicago")!;
+    const needs = hqNeeds(7, { ...ROUTE, needs: { ...ROUTE.needs, message_fallbacks: 2, broker_address_missing: true } });
+    expect(withFigures(needs, card).map((n) => n.key)).toEqual(["stuck-11", "late-12", "message-fallbacks", "figures-31", "broker-address"]);
+    expect(withFigures(needs.slice(0, 2), card).map((n) => n.key)).toEqual(["stuck-11", "late-12", "figures-31"]);
+    expect(withFigures(needs, null)).toEqual(needs);
+  });
+  test("its words pass the claims check and name no tool", () => {
+    const card = figuresCard(7, waiting, "America/Chicago")!;
+    for (const words of [card.who!, card.sentence, card.action.label]) expect(claimProblems(words), words).toEqual([]);
   });
 });
 

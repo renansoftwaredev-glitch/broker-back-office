@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, receivedLine, stillAsked } from "@/lib/funding/portal";
+import { offerView } from "@/lib/funding/offers";
+import { type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, offerRows, receivedLine, signedCards, stillAsked } from "@/lib/funding/portal";
 
 // The portal's pure pieces (Task F1-5a, funding spec §13.2): whether a link asks the client anything, and the closing line's count.
 
@@ -286,5 +287,150 @@ describe("the file view's words", () => {
       expect(text.toLowerCase()).not.toContain("portal");
     }
     expect(LINK_COPY.lenderAcceptance).toBe("Choosing here tells us your pick. You accept the offer with the lender, on its own contract.");
+  });
+});
+
+// ---------------------------------------------------------------- Task F1-10
+
+// C445, C462 (§13.2, §13.5, §17.6 R5): the portal's offer cards with F1-2b's figures as the lender states them, each number over the lender's
+// own words ("as stated"), paired with the display rows by label; money in one style ("$58,800"); never a commission or a money-grant figure.
+describe("offerRows: an offer card's figures, number over text (C445, C462)", () => {
+  const RAW = {
+    id: 7,
+    lender: "Harbor Capital",
+    disclosure_document_id: null,
+    client_choice: null,
+    expired: false,
+    amount_cents: 6_000_000,
+    net_disbursed_cents: 5_880_000,
+    total_repayment_cents: 7_920_000,
+    term_months: 12,
+    payment_cents: 31_429,
+    payment_frequency: "Every business day",
+    fees_text: "Origination fee, 2% of the amount",
+    prepayment_text: null,
+    personal_guarantee: true,
+    collateral_text: null,
+    holdback_text: "12% of daily card sales",
+    rate_text: "1.32 factor",
+    expires_on: "2026-11-11",
+    lender_fees_cents: 120_000 as number | null,
+    payoff_cents: 840_000 as number | null,
+    term_text: "About 12 months" as string | null,
+    factor_rate: 1.32 as number | null,
+    apr_bp: 4599 as number | null,
+    apr_basis: "estimate" as string | null,
+    holdback_bp: 1200 as number | null,
+  };
+  type Raw = Omit<typeof RAW, "fees_text" | "holdback_text" | "rate_text" | "term_months"> & { fees_text: string | null; holdback_text: string | null; rate_text: string | null; term_months: number | null };
+  const rows = (over: Partial<Raw> = {}) => offerRows(offerView({ ...RAW, ...over }));
+  const byLabel = (list: ReturnType<typeof offerRows>, label: string) => list.find((r) => r.label === label);
+
+  test("each new figure as a number over the lender's own words, paired by label", () => {
+    const list = rows();
+    expect(byLabel(list, LINK_COPY.figureFees)).toEqual({ label: LINK_COPY.figureFees, value: "$1,200", asStated: "as stated: Origination fee, 2% of the amount" });
+    expect(byLabel(list, LINK_COPY.figureHoldback)).toEqual({ label: LINK_COPY.figureHoldback, value: "12%", asStated: "as stated: 12% of daily card sales" });
+    expect(byLabel(list, LINK_COPY.figureRate)).toEqual({ label: LINK_COPY.figureRate, value: "1.32", asStated: "as stated: 1.32 factor" });
+    expect(byLabel(list, LINK_COPY.figureTerm)).toEqual({ label: LINK_COPY.figureTerm, value: "12 months", asStated: "as stated: About 12 months" });
+    expect(byLabel(list, LINK_COPY.figurePayoff)).toEqual({ label: LINK_COPY.figurePayoff, value: "$8,400", asStated: null });
+    expect(byLabel(list, LINK_COPY.figureAprEstimate)).toEqual({ label: LINK_COPY.figureAprEstimate, value: "45.99%", asStated: null });
+    expect(byLabel(list, LINK_COPY.figureApr)).toBeUndefined();
+  });
+
+  test("only words stated: the words alone; neither: not stated; an APR the lender states (not an estimate) has its own label", () => {
+    const words = rows({ lender_fees_cents: null, holdback_bp: null, factor_rate: null, term_text: null, apr_basis: "stated" });
+    expect(byLabel(words, LINK_COPY.figureFees)).toEqual({ label: LINK_COPY.figureFees, value: "Origination fee, 2% of the amount", asStated: null });
+    expect(byLabel(words, LINK_COPY.figureRate)).toEqual({ label: LINK_COPY.figureRate, value: "1.32 factor", asStated: null });
+    expect(byLabel(words, LINK_COPY.figureTerm)).toEqual({ label: LINK_COPY.figureTerm, value: "12 months", asStated: null });
+    expect(byLabel(words, LINK_COPY.figureApr)).toEqual({ label: LINK_COPY.figureApr, value: "45.99%", asStated: null });
+    const none = rows({ lender_fees_cents: null, fees_text: null, holdback_bp: null, holdback_text: null, term_months: null, term_text: null });
+    expect(byLabel(none, LINK_COPY.figureFees)?.value).toBe(LINK_COPY.notStated);
+    expect(byLabel(none, LINK_COPY.figureHoldback)?.value).toBe(LINK_COPY.notStated);
+    expect(byLabel(none, LINK_COPY.figureTerm)?.value).toBe(LINK_COPY.notStated);
+  });
+
+  test("a payoff or an APR not stated is no row (there may be nothing to pay off; no APR is worked out)", () => {
+    const list = rows({ payoff_cents: null, apr_bp: null, apr_basis: null });
+    expect(byLabel(list, LINK_COPY.figurePayoff)).toBeUndefined();
+    expect(list.some((r) => r.label.includes("APR"))).toBe(false);
+  });
+
+  test("the large number is not a row again; money with no cents reads $58,800; the lender's own words are never cut", () => {
+    const list = rows({ rate_text: "Paid back at 1.00", factor_rate: null });
+    expect(byLabel(list, LINK_COPY.figureNetDisbursed)).toBeUndefined();
+    expect(byLabel(list, LINK_COPY.figureAmount)?.value).toBe("$60,000");
+    expect(byLabel(list, LINK_COPY.figureTotalRepayment)?.value).toBe("$79,200");
+    expect(byLabel(list, LINK_COPY.figurePayment)?.value).toBe("$314.29");
+    expect(byLabel(list, LINK_COPY.figureTotalCost)?.value).toBe("$20,400");
+    expect(byLabel(list, LINK_COPY.figureRate)?.value).toBe("Paid back at 1.00");
+  });
+
+  test("never a commission, our fee or a basis amount, and every word passes the claims check", () => {
+    const text = rows().flatMap((r) => [r.label, r.value, r.asStated ?? ""]).join(" ");
+    expect(text.toLowerCase()).not.toMatch(/commission|our fee|basis/);
+    expect(claimProblems(text)).toEqual([]);
+  });
+});
+
+// C440 (release condition), C441 (§13.2 What you signed): each application the link's contact signed, with View on the exact text kept at
+// sign and none for one signed before it was kept; each permission with its published words, "Stopped on {date}" once it stopped, never as
+// in force.
+describe("signedCards: What you signed (C440, C441)", () => {
+  const BOX = { requestId: 21, title: "Share my application", body: "Send it to business lenders for this request.", scope: null };
+  const PULL = { requestId: 22, title: "A soft credit check on me", body: "It does not change my credit score.", scope: null };
+  type Signed = { requestId: number; agreedAt: string; version: number; stoppedAt: string | null };
+  type Applied = { requestId: number; signedAt: string; text: string[] | null };
+  const cards = (signed: Signed[], applications: Applied[] = []) => signedCards({ signed, applications }, [BOX, PULL], "America/Chicago");
+
+  test("granted: its date and View on its words, no stop line", () => {
+    expect(cards([{ requestId: 21, agreedAt: "2026-10-30T16:00:00Z", version: 3, stoppedAt: null }])).toEqual([
+      { key: "21", title: BOX.title, date: "Oct 30, 2026", stopped: null, text: { body: BOX.body, version: 3, scope: null } },
+    ]);
+  });
+
+  test("revoked: Stopped on its date (the client's calendar), the words it agreed to still there to read", () => {
+    const [card] = cards([{ requestId: 21, agreedAt: "2026-10-30T16:00:00Z", version: 3, stoppedAt: "2026-11-04T03:30:00Z" }]);
+    expect(card!.stopped).toBe("Stopped on Nov 3, 2026");
+    expect(card!.text?.body).toBe(BOX.body);
+  });
+
+  test("revoked, then granted again: the old grant stopped, the new one with no stop line", () => {
+    const list = cards([
+      { requestId: 21, agreedAt: "2026-10-30T16:00:00Z", version: 3, stoppedAt: "2026-11-02T16:00:00Z" },
+      { requestId: 22, agreedAt: "2026-10-30T16:00:00Z", version: 1, stoppedAt: null },
+      { requestId: 21, agreedAt: "2026-11-05T16:00:00Z", version: 3, stoppedAt: null },
+    ]);
+    expect(list.map((c) => [c.title, c.date, c.stopped])).toEqual([
+      [BOX.title, "Oct 30, 2026", "Stopped on Nov 2, 2026"],
+      [PULL.title, "Oct 30, 2026", null],
+      [BOX.title, "Nov 5, 2026", null],
+    ]);
+    expect(new Set(list.map((c) => c.key)).size).toBe(3); // a key each, the request agreed twice included
+  });
+
+  test("a permission the page cannot name (no box on the link) is left out", () => expect(cards([{ requestId: 99, agreedAt: "2026-10-30T16:00:00Z", version: 1, stoppedAt: null }])).toEqual([]));
+
+  test("the application first, each signature with View on the exact text kept; one signed before the text was kept has no View", () => {
+    const list = cards([{ requestId: 21, agreedAt: "2026-10-30T16:00:00Z", version: 3, stoppedAt: null }], [
+      { requestId: 5, signedAt: "2026-10-30T16:00:00Z", text: null },
+      { requestId: 8, signedAt: "2026-11-06T16:00:00Z", text: ["Business funding application", "Legal name: Brightline Plumbing LLC"] },
+    ]);
+    expect(list.slice(0, 2)).toEqual([
+      { key: "application-5", title: LINK_COPY.signedApplication, date: "Oct 30, 2026", stopped: null, text: null },
+      {
+        key: "application-8",
+        title: LINK_COPY.signedApplication,
+        date: "Nov 6, 2026",
+        stopped: null,
+        text: { body: "Business funding application\nLegal name: Brightline Plumbing LLC", version: null, scope: null },
+      },
+    ]);
+    expect(list[2]!.title).toBe(BOX.title);
+  });
+
+  test("its words pass the claims check and never say in force", () => {
+    expect(LINK_COPY.signedStopped).toBe("Stopped on {date}");
+    expect(claimProblems(LINK_COPY.signedStopped)).toEqual([]);
+    expect(LINK_COPY.signedStopped.toLowerCase()).not.toContain("in force");
   });
 });

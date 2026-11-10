@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { heldAfterSave, recordAfterConfirm, recordAfterSave, recordedAnswers } from "@/components/funding/apply/held";
+import { heldAfterSave, recordAfterConfirm, recordAfterSave, step2Preferences } from "@/components/funding/apply/held";
 import { answerNotes, heldGroups, moneyCents, preferencesToSave, routeStops, startStep } from "@/components/funding/apply/steps";
 import { INTAKE_WORDS, type IntakeSummary } from "@/lib/funding/intake";
 
@@ -94,7 +94,7 @@ describe("C419, EN673 (4): the boxes held from step 1", () => {
   });
 });
 
-describe("what a preferences save sends while boxes are held (link_preferences_set takes both answers)", () => {
+describe("what a preferences save sends while boxes are held (C452: null leaves a question as it is)", () => {
   const groups = heldGroups([
     { channel: "email", purpose: "marketing", since: "2026-11-08T10:00:00Z" },
     { channel: "sms", purpose: "transactional", since: "2026-11-08T10:00:00Z" },
@@ -103,6 +103,13 @@ describe("what a preferences save sends while boxes are held (link_preferences_s
     expect(preferencesToSave(groups, new Set(["marketing"]), { emailMarketing: false, texts: true })).toEqual({ emailMarketing: true, texts: false });
     expect(preferencesToSave(groups.slice(0, 1), new Set<"marketing" | "texts">(), { emailMarketing: true, texts: true })).toEqual({ emailMarketing: false, texts: true });
     expect(preferencesToSave([], new Set<"marketing" | "texts">(), { emailMarketing: true, texts: false })).toEqual({ emailMarketing: true, texts: false });
+  });
+  // Task F1-10, C452 (EN710 N2): step 2 asks only its held boxes, so a question the applicant did not touch goes as null, and an opt-out
+  // made elsewhere while the page was open (an unsubscribe link, staff on the consent card) stands
+  test("step 2: a question with no held box goes as null, never as an answer from page load", () => {
+    expect(step2Preferences(groups.slice(0, 1), new Set<"marketing" | "texts">())).toEqual({ emailMarketing: false, texts: null });
+    expect(step2Preferences(groups.slice(1), new Set<"marketing" | "texts">(["texts"]))).toEqual({ emailMarketing: null, texts: true });
+    expect(step2Preferences(groups, new Set<"marketing" | "texts">(["marketing"]))).toEqual({ emailMarketing: true, texts: false });
   });
 });
 
@@ -124,20 +131,17 @@ describe("what is on record, and what is still held, after each save on the page
     { channel: "sms", purpose: "transactional", since: "2026-11-08T10:00:00Z" },
   ]);
 
-  test("a preferences save leaves on record exactly what it sent", () => {
-    expect(recordAfterSave({ emailMarketing: true, texts: false })).toEqual({ emailMarketing: "granted", texts: "revoked" });
-    expect(recordAfterSave({ emailMarketing: false, texts: true })).toEqual({ emailMarketing: "revoked", texts: "granted" });
+  test("a preferences save leaves on record exactly what it sent; a question sent as null stays as it was (C452)", () => {
+    expect(recordAfterSave({ emailMarketing: true, texts: false }, { emailMarketing: null, texts: null })).toEqual({ emailMarketing: "granted", texts: "revoked" });
+    expect(recordAfterSave({ emailMarketing: false, texts: true }, { emailMarketing: "granted", texts: null })).toEqual({ emailMarketing: "revoked", texts: "granted" });
+    expect(recordAfterSave({ emailMarketing: false, texts: null }, { emailMarketing: "granted", texts: "revoked" })).toEqual({ emailMarketing: "revoked", texts: "revoked" });
+    expect(recordAfterSave({ emailMarketing: null, texts: null }, { emailMarketing: "granted", texts: null })).toEqual({ emailMarketing: "granted", texts: null });
   });
 
   test("step 2 confirms the boxes still ticked: each is granted on record; the rest stay as they were", () => {
     expect(recordAfterConfirm({ emailMarketing: null, texts: "revoked" }, both.slice(0, 1))).toEqual({ emailMarketing: "granted", texts: "revoked" });
     expect(recordAfterConfirm({ emailMarketing: "revoked", texts: null }, both.slice(1))).toEqual({ emailMarketing: "revoked", texts: "granted" });
     expect(recordAfterConfirm({ emailMarketing: null, texts: null }, [])).toEqual({ emailMarketing: null, texts: null });
-  });
-
-  test("the answers a save states for a question with no held box are what is on record now", () => {
-    expect(recordedAnswers({ emailMarketing: "granted", texts: "revoked" })).toEqual({ emailMarketing: true, texts: false });
-    expect(recordedAnswers({ emailMarketing: null, texts: "granted" })).toEqual({ emailMarketing: false, texts: true });
   });
 
   test("M3: a save writes the texts box and the marketing box's email row either way; only a ticked marketing box's voice row stays held", () => {
@@ -147,13 +151,13 @@ describe("what is on record, and what is still held, after each save on the page
     expect(heldAfterSave([{ ...both[0]!, channels: ["email"] }], new Set(["marketing"]))).toEqual([]);
   });
 
-  test("I1: after a footer No to texts, step 2 unticking the marketing box sends texts No again, never the Yes on record at page load", () => {
+  test("I1, C452: after a footer No to texts, step 2 unticking the marketing box leaves texts as it is, never the Yes on record at page load", () => {
     const atLoad = { emailMarketing: null, texts: "granted" } as const; // an earlier choice: the texts box is no longer held
     const held = both.slice(0, 1);
     const footer = preferencesToSave(held, new Set(["marketing"]), { emailMarketing: false, texts: false }); // the footer: texts No
-    const record = recordAfterSave(footer);
-    const step2 = preferencesToSave(heldAfterSave(held, new Set(["marketing"])), new Set(), recordedAnswers(record)); // marketing unticked
-    expect(step2).toEqual({ emailMarketing: false, texts: false });
-    expect(recordedAnswers(atLoad).texts).toBe(true); // what step 2 sent before this round
+    const record = recordAfterSave(footer, atLoad);
+    const step2 = step2Preferences(heldAfterSave(held, new Set(["marketing"])), new Set()); // marketing unticked
+    expect(step2).toEqual({ emailMarketing: false, texts: null });
+    expect(recordAfterSave(step2, record)).toEqual({ emailMarketing: "revoked", texts: "revoked" });
   });
 });

@@ -230,9 +230,66 @@ test("pages with no text layer are said on the NSFs and Existing advances cards"
 test("flags to look at: all before a confirmation, then only the ones a later read brings", () => {
   const rows = [{ read_id: 2, kind: "nsf_not_read", page: 3, detail: "Possible NSF line not read on page 3 (1 on the page, 0 listed)." }];
   const across = { ...proposal, flags: [{ kind: "accounts_differ" as const, page: null, detail: "More than one account" }] };
-  expect(flagsToLook(across, rows, reads, [])).toBe(2);
-  expect(flagsToLook(across, rows, reads, [conf("nsfs_90d", 1)])).toBe(0); // confirmed after every read
+  expect(flagsToLook(across, rows, reads, [], periods)).toBe(2);
+  expect(flagsToLook(across, rows, reads, [conf("nsfs_90d", 1)], periods)).toBe(0); // confirmed after every read
   const later = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
   const newRow = { read_id: 4, kind: "tiny_text", page: 1, detail: "Very small text on page 1." };
-  expect(flagsToLook(across, [...rows, newRow], later, [conf("nsfs_90d", 1)])).toBe(2); // the new read's flag and the one across files
+  expect(flagsToLook(across, [...rows, newRow], later, [conf("nsfs_90d", 1)], periods)).toBe(2); // the new read's flag and the new one across files
+});
+
+// Task F1-10, N4 (EN731, F1-6b re-review): once the numbers are confirmed, a later read brings back only the flags across files it made new,
+// never every one again (two accounts, a gap: such flags never go away on their own)
+describe("N4: flags across files after the numbers are confirmed", () => {
+  const two = [
+    period({}), // Aug, account 1234
+    period({ read_id: 2, file: "statement-sep.pdf", file_sha256: "bb", account_last4: "9876", period_start: "2026-09-01", period_end: "2026-09-30" }),
+    period({ read_id: 3, file: "statement-oct.pdf", file_sha256: "cc", period_start: "2026-10-01", period_end: "2026-10-31" }),
+  ];
+  const all6 = ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance", "nsfs_90d", "negative_days_90d", "positions"].map((key) => conf(key, 1));
+  const withRead = (p: SavedPeriod) => [...two, p];
+  const later = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
+  test("the two accounts and the gap were there when the numbers were confirmed", () => {
+    expect(proposeFigures(two).flags.map((f) => f.kind).sort()).toEqual(["accounts_differ", "months_gap"]);
+    expect(flagsToLook(proposeFigures(two), [], reads, all6, two)).toBe(0);
+  });
+  test("an older statement read later, with no flag of its own and no new one across files: nothing to look at", () => {
+    const july = period({ read_id: 4, file: "statement-jul.pdf", file_sha256: "dd", period_start: "2026-07-01", period_end: "2026-07-31" });
+    expect(flagsToLook(proposeFigures(withRead(july)), [], later, all6, withRead(july))).toBe(0);
+  });
+  test("a later read that makes a new flag across files: only that one", () => {
+    const may = period({ read_id: 4, file: "statement-may.pdf", file_sha256: "dd", period_start: "2026-05-01", period_end: "2026-05-31" }); // Jun and Jul missing
+    expect(proposeFigures(withRead(may)).flags).toHaveLength(3);
+    expect(flagsToLook(proposeFigures(withRead(may)), [], later, all6, withRead(may))).toBe(1);
+  });
+  test("a read behind the numbers is gone (read again): what they rested on cannot be rebuilt, so every flag across files counts", () => {
+    const again = [read({ status: "discarded", read_at: null, discarded_at: "2026-11-04T14:00:00Z" }), reads[1]!, reads[2]!, read({ id: 4, vault_document_id: 101, read_at: "2026-11-04T15:00:00Z" })];
+    const now = [period({ read_id: 4 }), two[1]!, two[2]!];
+    expect(flagsToLook(proposeFigures(now), [], again, all6, now)).toBe(2);
+  });
+});
+
+// Task F1-10, M2 (EN731, remaining) and N4's way out: a corrected number whose reads cannot be rebuilt asks for a look in true words, never
+// "Changed"; every confirmed number carries its value and note so Confirm again can keep them
+describe("M2: a corrected number after Read again", () => {
+  const corrected = conf("nsfs_90d", 2, "2026-11-03T15:00:00Z", { corrected: true, note: "One more on page 3" });
+  // Read again on statement-aug: read 1 discarded, read 4 of the same file saved with the same period
+  const again = [read({ status: "discarded", read_at: null, discarded_at: "2026-11-04T14:00:00Z" }), reads[1]!, reads[2]!, read({ id: 4, vault_document_id: 101, read_at: "2026-11-04T15:00:00Z" })];
+  const now = [period({ read_id: 4 }), periods[1]!, periods[2]!];
+  const at = (confirmations: ConfirmRow[], list = again, p = now) => review({ proposal: proposeFigures(p), periods: p, confirmations, reads: list, emails, first: "Dana", timeZone: "America/Chicago" });
+
+  test("the reads behind it cannot be rebuilt: Check it again, in words that are true, with the corrected value kept", () => {
+    const nsf = at([corrected]).cards[2]!.numbers[0]!;
+    expect(nsf).toMatchObject({ value: "2", kept: { value: 2, note: "One more on page 3" }, state: { kind: "recheck", words: "A statement behind it was read again since it was corrected on Nov 3, 2026" } });
+    expect(at([corrected]).toCheck).toBe(6);
+  });
+  test("while the new read waits, the same: never a confirmed number that may have changed", () => {
+    const waiting = [again[0]!, reads[1]!, reads[2]!, read({ id: 4, vault_document_id: 101, status: "queued", read_at: null })];
+    expect(at([corrected], waiting, [periods[1]!, periods[2]!]).cards[2]!.numbers[0]!.state.kind).toBe("recheck");
+  });
+  test("a number not corrected keeps comparing with its confirmed value: the same proposal after Read again stays confirmed", () => {
+    expect(at([conf("nsfs_90d", 1)]).cards[2]!.numbers[0]!.state.kind).toBe("confirmed");
+    expect(at([conf("nsfs_90d", 1)]).cards[2]!.numbers[0]!.kept).toEqual({ value: 1, note: null });
+    expect(at([]).cards[2]!.numbers[0]!.kept).toBeNull();
+  });
+  test("its words pass the claims check", () => expect(claimProblems("A statement behind it was read again since it was corrected on Nov 3, 2026")).toEqual([]));
 });

@@ -29,6 +29,8 @@ const reads = vi.hoisted(() => ({
   items: [] as unknown[],
   authorizations: [] as unknown[],
   held: [] as unknown[],
+  signedRows: [] as unknown[],
+  applications: [] as unknown[],
 }));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
@@ -66,15 +68,21 @@ vi.mock("@/lib/vault/link", () => ({
     privacyUrl: "https://example.com/privacy",
     file: reads.file,
     items: reads.items,
-    signed: [],
+    signed: reads.signedRows,
+    applications: reads.applications,
   }),
 }));
+// Task F1-10, C460: step 5 shows the application's own words, which the sign route composes the same way (lane 1's composeApplication)
+const DOCUMENT = vi.hoisted(() => ["Business funding application", "Legal name: Brightline Plumbing LLC", "Sam Partner: 30%", "SSN: on file, ending 4321"]);
+vi.mock("@/lib/funding/application-server", () => ({ composeApplication: async (_db: unknown, opportunityId: number) => ({ text: opportunityId === 5 ? DOCUMENT : [] }) }));
 
 import DocumentLinkPage from "@/app/(public)/d/[token]/page";
 import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { LinkPage } from "@/components/funding/link-page";
+import { WhatYouSigned } from "@/components/funding/portal-file";
+import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
 
 function find(node: ReactNode, type: unknown): ReactElement<Record<string, unknown>> | undefined {
@@ -97,6 +105,8 @@ beforeEach(() => {
   reads.items = [];
   reads.authorizations = [];
   reads.held = [];
+  reads.signedRows = [];
+  reads.applications = [];
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -153,6 +163,33 @@ test("Task F1-4: an unfinished application on an open funding file gets its step
   expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
   // C448 (EN724): exactly portalDisclosure's lines (the ones the portal's sign route records), for the business the signer's link names
   expect(steps?.disclosure).toEqual(portalDisclosureText({ name: "Example Plumbing", email: "office@example.com", phone: "(407) 555-0100" }));
+  // C460: the application's own words for the link's deal, as the sign route composes them, and the certification to show by the signature
+  expect(steps?.document).toEqual(DOCUMENT);
+  expect(steps?.certification).toBe(CERTIFICATION);
+});
+
+// Task F1-10, C440 (release condition) and C441: What you signed from the view's records: a permission that stopped says when, by
+// authorization_in_force's rule (the view's stopped_at), never as in force; each application signed, with View on the exact text kept
+test("C440, C441: What you signed: granted, revoked, revoked then granted again; the application with its kept text", async () => {
+  reads.pack = "funding";
+  reads.file = { ...FILE, signedAt: "2026-10-30T16:00:00Z" };
+  reads.documents = [NEEDED];
+  reads.authorizations = [{ ...BOX(4, "data_sharing"), title: "Share my application", done: true }, { ...BOX(5, "credit_pull"), title: "A soft credit check on me", done: true }];
+  reads.applications = [{ requestId: 9, signedAt: "2026-10-30T16:00:00Z", text: ["Business funding application", "Legal name: Brightline Plumbing LLC"] }];
+  reads.signedRows = [
+    { requestId: 4, agreedAt: "2026-10-30T16:00:00Z", version: 3, stoppedAt: "2026-11-02T16:00:00Z" }, // revoked
+    { requestId: 5, agreedAt: "2026-10-30T16:00:00Z", version: 1, stoppedAt: null }, // granted
+    { requestId: 4, agreedAt: "2026-11-05T16:00:00Z", version: 3, stoppedAt: null }, // granted again
+  ];
+  const signed = ((await linkPage())?.file as { signed: ReactElement<{ cards: { title: string; date: string; stopped: string | null; text: unknown }[] }> }).signed;
+  expect(signed.type).toBe(WhatYouSigned);
+  expect(signed.props.cards.map((c) => [c.title, c.date, c.stopped])).toEqual([
+    ["Application", "Oct 30, 2026", null],
+    ["Share my application", "Oct 30, 2026", "Stopped on Nov 2, 2026"],
+    ["A soft credit check on me", "Oct 30, 2026", null],
+    ["Share my application", "Nov 5, 2026", null],
+  ]);
+  expect(signed.props.cards[0]!.text).toEqual({ body: "Business funding application\nLegal name: Brightline Plumbing LLC", version: null, scope: null });
 });
 
 test("Task F1-4: a closed file with an unfinished application shows the file view's closed file, not steps it can no longer save", async () => {
