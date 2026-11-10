@@ -508,16 +508,18 @@ test.describe.serial("the funding deal page as a route", () => {
     await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
     await expect(cards.nth(0).getByRole("alert")).toHaveText("This number changed since the page loaded. Check it again.");
     // fix round 1 (M3): the refusal loaded the page again (the new read and its time), so the same press now works, with no reload
+    const [average, lowest] = ["Average", "Lowest month"].map((name) => cards.nth(0).getByRole("group", { name, exact: true }));
     await expect(async () => {
-      const again = reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" });
+      const again = lowest.getByRole("button", { name: "Confirm Lowest month: $84,000" });
       if ((await again.count()) > 0) await again.click({ timeout: 2_000 });
-      await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(1, { timeout: 2_000 }); // the lowest month, confirmed after that read
+      await expect(lowest.getByText(/^Confirmed by /)).toHaveCount(1, { timeout: 2_000 }); // confirmed after that read
     }).toPass({ timeout: 15_000 });
     // F1-10 fix round 1 (EN745, I2, I3): the average, confirmed before that read, is back for a check, as Funding HQ counts it: the value
     // confirmed then, what the statements give now, and Confirm
-    await expect(cards.nth(0)).toContainText(`Statements read or removed since it was confirmed on ${dayWords(today)}`);
-    await expect(cards.nth(0)).toContainText("The statements now give $84,200");
-    await reviewPhase.getByRole("button", { name: "Confirm Average: $84,200" }).click();
+    await expect(average).toContainText(`Statements read or removed since it was confirmed on ${dayWords(today)}`);
+    await expect(average).toContainText("The statements now give $84,200");
+    await average.getByRole("button", { name: "Confirm Average: $84,200" }).click();
+    await expect(average.getByText(/^Confirmed by /)).toHaveCount(1);
     await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(2);
 
     // Correct, after a reload: another value with a note, recorded as corrected
@@ -562,9 +564,10 @@ test.describe.serial("the funding deal page as a route", () => {
   // page and in Funding HQ alike (one rule); the corrected NSFs show their corrected value and what the statements give now, with Confirm
   // and Confirm again, which keeps the correction against the new read
   test("I2, I3: a later read brings the numbers back on the deal page and in Funding HQ alike; Confirm again keeps a correction, seen", async () => {
-    // statement-4 read now by the reader's save: an older month (July), so no number's proposal moves
+    // a sixth statement, stored by staff and read now by the reader's save: an older month (July), so no number's proposal moves
+    const july = vaultRow(deals.review, "bank_statement", "statement-6.pdf");
     const [later] = localQuery<{ id: number }>(
-      `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at) values (${clientId}, ${deals.review}, ${review.unread}, 'read', '${ownerId}', sha256(convert_to('later-${review.unread}', 'UTF8')), 2, '{1,2}', now()) returning id`,
+      `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at) values (${clientId}, ${deals.review}, ${july}, 'read', '${ownerId}', sha256(convert_to('later-${july}', 'UTF8')), 2, '{1,2}', now()) returning id`,
     );
     localQuery(
       `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages) values (${clientId}, ${later!.id}, ${deals.review}, '1234', '2026-07-01', '2026-07-31', 9000000, 1, 9000000, 1, ${31 * 1_285_000}, 31, '{2}') returning id`,
