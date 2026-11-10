@@ -46,6 +46,34 @@ function portalPath(linkId: number): string {
   localQuery(`select public.link_token_add(${clientId}, ${linkId}, '${hash}'::bytea, 'staff')`);
   return `/d/${token}`;
 }
+// whether the late commission's file (Salon chairs) funded in the client's current year (New York)
+const lateThisYear = () =>
+  localQuery<{ yes: boolean }>(
+    `select (custom ->> 'funded_on')::date >= date_trunc('year', now() at time zone 'America/New_York')::date as yes from public.opportunities where client_id = ${clientId} and name like 'Salon chairs%'`,
+  )[0]!.yes;
+// every pair of seeded records where one rests on the other, the later dated before the earlier: none may be found
+const ORDER_SQL = (client: number) => `
+  select 'a send before the deal' as what, o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id where s.client_id = ${client} and s.submitted_at < o.created_at
+  union all select 'a send before the permission to share', o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id
+    where s.client_id = ${client} and s.submitted_at is not null and not exists (select 1 from public.authorizations a
+      where a.client_id = s.client_id and a.contact_id = o.contact_id and a.kind = 'data_sharing' and a.status = 'granted' and a.captured_at <= s.submitted_at)
+  union all select 'a decision before the send', o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id
+    where s.client_id = ${client} and (s.decided_at < s.submitted_at or s.offer_at < s.submitted_at)
+  union all select 'an offer published before the send', o.name from public.offers f join public.submissions s on s.id = f.submission_id join public.opportunities o on o.id = f.opportunity_id
+    where f.client_id = ${client} and f.published_at < s.submitted_at
+  union all select 'a read before its file', o.name from public.statement_reads r join public.vault_documents v on v.id = r.vault_document_id join public.opportunities o on o.id = r.opportunity_id
+    where r.client_id = ${client} and r.read_at < v.created_at
+  union all select 'a number confirmed before a read', o.name from public.statement_figures f join public.opportunities o on o.id = f.opportunity_id
+    where f.client_id = ${client} and exists (select 1 from public.statement_reads r where r.opportunity_id = f.opportunity_id and r.read_at > f.confirmed_at)
+  union all select 'a move before the deal', o.name from public.activities a join public.opportunities o on o.id = a.opportunity_id
+    where a.client_id = ${client} and a.type = 'stage_change' and a.created_at < o.created_at
+  union all select 'closed before opened', o.name from public.opportunities o where o.client_id = ${client} and o.closed_at < o.created_at
+  union all select 'funded before opened', o.name from public.opportunities o where o.client_id = ${client} and (o.custom ->> 'funded_on')::date < (o.created_at at time zone 'America/New_York')::date
+  union all select 'a payment before the funding', o.name from public.commissions m join public.opportunities o on o.id = m.opportunity_id
+    where m.client_id = ${client} and m.received_on < (o.custom ->> 'funded_on')::date
+  union all select 'a deal before its contact', o.name from public.opportunities o join public.contacts k on k.id = o.contact_id where o.client_id = ${client} and o.created_at < k.created_at
+  union all select 'a consent before its contact', k.last_name from public.consents n join public.contacts k on k.id = n.contact_id where n.client_id = ${client} and n.captured_at < k.created_at
+  union all select 'a permission before its contact', k.last_name from public.authorizations a join public.contacts k on k.id = a.contact_id where a.client_id = ${client} and a.captured_at < k.created_at`;
 const linkOf = (dealId: number, source?: string) =>
   localQuery<{ id: number }>(`select id from public.document_links where client_id = ${clientId} and opportunity_id = ${dealId}${source ? ` and source = '${source}'` : ""} and revoked_at is null order by id desc limit 1`)[0]!.id;
 async function portal(browser: Browser) {
@@ -89,10 +117,18 @@ test.describe("the funding demo, screen by screen", () => {
       await expect(needs).toContainText(/\$750 commission, late since /);
       await expect(needs.getByRole("listitem").filter({ hasText: /Renewal check (was )?due / })).toContainText("Example Capital (Demo)"); // the lender it funded through
       await expect(p.getByRole("main")).toContainText("Inventory for the busy season");
+      // the table shows this year's files only (fix round 1, EN756 I1): the clawed-back file is this year's at any date; the late one is
+      // from 40 days into the year (a commission is late 30 days and 5 business days after funding), before then on the card above only
       const money = p.getByRole("region", { name: "Commissions, promised and paid" });
-      await expect(money).toContainText("$750"); // the late one
-      await expect(money).toContainText("$300"); // the clawback
+      await expect(money).toContainText("$300 clawback");
+      if (lateThisYear()) await expect(money).toContainText("$750 late");
     });
+  });
+
+  // fix round 1 (EN756, I2): no seeded record of the funding client is dated before what it rests on, the showcase file's sends after the
+  // client's agreement to share above all; one query, as the rows stand
+  test("no record of the funding demo is dated before what it depends on", () => {
+    expect(localQuery(ORDER_SQL(clientId))).toEqual([]);
   });
 
   // the deal page at each phase (§17.1): the route names the current one, and the phase holds its seeded records
@@ -114,7 +150,8 @@ test.describe("the funding demo, screen by screen", () => {
         await expect(p.getByRole("region", { name: "Check this" })).toContainText("Possible lender payment not read on page 3");
       },
     ],
-    ["Fleet expansion", "Lenders", "deal-lenders", async (p) => await expect(p.getByRole("main")).toContainText("Fleet expansion")],
+    // fix round 1 (M1): a term loan both active lenders fit, not sent yet
+    ["Equipment upgrade", "Lenders", "deal-lenders", async (p) => await expect(p.getByRole("main")).toContainText(/2 of 2\s*lenders you work with fit this file/)],
     [
       "Seasonal inventory",
       "Offers",
@@ -123,6 +160,7 @@ test.describe("the funding demo, screen by screen", () => {
         for (const lender of ["Example Capital (Demo)", "Sample Funding (Demo)"]) await expect(p.getByRole("article", { name: `Offer from ${lender}` })).toBeVisible();
         await expect(p.getByRole("article", { name: "Offer from Sample Funding (Demo)" })).toContainText("Factor1.33as stated: 1.33 factor (demo figure)");
         await expect(p.getByRole("main")).toContainText("Status updates may also go by text"); // texts agreed on the form
+        await expect(p.getByRole("main")).not.toContainText("No lender fits"); // fix round 1 (M1): the file fits both lenders that answered
       },
     ],
     ["Expansion term loan", "Funded", "deal-funded", async (p) => await expect(p.getByRole("main")).toContainText("$50,000")],
@@ -182,6 +220,9 @@ test.describe("the funding demo, screen by screen", () => {
       await expect(main).toContainText(`We read your bank statements for ${monthsRead()}; our team confirmed the figures on `);
       await expect(main.locator("footer")).toContainText("500 Meridian Avenue, Suite 900, New York, NY 10001");
       await expect(main).toContainText("(212) 555-0142");
+      // fix round 1 (M1): the specialist card names the deal's owner, the demo owner
+      const owner = localQuery<{ name: string }>(`select raw_user_meta_data ->> 'full_name' as name from auth.users where email = 'demo-owner@trifecta.test'`)[0]!.name;
+      await expect(p.getByRole("region", { name: owner })).toContainText("Your funding specialist");
       for (const body of [await p.content()]) expect(body.toLowerCase()).not.toMatch(/commission|basis_amount/); // a client never sees commission data
     });
     await page.context().close();
