@@ -162,7 +162,7 @@ export function SignStep({
                   aria-labelledby={`${id}-title`}
                   aria-describedby={`${id}-text sign-status`}
                   aria-invalid={is(id)}
-                  className="mt-0.5 size-5"
+                  className="mt-0.5 size-5 aria-invalid:outline-2 aria-invalid:outline-offset-2 aria-invalid:outline-destructive"
                 />
               ) : (
                 <span aria-hidden="true" />
@@ -191,7 +191,7 @@ export function SignStep({
           );
         })}
         <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-3 border-b py-3 text-sm leading-[1.375rem]">
-          <input id="sign-erecords" type="checkbox" name="eRecords" aria-describedby="sign-status" aria-invalid={is("sign-erecords")} className="mt-0.5 size-5" />
+          <input id="sign-erecords" type="checkbox" name="eRecords" aria-describedby="sign-status" aria-invalid={is("sign-erecords")} className="mt-0.5 size-5 aria-invalid:outline-2 aria-invalid:outline-offset-2 aria-invalid:outline-destructive" />
           <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="sign-erecords" className="font-semibold">
               {LINK_COPY.eRecords}
