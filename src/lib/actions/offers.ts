@@ -154,6 +154,9 @@ export async function saveStip(input: {
   });
 }
 
+// F1-2h fix round 2 (R2): the database's words when the condition owns a request another lender's live condition shares (C474)
+const SHARED_OWNER = "Another lender is waiting for this item. Mark it cleared instead.";
+
 // Deletes a stip while its request is only asked; the database refuses it once the client answered (Task 23 M2).
 export async function deleteStip(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
@@ -164,7 +167,7 @@ export async function deleteStip(input: { id: number }): Promise<ActionResult<{ 
     await requireFundingClient(supabase, stip.client_id, PACK_ONLY);
     await requireModule(stip.client_id, "lender_hub");
     const { data: rows, error } = await supabase.from("submission_stips").delete().eq("id", data.id).select("id");
-    if (error?.code === "22023") throw fail("The client already sent a file for this condition. Mark it cleared instead.");
+    if (error?.code === "22023") throw fail(error.message === SHARED_OWNER ? SHARED_OWNER : "The client already sent a file for this condition. Mark it cleared instead.");
     return writtenId(rows, error, "delete the condition", "Condition not found.");
   });
 }
