@@ -61,6 +61,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
 import {
   DEMO_CALENDAR_EMAILS,
+  DEMO_OWNER_NAME,
   DEMO_SOURCE,
   DEMO_STAFF,
   DEMO_WEEK,
@@ -126,9 +127,9 @@ function inOrder(rows: { id: number }[], count: number, what: string): number[] 
 type DemoUser = { email: string; userId: string; password: string; totpUri: string; session: Db };
 
 // A fresh demo user: confirmed, random password, one TOTP factor, and a session at aal2 (the same steps as the e2e helper enrollTotp).
-async function createDemoUser(db: Db, email: string): Promise<DemoUser> {
+async function createDemoUser(db: Db, email: string, name?: string): Promise<DemoUser> {
   const password = randomBytes(18).toString("base64url");
-  const { data: created, error } = await db.auth.admin.createUser({ email, password, email_confirm: true });
+  const { data: created, error } = await db.auth.admin.createUser({ email, password, email_confirm: true, ...(name && { user_metadata: { full_name: name } }) });
   if (error) throw error;
 
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -712,7 +713,7 @@ async function readStatements(db: Db, owner: DemoUser, kek: Uint8Array, clientId
     const p = statementPeriod(m);
     const [read] = localSql<{ id: number }>(
       `with r as (insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at)
-                  values (${clientId}, ${dealId}, ${documentId}, 'read', '${owner.userId}', '\\x${sha}'::bytea, 4, '{1,2,3,4}', now() - interval '2 days') returning id)
+                  values (${clientId}, ${dealId}, ${documentId}, 'read', '${owner.userId}', '\\x${sha}'::bytea, 4, '{1,2,3,4}', clock_timestamp()) returning id)
        insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, beginning_cents, beginning_page, ending_cents, ending_page,
                                              deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, non_sales_cents, non_sales_pages, balance_sum_cents, balance_days,
                                              balance_pages, lowest_balance_cents, nsf_dates, nsf_pages, negative_dates, negative_pages, positions, unread_pages)
@@ -730,7 +731,8 @@ async function readStatements(db: Db, owner: DemoUser, kek: Uint8Array, clientId
   );
   if (!s.confirmed) return;
   const proposal = proposeFigures(saved);
-  const seen = new Date().toISOString(); // after every read above (FN008 refuses a confirm only for a read newer than this)
+  // after every read above, as the database wrote them (FN008 refuses a confirm only for a read newer than this)
+  const seen = localSql<{ at: string }>(`select to_char(max(read_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from public.statement_reads where client_id = ${clientId} and opportunity_id = ${dealId}`)[0]!.at;
   for (const [key, figure] of Object.entries(proposal.figures) as [FigureKey, { value: number | null }][]) {
     if (figure.value === null) throw new Error(`The demo statements give no ${key}`);
     done(
@@ -766,6 +768,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     "find the application's link",
   );
   const dealId = link.opportunity_id!;
+  must(await owner.session.from("opportunities").update({ owner_user_id: owner.userId }).eq("id", dealId).select("id"), "take the new file"); // the specialist card names them
   const { token, hash } = newLinkToken();
   done(await db.rpc("link_token_add", { p_client_id: clientId, p_link_id: link.id, p_token_hash: hash, p_reason: "continue" }), "add the application's token");
   const on = { p_client_id: clientId, p_token_hash: hash };
@@ -849,17 +852,28 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, 
   must(await owner.session.from("broker_profiles").upsert({ ...mine, ...d.broker }, { onConflict: "client_id" }).select("id"), "save the broker profile");
   must(await db.from("clients").update({ booking_slug: d.slug }).eq("id", clientId).select("id"), "set the online application's address");
 
-  // files funded on earlier days: Example Capital's submission, sent 12 days before and accepted (a row, as the e2e fixtures seed it), the
-  // funding confirmation stored, then Mark funded on that day; then what the lender paid, and a clawback
+  // files funded on earlier days (fix round 1, EN756 I2: each record after what it rests on): the client's permissions to share the file with
+  // Example Capital and for its soft credit check, on the day the plan gives (rows on the local stack, as the link's agreement leaves
+  // them; link_authorize stamps only now); Example Capital's submission after them, sent and accepted (a row, as the e2e fixtures seed it);
+  // the funding confirmation stored, then Mark funded on its day, whose close and stage change are put on that day too; then what the
+  // lender paid, and a clawback
+  const capital = lenderOf("Example Capital (Demo)");
+  const capitalNamed = `jsonb_build_object('lender_ids', jsonb_build_array(${capital}), 'lender_names', jsonb_build_array('Example Capital (Demo)'))`;
   for (const h of d.history) {
     const dealId = ids.dealIds[h.deal]!;
-    const sent = new Date(`${h.fundedOn}T15:00:00Z`).getTime() - 12 * DAY_MS;
+    const grants = localSql<{ id: number }>(
+      `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, status, text_id, text_sha256, scope, captured_at, user_agent)
+       select ${clientId}, ${contactOf(h.deal)}, ${dealId}, t.kind, 'granted', t.id, t.body_sha256,
+              ${capitalNamed} || case t.kind when 'data_sharing' then '{"data_classes": ["Application", "Bank statements"]}'::jsonb else '{"pull_type": "soft"}'::jsonb end,
+              ${sqlText(h.agreedAt)}::timestamptz, ${sqlText(CLIENT_AGENT)}
+       from public.authorization_texts t where t.client_id = ${clientId} and t.kind in ('data_sharing', 'credit_pull') order by t.kind returning id`,
+    );
     must(
       await db
         .from("submissions")
         .insert({
-          ...mine, opportunity_id: dealId, lender_id: lenderOf("Example Capital (Demo)"), product: "Term loan", authorization_ids: [], status: "accepted",
-          submitted_at: new Date(sent).toISOString(), offer_at: new Date(sent + 2 * DAY_MS).toISOString(), decided_at: new Date(sent + 2 * DAY_MS).toISOString(),
+          ...mine, opportunity_id: dealId, lender_id: capital, product: "Term loan", authorization_ids: grants.map((g) => g.id), status: "accepted",
+          submitted_at: h.sentAt, offer_at: h.decidedAt, decided_at: h.decidedAt,
         })
         .select("id"),
       `send ${plan.deals[h.deal]!.name} to Example Capital`,
@@ -872,6 +886,13 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, 
       `mark ${plan.deals[h.deal]!.name} funded`,
     ) as { commission?: string };
     if (marked.commission !== "created") throw new Error(`Mark funded made no commission for ${plan.deals[h.deal]!.name}: ${JSON.stringify(marked)}`);
+    // Mark funded closes the deal and logs its move to Funded now; the file funded on its own day, so both are put on that day
+    const fundedAt = `${h.fundedOn}T16:00:00Z`;
+    localSql(
+      `with o as (update public.opportunities set closed_at = '${fundedAt}' where client_id = ${clientId} and id = ${dealId} returning id)
+       update public.activities a set created_at = '${fundedAt}' from o
+       where a.client_id = ${clientId} and a.opportunity_id = o.id and a.type = 'stage_change' and a.created_at > now() - interval '10 minutes' returning a.id`,
+    );
     const commission = must(await owner.session.from("commissions").select("id").eq("opportunity_id", dealId).single(), "find the commission");
     if (h.paid) done(await owner.session.rpc("commission_record", { p_commission_id: commission.id, p_received_cents: h.paid.cents, p_received_on: h.paid.on }), "record the lender's payment");
     if (h.clawback) {
@@ -895,11 +916,11 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, 
   const p = d.portal;
   const dealId = ids.dealIds[p.deal]!;
   const contactId = contactOf(p.deal);
-  // texts agreed on the online form 12 days ago (the contact's consent on record)
+  // texts agreed on the form the file was opened with (the contact's consent on record)
   must(
     await db
       .from("consents")
-      .insert({ ...mine, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: `${p.textsSince}T15:00:00Z`, evidence: "Demo data: ticked on a sample form" })
+      .insert({ ...mine, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: p.textsAt, evidence: "Demo data: ticked on a sample form" })
       .select("id"),
     "record the texts consent",
   );
@@ -928,13 +949,19 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, 
   for (const r of must(await db.from("document_requests").select("id").eq("link_id", linkId).eq("kind", "authorization"), "read the link's permissions")) {
     must(await db.rpc("link_authorize", { p_client_id: clientId, p_token_hash: hash, p_request_id: r.id, p_ip: null as unknown as string, p_user_agent: CLIENT_AGENT }), "agree on the link");
   }
-  // each lender's submission, sent and answered with an offer (rows, as the e2e fixtures seed them), Sample Funding's condition asked of
-  // the client in the band's one press, then each offer recorded with its disclosure stored and published onto the link
+  // each lender's submission, sent after the client agreed to share the file and answered with an offer (rows, as the e2e fixtures seed
+  // them; fix round 1, EN756 I2: never dated before the agreement they rest on), Sample Funding's condition asked of the client in the band's
+  // one press, then each offer recorded with its disclosure stored and published onto the link
+  const agreed = must(
+    await db.from("authorizations").select("id, captured_at").eq("client_id", clientId).eq("opportunity_id", dealId).eq("status", "granted").order("captured_at", { ascending: false }),
+    "read the client's agreements",
+  );
+  const sentAt = new Date(Date.parse(agreed[0]!.captured_at) + 1).toISOString(); // a millisecond after the last of them
   for (const [i, o] of p.offers.entries()) {
     const submission = must(
       await db
         .from("submissions")
-        .insert({ ...mine, opportunity_id: dealId, lender_id: lenders[i]!.id, product: o.product, authorization_ids: [], status: "offer", submitted_at: new Date(Date.now() - 5 * DAY_MS).toISOString() })
+        .insert({ ...mine, opportunity_id: dealId, lender_id: lenders[i]!.id, product: o.product, authorization_ids: agreed.map((a) => a.id), status: "offer", submitted_at: sentAt, offer_at: sentAt })
         .select("id")
         .single(),
       `send the file to ${o.lender}`,
@@ -1749,7 +1776,7 @@ async function main() {
     throw new Error(`Could not seed the packs:\n${(e as { stderr?: string }).stderr ?? (e instanceof Error ? e.message : String(e))}`);
   }
 
-  const owner = await createDemoUser(db, OWNER_EMAIL);
+  const owner = await createDemoUser(db, OWNER_EMAIL, DEMO_OWNER_NAME); // Task F1-8 fix round 1 (M1): the portal's specialist card names them
   const agency = must(await db.from("agencies").insert({ name: AGENCY_NAME, is_demo: true }).select("id").single(), "create the demo agency");
   must(await db.from("agency_members").insert({ agency_id: agency.id, user_id: owner.userId, role: "owner" }).select("id").single(), "add the demo owner");
   // R6a-1 (EN434): locally the demo agency is the platform owner, so Trifecta (Demo) prospects and reads open map data (OB001, OB018).
