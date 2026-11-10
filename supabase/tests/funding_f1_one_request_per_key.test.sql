@@ -128,12 +128,13 @@ reset role;
 update submissions u set status = 'declined', decline_code = 'credit', decided_at = now() from lenders l
 where l.id = u.lender_id and l.name = 'Harbor' and u.opportunity_id = pg_temp.deal('Ends');
 select pg_temp.as_s();
-select lives_ok(format('select public.stip_ask_client(%s, now() + interval ''14 days'', now() + interval ''3 days'')', pg_temp.stip('Ends:Bayview:check')),
-  'Ends: Harbor declined, so its request left the link (C442); Bayview''s condition, which shared it, can be asked again');
+-- F1-2h fix round 1 (EN749, I1): the request passes to Bayview's condition, which still waits, so Bayview's is asked, not asked again
+select throws_ok(format('select public.stip_ask_client(%s, now() + interval ''14 days'', now() + interval ''3 days'')', pg_temp.stip('Ends:Bayview:check')),
+  '22023', 'This condition was already asked of the client.', 'Ends: Harbor declined; its request passed to Bayview''s condition, which is still asked');
 reset role;
 select is((select count(*) from document_requests r join document_links l on l.id = r.link_id
            where l.opportunity_id = pg_temp.deal('Ends') and r.item_key = 'voided_check' and private.funding_stip_asked(r.client_id, r.stip_id)),
-  1::bigint, 'Ends: the link asks the voided check once again, now Bayview''s own request');
+  1::bigint, 'Ends: the link still asks the voided check once, now as Bayview''s request');
 
 select * from finish();
 rollback;

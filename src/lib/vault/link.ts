@@ -334,10 +334,11 @@ export type PortalView = {
   // C441 (Task F1-2f): each application the link's contact signed, oldest first, with the exact text kept at sign (View on What you signed's
   // card), or null for one signed before that task (no View)
   applications: { requestId: number; signedAt: string; text: string[] | null }[];
-  // C470 (Task F1-2h): the closing line's statements facts, months and a date only (never a number): the first and last of the newest 3
-  // months read ("YYYY-MM"), and when the six numbers were confirmed, null while any waits; null with no read statement or no deal.
-  // Optional only so a view built before it still types; portalView always sets it.
-  statements?: { firstMonth: string; lastMonth: string; confirmedAt: string | null } | null;
+  // C470 (Task F1-2h): the closing line's statements facts, months and a date only (never a number): the newest 3 months read ("YYYY-MM",
+  // oldest first); the first and last of them only when they run without a gap (fix round 1, M3: never a range over a month not read);
+  // and when the six numbers were confirmed, null while any waits. Null with no read statement or no deal. Optional only so a view built
+  // before it still types; portalView always sets it.
+  statements?: { months: string[]; firstMonth: string | null; lastMonth: string | null; confirmedAt: string | null } | null;
 };
 type OnRecord = { status: "granted" | "revoked"; since: string } | null;
 // Dates as stored (timestamps; fundedOn a date); `accepted`, `acceptedLender`, `sent` and `firstSentAt` only with the lender hub on.
@@ -375,7 +376,8 @@ type RawPortal = {
   signed: { request_id: number; agreed_at: string; version: number; stopped_at: string | null }[];
   applications: { request_id: number; signed_at: string; text: string[] | null }[];
   held?: string[]; // C463 (Task F1-2g, 20261109165647_funding_f1_vault_held.sql): the items the deal's vault holds
-  statements?: { first_month: string; last_month: string; confirmed_at: string | null } | null; // C470 (20261110063821_funding_f1_portal_statements.sql)
+  // C470 (20261110063821_funding_f1_portal_statements.sql; months: 20261110084637_funding_f1_followups_fix.sql)
+  statements?: { months?: string[]; first_month: string | null; last_month: string | null; confirmed_at: string | null } | null;
 };
 
 type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
@@ -463,7 +465,9 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     items: (raw?.items ?? []).map((i) => ({ requestId: i.request_id, itemKey: i.item_key, dueOn: i.due_on, lender: i.lender, fromLender: i.from_lender })),
     signed: (raw?.signed ?? []).map((s) => ({ requestId: s.request_id, agreedAt: s.agreed_at, version: s.version, stoppedAt: s.stopped_at })),
     applications: (raw?.applications ?? []).map((a) => ({ requestId: a.request_id, signedAt: a.signed_at, text: a.text })),
-    statements: raw?.statements ? { firstMonth: raw.statements.first_month, lastMonth: raw.statements.last_month, confirmedAt: raw.statements.confirmed_at } : null,
+    statements: raw?.statements
+      ? { months: raw.statements.months ?? [], firstMonth: raw.statements.first_month, lastMonth: raw.statements.last_month, confirmedAt: raw.statements.confirmed_at }
+      : null,
   };
 }
 
