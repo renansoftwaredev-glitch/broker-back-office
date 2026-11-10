@@ -157,8 +157,8 @@ select is(pg_temp.view('never-issued'), null, 'and of a hash never issued');
 -- ---------------------------------------------------------------- (j), (f): pack, consents on record, the header and the specialist card
 
 select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.view('own-Dee')) k),
-  array['applications', 'consents', 'file', 'held', 'items', 'logo_url', 'pack', 'privacy_url', 'signed', 'specialist', 'statements'],
-  'the view''s keys, and nothing else (F1-2g: held; F1-2h, C470: statements)');
+  array['applications', 'consents', 'fee_terms', 'file', 'held', 'items', 'logo_url', 'offer_fees', 'pack', 'privacy_url', 'signed', 'specialist', 'statements'],
+  'the view''s keys, and nothing else (F1-2g: held; F1-2h, C470: statements; F1-2j, C477: offer_fees, fee_terms)');
 select is(pg_temp.view('own-Dee') ->> 'pack', 'funding', '(j) the client''s pack');
 select is(pg_temp.view('own-Dee') -> 'consents' -> 'texts' ->> 'status', 'revoked', '(j) texts on record: the newest row, revoked by the save above');
 select is((pg_temp.view('own-Dee') -> 'consents' -> 'email_marketing') - 'since', '{"status": "granted"}', '(j) email marketing on record, Dee''s (M1: not Ann''s newer no)');
