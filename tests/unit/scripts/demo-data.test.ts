@@ -16,6 +16,8 @@ import { normalizePhone } from "@/lib/contacts/phone";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { claimProblems } from "@/lib/funding/claims";
 import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
+import { step1Schema, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { FLAG_WORDS, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { feeCents, noFeeReason } from "@/lib/funding/money";
 import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
@@ -46,9 +48,12 @@ import {
   demoKek,
   demoSendingRules,
   demoWorkflows,
+  DESK_HISTORY,
+  type DemoStatements,
   generateDemo,
   placeholderPdf,
   sealPlaceholder,
+  statementPeriod,
   WEB_LEAD_SOURCE,
   withChanges,
 } from "../../../scripts/demo-data";
@@ -373,6 +378,129 @@ describe("the plan", () => {
     expect(Object.keys(f.texts)).toEqual(["e_records", "data_sharing", "credit_pull", "application", "fee_terms"]);
     for (const t of Object.values(f.texts)) expect(claimProblems(`${t.title}\n${t.body}`)).toEqual([]);
     expect(claimProblems(f.funded.offer.rate_text, { lenderDocument: true })).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- Task F1-8: the funding desk (funding spec §23's F1-8 row)
+
+// The records that light up every F-1 screen, as pure plan data the seed writes: the broker profile (a), two online applications, statements
+// read as rows (never a model call), the client's file at Offers, files funded in earlier months (b); all sample data (d).
+describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
+  const desk = (now: Date) => {
+    const funding = client(plan(now), "funding");
+    return { funding, d: funding.funding!.desk, today: localDate(now, funding.timezone) };
+  };
+  // the reads the seed saves for these statements, as the reader saves them (one read per month's file), in proposeFigures' shape
+  const saved = (s: DemoStatements): SavedPeriod[] =>
+    s.months.map((m, i) => ({ ...statementPeriod(m), read_id: i + 1, file: `statement-${i + 1}.pdf`, file_sha256: `${i}`.repeat(64), page_count: 4, pages_scanned: [1, 2, 3, 4] }));
+  // private.add_business_days, as deal_mark_funded counts a commission late (5 business days after it is due)
+  const businessDays = (day: string, n: number) => {
+    let d = day;
+    for (let left = n; left > 0; ) {
+      d = addDays(d, 1);
+      if (![0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) left -= 1;
+    }
+    return d;
+  };
+
+  test("(a) the broker profile has a business address and a phone, so every footer and the portal's disclosure read real lines", () => {
+    const { d } = desk(NOWS[0]!);
+    expect(d.broker.address).toMatch(/, NY \d{5}$/);
+    expect(normalizePhone(d.broker.phone)).toBe(d.broker.phone);
+    expect(d.broker.legal_name).toContain("(Demo)");
+    expect(d.broker.email).toMatch(/@example\.com$/);
+    expect(d.broker.privacy_policy_url).toMatch(/^https:\/\/example\.com\//);
+    expect(d.slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+  });
+
+  test("(b) two online applications through the page's own checks: one stopped after step 2, one signed; made-up people and businesses", () => {
+    for (const now of NOWS) {
+      const { funding, d, today } = desk(now);
+      const day = new Date(`${today}T12:00:00Z`); // the client's today, as the page checks steps 2 and 3
+      expect(d.applicants.map((a) => [a.step3 === null, a.sign])).toEqual([
+        [true, false],
+        [false, true],
+      ]);
+      for (const a of d.applicants) {
+        const one = step1Schema.safeParse({ first_name: a.first, last_name: a.last, email: a.email, phone: a.phone, ownership_percent: a.share, texts: a.texts, marketing: false });
+        expect(one.success, a.email).toBe(true);
+        expect(step2Schema(day).safeParse(a.step2).success, `${a.email} step 2`).toBe(true);
+        if (a.step3) expect(step3Schema(day).safeParse(a.step3).success, `${a.email} step 3`).toBe(true);
+        expect(a.email).toMatch(/@example\.com$/);
+        expect(funding.contacts.some((c) => c.email === a.email), "a new person: no contact of the plan has the email").toBe(false);
+        expect(String(a.step2.legal_name)).toContain("(Demo)");
+        expect((a.step2.owners as unknown[]).length, "one owner each: one photo ID holds the item (C466)").toBe(0);
+      }
+    }
+  });
+
+  test("(b) statements read as rows over the 3 months before the client's month: six numbers by the reader's own rule, one flag in its words", () => {
+    for (const now of NOWS) {
+      const { funding, d, today } = desk(now);
+      const month = (back: number) => {
+        const m = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
+        m.setUTCMonth(m.getUTCMonth() - back);
+        return m.toISOString().slice(0, 7);
+      };
+      for (const [s, stage, confirmed] of [[d.review, "in_review", false], [d.portal.statements, "decisions_in", true]] as const) {
+        expect([funding.deals[s.deal]!.pipeline, funding.deals[s.deal]!.stage, s.confirmed]).toEqual(["business_funding", stage, confirmed]);
+        expect(s.months.map((m) => m.month), `${now.toISOString()}: the latest 3 months (C465)`).toEqual([month(3), month(2), month(1)]);
+        const periods = saved(s);
+        for (const p of periods) expect(p.period_end.slice(0, 7), "each statement ends in its own month").toBe(p.period_start.slice(0, 7));
+        const proposal = proposeFigures(periods);
+        for (const [key, figure] of Object.entries(proposal.figures)) expect(figure.value, `${now.toISOString()} ${key}`).not.toBeNull();
+        expect(proposal.figures.nsfs_90d.value).toBe(1);
+        expect(proposal.flags, "no flag across the files: the one flag is the page's own").toEqual([]);
+        expect(s.flag.detail.startsWith(FLAG_WORDS[s.flag.kind])).toBe(true);
+        expect(s.flag.month).toBeLessThan(s.months.length);
+      }
+    }
+  });
+
+  test("(b) the client's file at Offers: two offers from the two active lenders with the new figures as stated; a lender's item; texts agreed", () => {
+    for (const now of NOWS) {
+      const { funding, d, today } = desk(now);
+      const lenders = funding.funding!.lenders;
+      expect(d.portal.offers.map((o) => o.lender)).toEqual(["Example Capital (Demo)", "Sample Funding (Demo)"]);
+      for (const { lender, product, offer } of d.portal.offers) {
+        const l = lenders.find((x) => x.name === lender)!;
+        expect(l.status).toBe("active");
+        expect(l.criteria.map((c) => c.product)).toContain(product);
+        expect(offer.net_disbursed_cents! <= offer.amount_cents! && offer.amount_cents! < offer.total_repayment_cents!).toBe(true);
+        expect([offer.apr_bp, offer.apr_basis, offer.lender_fees_cents, offer.term_text].every((v) => v !== null && v !== undefined), "the new figures").toBe(true);
+        expect(daysBetween(today, offer.expires_on!), "never expiring within 2 days, so no file reads stuck").toBeGreaterThan(2);
+        for (const words of [offer.rate_text!, offer.fees_text!]) expect(claimProblems(words, { lenderDocument: true })).toEqual([]);
+      }
+      expect(d.portal.offers[1]!.offer).toMatchObject({ factor_rate: 1.33, holdback_bp: 1000 });
+      expect(d.portal.offers.map((o) => o.lender)).toContain(d.portal.stip.lender);
+      expect(d.portal.stip.dueOn > today && d.portal.textsSince < today && d.portal.linkExpiresOn > today).toBe(true);
+      expect(funding.deals[d.stopSharing]!.name).toMatch(/^Expansion term loan: /);
+    }
+  });
+
+  test("(b) Funding HQ: files funded over the months before this one, paid, a clawback, one late and one not due; one renewal check due", () => {
+    for (const now of NOWS) {
+      const { funding, d, today } = desk(now);
+      const lender = funding.funding!.lenders.find((l) => l.name === "Example Capital (Demo)")!;
+      const rule = lender.agreement.commission!;
+      expect(d.history.map((h) => funding.deals[h.deal]!.name.split(": ")[0])).toEqual(DESK_HISTORY.map((h) => h.label));
+      for (const h of d.history) {
+        const deal = funding.deals[h.deal]!;
+        // at Closing in the plan (won funding deals come only from Mark funded), a term loan, so Example Capital's rule makes the commission
+        expect([deal.pipeline, deal.stage, deal.status, deal.custom.product]).toEqual(["business_funding", "closing", "open", rule.product]);
+        expect(h.fundedOn < today && lender.agreement.signedOn < h.fundedOn).toBe(true);
+        if (h.paid) expect([h.paid.cents, h.paid.on <= today]).toEqual([(h.cents * rule.rate_bp) / 10_000, true]);
+        if (h.clawback) expect(h.paid !== null && h.clawback.cents <= h.paid.cents && h.clawback.on <= today && h.clawback.on > h.paid.on).toBe(true);
+      }
+      const due = (h: (typeof d.history)[number]) => addDays(h.fundedOn, rule.payout_days);
+      expect(d.history.filter((h) => !h.paid && businessDays(due(h), 5) < today).length, "one late commission").toBe(1);
+      expect(d.history.filter((h) => !h.paid && today < due(h)).length, "one not due yet").toBe(1);
+      expect(d.history.filter((h) => h.clawback).length).toBe(1);
+      expect(new Set(d.history.map((h) => h.fundedOn.slice(0, 7))).size, "spread over months").toBeGreaterThanOrEqual(4);
+      // the renewal check: Example Capital's renewal_check_days after funding; Funding HQ lists checks from 90 days back to 30 days ahead
+      const checks = d.history.map((h) => addDays(h.fundedOn, lender.agreement.terms.renewal_check_days!));
+      expect(checks.filter((c) => c >= addDays(today, -90) && c <= addDays(today, 30)).length, "one renewal check due").toBe(1);
+    }
   });
 });
 
