@@ -8,6 +8,7 @@ import { ApplicationSteps } from "@/components/funding/apply/application-steps";
 import { SignStep } from "@/components/funding/apply/sign-step";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { claimProblems } from "@/lib/funding/claims";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { INTAKE_WORDS } from "@/lib/funding/intake";
 import { type ApplicationAnswers, applicationText, CERTIFICATION } from "@/lib/funding/application-pdf";
 import { disclosureSha256, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
@@ -79,6 +80,7 @@ const BASE: Props = {
   certification: CERTIFICATION,
   today: "Nov 8, 2026",
   todayIso: "2026-11-08",
+  shown: "0".repeat(64),
   footer: { line: "Trifecta Funding LLC · 1 Main St · (312) 555-0100", privacyUrl: null, preferences: { emailMarketing: null, texts: null }, canClose: true },
 };
 const render = (props: Partial<Props> = {}) => renderToStaticMarkup(createElement(ApplicationSteps, { ...BASE, ...props }));
@@ -197,5 +199,18 @@ describe("step 5, Review and sign: a page to sign", () => {
     const submit = /<button[^>]*type="submit"[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Sign and send/;
     expect(sign(true)).toMatch(submit);
     expect(sign(false)).not.toMatch(submit);
+  });
+
+  // Task F1-8 (C472): the hash of exactly the lines the page shows (page.tsx's shownHash of the very arrays it renders) goes with Sign and
+  // send; the sign route refuses a page whose lines changed since (409 CHANGED), and the page says so in its own words, then loads them again
+  test("C472: the form carries the hash of the lines shown, posted with Sign and send; a changed page is said in the page's words", () => {
+    const shown = "3f".repeat(32);
+    const step = renderToStaticMarkup(
+      createElement(SignStep, { titleRef: null, heading: "", document: DOCUMENT, certification: CERTIFICATION, boxes: [], disclosure: DISCLOSURE, today: "Nov 8, 2026", shown, onBack: () => {}, onChanged: () => {} }),
+    );
+    expect(step).toMatch(new RegExp(`<form[^>]*>(?:(?!</form>)[\s\S])*<input type="hidden" name="shown" value="${shown}"/>`));
+    expect(render({ startAt: 5, shown })).toContain(`<input type="hidden" name="shown" value="${shown}"/>`);
+    expect(LINK_COPY.signChanged).toBe("This page changed. Check the application again, then sign.");
+    expect(claimProblems(LINK_COPY.signChanged)).toEqual([]);
   });
 });

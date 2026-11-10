@@ -4,6 +4,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
+import { LINK_COPY } from "../../src/lib/funding/link-copy";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
 import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
@@ -364,10 +365,31 @@ test.describe.serial("the online application", () => {
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.getByText("Tick the box to agree to use electronic records and signatures for this application.")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await page.getByRole("checkbox", { name: "I agree to use electronic records and signatures for this application." }).check();
+    // Task F1-8 (C472): Sign and send posts the hash of the lines the page shows; staff change an answer after the page loaded, so the route
+    // refuses (409) before anything is written, and the page says so in its own words and loads the lines again, the ticks and name kept
+    const posted: { shown?: unknown }[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && new URL(r.url()).pathname.endsWith("/sign")) posted.push(r.postDataJSON() as { shown?: unknown });
+    });
+    localQuery(
+      `update public.opportunities o set custom = o.custom || '{"use_of_funds": "A second van and its tools"}'::jsonb from public.contacts c where c.id = o.contact_id and c.client_id = ${clientId} and c.email = '${APPLICANT}' returning o.id`,
+    );
+    await page.getByRole("button", { name: "Sign and send" }).click();
+    await expect(page.locator("#sign-status")).toHaveText(LINK_COPY.signChanged, { timeout: PAGE_LOAD_MS });
+    await expect(sign).toContainText("Use of the money: A second van and its tools", { timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("button", { name: "Sign and send" })).toBeEnabled();
+    const written = `select count(*)::int as n from public.signing_requests r join public.contacts c on c.id = r.contact_id where r.client_id = ${clientId} and c.email = '${APPLICANT}'`;
+    expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
     const shown = await page.locator("#sign-disclosure li").allTextContents();
     const signedPage = words(await sign.innerHTML()); // C460: what the page showed, Review answers and What this means open
+    const lines = await sign.locator("details").first().locator("p").allTextContents(); // Review answers, line by line
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
+    // C472: each press posted the hash of the lines then shown; the second, of exactly the lines the page showed when it signed
+    expect(posted).toHaveLength(2);
+    expect(posted[0]!.shown).toMatch(/^[0-9a-f]{64}$/);
+    expect(posted[1]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
+    expect(posted[1]!.shown).not.toBe(posted[0]!.shown);
     // C460 (release condition): every line kept with the signature (the text View shows, C441) was on the page; nothing the page did not show
     const [kept] = localQuery<{ lines: string[] }>(
       `select to_json(t.lines) as lines from private.funding_application_texts t join public.signing_requests r on r.client_id = t.client_id and r.id = t.request_id
