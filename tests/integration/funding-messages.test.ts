@@ -13,7 +13,7 @@ import { approveClientMessage, cancelClientMessages } from "@/lib/actions/client
 import { askClientForStip, askClientForStips, saveStip } from "@/lib/actions/offers";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { linkView, resolveDocumentLink } from "@/lib/vault/link";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { fakeEmail, tick } from "./engine-fixture";
 
 const APP = "http://localhost:3100";
@@ -158,10 +158,19 @@ test("C463: a queued reminder skips once staff put the statements in the vault; 
   const approved = await approveClientMessage({ opportunity_id: dealId, template: "documents_missing", item_keys: ["bank_statements"], reminders: true });
   if (!approved.ok) throw new Error(approved.error);
   const contactId = ok(await admin.from("opportunities").select("contact_id").eq("id", dealId).single(), "read the deal").contact_id!;
-  ok(await admin.from("vault_documents").insert([1, 2, 3].map((n) => ({
+  const files = ok(await admin.from("vault_documents").insert([1, 2, 3].map((n) => ({
     client_id: clientId, contact_id: contactId, opportunity_id: dealId, class: "bank_statement", file_name: `bank-statement-${90 + n}.pdf`, mime: "application/pdf",
     size_bytes: 100, status: "stored", source: "staff", storage_path: `${clientId}/${randomUUID()}`,
-  }))).select("id"), "staff upload three statements");
+  }))).select("id").order("id"), "staff upload three statements");
+  // F1-2h (C465): a statement counts the month its read covers, and the item asks for the 3 months before the client's month (the reads are
+  // the worker's, so they go in as the superuser): the files read for 1, 2 and 3 months back
+  superuserExec(`with r as (insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, read_at)
+                            select d.client_id, d.opportunity_id, d.id, 'read', now() from public.vault_documents d where d.id in (${files.map((f) => Number(f.id)).join(", ")})
+                            returning id, client_id, opportunity_id, vault_document_id)
+                 insert into public.statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
+                 select r.client_id, r.id, r.opportunity_id, m.start, (m.start + interval '1 month' - interval '1 day')::date
+                 from r join (select d.id, (date_trunc('month', private.client_today(d.client_id)) - row_number() over (order by d.id) * interval '1 month')::date as start
+                              from public.vault_documents d where d.id in (${files.map((f) => Number(f.id)).join(", ")})) m on m.id = r.vault_document_id`);
   const email = fakeEmail();
   await tick({ providers: { email: email.sender } });
   expect(email.sent).toEqual([]);

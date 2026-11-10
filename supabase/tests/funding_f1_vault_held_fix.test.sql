@@ -51,6 +51,22 @@ create function pg_temp.file(p_deal text, p_class text) returns bigint language 
   from public.opportunities o where o.name = p_deal
   returning id
 $$;
+-- F1-2h (C465): the first day of the month p_back months before the client's month, and a statement staff stored and the reader read for
+-- that month (the worker's order: the period, then the status)
+create function pg_temp.m(p_back int) returns date language sql stable as $$
+  select (date_trunc('month', private.client_today(pg_temp.a())) - p_back * interval '1 month')::date
+$$;
+create function pg_temp.statement(p_deal text, p_back int) returns void language plpgsql as $$
+declare
+  v_doc bigint := pg_temp.file(p_deal, 'bank_statement');
+  v_read bigint;
+begin
+  insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status)
+  select d.client_id, d.opportunity_id, d.id, 'reading' from public.vault_documents d where d.id = v_doc returning id into v_read;
+  insert into public.statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
+  select r.client_id, r.id, r.opportunity_id, pg_temp.m(p_back), (pg_temp.m(p_back) + interval '1 month' - interval '1 day')::date from public.statement_reads r where r.id = v_read;
+  update public.statement_reads set status = 'read', read_at = now() where id = v_read;
+end $$;
 create function pg_temp.link(p_name text) returns bigint language sql stable as $$
   select id from public.document_links where token_hash = sha256(convert_to('own-' || p_name, 'UTF8'))
 $$;
@@ -94,9 +110,9 @@ create function pg_temp.items(p_name text) returns text language sql as $$
 $$;
 grant execute on all functions in schema pg_temp to authenticated, service_role;
 
--- Lender1 and Words: three statements staff uploaded; Lender1's link asks the statements (the application's own ask, still waiting); Words'
--- too. Lender2: three statements and a photo ID, and no link yet.
-select pg_temp.file(v.d, 'bank_statement') from (values ('Lender1'), ('Lender2'), ('Words')) v (d), generate_series(1, 3);
+-- Lender1 and Words: three statements staff uploaded, read for the latest 3 months; Lender1's link asks the statements (the application's
+-- own ask, still waiting); Words' too. Lender2: three statements and a photo ID, and no link yet.
+select pg_temp.statement(v.d, n) from (values ('Lender1'), ('Lender2'), ('Words')) v (d), generate_series(1, 3) n;
 select pg_temp.file('Lender2', 'identity');
 select pg_temp.make_link(v.d) from (values ('Lender1'), ('Words'), ('Task1'), ('Task2'), ('Task3')) v (d);
 select pg_temp.ask('Lender1', 1, 'bank_statement', 'bank_statements', 'needed'), pg_temp.ask('Words', 1, 'bank_statement', 'bank_statements', 'needed');
@@ -130,19 +146,19 @@ select pg_temp.ask('Task1', 1, 'bank_statement', 'bank_statements', 'needed'), p
 select is(array[pg_temp.task_now('Task1'), pg_temp.task_now('Task2'), pg_temp.task_now('Task3')],
   array['Documents still missing: 1 of 2 (open)', 'Documents still missing: 1 of 1 (open)', 'Documents still missing: 1 of 1 (open)'],
   'before: each task counts its waiting request');
-select pg_temp.file(v.d, 'bank_statement') from (values ('Task1'), ('Task3')) v (d), generate_series(1, 3);
+select pg_temp.statement(v.d, n) from (values ('Task1'), ('Task3')) v (d), generate_series(1, 3) n;
 select is(pg_temp.task_now('Task1'), 'Documents still missing: 0 of 2 (done)',
-  'M2: staff upload the three statements, and the link''s task closes: nothing is left to chase');
+  'M2: staff upload the three statements and they are read, and the link''s task closes: nothing is left to chase');
 select is(pg_temp.task_now('Task3'), 'Documents still missing: 1 of 1 (open)', 'M2, I1: a lender''s condition keeps its task open, whatever the vault holds');
 -- Task2: one statement uploaded (one month), then read as a quarter: the read lands as the worker saves it (periods, then the status)
 select pg_temp.file('Task2', 'bank_statement');
-select is(pg_temp.task_now('Task2'), 'Documents still missing: 1 of 1 (open)', 'M2: one statement not read yet is one month: still open');
+select is(pg_temp.task_now('Task2'), 'Documents still missing: 1 of 1 (open)', 'M2: one statement not read yet (F1-2h, C465: no month): still open');
 with r as (insert into statement_reads (client_id, opportunity_id, vault_document_id, status)
            select d.client_id, d.opportunity_id, d.id, 'reading' from vault_documents d where d.opportunity_id = pg_temp.deal('Task2') returning id, client_id, opportunity_id)
 insert into statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
-select r.client_id, r.id, r.opportunity_id, m, (m + interval '1 month' - interval '1 day')::date from r, unnest(array['2026-08-01', '2026-09-01', '2026-10-01']::date[]) m;
+select r.client_id, r.id, r.opportunity_id, m, (m + interval '1 month' - interval '1 day')::date from r, unnest(array[pg_temp.m(3), pg_temp.m(2), pg_temp.m(1)]) m;
 update statement_reads set status = 'read', read_at = now() where opportunity_id = pg_temp.deal('Task2');
-select is(pg_temp.task_now('Task2'), 'Documents still missing: 0 of 1 (done)', 'M2: once the read shows three months, the task closes');
+select is(pg_temp.task_now('Task2'), 'Documents still missing: 0 of 1 (done)', 'M2: once the read shows the latest three months, the task closes');
 
 -- ---------------------------------------------------------------- M3: the refusal says it is in hand, not that the client sent it
 

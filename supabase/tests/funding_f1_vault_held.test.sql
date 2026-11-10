@@ -58,6 +58,10 @@ begin
   insert into public.statement_periods (client_id, read_id, opportunity_id, period_start, period_end)
   select d.client_id, v_read, d.opportunity_id, m, (m + interval '1 month' - interval '1 day')::date from public.vault_documents d, unnest(p_months) m where d.id = p_doc;
 end $$;
+-- F1-2h (C465): the first day of the month p_back months before the client's month (the item asks for the 3 before it)
+create function pg_temp.m(p_back int) returns date language sql stable as $$
+  select (date_trunc('month', private.client_today(pg_temp.a())) - p_back * interval '1 month')::date
+$$;
 create function pg_temp.value(p_deal text, p_kind text, p_disposed boolean default false) returns void language sql as $$
   insert into public.vault_values (client_id, contact_id, kind, last4, disposed_at)
   select o.client_id, o.contact_id, p_kind, '1234', case when p_disposed then now() end from public.opportunities o where o.name = p_deal
@@ -89,9 +93,9 @@ create temp table ids (name text primary key, id bigint);
 grant select, insert on ids to authenticated, service_role;
 grant execute on all functions in schema pg_temp to authenticated, service_role;
 
--- the files and values
-select pg_temp.file('Staff3', 'bank_statement') from generate_series(1, 3);
-select pg_temp.file('Staff2', 'bank_statement') from generate_series(1, 2);
+-- the files and values (F1-2h, C465: a statement counts the months its read covers, so the statements below are read for the latest months)
+select pg_temp.read(pg_temp.file('Staff3', 'bank_statement'), 'read', array[pg_temp.m(n)]) from generate_series(1, 3) n;
+select pg_temp.read(pg_temp.file('Staff2', 'bank_statement'), 'read', array[pg_temp.m(n)]) from generate_series(1, 2) n;
 select pg_temp.file('Gone', 'bank_statement') from generate_series(1, 2);
 select pg_temp.file('Gone', 'bank_statement', 'staff', 'disposed');
 select pg_temp.file('Gone', 'bank_statement', 'staff', 'pending');
@@ -99,14 +103,15 @@ select pg_temp.make_link(v.d) from (values ('Waits'), ('Okayed'), ('Swapped'), (
 -- Waits: three statements the client sent, each still waiting for a person; Okayed: three accepted, on an old link's untyped requests
 select pg_temp.ask('Waits', n, 'bank_statement', 'bank_statements', 'received', pg_temp.file('Waits', 'bank_statement', 'link')) from generate_series(1, 3) n;
 select pg_temp.ask('Okayed', n, 'bank_statement', null, 'accepted', pg_temp.file('Okayed', 'bank_statement', 'link')) from generate_series(1, 3) n;
+select pg_temp.read(r.vault_document_id, 'read', array[pg_temp.m(r.position)]) from document_requests r where r.link_id in (pg_temp.link('Waits'), pg_temp.link('Okayed'));
 -- Swapped: three the client sent, each asked to replace (one still on its request, two left on none once replaced)
 select pg_temp.ask('Swapped', 1, 'bank_statement', 'bank_statements', 'replace', pg_temp.file('Swapped', 'bank_statement', 'link'));
 select pg_temp.file('Swapped', 'bank_statement', 'link') from generate_series(1, 2);
-select pg_temp.read(pg_temp.file('Quarter', 'bank_statement'), 'read', array['2026-08-01', '2026-09-01', '2026-10-01']::date[]);
-select pg_temp.read(pg_temp.file('Twice', 'bank_statement'), 'read', array[v.m]::date[]) from (values ('2026-08-01'), ('2026-08-01'), ('2026-09-01')) v (m);
-select pg_temp.read(pg_temp.file('Mixed', 'bank_statement'), 'read', array[v.m]::date[]) from (values ('2026-08-01'), ('2026-09-01')) v (m);
+select pg_temp.read(pg_temp.file('Quarter', 'bank_statement'), 'read', array[pg_temp.m(3), pg_temp.m(2), pg_temp.m(1)]);
+select pg_temp.read(pg_temp.file('Twice', 'bank_statement'), 'read', array[pg_temp.m(n)]) from (values (3), (3), (2)) v (n);
+select pg_temp.read(pg_temp.file('Mixed', 'bank_statement'), 'read', array[pg_temp.m(n)]) from (values (3), (2)) v (n);
 select pg_temp.read(pg_temp.file('Mixed', 'bank_statement'), 'queued');
-select pg_temp.read(pg_temp.file('NotStatement', 'bank_statement'), 'read', array[v.m]::date[]) from (values ('2026-08-01'), ('2026-09-01')) v (m);
+select pg_temp.read(pg_temp.file('NotStatement', 'bank_statement'), 'read', array[pg_temp.m(n)]) from (values (3), (2)) v (n);
 select pg_temp.read(pg_temp.file('NotStatement', 'bank_statement'), 'read'); -- read: not a statement, no period
 select pg_temp.value('Numbers', k) from unnest(array['ssn', 'dob', 'ein']) k;
 select pg_temp.value('Itin', k) from unnest(array['itin', 'dob', 'ein']) k;
@@ -119,11 +124,11 @@ select pg_temp.file('OnContact', 'business_document');
 -- Later: the link asks the statements (waiting) and an owner ID (accepted); the statements arrive in the vault further down
 select pg_temp.ask('Later', 1, 'bank_statement', 'bank_statements', 'needed'), pg_temp.ask('Later', 2, 'identity', 'owner_id', 'accepted');
 -- Moved: its deal holds three statements, and the deal moved to another contact after the link was made
-select pg_temp.file('Moved', 'bank_statement') from generate_series(1, 3);
+select pg_temp.read(pg_temp.file('Moved', 'bank_statement'), 'read', array[pg_temp.m(n)]) from generate_series(1, 3) n;
 select pg_temp.ask('Moved', 1, 'bank_statement', 'bank_statements', 'needed');
 update opportunities set contact_id = (select id from contacts where first_name = 'Other') where name = 'Moved';
 -- Untyped: its deal holds three statements; its link asks an owner ID (accepted) and a document with no item key, still waiting
-select pg_temp.file('Untyped', 'bank_statement') from generate_series(1, 3);
+select pg_temp.read(pg_temp.file('Untyped', 'bank_statement'), 'read', array[pg_temp.m(n)]) from generate_series(1, 3) n;
 select pg_temp.ask('Untyped', 1, 'identity', 'owner_id', 'accepted'), pg_temp.ask('Untyped', 2, 'business_document', null, 'needed');
 
 -- ---------------------------------------------------------------- grants and the definers' guards
@@ -153,13 +158,13 @@ select is(array(select p.proname || ' ' || p.prosecdef || ' ' || coalesce(array_
 -- ---------------------------------------------------------------- the rule
 
 select is(array[pg_temp.held('Staff3'), pg_temp.held('Staff2')], array['Staff3:bank_statements', 'Staff2:'],
-  'three statements staff put in the vault hold the statements item (its last 3 months, one file a month); two do not');
+  'three statements staff put in the vault, read for the latest 3 months, hold the statements item; two months do not');
 select is(pg_temp.held('Gone'), 'Gone:', 'a disposed file and an upload never finished do not count');
 select is(array[pg_temp.held('Okayed'), pg_temp.held('Waits'), pg_temp.held('Swapped')], array['Okayed:bank_statements', 'Waits:', 'Swapped:'],
   'a file the client sent counts once a person accepted it, on any request; not while it waits for review, nor once asked to replace');
 select is(array[pg_temp.held('Quarter'), pg_temp.held('Twice'), pg_temp.held('Mixed'), pg_temp.held('NotStatement')],
-  array['Quarter:bank_statements', 'Twice:', 'Mixed:bank_statements', 'NotStatement:'],
-  'a read statement counts the months it covers (one file of three months holds, three files of two months do not); one not read yet counts a month; one read as no statement counts none');
+  array['Quarter:bank_statements', 'Twice:', 'Mixed:', 'NotStatement:'],
+  'a read statement counts the months it covers (one file of three months holds, three files of two months do not); F1-2h (C465): one not read yet counts no month; one read as no statement counts none');
 select is(array[pg_temp.held('Numbers'), pg_temp.held('Itin'), pg_temp.held('NoEin'), pg_temp.held('OldEin'), pg_temp.held('BothIds')],
   array['Numbers:details', 'Itin:details', 'NoEin:', 'OldEin:', 'BothIds:'],
   'the identity numbers hold once the contact has an SSN or ITIN, the date of birth and the EIN, none disposed (the portal''s own done rule)');
@@ -198,7 +203,7 @@ select is(public.link_items_held(pg_temp.a(), pg_temp.link('Later')), '{}'::text
 select is(public.link_portal_view(pg_temp.a(), sha256(convert_to('own-Later', 'UTF8'))) #> '{file,items_accepted_at}', 'null'::jsonb,
   'before: the portal''s file has not every item accepted');
 reset role;
-select pg_temp.file('Later', 'bank_statement') from generate_series(1, 3); -- staff upload the three statements
+select pg_temp.read(pg_temp.file('Later', 'bank_statement'), 'read', array[pg_temp.m(n)]) from generate_series(1, 3) n; -- staff upload the three statements, read
 set local role service_role;
 select is(pg_temp.items('later'), 'bank_statements:accepted',
   'after: the send reads the statements as in hand, so the queued email and its reminders skip themselves (RECEIVED), as F1-2b''s skip does');
