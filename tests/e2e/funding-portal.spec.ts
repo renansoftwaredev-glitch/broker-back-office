@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
@@ -428,7 +429,7 @@ test.describe.serial("the client's funding file", () => {
     const read = (month: string) => {
       const [doc] = localQuery<{ id: number }>(
         `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
-         select o.client_id, o.contact_id, o.id, 'bank_statement', 'statement-${month}.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-portal-${month}-' || o.id from public.opportunities o where o.id = ${link.dealId} returning id`,
+         select o.client_id, o.contact_id, o.id, 'bank_statement', 'statement-${[m1, m2, m3].indexOf(month) + 1}.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/${randomUUID()}' from public.opportunities o where o.id = ${link.dealId} returning id`,
       );
       const [row] = localQuery<{ id: number }>(
         `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at)
