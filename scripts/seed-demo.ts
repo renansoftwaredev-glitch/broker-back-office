@@ -35,7 +35,6 @@ import { publishErrors } from "@/lib/automation/publish-check";
 import type { Database, Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { plural } from "@/lib/format";
-import { STATE_RULES } from "@/lib/funding/rules";
 import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
 import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
@@ -419,7 +418,7 @@ async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoC
   }
 
   const ids: Seeded = { clientId, contactIds, dealIds, taskIds, stage };
-  const portals = plan.funding ? await seedFunding(db, owner, agencyId, plan, ids, kek) : [];
+  const portals = plan.funding ? await seedFunding(db, owner, plan, ids, kek) : [];
 
   return { ids, portals, contacts: plan.contacts.length, deals: plan.deals.length, tasks: plan.tasks.length, notes: notes.length, stageChanges: moves.length, consents: plan.consents.length };
 }
@@ -470,17 +469,14 @@ type Seeded = { clientId: number; contactIds: number[]; dealIds: number[]; taskI
 // written only at insert). Everything a member does goes through the demo owner's session; what the client does on
 // the link goes through the functions the /d/ routes call with the service role. The link's token is never kept, printed or logged: only
 // its hash is made, so nobody can open the link. No step sets a legal hold (FR22).
-async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: DemoClient, ids: Seeded, kek: Uint8Array): Promise<PortalLink[]> {
+async function seedFunding(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, kek: Uint8Array): Promise<PortalLink[]> {
   const f = plan.funding!;
   const { clientId } = ids;
   const mine = { client_id: clientId };
 
-  // The research's state rules for the agency, as "Load the rules from the research" adds them (seedStateRules), so the offer's disclosure
-  // gate has rules to read; and the program directory, as the lender page's reload adds it (real public programs, status prospect).
-  must(
-    await owner.session.from("state_rules").upsert(STATE_RULES.map((rule) => ({ ...rule, agency_id: agencyId })), { onConflict: "agency_id,state", ignoreDuplicates: true }).select("id"),
-    "load the state rules",
-  );
+  // The program directory, as the lender page's reload adds it (real public programs, status prospect). Task F1-8: no state rules are loaded
+  // (Renan 2026-11-07: no state rules, warnings or registration tracker), so no state deadline shows on Funding HQ; every offer of the demo
+  // is published with the lender's disclosure, which needs none.
   const directory = await addLenderDirectory(owner.session, clientId);
   if (directory.error) throw new Error(`Could not load the program directory: ${directory.error.message ?? directory.error.code}`);
 
@@ -853,9 +849,21 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, 
   must(await owner.session.from("broker_profiles").upsert({ ...mine, ...d.broker }, { onConflict: "client_id" }).select("id"), "save the broker profile");
   must(await db.from("clients").update({ booking_slug: d.slug }).eq("id", clientId).select("id"), "set the online application's address");
 
-  // files funded on earlier days, each through Mark funded with its funding confirmation stored; then what the lender paid, and a clawback
+  // files funded on earlier days: Example Capital's submission, sent 12 days before and accepted (a row, as the e2e fixtures seed it), the
+  // funding confirmation stored, then Mark funded on that day; then what the lender paid, and a clawback
   for (const h of d.history) {
     const dealId = ids.dealIds[h.deal]!;
+    const sent = new Date(`${h.fundedOn}T15:00:00Z`).getTime() - 12 * DAY_MS;
+    must(
+      await db
+        .from("submissions")
+        .insert({
+          ...mine, opportunity_id: dealId, lender_id: lenderOf("Example Capital (Demo)"), product: "Term loan", authorization_ids: [], status: "accepted",
+          submitted_at: new Date(sent).toISOString(), offer_at: new Date(sent + 2 * DAY_MS).toISOString(), decided_at: new Date(sent + 2 * DAY_MS).toISOString(),
+        })
+        .select("id"),
+      `send ${plan.deals[h.deal]!.name} to Example Capital`,
+    );
     await storeDocument(db, owner, kek, { clientId, contactId: contactOf(h.deal), opportunityId: dealId, cls: "funding_confirmation" });
     const marked = must(
       await owner.session.rpc("deal_mark_funded", {
