@@ -295,7 +295,7 @@ describe("M2, I3, M5: a corrected number after Read again", () => {
   test("only disposed of, with no new read yet: the same true words, and no number from the statements now", () => {
     const disposed = [again[0]!, reads[1]!, reads[2]!];
     const nsf = review({ proposal: proposeFigures([]), periods: [], confirmations: [corrected], reads: disposed, emails, first: "Dana", timeZone: "America/Chicago" }).cards[2]!.numbers[0]!;
-    expect(nsf.state).toEqual({ kind: "recheck", words: "Statements read or removed since it was corrected on Nov 3, 2026", now: null });
+    expect(nsf.state).toEqual({ kind: "recheck", words: "Statements read or removed since it was corrected on Nov 3, 2026", now: null, changed: null });
     expect(nsf.value).toBe("2");
   });
   test("every number with a confirmation carries its value and note; one with none carries nothing", () => {
@@ -304,6 +304,43 @@ describe("M2, I3, M5: a corrected number after Read again", () => {
   });
   test("its words pass the claims check", () => {
     for (const words of ["Statements read or removed since it was corrected on Nov 3, 2026", "The statements now give $86,400"]) expect(claimProblems(words)).toEqual([]);
+  });
+});
+
+// Task F1-8 (C471): with the proposal kept at confirm (lane 1's statement_figures.proposed, F1-2h), a number back for a check says Changed
+// only when the statements now give another number than the one proposed then; the same number says so; none kept (a row from before the
+// column, or nothing proposed then) keeps today's words. Every one of them still waits for a person (Funding HQ's rule, I2).
+describe("C471: Changed only when the statements now give another number than the one proposed at confirm", () => {
+  const later = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
+  const average = (c: ConfirmRow) => r([c], { reads: later }).cards[0]!.numbers[0]!.state;
+  test("another number now: Changed", () =>
+    expect(average(conf("avg_monthly_deposits", 8_000_000, undefined, { proposed: 8_000_000 }))).toEqual({
+      kind: "recheck",
+      words: "Changed since it was confirmed on Nov 3, 2026",
+      now: "$82,333.33",
+      changed: true,
+    }));
+  test("the same number now, confirmed or corrected: not Changed, still back for a check", () => {
+    expect(average(conf("avg_monthly_deposits", 8_233_333, undefined, { proposed: 8_233_333 }))).toEqual({
+      kind: "recheck",
+      words: "Statements read or removed since it was confirmed on Nov 3, 2026",
+      now: "$82,333.33",
+      changed: false,
+    });
+    // corrected to $80,000 when the statements gave $82,333.33, and they still do
+    expect(average(conf("avg_monthly_deposits", 8_000_000, undefined, { corrected: true, proposed: 8_233_333 }))).toMatchObject({ changed: false, words: "Statements read or removed since it was corrected on Nov 3, 2026" });
+  });
+  test("a number proposed then and none now: Changed", () => {
+    const none = review({ proposal: proposeFigures([]), periods: [], confirmations: [conf("nsfs_90d", 1, undefined, { proposed: 1 })], reads: later, emails, first: "Dana", timeZone: "America/Chicago" });
+    expect(none.cards[2]!.numbers[0]!.state).toEqual({ kind: "recheck", words: "Changed since it was confirmed on Nov 3, 2026", now: null, changed: true });
+  });
+  test("none kept (a row from before the column, or nothing proposed then): today's words", () => {
+    for (const c of [conf("avg_monthly_deposits", 8_000_000, undefined, { proposed: null }), conf("avg_monthly_deposits", 8_000_000)])
+      expect(average(c)).toEqual({ kind: "recheck", words: "Statements read or removed since it was confirmed on Nov 3, 2026", now: "$82,333.33", changed: null });
+  });
+  test("no read since: confirmed, whatever was kept", () => expect(r([conf("avg_monthly_deposits", 8_000_000, undefined, { proposed: 1 })]).cards[0]!.numbers[0]!.state.kind).toBe("confirmed"));
+  test("its words pass the claims check", () => {
+    for (const words of ["Changed since it was confirmed on Nov 3, 2026", "The statements still give $82,333.33"]) expect(claimProblems(words)).toEqual([]);
   });
 });
 

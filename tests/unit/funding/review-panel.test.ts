@@ -35,7 +35,7 @@ const render = (n: ReviewNumber) =>
       seenAt: "2026-11-04T15:00:00Z",
     }),
   );
-const recheck = (now: string | null) => ({ kind: "recheck" as const, words: "Statements read or removed since it was corrected on Nov 3, 2026", now });
+const recheck = (now: string | null, changed: boolean | null = null) => ({ kind: "recheck" as const, words: "Statements read or removed since it was corrected on Nov 3, 2026", now, changed });
 // fix round 2 (EN747, N2): each button says the number it takes, visibly, and its name starts with those words (WCAG 2.5.3)
 const confirmNew = /<button[^>]*aria-label="Confirm 1 for NSFs, last 90 days"[^>]*>(?:(?!<\/button>)[\s\S])*Confirm 1<\/button>/;
 const again = /<button[^>]*aria-label="Keep 2 for NSFs, last 90 days"[^>]*>(?:(?!<\/button>)[\s\S])*Keep 2<\/button>/;
@@ -55,6 +55,12 @@ describe("a number back for a check (I3)", () => {
     const html = render(number({ state: recheck("2"), proposed: 2, kept: { value: 2, note: null } }));
     expect(html).toMatch(/<button[^>]*aria-label="Confirm 2 for NSFs, last 90 days"[^>]*>(?:(?!<\/button>)[\s\S])*Confirm 2<\/button>/);
     expect(html).not.toMatch(/Keep 2/);
+  });
+  // Task F1-8 (C471): the statements give the number proposed when it was confirmed: "still give"; another: "now give"
+  test("C471: the same number as when it was confirmed reads still; another reads now", () => {
+    expect(textOf(render(number({ state: recheck("1", false) })))).toContain("The statements still give 1");
+    expect(textOf(render(number({ state: recheck("1", false) })))).not.toContain("now give");
+    expect(textOf(render(number({ state: recheck("1", true) })))).toContain("The statements now give 1");
   });
   test("the statements give no number now (a statement only removed): Confirm again and Correct, no Confirm", () => {
     const html = render(number({ state: recheck(null), proposed: null }));

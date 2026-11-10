@@ -29,6 +29,7 @@ let ownerId = "";
 let docsLink = 0; // the Documents deal's first link
 const lenderIds = { active: 0, third: 0 }; // Task F1-10: the two lenders the conditions come from
 const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
+const SHOTS_8 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-8"; // Task F1-8's: never staged
 // a stored bank statement (or contract) row of a deal: no file, as the reader's seeded reads need none
 const vaultRow = (dealId: number, cls: string, name: string) =>
   localQuery<{ id: number }>(
@@ -531,7 +532,7 @@ test.describe.serial("the funding deal page as a route", () => {
     // F1-10 fix round 1 (EN745, I2, I3): the average, confirmed before that read, is back for a check, as Funding HQ counts it: the value
     // confirmed then, what the statements give now, and Confirm
     await expect(average).toContainText(`Statements read or removed since it was confirmed on ${dayWords(today)}`);
-    await expect(average).toContainText("The statements now give $84,200");
+    await expect(average).toContainText("The statements still give $84,200"); // Task F1-8 (C471): the number proposed when it was confirmed
     await average.getByRole("button", { name: "Confirm $84,200 for Average" }).click();
     await expect(average.getByText(/^Confirmed by /)).toHaveCount(1);
     await expect(cards.nth(0).getByText(/^Confirmed by /)).toHaveCount(2);
@@ -591,7 +592,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(reviewPhase).toContainText("6 to check · 0 of 6 confirmed");
     const nsf = reviewPhase.getByRole("list", { name: "What the statements say" }).getByRole("listitem").nth(2);
     await expect(nsf).toContainText(`Statements read or removed since it was corrected on ${dayWords(today)}`);
-    await expect(nsf).toContainText("The statements now give 1");
+    await expect(nsf).toContainText("The statements still give 1"); // C471: what they gave when it was corrected
     await expect(nsf.getByRole("button", { name: "Confirm 1 for NSFs, last 90 days" })).toHaveText("Confirm 1");
     await expect(nsf.getByRole("button", { name: "Keep 2 for NSFs, last 90 days" })).toHaveText("Keep 2");
     await axe(page);
@@ -616,6 +617,26 @@ test.describe.serial("the funding deal page as a route", () => {
     await hq.goto(`/clients/${clientId}/funding`);
     await hydrated(hq);
     await expect(hq.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Statement numbers" })).toContainText("5 numbers wait to be confirmed");
+
+    // Task F1-8 (C471): a second account's statement for the newest month, read now, moves the average ($84,200 when it was confirmed) but
+    // not the lowest month: Changed for the one, still for the other; both wait for a person, as Funding HQ counts them
+    const second = vaultRow(deals.review, "bank_statement", "statement-7.pdf");
+    const [newer] = localQuery<{ id: number }>(
+      `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at) values (${clientId}, ${deals.review}, ${second}, 'read', '${ownerId}', sha256(convert_to('newer-${second}', 'UTF8')), 2, '{1,2}', now()) returning id`,
+    );
+    localQuery(
+      `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages) values (${clientId}, ${newer!.id}, ${deals.review}, '5678', '${months[3]}-01', (date '${months[3]}-01' + interval '1 month' - interval '1 day')::date, 3000000, 1, 3000000, 1, ${30 * 1_285_000}, 30, '{2}') returning id`,
+    );
+    await open("owner", deals.review);
+    const revenue = phase(page, "Review").getByRole("list", { name: "What the statements say" }).getByRole("listitem").nth(0);
+    await expect(revenue.getByRole("group", { name: "Average", exact: true })).toContainText(`Changed since it was confirmed on ${dayWords(today)}`);
+    await expect(revenue.getByRole("group", { name: "Average", exact: true })).toContainText("The statements now give $94,200");
+    await expect(revenue.getByRole("group", { name: "Lowest month", exact: true })).toContainText(`Statements read or removed since it was confirmed on ${dayWords(today)}`);
+    await expect(revenue.getByRole("group", { name: "Lowest month", exact: true })).toContainText("The statements still give $84,000");
+    await expect(phase(page, "Review")).toContainText("6 to check · 0 of 6 confirmed");
+    await axe(page);
+    mkdirSync(SHOTS_8, { recursive: true });
+    await page.screenshot({ path: `${SHOTS_8}/deal-review-changed-1440.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
   });
 
   // F1-6b (§17.1 phase 5, §17.6 R5, R6): the new figures, number over text, and the locked money rows for the money grant only
