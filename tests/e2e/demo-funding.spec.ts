@@ -229,7 +229,7 @@ test.describe("the funding demo, screen by screen", () => {
       await expect(main.getByRole("article", { name: "Sample Funding (Demo)" })).toContainText("$29,250");
       // Task F1-11 part B (C477): each card says our fee; this file has no fee consent, so no fee, and why
       for (const lender of ["Example Capital (Demo)", "Sample Funding (Demo)"]) {
-        await expect(main.getByRole("article", { name: lender })).toContainText("No fee from us on this offer: you have not agreed to a fee.");
+        await expect(main.getByRole("article", { name: lender })).toContainText("No fee from us on this offer: there is no fee agreement between us.");
       }
       await expect(main.getByRole("heading", { level: 2, name: "Sample Funding (Demo) asked for these before it decides" })).toBeVisible();
       await expect(main).toContainText("A voided business check");

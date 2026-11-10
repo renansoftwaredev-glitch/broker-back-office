@@ -501,7 +501,8 @@ describe("feeLine: the fee on an offer card (C477)", () => {
     expect(feeLine({ ...billed({ cents: 150_000 }), terms: { cents: 150_000, bp: null, basis: null, agreedAt: "2026-10-31T03:30:00Z" } }, TZ)).toContain("agreed on Oct 30, 2026:"));
 
   test("not billed: 'No fee' with its reason in the client's words, never the staff's wording", () => {
-    expect(feeLine(none("no_fee_agreed"), TZ)).toBe("No fee from us on this offer: you have not agreed to a fee.");
+    // fix round 1 (EN771, B7): one neutral reason, true with no consent and with one withdrawn
+    expect(feeLine(none("no_fee_agreed"), TZ)).toBe("No fee from us on this offer: there is no fee agreement between us.");
     expect(feeLine(none("sba"), TZ)).toBe("No fee from us on this offer: it is SBA financing.");
     expect(feeLine(none("card_product"), TZ)).toBe("No fee from us on this offer: it is a credit card.");
     expect(feeLine(none("lender_bars_fee"), TZ)).toBe("No fee from us on this offer: we charge no fee on this lender's offers.");
@@ -509,6 +510,13 @@ describe("feeLine: the fee on an offer card (C477)", () => {
   });
 
   test("no entry for the offer: no line (nothing is said that the records do not hold)", () => expect(feeLine(undefined, TZ)).toBeNull());
+
+  // fix round 1 (EN771, B3): a fee agreed as 0% or $0 is no fee: never "0% ... about $0 ... billed"
+  test("B3: a billed fee of 0% or $0 says no fee, with no reason", () => {
+    for (const terms of [{ bp: 0, basis: "funded_amount" as const }, { bp: 0, basis: "net_disbursed" as const }, { cents: 0 }]) {
+      expect(feeLine(billed(terms), TZ), JSON.stringify(terms)).toBe("No fee from us on this offer.");
+    }
+  });
 
   test("every line passes the claims check and never names a commission, a fee line or a lender's agreement", () => {
     const lines = [

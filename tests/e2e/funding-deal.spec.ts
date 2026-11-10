@@ -844,7 +844,9 @@ test.describe.serial("the funding deal page as a route", () => {
     expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 0]);
     await missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" }).click();
     const dialog = page.getByRole("dialog", { name: "Ask Dana for a photo ID for each owner" });
-    await expect(dialog.getByRole("list", { name: "The items asked" })).toContainText("A photo ID for each owner");
+    // fix round 1 (EN771, B1): the press lists the condition by its own title, as stip_ask_client writes its request and the email says it
+    await expect(dialog.getByRole("list", { name: "The items asked" }).getByRole("listitem")).toHaveText(["A photo ID"]);
+    await expect(dialog).toContainText(`Subject${CLIENT} needs one more item: A photo ID`);
     expect(claimProblems(await dialog.innerText())).toEqual([]);
     await axe(page);
     await shot11(page, "deal-condition-ask-1440");
@@ -865,6 +867,48 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(card).not.toContainText("not asked yet");
     await remind(`${CLIENT} needs one more item: A photo ID`);
     expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 8]);
+  });
+
+  // Fix round 1 (EN771, B2): a lender's title-only items on two open links (each press makes a link). The approval sends on the newest open
+  // link that asks the key and names that link's items only, so Remind on the older link's card previews the newer link's item: the dialog
+  // shows what goes (C485, lane 1, lets the approval name its link later)
+  test("B2: Remind on a title-only item previews the newest open link's items, the one link the email reads", async () => {
+    const deal = await seedDeal(clientId, { name: "Brightline two links", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    const own = `from public.opportunities o where o.id = ${deal}`;
+    localQuery(`update public.contacts c set email = 'dana.whitfield@example.com' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
+    const [submission] = localQuery<{ id: number }>(
+      `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lenderIds.active}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '3 days') returning id`,
+    );
+    const [lease, letter] = localQuery<{ id: number }>(
+      `insert into public.submission_stips (client_id, submission_id, title, item_key, status) values
+         (${clientId}, ${submission!.id}, 'Lease for the shop', null, 'asked_of_client'), (${clientId}, ${submission!.id}, 'Letter on the March dip', null, 'asked_of_client') returning id`,
+    );
+    const link = (name: string, made: string) =>
+      localQuery<{ id: number }>(
+        `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at, created_at) select o.client_id, o.contact_id, o.id, sha256(convert_to('${deal}-${name}', 'UTF8')), now() + interval '14 days', ${made}, ${made} ${own} returning id`,
+      )[0]!.id;
+    const [older, newer] = [link("older", "now() - interval '2 days'"), link("newer", "now() - interval '1 day'")];
+    localQuery(
+      `insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key, stip_id, status) values
+         (${clientId}, ${older}, 'stip', 1, 'Lease for the shop', 'business_document', 'other', ${lease!.id}, 'needed'),
+         (${clientId}, ${newer}, 'stip', 1, 'Letter on the March dip', 'business_document', 'other', ${letter!.id}, 'needed') returning id`,
+    );
+    const page = await open("owner", deal);
+    const missing = page.getByRole("region", { name: /^Missing · / });
+    const card = missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Lease for the shop" });
+    await card.getByRole("button", { name: /^Remind: / }).click();
+    const dialog = page.getByRole("dialog", { name: "Remind Dana: Lease for the shop" });
+    await expect(dialog).toContainText(`Subject${CLIENT} needs one more item: Letter on the March dip`);
+    await expect(dialog).toContainText("The email lists every open item from the lender on the link.");
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(page);
+    await shot11(page, "fix-1-remind-newest-link-1440");
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    // the approval chose the newer link, as previewed
+    expect(
+      localQuery(`select count(*)::int as n, min(link_id) as link from public.client_messages where opportunity_id = ${deal} and template = 'stip_requested' and status = 'queued'`),
+    ).toEqual([{ n: 4, link: newer }]);
   });
 
   // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header

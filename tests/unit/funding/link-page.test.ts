@@ -26,6 +26,21 @@ const page = (props: Partial<Props>) =>
   renderToStaticMarkup(createElement(LinkPage, { documents: [], authorizations: [], offers: [], empty: false, footer: null, canClose: true, ...props }));
 const article = (html: string, lender: string) => html.match(new RegExp(`<article[^>]*>(?:(?!</article>).)*${lender}(?:(?!</article>).)*</article>`, "s"))?.[0] ?? "";
 
+// Task F1-11 part B (C477), fix round 1 (EN771, B6): each card shows its own fee line, joined by offer id; an expired offer only says so
+test("C477: the fee line on its own card; an expired offer shows none", () => {
+  const html = page({
+    offers: [
+      offerView({ ...MCA, id: 9, lender: "Example Capital", disclosure_document_id: null, client_choice: null, expired: false }),
+      offerView({ ...MCA, id: 10, lender: "Sample Funding", disclosure_document_id: null, client_choice: null, expired: true }),
+    ],
+    fees: { 9: "Our fee, as you agreed on Oct 30, 2026: $1,500, billed after your funds arrive.", 10: "No fee from us on this offer: it is SBA financing." },
+  });
+  expect(textOf(article(html, "Example Capital"))).toContain("Our fee, as you agreed on Oct 30, 2026: $1,500, billed after your funds arrive.");
+  const expired = textOf(article(html, "Sample Funding"));
+  expect(expired).toContain(LINK_COPY.offerExpired);
+  expect(expired).not.toContain("No fee from us");
+});
+
 describe("C416: an offer shows its figures and the choice at once; the disclosure is there to view, never first", () => {
   const html = page({
     offers: [

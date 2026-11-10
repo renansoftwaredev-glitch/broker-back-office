@@ -413,16 +413,29 @@ test.describe.serial("the online application", () => {
     await shot11(page, "step-5-box-added-390");
     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
     await fee.check();
+    // fix round 1 (EN771, B4): staff take the fee box off the link after it was ticked. The route answers BOXES (a ticked box is gone), the page
+    // loads again and adds nothing, so it says the page changed and to read the boxes again, never that a box was added; with every box left
+    // ticked, focus goes to Sign and send. Nothing is written, and the name stays
+    localQuery(
+      `delete from public.document_requests r using public.document_links l, public.contacts c
+       where l.id = r.link_id and c.id = l.contact_id and c.client_id = ${clientId} and c.email = '${APPLICANT}' and r.kind = 'authorization' and r.authorization_kind = 'fee_terms' returning r.id`,
+    );
+    await page.getByRole("button", { name: "Sign and send" }).click();
+    await expect(fee).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+    await expect(page.locator("#sign-status")).toHaveText(LINK_COPY.signBoxesChanged);
+    await expect(page.getByRole("button", { name: "Sign and send" })).toBeFocused();
+    await expect(page.getByLabel(LINK_COPY.signature)).toHaveValue("Dana Applyfield");
+    expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
     const shown = await page.locator("#sign-disclosure li").allTextContents();
     const signedPage = words(await sign.innerHTML()); // C460: what the page showed, Review answers and What this means open
     const lines = await sign.locator("details").first().locator("p").allTextContents(); // Review answers, line by line
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
     // C472: each press posted the hash of the lines then shown; the last, of exactly the lines the page showed when it signed (C478: the
-    // second press, refused with BOXES, already had the lines loaded after CHANGED)
-    expect(posted).toHaveLength(3);
+    // second and third presses, refused with BOXES, already had the lines loaded after CHANGED)
+    expect(posted).toHaveLength(4);
     expect(posted[0]!.shown).toMatch(/^[0-9a-f]{64}$/);
-    expect(posted[2]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
+    expect(posted[3]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
     expect(posted[1]!.shown).not.toBe(posted[0]!.shown);
     // C460 (release condition): every line kept with the signature (the text View shows, C441) was on the page; nothing the page did not show
     const [kept] = localQuery<{ lines: string[] }>(

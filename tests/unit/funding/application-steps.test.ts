@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
-import { SignStep, signRefusal } from "@/components/funding/apply/sign-step";
+import { boxesWords, SignStep, signRefusal } from "@/components/funding/apply/sign-step";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -217,7 +217,7 @@ describe("step 5, Review and sign: a page to sign", () => {
   // Task F1-11 (C478, lane 2's line; F1-8's review, the C472 note): a permission box added after the page loaded answers 409 BOXES, so the
   // page loads its lines again as it does on CHANGED, and the new box is shown, unticked, before Sign and send can go through
   test("C478: BOXES and CHANGED load the page's lines again; every other refusal leaves them, each in the page's words", () => {
-    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxAdded, field: null, reload: true });
+    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxesChanged, field: null, reload: true }); // fix round 1 (B4): neutral until the reload shows
     expect(signRefusal("CHANGED", "x")).toEqual({ words: LINK_COPY.signChanged, field: null, reload: true });
     expect(signRefusal("NAME", "x")).toEqual({ words: LINK_COPY.signName, field: "sign-name", reload: false });
     expect(signRefusal("E_RECORDS", "x")).toEqual({ words: LINK_COPY.signERecords, field: "sign-erecords", reload: false });
@@ -235,5 +235,15 @@ describe("step 5, Review and sign: a page to sign", () => {
     for (const words of Object.values(LINK_COPY)) expect(words.toLowerCase(), words).not.toContain("open the page again");
     expect(claimProblems(LINK_COPY.signBoxes)).toEqual([]);
     expect(claimProblems(LINK_COPY.signBoxAdded)).toEqual([]);
+  });
+
+  // fix round 1 (EN771, B4): BOXES also answers a box the page cannot complete, or a ticked box that has gone, so the reload may add nothing.
+  // Until it ends, and when it adds nothing, the words say the page changed and to read the boxes again, never that a box was added
+  test("B4: 'a box was added' only when the reload added one; otherwise the page changed, read the boxes again", () => {
+    expect(LINK_COPY.signBoxesChanged).toBe("This page changed. Read the boxes again and tick each one, then sign.");
+    expect(boxesWords([])).toBe(LINK_COPY.signBoxesChanged);
+    expect(boxesWords(["sign-box-9"])).toBe(LINK_COPY.signBoxAdded);
+    expect(LINK_COPY.signBoxesChanged.toLowerCase()).not.toMatch(/added|open the page/);
+    expect(claimProblems(LINK_COPY.signBoxesChanged)).toEqual([]);
   });
 });

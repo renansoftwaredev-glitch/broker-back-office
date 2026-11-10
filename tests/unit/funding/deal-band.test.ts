@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   type AppRequest, applicationSignedAt, askAllLabel, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, stipsBatch, stipsEmail, waitingApprovals,
 } from "@/components/funding/deal/band";
+import { approvedState } from "@/lib/connectors/client-messages";
 import { claimProblems } from "@/lib/funding/claims";
 import type { WantedItem } from "@/lib/funding/missing";
 
@@ -9,7 +10,10 @@ import type { WantedItem } from "@/lib/funding/missing";
 // stops, and the application's one record (C433) with the staff request a portal sign left live (C428). The client is in Chicago.
 
 const item = (over: Partial<WantedItem>): WantedItem => ({ key: "bank_statements", stipId: null, title: "Business bank statements", phase: "application", askedBy: [null], state: "not_asked", dueOn: null, ...over });
-const req = (over: Partial<BandRequest>): BandRequest => ({ itemKey: "bank_statements", stipId: null, status: "needed", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, open: true, ...over });
+// one open link (id 1) unless a test says otherwise (fix round 1, B2: the email reads one link)
+const req = (over: Partial<BandRequest>): BandRequest => ({
+  itemKey: "bank_statements", stipId: null, status: "needed", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, open: true, linkId: 1, linkMade: "2026-11-01T15:00:00Z", ...over,
+});
 const band = (missing: WantedItem[], over: Partial<Parameters<typeof missingBand>[0]> = {}) =>
   missingBand({ first: "Dana", missing, requests: [], stips: [], timeZone: "America/Chicago", canAsk: true, ...over });
 
@@ -167,6 +171,68 @@ describe("Remind's email is the one that goes (C480, F1-2j review M2)", () => {
     }));
 });
 
+// Fix round 1 (EN771, B1, B2, B5): the Send dialog previews the email that goes. B1: the lenders' press lists each condition by the title its
+// request carries (stip_ask_client writes the first condition's own title), not the card's. B2: the approval sends on one link, the newest
+// open link that asks the key under the template, and the send names and counts that link's requests only; the press goes to the newest
+// open link. B5: M3's re-ask waits only on a lender's request still open for the client (one whose condition was sent in no longer waits)
+describe("the dialog previews the one link the email reads, with the conditions' own titles (B1, B2, B5)", () => {
+  const owner = item({ key: "owner_id", title: "A photo ID for each owner", askedBy: [null, "Harbor"], state: "asked" });
+  const harbor = { id: 7, itemKey: "owner_id", status: "requested", title: "A photo ID", lender: "Harbor" };
+  const two = req({ itemKey: "owner_id" });
+
+  test("B1: the press lists a keyed condition by its own title, the card keeps its own", () => {
+    const out = band([owner], { requests: [req({ itemKey: "owner_id", status: "accepted" }), two], stips: [harbor] })!;
+    expect(out.askAll!.stips).toEqual([{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }]);
+    expect(stipsEmail(out.askAll!.stips, [], [harbor])).toEqual(["A photo ID"]);
+    expect(askStipsLabel("Dana", out.askAll!.stips)).toBe("Ask Dana for a photo ID for each owner"); // the button and dialog title stay the card's
+    // two lenders' conditions of one key share one request, which carries the first condition's title
+    const guarantor = { id: 8, itemKey: "owner_id", status: "requested", title: "Driver's license, guarantor", lender: "Bayview" };
+    expect(stipsEmail([{ ids: [8, 7], key: "owner_id", title: "A photo ID for each owner" }], [], [harbor, guarantor])).toEqual(["Driver's license, guarantor"]);
+  });
+
+  test("B2: title-only items on two open links: Remind on the older card previews the newest link's item, as the approval sends it", () => {
+    const lease = item({ key: "other", stipId: 8, title: "Lease", askedBy: ["Harbor"], state: "asked" });
+    const stips = [{ id: 8, itemKey: null, status: "asked_of_client", title: "Lease" }, { id: 9, itemKey: null, status: "asked_of_client", title: "Letter" }];
+    const requests = [req({ itemKey: "other", stipId: 8, linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "other", stipId: 9, linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
+    const ask = band([lease], { requests, stips })!.cards[0]!.ask;
+    expect(ask).toEqual({ kind: "remind", template: "stip_requested", key: "other", values: { stip: "Letter", count: "1" } });
+    // the send's own fill over that link's items gives the same values
+    expect(approvedState("stip_requested", { link_off: false, deal_open: true, replaced: false, items: [{ item_key: "other", title: "Letter", status: "needed" }] })).toEqual({
+      values: (ask as { values: Record<string, string> }).values,
+    });
+  });
+
+  test("B2: a keyed item on two open links: the documents email counts the newest link's requests only", () => {
+    const requests = [req({ itemKey: "owner_id", status: "accepted", linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "owner_id", linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "owner_id", linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
+    const ask = band([owner], { requests, stips: [harbor] })!.cards[0]!.ask;
+    expect(ask).toMatchObject({ template: "documents_missing", values: { missing: "1", total: "1" } });
+    expect(approvedState("documents_missing", { link_off: false, deal_open: true, replaced: false, items: [{ item_key: "owner_id", title: "Photo ID, owner 2 of 2", status: "needed" }] })).toEqual({
+      values: (ask as { values: Record<string, string> }).values,
+    });
+    // same made time: the higher link id is the newer, as the approval orders them
+    const tie = requests.map((r) => ({ ...r, linkMade: "2026-11-02T15:00:00Z" }));
+    expect(band([owner], { requests: tie, stips: [harbor] })!.cards[0]!.ask).toMatchObject({ values: { missing: "1", total: "1" } });
+  });
+
+  test("B2: the press's 'asked before' lines are the newest open link's only (the press goes there)", () => {
+    const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client", title: "A voided business check" }, { id: 5, itemKey: "voided_check", status: "requested", title: "Voided check, second account" }];
+    const older = [req({ itemKey: "voided_check", stipId: 4, linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "bank_statements", linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
+    // the voided check waits on the older link: the newest link has none, so the new condition gets its own request there and is listed
+    expect(stipsEmail([{ ids: [5], key: "voided_check", title: "A voided business check" }], older, stips)).toEqual(["Voided check, second account"]);
+    // on the newest link it waits: the new condition shares that request, and the email lists it once, by the request's own title
+    const newest = [req({ itemKey: "voided_check", stipId: 4, linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
+    expect(stipsEmail([{ ids: [5], key: "voided_check", title: "A voided business check" }], newest, stips)).toEqual(["A voided business check"]);
+  });
+
+  test("B5: a lender's request whose condition was sent in no longer blocks a dead link's condition from the press", () => {
+    const sent = { ...harbor, status: "received" };
+    const bayview = { id: 8, itemKey: "owner_id", status: "asked_of_client", title: "Owner's photo ID", lender: "Bayview" }; // asked on a link since closed
+    const out = band([{ ...owner, askedBy: [null, "Harbor", "Bayview"] }], { requests: [two, req({ itemKey: "owner_id", stipId: 7 })], stips: [sent, bayview] })!;
+    expect(out.askAll!.stips).toEqual([{ ids: [8], key: "owner_id", title: "A photo ID for each owner" }]);
+    expect(out.cards[0]!.line).toContain("asked for Bayview on a link that is no longer open");
+  });
+});
+
 // Task F1-11 part B (F1-11's review M1, M3): the co-owner card no longer says the lender was asked while its condition is not on the link;
 // and a condition asked on a link that has since closed, behind a catalogue request that makes the item read asked, is asked again. Tested
 // by key, not by condition: C474's shared request carries only its first condition's id
@@ -317,10 +383,12 @@ describe("the requests the band reads (I2)", () => {
   const q = (status: string, itemKey = "bank_statements") => ({ kind: "document", title: null, status, item_key: itemKey, stip_id: null, created_at: "2026-11-04T15:00:00Z", received_at: null });
   test("an open link's requests all count; an off or expired link's only once received, accepted or given", () => {
     const links = [
-      { state: "active", document_requests: [q("needed", "articles"), q("replace", "owner_id")] },
-      { state: "off", document_requests: [q("accepted"), q("needed", "ein_letter"), q("received", "tax_return")] },
-      { state: "expired", document_requests: [q("needed", "operating_agreement"), q("done", "details"), q("replace", "voided_check")] },
+      { id: 3, created_at: "2026-11-05T15:00:00Z", state: "active", document_requests: [q("needed", "articles"), q("replace", "owner_id")] },
+      { id: 2, created_at: "2026-11-02T15:00:00Z", state: "off", document_requests: [q("accepted"), q("needed", "ein_letter"), q("received", "tax_return")] },
+      { id: 1, created_at: "2026-11-01T15:00:00Z", state: "expired", document_requests: [q("needed", "operating_agreement"), q("done", "details"), q("replace", "voided_check")] },
     ];
+    // fix round 1 (B2): each carries its link and when the link was made, as the approval orders links
+    expect(bandRequests(links).map((r) => [r.linkId, r.linkMade])).toEqual([[3, "2026-11-05T15:00:00Z"], [3, "2026-11-05T15:00:00Z"], [2, "2026-11-02T15:00:00Z"], [2, "2026-11-02T15:00:00Z"], [1, "2026-11-01T15:00:00Z"]]);
     // Task F1-11 part B (C480): whether each is on a link still open, for the email Remind previews
     expect(bandRequests(links).map((r) => r.open)).toEqual([true, true, false, false, false]);
     expect(bandRequests(links).map((r) => [r.itemKey, r.status])).toEqual([

@@ -385,7 +385,7 @@ test.describe.serial("the client's funding file", () => {
     const funded = await fileAt(browser, "offers");
     let page = await open(browser, funded.token);
     // no fee consent yet: both cards say there is no fee, and why
-    for (const lender of [HARBOR, PINECREST]) await expect(card(page, lender)).toContainText("No fee from us on this offer: you have not agreed to a fee.");
+    for (const lender of [HARBOR, PINECREST]) await expect(card(page, lender)).toContainText("No fee from us on this offer: there is no fee agreement between us.");
     await page.context().close();
     // the client agrees to 3% of the amount funded; Pinecrest's offer is SBA financing
     await seedFeeConsent(clientId, funded.dealId, { fee_bp: 300, fee_basis: "funded_amount" });
