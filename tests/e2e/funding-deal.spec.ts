@@ -508,7 +508,8 @@ test.describe.serial("the funding deal page as a route", () => {
     await reviewPhase.getByRole("button", { name: "Confirm Lowest month: $84,000" }).click();
     await expect(cards.nth(0).getByRole("alert")).toHaveText("This number changed since the page loaded. Check it again.");
     // fix round 1 (M3): the refusal loaded the page again (the new read and its time), so the same press now works, with no reload
-    const [average, lowest] = ["Average", "Lowest month"].map((name) => cards.nth(0).getByRole("group", { name, exact: true }));
+    const average = cards.nth(0).getByRole("group", { name: "Average", exact: true });
+    const lowest = cards.nth(0).getByRole("group", { name: "Lowest month", exact: true });
     await expect(async () => {
       const again = lowest.getByRole("button", { name: "Confirm Lowest month: $84,000" });
       if ((await again.count()) > 0) await again.click({ timeout: 2_000 });
