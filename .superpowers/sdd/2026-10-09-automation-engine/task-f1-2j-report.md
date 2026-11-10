@@ -117,13 +117,22 @@ drives:
 - the row's `template`, `content_class` and `fallback_title`;
 - the audit's `template`.
 
-Every other case is unchanged: a key a link asks as a waiting lender's item keeps the stip email, and a key no open link asks is still
-FN010. That includes a lender's Requested condition behind an accepted catalogue request with nothing open, which gets FN010 and not
-"We already have everything".
+*Corrected in fix round 2 (EN763, review M1).* The first round said "every other case is unchanged". That was true for a single key
+only: the round 1 guard read all keys together, so two more cases changed. After fix round 2, exactly this changed against the body
+before F1-2j:
+- **Changed:** a stip Remind whose keys no open link asks as a waiting lender's item, while an open link asks them as waiting catalogue
+  requests, goes as the documents email. That covers the review's case (a Requested condition not on the link) and one more: a
+  lender's item the client already sent (received) beside a waiting catalogue request of the key. That second case used to answer "We
+  already have everything this message asks for."
+- **Unchanged:**
+  - a key that waits as a lender's item on an open link keeps the stip email, with one key or with mixed keys (mixed keys with a
+    catalogue key are FN010 as before);
+  - a key no open link asks is FN010;
+  - a lender's Requested condition behind an accepted catalogue request with nothing open is FN010, not "We already have everything".
 
 `client_message_link_items` is not changed: widening `stip_requested` to catalogue requests would word a catalogue item as a lender's.
 
-pgTAP `funding_f1_remind_kind`, 10 tests:
+pgTAP `funding_f1_remind_kind`, 10 tests (14 after fix round 2):
 - **CoOwner** (the review's case): the link holds "Photo ID, owner 2 of 2" (needed), and Harbor's condition is Requested.
   - Remind succeeds.
   - It goes as `documents_missing` / `document` on that link, with its three reminders.
@@ -263,8 +272,8 @@ missing.
    keeps base items and conditions separate). Without this the condition stays Requested; the Remind now reaches the client about the
    catalogue item only.
 
-**C482** stays lane 2's: Funding HQ and Agency HQ lose the deadline lines. `src/lib/funding/deadlines.ts:4` still says the hourly job
-alerts the owners; that comment goes with the file.
+**C482** stays lane 2's: Funding HQ and Agency HQ lose the deadline lines. (The stale comment at `src/lib/funding/deadlines.ts:3-4` was
+fixed by lane 1 in fix round 2, M6.)
 
 ## Concerns
 
@@ -343,3 +352,87 @@ alerts the owners; that comment goes with the file.
 agreed as a rate of the net disbursed, an "about" figure worked out on the amount would overstate the fee. In that case lane 2 should
 leave the example out, or lane 1 can add the offer's `net_disbursed_cents` beside the amount in a later step. I did not add it: EN761
 asked for the amount only.
+
+## Fix round 2 (EN763)
+
+**Status: DONE.** Head `0f9a7cac` plus the report commit, on `caa50256`, pushed as `origin/feat/lane1-f1-2j` (fast-forward). Package:
+`task-f1-2j-package-fix-2.diff` (`git diff caa50256..HEAD`, outside `.superpowers` and `.claude`). As EN763 allows, I edited migration
+`20261110142407` in place (it is not on feat); no new migration.
+
+| Commit | Subject |
+|---|---|
+| b933a36c | test(funding): F1-2j fix round 2 failing first: Remind key by key, a withdrawn offer, the deadline job's tasks closed (EN763) |
+| 0f9a7cac | fix(funding): F1-2j fix round 2: Remind key by key, a safe unschedule, the deadline job's tasks closed (EN763) |
+
+**Each item.**
+- **M1, closed.**
+  - In `client_message_approve`'s switch guard, I dropped the `client_message_link_asks(..., 'stip_requested', ...)` part. The
+    `not exists` now reads only `client_message_link_waits(..., 'stip_requested', v_keys)`, so any key still waiting as a lender's item
+    on an open link blocks the switch.
+  - pgTAP `funding_f1_remind_kind`, now 14 tests:
+    - (a) Asked with mixed keys (`owner_id`, still waiting as Harbor's item, and a catalogue `voided_check`): refused with FN010 again;
+    - (b) Asked after the client sent Harbor's photo ID (received), with "Photo ID, owner 2 of 2" still needed: goes as the documents
+      email, its items `owner_id:accepted,owner_id:needed,owner_id:received`.
+  - I corrected the report's "every other case is unchanged" (section (d) above): it now says exactly what changed.
+- **M4, closed.** Main's fixtures gain Cove's published Revenue-based financing offer on a submission then withdrawn. Test 1 expects it
+  missing. The review's mutant (`u.status <> 'declined'`) is now killed (tests 1 and 9).
+- **M5, closed.** The unschedule is a `do` block that calls `cron.unschedule('state-deadlines')` only when `cron.job` holds the job.
+  - I kept the literal call, not `cron.unschedule(jobid)`, because `tests/unit/docs/go-live-lists.test.ts` reads `cron.unschedule('<name>'`
+    to drop a job from the go-live list. With the jobid form, that test would want `state-deadlines` back in `docs/go-live.md`.
+  - Checked on the local database, where the job is already gone: the guarded block answers `DO`; a bare
+    `select cron.unschedule('state-deadlines')` fails with "could not find valid entry for job 'state-deadlines'".
+- **M6, closed.** `src/lib/funding/deadlines.ts:3-4` now says the hourly job is unscheduled (C481) and
+  `private.state_deadline_alerts` runs only by hand.
+- **EN757 follow-through, closed.** New `private.state_deadline_tasks_close()` (SQL, `search_path = ''`, no API role may run it), run
+  once by the migration. It closes every still-open task the job made, never deleting one:
+  - same close as `state_deadline_done`: `done_at = now()`, open tasks only;
+  - matched by the job's engine_key, `deadline:<state>:<kind>:<date>` for a `(state, kind)` in `private.state_deadlines`
+    (`starts_with`, as `state_deadline_done` matches);
+  - it returns how many it closed.
+
+  pgTAP `state_deadlines`, now 92 tests (5 new, at the end, after every existing case has made its tasks):
+  - B's open deadline tasks are closed (`b-ca-later`, `b-va`, `b-mo`);
+  - these stay as they were: a task with no key, another engine's key, a key of no deadline (`TX:commercial_broker`), and tasks already
+    closed (their `done_at` unchanged);
+  - no job task is open on any client;
+  - no task is deleted;
+  - the helper's security.
+
+  The deadline alerts (notifications) and every other row are kept.
+
+**Left, as EN763 rules.** M2 (lane 2's F1-11 part B fixes the dialog's template; no audit change) and M3 (EN762: lane 2 shows the
+"about" figure only for an amount-funded basis or a flat fee).
+
+**Failing first (b933a36c, against the round 1 body).**
+- `funding_f1_remind_kind`: 1 of 14 failed: test 9, case (a). It caught no exception: the old guard switched mixed keys to the documents
+  email. Case (b) passed on the old body too; the review found it already switched, and the test pins it.
+- `state_deadlines`: stopped after test 87 (`private.state_deadline_tasks_close()` does not exist), so 5 of 92 did not run.
+- `funding_f1_offer_fees` M4 case: passes on the old body too (the filter was already there). It is a guard that kills the review's
+  mutant.
+
+**Mutants (each killed).**
+
+| Mutant | Killed by |
+|---|---|
+| M1: the round 1 all-keys guard back | remind_kind 9 |
+| M4: `withdrawn` dropped from the offer filter | offer_fees 1, 9 |
+| close: any `deadline:` key | state_deadlines 89 |
+| close: tasks already closed too | state_deadlines 89 |
+| close: delete instead of close | state_deadlines 89, 91 |
+
+**Gate.**
+
+| Step | Result |
+|---|---|
+| db reset (16:53:59Z to 16:54:33Z) and seed:packs | pass; 443 migrations; 14 new packs seeded |
+| gen:types | no content diff (the new function is private; the re-created ones keep their signatures); line endings restored |
+| test:db: every funding, vault, lender and deadline pgTAP file, plus client_messages | **PASS: 39 files, 1,899 tests** |
+| typecheck (`.next` cleared) | exit 0 |
+| lint | exit 0: 0 errors, the 2 known ledger mock warnings |
+| Lock | free; taken atomically at 16:55:01Z as `lane1 F1-2j fix 2 2026-11-10T16:55:01Z`, held through both runs, removed at 16:58:15Z after checking the line was ours |
+| WHOLE unit suite (16:55:07Z to 16:55:51Z) | **443/443 files, 10,204/10,204 tests**, 0 failed |
+| Integration: deadlines and the funding files (funding-hq-files, funding-hq-reads, funding-intake, funding-messages, funding-money, funding-signing, funding-statements; 4096 MB; 16:55:51Z to 16:58:06Z) | **8/8 files, 60/60 tests**, 0 failed |
+| Flakes | none |
+
+**A note on staging.** On a database where the job made deadline tasks, the migration closes them once. That is the same `done_at`
+update `state_deadline_done` makes, so any task trigger on that update runs as it does for Mark as done.
