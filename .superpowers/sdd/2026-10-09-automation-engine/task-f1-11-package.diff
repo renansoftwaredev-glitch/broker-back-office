@@ -1,0 +1,1232 @@
+diff --git a/scripts/demo-data.ts b/scripts/demo-data.ts
+index a97a4885..e45676a1 100644
+--- a/scripts/demo-data.ts
++++ b/scripts/demo-data.ts
+@@ -217,6 +217,7 @@ export type DemoDesk = {
+   history: {
+     deal: number;
+     fundedOn: string;
++    fundedAt: string; // Task F1-11 (C483): the close and the move to Funded, 11:00 on the funding day, never after now
+     cents: number;
+     agreedAt: string;
+     sentAt: string;
+@@ -1117,6 +1118,7 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
+       return {
+         deal: deal(h.label),
+         fundedOn,
++        fundedAt: iso(Math.min(at, clock.now)),
+         cents: h.dollars * 100,
+         agreedAt: iso(at - 14 * DAY),
+         sentAt: iso(at - 12 * DAY),
+diff --git a/scripts/seed-demo.ts b/scripts/seed-demo.ts
+index 2249e234..c7bfa9cc 100644
+--- a/scripts/seed-demo.ts
++++ b/scripts/seed-demo.ts
+@@ -476,7 +476,7 @@ async function seedFunding(db: Db, owner: DemoUser, plan: DemoClient, ids: Seede
+   const mine = { client_id: clientId };
+ 
+   // The program directory, as the lender page's reload adds it (real public programs, status prospect). Task F1-8: no state rules are loaded
+-  // (Renan 2026-11-07: no state rules, warnings or registration tracker), so no state deadline shows on Funding HQ; every offer of the demo
++  // (Renan 2026-11-07: no state rules, warnings or registration tracker; EN757: no state deadline shows on either HQ); every offer of the demo
+   // is published with the lender's disclosure, which needs none.
+   const directory = await addLenderDirectory(owner.session, clientId);
+   if (directory.error) throw new Error(`Could not load the program directory: ${directory.error.message ?? directory.error.code}`);
+@@ -886,11 +886,11 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded,
+       `mark ${plan.deals[h.deal]!.name} funded`,
+     ) as { commission?: string };
+     if (marked.commission !== "created") throw new Error(`Mark funded made no commission for ${plan.deals[h.deal]!.name}: ${JSON.stringify(marked)}`);
+-    // Mark funded closes the deal and logs its move to Funded now; the file funded on its own day, so both are put on that day
+-    const fundedAt = `${h.fundedOn}T16:00:00Z`;
++    // Mark funded closes the deal and logs its move to Funded now; the file funded on its own day, so both are put on that day (C483: at
++    // 11:00, or now when the file funds today and it is not 11:00 yet)
+     localSql(
+-      `with o as (update public.opportunities set closed_at = '${fundedAt}' where client_id = ${clientId} and id = ${dealId} returning id)
+-       update public.activities a set created_at = '${fundedAt}' from o
++      `with o as (update public.opportunities set closed_at = ${sqlText(h.fundedAt)}::timestamptz where client_id = ${clientId} and id = ${dealId} returning id)
++       update public.activities a set created_at = ${sqlText(h.fundedAt)}::timestamptz from o
+        where a.client_id = ${clientId} and a.opportunity_id = o.id and a.type = 'stage_change' and a.created_at > now() - interval '10 minutes' returning a.id`,
+     );
+     const commission = must(await owner.session.from("commissions").select("id").eq("opportunity_id", dealId).single(), "find the commission");
+diff --git a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx b/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
+index 89dd409a..eada1d3a 100644
+--- a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
+@@ -1,7 +1,6 @@
+ import { notFound } from "next/navigation";
+ import { AppLink } from "@/components/app-link";
+-import { AttentionList, type AttentionLine } from "@/components/attention-list";
+-import { DeadlineButtons, DeadlineSaid, DeadlineStatus, NotApplying } from "@/components/funding/deadlines";
++import { AttentionList } from "@/components/attention-list";
+ import { Commissions } from "@/components/funding/hq/commissions";
+ import { HqHeader } from "@/components/funding/hq/header";
+ import { HqHeadline } from "@/components/funding/hq/headline";
+@@ -17,10 +16,10 @@ import { fundingFiles, loadBroker } from "@/lib/data/lenders";
+ import { getClient, getClientPowers, one, param, parseId, row, rows } from "@/lib/data/load";
+ import { getClientTeam } from "@/lib/data/team";
+ import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
+-import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
+ import { figuresWaiting, type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons } from "@/lib/funding/hq";
+ import { dayWords, readGates } from "@/lib/funding/lenders";
+ import { rankPrograms } from "@/lib/funding/programs";
++import type { AttentionItem } from "@/lib/hq/attention";
+ import { moduleOn } from "@/lib/plans/entitlements";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { addDays, daysBetween, localDate } from "@/lib/time";
+@@ -34,9 +33,9 @@ export const metadata = { title: "Funding HQ" };
+ //    needs follow one deal owner; the commissions and the scorecard stay client-wide) and New deal (the staff form, FUND/apply);
+ //  * the headline card: the month's sentence (dollars for money-grant holders, a count for everyone else), the facts line and the route,
+ //    counted in SQL over every open file (funding_hq_route; F1-2c);
+-//  * Needs you: a vault alert (owners and admins), today's state deadlines with Mark as done (unchanged: spec §5 keeps them, and Agency
+-//    HQ's "Open deadlines" links here), then hqNeeds's cards in §17.2's order with the statement numbers waiting to be confirmed (F1-10,
+-//    vault holders only: G1; one owner's under All processors), then lender upkeep (existing);
++//  * Needs you: a vault alert (owners and admins), then hqNeeds's cards in §17.2's order with the statement numbers waiting to be confirmed
++//    (F1-10, vault holders only: G1; one owner's under All processors), then lender upkeep (existing). Task F1-11 (C482, EN757; Renan on
++//    the state deadline cards: "Remove them"): no state deadline line, button or "Not applying" list; the data stays;
+ //  * "Commissions, promised and paid" (funding_hq_money, this year, read only for holders of the money grant) beside "Renewals coming due";
+ //  * the lender scorecard over its period (`?from=&to=`, default Jan 1 to today; funding_scorecard leaves the money keys out for anyone
+ //    without the money grant) with "Next lender to join".
+@@ -59,61 +58,31 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+   const mine = { client_id: id };
+   const [powers, lenderHub] = await Promise.all([powersRead, moduleOn(id, "lender_hub")]);
+ 
+-  // What both paths read: the vault alerts (owners and admins), the team (who opened the vault, who said a deadline does not apply, the
+-  // processors) and the state deadlines.
+-  const shared = Promise.all([
+-    powers.admin ? supabase.rpc("vault_open_bursts", { p_client_id: id }) : null,
+-    getClientTeam(id),
+-    supabase.rpc("state_deadlines_due", { p_client_id: id }),
+-    supabase.rpc("state_deadlines_skipped", { p_client_id: id }),
+-  ]);
++  // What both paths read: the vault alerts (owners and admins) and the team (who opened the vault, the processors).
++  const shared = Promise.all([powers.admin ? supabase.rpc("vault_open_bursts", { p_client_id: id }) : null, getClientTeam(id)]);
+   shared.catch(() => {});
+ 
+-  // Needs you, as today: a vault alert first, then the state deadlines (past due first, with their own buttons), then `others`.
+-  async function needsList(others: AttentionLine[], empty: string) {
+-    const [bursts, team, deadlineRows, skippedRows] = await shared;
++  // Needs you: a vault alert first, then `others`.
++  async function needsList(others: AttentionItem[], empty: string) {
++    const [bursts, team] = await shared;
+     const emails = new Map(team.map((m) => [m.userId, m.email]));
+-    const who = (userId: string | null) => (userId && emails.get(userId)) || "a former team member";
+     const vault = fundingNeeds(id, { stuck: [], upkeep: [], bursts: bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : [], timeZone: client.timezone });
+-    const deadlines: AttentionLine[] = rows(deadlineRows, "load the state deadlines")
+-      .map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }))
+-      .toSorted((a, b) => Number(b.pastDue) - Number(a.pastDue))
+-      .map((line) => ({
+-        key: `deadline-${line.state}-${line.kind}`,
+-        kind: "deadline",
+-        tone: line.pastDue ? "danger" : "warning",
+-        who: "State deadline",
+-        title: line.pastDue ? `Past due. ${line.text}` : line.text,
+-        sentence: line.appliesTo ?? "",
+-        note: (
+-          <a href={line.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline">
+-            Official source for {line.stateName} (opens in a new tab)
+-          </a>
+-        ),
+-        controls: line.canMark ? <DeadlineButtons line={line} /> : undefined,
+-        action: null,
+-      }));
+-    const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) => skippedLine(r, { canMark: powers.admin, named: false, who, timeZone: client.timezone }));
+     return (
+-      <DeadlineStatus headingId="needs-heading">
+-        <AttentionList
+-          id="needs"
+-          anchor="needs"
+-          title={HQ_WORDS.needs}
+-          items={[...vault, ...deadlines, ...others]}
+-          status={<DeadlineSaid />}
+-          // owners and admins: the full vault access log (Task 36, FR58), whether or not an alert is open
+-          aside={
+-            powers.admin && (
+-              <AppLink href={`/clients/${id}/settings/vault-log`} className="inline-flex min-h-6 items-center text-sm">
+-                {ACCESS_WORDS.link}
+-              </AppLink>
+-            )
+-          }
+-          empty={empty}
+-          footer={skipped.length > 0 && <NotApplying skipped={skipped} />}
+-        />
+-      </DeadlineStatus>
++      <AttentionList
++        id="needs"
++        anchor="needs"
++        title={HQ_WORDS.needs}
++        items={[...vault, ...others]}
++        // owners and admins: the full vault access log (Task 36, FR58), whether or not an alert is open
++        aside={
++          powers.admin && (
++            <AppLink href={`/clients/${id}/settings/vault-log`} className="inline-flex min-h-6 items-center text-sm">
++              {ACCESS_WORDS.link}
++            </AppLink>
++          )
++        }
++        empty={empty}
++      />
+     );
+   }
+ 
+@@ -135,7 +104,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+       if (m) money = { ...m, hasFees: (fees.count ?? 0) > 0, hasCommissions: false };
+     }
+     // every stuck reason, as Agency HQ counts a file stuck (F1-9 (i)), oldest in its stage first
+-    const stuck: AttentionLine[] = files
++    const stuck: AttentionItem[] = files
+       .map((f) => ({ f, reasons: stuckReasons(f, now).map((r) => r.text) }))
+       .filter(({ reasons }) => reasons.length > 0)
+       .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id)
+@@ -148,7 +117,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+       <div className="flex min-w-0 flex-col gap-7">
+         <HqHeader clientId={id} asOf={asOf} owner={null} team={null} period={null} />
+         <p className="meta -mt-4">{HQ_WORDS.noHub}</p>
+-        {await needsList(stuck, "Nothing needs you today: no state deadline is due and no file is stuck.")}
++        {await needsList(stuck, "Nothing needs you today: no file is stuck.")}
+         {/* fix round 1 M4: without the money power the funded tiles count files and the list has no amount column */}
+         <FundingNumbers
+           cells={numberCells(id, fundingTiles(files, today), money, false, {
+@@ -200,7 +169,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
+     <div className="flex min-w-0 flex-col gap-7">
+       <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
+       <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route)} route={route} boardHref={boardHref} />
+-      {await needsList([...withFigures(hqNeeds(id, route), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no state deadline is due, no file is stuck and no lender needs upkeep.")}
++      {await needsList([...withFigures(hqNeeds(id, route), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no file is stuck and no lender needs upkeep.")}
+       <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
+         {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}
+         <Renewals clientId={id} route={route} />
+diff --git a/src/app/(app)/hq/page.tsx b/src/app/(app)/hq/page.tsx
+index a7ddfe12..c69dc7e7 100644
+--- a/src/app/(app)/hq/page.tsx
++++ b/src/app/(app)/hq/page.tsx
+@@ -9,29 +9,24 @@ import { HqOutreach } from "@/components/hq-outreach";
+ import { HqNumbers, HqTable } from "@/components/hq-panels";
+ import { PageHeader } from "@/components/page-header";
+ import { buttonVariants } from "@/components/ui/button";
+-import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
+-import { deadlineLine } from "@/lib/funding/deadlines";
++import { getMemberRoles } from "@/lib/data/load";
+ import { loadAgencyChecklist } from "@/lib/home/load";
+ import { needsYou } from "@/lib/hq/attention";
+ import { loadHealth } from "@/lib/hq/health";
+ import { loadHq } from "@/lib/hq/load";
+ import { loadOutreachTile } from "@/lib/hq/outreach";
+ import { filterHq, parseShow } from "@/lib/hq/summary";
+-import { createServerSupabase } from "@/lib/supabase/server";
+-import { localDate } from "@/lib/time";
+ import { INTROS } from "@/lib/page-intros";
+ 
+ export const metadata = { title: "HQ" };
+ 
+ const SHOWING = { attention: "clients that need attention", renewals: "renewals due", billed: "billed clients" } as const;
+ 
+-// The agency's front door (Task 98-1c, mock-98-hq): what needs a person first (every client's flags, the state deadlines of its funding
+-// clients and its stuck funding files, each with one button to where it is fixed), then four numbers, then one row per client, then one
+-// line of system health for owners. The tiles link here with ?show= (words only, no ids). Task R6e-1: "Outreach needs you" for a member of
+-// Trifecta's own account, under Needs you. Marking a deadline done or not applying happens on
+-// the client's Funding HQ, where its official source is.
++// The agency's front door (Task 98-1c, mock-98-hq): what needs a person first (every client's flags and its stuck funding files, each with
++// one button to where it is fixed), then four numbers, then one row per client, then one line of system health for owners. The tiles link
++// here with ?show= (words only, no ids). Task R6e-1: "Outreach needs you" for a member of Trifecta's own account, under Needs you. Task
++// F1-11 (C482, EN757): no state deadline line (Renan: "Remove them").
+ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+-  const supabase = await createServerSupabase();
+   // Each read starts as soon as what it needs is known (Task 99): Health and Errors (Task 89) are for the owners of the platform's own
+   // agency (R6f-3; asked only of owners here), and the database shows them to nobody else; the agency's own Getting started (Task 96d) is
+   // for owners and admins, until its four steps are done.
+@@ -39,25 +34,18 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+   const hqClients = hq.then((read) => read.clients);
+   hqClients.catch(() => {}); // unread for staff (no checklist): hq's own failure surfaces through the Promise.all below
+   const rolesRead = getMemberRoles();
+-  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows, health, ready, outreach] = await Promise.all([
++  const [{ clients, tiles, money, stuck, setUp }, health, ready, outreach] = await Promise.all([
+     hq,
+-    rolesRead,
+-    supabase.rpc("state_deadlines_due"),
+     rolesRead.then((all) => (all.some((member) => member.role === "owner") ? loadHealth() : null)),
+     rolesRead.then((all) => loadAgencyChecklist(all, hqClients)),
+     loadOutreachTile(),
+   ]);
+-  const now = new Date();
+-  const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
+-  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
+-    deadlineLine(r, { today: localDate(now, zones.get(r.client_id) ?? "UTC"), canMark: canManageBilling(roles, r.agency_id), named: true }),
+-  );
+   const requested = parseShow((await searchParams).show);
+   // Staff have no billing data, so the money filters mean nothing to them: the page shows everyone and does not say it is filtered.
+   const show = !money && (requested === "renewals" || requested === "billed") ? null : requested;
+   const shown = filterHq(clients, show, money);
+   const count = clients.length;
+-  const items = needsYou(clients, deadlines, stuck);
++  const items = needsYou(clients, stuck);
+   return (
+     <div className="flex flex-col gap-7">
+       <PageHeader
+diff --git a/src/components/attention-list.tsx b/src/components/attention-list.tsx
+index 096036d1..e49e4be2 100644
+--- a/src/components/attention-list.tsx
++++ b/src/components/attention-list.tsx
+@@ -1,6 +1,5 @@
+ import {
+-  AlarmClock, CalendarClock, ChevronDown, CircleCheck, CreditCard, FileClock, Handshake, Hourglass, Landmark, type LucideIcon, RefreshCwOff, ShieldAlert, TrendingDown,
+-  Workflow,
++  AlarmClock, CalendarClock, ChevronDown, CircleCheck, CreditCard, FileClock, Handshake, Hourglass, type LucideIcon, RefreshCwOff, ShieldAlert, TrendingDown, Workflow,
+ } from "lucide-react";
+ import Link from "next/link";
+ import type { ReactNode } from "react";
+@@ -15,7 +14,6 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
+   payment_problem: CreditCard,
+   workflow_failing: Workflow,
+   sync_failed: RefreshCwOff,
+-  deadline: Landmark,
+   funding_stuck: FileClock,
+   overdue_work: AlarmClock,
+   onboarding_slow: Hourglass,
+@@ -30,35 +28,28 @@ const TONES: Record<AttentionTone, string> = {
+   info: "bg-info-soft text-info",
+ };
+ 
+-/** A line: an AttentionItem, or one whose own `controls` (buttons that act in place, such as a state deadline's) take the link's place.
+- *  `note`: more after the sentence (a deadline's official source). */
+-export type AttentionLine = Omit<AttentionItem, "action"> & { action: AttentionItem["action"] | null; controls?: ReactNode; note?: ReactNode };
+-
+ // `limit` (review I-3): the first lines in their order, the rest behind a native "Show N more" in the same card; the heading counts them all.
+-// Funding HQ (Task 98-3a): `anchor` is the section's id (the place other pages link to), `status` a status line under the heading, `footer`
+-// what follows the card (deadlines marked as not applying); the heading takes focus when an action makes its own line go.
+-export function AttentionList({ id, title, items, aside, empty, limit = Infinity, anchor, status, footer }: {
++// Funding HQ (Task 98-3a): `anchor` is the section's id (the place other pages link to). Task F1-11 (C482, EN757): every line has its one
++// link; no line acts in place any more, so nothing follows the card.
++export function AttentionList({ id, title, items, aside, empty, limit = Infinity, anchor }: {
+   id: string;
+   title: string;
+-  items: AttentionLine[];
++  items: AttentionItem[];
+   aside?: ReactNode;
+   empty: string;
+   limit?: number;
+   anchor?: string;
+-  status?: ReactNode;
+-  footer?: ReactNode;
+ }) {
+   const [first, rest] = [items.slice(0, limit), items.slice(limit)];
+   return (
+     <section id={anchor} aria-labelledby={`${id}-heading`} className="flex scroll-mt-6 flex-col gap-3">
+       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+-        <h2 id={`${id}-heading`} tabIndex={-1} className="section-title">
++        <h2 id={`${id}-heading`} className="section-title">
+           {title}
+           {items.length > 0 && <span className="ml-1.5 font-sans text-sm font-medium text-muted-foreground">{items.length}</span>}
+         </h2>
+         {aside}
+       </div>
+-      {status}
+       {items.length === 0 ? (
+         <p className="card flex items-center gap-2 px-5 py-4 text-sm text-muted-foreground">
+           <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />
+@@ -79,12 +70,11 @@ export function AttentionList({ id, title, items, aside, empty, limit = Infinity
+           )}
+         </div>
+       )}
+-      {footer}
+     </section>
+   );
+ }
+ 
+-function Line({ item }: { item: AttentionLine }) {
++function Line({ item }: { item: AttentionItem }) {
+   const Icon = ICONS[item.kind];
+   return (
+     <li className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 px-4 py-3 md:grid-cols-[2.25rem_minmax(0,1fr)_auto] md:px-5">
+@@ -94,24 +84,15 @@ function Line({ item }: { item: AttentionLine }) {
+       <span className="flex min-w-0 flex-col">
+         {item.who && <span className="text-xs leading-4 font-semibold tracking-[0.02em] text-muted-foreground [overflow-wrap:anywhere]">{item.who}</span>}
+         <span className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">{item.title}</span>
+-        <span className="meta">
+-          {item.sentence}
+-          {item.note && <> {item.note}</>}
+-        </span>
++        <span className="meta">{item.sentence}</span>
+       </span>
+-      {item.controls ? (
+-        <div className="col-start-2 justify-self-start md:col-start-3 md:justify-self-end">{item.controls}</div>
+-      ) : (
+-        item.action && (
+-          <Link
+-            href={item.action.href}
+-            aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
+-            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start max-md:h-11 md:col-start-3 md:justify-self-end")}
+-          >
+-            {item.action.label}
+-          </Link>
+-        )
+-      )}
++      <Link
++        href={item.action.href}
++        aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
++        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start max-md:h-11 md:col-start-3 md:justify-self-end")}
++      >
++        {item.action.label}
++      </Link>
+     </li>
+   );
+ }
+diff --git a/src/components/funding/apply/sign-step.tsx b/src/components/funding/apply/sign-step.tsx
+index bf57f7fe..290ce1c1 100644
+--- a/src/components/funding/apply/sign-step.tsx
++++ b/src/components/funding/apply/sign-step.tsx
+@@ -21,6 +21,18 @@ const REFUSED: Record<string, string> = {
+ };
+ const CONTROL = /\p{Cc}/u;
+ 
++/**
++ * A refusal of Sign and send: its words (the page's own), the field it points to, and whether the page loads its lines again. CHANGED
++ * (C472) and BOXES do (Task F1-11, C478: a box added after the page loaded is shown, unticked, before the page can sign).
++ */
++export function signRefusal(code: string | undefined, message: string): { words: string; field: string | null; reload: boolean } {
++  return {
++    words: (code && REFUSED[code]) || message,
++    field: code === "E_RECORDS" ? "sign-erecords" : code === "NAME" ? "sign-name" : null,
++    reload: code === "CHANGED" || code === "BOXES",
++  };
++}
++
+ // Step 5, Review and sign (Task F1-4, funding spec §12, §17.4, §20): "Application for business funding" as a page, with the business and the
+ // amount and Review answers; the boxes (each the link's own permission, in its published words, with its scope in words); the one e-records
+ // box, whose "What this means" shows exactly `disclosure` (portal signing's own, version 3: its SHA-256 is the consent signing records, C425,
+@@ -30,6 +42,7 @@ const CONTROL = /\p{Cc}/u;
+ // sign route keeps with the signature, and the certification stands by the signature; while the page reloads them (`waiting`), Sign and send
+ // waits, so no one signs words the page did not show. Task F1-8 (C472): the form carries `shown`, the hash page.tsx made of exactly the lines
+ // it renders here, posted with Sign and send; the route refuses a page whose lines changed since (409 CHANGED), and `onChanged` loads them again.
++// Task F1-11 (C478): so does a refusal for a box the page does not show (400 BOXES).
+ export function SignStep({
+   titleRef,
+   heading,
+@@ -53,7 +66,7 @@ export function SignStep({
+   shown: string; // shownHash(document, disclosure), made on the server (C472)
+   waiting?: boolean; // the page is loading the application's words again
+   onBack: () => void;
+-  onChanged: () => void; // the route said the page's lines changed: load them again
++  onChanged: () => void; // the route said the page's lines or boxes changed: load them again
+ }) {
+   const router = useRouter();
+   const [busy, setBusy] = useState(false);
+@@ -83,9 +96,9 @@ export function SignStep({
+     const answer = await post("/sign", { requestIds: ticked, eRecords: true, name, shown: String(data.get("shown")) }, LINK_COPY.signFailed);
+     if (!answer.ok) {
+       setBusy(false);
+-      if (answer.code === "CHANGED") onChanged();
+-      const words = (answer.code && REFUSED[answer.code]) || answer.message;
+-      return stop(words, answer.code === "E_RECORDS" ? "sign-erecords" : answer.code === "NAME" ? "sign-name" : null);
++      const refused = signRefusal(answer.code, answer.message);
++      if (refused.reload) onChanged();
++      return stop(refused.words, refused.field);
+     }
+     setResult({ text: LINK_COPY.signDone, error: false });
+     router.refresh(); // the application is signed: the server draws the file view
+diff --git a/src/components/funding/deadlines.tsx b/src/components/funding/deadlines.tsx
+deleted file mode 100644
+index 88f49d9b..00000000
+--- a/src/components/funding/deadlines.tsx
++++ /dev/null
+@@ -1,142 +0,0 @@
+-"use client";
+-
+-import { useRouter } from "next/navigation";
+-import { createContext, type FormEvent, type ReactNode, useContext, useState } from "react";
+-import { FormError } from "@/components/text-field";
+-import { Button } from "@/components/ui/button";
+-import { useSubmit } from "@/components/use-submit";
+-import { markDeadlineDone, setDeadlineSkip } from "@/lib/actions/rules";
+-import type { ActionResult } from "@/lib/actions/result";
+-import type { RegistrationKind } from "@/lib/funding/rules";
+-
+-export type DeadlineLine = {
+-  clientId: number;
+-  clientName: string | null; // Agency HQ names the client; Funding HQ is one client's page
+-  state: string;
+-  stateName: string;
+-  kind: RegistrationKind;
+-  text: string; // "Texas: register your business with the state by Dec 31, 2026"
+-  pastDue: boolean;
+-  renewal: boolean; // renews a registration the client holds: it always applies, so it has no "Does not apply" (C31)
+-  appliesTo: string | null;
+-  sourceUrl: string;
+-  canMark: boolean; // owners and admins of the client
+-};
+-
+-// A deadline an owner or admin said does not apply to the client (ruling EN196): "Texas: register your business with the state", and who
+-// said so, when (C32): "By owner@example.com on Oct 16, 2026".
+-export type SkippedLine = { clientId: number; clientName: string | null; state: string; kind: RegistrationKind; text: string; by: string; canMark: boolean };
+-
+-// The state deadlines a funding client has not marked done (engine Task 90) are lines of Funding HQ's "Needs you" (Task 98-3a): each with its
+-// official source and, for owners and admins, "Mark as done" and "Does not apply"; the ones marked as not applying follow with Undo. After
+-// each action the line goes, so focus moves to the list's heading and the status line says what happened. The provider stays mounted while
+-// the page is read again, so the status line and the focus survive the refresh.
+-const Said = createContext<{ said: string; done: (text: string) => void }>({ said: "", done: () => {} });
+-
+-export function DeadlineStatus({ headingId, children }: { headingId: string; children: ReactNode }) {
+-  const [said, setSaid] = useState("");
+-  const done = (text: string) => {
+-    setSaid(text);
+-    document.getElementById(headingId)?.focus();
+-  };
+-  return <Said value={{ said, done }}>{children}</Said>;
+-}
+-
+-/** The status line of the deadline buttons; always on the page (empty, it takes no room), so a screen reader hears each result. */
+-export function DeadlineSaid() {
+-  return (
+-    <p role="status" className="text-sm empty:-mt-3">
+-      {useContext(Said).said}
+-    </p>
+-  );
+-}
+-
+-const key = (line: { clientId: number; state: string; kind: string }) => `${line.clientId}-${line.state}-${line.kind}`;
+-
+-export function DeadlineButtons({ line }: { line: DeadlineLine }) {
+-  const { done } = useContext(Said);
+-  return (
+-    <div className="flex flex-wrap gap-2">
+-      <ActionButton
+-        id={`done-${key(line)}`}
+-        label="Mark as done"
+-        name={`Mark as done: ${line.text}`}
+-        variant="outline"
+-        run={() => markDeadlineDone({ client_id: line.clientId, state: line.state, kind: line.kind })}
+-        said={(r) => (r.done ? `Marked done: ${line.text}.` : `Already marked done: ${line.text}.`)}
+-        onDone={done}
+-      />
+-      {!line.renewal && (
+-        <ActionButton
+-          id={`skip-${key(line)}`}
+-          label="Does not apply"
+-          name={`Does not apply: ${line.text}`}
+-          variant="ghost"
+-          run={() => setDeadlineSkip({ client_id: line.clientId, state: line.state, kind: line.kind, skip: true })}
+-          said={() => `Marked as not applying: ${line.text}. Undo is under Not applying.`}
+-          onDone={done}
+-        />
+-      )}
+-    </div>
+-  );
+-}
+-
+-export function NotApplying({ skipped }: { skipped: SkippedLine[] }) {
+-  const { done } = useContext(Said);
+-  return (
+-    <section aria-labelledby="not-applying-heading" className="flex flex-col gap-2">
+-      <h3 id="not-applying-heading" className="text-sm font-medium">Not applying</h3>
+-      <ul className="flex flex-col gap-2">
+-        {skipped.map((line) => (
+-          <li key={key(line)} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+-            <span className="text-muted-foreground">
+-              {line.text}. {line.by}.
+-            </span>
+-            {line.canMark && (
+-              <ActionButton
+-                id={`undo-${key(line)}`}
+-                label="Undo"
+-                name={`Undo: ${line.text}`}
+-                variant="ghost"
+-                run={() => setDeadlineSkip({ client_id: line.clientId, state: line.state, kind: line.kind, skip: false })}
+-                said={() => `Applies again: ${line.text}.`}
+-                onDone={done}
+-              />
+-            )}
+-          </li>
+-        ))}
+-      </ul>
+-    </section>
+-  );
+-}
+-
+-function ActionButton<T>({ id, label, name, variant, run, said, onDone }: {
+-  id: string;
+-  label: string;
+-  name: string; // starts with the visible label (WCAG 2.5.3) and names the line
+-  variant: "outline" | "ghost";
+-  run: () => Promise<ActionResult<T>>;
+-  said: (result: T) => string;
+-  onDone: (said: string) => void;
+-}) {
+-  const router = useRouter();
+-  const { busy, error, submit } = useSubmit();
+-  const errorId = `deadline-error-${id}`;
+-
+-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+-    event.preventDefault();
+-    const result = await submit(run);
+-    if (result === null) return;
+-    onDone(said(result));
+-    router.refresh();
+-  }
+-
+-  return (
+-    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-1">
+-      <Button type="submit" variant={variant} size="sm" className="w-fit" disabled={busy} aria-label={name} aria-describedby={error ? errorId : undefined}>
+-        {label}
+-      </Button>
+-      <FormError id={errorId} message={error} />
+-    </form>
+-  );
+-}
+diff --git a/src/components/funding/deal/band.ts b/src/components/funding/deal/band.ts
+index cf6ee21f..5ca3382d 100644
+--- a/src/components/funding/deal/band.ts
++++ b/src/components/funding/deal/band.ts
+@@ -56,7 +56,7 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+   const parts = forWhom(i.missing.flatMap((m) => m.askedBy));
+   const n = i.missing.length;
+   const heading = `Missing · ${n} ${n === 1 ? "item" : "items"}, ${parts.length === 1 && n > 1 ? "all " : ""}for ${list(parts)}`;
+-  const cards = i.missing.map((item): BandCard => {
++  const rows = i.missing.map((item): { card: BandCard; behind: AskStip | null } => {
+     const stips = i.stips.filter((s) => (item.stipId !== null ? s.id === item.stipId : s.itemKey === item.key));
+     // the requests that are this item's, as missing.ts matches them: a title-only stip by its own id, else by key or by its stips
+     const mine = i.requests.filter((r) => (item.stipId !== null ? r.stipId === item.stipId : r.itemKey === item.key || (r.stipId !== null && stips.some((s) => s.id === r.stipId))));
+@@ -81,11 +81,13 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+                 ? "Asked on a link that is no longer open"
+                 : "Not asked yet";
+     const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
+-    const stipItem = item.stipId !== null || stips.length > 0;
++    // Task F1-11 (C480): only a live lender's condition makes the item a lender's (an ended submission's asks for nothing, N3)
++    const live = stips.filter((s) => !s.ended);
++    const stipItem = item.stipId !== null || live.length > 0;
+     // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link), a
+     // live lender's only (N3). Task F1-8 (C474): stip_ask_client puts the first on the link and the others share its request, so the link
+     // holds one request per key (one card, counted once, stopped by one upload) and every condition is marked asked
+-    const toAsk = stips.filter((s) => !s.ended && (s.status === "requested" || s.status === "asked_of_client")).map((s) => s.id);
++    const toAsk = live.filter((s) => s.status === "requested" || s.status === "asked_of_client").map((s) => s.id);
+     const known = isItemKey(item.key) ? itemOf(item.key) : null;
+     const ask: Ask | null =
+       !i.canAsk || item.state === "received"
+@@ -98,11 +100,16 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+               ? { kind: "document", key: item.key, title: item.title, class: known.class }
+               : null;
+     const note = ask?.kind === "remind" && ask.key === "other" ? "The email lists every open item from the lender on the link." : null;
+-    return { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note };
++    // Task F1-11 (C480, F1-8's review M3): a catalogue request makes the item read asked (F1-2i's "Photo ID, owner 2 of 2"), but a lender's
++    // condition of it still Requested is not on the link: it goes in the lenders' press too, as its own request (F1-2h keeps them apart)
++    const requested = ask?.kind === "remind" ? live.filter((s) => s.status === "requested").map((s) => s.id) : [];
++    const behind = requested.length > 0 ? { ids: requested, key: item.key, title: item.title } : null;
++    return { card: { id: item.stipId !== null ? `other:${item.stipId}` : item.key, title: item.title, line, ask, note }, behind };
+   });
++  const cards = rows.map((r) => r.card);
+   // the catalogue items are asked all together (I3), and so are the lenders' conditions (C464): their cards hold no button of their own
+   const documents = cards.flatMap((c) => (c.ask?.kind === "document" ? [{ key: c.ask.key, title: c.ask.title, class: c.ask.class }] : []));
+-  const stips = cards.flatMap((c) => (c.ask?.kind === "stip" ? [{ ids: c.ask.stipIds, key: c.ask.key, title: c.title }] : []));
++  const stips = rows.flatMap(({ card: c, behind }) => (c.ask?.kind === "stip" ? [{ ids: c.ask.stipIds, key: c.ask.key, title: c.title }] : behind ? [behind] : []));
+   return {
+     heading,
+     cards: cards.map((c) => (c.ask?.kind === "document" || c.ask?.kind === "stip" ? { ...c, ask: null } : c)),
+diff --git a/src/lib/hq/attention.ts b/src/lib/hq/attention.ts
+index 7eab0ba4..56149f84 100644
+--- a/src/lib/hq/attention.ts
++++ b/src/lib/hq/attention.ts
+@@ -4,11 +4,11 @@ import type { FlagKey } from "@/lib/hq/flags";
+ import type { HqListClient } from "@/lib/hq/summary";
+ import { daysBetween } from "@/lib/time";
+ 
+-// Agency HQ's "Needs you" list (Task 98-1c, audit S9): every flag of every client, each state deadline due and each stuck funding file, as
+-// one line each with one place to fix it, the most urgent first. Pure: the page reads the rows, this says them in words. Only what the
+-// rows hold is said: no guess at a cause.
++// Agency HQ's "Needs you" list (Task 98-1c, audit S9): every flag of every client and each stuck funding file, as one line each with one
++// place to fix it, the most urgent first. Pure: the page reads the rows, this says them in words. Only what the rows hold is said: no guess
++// at a cause. Task F1-11 (C482, EN757): no state deadline line (Renan: "Remove them").
+ 
+-export type AttentionKind = FlagKey | "deadline" | "upkeep" | "vault_alert"; // the last two: Funding HQ only (Task 98-3a)
++export type AttentionKind = FlagKey | "upkeep" | "vault_alert"; // the last two: Funding HQ only (Task 98-3a)
+ export type AttentionTone = "danger" | "warning" | "info";
+ export type AttentionItem = {
+   key: string;
+@@ -23,12 +23,9 @@ export type AttentionItem = {
+ /** A stuck funding file: the client, the deal and the first reason it is stuck ("8 days in Docs Needed"). */
+ export type StuckFile = { clientId: number; dealId: number; name: string; why: string };
+ 
+-/** A state deadline line, as the funding deadlines code builds it (deadlineLine). */
+-export type DeadlineNeed = { clientId: number; clientName: string | null; text: string; pastDue: boolean; appliesTo: string | null };
+-
+-// The order the list is read in: money and broken work first, then dates the law sets, then work waiting, then what is only coming up.
++// The order the list is read in: money and broken work first, then work waiting, then what is only coming up.
+ export const ATTENTION_ORDER: readonly AttentionKind[] = [
+-  "payment_problem", "workflow_failing", "sync_failed", "deadline", "funding_stuck", "overdue_work", "onboarding_slow", "no_leads", "renewal_due",
++  "payment_problem", "workflow_failing", "sync_failed", "funding_stuck", "overdue_work", "onboarding_slow", "no_leads", "renewal_due",
+ ];
+ 
+ /** Each open file with a stuck reason, with its first reason. A file whose dates cannot be read is left out (as Agency HQ counts them). */
+@@ -117,24 +114,8 @@ function flagItem(client: HqListClient, flag: FlagKey, stuck: StuckFile[]): Atte
+ }
+ 
+ /** The "Needs you" lines, most urgent first; within a kind, in the clients' order (most flagged first). */
+-export function needsYou(clients: HqListClient[], deadlines: DeadlineNeed[], stuck: StuckFile[]): AttentionItem[] {
++export function needsYou(clients: HqListClient[], stuck: StuckFile[]): AttentionItem[] {
+   const items: AttentionItem[] = clients.flatMap((client) => client.flags.map((flag) => flagItem(client, flag, stuck)));
+-  // One line per client: its first deadline (a past-due one first) named in full, the others after it. They are all fixed in one place.
+-  for (const clientId of new Set(deadlines.map((line) => line.clientId))) {
+-    const lines = deadlines.filter((line) => line.clientId === clientId).sort((a, b) => Number(b.pastDue) - Number(a.pastDue));
+-    const [line, ...rest] = lines as [DeadlineNeed, ...DeadlineNeed[]];
+-    items.push({
+-      key: `deadline-${clientId}`,
+-      kind: "deadline",
+-      tone: line.pastDue ? "danger" : "warning",
+-      who: line.clientName,
+-      title: line.pastDue ? `Past due. ${line.text}` : line.text,
+-      sentence: rest.length
+-        ? `Also due: ${rest.map((other) => (other.pastDue ? `${other.text} (past due)` : other.text)).join("; ")}.`
+-        : (line.appliesTo ?? "Funding HQ has the official source and marks it done."),
+-      action: { label: "Open deadlines", href: `/clients/${clientId}/funding#needs` },
+-    });
+-  }
+-  const rank = (item: AttentionItem) => ATTENTION_ORDER.indexOf(item.kind) * 2 + (item.kind === "deadline" && item.tone === "warning" ? 1 : 0);
++  const rank = (item: AttentionItem) => ATTENTION_ORDER.indexOf(item.kind);
+   return items.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item) - rank(b.item) || a.i - b.i).map(({ item }) => item);
+ }
+diff --git a/tests/e2e/deadlines.spec.ts b/tests/e2e/deadlines.spec.ts
+index 5952e629..69ad26fa 100644
+--- a/tests/e2e/deadlines.spec.ts
++++ b/tests/e2e/deadlines.spec.ts
+@@ -1,48 +1,62 @@
++import { mkdirSync } from "node:fs";
+ import { expect, type Page, test } from "@playwright/test";
+ import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+ import { createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserByEmail, enrollTotp } from "./users";
+ 
+-// State deadlines and the installable app (engine Task 90). This spec's own owner, in an agency of their own with one funding client:
+-// Agency HQ names Texas's registration date in Needs you (Task 98-1c); Funding HQ shows it with its official source; "Mark as done" records the registration and the line
+-// goes, recording who marked it and when (shown on the registrations page) and an audit row (Task 92-9, C25). "Does not apply" says who and
+-// when (C32), and a renewal of a held registration has no "Does not apply" (C31). The manifest is served to a browser with no session, its
+-// icons resolve, and Chromium finds the app installable.
++// State deadlines (engine Task 90), taken off both HQs (Task F1-11, C482, EN757; Renan 2026-11-10 on the deadline cards: "Remove them"). The
++// data stays: this spec's own funding client has deadlines due (Texas, California), one said not to apply and a registration whose deadline
++// was marked done, yet Agency HQ's and Funding HQ's Needs you show no deadline, no button for one and no "Not applying" list; the
++// registrations page still says who marked the deadline done (C25). The installable app: the install words are in the account menu, the
++// manifest is served to a browser with no session, its icons resolve, and Chromium finds the app installable.
+ const ownerEmail = "e2e-deadlines-owner@example.com";
+ const CLIENT = "E2E Deadlines Funding";
+-const TEXAS = "Texas: register your business with the state by Dec 31, 2026";
++// what a deadline line said on either HQ (the client's own name holds "Deadlines", so not that word alone)
++const DEADLINE_WORDS = /State deadline|Texas|California|Virginia|Mark as done|Does not apply|Not applying|Official source|Open deadlines/;
++const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-11"; // Task F1-11's design record: never staged
++async function shot(page: Page, name: string) {
++  mkdirSync(SHOTS, { recursive: true });
++  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
+ let owner: Credentials;
+ let agencyId = 0;
+ let clientId = 0;
+ 
+-// Task 98-3a: on Funding HQ the deadlines are lines of Needs you, first on the page
+-const deadlines = (page: Page) => page.getByRole("region", { name: /^Needs you/ });
+-const heading = (page: Page) => deadlines(page).getByRole("heading", { level: 2, name: /^Needs you/ });
+-
+ test.describe.serial("state deadlines", () => {
+   test.beforeAll(async () => {
+     const created = await createMemberInEmptyAgency(ownerEmail);
+     agencyId = created.agencyId;
+     owner = { email: ownerEmail, password: created.password, totpSecret: await enrollTotp(ownerEmail, created.password) };
+     clientId = await createPackClient(owner, CLIENT, "funding");
+-    // F1-9 fix round 1 I1 (EN719): Funding HQ's needs list also asks for a broker profile's business address (hqNeeds); with one on file,
+-    // marking Texas done and California as not applying still leaves the list empty, which this spec checks
++    // a broker profile's business address on file, so Funding HQ's Needs you asks for nothing else (hqNeeds, F1-9 fix round 1 I1)
+     localQuery(`insert into public.broker_profiles (client_id, address) values (${clientId}, '100 Congress Ave, Austin, TX 78701') returning client_id`);
++    // as the removed buttons left them: Virginia's registration marked done by the owner (C25), California's report said not to apply (C32)
++    localQuery(
++      `insert into public.registrations (client_id, state, kind, status, updated_by, done_by, done_at)
++       select ${clientId}, 'VA', 'sales_based_broker', 'active', u.id, u.id, now() from auth.users u where u.email = '${ownerEmail}' returning id`,
++    );
++    localQuery(
++      `insert into private.state_deadline_skips (client_id, state, kind, skipped_by, skipped_at)
++       select ${clientId}, 'CA', 'annual_report', u.id, now() from auth.users u where u.email = '${ownerEmail}' returning client_id`,
++    );
+   });
+   test.afterAll(async () => {
+     await deleteAgency(agencyId);
+     await deleteUserByEmail(ownerEmail);
+   });
+ 
+-  test("Agency HQ names Texas's date in Needs you; Funding HQ shows its source, and Mark as done clears it on both", async ({ page }) => {
++  test("C482: neither HQ shows a state deadline, though the client has deadlines due, one not applying and one marked done", async ({ page }) => {
++    // the data is still there: the deadlines the HQs showed before (Texas's registration and Virginia's yearly fee) are due for this client
++    const due = localQuery<{ state: string }>(`select state from private.state_deadlines_open(array[${Number(clientId)}]::bigint[], current_date) order by state`);
++    expect(due.map((d) => d.state)).toEqual(expect.arrayContaining(["TX", "VA"]));
++
+     await loginWithMfa(page, owner);
+-    // Task 98-1c: Agency HQ lists the client's deadlines as one Needs you line, with one button to Funding HQ, where they are marked
+     await page.goto("/hq");
+     await hydrated(page);
+-    const needs = page.getByRole("region", { name: /^Needs you/ });
+-    const line = needs.getByRole("listitem").filter({ hasText: TEXAS });
+-    await expect(line).toContainText(CLIENT);
+-    await expect(line).toContainText(/Also due: California: file the commercial financing annual report by Mar 15, 20\d\d\./);
+-    await expect(line.getByRole("link", { name: `Open deadlines: ${CLIENT}, ${TEXAS}` })).toHaveAttribute("href", `/clients/${clientId}/funding#needs`);
++    const agencyNeeds = page.getByRole("region", { name: /^Needs you/ });
++    await expect(agencyNeeds).toBeVisible();
++    await expect(agencyNeeds).not.toContainText(DEADLINE_WORDS);
++    await expect(agencyNeeds.getByRole("link", { name: /^Open deadlines/ })).toHaveCount(0);
++    await expect(page.locator(`a[href$="/clients/${clientId}/funding#needs"]`)).toHaveCount(0);
+     // the install words moved from the foot of HQ to the account menu
+     await expect(page.locator("main")).not.toContainText("Install the app");
+     await page.getByRole("button", { name: ownerEmail }).click();
+@@ -51,66 +65,33 @@ test.describe.serial("state deadlines", () => {
+     await page.keyboard.press("Escape");
+     await expect(page.getByText("Install the app on your phone")).toBeHidden(); // the menu has closed before the check
+     await axe(page);
++    await shot(page, "agency-hq-1440");
+ 
+-    await line.getByRole("link", { name: /^Open deadlines/ }).click();
+-    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/funding#needs$`));
++    await page.goto(`/clients/${clientId}/funding`);
+     await hydrated(page);
+-    const region = deadlines(page);
+-    await expect(region.getByText(TEXAS)).toBeVisible();
+-    const source = region.getByRole("link", { name: "Official source for Texas (opens in a new tab)" });
+-    await expect(source).toHaveAttribute("href", "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/");
+-    await expect(source).toHaveAttribute("target", "_blank");
+-    await axe(page);
+-
+-    await region.getByRole("button", { name: `Mark as done: ${TEXAS}` }).click();
+-    await expect(region.getByRole("status")).toHaveText(`Marked done: ${TEXAS}.`);
+-    await expect(region.getByText(TEXAS, { exact: true })).toHaveCount(0);
+-    await expect(heading(page)).toBeFocused(); // review M2: the line went, focus did not
+-
+-    // "Does not apply" (ruling EN196) hides California's line without a registration; Undo brings it back
+-    const california = /^California: file the commercial financing annual report by Mar 15, 20\d\d$/;
+-    const caLine = region.getByRole("listitem").filter({ has: page.getByText(california) });
+-    const caText = (await caLine.getByText(california).innerText()).trim();
+-    await caLine.getByRole("button", { name: `Does not apply: ${caText}` }).click();
+-    await expect(region.getByRole("status")).toHaveText(`Marked as not applying: ${caText}. Undo is under Not applying.`);
+-    await expect(region.getByText(california)).toHaveCount(0);
+-    await expect(region.getByText(`California: file the commercial financing annual report. By ${ownerEmail} on `)).toBeVisible(); // C32: who and when
+-    await expect(region.getByText(/^Nothing needs you today/)).toBeVisible(); // the region stays with its status (review M2)
+-    await expect(heading(page)).toBeFocused();
+-    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.registrations where client_id = ${Number(clientId)} and state = 'CA'`)).toEqual([{ n: 0 }]);
++    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
++    const needs = page.getByRole("region", { name: /^Needs you/ });
++    await expect(needs.getByText(/^Nothing needs you today/)).toBeVisible();
++    await expect(needs).not.toContainText(DEADLINE_WORDS);
++    await expect(page.getByRole("region", { name: "Not applying" })).toHaveCount(0);
++    await expect(page.locator("main").getByRole("button", { name: /^(Mark as done|Does not apply|Undo)/ })).toHaveCount(0);
+     await axe(page);
+-    await region.getByRole("button", { name: "Undo: California: file the commercial financing annual report" }).click();
+-    await expect(region.getByRole("status")).toHaveText("Applies again: California: file the commercial financing annual report.");
+-    await expect(region.getByText(california)).toBeVisible();
+-    expect(localQuery<{ status: string; by: boolean; marked: boolean }>(
+-      `select r.status, r.updated_by = u.id as by, r.done_by = u.id and r.done_at is not null as marked
+-       from public.registrations r, auth.users u where u.email = '${ownerEmail}' and r.client_id = ${Number(clientId)} and r.state = 'TX'`,
+-    )).toEqual([{ status: "active", by: true, marked: true }]);
+-    // C25: one audit row per mark, skip and undo
+-    expect(localQuery<{ action: string }>(
+-      `select action from public.audit_log where client_id = ${Number(clientId)} and action like 'deadline.%' order by id`,
+-    ).map((r) => r.action)).toEqual(["deadline.marked_done", "deadline.skipped", "deadline.unskipped"]);
+-
+-    // C31: a renewal of a registration the client holds always applies, so it has "Mark as done" and no "Does not apply"
+-    localQuery(`insert into public.registrations (client_id, state, kind, status) values (${Number(clientId)}, 'VA', 'sales_based_broker', 'active') returning id`);
++    await shot(page, "funding-hq-1440");
++    await page.setViewportSize({ width: 390, height: 844 });
+     await page.reload();
+     await hydrated(page);
+-    const virginia = /^Virginia: pay the annual registration fee by Sep 15, 20\d\d$/;
+-    const vaLine = deadlines(page).getByRole("listitem").filter({ has: page.getByText(virginia) });
+-    await expect(vaLine.getByRole("button", { name: /^Mark as done: Virginia/ })).toBeVisible();
+-    await expect(vaLine.getByRole("button", { name: /^Does not apply/ })).toHaveCount(0);
++    await expect(needs.getByText(/^Nothing needs you today/)).toBeVisible();
++    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "no sideways scroll at 390 px").toBe(true);
++    await axe(page);
++    await shot(page, "funding-hq-390");
++    await page.setViewportSize({ width: 1440, height: 900 });
+ 
+-    // C25: the registrations page says who marked Texas done, and when
++    // C25: the registrations page still says who marked Virginia's deadline done, and when
+     await page.goto(`/clients/${clientId}/settings/registrations`);
+-    const texas = page.getByRole("region", { name: /^Texas/ });
+-    await expect(texas.getByText("Deadline marked done")).toBeVisible();
+-    await expect(texas.getByText(`, by ${ownerEmail}`)).toBeVisible();
++    const virginia = page.getByRole("region", { name: /^Virginia/ });
++    await expect(virginia.getByText("Deadline marked done")).toBeVisible();
++    await expect(virginia.getByText(`, by ${ownerEmail}`)).toBeVisible();
+     await axe(page);
+-
+-    // Agency HQ follows: Texas is gone from Needs you, California is back as the client's line
+-    await page.goto("/hq");
+-    await expect(page.getByRole("region", { name: /^Needs you/ }).getByText(TEXAS)).toHaveCount(0);
+-    await expect(page.getByRole("region", { name: /^Needs you/ }).getByText(california)).toBeVisible();
+   });
+ });
+ 
+diff --git a/tests/e2e/demo-funding.spec.ts b/tests/e2e/demo-funding.spec.ts
+index 9cb8a920..f0049763 100644
+--- a/tests/e2e/demo-funding.spec.ts
++++ b/tests/e2e/demo-funding.spec.ts
+@@ -73,7 +73,18 @@ const ORDER_SQL = (client: number) => `
+     where m.client_id = ${client} and m.received_on < (o.custom ->> 'funded_on')::date
+   union all select 'a deal before its contact', o.name from public.opportunities o join public.contacts k on k.id = o.contact_id where o.client_id = ${client} and o.created_at < k.created_at
+   union all select 'a consent before its contact', k.last_name from public.consents n join public.contacts k on k.id = n.contact_id where n.client_id = ${client} and n.captured_at < k.created_at
+-  union all select 'a permission before its contact', k.last_name from public.authorizations a join public.contacts k on k.id = a.contact_id where a.client_id = ${client} and a.captured_at < k.created_at`;
++  union all select 'a permission before its contact', k.last_name from public.authorizations a join public.contacts k on k.id = a.contact_id where a.client_id = ${client} and a.captured_at < k.created_at
++  -- Task F1-11 (C483, F1-8's re-review N1): no record dated after now, nor a day after today (the client's calendar), whatever the hour
++  union all select 'a deal opened or closed after now', o.name from public.opportunities o where o.client_id = ${client} and greatest(o.created_at, o.closed_at) > now()
++  union all select 'a move after now', o.name from public.activities a join public.opportunities o on o.id = a.opportunity_id where a.client_id = ${client} and a.created_at > now()
++  union all select 'a send or answer after now', o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id
++    where s.client_id = ${client} and greatest(s.submitted_at, s.offer_at, s.decided_at) > now()
++  union all select 'an offer published after now', o.name from public.offers f join public.opportunities o on o.id = f.opportunity_id where f.client_id = ${client} and f.published_at > now()
++  union all select 'a read after now', o.name from public.statement_reads r join public.opportunities o on o.id = r.opportunity_id where r.client_id = ${client} and r.read_at > now()
++  union all select 'a consent or permission after now', k.last_name from public.contacts k where k.client_id = ${client} and (k.created_at > now()
++    or exists (select 1 from public.consents n where n.contact_id = k.id and n.captured_at > now()) or exists (select 1 from public.authorizations a where a.contact_id = k.id and a.captured_at > now()))
++  union all select 'funded or paid after today', o.name from public.opportunities o left join public.commissions m on m.opportunity_id = o.id
++    where o.client_id = ${client} and greatest((o.custom ->> 'funded_on')::date, m.received_on) > (now() at time zone 'America/New_York')::date`;
+ const linkOf = (dealId: number, source?: string) =>
+   localQuery<{ id: number }>(`select id from public.document_links where client_id = ${clientId} and opportunity_id = ${dealId}${source ? ` and source = '${source}'` : ""} and revoked_at is null order by id desc limit 1`)[0]!.id;
+ async function portal(browser: Browser) {
+diff --git a/tests/e2e/funding-apply.spec.ts b/tests/e2e/funding-apply.spec.ts
+index dc6f049f..2847f525 100644
+--- a/tests/e2e/funding-apply.spec.ts
++++ b/tests/e2e/funding-apply.spec.ts
+@@ -7,7 +7,7 @@ import { INTAKE_WORDS } from "../../src/lib/funding/intake";
+ import { LINK_COPY } from "../../src/lib/funding/link-copy";
+ import { RESEND_MOCK_PORT } from "./app-url";
+ import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
+-import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
++import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, signedUp, SUBMISSION_TEXTS } from "./users";
+ 
+ // The online application (Task F1-4, funding spec §11, §12, §13.4, §17.4, §20, §21; EN662, C417, C419, EN673 (4) and (5)): step 1 on the
+ // public page, then "Check your email" for a new email and an email on file alike, never a portal; then steps 2 to 5 from the emailed link
+@@ -21,6 +21,7 @@ const DOMAIN = "apply.e2e.example";
+ const APPLICANT = "dana.applyfield@example.com";
+ const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-4"; // the ledger's design record: never staged
+ const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
++const SHOTS_11 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-11"; // Task F1-11's: never staged
+ const CERTIFICATION = "The facts above are true and complete to the best of my knowledge.";
+ const CHECK_BODY = "If we can continue your application, a link is on its way. It can take a few minutes, and it may land in spam.";
+ const SHARING = { title: "Share my application", body: "Send it, with my bank statements, to business lenders for this request. Trifecta names each lender to me first." };
+@@ -35,6 +36,10 @@ async function shot(page: Page, name: string) {
+   mkdirSync(SHOTS, { recursive: true });
+   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+ }
++async function shot11(page: Page, name: string) {
++  mkdirSync(SHOTS_11, { recursive: true });
++  await page.screenshot({ path: `${SHOTS_11}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
+ async function shot10(page: Page, name: string) {
+   mkdirSync(SHOTS_10, { recursive: true });
+   await page.screenshot({ path: `${SHOTS_10}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+@@ -380,15 +385,40 @@ test.describe.serial("the online application", () => {
+     await expect(page.getByRole("button", { name: "Sign and send" })).toBeEnabled();
+     const written = `select count(*)::int as n from public.signing_requests r join public.contacts c on c.id = r.contact_id where r.client_id = ${clientId} and c.email = '${APPLICANT}'`;
+     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
++    // Task F1-11 (C478): staff add a permission box (the fee terms) after the page loaded. Sign and send is refused with BOXES before anything
++    // is written, and the page loads its lines again as it does on CHANGED, so the new box shows, unticked, before the page can sign
++    const feeText = () => localQuery<{ title: string }>(`select title from public.authorization_texts where client_id = ${clientId} and kind = 'fee_terms' order by version desc limit 1`);
++    if (feeText().length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
++    localQuery(
++      `with l as (select l.id, l.client_id from public.document_links l join public.contacts c on c.id = l.contact_id
++                  where c.client_id = ${clientId} and c.email = '${APPLICANT}' and l.revoked_at is null order by l.id desc limit 1),
++            t as (select t.id from public.authorization_texts t where t.client_id = ${clientId} and t.kind = 'fee_terms' order by t.version desc limit 1)
++       insert into public.document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
++       select l.client_id, l.id, 'authorization', (select max(r.position) + 1 from public.document_requests r where r.link_id = l.id), 'fee_terms', t.id,
++              '{"fee_bp": 300, "fee_basis": "funded_amount"}'::jsonb
++       from l, t returning id`,
++    );
++    const fee = page.getByRole("checkbox", { name: feeText()[0]!.title, exact: true });
++    await expect(fee).toHaveCount(0); // not on the page as loaded
++    await page.getByRole("button", { name: "Sign and send" }).click();
++    await expect(page.locator("#sign-status")).toHaveText(LINK_COPY.signBoxes, { timeout: PAGE_LOAD_MS });
++    await expect(fee).not.toBeChecked({ timeout: PAGE_LOAD_MS }); // shown now, unticked
++    await expect(sign).toContainText(`${LINK_COPY.scopeFee}3% ${LINK_COPY.feeOfFunded}, ${LINK_COPY.feeAfterFunding}`);
++    await expect(page.getByRole("button", { name: "Sign and send" })).toBeEnabled();
++    await axe(page);
++    await shot11(page, "step-5-box-added-390");
++    expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
++    await fee.check();
+     const shown = await page.locator("#sign-disclosure li").allTextContents();
+     const signedPage = words(await sign.innerHTML()); // C460: what the page showed, Review answers and What this means open
+     const lines = await sign.locator("details").first().locator("p").allTextContents(); // Review answers, line by line
+     await page.getByRole("button", { name: "Sign and send" }).click();
+     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
+-    // C472: each press posted the hash of the lines then shown; the second, of exactly the lines the page showed when it signed
+-    expect(posted).toHaveLength(2);
++    // C472: each press posted the hash of the lines then shown; the last, of exactly the lines the page showed when it signed (C478: the
++    // second press, refused with BOXES, already had the lines loaded after CHANGED)
++    expect(posted).toHaveLength(3);
+     expect(posted[0]!.shown).toMatch(/^[0-9a-f]{64}$/);
+-    expect(posted[1]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
++    expect(posted[2]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
+     expect(posted[1]!.shown).not.toBe(posted[0]!.shown);
+     // C460 (release condition): every line kept with the signature (the text View shows, C441) was on the page; nothing the page did not show
+     const [kept] = localQuery<{ lines: string[] }>(
+diff --git a/tests/e2e/funding-deal.spec.ts b/tests/e2e/funding-deal.spec.ts
+index f5c53c00..9ab6059d 100644
+--- a/tests/e2e/funding-deal.spec.ts
++++ b/tests/e2e/funding-deal.spec.ts
+@@ -30,6 +30,11 @@ let docsLink = 0; // the Documents deal's first link
+ const lenderIds = { active: 0, third: 0 }; // Task F1-10: the two lenders the conditions come from
+ const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
+ const SHOTS_8 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-8"; // Task F1-8's: never staged
++const SHOTS_11 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-11"; // Task F1-11's: never staged
++async function shot11(page: Page, name: string) {
++  mkdirSync(SHOTS_11, { recursive: true });
++  await page.screenshot({ path: `${SHOTS_11}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
++}
+ // a stored bank statement (or contract) row of a deal: no file, as the reader's seeded reads need none
+ const vaultRow = (dealId: number, cls: string, name: string) =>
+   localQuery<{ id: number }>(
+@@ -790,6 +795,56 @@ test.describe.serial("the funding deal page as a route", () => {
+     await expect(page.getByText(/^Status updates may also go by text/)).toHaveCount(0);
+   });
+ 
++  // Task F1-11 (C480, lane 2's part; F1-8's review M3): on a co-owner deal F1-2i's "Photo ID, owner 2 of 2" is open on the link, so the photo
++  // ID reads asked; Harbor's photo ID condition, still Requested, is not on the link, and the band's lenders' press asks it (F1-2h keeps base
++  // items and conditions as separate requests). The card keeps its Remind for the link's own request
++  test("C480: a lender's photo ID condition behind owner 2 of 2's open request is asked from the band", async () => {
++    const deal = await seedDeal(clientId, { name: "Brightline co-owned", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
++    const own = `from public.opportunities o join public.contacts c on c.id = o.contact_id where o.id = ${deal}`;
++    localQuery(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
++    // the co-owner, as step 2 records one: another contact of the business with a share
++    localQuery(`insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) select c.client_id, 'Sam', 'Partner', 'sam.partner@example.com', c.company_id, '{"ownership_percent": 40}'::jsonb ${own} returning id`);
++    // Dana's photo ID accepted on the link, which then asked for the second owner's (F1-2i's trigger words it so)
++    const [link] = localQuery<{ id: number }>(
++      `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at) select o.client_id, o.contact_id, o.id, sha256(convert_to('${deal}-co-owned', 'UTF8')), now() + interval '14 days' ${own} returning id`,
++    );
++    localQuery(
++      `insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key, scope, status) values
++        (${clientId}, ${link!.id}, 'document', 1, 'A photo ID for each owner', 'identity', 'owner_id', '{}', 'accepted'),
++        (${clientId}, ${link!.id}, 'document', 2, 'Photo ID, owner 2 of 2', 'identity', 'owner_id', '{}', 'needed') returning id`,
++    );
++    const [submission] = localQuery<{ id: number }>(
++      `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lenderIds.active}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
++    );
++    const [stip] = localQuery<{ id: number }>(
++      `insert into public.submission_stips (client_id, submission_id, title, item_key, status) values (${clientId}, ${submission!.id}, 'A photo ID', 'owner_id', 'requested') returning id`,
++    );
++    const page = await open("owner", deal);
++    const missing = page.getByRole("region", { name: /^Missing · / });
++    const card = missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "A photo ID for each owner" });
++    await expect(card).toContainText("Asked on Dana's link");
++    await expect(card.getByRole("button", { name: /^Remind: / })).toBeVisible();
++    await shot11(page, "deal-condition-behind-request-1440");
++    await missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" }).click();
++    const dialog = page.getByRole("dialog", { name: "Ask Dana for a photo ID for each owner" });
++    await expect(dialog.getByRole("list", { name: "The items asked" })).toContainText("A photo ID for each owner");
++    expect(claimProblems(await dialog.innerText())).toEqual([]);
++    await axe(page);
++    await shot11(page, "deal-condition-ask-1440");
++    await dialog.getByRole("button", { name: "Send", exact: true }).click();
++    await expect(dialog).toBeHidden();
++    await expect(missing.getByRole("status")).toContainText("Sent for ");
++    // the condition reached the client: asked of the client, on one open link, with one approval's email chain
++    expect(localQuery(`select status from public.submission_stips where id = ${stip!.id}`)).toEqual([{ status: "asked_of_client" }]);
++    expect(
++      localQuery(
++        `select count(*)::int as n, count(distinct link_id)::int as links, min(approval) as approval from public.client_messages where opportunity_id = ${deal} and template = 'stip_requested' and status = 'queued'`,
++      ),
++    ).toEqual([{ n: 4, links: 1, approval: "person" }]);
++    await expect(missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" })).toHaveCount(0); // nothing left to ask
++    await expect(card.getByRole("button", { name: /^Remind: / })).toBeVisible();
++  });
++
+   // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header
+   test("Apply: Send the application, from the headline to the header's panel", async () => {
+     const page = await open("owner", deals.apply);
+diff --git a/tests/e2e/funding-hq.spec.ts b/tests/e2e/funding-hq.spec.ts
+index 27d5e4ef..73ce715d 100644
+--- a/tests/e2e/funding-hq.spec.ts
++++ b/tests/e2e/funding-hq.spec.ts
+@@ -395,6 +395,8 @@ test.describe.serial("Funding HQ", () => {
+     await expect(example).toContainText("1 file");
+     await expect(page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toBeVisible();
+     await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: /^Open the file/ })).toHaveCount(0); // no file is stuck
++    // Task F1-11 (C482, EN757): no state deadline card, button or "Not applying" list, though this client has Texas's and California's due
++    await expect(page.getByRole("region", { name: /^Needs you/ })).not.toContainText(/State deadline|Texas: |California: |Mark as done|Does not apply|Not applying/);
+     await axe(page);
+   });
+ 
+@@ -621,8 +623,8 @@ test.describe.serial("Funding HQ", () => {
+       await page.setViewportSize({ width: 1440, height: 900 });
+       await open(who, hqPath());
+       expect(await fits(page), `${who} at 1440 px`).toBe(true);
+-      // every control is at least 24 px (WCAG 2.5.8); a link inline in a line of text is the rule's own exception (a deadline's source, a
+-      // scorecard row's name, whose row is the target)
++      // every control is at least 24 px (WCAG 2.5.8); a link inline in a line of text is the rule's own exception (a scorecard row's name,
++      // whose row is the target)
+       for (const control of await page.locator("main").locator("a, button, select, input:not([type=hidden])").all()) {
+         if (!(await control.isVisible()) || (await control.evaluate((el) => getComputedStyle(el).display === "inline"))) continue;
+         const box = (await control.boundingBox())!;
+diff --git a/tests/unit/funding/application-steps.test.ts b/tests/unit/funding/application-steps.test.ts
+index 35dfa46b..32b15d1b 100644
+--- a/tests/unit/funding/application-steps.test.ts
++++ b/tests/unit/funding/application-steps.test.ts
+@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from "vitest";
+ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
+ 
+ import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+-import { SignStep } from "@/components/funding/apply/sign-step";
++import { SignStep, signRefusal } from "@/components/funding/apply/sign-step";
+ import { heldGroups } from "@/components/funding/apply/steps";
+ import { claimProblems } from "@/lib/funding/claims";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+@@ -213,4 +213,15 @@ describe("step 5, Review and sign: a page to sign", () => {
+     expect(LINK_COPY.signChanged).toBe("This page changed. Check the application again, then sign.");
+     expect(claimProblems(LINK_COPY.signChanged)).toEqual([]);
+   });
++
++  // Task F1-11 (C478, lane 2's line; F1-8's review, the C472 note): a permission box added after the page loaded answers 409 BOXES, so the
++  // page loads its lines again as it does on CHANGED, and the new box is shown, unticked, before Sign and send can go through
++  test("C478: BOXES and CHANGED load the page's lines again; every other refusal leaves them, each in the page's words", () => {
++    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxes, field: null, reload: true });
++    expect(signRefusal("CHANGED", "x")).toEqual({ words: LINK_COPY.signChanged, field: null, reload: true });
++    expect(signRefusal("NAME", "x")).toEqual({ words: LINK_COPY.signName, field: "sign-name", reload: false });
++    expect(signRefusal("E_RECORDS", "x")).toEqual({ words: LINK_COPY.signERecords, field: "sign-erecords", reload: false });
++    for (const code of ["invalid", "CLOSED", "SIGNED"]) expect(signRefusal(code, "x"), code).toMatchObject({ field: null, reload: false });
++    expect(signRefusal(undefined, "We could not sign it. Try again.")).toEqual({ words: "We could not sign it. Try again.", field: null, reload: false });
++  });
+ });
+diff --git a/tests/unit/funding/deal-band.test.ts b/tests/unit/funding/deal-band.test.ts
+index 9cb9c1f7..ffa86bd1 100644
+--- a/tests/unit/funding/deal-band.test.ts
++++ b/tests/unit/funding/deal-band.test.ts
+@@ -75,6 +75,35 @@ describe("what Ask and Remind send (§15.2)", () => {
+   });
+ });
+ 
++// Task F1-11 (C480, lane 2's part; F1-8's review M3): a catalogue request makes an item read asked (F1-2i's "Photo ID, owner 2 of 2"), but
++// a lender's condition of that key still Requested is not on the link: it goes in the lenders' press too (F1-2h keeps base items and
++// conditions as separate requests). Only a live condition counts: an ended submission's asks for nothing, so it never makes Remind the
++// lenders' email. Remind's own template is part B (F1-2j)
++describe("a lender's condition behind a catalogue request (C480)", () => {
++  const owner = item({ key: "owner_id", title: "A photo ID for each owner", askedBy: [null, "Harbor"], state: "asked" });
++  const harbor = { id: 7, itemKey: "owner_id", status: "requested" };
++  test("co-owner: owner 2 of 2's photo ID open on the link, Harbor's photo ID Requested: Remind stays, and the condition is in the press", () => {
++    const out = band([owner], { requests: [req({ itemKey: "owner_id", status: "accepted" }), req({ itemKey: "owner_id" })], stips: [harbor] })!;
++    expect(out.cards[0]!.ask).toMatchObject({ kind: "remind", key: "owner_id" });
++    expect(out.askAll).toEqual({ documents: [], stips: [{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }] });
++    expect(askStipsLabel("Dana", out.askAll!.stips)).toBe("Ask Dana for a photo ID for each owner");
++    // asked to replace reads asked too
++    expect(band([{ ...owner, state: "replace" }], { stips: [harbor] })!.askAll!.stips).toEqual([{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }]);
++  });
++  test("only a live Requested condition goes: not one already asked, an ended submission's, a received item's, or with nobody to ask", () => {
++    expect(band([owner], { stips: [{ ...harbor, status: "asked_of_client" }] })!.askAll).toBeNull();
++    expect(band([owner], { stips: [{ ...harbor, ended: true }] })!.askAll).toBeNull();
++    expect(band([{ ...owner, state: "received" }], { stips: [harbor] })!.askAll).toBeNull();
++    expect(band([owner], { stips: [harbor], canAsk: false })!.askAll).toBeNull();
++  });
++  test("an ended submission's condition does not make Remind the lenders' email", () =>
++    expect(band([item({ key: "voided_check", state: "asked" })], { stips: [{ id: 5, itemKey: "voided_check", status: "requested", ended: true }] })!.cards[0]!.ask).toEqual({
++      kind: "remind",
++      template: "documents_missing",
++      key: "voided_check",
++    }));
++});
++
+ describe("Cancel reminders: the approvals still waiting", () => {
+   test("one per approval, its first row's id, how many still go and the next day", () => {
+     const rows = [
+diff --git a/tests/unit/hq/attention.test.ts b/tests/unit/hq/attention.test.ts
+index 247e76cc..5eeb9e13 100644
+--- a/tests/unit/hq/attention.test.ts
++++ b/tests/unit/hq/attention.test.ts
+@@ -1,6 +1,8 @@
++import { execFileSync } from "node:child_process";
++import { existsSync, readFileSync } from "node:fs";
+ import { expect, test } from "vitest";
+ import type { FundingFile } from "@/lib/funding/hq";
+-import { needsYou, stuckFiles } from "@/lib/hq/attention";
++import { ATTENTION_ORDER, needsYou, stuckFiles } from "@/lib/hq/attention";
+ import type { FlagKey } from "@/lib/hq/flags";
+ import type { HqListClient } from "@/lib/hq/summary";
+ 
+@@ -34,7 +36,7 @@ const client = (id: number, name: string, flags: FlagKey[], over: Partial<HqList
+   ...over,
+ });
+ 
+-test("Needs you: one line per flag and deadline, most urgent first, each with the place to fix it", () => {
++test("Needs you: one line per flag, most urgent first, each with the place to fix it", () => {
+   const items = needsYou(
+     [
+       client(1, "Summit", ["renewal_due"], { billing_status: "active", monthly_fee_cents: 99_700, term_ends_on: "2026-11-03" }),
+@@ -43,37 +45,51 @@ test("Needs you: one line per flag and deadline, most urgent first, each with th
+       }),
+       client(3, "Funding", ["funding_stuck"], { funding_stuck: 1 }),
+     ],
+-    [{ clientId: 3, clientName: "Funding", text: "Texas: register your business with the state by Dec 31, 2026", pastDue: false, appliesTo: null }],
+     [{ clientId: 3, dealId: 77, name: "Inventory loan", why: "8 days in Docs Needed" }],
+   );
+   expect(items.map((i) => [i.who, i.title, i.sentence, i.action.label, i.action.href])).toEqual([
+     ["Clearflow", "Payment past due", "Their $497 monthly fee is past due.", "Open billing", "/clients/2/settings/billing"],
+     ["Clearflow", "A workflow is failing", "1 problem in its workflows. The workflow list says what and where to fix it.", "Open workflows", "/clients/2/workflows"],
+-    ["Funding", "Texas: register your business with the state by Dec 31, 2026", "Funding HQ has the official source and marks it done.", "Open deadlines", "/clients/3/funding#needs"],
+     ["Funding", "1 funding file stuck", "Inventory loan: 8 days in Docs Needed.", "Open the file", "/clients/3/opportunities/77"],
+     ["Clearflow", "4 overdue tasks", "The oldest was due Oct 9, 2026.", "Open client", "/clients/2"],
+     ["Summit", "Renewal due Nov 3, 2026", "$997 a month. The term ends in 19 days.", "Open billing", "/clients/1/settings/billing"],
+   ]);
+-  expect(items.map((i) => i.tone)).toEqual(["danger", "danger", "warning", "warning", "warning", "info"]);
++  expect(items.map((i) => i.tone)).toEqual(["danger", "danger", "warning", "warning", "info"]);
+ });
+ 
+-test("a past-due deadline goes before the ones still to come, and several stuck files open Funding HQ", () => {
++test("several stuck files open Funding HQ", () => {
+   const items = needsYou(
+     [client(3, "Funding", ["funding_stuck"], { funding_stuck: 2 })],
+-    [
+-      { clientId: 3, clientName: "Funding", text: "Utah: register by Jan 1, 2027", pastDue: false, appliesTo: "For brokers." },
+-      { clientId: 3, clientName: "Funding", text: "Texas: register by Oct 1, 2026", pastDue: true, appliesTo: null },
+-    ],
+     [
+       { clientId: 3, dealId: 1, name: "A", why: "9 days in Review" },
+       { clientId: 3, dealId: 2, name: "B", why: "No lender decision since Oct 1, 2026" },
+     ],
+   );
+-  // one line for the client's deadlines, the past-due one named first
+-  expect(items.map((i) => i.title)).toEqual(["Past due. Texas: register by Oct 1, 2026", "2 funding files stuck"]);
+-  expect(items[0]!.sentence).toBe("Also due: Utah: register by Jan 1, 2027.");
+-  expect(items[1]!.sentence).toBe("A: 9 days in Review. And 1 more.");
+-  expect(items[1]!.action).toEqual({ label: "Open Funding HQ", href: "/clients/3/funding" });
++  expect(items.map((i) => i.title)).toEqual(["2 funding files stuck"]);
++  expect(items[0]!.sentence).toBe("A: 9 days in Review. And 1 more.");
++  expect(items[0]!.action).toEqual({ label: "Open Funding HQ", href: "/clients/3/funding" });
++});
++
++// Task F1-11 (C482, EN757; Renan 2026-11-10 on the state deadline cards: "Remove them"): neither HQ reads, shows or links to a state
++// deadline. The data stays (lib/funding/deadlines.ts and the tables), and Funding HQ's "#needs" stays the documents tile's anchor only.
++test("C482: no deadline kind, read, card or link is left on either HQ", () => {
++  expect(ATTENTION_ORDER).not.toContain("deadline");
++  // the code, without its comments (they may say what was removed)
++  const code = (path: string) => readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
++  const files = ["src/app/(app)/hq/page.tsx", "src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx", "src/lib/hq/attention.ts", "src/components/attention-list.tsx"];
++  for (const file of files) expect(code(file), file).not.toMatch(/deadline/i);
++  expect(existsSync("src/components/funding/deadlines.tsx")).toBe(false);
++  expect(existsSync("src/lib/funding/deadlines.ts")).toBe(true); // lane 1's rules action and integration still read it
++  // no screen links to Funding HQ's Needs you for a deadline
++  const grep = (...patterns: string[]) => {
++    try {
++      return execFileSync("git", ["grep", "-n", "-i", ...patterns.flatMap((p) => ["-e", p]), "--", "src"], { encoding: "utf8" });
++    } catch (error) {
++      if ((error as { status?: number }).status === 1) return ""; // git grep: no match
++      throw error;
++    }
++  };
++  expect(grep("Open deadlines", "funding#needs")).toBe("");
+ });
+ 
+ test("stuckFiles keeps each stuck open file with its first reason and skips a file whose dates cannot be read", () => {
+diff --git a/tests/unit/scripts/demo-data.test.ts b/tests/unit/scripts/demo-data.test.ts
+index 82bbbe1b..888888b2 100644
+--- a/tests/unit/scripts/demo-data.test.ts
++++ b/tests/unit/scripts/demo-data.test.ts
+@@ -515,7 +515,9 @@ describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756
+   const JAN = new Date("2027-01-10T17:00:00Z"); // noon Jan 10 in New York: 9 days into the year
+   const FEB = new Date("2027-02-20T17:00:00Z"); // 50 days into the year
+   const NOV = new Date("2026-11-10T17:00:00Z");
+-  const CLOCKS = [...NOWS, JAN, FEB, NOV];
++  // Task F1-11 (C483, F1-8's re-review N1): 08:00 Jan 1 in New York, when three history files fund today, before the day's 11:00
++  const JAN1 = new Date("2027-01-01T13:00:00Z");
++  const CLOCKS = [...NOWS, JAN, FEB, NOV, JAN1];
+   const planAt = (now: Date) => {
+     const funding = client(plan(now), "funding");
+     return { funding, d: funding.funding!.desk, today: localDate(now, funding.timezone) };
+@@ -560,6 +562,8 @@ describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756
+         // opened, then the permission to share, then the send, the lender's answer, the funding, the payment and the clawback
+         expect(ms(deal.createdAt) < ms(h.agreedAt) && ms(h.agreedAt) < ms(h.sentAt) && ms(h.sentAt) < ms(h.decidedAt), label).toBe(true);
+         expect(day(h.decidedAt) <= h.fundedOn && h.fundedOn <= today, label).toBe(true);
++        // C483: the close and the move to Funded go on the funding day, never after now
++        expect(ms(h.decidedAt) < ms(h.fundedAt) && ms(h.fundedAt) <= now.getTime() && day(h.fundedAt) === h.fundedOn, `${label}: funded at ${h.fundedAt}`).toBe(true);
+         for (const m of deal.moves) expect(day(m.at) <= h.fundedOn, `${label}: moved to Closing before it funded`).toBe(true);
+         if (h.paid) expect(h.fundedOn <= h.paid.on && h.paid.on <= today, label).toBe(true);
+         if (h.clawback) expect(h.paid!.on <= h.clawback.on && h.clawback.on <= today, label).toBe(true);
