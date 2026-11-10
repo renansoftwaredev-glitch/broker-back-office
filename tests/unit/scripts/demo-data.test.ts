@@ -476,7 +476,7 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
       }
       expect(d.portal.offers[1]!.offer).toMatchObject({ factor_rate: 1.33, holdback_bp: 1000 });
       expect(d.portal.offers.map((o) => o.lender)).toContain(d.portal.stip.lender);
-      expect(d.portal.stip.dueOn > today && d.portal.textsSince < today && d.portal.linkExpiresOn > today).toBe(true);
+      expect(d.portal.stip.dueOn > today && localDate(new Date(d.portal.textsAt), funding.timezone) <= today && d.portal.linkExpiresOn > today).toBe(true);
       expect(funding.deals[d.stopSharing]!.name).toMatch(/^Expansion term loan: /);
     }
   });
@@ -499,7 +499,8 @@ describe("the funding desk (Task F1-8): records for every F-1 screen", () => {
       expect(d.history.filter((h) => !h.paid && businessDays(due(h), 5) < today).length, "one late commission").toBe(1);
       expect(d.history.filter((h) => !h.paid && today < due(h)).length, "one not due yet").toBe(1);
       expect(d.history.filter((h) => h.clawback).length).toBe(1);
-      expect(new Set(d.history.map((h) => h.fundedOn.slice(0, 7))).size, "spread over months").toBeGreaterThanOrEqual(4);
+      // spread over months (fix round 1, I1: early in the year the files kept in this year share its first months; five in November)
+      expect(new Set(d.history.map((h) => h.fundedOn.slice(0, 7))).size, "spread over months").toBeGreaterThanOrEqual(3);
       // the renewal check: Example Capital's renewal_check_days after funding; Funding HQ lists checks from 90 days back to 30 days ahead
       const checks = d.history.map((h) => addDays(h.fundedOn, lender.agreement.terms.renewal_check_days!));
       expect(checks.filter((c) => c >= addDays(today, -90) && c <= addDays(today, 30)).length, "one renewal check due").toBe(1);

@@ -27,7 +27,7 @@ import type { FlagKind, StatementPeriod } from "@/lib/funding/statements";
 import type { PackDefinition } from "@/lib/packs/schema";
 import { clientCap, offerSetup, type UsageMetric } from "@/lib/plans/setup";
 import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
-import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
+import { addDays, daysBetween, localDate, localPeriod, wallClockToIso } from "@/lib/time";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
 import type { HOW, InterviewAnswers } from "@/lib/business-audit/readiness-registry";
@@ -201,17 +201,29 @@ export type DemoDesk = {
   slug: string; // the client's booking slug: its online application is /apply/<slug>
   applicants: DemoApplicant[];
   review: DemoStatements; // read, the six numbers waiting for a person (Review, and Funding HQ's card)
+  lendersDeal: number; // the walk-through's file at Lenders: a term loan both active lenders fit, not sent yet
+  stuck: number; // the walk-through's stuck file
   // the client's file at Offers: two published offers with the new figures, a lender's item asked, texts agreed
   portal: {
     deal: number;
     statements: DemoStatements;
     offers: DemoDeskOffer[];
     stip: { lender: string; title: string; itemKey: string; dueOn: string };
-    textsSince: string;
+    textsAt: string; // the contact's texts consent: given on the form when the file was opened
     linkExpiresOn: string;
   };
   // files funded in earlier months through Mark funded, with what the lender paid and a clawback (Funding HQ's commissions by month)
-  history: { deal: number; fundedOn: string; cents: number; paid: { cents: number; on: string } | null; clawback: { cents: number; on: string; reason: string } | null }[];
+  // each in order (fix round 1, I2): opened, the permission to share with the lender, the send, the lender's answer, the funding
+  history: {
+    deal: number;
+    fundedOn: string;
+    cents: number;
+    agreedAt: string;
+    sentAt: string;
+    decidedAt: string;
+    paid: { cents: number; on: string } | null;
+    clawback: { cents: number; on: string; reason: string } | null;
+  }[];
   stopSharing: number; // the deal whose contact stops sharing with lenders after funding (What you signed: "Stopped on")
 };
 
@@ -733,7 +745,7 @@ type Row = readonly [
   stage: string,
   dollars: number,
   label: string,
-  opts?: { who?: string; lastMonth?: boolean; stuckDays?: number; custom?: Record<string, unknown>; checklist?: true },
+  opts?: { who?: string; lastMonth?: boolean; stuckDays?: number; custom?: Record<string, unknown>; checklist?: true; funded?: DeskFunded; mine?: true },
 ];
 
 type Spec = {
@@ -880,7 +892,11 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
         portalUrl: null,
         bansDoubleFunding: true,
         turnTimeHours: null,
-        criteria: [{ product: "Merchant cash advance", values: { min_months: 6, min_avg_deposits_cents: 1_500_000, max_positions: 1, pull_type: "soft" } }],
+        criteria: [
+          { product: "Merchant cash advance", values: { min_months: 6, min_avg_deposits_cents: 1_500_000, max_positions: 1, pull_type: "soft" } },
+          // Task F1-8 fix round 1 (M1): short term loans too, so the walk-through's term loan files fit both active lenders
+          { product: "Term loan", values: { min_months: 12, min_monthly_revenue_cents: 2_000_000, max_amount_cents: 15_000_000, pull_type: "soft" } },
+        ],
         agreement: { signedOn: clock.ago(60), signedFile: true, terms: { auto_renew: true, clawback_days: 90 }, commission: null },
       },
       {
@@ -961,22 +977,36 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
         },
       ],
     },
-    desk: deskPlan(clock, deal),
+    desk: deskPlan(clock, deal, deals),
   };
 }
 
 // ---------------------------------------------------------------- the funding desk (Task F1-8)
 
 const RENEWAL_CHECK_DAYS = 180; // Example Capital's agreement: a renewal check 180 days after funding (SAMPLE)
-// The files funded before today, each through Example Capital's term loan rule (3% of the amount, paid 30 days after funding): days ago,
-// the amount, and what came of the commission (SAMPLE). Spread over the months before this one; the oldest is due for its renewal check.
+/** The demo owner's name (the specialist card names the deal's owner). Made up. */
+export const DEMO_OWNER_NAME = "Morgan Avery";
+// The files funded before today, each through Example Capital's term loan rule (3% of the amount, paid 30 days after funding): the days
+// back it is funded, the amount, and what came of the commission (SAMPLE). Fix round 1 (EN756, I1): Funding HQ's commissions table shows
+// this year only, so the files it shows are funded this year whatever the date (`inYear`); `minDaysAgo`: a commission is late only 30 days
+// and 5 business days after funding, so the late file joins this year from 40 days in; the renewal file is always 190 days back (its check
+// falls due 180 days after funding, on the renewal card, which reads every year).
 export const DESK_HISTORY = [
-  { label: "Bakery ovens", industry: "Bakery", daysAgo: 190, dollars: 40_000, paid: true, clawback: false },
-  { label: "Delivery van", industry: "Florist", daysAgo: 130, dollars: 30_000, paid: true, clawback: true },
-  { label: "Salon chairs", industry: "Hair salon", daysAgo: 95, dollars: 25_000, paid: false, clawback: false }, // not paid: late
-  { label: "Second kitchen", industry: "Restaurant", daysAgo: 60, dollars: 45_000, paid: true, clawback: false },
-  { label: "Cold storage", industry: "Grocery", daysAgo: 25, dollars: 35_000, paid: false, clawback: false }, // not due yet
+  { label: "Bakery ovens", industry: "Bakery", daysAgo: 190, minDaysAgo: 0, inYear: false, dollars: 40_000, paid: true, clawback: false },
+  { label: "Delivery van", industry: "Florist", daysAgo: 130, minDaysAgo: 0, inYear: true, dollars: 30_000, paid: true, clawback: true },
+  { label: "Salon chairs", industry: "Hair salon", daysAgo: 95, minDaysAgo: 40, inYear: true, dollars: 25_000, paid: false, clawback: false }, // late
+  { label: "Second kitchen", industry: "Restaurant", daysAgo: 60, minDaysAgo: 0, inYear: true, dollars: 45_000, paid: true, clawback: false },
+  { label: "Cold storage", industry: "Grocery", daysAgo: 25, minDaysAgo: 0, inYear: true, dollars: 35_000, paid: false, clawback: false }, // not due yet
 ] as const;
+type DeskFunded = (typeof DESK_HISTORY)[number];
+const DESK_SPAN = 130; // the longest days back of a file kept in this year: early in the year the others shrink with it, in order
+
+/** The day a history file funded (fix round 1, I1): `daysAgo` back once the year is old enough, else spread over this year's days so far. */
+export function deskFundedOn(today: string, h: Pick<DeskFunded, "daysAgo" | "minDaysAgo" | "inYear">): string {
+  const into = daysBetween(`${today.slice(0, 4)}-01-01`, today);
+  const back = h.inYear && into >= h.minDaysAgo ? Math.max(h.minDaysAgo, Math.round((h.daysAgo * Math.min(DESK_SPAN, into)) / DESK_SPAN)) : h.daysAgo;
+  return addDays(today, -back);
+}
 
 // Three months of a business's statements (SAMPLE): the 3 months before the client's month, deposits a little higher each month, the
 // deposits that are not sales left out, one NSF in the middle month; the flag is one the reader's own page check raises (its words).
@@ -1005,7 +1035,7 @@ function deskStatements(clock: Clock, deal: number, depositsCents: number, confi
   };
 }
 
-function deskPlan(clock: Clock, deal: (label: string) => number): DemoDesk {
+function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal[]): DemoDesk {
   const today = clock.today;
   return {
     broker: {
@@ -1047,6 +1077,8 @@ function deskPlan(clock: Clock, deal: (label: string) => number): DemoDesk {
       },
     ],
     review: deskStatements(clock, deal("Payroll bridge"), 4_900_000, false),
+    lendersDeal: deal("Equipment upgrade"),
+    stuck: deal("Inventory for the busy season"),
     portal: {
       deal: deal("Seasonal inventory"),
       statements: deskStatements(clock, deal("Seasonal inventory"), 6_150_000, true),
@@ -1074,18 +1106,25 @@ function deskPlan(clock: Clock, deal: (label: string) => number): DemoDesk {
         },
       ],
       stip: { lender: "Sample Funding (Demo)", title: "A voided business check", itemKey: "voided_check", dueOn: addDays(today, 5) },
-      textsSince: clock.ago(12),
+      textsAt: deals[deal("Seasonal inventory")]!.createdAt,
       linkExpiresOn: addDays(today, 14),
     },
     history: DESK_HISTORY.map((h) => {
-      const fundedOn = clock.ago(h.daysAgo);
+      const fundedOn = deskFundedOn(today, h);
+      const at = clock.at(fundedOn, "11:00"); // as the builder opens the file 21 days before (buildClient)
+      const paidOn = addDays(fundedOn, Math.min(32, daysBetween(fundedOn, today)));
       const commission = h.dollars * 3; // Example Capital's term loan rule: 3% of the amount funded, in cents
       return {
         deal: deal(h.label),
         fundedOn,
         cents: h.dollars * 100,
-        paid: h.paid ? { cents: commission, on: addDays(fundedOn, 32) } : null,
-        clawback: h.clawback ? { cents: commission / 3, on: addDays(fundedOn, 70), reason: "The business paid the loan off early, inside the clawback window (sample)" } : null,
+        agreedAt: iso(at - 14 * DAY),
+        sentAt: iso(at - 12 * DAY),
+        decidedAt: iso(at - 10 * DAY),
+        paid: h.paid ? { cents: commission, on: paidOn } : null,
+        clawback: h.clawback
+          ? { cents: commission / 3, on: addDays(paidOn, Math.min(38, daysBetween(paidOn, today))), reason: "The business paid the loan off early, inside the clawback window (sample)" }
+          : null,
       };
     }),
     stopSharing: deal("Expansion term loan"),
@@ -1272,13 +1311,16 @@ const SPECS: Spec[] = [
     deals: [
       ["business_funding", "new_application", 35000, "Working capital"], ["business_funding", "new_application", 60000, "Equipment purchase"],
       ["business_funding", "pre_qualified", 40000, "Second location"],
-      ["business_funding", "docs_needed", 45000, "Inventory for the busy season", { stuckDays: 8 }], ["business_funding", "docs_needed", 25000, "Truck down payment"],
-      ["business_funding", "docs_complete", 55000, "Kitchen remodel"], ["business_funding", "in_review", 30000, "Payroll bridge"],
-      ["business_funding", "matching", 50000, "Expansion term loan", { custom: FUNDED_DEAL }], ["business_funding", "matching", 20000, "Equipment upgrade"],
-      ["business_funding", "submitted", 45000, "Fleet expansion"], ["business_funding", "decisions_in", 30000, "Seasonal inventory"],
+      ["business_funding", "docs_needed", 45000, "Inventory for the busy season", { stuckDays: 8, mine: true }], ["business_funding", "docs_needed", 25000, "Truck down payment"],
+      ["business_funding", "docs_complete", 55000, "Kitchen remodel"], ["business_funding", "in_review", 30000, "Payroll bridge", { mine: true }],
+      ["business_funding", "matching", 50000, "Expansion term loan", { custom: FUNDED_DEAL, mine: true }],
+      // Task F1-8 fix round 1 (M1): the walk-through's Lenders and Offers files are term loans both active lenders fit, the owner's
+      ["business_funding", "matching", 20000, "Equipment upgrade", { custom: { ...FUNDED_DEAL, amount_requested: 20000, use_of_funds: "Equipment upgrade", industry: "Auto repair" }, mine: true }],
+      ["business_funding", "submitted", 45000, "Fleet expansion"],
+      ["business_funding", "decisions_in", 30000, "Seasonal inventory", { custom: { ...FUNDED_DEAL, amount_requested: 30000, use_of_funds: "Seasonal inventory", industry: "Retail" }, mine: true }],
       ["business_funding", "offer_accepted", 60000, "Clinic build-out"], ["business_funding", "closing", 35000, "Working capital line"],
       // Task F1-8: files at Closing that the seed marks funded on earlier days (DESK_HISTORY), so Funding HQ has months of commissions
-      ...DESK_HISTORY.map((h): Row => ["business_funding", "closing", h.dollars, h.label, { custom: { ...FUNDED_DEAL, amount_requested: h.dollars, use_of_funds: h.label, industry: h.industry } }]),
+      ...DESK_HISTORY.map((h): Row => ["business_funding", "closing", h.dollars, h.label, { custom: { ...FUNDED_DEAL, amount_requested: h.dollars, use_of_funds: h.label, industry: h.industry }, funded: h, mine: true }]),
       ["business_funding", "declined_by_all", 60000, "Startup funding"], ["business_funding", "changed_mind", 15000, "Working capital"],
       ["business_funding", "not_qualified", 50000, "Acquisition"],
       ["personal_funding", "new_application", 15000, "Personal loan"], ["personal_funding", "readiness_review", 25000, "Debt consolidation"],
@@ -1387,16 +1429,23 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     const lastMonth = kind === "won" && opts?.lastMonth === true;
     // a stuck deal entered its stage at local noon `stuckDays` days ago (a whole number of calendar days, whatever the daylight saving)
     const stuckMs = kind === "open" && opts?.stuckDays !== undefined ? clock.at(clock.ago(opts.stuckDays), "12:00") : null;
+    // Task F1-8 fix round 1 (M1, I2): a file the seed marks funded on an earlier day was opened 21 days before it and moved to Closing by then
+    const fundedMs = kind === "open" && opts?.funded !== undefined ? clock.at(deskFundedOn(clock.today, opts.funded), "11:00") : null;
     let contact = opts?.who === undefined ? undefined : contactFor.get(opts.who);
     if (contact === undefined) {
       contact = early
         ? freshIds[used.fresh++ % freshIds.length]!
-        : lastMonth || stuckMs !== null
+        : lastMonth || stuckMs !== null || fundedMs !== null
           ? oldIds[used.old++ % oldIds.length]!
           : olderIds[used.older++ % olderIds.length]!;
       if (opts?.who !== undefined) contactFor.set(opts.who, contact);
     }
     const person = contacts[contact]!;
+    if (fundedMs !== null && Date.parse(person.createdAt) > fundedMs - 23 * DAY) {
+      // the person was on file before the file opened: an older contact's first record moves back to then (imported then too, if it was)
+      person.createdAt = iso(fundedMs - 23 * DAY);
+      if (person.importedAt !== null) person.importedAt = person.createdAt;
+    }
     const contactMs = Date.parse(person.createdAt);
 
     let createdMs: number;
@@ -1404,6 +1453,8 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     if (stuckMs !== null) {
       // made 3 days before it entered the stage, or then when the stage is the pipeline's first (no stage change to date it)
       createdMs = stagesOf(pipeline).find((s) => s.kind === "open")?.key === stage ? stuckMs : stuckMs - 3 * DAY;
+    } else if (fundedMs !== null) {
+      createdMs = fundedMs - 21 * DAY;
     } else if (kind === "open") {
       createdMs =
         early && contactMs >= clock.weekStart
@@ -1419,7 +1470,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
       }
       createdMs = lerp(contactMs, closedMs, 0.1 + 0.5 * r());
     }
-    const endMs = closedMs ?? now;
+    const endMs = closedMs ?? (fundedMs !== null ? fundedMs - DAY : now);
 
     // stage_change history: the last three hops of the path from the pipeline's first stage to this one
     const open = stagesOf(pipeline).filter((s) => s.kind === "open").map((s) => s.key);
@@ -1443,7 +1494,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
       updatedAt: iso(closedMs ?? (moves.length ? Date.parse(moves[moves.length - 1]!.at) : createdMs)),
       closedAt: closedMs === null ? null : iso(closedMs),
       custom: { ...flavor.dealCustom(ctx, info), ...opts?.custom },
-      mine: chance(r, 0.6),
+      mine: chance(r, 0.6) || opts?.mine === true, // drawn either way, so the other draws stay as they were
       moves,
     };
   });
