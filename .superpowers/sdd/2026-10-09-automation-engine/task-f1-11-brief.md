@@ -66,3 +66,19 @@ above. **Out of scope:** every lane 1 file. If a read lacks something, stop and 
   for it.
 
 `LEDGER` = `C:\Users\Renan\Desktop\AI CRM Platform Automations\.superpowers\sdd\2026-10-09-automation-engine`.
+
+**Added (EN769, for part B; from `LEDGER\task-f1-11-review.md` and `LEDGER\task-f1-2j-review.md`):**
+- **F1-11 review M1:** on a co-owner deal, the card must not say "Asked on Dana's link · for the application and Example Capital" while
+  the lender's condition is not on the link. Say the lender's item is not asked yet, beside its Ask button.
+- **F1-11 review M2:** after a BOXES refusal:
+  - step 5's words no longer say "open the page again" (that would lose the typed name and ticks);
+  - the added box is marked as new and gets focus, or a live message names it (WCAG 3.3.1).
+- **F1-11 review M3:** a lender's condition asked on a link that has since expired, while a catalogue request makes the item read asked,
+  can be asked again.
+- **F1-11 review M6:** a unit test of the seed's use of `fundedAt` (the close and the move to Funded capped at now), not only the e2e line.
+- **F1-2j review M2 with C480's rest:** Remind's template follows F1-2j's key-by-key rule, and the Send dialog previews the email that
+  actually goes.
+- **C477's words (EN762):** the "about $X if $Y is funded" figure only for an amount-funded basis or a flat fee; any other basis gives the
+  rate and its basis without an "about" figure. F1-2j's `offerFees` gives `amountCents` per offer.
+- Lane 1 reads you need are on feat at 0bc1a21d (Merge F1-2j): `portal.offerFees` (billed, reason, terms, agreedOn, amountCents),
+  `@/lib/vault/link-text` (`describeScope`, `signedApplicationText`), `client_message_approve`'s documents-email switch.
