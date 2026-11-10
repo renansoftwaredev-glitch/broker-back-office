@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
-import { SignStep } from "@/components/funding/apply/sign-step";
+import { SignStep, signRefusal } from "@/components/funding/apply/sign-step";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -212,5 +212,16 @@ describe("step 5, Review and sign: a page to sign", () => {
     expect(render({ startAt: 5, shown })).toContain(`<input type="hidden" name="shown" value="${shown}"/>`);
     expect(LINK_COPY.signChanged).toBe("This page changed. Check the application again, then sign.");
     expect(claimProblems(LINK_COPY.signChanged)).toEqual([]);
+  });
+
+  // Task F1-11 (C478, lane 2's line; F1-8's review, the C472 note): a permission box added after the page loaded answers 409 BOXES, so the
+  // page loads its lines again as it does on CHANGED, and the new box is shown, unticked, before Sign and send can go through
+  test("C478: BOXES and CHANGED load the page's lines again; every other refusal leaves them, each in the page's words", () => {
+    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxes, field: null, reload: true });
+    expect(signRefusal("CHANGED", "x")).toEqual({ words: LINK_COPY.signChanged, field: null, reload: true });
+    expect(signRefusal("NAME", "x")).toEqual({ words: LINK_COPY.signName, field: "sign-name", reload: false });
+    expect(signRefusal("E_RECORDS", "x")).toEqual({ words: LINK_COPY.signERecords, field: "sign-erecords", reload: false });
+    for (const code of ["invalid", "CLOSED", "SIGNED"]) expect(signRefusal(code, "x"), code).toMatchObject({ field: null, reload: false });
+    expect(signRefusal(undefined, "We could not sign it. Try again.")).toEqual({ words: "We could not sign it. Try again.", field: null, reload: false });
   });
 });

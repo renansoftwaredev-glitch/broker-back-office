@@ -515,7 +515,9 @@ describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756
   const JAN = new Date("2027-01-10T17:00:00Z"); // noon Jan 10 in New York: 9 days into the year
   const FEB = new Date("2027-02-20T17:00:00Z"); // 50 days into the year
   const NOV = new Date("2026-11-10T17:00:00Z");
-  const CLOCKS = [...NOWS, JAN, FEB, NOV];
+  // Task F1-11 (C483, F1-8's re-review N1): 08:00 Jan 1 in New York, when three history files fund today, before the day's 11:00
+  const JAN1 = new Date("2027-01-01T13:00:00Z");
+  const CLOCKS = [...NOWS, JAN, FEB, NOV, JAN1];
   const planAt = (now: Date) => {
     const funding = client(plan(now), "funding");
     return { funding, d: funding.funding!.desk, today: localDate(now, funding.timezone) };
@@ -560,6 +562,8 @@ describe("the funding desk's dates, fits and owner (Task F1-8 fix round 1, EN756
         // opened, then the permission to share, then the send, the lender's answer, the funding, the payment and the clawback
         expect(ms(deal.createdAt) < ms(h.agreedAt) && ms(h.agreedAt) < ms(h.sentAt) && ms(h.sentAt) < ms(h.decidedAt), label).toBe(true);
         expect(day(h.decidedAt) <= h.fundedOn && h.fundedOn <= today, label).toBe(true);
+        // C483: the close and the move to Funded go on the funding day, never after now
+        expect(ms(h.decidedAt) < ms(h.fundedAt) && ms(h.fundedAt) <= now.getTime() && day(h.fundedAt) === h.fundedOn, `${label}: funded at ${h.fundedAt}`).toBe(true);
         for (const m of deal.moves) expect(day(m.at) <= h.fundedOn, `${label}: moved to Closing before it funded`).toBe(true);
         if (h.paid) expect(h.fundedOn <= h.paid.on && h.paid.on <= today, label).toBe(true);
         if (h.clawback) expect(h.paid!.on <= h.clawback.on && h.clawback.on <= today, label).toBe(true);

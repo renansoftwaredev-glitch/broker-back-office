@@ -75,6 +75,35 @@ describe("what Ask and Remind send (§15.2)", () => {
   });
 });
 
+// Task F1-11 (C480, lane 2's part; F1-8's review M3): a catalogue request makes an item read asked (F1-2i's "Photo ID, owner 2 of 2"), but
+// a lender's condition of that key still Requested is not on the link: it goes in the lenders' press too (F1-2h keeps base items and
+// conditions as separate requests). Only a live condition counts: an ended submission's asks for nothing, so it never makes Remind the
+// lenders' email. Remind's own template is part B (F1-2j)
+describe("a lender's condition behind a catalogue request (C480)", () => {
+  const owner = item({ key: "owner_id", title: "A photo ID for each owner", askedBy: [null, "Harbor"], state: "asked" });
+  const harbor = { id: 7, itemKey: "owner_id", status: "requested" };
+  test("co-owner: owner 2 of 2's photo ID open on the link, Harbor's photo ID Requested: Remind stays, and the condition is in the press", () => {
+    const out = band([owner], { requests: [req({ itemKey: "owner_id", status: "accepted" }), req({ itemKey: "owner_id" })], stips: [harbor] })!;
+    expect(out.cards[0]!.ask).toMatchObject({ kind: "remind", key: "owner_id" });
+    expect(out.askAll).toEqual({ documents: [], stips: [{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }] });
+    expect(askStipsLabel("Dana", out.askAll!.stips)).toBe("Ask Dana for a photo ID for each owner");
+    // asked to replace reads asked too
+    expect(band([{ ...owner, state: "replace" }], { stips: [harbor] })!.askAll!.stips).toEqual([{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }]);
+  });
+  test("only a live Requested condition goes: not one already asked, an ended submission's, a received item's, or with nobody to ask", () => {
+    expect(band([owner], { stips: [{ ...harbor, status: "asked_of_client" }] })!.askAll).toBeNull();
+    expect(band([owner], { stips: [{ ...harbor, ended: true }] })!.askAll).toBeNull();
+    expect(band([{ ...owner, state: "received" }], { stips: [harbor] })!.askAll).toBeNull();
+    expect(band([owner], { stips: [harbor], canAsk: false })!.askAll).toBeNull();
+  });
+  test("an ended submission's condition does not make Remind the lenders' email", () =>
+    expect(band([item({ key: "voided_check", state: "asked" })], { stips: [{ id: 5, itemKey: "voided_check", status: "requested", ended: true }] })!.cards[0]!.ask).toEqual({
+      kind: "remind",
+      template: "documents_missing",
+      key: "voided_check",
+    }));
+});
+
 describe("Cancel reminders: the approvals still waiting", () => {
   test("one per approval, its first row's id, how many still go and the next day", () => {
     const rows = [

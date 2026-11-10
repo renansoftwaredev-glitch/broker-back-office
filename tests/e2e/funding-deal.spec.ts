@@ -790,6 +790,54 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByText(/^Status updates may also go by text/)).toHaveCount(0);
   });
 
+  // Task F1-11 (C480, lane 2's part; F1-8's review M3): on a co-owner deal F1-2i's "Photo ID, owner 2 of 2" is open on the link, so the photo
+  // ID reads asked; Harbor's photo ID condition, still Requested, is not on the link, and the band's lenders' press asks it (F1-2h keeps base
+  // items and conditions as separate requests). The card keeps its Remind for the link's own request
+  test("C480: a lender's photo ID condition behind owner 2 of 2's open request is asked from the band", async () => {
+    const deal = await seedDeal(clientId, { name: "Brightline co-owned", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    const own = `from public.opportunities o join public.contacts c on c.id = o.contact_id where o.id = ${deal}`;
+    localQuery(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
+    // the co-owner, as step 2 records one: another contact of the business with a share
+    localQuery(`insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) select c.client_id, 'Sam', 'Partner', 'sam.partner@example.com', c.company_id, '{"ownership_percent": 40}'::jsonb ${own} returning id`);
+    // Dana's photo ID accepted on the link, which then asked for the second owner's (F1-2i's trigger words it so)
+    const [link] = localQuery<{ id: number }>(
+      `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at) select o.client_id, o.contact_id, o.id, sha256(convert_to('${deal}-co-owned', 'UTF8')), now() + interval '14 days' ${own} returning id`,
+    );
+    localQuery(
+      `insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key, scope, status) values
+        (${clientId}, ${link!.id}, 'document', 1, 'A photo ID for each owner', 'identity', 'owner_id', '{}', 'accepted'),
+        (${clientId}, ${link!.id}, 'document', 2, 'Photo ID, owner 2 of 2', 'identity', 'owner_id', '{}', 'needed') returning id`,
+    );
+    const [submission] = localQuery<{ id: number }>(
+      `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lenderIds.active}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
+    );
+    const [stip] = localQuery<{ id: number }>(
+      `insert into public.submission_stips (client_id, submission_id, title, item_key, status) values (${clientId}, ${submission!.id}, 'A photo ID', 'owner_id', 'requested') returning id`,
+    );
+    const page = await open("owner", deal);
+    const missing = page.getByRole("region", { name: /^Missing · / });
+    const card = missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "A photo ID for each owner" });
+    await expect(card).toContainText("Asked on Dana's link");
+    await expect(card.getByRole("button", { name: /^Remind: / })).toBeVisible();
+    await missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" }).click();
+    const dialog = page.getByRole("dialog", { name: "Ask Dana for a photo ID for each owner" });
+    await expect(dialog.getByRole("list", { name: "The items asked" })).toContainText("A photo ID for each owner");
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(page);
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(missing.getByRole("status")).toContainText("Sent for ");
+    // the condition reached the client: asked of the client, on one open link, with one approval's email chain
+    expect(localQuery(`select status from public.submission_stips where id = ${stip!.id}`)).toEqual([{ status: "asked_of_client" }]);
+    expect(
+      localQuery(
+        `select count(*)::int as n, count(distinct link_id)::int as links, min(approval) as approval from public.client_messages where opportunity_id = ${deal} and template = 'stip_requested' and status = 'queued'`,
+      ),
+    ).toEqual([{ n: 4, links: 1, approval: "person" }]);
+    await expect(missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" })).toHaveCount(0); // nothing left to ask
+    await expect(card.getByRole("button", { name: /^Remind: / })).toBeVisible();
+  });
+
   // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header
   test("Apply: Send the application, from the headline to the header's panel", async () => {
     const page = await open("owner", deals.apply);

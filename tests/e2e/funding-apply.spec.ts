@@ -7,7 +7,7 @@ import { INTAKE_WORDS } from "../../src/lib/funding/intake";
 import { LINK_COPY } from "../../src/lib/funding/link-copy";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
-import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+import { connectResendSender, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, signedUp, SUBMISSION_TEXTS } from "./users";
 
 // The online application (Task F1-4, funding spec §11, §12, §13.4, §17.4, §20, §21; EN662, C417, C419, EN673 (4) and (5)): step 1 on the
 // public page, then "Check your email" for a new email and an email on file alike, never a portal; then steps 2 to 5 from the emailed link
@@ -380,15 +380,38 @@ test.describe.serial("the online application", () => {
     await expect(page.getByRole("button", { name: "Sign and send" })).toBeEnabled();
     const written = `select count(*)::int as n from public.signing_requests r join public.contacts c on c.id = r.contact_id where r.client_id = ${clientId} and c.email = '${APPLICANT}'`;
     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
+    // Task F1-11 (C478): staff add a permission box (the fee terms) after the page loaded. Sign and send is refused with BOXES before anything
+    // is written, and the page loads its lines again as it does on CHANGED, so the new box shows, unticked, before the page can sign
+    const feeText = () => localQuery<{ title: string }>(`select title from public.authorization_texts where client_id = ${clientId} and kind = 'fee_terms' order by version desc limit 1`);
+    if (feeText().length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
+    localQuery(
+      `with l as (select l.id, l.client_id from public.document_links l join public.contacts c on c.id = l.contact_id
+                  where c.client_id = ${clientId} and c.email = '${APPLICANT}' and l.revoked_at is null order by l.id desc limit 1),
+            t as (select t.id from public.authorization_texts t where t.client_id = ${clientId} and t.kind = 'fee_terms' order by t.version desc limit 1)
+       insert into public.document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
+       select l.client_id, l.id, 'authorization', (select max(r.position) + 1 from public.document_requests r where r.link_id = l.id), 'fee_terms', t.id,
+              '{"fee_bp": 300, "fee_basis": "funded_amount"}'::jsonb
+       from l, t returning id`,
+    );
+    const fee = page.getByRole("checkbox", { name: feeText()[0]!.title, exact: true });
+    await expect(fee).toHaveCount(0); // not on the page as loaded
+    await page.getByRole("button", { name: "Sign and send" }).click();
+    await expect(page.locator("#sign-status")).toHaveText(LINK_COPY.signBoxes, { timeout: PAGE_LOAD_MS });
+    await expect(fee).not.toBeChecked({ timeout: PAGE_LOAD_MS }); // shown now, unticked
+    await expect(sign).toContainText(`${LINK_COPY.scopeFee}3% ${LINK_COPY.feeOfFunded}, ${LINK_COPY.feeAfterFunding}`);
+    await expect(page.getByRole("button", { name: "Sign and send" })).toBeEnabled();
+    expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
+    await fee.check();
     const shown = await page.locator("#sign-disclosure li").allTextContents();
     const signedPage = words(await sign.innerHTML()); // C460: what the page showed, Review answers and What this means open
     const lines = await sign.locator("details").first().locator("p").allTextContents(); // Review answers, line by line
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
-    // C472: each press posted the hash of the lines then shown; the second, of exactly the lines the page showed when it signed
-    expect(posted).toHaveLength(2);
+    // C472: each press posted the hash of the lines then shown; the last, of exactly the lines the page showed when it signed (C478: the
+    // second press, refused with BOXES, already had the lines loaded after CHANGED)
+    expect(posted).toHaveLength(3);
     expect(posted[0]!.shown).toMatch(/^[0-9a-f]{64}$/);
-    expect(posted[1]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
+    expect(posted[2]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
     expect(posted[1]!.shown).not.toBe(posted[0]!.shown);
     // C460 (release condition): every line kept with the signature (the text View shows, C441) was on the page; nothing the page did not show
     const [kept] = localQuery<{ lines: string[] }>(

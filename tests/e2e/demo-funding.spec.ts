@@ -73,7 +73,18 @@ const ORDER_SQL = (client: number) => `
     where m.client_id = ${client} and m.received_on < (o.custom ->> 'funded_on')::date
   union all select 'a deal before its contact', o.name from public.opportunities o join public.contacts k on k.id = o.contact_id where o.client_id = ${client} and o.created_at < k.created_at
   union all select 'a consent before its contact', k.last_name from public.consents n join public.contacts k on k.id = n.contact_id where n.client_id = ${client} and n.captured_at < k.created_at
-  union all select 'a permission before its contact', k.last_name from public.authorizations a join public.contacts k on k.id = a.contact_id where a.client_id = ${client} and a.captured_at < k.created_at`;
+  union all select 'a permission before its contact', k.last_name from public.authorizations a join public.contacts k on k.id = a.contact_id where a.client_id = ${client} and a.captured_at < k.created_at
+  -- Task F1-11 (C483, F1-8's re-review N1): no record dated after now, nor a day after today (the client's calendar), whatever the hour
+  union all select 'a deal opened or closed after now', o.name from public.opportunities o where o.client_id = ${client} and greatest(o.created_at, o.closed_at) > now()
+  union all select 'a move after now', o.name from public.activities a join public.opportunities o on o.id = a.opportunity_id where a.client_id = ${client} and a.created_at > now()
+  union all select 'a send or answer after now', o.name from public.submissions s join public.opportunities o on o.id = s.opportunity_id
+    where s.client_id = ${client} and greatest(s.submitted_at, s.offer_at, s.decided_at) > now()
+  union all select 'an offer published after now', o.name from public.offers f join public.opportunities o on o.id = f.opportunity_id where f.client_id = ${client} and f.published_at > now()
+  union all select 'a read after now', o.name from public.statement_reads r join public.opportunities o on o.id = r.opportunity_id where r.client_id = ${client} and r.read_at > now()
+  union all select 'a consent or permission after now', k.last_name from public.contacts k where k.client_id = ${client} and (k.created_at > now()
+    or exists (select 1 from public.consents n where n.contact_id = k.id and n.captured_at > now()) or exists (select 1 from public.authorizations a where a.contact_id = k.id and a.captured_at > now()))
+  union all select 'funded or paid after today', o.name from public.opportunities o left join public.commissions m on m.opportunity_id = o.id
+    where o.client_id = ${client} and greatest((o.custom ->> 'funded_on')::date, m.received_on) > (now() at time zone 'America/New_York')::date`;
 const linkOf = (dealId: number, source?: string) =>
   localQuery<{ id: number }>(`select id from public.document_links where client_id = ${clientId} and opportunity_id = ${dealId}${source ? ` and source = '${source}'` : ""} and revoked_at is null order by id desc limit 1`)[0]!.id;
 async function portal(browser: Browser) {

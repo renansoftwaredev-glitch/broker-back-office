@@ -395,6 +395,8 @@ test.describe.serial("Funding HQ", () => {
     await expect(example).toContainText("1 file");
     await expect(page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("columnheader", { name: "Commission promised" })).toBeVisible();
     await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: /^Open the file/ })).toHaveCount(0); // no file is stuck
+    // Task F1-11 (C482, EN757): no state deadline card, button or "Not applying" list, though this client has Texas's and California's due
+    await expect(page.getByRole("region", { name: /^Needs you/ })).not.toContainText(/State deadline|Texas: |California: |Mark as done|Does not apply|Not applying/);
     await axe(page);
   });
 
@@ -621,8 +623,8 @@ test.describe.serial("Funding HQ", () => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await open(who, hqPath());
       expect(await fits(page), `${who} at 1440 px`).toBe(true);
-      // every control is at least 24 px (WCAG 2.5.8); a link inline in a line of text is the rule's own exception (a deadline's source, a
-      // scorecard row's name, whose row is the target)
+      // every control is at least 24 px (WCAG 2.5.8); a link inline in a line of text is the rule's own exception (a scorecard row's name,
+      // whose row is the target)
       for (const control of await page.locator("main").locator("a, button, select, input:not([type=hidden])").all()) {
         if (!(await control.isVisible()) || (await control.evaluate((el) => getComputedStyle(el).display === "inline"))) continue;
         const box = (await control.boundingBox())!;
