@@ -10,8 +10,11 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client
 
 import { POST } from "@/app/(public)/d/[token]/sign/route";
 import { APPLICATION_TITLE, CERTIFICATION } from "@/lib/funding/application-pdf";
+import { composeApplication, shownHash } from "@/lib/funding/application-server";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
+import { portalDisclosure } from "@/lib/signing/steps";
+import { scopedDb } from "@/lib/sync/scoped-db";
 
 const APP = "http://localhost:3100";
 const TOKEN = "Portal_sign_fixture_token".padEnd(43, "0");
@@ -235,4 +238,41 @@ test("C441: a box with no published words is never signed with (the page cannot 
   fake.ok("document_requests.select", [{ ...BOXES[0]!, authorization_texts: null }, BOXES[1]!, BOXES[2]!]);
   expect(((await (await post(GOOD)).json()) as { error: string }).error).toBe("BOXES");
   expect(writes()).toEqual([]);
+});
+
+// Task F1-2h, C472 (task-f1-10-review.md M1): the page posts `shown`, the hash of the application's lines and the disclosure's it showed;
+// the route builds both again and refuses, before anything is written, when they differ. A page that posts no hash (lane 2 adds it with
+// F1-8) is not checked, as before.
+test("C472: a shown hash that is not what the route builds now is refused in plain words before anything; the same hash goes on", async () => {
+  fake.ok("messaging_settings.select", { email_provider: "gmail" });
+  fake.ok("connections.select", { status: "connected", account_ref: "office@example.test" });
+  fake.ok("broker_profiles.select", { legal_name: null, dba: null, address: null, phone: "+14075550100" });
+  const stale = await post({ ...GOOD, shown: "0".repeat(64) });
+  expect([stale.status, await stale.json()]).toEqual([409, { error: "CHANGED", message: "This page changed. Reload it and check the application again." }]);
+  expect(fake.all("rpc.link_application_sign")).toEqual([]);
+  expect(writes()).toEqual([]);
+
+  const db = scopedDb(fake.client(), 7);
+  const shown = shownHash((await composeApplication(db, 13, "Trifecta Funding")).text, (await portalDisclosure(db, "Trifecta Funding")).lines);
+  expect(shown).toMatch(/^[0-9a-f]{64}$/);
+  fake.calls = [];
+  fake.failOnce("rpc.link_application_sign", { code: "22023", message: "already signed" }); // stop right after the check
+  const same = await post({ ...GOOD, shown });
+  expect([same.status, ((await same.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
+  expect(fake.all("rpc.link_application_sign")).toHaveLength(1);
+});
+
+test("C472: a shown hash that is not 64 hex characters is the page's input refused", async () => {
+  for (const shown of ["abc", "G".repeat(64), 7]) {
+    const response = await post({ ...GOOD, shown });
+    expect([response.status, ((await response.json()) as { error: string }).error], String(shown)).toEqual([400, "invalid"]);
+  }
+  expect(writes()).toEqual([]);
+});
+
+test("C472: shownHash is one hash of both lists, line by line: a line moved between them, or split, is another hash", () => {
+  const h = shownHash(["a", "b"], ["c"]);
+  expect(h).toMatch(/^[0-9a-f]{64}$/);
+  expect(shownHash(["a", "b"], ["c"])).toBe(h);
+  expect(new Set([h, shownHash(["a"], ["b", "c"]), shownHash(["a", "b", "c"], []), shownHash(["a" + String.fromCharCode(10) + "b"], ["c"]), shownHash(["ab"], ["c"])]).size).toBe(5);
 });

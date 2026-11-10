@@ -48,10 +48,12 @@ import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applications";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
+import { composeApplication, shownHash } from "@/lib/funding/application-server";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { disclosureSha256, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
 import { resolveSigningLink } from "@/lib/signing/link";
+import { portalDisclosure } from "@/lib/signing/steps";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalView, resolveDocumentLink } from "@/lib/vault/link";
 
@@ -385,4 +387,26 @@ test("the staff send reuses the same answers' request and voids an older one whe
   expect(await resolveSigningLink(admin, secondLink)).toBeNull();
   expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]);
   expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "sent", request_id: third.data.request_id } });
+});
+
+// Task F1-2h, C472 (task-f1-10-review.md M1): the page posts the hash of the lines it showed (the application's words and the disclosure),
+// and the sign route refuses when what it would build now differs: answers changed by staff, or the business's phone, after the page
+// loaded. Refused before anything is written; the page reloaded signs.
+test("C472: a sign whose shown application or disclosure changed since the page loaded is refused, and nothing is written", async () => {
+  const f = await file("Hal");
+  const business = `Trifecta Funding ${stamp}`;
+  const db = scopedDb(admin, clientId);
+  const page = async () => shownHash((await composeApplication(db, f.deal, business)).text, (await portalDisclosure(db, business)).lines);
+  const shown = await page();
+  const custom = ok(await admin.from("opportunities").select("custom").eq("id", f.deal).single(), "read the deal").custom as Record<string, unknown>;
+  ok(await admin.from("opportunities").update({ custom: { ...custom, amount_requested: 7_500_000 } }).eq("id", f.deal).select("id"), "staff change the amount");
+  const refused = await sign(f, { shown });
+  expect([refused.status, await refused.json()]).toEqual([409, { error: "CHANGED", message: "This page changed. Reload it and check the application again." }]);
+  const again = await page(); // the page reloaded
+  ok(await admin.from("broker_profiles").update({ phone: "+14075550199" }).eq("client_id", clientId).select("id"), "the business's phone changes (the disclosure names it)");
+  expect((await sign(f, { shown: again })).status).toBe(409);
+  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact), await application(f.linkId)]).toEqual([[], [], [], "needed"]);
+  const ok200 = await sign(f, { shown: await page() });
+  expect([ok200.status, await ok200.json()]).toEqual([200, { done: "signed" }]);
+  ok(await admin.from("broker_profiles").update({ phone: "+14075550100" }).eq("client_id", clientId).select("id"), "the phone back for the other tests");
 });
