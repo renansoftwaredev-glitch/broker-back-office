@@ -449,6 +449,7 @@ export type FileView = {
   lost: boolean;
   groups: { title: string; requestIds: number[] }[];
   extras: Record<number, ItemExtra>;
+  statements?: string | null; // Task F1-8 (C470): the closing line's statements part (portal.ts statementsLine)
 };
 
 /**
@@ -558,7 +559,7 @@ export function LinkPage({
               <Fragment key={part}>{part === "offers" ? offersSection : neededSection}</Fragment>
             ))}
           {file.signed}
-          {closing && <p className="meta">{closing}</p>}
+          {(file.statements || closing) && <p className="meta">{[file.statements, closing].filter(Boolean).join(" ")}</p>}
         </>
       ) : (
         <>

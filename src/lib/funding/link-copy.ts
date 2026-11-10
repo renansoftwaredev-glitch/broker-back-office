@@ -129,6 +129,9 @@ export const LINK_COPY = {
   receivedSome: "We received {received} of your {total} documents",
   notShownOne: "for your privacy it is not shown here again.",
   notShownMany: "for your privacy they are not shown here again.",
+  // Task F1-8 (C470): the closing line's statements part ({months} and {date} are filled in by portal.ts)
+  statementsRead: "We read your bank statements for {months}",
+  statementsConfirmed: "our team confirmed the figures on {date}",
   preferences: "Email and text preferences",
   preferencesLead: "Choose yes or no for each.",
   prefEmail: "Emails about other funding options for your business",

@@ -160,7 +160,7 @@ describe("the file view, once the page has a file to show", () => {
   test("C470: the closing line says the months read and the day confirmed, then the count, in one line", () => {
     const read = "We read your bank statements for August to October; our team confirmed the figures on Nov 2.";
     expect(textOf(page({ file: file({ statements: read }), documents, offers }))).toContain(`${read} We received 2 of your 4 documents`);
-    expect(page({ file: file({ statements: read }), documents, offers }).match(/<p class="meta">/g)).toHaveLength(1);
+    expect(page({ file: file({ statements: read }), documents, offers })).toMatch(/<p class="meta">We read your bank statements[^<]*We received 2 of your 4 documents[^<]*<\/p>/); // one line
     expect(textOf(page({ file: file({ statements: read }), documents: [doc(1, "needed")], offers }))).toContain(read);
     expect(textOf(page({ file: file({ statements: null }), documents, offers }))).not.toContain("We read your");
   });

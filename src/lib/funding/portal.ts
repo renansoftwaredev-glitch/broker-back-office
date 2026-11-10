@@ -34,6 +34,28 @@ export function receivedLine(received: number, total: number): string | null {
 const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * Task F1-8 (C470): the closing line's statements part (§13.2), from portal.statements (months and a date, never a number): "We read your
+ * bank statements for August to October; our team confirmed the figures on Nov 2." A gap is named month by month (F1-2h's M3: never a
+ * range over a month not read); months across a year end carry their years; no confirmed part while a number waits; null with none read.
+ */
+export function statementsLine(s: PortalView["statements"], timeZone: string): string | null {
+  if (!s || s.months.length === 0) return null;
+  const years = new Set(s.months.map((m) => m.slice(0, 4))).size > 1;
+  const name = (ym: string) => new Intl.DateTimeFormat("en-US", { month: "long", ...(years && { year: "numeric" }), timeZone: "UTC" }).format(new Date(`${ym}-01T00:00:00Z`));
+  const named = s.months.map(name);
+  const months =
+    s.firstMonth && s.lastMonth
+      ? s.firstMonth === s.lastMonth
+        ? name(s.firstMonth)
+        : `${name(s.firstMonth)} to ${name(s.lastMonth)}`
+      : named.length < 2
+        ? named.join("")
+        : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
+  const read = fill(LINK_COPY.statementsRead, { months });
+  return s.confirmedAt ? `${read}; ${fill(LINK_COPY.statementsConfirmed, { date: portalDate(s.confirmedAt, timeZone) })}.` : `${read}.`;
+}
+
 /** "Oct 30" (or "Oct 30, 2026" with `year`) in the client's time zone; a date with no time is that day wherever the client is. */
 export function portalDate(value: string, timeZone: string, year = false): string {
   const dateOnly = DATE_ONLY.test(value);

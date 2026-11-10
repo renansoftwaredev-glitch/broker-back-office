@@ -13,7 +13,7 @@ import { intakePage } from "@/lib/funding/intake-server";
 import { isItemKey, itemOf } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { isRoutePipeline } from "@/lib/funding/phases";
-import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, stillAsked } from "@/lib/funding/portal";
+import { fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, statementsLine, stillAsked } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { portalDisclosure } from "@/lib/signing/steps";
@@ -158,6 +158,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
             lost: summary.lost,
             groups: neededGroups(documents, portal.items),
             extras,
+            statements: statementsLine(portal.statements, tz), // C470
           }}
         />
       </main>
