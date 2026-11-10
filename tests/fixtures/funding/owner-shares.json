@@ -1,0 +1,10 @@
+[
+  { "custom": { "ownership_percent": 50 }, "owner": true },
+  { "custom": { "ownership_percent": 0 }, "owner": true },
+  { "custom": { "ownership_percent": 50.0 }, "owner": true },
+  { "custom": { "ownership_percent": 50.5 }, "owner": false },
+  { "custom": { "ownership_percent": "50" }, "owner": false },
+  { "custom": { "ownership_percent": null }, "owner": false },
+  { "custom": { "ownership_percent": 1e20 }, "owner": false },
+  { "custom": {}, "owner": false }
+]
