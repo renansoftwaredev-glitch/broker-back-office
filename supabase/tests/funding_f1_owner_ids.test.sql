@@ -49,9 +49,10 @@ create temp table shares as select * from (values
   (3, '{"ownership_percent": 50.0}', true),
   (4, '{"ownership_percent": 50.5}', false),
   (5, '{"ownership_percent": "50"}', false),
-  (6, '{"ownership_percent": null}', false),
-  (7, '{"ownership_percent": 1e20}', false),
-  (8, '{}', false)
+  (6, '{"ownership_percent": "fifty"}', false),
+  (7, '{"ownership_percent": null}', false),
+  (8, '{"ownership_percent": 1e20}', false),
+  (9, '{}', false)
 ) v (n, custom, owner);
 
 -- one deal per share case: the applicant and one other contact of the company, with that custom; one photo ID on the deal
