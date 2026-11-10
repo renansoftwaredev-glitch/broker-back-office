@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(19);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds. Deleting every agency deletes
 -- all client data with it (on delete cascade); the rollback at the end puts it back. The guard refuses to run outside this transaction.
@@ -18,7 +18,8 @@ end $$;
 -- then agree. A lender's own photo ID condition is left as F1-2h left it.
 -- Fixtures (superuser; rolled back at the end): client A (funding, an internal plan: the lender hub); S = staff on A, with the vault grant.
 -- Each deal is named for its case and has one link (token "own-<deal>") asking for the statements (position 1) and a photo ID
--- (position 2), except Lender (Harbor's condition only) and Full (49 statements requests, the photo ID at position 50).
+-- (position 2), except Lender (Harbor's condition only) and Full (49 statements requests, the photo ID at position 50). F1-2i's own
+-- red (EN726): NoFile.
 insert into auth.users (id) values ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '44444444-4444-4444-4444-444444444444', 'staff' from agencies;
@@ -100,7 +101,8 @@ select pg_temp.deal('Solo', null);
 select pg_temp.deal('Lender', array[50]);
 select pg_temp.deal('Dead', array[50]);
 select pg_temp.deal('Full', array[50]);
-select pg_temp.ask(d) from unnest(array['Two', 'Three', 'Staff', 'Solo', 'Dead']) d;
+select pg_temp.deal('NoFile', array[50]);
+select pg_temp.ask(d) from unnest(array['Two', 'Three', 'Staff', 'Solo', 'Dead', 'NoFile']) d;
 insert into document_requests (client_id, link_id, kind, position, title, class, item_key)
   select pg_temp.a(), pg_temp.link('Full'), 'document', n, 'Statement ' || n, 'bank_statement', 'bank_statements' from generate_series(1, 49) n
   union all select pg_temp.a(), pg_temp.link('Full'), 'document', 50, 'A photo ID for each owner', 'identity', 'owner_id';
@@ -184,6 +186,10 @@ select lives_ok(format('select public.document_request_review(%s, ''accepted'', 
   'Full: the acceptance itself still goes through on a link that already asks for 50 items');
 reset role;
 select is(pg_temp.ids('Full'), 'A photo ID for each owner:accepted', '... and the full link gains nothing');
+
+-- NoFile: a request set accepted with no photo ID stored on the deal (a raw update; the review always has one) asks for nothing
+update document_requests set status = 'accepted' where id = pg_temp.req('NoFile', 'A photo ID for each owner');
+select is(pg_temp.ids('NoFile'), 'A photo ID for each owner:accepted', 'NoFile: an acceptance with no photo ID on the deal asks for nothing');
 
 -- ---------------------------------------------------------------- (c) a lender's own photo ID condition, as F1-2h left it
 
