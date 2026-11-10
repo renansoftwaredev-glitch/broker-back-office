@@ -10,6 +10,9 @@
 // Task F1-2g (C463): `held`, the items the deal's vault holds (deal_items_held for the deal page, link_items_held for the portal; the send
 // reads the same rule in SQL), each accepted whatever its links say: staff never ask a client for what they already hold. Optional, so a
 // caller without it reads only the links, as before.
+// Task F1-2i (C476): with `held`, a photo ID is counted against the owners the application names (held's rule): one owner's accepted ID
+// on the link does not make the item accepted while held lacks it; the next owner's request decides ("Photo ID, owner 2 of 2", which the
+// link gains on that acceptance), so the deal page, the portal and the email agree. A lender's own condition keeps its state.
 import { ITEMS, type ItemKey, type ItemPhase, itemOf, itemsFor } from "./items";
 
 export type MissingState = "not_asked" | "asked" | "received" | "accepted" | "replace";
@@ -67,8 +70,11 @@ export function missingItems(deal: DealItems): { items: WantedItem[]; missing: W
   for (const item of wanted.values()) {
     // a title-only stip is never held; fix round 1 (EN734, I1): nor an item a lender asks as an open condition, which wants a new file
     if (item.stipId === null && item.stipIds.length === 0 && deal.held?.includes(item.key)) item.state = "accepted";
+    // F1-2i (C476): photo IDs count against owners: one owner's accepted ID on the link is not the item while held says an owner's is missing
+    const ownersShort = item.key === "owner_id" && deal.held !== undefined && !deal.held.includes("owner_id");
     for (const r of deal.requests) {
       const mine = item.stipId === null ? r.itemKey === item.key || (r.stipId !== null && item.stipIds.includes(r.stipId)) : r.stipId === item.stipId;
+      if (mine && ownersShort && r.stipId === null && stateOf(r.status) === "accepted") continue;
       if (mine && RANK[stateOf(r.status)] > RANK[item.state]) item.state = stateOf(r.status);
     }
   }
