@@ -44,7 +44,8 @@ begin
          'stored', 'staff', o.client_id || '/' || gen_random_uuid()
   from public.opportunities o where o.name = p_deal returning id into v_doc;
   insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, read_at, discarded_at)
-  select d.client_id, d.opportunity_id, d.id, p_status, case when p_status in ('read', 'discarded') then now() - p_ago end,
+  -- a discarded read was read before (3 hours ago here) and discarded p_ago before now
+  select d.client_id, d.opportunity_id, d.id, p_status, case p_status when 'read' then now() - p_ago when 'discarded' then now() - interval '3 hours' end,
          case when p_status = 'discarded' then now() - p_ago end
   from public.vault_documents d where d.id = v_doc returning id into v_read;
   if p_back is not null then
@@ -84,7 +85,7 @@ select is(pg_temp.view('Read') -> 'confirmed_at', 'null'::jsonb, 'a statement re
 select pg_temp.read('Discard', 'read', interval '3 hours', n) from generate_series(1, 3) n;
 select pg_temp.confirm('Discard', interval '2 hours');
 select is(pg_temp.view('Discard') -> 'confirmed_at' is not null and pg_temp.view('Discard') -> 'confirmed_at' <> 'null'::jsonb, true, 'Discard: confirmed');
-select pg_temp.read('Discard', 'discarded', interval '1 hour', 2);
+select pg_temp.read('Discard', 'discarded', interval '1 hour', 0); -- its month, this one, would be the newest if it counted
 select is(pg_temp.view('Discard'), jsonb_build_object('first_month', pg_temp.month(3), 'last_month', pg_temp.month(1), 'confirmed_at', null),
   'a read discarded after the confirmations: no date; a discarded read''s months are not counted');
 
