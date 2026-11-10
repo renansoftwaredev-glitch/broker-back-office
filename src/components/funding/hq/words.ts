@@ -2,9 +2,10 @@
 // the headline's sentence and facts, each stop's line, the commissions by month, the renewals and the scorecard's rows, from the reads F1-2c
 // built (src/lib/funding/hq.ts). Pure. Money is words only where the read gave it: funding_hq_route and funding_scorecard leave the money
 // keys out for a member without the money grant (absent, never null), and so does every function here.
-import { plural } from "@/lib/format";
+import { dayIn, plural } from "@/lib/format";
 import type { Part } from "@/lib/funding/headline";
-import { type HqMoney, type HqRoute, type HqScorecard, hqNeeds, type LenderStat, upkeepAlerts } from "@/lib/funding/hq";
+import { type FiguresWaitingDeal, type HqMoney, type HqRoute, type HqScorecard, hqNeeds, type LenderStat, upkeepAlerts } from "@/lib/funding/hq";
+import type { AttentionItem } from "@/lib/hq/attention";
 import { dayWords } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 import { usd } from "@/lib/proposals/figure";
@@ -308,4 +309,33 @@ export function scoreRows(card: HqScorecard): ScoreRow[] {
       },
     };
   });
+}
+
+// ---------------------------------------------------------------- Task F1-10: numbers waiting to be confirmed (§17.2 item 3)
+
+/**
+ * The card for the statement numbers waiting for a person (F1-3b's figuresWaiting, oldest first): the file that has waited longest, how many
+ * of its six numbers wait and since when (the client's calendar), how many more files wait, and one action, that deal's Review. Only a
+ * vault holder reads statement rows (G1), so for anyone else the list is empty and there is no card.
+ */
+export function figuresCard(clientId: number, waiting: readonly FiguresWaitingDeal[], timeZone: string): AttentionItem | null {
+  const [oldest] = waiting;
+  if (!oldest) return null;
+  const more = waiting.length > 1 ? ` ${plural(waiting.length - 1, "more file waits", "more files wait")}.` : "";
+  return {
+    key: `figures-${oldest.opportunity_id}`,
+    kind: "overdue_work",
+    tone: "info",
+    who: "Statement numbers",
+    title: oldest.name,
+    sentence: `${plural(oldest.waiting, "number waits", "numbers wait")} to be confirmed since ${dayIn(oldest.since, timeZone)}.${more}`,
+    action: { label: "Review the numbers", href: `/clients/${clientId}/opportunities/${oldest.opportunity_id}#phase-review` },
+  };
+}
+
+/** Needs you with the card in §17.2's order: after the other needs, before a missing business address. */
+export function withFigures(needs: AttentionItem[], card: AttentionItem | null): AttentionItem[] {
+  if (!card) return needs;
+  const at = needs.findIndex((item) => item.key === "broker-address");
+  return at < 0 ? [...needs, card] : [...needs.slice(0, at), card, ...needs.slice(at)];
 }

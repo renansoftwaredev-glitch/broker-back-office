@@ -9,7 +9,8 @@ import { NextLender } from "@/components/funding/hq/next-lender";
 import { Renewals } from "@/components/funding/hq/renewals";
 import { Scorecard } from "@/components/funding/hq/scorecard";
 import {
-  asOfWords, feesLine, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, periodWords, scoreRows, upkeepLines,
+  asOfWords, feesLine, figuresCard, HQ_WORDS, headlineFacts, headlineSentence, hqOwner, hqPeriod, ledgerRows, nextProgram, periodWords, scoreRows, upkeepLines,
+  withFigures,
 } from "@/components/funding/hq/words";
 import { type FundedFile, FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
 import { fundingFiles, loadBroker } from "@/lib/data/lenders";
@@ -17,7 +18,7 @@ import { getClient, getClientPowers, one, param, parseId, row, rows } from "@/li
 import { getClientTeam } from "@/lib/data/team";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
-import { type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons } from "@/lib/funding/hq";
+import { figuresWaiting, type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons } from "@/lib/funding/hq";
 import { dayWords, readGates } from "@/lib/funding/lenders";
 import { rankPrograms } from "@/lib/funding/programs";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -34,7 +35,8 @@ export const metadata = { title: "Funding HQ" };
 //  * the headline card: the month's sentence (dollars for money-grant holders, a count for everyone else), the facts line and the route,
 //    counted in SQL over every open file (funding_hq_route; F1-2c);
 //  * Needs you: a vault alert (owners and admins), today's state deadlines with Mark as done (unchanged: spec §5 keeps them, and Agency
-//    HQ's "Open deadlines" links here), then hqNeeds's cards in §17.2's order, then lender upkeep (existing);
+//    HQ's "Open deadlines" links here), then hqNeeds's cards in §17.2's order with the statement numbers waiting to be confirmed (F1-10,
+//    vault holders only: G1; one owner's under All processors), then lender upkeep (existing);
 //  * "Commissions, promised and paid" (funding_hq_money, this year, read only for holders of the money grant) beside "Renewals coming due";
 //  * the lender scorecard over its period (`?from=&to=`, default Jan 1 to today; funding_scorecard leaves the money keys out for anyone
 //    without the money grant) with "Next lender to join".
@@ -162,7 +164,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
   const owner = hqOwner(param(query.owner));
   const asked = { from: param(query.from), to: param(query.to) };
   const period = hqPeriod(asked.from, asked.to, today);
-  const [route, card, money, statRows, programRows, broker, pipelineRow, [, team]] = await Promise.all([
+  const [route, card, money, statRows, programRows, broker, pipelineRow, [, team], waiting] = await Promise.all([
     hqRoute(supabase, id, owner),
     hqScorecard(supabase, id, period.from, period.to),
     powers.money ? hqMoney(supabase, id, yearStart, today) : null, // the money grant only: nobody else's page or payload carries it
@@ -174,6 +176,8 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     loadBroker(supabase, id, today),
     supabase.from("pipelines").select("id").match({ ...mine, key: "business_funding" }).maybeSingle(),
     shared,
+    // F1-10 (§17.2 item 3): only a vault holder reads statement rows (G1); All processors keeps one owner's deals, as the route does
+    powers.vault ? figuresWaiting(supabase, id).then((w) => ownersOnly(supabase, id, owner, w.deals)) : [],
   ]);
   const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
   const upkeep = fundingNeeds(id, {
@@ -196,7 +200,7 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
     <div className="flex min-w-0 flex-col gap-7">
       <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
       <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route)} route={route} boardHref={boardHref} />
-      {await needsList([...hqNeeds(id, route), ...upkeep], "Nothing needs you today: no state deadline is due, no file is stuck and no lender needs upkeep.")}
+      {await needsList([...withFigures(hqNeeds(id, route), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no state deadline is due, no file is stuck and no lender needs upkeep.")}
       <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
         {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}
         <Renewals clientId={id} route={route} />
@@ -214,4 +218,15 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
       />
     </div>
   );
+}
+
+// The deals waiting for their statement numbers that the chosen processor owns (All processors: one owner's needs, as funding_hq_route counts
+// them by owner_user_id); every one with no processor chosen.
+async function ownersOnly<T extends { opportunity_id: number }>(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, owner: string | null, deals: T[]): Promise<T[]> {
+  if (owner === null || deals.length === 0) return deals;
+  const theirs = rows(
+    await supabase.from("opportunities").select("id").match({ client_id: clientId, owner_user_id: owner }).in("id", deals.map((d) => d.opportunity_id)),
+    "load the processor's deals",
+  );
+  return deals.filter((d) => theirs.some((o) => o.id === d.opportunity_id));
 }
