@@ -1,7 +1,7 @@
 // State deadlines (engine Task 90): the dated duties of state-rules.json (a registration by a date, a yearly renewal or report), each with
 // the official source it came from. private.state_deadlines holds the same rows (tests/integration/deadlines.test.ts checks they match);
-// public.state_deadlines_due lists the ones a funding client has neither marked done nor marked as not applying, and the hourly job
-// (private.state_deadline_alerts) alerts the owners 60, 30 and 7 days before. Nothing here touches the database.
+// public.state_deadlines_due lists the ones a funding client has neither marked done nor marked as not applying. The hourly job that
+// alerted the owners is unscheduled (Task F1-2j, C481); private.state_deadline_alerts runs only by hand. Nothing here touches the database.
 import { z } from "zod";
 import { dayWords } from "@/lib/format";
 import { localDate } from "@/lib/time";

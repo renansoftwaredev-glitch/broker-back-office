@@ -12,10 +12,13 @@
 --  * C480 (task-f1-8-review.md M3, the lane 1 part): public.client_message_approve, re-created from its newest body
 --    (20261109174008_funding_f1_vault_held_fix.sql): a Remind sent with the stip email for keys the link asks only as the catalogue's
 --    requests (F1-2i's "Photo ID, owner 2 of 2" while a lender's condition of the key is still Requested) goes as the documents email,
---    the template of the open request's kind, instead of being refused with FN010.
+--    the template of the open request's kind, instead of being refused with FN010. Fix round 2 (EN763, M1): only while none of the keys
+--    still waits as a lender's item on an open link.
 --  * C481 (EN757; Renan: remove the state deadline cards): the hourly state-deadlines job is unscheduled, so
 --    private.state_deadline_alerts makes no more alerts or tasks. The function, the deadline tables, their rows and the audit history
---    stay; markDeadlineDone and setDeadlineSkip and their RPCs stay until lane 2 stops calling them.
+--    stay; markDeadlineDone and setDeadlineSkip and their RPCs stay until lane 2 stops calling them. Fix round 2 (EN763): the unschedule
+--    does nothing when the job is already gone (M5), and every task the job made that is still open is closed, never deleted, as
+--    state_deadline_done closes a deadline's task (private.state_deadline_tasks_close, new, search_path '', no API role's).
 
 create or replace function public.link_portal_view(p_client_id bigint, p_token_hash bytea) returns jsonb
 language plpgsql stable security definer set search_path = ''
@@ -241,15 +244,15 @@ begin
     raise exception 'This deal is closed: nothing more goes to the client.' using errcode = '22023';
   end if;
   if p_template <> 'status_update' then
-    -- C480 (Task F1-2j, task-f1-8-review.md M3): a lender's item reminded with the stip email whose keys no open link asks as a lender's
-    -- item still waiting, while an open link asks them as the catalogue's requests that wait (F1-2i's "Photo ID, owner 2 of 2" beside a
-    -- condition of the key still Requested), goes with the template of that open request's kind: the documents email, which lists them.
-    -- Every other case is as before (a key no open link asks is still FN010).
+    -- C480 (Task F1-2j, task-f1-8-review.md M3): a lender's item reminded with the stip email, while none of its keys still waits as a
+    -- lender's item on an open link and an open link asks them as the catalogue's requests that wait (F1-2i's "Photo ID, owner 2 of 2"
+    -- beside a condition of the key still Requested, or one whose file the client already sent), goes with the template of that open
+    -- request's kind: the documents email, which lists them. Fix round 2 (EN763, M1): checked key by key, so mixed keys with a lender's
+    -- item still waiting keep the stip email's own refusal (FN010). A key no open link asks is still FN010.
     if p_template = 'stip_requested'
        and not exists (select 1 from public.document_links l
                        where l.client_id = v_deal.client_id and l.opportunity_id = v_deal.id and l.contact_id = v_deal.contact_id
                          and l.revoked_at is null and l.expires_at > now() and (l.issued_at is not null or l.created_at > now() - interval '1 minute')
-                         and private.client_message_link_asks(l.client_id, l.id, 'stip_requested', v_keys)
                          and private.client_message_link_waits(l.client_id, l.id, 'stip_requested', v_keys))
        and exists (select 1 from public.document_links l
                    where l.client_id = v_deal.client_id and l.opportunity_id = v_deal.id and l.contact_id = v_deal.contact_id
@@ -333,4 +336,25 @@ grant execute on function public.client_message_approve(bigint, text, jsonb, tex
 
 -- ---------------------------------------------------------------- C481: the state deadlines stop reminding
 
-select cron.unschedule('state-deadlines');
+-- fix round 2 (EN763, M5): nothing to do when the job is already gone (removed by hand, or a restore)
+do $$ begin
+  if exists (select 1 from cron.job where jobname = 'state-deadlines') then
+    perform cron.unschedule('state-deadlines');
+  end if;
+end $$;
+
+-- fix round 2 (EN763, EN757): the job's tasks still open are closed, never deleted, as state_deadline_done closes a deadline's task
+-- (done_at), matched by the job's engine_key 'deadline:<state>:<kind>:<date>' of a deadline in private.state_deadlines. Returns how many.
+create function private.state_deadline_tasks_close() returns integer
+language sql set search_path = ''
+as $$
+  with closed as (
+    update public.tasks t set done_at = now()
+    where t.done_at is null
+      and exists (select 1 from private.state_deadlines s where starts_with(t.engine_key, 'deadline:' || s.state || ':' || s.kind || ':'))
+    returning 1)
+  select count(*)::int from closed;
+$$;
+revoke execute on function private.state_deadline_tasks_close() from public, anon, authenticated, service_role;
+
+select private.state_deadline_tasks_close();
