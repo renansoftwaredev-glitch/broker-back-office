@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { type AppRequest, applicationSignedAt, askAllLabel, type BandRequest, bandRequests, leftLive, missingBand, waitingApprovals } from "@/components/funding/deal/band";
+import {
+  type AppRequest, applicationSignedAt, askAllLabel, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, stipsBatch, stipsEmail, waitingApprovals,
+} from "@/components/funding/deal/band";
 import { claimProblems } from "@/lib/funding/claims";
 import type { WantedItem } from "@/lib/funding/missing";
 
@@ -47,13 +49,14 @@ describe("each card's line", () => {
 
 describe("what Ask and Remind send (§15.2)", () => {
   test("not asked: a lender's condition is asked through its stip, catalogue items and conditions each only all together (I3, C464)", () => {
-    const other = band([item({ key: "other", stipId: 9, title: "Letter", askedBy: ["Bayview"] })])!;
+    const other = band([item({ key: "other", stipId: 9, title: "Letter", askedBy: ["Bayview"] })], { stips: [{ id: 9, itemKey: null, status: "requested" }] })!;
     expect(other.cards[0]!.ask).toBeNull();
-    expect(other.askAll).toEqual({ documents: [], stips: [{ id: 9, title: "Letter" }] });
+    expect(other.askAll).toEqual({ documents: [], stips: [{ ids: [9], key: "other", title: "Letter" }] });
+    // fix round 1 (EN745): one asked on a link no longer open (still waiting there) is asked again in the same press
     const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client" }, { id: 5, itemKey: "voided_check", status: "requested" }];
     expect(band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Bayview"] })], { stips })!.askAll).toEqual({
       documents: [],
-      stips: [{ id: 5, title: "A voided business check" }],
+      stips: [{ ids: [4, 5], key: "voided_check", title: "A voided business check" }],
     });
     expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toBeNull();
   });
@@ -152,7 +155,7 @@ describe("Ask for every catalogue item not asked yet, in one press (I3)", () => 
       item({ key: "operating_agreement", title: "Operating agreement" }),
       item({ key: "tax_return", title: "Tax return", state: "asked" }),
       item({ key: "other", stipId: 9, title: "Letter", askedBy: ["Bayview"] }),
-    ])!;
+    ], { stips: [{ id: 9, itemKey: null, status: "requested" }] })!;
     expect(out.askAll).toEqual({
       documents: [
         { key: "bank_statements", title: "Business bank statements", class: "bank_statement" },
@@ -161,7 +164,7 @@ describe("Ask for every catalogue item not asked yet, in one press (I3)", () => 
         { key: "ein_letter", title: "EIN letter", class: "business_document" },
         { key: "operating_agreement", title: "Operating agreement", class: "business_document" },
       ],
-      stips: [{ id: 9, title: "Letter" }],
+      stips: [{ ids: [9], key: "other", title: "Letter" }],
     });
     expect(out.cards.filter((c) => c.ask !== null).map((c) => c.ask!.kind)).toEqual(["remind"]);
   });
@@ -199,16 +202,18 @@ test("a Remind for a title-only lender item says the email lists every open one 
   expect(band([item({ state: "asked" })])!.cards[0]!.note).toBeNull();
 });
 
-// Fix round 2 (EN731, re-review N1): a lender's condition with no item key, asked on a link that is no longer open: its stip is not
-// "requested" any more, so asking it again is refused. No button; the line says how to ask again.
-test("a title-only condition asked on a link no longer open: no Ask, and the line says how to ask it again (N1)", () => {
+// Fix round 2 (EN731, re-review N1), then Task F1-10 fix round 1 (EN745, the review's concern 5): a lender's condition asked only on a link
+// that is no longer open, with nothing received, is asked again by the band's one press (F1-2g's stip_ask_client takes it); the card says
+// where it was asked, and gives no advice to set it back to Requested (that led to the one-by-one Ask in Lenders, I1)
+test("a condition asked on a link no longer open: the line says so, and the band's one press asks it again (N1, concern 5)", () => {
   const condition = item({ key: "other", stipId: 9, title: "Letter explaining the March dip", askedBy: ["Bayview"] });
-  const asked = band([condition], { stips: [{ id: 9, itemKey: null, status: "asked_of_client" }] })!.cards[0]!;
-  expect(asked).toMatchObject({
-    ask: null,
-    line: "Asked on a link that is no longer open · for Bayview · to ask again, set the condition back to Requested in Lenders",
-  });
-  expect(band([condition], { stips: [{ id: 9, itemKey: null, status: "requested" }] })!.askAll).toEqual({ documents: [], stips: [{ id: 9, title: "Letter explaining the March dip" }] });
+  const out = band([condition], { stips: [{ id: 9, itemKey: null, status: "asked_of_client" }] })!;
+  expect(out.cards[0]).toMatchObject({ ask: null, line: "Asked on a link that is no longer open · for Bayview" });
+  expect(out.askAll).toEqual({ documents: [], stips: [{ ids: [9], key: "other", title: "Letter explaining the March dip" }] });
+  const keyed = band([item({ key: "payoff_letter", title: "A payoff letter", askedBy: ["Harbor"] })], { stips: [{ id: 3, itemKey: "payoff_letter", status: "asked_of_client" }] })!;
+  expect(keyed.cards[0]!.line).toBe("Asked on a link that is no longer open · for Harbor");
+  expect(keyed.askAll!.stips).toEqual([{ ids: [3], key: "payoff_letter", title: "A payoff letter" }]);
+  expect(JSON.stringify(out)).not.toMatch(/Requested in Lenders/);
 });
 
 // Task F1-10, C464 (release condition; EN731 N2, F1-2g's askClientForStips): a lender's conditions not asked yet are asked in one press,
@@ -235,14 +240,15 @@ describe("Ask for every lender condition not asked yet, in one press (C464)", ()
     expect(out.askAll).toEqual({
       documents: [],
       stips: [
-        { id: 10, title: "A voided business check" },
-        { id: 11, title: "A letter from the landlord" },
-        { id: 12, title: "Letter explaining the March dip" },
+        { ids: [10], key: "voided_check", title: "A voided business check" },
+        { ids: [11], key: "landlord_letter", title: "A letter from the landlord" },
+        { ids: [12], key: "other", title: "Letter explaining the March dip" },
       ],
     });
     expect(out.cards.map((c) => c.ask?.kind ?? null)).toEqual([null, null, null, "remind"]);
   });
-  test("nobody to ask: no action", () => expect(band([item({ key: "other", stipId: 9, askedBy: ["Bayview"] })], { canAsk: false })!.askAll).toBeNull());
+  test("nobody to ask: no action", () =>
+    expect(band([item({ key: "other", stipId: 9, askedBy: ["Bayview"] })], { canAsk: false, stips: [{ id: 9, itemKey: null, status: "requested" }] })!.askAll).toBeNull());
   test("the press's words: the condition itself when it is the only one, else how many, for the lenders", () => {
     expect(askAllLabel("Dana", [{ title: "A voided business check" }], "lender items")).toBe("Ask Dana for a voided business check");
     expect(askAllLabel("Dana", [{ title: "A" }, { title: "B" }, { title: "C" }], "lender items")).toBe("Ask Dana for these 3 lender items");
@@ -257,4 +263,52 @@ test("the one Ask's words: the item itself when it is the only one (N6)", () => 
   expect(askAllLabel("Dana", [doc("A photo ID for each owner")])).toBe("Ask Dana for a photo ID for each owner");
   expect(askAllLabel("", [doc("SBA Form 1919")])).toBe("Ask the client for SBA Form 1919");
   expect(askAllLabel("Dana", [doc("Operating agreement"), doc("Articles")])).toBe("Ask Dana for these 2 items");
+});
+
+// Task F1-10 fix round 1 (EN745): M2 every open lender condition of a key, across lenders, goes in the press; M3 at most 20 conditions a press
+// (askClientForStips' limit), the rest left for the next press; M4 the preview counts every open item of those keys on the link, as the
+// email does
+describe("the lenders' press: across lenders, 20 at a time, and the email's own count (M2, M3, M4)", () => {
+  test("M2: Harbor and Bayview both ask for a voided check: both conditions in the one press, the item named once", () => {
+    const out = band([item({ key: "voided_check", title: "A voided business check", askedBy: ["Harbor", "Bayview"] })], {
+      stips: [
+        { id: 10, itemKey: "voided_check", status: "requested" },
+        { id: 14, itemKey: "voided_check", status: "requested" },
+        { id: 15, itemKey: "voided_check", status: "received" },
+      ],
+    })!;
+    expect(out.askAll!.stips).toEqual([{ ids: [10, 14], key: "voided_check", title: "A voided business check" }]);
+  });
+  test("M3: 23 conditions: the first 20 in this press, 3 left for the next; the words say so", () => {
+    const many = Array.from({ length: 23 }, (_, n) => ({ ids: [100 + n], key: "other", title: `Item ${n + 1}` }));
+    const { batch, left } = stipsBatch(many);
+    expect(batch.flatMap((s) => s.ids)).toHaveLength(20);
+    expect(left).toBe(3);
+    expect(askStipsLabel("Dana", many)).toBe("Ask Dana for the first 20 of these 23 lender items");
+    expect(askStipsLabel("Dana", many.slice(0, 3))).toBe("Ask Dana for these 3 lender items");
+    expect(askStipsLabel("Dana", many.slice(0, 1))).toBe("Ask Dana for item 1");
+    // an item whose conditions would pass 20 waits for the next press whole
+    const split = [...many.slice(0, 19), { ids: [500, 501], key: "voided_check", title: "A voided business check" }];
+    expect(stipsBatch(split)).toMatchObject({ left: 1 });
+    expect(claimProblems("Ask Dana for the first 20 of these 23 lender items")).toEqual([]);
+  });
+  test("M4: the email lists every open condition of those keys on the link, the ones asked before first, as it is sent", () => {
+    const requests = [
+      req({ itemKey: "other", stipId: 7, status: "needed" }), // a title-only condition asked last week, still open
+      req({ itemKey: "other", stipId: 8, status: "received" }), // one the client sent: not open
+      req({ itemKey: "tax_return", stipId: 6, status: "needed" }), // another key: not in this email
+    ];
+    const stips = [
+      { id: 7, itemKey: null, status: "asked_of_client", title: "Letter from the landlord" },
+      { id: 8, itemKey: null, status: "asked_of_client", title: "Bank letter" },
+      { id: 6, itemKey: "tax_return", status: "asked_of_client", title: "The 2025 tax return" },
+    ];
+    const batch = [
+      { ids: [9], key: "other", title: "Letter explaining the March dip" },
+      { ids: [10, 14], key: "voided_check", title: "A voided business check" },
+    ];
+    expect(stipsEmail(batch, requests, stips)).toEqual(["Letter from the landlord", "Letter explaining the March dip", "A voided business check", "A voided business check"]);
+    // a condition the client sent, as the lender records it (received), is not open either
+    expect(stipsEmail(batch, requests, stips.map((s) => (s.id === 7 ? { ...s, status: "received" } : s)))).toHaveLength(3);
+  });
 });

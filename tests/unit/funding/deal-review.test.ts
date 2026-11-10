@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { type ConfirmRow, flagsToLook, type ReadRow, readFailure, review, reviewFlags, seenAt, statementFiles } from "@/components/funding/deal/review";
+import { figuresWaitingFrom } from "@/lib/funding/hq";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import { proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
@@ -118,13 +119,20 @@ describe("confirmed, needs a check, changed since it was confirmed", () => {
     expect(out).toMatchObject({ toCheck: 4, toType: 0, confirmed: 2 });
   });
 
-  test("a newer read changed it: the new number beside the confirmed one, and it needs a check again", () => {
+  // Task F1-10 fix round 1 (EN745, I2, I3): a statement read after the confirmation brings the number back for a check, as Funding HQ
+  // counts it; the card keeps the number confirmed then and says what the statements give now
+  test("a newer read: the number confirmed then, what the statements give now, and it needs a check again", () => {
     const later = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
     const out = r([conf("avg_monthly_deposits", 8_000_000)], { reads: later });
-    expect(out.cards[0]!.numbers[0]).toMatchObject({ value: "$82,333.33", state: { kind: "changed", words: "Changed since it was confirmed on Nov 3, 2026 (was $80,000)" } });
+    expect(out.cards[0]!.numbers[0]).toMatchObject({
+      value: "$80,000",
+      proposed: 8_233_333,
+      kept: { value: 8_000_000, note: null },
+      state: { kind: "recheck", words: "Statements read or removed since it was confirmed on Nov 3, 2026", now: "$82,333.33" },
+    });
     expect(out.toCheck).toBe(6);
-    // the same value, or no read after the confirmation: still confirmed
-    expect(r([conf("avg_monthly_deposits", 8_233_333)], { reads: later }).cards[0]!.numbers[0]!.state.kind).toBe("confirmed");
+    // the same value: still back for a check (a person stamps it against the new read); no read after the confirmation: confirmed
+    expect(r([conf("avg_monthly_deposits", 8_233_333)], { reads: later }).cards[0]!.numbers[0]!.state).toMatchObject({ kind: "recheck", now: "$82,333.33" });
     expect(r([conf("avg_monthly_deposits", 8_000_000)]).cards[0]!.numbers[0]!.state.kind).toBe("confirmed");
   });
 
@@ -137,21 +145,18 @@ describe("confirmed, needs a check, changed since it was confirmed", () => {
     expect(typed).toMatchObject({ toCheck: 5, toType: 5, confirmed: 1 });
   });
 
-  // fix round 1 (M2): "changed" only when the reads behind the number changed; a corrected number stays confirmed after a read that does
-  // not move its proposal
-  test("a corrected number after an unrelated read stays confirmed; after a read that moves its proposal it changed", () => {
+  // Task F1-10 fix round 1 (EN745, I2): one rule with Funding HQ: a confirmation older than the newest read saved or discarded is waiting,
+  // whatever the read changed (a corrected number too); a read still waiting or failed changes nothing
+  test("a corrected number after any later read or discard is back for a check, with the corrected value kept and the new one shown", () => {
     const sameNsf = [...reads, read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" })];
     const extra = period({ read_id: 4, file: "statement-jul.pdf", file_sha256: "dd", period_start: "2026-07-01", period_end: "2026-07-31" });
     const corrected = conf("nsfs_90d", 2, "2026-11-03T15:00:00Z", { corrected: true });
     const out = review({ proposal: proposeFigures([...periods, extra]), periods: [...periods, extra], confirmations: [corrected], reads: sameNsf, emails, first: "Dana", timeZone: "America/Chicago" });
-    expect(out.cards[2]!.numbers[0]).toMatchObject({ value: "2", state: { kind: "confirmed" } });
-    const moved = period({ read_id: 4, file: "statement-nov.pdf", file_sha256: "dd", period_start: "2026-11-01", period_end: "2026-11-30", nsf_dates: ["2026-11-03"], nsf_pages: [2] });
-    const after = review({ proposal: proposeFigures([...periods, moved]), periods: [...periods, moved], confirmations: [corrected], reads: sameNsf, emails, first: "Dana", timeZone: "America/Chicago" });
-    expect(after.cards[2]!.numbers[0]!.state.kind).toBe("changed");
-    // the same reads as when it was confirmed: never changed
-    expect(r([conf("avg_monthly_deposits", 8_000_000)], { reads: [...reads, read({ id: 5, vault_document_id: 105, status: "discarded", read_at: null, discarded_at: "2026-11-05T15:00:00Z" })] }).cards[0]!.numbers[0]!.state.kind).toBe(
-      "confirmed",
-    );
+    expect(out.cards[2]!.numbers[0]).toMatchObject({ value: "2", state: { kind: "recheck", words: "Statements read or removed since it was corrected on Nov 3, 2026", now: "1" } });
+    const discarded = [...reads, read({ id: 5, vault_document_id: 105, status: "discarded", read_at: null, discarded_at: "2026-11-05T15:00:00Z" })];
+    expect(r([conf("avg_monthly_deposits", 8_000_000)], { reads: discarded }).cards[0]!.numbers[0]!.state.kind).toBe("recheck");
+    const queued = [...reads, read({ id: 6, vault_document_id: 106, status: "queued", read_at: null })];
+    expect(r([conf("avg_monthly_deposits", 8_000_000)], { reads: queued }).cards[0]!.numbers[0]!.state.kind).toBe("confirmed");
   });
 });
 
@@ -268,28 +273,63 @@ describe("N4: flags across files after the numbers are confirmed", () => {
   });
 });
 
-// Task F1-10, M2 (EN731, remaining) and N4's way out: a corrected number whose reads cannot be rebuilt asks for a look in true words, never
-// "Changed"; every confirmed number carries its value and note so Confirm again can keep them
-describe("M2: a corrected number after Read again", () => {
+// Task F1-10, M2 and fix round 1 (EN745, I3, M5): a corrected number after Read again shows the corrected value and what the statements
+// give now, in words true for a read again and a statement only disposed of; every number with a confirmation carries its value and note
+describe("M2, I3, M5: a corrected number after Read again", () => {
   const corrected = conf("nsfs_90d", 2, "2026-11-03T15:00:00Z", { corrected: true, note: "One more on page 3" });
   // Read again on statement-aug: read 1 discarded, read 4 of the same file saved with the same period
   const again = [read({ status: "discarded", read_at: null, discarded_at: "2026-11-04T14:00:00Z" }), reads[1]!, reads[2]!, read({ id: 4, vault_document_id: 101, read_at: "2026-11-04T15:00:00Z" })];
   const now = [period({ read_id: 4 }), periods[1]!, periods[2]!];
   const at = (confirmations: ConfirmRow[], list = again, p = now) => review({ proposal: proposeFigures(p), periods: p, confirmations, reads: list, emails, first: "Dana", timeZone: "America/Chicago" });
 
-  test("the reads behind it cannot be rebuilt: Check it again, in words that are true, with the corrected value kept", () => {
+  test("the corrected value kept, the statements' number now beside it, in words that are true", () => {
     const nsf = at([corrected]).cards[2]!.numbers[0]!;
-    expect(nsf).toMatchObject({ value: "2", kept: { value: 2, note: "One more on page 3" }, state: { kind: "recheck", words: "A statement behind it was read again since it was corrected on Nov 3, 2026" } });
+    expect(nsf).toMatchObject({
+      value: "2",
+      proposed: 1,
+      kept: { value: 2, note: "One more on page 3" },
+      state: { kind: "recheck", words: "Statements read or removed since it was corrected on Nov 3, 2026", now: "1" },
+    });
     expect(at([corrected]).toCheck).toBe(6);
   });
-  test("while the new read waits, the same: never a confirmed number that may have changed", () => {
-    const waiting = [again[0]!, reads[1]!, reads[2]!, read({ id: 4, vault_document_id: 101, status: "queued", read_at: null })];
-    expect(at([corrected], waiting, [periods[1]!, periods[2]!]).cards[2]!.numbers[0]!.state.kind).toBe("recheck");
+  test("only disposed of, with no new read yet: the same true words, and no number from the statements now", () => {
+    const disposed = [again[0]!, reads[1]!, reads[2]!];
+    const nsf = review({ proposal: proposeFigures([]), periods: [], confirmations: [corrected], reads: disposed, emails, first: "Dana", timeZone: "America/Chicago" }).cards[2]!.numbers[0]!;
+    expect(nsf.state).toEqual({ kind: "recheck", words: "Statements read or removed since it was corrected on Nov 3, 2026", now: null });
+    expect(nsf.value).toBe("2");
   });
-  test("a number not corrected keeps comparing with its confirmed value: the same proposal after Read again stays confirmed", () => {
-    expect(at([conf("nsfs_90d", 1)]).cards[2]!.numbers[0]!.state.kind).toBe("confirmed");
+  test("every number with a confirmation carries its value and note; one with none carries nothing", () => {
     expect(at([conf("nsfs_90d", 1)]).cards[2]!.numbers[0]!.kept).toEqual({ value: 1, note: null });
     expect(at([]).cards[2]!.numbers[0]!.kept).toBeNull();
   });
-  test("its words pass the claims check", () => expect(claimProblems("A statement behind it was read again since it was corrected on Nov 3, 2026")).toEqual([]));
+  test("its words pass the claims check", () => {
+    for (const words of ["Statements read or removed since it was corrected on Nov 3, 2026", "The statements now give $86,400"]) expect(claimProblems(words)).toEqual([]);
+  });
+});
+
+// Task F1-10 fix round 1 (EN745, I2): Funding HQ's "numbers waiting" card and the deal page's Review read the same rows by one rule,
+// lane 1's figuresWaitingFrom: whatever HQ counts as waiting, the deal page counts as to check, so the two always agree
+describe("I2: Funding HQ and the deal page agree on the numbers waiting", () => {
+  const all6 = (at: string, over: Partial<ConfirmRow> = {}) =>
+    ["avg_monthly_deposits", "lowest_monthly_deposits", "avg_daily_balance", "nsfs_90d", "negative_days_90d", "positions"].map((key) => conf(key, 1, at, over));
+  const hq = (list: ReadRow[], confirmations: ConfirmRow[]) =>
+    figuresWaitingFrom(
+      list.filter((x) => x.status === "read" || x.status === "discarded").map((x) => ({ opportunity_id: 5, name: "Brightline", status: x.status, read_at: x.read_at, discarded_at: x.discarded_at })),
+      confirmations.map((c) => ({ opportunity_id: 5, confirmed_at: c.confirmed_at })),
+    )[0]?.waiting ?? 0;
+  const later = read({ id: 4, vault_document_id: 104, read_at: "2026-11-04T15:00:00Z" });
+  const cases: [string, ReadRow[], ConfirmRow[]][] = [
+    ["none confirmed", reads, []],
+    ["all six after the reads", reads, all6("2026-11-03T15:00:00Z")],
+    ["all six, then a later read that moves nothing", [...reads, later], all6("2026-11-03T15:00:00Z")],
+    ["all six corrected, then Read again", [read({ status: "discarded", read_at: null, discarded_at: "2026-11-04T14:00:00Z" }), reads[1]!, reads[2]!, later], all6("2026-11-03T15:00:00Z", { corrected: true })],
+    ["two after the newest read, four before it", [...reads, later], [...all6("2026-11-03T15:00:00Z").slice(2), ...all6("2026-11-05T15:00:00Z").slice(0, 2)]],
+    ["a read still waiting changes nothing", [...reads, read({ id: 6, vault_document_id: 106, status: "queued", read_at: null })], all6("2026-11-03T15:00:00Z")],
+  ];
+  test.each(cases)("%s", (_, list, confirmations) => {
+    const deal = r(confirmations, { reads: list });
+    expect(deal.toCheck).toBe(hq(list, confirmations));
+    // and every number waiting has something to press: the statements' number to Confirm, or the kept value to Confirm again
+    for (const n of deal.cards.flatMap((c) => c.numbers).filter((x) => x.state.kind !== "confirmed")) expect(n.proposed !== null || n.kept !== null, n.key).toBe(true);
+  });
 });
