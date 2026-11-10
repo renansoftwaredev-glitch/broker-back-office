@@ -19,6 +19,8 @@ const SLUG = "e2e-funding-apply";
 const DOMAIN = "apply.e2e.example";
 const APPLICANT = "dana.applyfield@example.com";
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-4"; // the ledger's design record: never staged
+const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
+const CERTIFICATION = "The facts above are true and complete to the best of my knowledge.";
 const CHECK_BODY = "If we can continue your application, a link is on its way. It can take a few minutes, and it may land in spam.";
 const SHARING = { title: "Share my application", body: "Send it, with my bank statements, to business lenders for this request. Trifecta names each lender to me first." };
 const SOFT_PULL = { title: "A soft credit check on me", body: "It does not change my credit score." };
@@ -32,6 +34,22 @@ async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
+async function shot10(page: Page, name: string) {
+  mkdirSync(SHOTS_10, { recursive: true });
+  await page.screenshot({ path: `${SHOTS_10}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+// Task F1-10 (C460): a page's words as one line, each label and value pair as "Label: Value" (as the text kept at sign words them)
+const words = (html: string) =>
+  html
+    .replace(/<\/dt>\s*<dd[^>]*>/g, ": ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ");
 async function open(browser: Browser, path: string, width = 1440, controls = true) {
   const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
   await page.goto(path);
@@ -310,7 +328,15 @@ test.describe.serial("the online application", () => {
     await expect(page.getByText("A second van")).toBeVisible();
     await page.getByText("What this means").click();
     await expect(page.locator("#sign-disclosure")).toContainText("You can have this application on paper instead of signing it electronically.");
+    // C460: the application's own words as its PDF prints them: owners and shares, the identity numbers as their last 4 only, and the
+    // certification, which also stands by the signature
+    const sign = page.locator('form[aria-labelledby="apply-step-title"]');
+    for (const line of ["Dana Applyfield (applicant): 80%", "SSN: on file, ending 6789", "EIN: on file, ending 6789", "Use of the money: A second van"]) await expect(sign).toContainText(line);
+    await expect(sign.locator("details").filter({ hasText: CERTIFICATION })).toHaveCount(1);
+    await expect(sign.locator(":scope > p", { hasText: CERTIFICATION })).toBeVisible();
+    expect(await sign.innerHTML()).not.toContain("123-45-6789");
     await checked(page, 390, "step-5");
+    await shot10(page, "step-5-document-390");
 
     // the same file at 1440: it opens on the step still to do (an ID to upload), then Continue and Back walk the steps
     const later = await open(browser, `/d/${token}`, 1440);
@@ -339,8 +365,23 @@ test.describe.serial("the online application", () => {
     await expect(page.getByText("Tick the box to agree to use electronic records and signatures for this application.")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await page.getByRole("checkbox", { name: "I agree to use electronic records and signatures for this application." }).check();
     const shown = await page.locator("#sign-disclosure li").allTextContents();
+    const signedPage = words(await sign.innerHTML()); // C460: what the page showed, Review answers and What this means open
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
+    // C460 (release condition): every line kept with the signature (the text View shows, C441) was on the page; nothing the page did not show
+    const [kept] = localQuery<{ lines: string[] }>(
+      `select to_json(t.lines) as lines from private.funding_application_texts t join public.signing_requests r on r.client_id = t.client_id and r.id = t.request_id
+       join public.contacts c on c.id = r.contact_id where r.client_id = ${clientId} and c.email = '${APPLICANT}' and r.status = 'signed'`,
+    );
+    expect(kept!.lines).toContain(CERTIFICATION);
+    for (const line of kept!.lines) expect(signedPage, line).toContain(line.replace(/\s+/g, " "));
+    // C441: What you signed's application card, View on that exact text
+    const application = page.getByRole("region", { name: "What you signed" }).getByRole("listitem").filter({ hasText: "Application" });
+    await application.locator("summary", { hasText: "View" }).click();
+    for (const line of [CERTIFICATION, "Business funding application", "SSN: on file, ending 6789", "I agree to use electronic records and signatures for this application."]) await expect(application).toContainText(line);
+    await expect(application).not.toContainText("Text version");
+    await axe(page);
+    await shot10(page, "signed-application-390");
     // C425, C448 (EN724): the lines the page showed are the ones signing recorded the consent to (their SHA-256), the email to ask included
     expect(shown.join(" ")).toContain(`email office@${DOMAIN}`);
     expect(localQuery(`select detail ->> 'disclosure_sha256' as sha from public.signing_events where client_id = ${clientId} and kind = 'consented'`)).toEqual([
@@ -399,6 +440,58 @@ test.describe.serial("the online application", () => {
          order by k.captured_at desc, k.id desc limit 1`,
       ),
     ).toEqual([{ status: "granted", source: "online application" }]);
+    await page.context().close();
+  });
+
+  // Task F1-10, C452 (EN710 N2): step 2 asks only its held boxes, so it sends null for a question it did not ask, and an opt-out made
+  // elsewhere while the page was open (here the unsubscribe link's revoked row) stands; before, step 2 stated page load's Yes again
+  test("C452: step 2 leaves a question it did not ask as it is, so an unsubscribe made while the page was open stands", async ({ browser, request }) => {
+    test.setTimeout(240_000); // a submit, the engine's tick, step 2 with its save; EN688 gates run under game load
+    const third = "sam.unsubscribed@example.com";
+    const start = await open(browser, `/apply/${SLUG}`, 390);
+    await fillStepOne(start, { first: "Sam", email: third });
+    await start.getByLabel(INTAKE_WORDS.texts).check();
+    await start.getByRole("button", { name: "Continue" }).click();
+    await expect(start).toHaveURL(new RegExp(`/apply/${SLUG}\\?sent=1$`), { timeout: PAGE_LOAD_MS });
+    await start.context().close();
+    for (let i = 0; i < 6 && !account.emails.some((e) => e.to.includes(third)); i += 1) {
+      expect((await request.post("/api/engine", { headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } })).status()).toBe(200);
+    }
+    const link = account.emails.find((e) => e.to.includes(third))!.text.match(/\/d\/([A-Za-z0-9_-]{43})/)![1]!;
+    const contact = `(select id from public.contacts where client_id = ${clientId} and email = '${third}')`;
+    // email marketing agreed on record before this visit (staff's consent card stands in): not held, so step 2 does not ask it
+    localQuery(`insert into public.consents (client_id, contact_id, channel, purpose, status, source, captured_at) select ${clientId}, ${contact}, 'email', 'marketing', 'granted', 'form', now() - interval '1 day' returning id`);
+
+    const page = await open(browser, `/d/${link}`, 390);
+    const sent: unknown[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && new URL(r.url()).pathname.endsWith("/preferences")) sent.push(r.postDataJSON());
+    });
+    const held = page.getByRole("group", { name: "You ticked these when you started" }).first();
+    await expect(held.getByRole("checkbox")).toHaveCount(1);
+    // while the page is open, the person unsubscribes from an email (its link writes the revoked row)
+    localQuery(`insert into public.consents (client_id, contact_id, channel, purpose, status, source, captured_at) select ${clientId}, ${contact}, 'email', 'marketing', 'revoked', 'unsubscribe_link', now() returning id`);
+    const cut = localQuery<{ cut: number }>(`select max(id)::int as cut from public.consents where client_id = ${clientId}`)[0]!.cut;
+    // step 2 unticks the texts box, so it saves the preferences before its answers
+    await held.getByRole("checkbox", { name: INTAKE_WORDS.texts }).uncheck();
+    const step = card(page);
+    await step.getByLabel("Legal business name").fill("Unsubscribed Deli LLC");
+    await step.getByLabel("Kind of business").selectOption("LLC");
+    await step.getByLabel("Industry", { exact: true }).fill("Deli");
+    await step.getByLabel("State", { exact: true }).selectOption("IL");
+    await step.getByLabel("Month", { exact: true }).selectOption("01");
+    await step.getByLabel("Year", { exact: true }).fill("2020");
+    await step.getByLabel("Average monthly sales").fill("$30,000");
+    await step.getByRole("radio", { name: "No" }).check();
+    await step.getByLabel("Personal credit score, roughly").selectOption("700-749");
+    await step.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    expect(sent).toEqual([{ emailMarketing: null, texts: false }]);
+    // the unsubscribe stands: no email marketing grant after it, and its row is still the newest
+    expect(localQuery(`select status from public.consents where client_id = ${clientId} and id > ${cut} and channel = 'email' and purpose = 'marketing'`)).toEqual([]);
+    expect(
+      localQuery(`select status from public.consents where contact_id = ${contact} and channel = 'email' and purpose = 'marketing' order by captured_at desc, id desc limit 1`),
+    ).toEqual([{ status: "revoked" }]);
     await page.context().close();
   });
 

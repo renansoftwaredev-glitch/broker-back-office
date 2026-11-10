@@ -12,7 +12,7 @@ import {
   PAGE_LOAD_MS, PDF, phase,
 } from "./helpers";
 import {
-  assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal,
+  assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, putOnPlan, seedDeal,
   seedFundingLenders, signedUp, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
 } from "./users";
 
@@ -68,6 +68,14 @@ async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
+// Task F1-10's screenshots, the same way
+const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10";
+async function shot10(page: Page, name: string) {
+  mkdirSync(SHOTS_10, { recursive: true });
+  await page.screenshot({ path: `${SHOTS_10}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+// the no-hub page's line (HQ_WORDS.noHub)
+const HQ_NO_HUB = "The route, the commissions and the lender scorecard come with the lender hub, which is not on this client's plan.";
 // "Nov 19, 2026": a calendar day as the page words it
 const dayText = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -627,5 +635,84 @@ test.describe.serial("Funding HQ", () => {
     await expect(page.getByRole("status").filter({ hasText: "Application started. It is tracked as a deal." })).toBeFocused();
     await expect(page.getByText("No program is open to you now. Programs says what each one still needs.")).toBeVisible();
     await expect(page.getByText(`Next lender to join: ${JOIN.lender}.`)).toHaveCount(0);
+  });
+
+  // Task F1-10 (§17.2 item 3): numbers waiting to be confirmed, from F1-3b's figuresWaiting: one card for the file that has waited longest,
+  // one action that opens that deal's Review. Statement rows are the vault grant's (G1): staff without it get no card. All processors
+  // keeps one owner's.
+  test("Needs you: the statement numbers waiting to be confirmed, one card, Review the numbers; vault holders only", async () => {
+    // the stalled file's statement, stored by staff and read by the reader, its six numbers not confirmed yet
+    const [document] = localQuery<{ id: number }>(
+      `insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+       select o.client_id, o.contact_id, o.id, 'bank_statement', 'statement-oct.pdf', 'application/pdf', 1000, 'stored', 'staff', o.client_id || '/e2e-hq-statement' from public.opportunities o where o.id = ${stalledId} returning id`,
+    );
+    const [read] = localQuery<{ id: number }>(
+      `insert into public.statement_reads (client_id, opportunity_id, vault_document_id, status, requested_by, file_sha256, page_count, pages_scanned, read_at)
+       values (${clientId}, ${stalledId}, ${document!.id}, 'read', '${userId(emails.owner)}', sha256(convert_to('e2e-hq', 'UTF8')), 2, '{1,2}', now() - interval '1 minute') returning id`,
+    );
+    localQuery(
+      `insert into public.statement_periods (client_id, read_id, opportunity_id, account_last4, period_start, period_end, deposits_cents, deposits_page, withdrawals_cents, withdrawals_page, balance_sum_cents, balance_days, balance_pages)
+       values (${clientId}, ${read!.id}, ${stalledId}, '1234', date_trunc('month', current_date - interval '1 month')::date, (date_trunc('month', current_date) - interval '1 day')::date, 4000000, 1, 3500000, 1, 30000000, 30, '{2}') returning id`,
+    );
+    const owner = await open("owner", hqPath());
+    const card = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Statement numbers" });
+    await expect(card).toContainText(STALLED);
+    await expect(card).toContainText(`6 numbers wait to be confirmed since ${dayText(today)}.`);
+    const review = card.getByRole("link", { name: /^Review the numbers/ });
+    await expect(review).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalledId}#phase-review`);
+    await axe(owner);
+    await shot10(owner, "hq-numbers-waiting-1440");
+    // the one action opens the deal at its Review
+    await review.click();
+    await expect(owner).toHaveURL(new RegExp(`/opportunities/${stalledId}#phase-review$`));
+    await expect(owner.locator("#phase-review")).toBeVisible();
+    // All processors: the file is Dave's, so S's view has no card and Dave's has it
+    await open("owner", `${hqPath()}?owner=${userId(emails.staff)}`);
+    await expect(owner.getByRole("region", { name: /^Needs you/ }).getByText("Statement numbers", { exact: true })).toHaveCount(0);
+    await open("owner", `${hqPath()}?owner=${userId(emails.owner)}`);
+    await expect(owner.getByRole("region", { name: /^Needs you/ }).getByText("Statement numbers", { exact: true })).toHaveCount(1);
+    // G1: staff without the vault grant read no statement row, so no card and nothing of it in the page or its payload
+    const staff = await open("staff", hqPath());
+    await expect(staff.getByRole("region", { name: /^Needs you/ })).toBeVisible();
+    await expect(staff.getByText("Statement numbers", { exact: true })).toHaveCount(0);
+    for (const body of [await staff.content(), await staff.evaluate(async (url) => (await fetch(url, { headers: { RSC: "1" } })).text(), hqPath())]) expect(body).not.toContain("Review the numbers");
+    // at 390 the card's action is a full-width 44 px button, and the page still fits
+    await owner.setViewportSize({ width: 390, height: 844 });
+    await open("owner", hqPath());
+    expect(await fits(owner)).toBe(true);
+    await shot10(owner, "hq-numbers-waiting-390");
+    await owner.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  // C458 (F1-9 re-review R1): Funding HQ without the lender hub, signed in as a member without the money grant: the funded tiles count files,
+  // the funded list has no Funded column, and no funded dollar reaches the HTML or the RSC payload (a money={true} mutant on the page dies)
+  test("without the lender hub, staff without the money grant: files counted, never a funded dollar in the page or its payload", async () => {
+    const [plan] = localQuery<{ plan_key: string | null; addons: string[]; ai_tier: string | null; internal: boolean }>(
+      `select plan_key, to_json(addons) as addons, ai_tier, internal from public.client_plans where client_id = ${clientId}`,
+    );
+    await putOnPlan(clientId, { plan_key: "starter", addons: [] }); // the lender hub off
+    try {
+      const staff = await open("staff", hqPath());
+      await expect(staff.getByText(HQ_NO_HUB)).toBeVisible();
+      const numbers = staff.getByRole("region", { name: "Numbers" });
+      await expect(numbers.getByRole("link", { name: /^Funded this year\b/ })).toContainText("1 file");
+      const funded = staff.getByRole("table", { name: "Files funded this year" });
+      await expect(funded.getByRole("row").filter({ hasText: DEAL })).toHaveCount(1);
+      await expect(funded.getByRole("columnheader", { name: "Funded", exact: true })).toHaveCount(0);
+      const flight = (page: Page) => page.evaluate(async (url) => (await fetch(url, { headers: { RSC: "1" } })).text(), hqPath());
+      for (const body of [await staff.content(), await flight(staff)]) {
+        expect(body).toContain(DEAL); // the fetch worked
+        for (const marker of ["$50,000", "$5,000", "Fees outstanding", "funded_cents"]) expect(body, marker).not.toContain(marker);
+      }
+      await axe(staff);
+      await shot10(staff, "hq-no-hub-staff-1440");
+      // Dave (positive control): the same page with the money grant shows the dollars
+      const owner = await open("owner", hqPath());
+      for (const body of [await owner.content(), await flight(owner)]) expect(body, "$50,000").toContain("$50,000");
+    } finally {
+      // the plan as it was (no row: none again)
+      if (plan) await putOnPlan(clientId, { plan_key: plan.plan_key as "starter" | null, addons: plan.addons, ai_tier: plan.ai_tier as "growth" | null, internal: plan.internal });
+      else localQuery(`delete from public.client_plans where client_id = ${clientId} returning client_id`);
+    }
   });
 });

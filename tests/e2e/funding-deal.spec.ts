@@ -27,6 +27,8 @@ const deals = { documents: 0, offers: 0, funded: 0, lost: 0, passed: 0, waiting:
 const review = { docs: [] as number[], unread: 0, extra: 0, live: 0 };
 let ownerId = "";
 let docsLink = 0; // the Documents deal's first link
+const lenderIds = { active: 0, third: 0 }; // Task F1-10: the two lenders the conditions come from
+const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
 // a stored bank statement (or contract) row of a deal: no file, as the reader's seeded reads need none
 const vaultRow = (dealId: number, cls: string, name: string) =>
   localQuery<{ id: number }>(
@@ -81,6 +83,7 @@ test.describe.serial("the funding deal page as a route", () => {
     today = localDate(new Date(), "America/Chicago");
     const { active } = await seedFundingLenders(clientId);
     const { third } = await seedSubmissionLenders(clientId);
+    Object.assign(lenderIds, { active, third });
     const contact = (id: number) =>
       localQuery<{ id: number }>(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${id} and c.id = o.contact_id returning c.id`);
 
@@ -587,7 +590,7 @@ test.describe.serial("the funding deal page as a route", () => {
     const conditions = phase(page, "Funded").getByRole("region", { name: "Conditions to fund" });
     await expect(conditions).toContainText("A voided business check");
     await expect(conditions).toContainText("Requested");
-    await expect(page.getByRole("region", { name: /^Missing · / }).getByRole("button", { name: "Ask Dana: A voided business check" })).toBeVisible(); // asked through its stip
+    await expect(page.getByRole("region", { name: /^Missing · / }).getByRole("button", { name: "Ask Dana for a voided business check" })).toBeVisible(); // asked through its stip (C464: one press)
     await noSideways(page);
     await axe(page);
     await shot(page, "closing-1440");
@@ -595,6 +598,72 @@ test.describe.serial("the funding deal page as a route", () => {
     await noSideways(page);
     await axe(page);
     await shot(page, "closing-390");
+  });
+
+  // Task F1-10: C463 (release condition) what the deal's vault holds counts as given on the deal page, as on the portal and at send; C464
+  // (release condition) the lenders' conditions not asked yet go in one press: one link and one email chain that counts the real items
+  test("C463: the vault's statements and ID count as given; C464: three lender conditions asked in one press, one link, one email chain", async () => {
+    test.setTimeout(120_000);
+    // C463: the Review deal's three statements, stored by staff and read, hold the bank statements; an ID staff store holds the photo ID
+    const page = await open("owner", deals.review);
+    const items = page.getByRole("region", { name: /^Missing · / }).getByRole("list", { name: "Missing items" });
+    await expect(items).toContainText("A photo ID for each owner");
+    await expect(items).not.toContainText("Business bank statements");
+    vaultRow(deals.review, "identity", "photo-id.pdf");
+    await page.reload();
+    await hydrated(page);
+    await expect(items).not.toContainText("A photo ID for each owner");
+    // the same for staff without the vault grant: item keys only, never a file
+    const staff = await open("staff", deals.review);
+    await expect(staff.getByRole("region", { name: /^Missing · / }).getByRole("list", { name: "Missing items" })).not.toContainText("Business bank statements");
+    expect(await staff.content()).not.toContain("photo-id.pdf");
+
+    // C464: Harbor asks for a voided check and a landlord letter, Third Lender for a letter on the March dip; none asked yet
+    const deal = await seedDeal(clientId, { name: "Brightline conditions", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    localQuery(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
+    const [harbor, other] = [lenderIds.active, lenderIds.third].map(
+      (lender) =>
+        localQuery<{ id: number }>(
+          `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lender}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
+        )[0]!.id,
+    );
+    const stips = localQuery<{ id: number }>(
+      `insert into public.submission_stips (client_id, submission_id, title, item_key, status) values
+         (${clientId}, ${harbor}, 'A voided business check', 'voided_check', 'requested'),
+         (${clientId}, ${harbor}, 'A letter from your landlord', 'landlord_letter', 'requested'),
+         (${clientId}, ${other}, 'Letter explaining the March dip', null, 'requested') returning id`,
+    ).map((s) => s.id);
+    await open("owner", deal);
+    const missing = page.getByRole("region", { name: /^Missing · / });
+    await expect(missing.getByRole("button", { name: /^Ask Dana: / })).toHaveCount(0); // no Ask per condition
+    await missing.getByRole("button", { name: "Ask Dana for these 3 lender items" }).click();
+    const dialog = page.getByRole("dialog", { name: "Ask Dana for these 3 lender items" });
+    await expect(dialog).toContainText("needs 3 more items");
+    const asked = dialog.getByRole("list", { name: "The items asked" }).getByRole("listitem");
+    await expect(asked).toHaveCount(3);
+    for (const title of ["A voided business check", "A letter from your landlord", "Letter explaining the March dip"]) await expect(dialog.getByRole("list", { name: "The items asked" })).toContainText(title);
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(page);
+    mkdirSync(SHOTS_10, { recursive: true });
+    await page.screenshot({ path: `${SHOTS_10}/deal-conditions-one-press-1440.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(missing.getByRole("status")).toContainText("Sent for 3 items. The email goes within the minute");
+    // one link holding the three, one approval: four messages (now and day 1, 3, 7) on that link, each counting the three
+    expect(
+      localQuery(`select count(*)::int as n from public.document_requests q join public.document_links l on l.id = q.link_id where l.opportunity_id = ${deal} and q.stip_id = any ('{${stips.join(",")}}')`),
+    ).toEqual([{ n: 3 }]);
+    expect(
+      localQuery(
+        `select count(*)::int as n, count(distinct link_id)::int as links, min(cardinality(item_keys))::int as keys, min(approval) as approval from public.client_messages where opportunity_id = ${deal} and template = 'stip_requested' and status = 'queued'`,
+      ),
+    ).toEqual([{ n: 4, links: 1, keys: 3, approval: "person" }]);
+    expect(localQuery(`select distinct status from public.submission_stips where id = any ('{${stips.join(",")}}')`)).toEqual([{ status: "asked_of_client" }]);
+    await expect(missing.getByRole("button", { name: /^Remind: / })).toHaveCount(3); // each asked on the link now
+    await open("owner", deal, 390);
+    await noSideways(page);
+    await axe(page);
+    await page.screenshot({ path: `${SHOTS_10}/deal-conditions-asked-390.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
   });
 
   // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header

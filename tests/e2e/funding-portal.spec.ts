@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS } from "./helpers";
@@ -23,6 +23,7 @@ const BAYVIEW = "Bayview Revenue Partners (Demo)";
 const PINECREST = "Pinecrest Funding (Demo)";
 const STATEMENTS = "Business bank statements, last 3 months, all pages";
 const SHOTS_B = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5b"; // the ledger's design record: never staged
+const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
 const today = () => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" }).format(new Date());
 let owner: Credentials;
 let clientId = 0;
@@ -38,6 +39,8 @@ async function open(browser: Browser, token: string, width = 1440) {
   return page;
 }
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+// Task F1-10: an offer card's figure by its label (the dd after the dt with exactly these words)
+const figure = (card: Locator, label: string) => card.locator("dt", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).locator("xpath=following-sibling::dd[1]");
 // §17.7: every action button in the page is at least 44 px tall on a phone
 async function phoneButtons(page: Page) {
   for (const button of await page.locator("main").getByRole("button").all()) expect((await button.boundingBox())!.height, await button.innerText()).toBeGreaterThanOrEqual(44);
@@ -282,7 +285,7 @@ test.describe.serial("the client's funding file", () => {
           await expect(main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "A photo ID for each owner" }) })).toContainText(LINK_COPY.receivedIt);
         }
         if (phase === "offers") {
-          for (const words of [LINK_COPY.reachesBank, "$58,800.00"]) await expect(main.getByRole("article", { name: HARBOR })).toContainText(words);
+          for (const words of [LINK_COPY.reachesBank, "$58,800"]) await expect(main.getByRole("article", { name: HARBOR })).toContainText(words);
           await expect(main.getByRole("article", { name: HARBOR })).toContainText(LINK_COPY.lenderAcceptance);
         }
         if (phase !== "documents") {
@@ -324,6 +327,85 @@ test.describe.serial("the client's funding file", () => {
     await narrow.context().close();
   });
 
+  // Task F1-10, C445, C462 (§13.2, §13.5, §17.6 R5): the offer cards show F1-2b's figures as the lender states them, each number over the
+  // lender's own words ("as stated"), money as "$58,800"; an offer that states only words keeps its words; no commission or money-grant
+  // figure reaches the page or its payload
+  test("the offer cards: each figure as the lender states it, a number over its own words; never a commission", async ({ browser }) => {
+    const link = await fileAt(browser, "offers");
+    for (const width of [1440, 390]) {
+      const page = await open(browser, link.token, width);
+      const harbor = page.locator("main").getByRole("article", { name: HARBOR });
+      const row = (label: string) => figure(harbor, label);
+      await expect(harbor).toContainText(`${LINK_COPY.reachesBank}$58,800`);
+      await expect(harbor).not.toContainText("$58,800.00");
+      await expect(row(LINK_COPY.figureFees)).toHaveText("$1,200as stated: Origination fee, 2% of the amount");
+      await expect(row(LINK_COPY.figureRate)).toHaveText("1.32as stated: 1.32 factor");
+      await expect(row(LINK_COPY.figureHoldback)).toHaveText("12%as stated: 12% of daily card sales");
+      await expect(row(LINK_COPY.figureTerm)).toHaveText("7 monthsas stated: About 7 months");
+      await expect(row(LINK_COPY.figurePayoff)).toHaveText("$8,400");
+      await expect(row(LINK_COPY.figureAprEstimate)).toHaveText("45.99%");
+      await expect(row(LINK_COPY.figureAmount)).toHaveText("$60,000");
+      // Pinecrest states only words: they stay as typed, and no APR row is made up
+      const pinecrest = page.locator("main").getByRole("article", { name: PINECREST });
+      await expect(figure(pinecrest, LINK_COPY.figureRate)).toHaveText("34.1% APR as stated");
+      await expect(pinecrest.locator("dt", { hasText: /^APR/ })).toHaveCount(0);
+      for (const body of [await page.content(), await page.evaluate(async (url) => (await fetch(url, { headers: { RSC: "1" } })).text(), `/d/${link.token}`)]) {
+        expect(body).toContain("Origination fee"); // the fetch worked
+        expect(body.toLowerCase()).not.toMatch(/commission|basis_amount|our fee/);
+      }
+      expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
+      expect(await fits(page)).toBe(true);
+      if (width === 390) await phoneButtons(page);
+      await axe(page);
+      await shot10(page, `offers-${width}`);
+      await page.context().close();
+    }
+  });
+
+  // Task F1-10, C440 (release condition): What you signed says when a permission stopped (authorization_in_force's rule), never shows it as
+  // in force; a permission given again after it stopped is its own card with no stop line
+  test("What you signed: a permission that stopped says so; given again, the new one does not", async ({ browser }) => {
+    const link = await fileAt(browser, "lenders");
+    const sharing = (page: Page) => page.getByRole("region", { name: LINK_COPY.signedTitle }).getByRole("listitem").filter({ hasText: LINK_TEXTS.data_sharing.title });
+    // granted: no stop line
+    let page = await open(browser, link.token, 1440);
+    await expect(sharing(page)).toHaveCount(1);
+    await expect(sharing(page)).not.toContainText("Stopped");
+    await page.context().close();
+    // staff stop sharing (a revocation naming the grant, as the consent card's Stop sharing writes it)
+    localQuery(
+      `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, status, revokes_id, captured_at, note)
+       select client_id, contact_id, opportunity_id, kind, 'revoked', id, now() - interval '2 hours', 'E2E stop' from public.authorizations
+       where contact_id = ${link.contactId} and kind = 'data_sharing' and status = 'granted' returning id`,
+    );
+    page = await open(browser, link.token, 1440);
+    await expect(sharing(page)).toContainText(`Stopped on ${today()}, ${new Date().getFullYear()}`);
+    await expect(page.getByRole("region", { name: LINK_COPY.signedTitle })).not.toContainText(/in force/i);
+    await sharing(page).locator("summary", { hasText: LINK_COPY.view }).click();
+    await expect(sharing(page)).toContainText(LINK_TEXTS.data_sharing.body); // the words agreed stay there to read
+    await shot10(page, "signed-stopped-1440");
+    await page.context().close();
+    // given again: a new box on the link, agreed through the link's own route
+    const [again] = localQuery<{ id: number }>(
+      `insert into public.document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
+       select r.client_id, r.link_id, 'authorization', 6, r.title, r.authorization_kind, r.text_id, r.scope from public.document_requests r
+       join public.document_links k on k.id = r.link_id where k.opportunity_id = ${link.dealId} and r.authorization_kind = 'data_sharing' and r.status = 'done' returning id`,
+    );
+    const context = await browser.newContext();
+    expect(await (await context.request.post(`/d/${link.token}/authorizations`, { data: { requestIds: [again!.id], accepted: true } })).json()).toEqual({ agreed: [again!.id], failed: [] });
+    await context.close();
+    for (const width of [1440, 390]) {
+      page = await open(browser, link.token, width);
+      await expect(sharing(page)).toHaveCount(2);
+      await expect(sharing(page).nth(0)).toContainText("Stopped on");
+      await expect(sharing(page).nth(1)).not.toContainText("Stopped");
+      expect(await fits(page)).toBe(true);
+      await axe(page);
+      await shot10(page, `signed-again-${width}`);
+      await page.context().close();
+    }
+  });
+
   // C444 (F1-5b re-review N1): a choice made on the page draws the sentence and the route again, with no reload (EN696 M1)
   test("choosing an offer on the page redraws the sentence and the route", async ({ browser }) => {
     const link = await fileAt(browser, "offers");
@@ -348,6 +430,11 @@ async function shotB(page: Page, name: string) {
   mkdirSync(SHOTS_B, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_B}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot10(page: Page, name: string) {
+  mkdirSync(SHOTS_10, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_10}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 
 // The specialist and the lenders, once per run: the spec's owner owns each file, the broker profile has a phone, an email, a privacy link and
@@ -419,9 +506,13 @@ async function fileAt(browser: Browser, phase: Phase) {
   }
   const pinecrest = submission(l[PINECREST]!, "offer");
   const [harborOffer, pinecrestOffer] = localQuery<{ id: number }>(
-    `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at) values
-      (${clientId}, ${deal}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', current_date + 6, now() - interval '1 day'),
-      (${clientId}, ${deal}, ${pinecrest}, 5000000, 4900000, 5798950, 111518, 'each week', 12, '34.1% APR as stated', current_date + 10, now() - interval '1 day') returning id`,
+    // Task F1-10 (C445): Harbor states F1-2b's figures as numbers too, beside its words; Pinecrest states words only
+    `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at,
+                                lender_fees_cents, fees_text, payoff_cents, factor_rate, apr_bp, apr_basis, holdback_bp, holdback_text, term_text) values
+      (${clientId}, ${deal}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', current_date + 6, now() - interval '1 day',
+       120000, 'Origination fee, 2% of the amount', 840000, 1.32, 4599, 'estimate', 1200, '12% of daily card sales', 'About 7 months'),
+      (${clientId}, ${deal}, ${pinecrest}, 5000000, 4900000, 5798950, 111518, 'each week', 12, '34.1% APR as stated', current_date + 10, now() - interval '1 day',
+       null, null, null, null, null, null, null, null, null) returning id`,
   );
   if (phase === "offers") {
     stage("decisions_in");
