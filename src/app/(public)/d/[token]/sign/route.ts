@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
-import { composeApplication } from "@/lib/funding/application-server";
+import { composeApplication, shownHash } from "@/lib/funding/application-server";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { caller, issueSigningHash, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
@@ -20,7 +20,13 @@ const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntr
 // the boxes the applicant ticks with the signature (§12): data sharing (the class grant), the soft credit check, and Trifecta's fee once
 // staff set it (FX-0's text); each is the link's own authorization request, recorded through link_authorize as the authorizations route does
 const BOXES = ["data_sharing", "credit_pull", "fee_terms"];
-const input = z.object({ requestIds: z.array(z.int().positive()).max(LINK_MAX_ITEMS), eRecords: z.unknown().optional(), name: z.string().max(1000) });
+// `shown` (C472): the hash of the lines the page showed (shownHash); optional until the page posts it (lane 2, F1-8), then checked
+const input = z.object({
+  requestIds: z.array(z.int().positive()).max(LINK_MAX_ITEMS),
+  eRecords: z.unknown().optional(),
+  name: z.string().max(1000),
+  shown: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
 
 // What the page is told for each refusal, in plain words (§20); the codes are the page's to word again if it likes.
 const WORDS: Record<string, string> = {
@@ -31,6 +37,7 @@ const WORDS: Record<string, string> = {
   BOXES: "Tick each box to sign and send. If a box is missing, open the page again.",
   CLOSED: "This application can no longer be signed here. Your funding specialist can help.",
   SIGNED: "You already signed this application.",
+  CHANGED: "This page changed. Reload it and check the application again.", // C472
 };
 const refuse = (error: string, status: number) => linkReply({ error, message: WORDS[error] ?? WORDS.RETRY }, status);
 
@@ -42,7 +49,8 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 // true, name }. The body cap and the link as the other /d/ routes; an Origin of another site is refused (the page's own posts send
 // "Origin: null" under its no-referrer policy, or none). Every check comes before any write, so a refusal changes nothing (no request, no
 // document, no token): the boxes, the e-records box (signing's own consent to the portal's own disclosure, PORTAL_DISCLOSURE_VERSION since
-// Task F1-2f's C448, the one e-records record), the name; then
+// Task F1-2f's C448, the one e-records record), the name; then (C472) the hash of the lines the page showed, when it posts one: the
+// application's and the disclosure's, built again here, or "This page changed"; then
 // link_application_sign without a document (hash first: an unsigned request of the same answers is reused, else the document is begun,
 // sealed and stored, then the request made, with no invite email). Then the exact text step 5 showed, kept with the request (Task F1-2f,
 // C441: link_application_text), then the permissions through link_authorize, a signer token the server
@@ -83,6 +91,9 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       throw caught;
     });
     if (!doc) return refuse("CLOSED", 409);
+    // C472: what the page showed is what is signed: the application's lines and the disclosure, built again here, before anything is written
+    const disclosure = await portalDisclosure(db, link.business);
+    if (parsed.data.shown !== undefined && parsed.data.shown !== shownHash(doc.text, disclosure.lines)) return refuse("CHANGED", 409);
     const sign = (documentId: number | null) =>
       db.rpc("link_application_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(doc.sha256), p_page_count: doc.pages });
     let answer = await sign(null);
@@ -99,7 +110,6 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
 
     // C441: the exact text step 5 showed, kept for this request before any permission, consent or signature, so none stands without it;
     // fix round 1 (M1): every sign box the page shows, a box agreed on an earlier try (its permission recorded before a later step failed) too
-    const disclosure = await portalDisclosure(db, link.business);
     const lines = signedApplicationText(
       doc.text,
       boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, scope: describeScope(b.scope, b.authorization_kind) }] : [])),

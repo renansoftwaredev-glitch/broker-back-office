@@ -44,3 +44,12 @@ export async function composeApplication(
   const { bytes, pages } = await applicationPdf(answers, business);
   return { bytes, sha256: createHash("sha256").update(bytes).digest("hex"), pages, text: applicationText(answers, business) };
 }
+
+/**
+ * C472 (Task F1-2h; task-f1-10-review.md M1): one hex SHA-256 of the lines the portal's step 5 shows, the application's (composeApplication's
+ * `text`) and the disclosure's (portalDisclosure's `lines`), as JSON so no line can move between the lists or split unseen. The page posts
+ * it with the signature; the sign route builds both again and refuses when its own hash differs.
+ */
+export function shownHash(document: string[], disclosure: string[]): string {
+  return createHash("sha256").update(JSON.stringify([document, disclosure])).digest("hex");
+}
