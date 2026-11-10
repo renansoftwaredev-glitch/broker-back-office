@@ -252,7 +252,7 @@ test("C472: a shown hash that is not what the route builds now is refused in pla
   expect(fake.all("rpc.link_application_sign")).toEqual([]);
   expect(writes()).toEqual([]);
 
-  const db = scopedDb(fake.client(), 7);
+  const db = scopedDb(fake.client() as unknown as Parameters<typeof scopedDb>[0], 7);
   const shown = shownHash((await composeApplication(db, 13, "Trifecta Funding")).text, (await portalDisclosure(db, "Trifecta Funding")).lines);
   expect(shown).toMatch(/^[0-9a-f]{64}$/);
   fake.calls = [];
