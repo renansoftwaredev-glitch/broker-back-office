@@ -4,6 +4,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { CERTIFICATION } from "../../src/lib/funding/application-pdf";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { newLinkToken } from "../../src/lib/proposals/token";
+import { describeScope } from "../../src/lib/vault/link-text";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { addMemberToAgency, deleteUserByEmail, enrollTotp } from "./users";
 
@@ -249,6 +250,18 @@ test.describe("the funding demo, screen by screen", () => {
       const application = p.getByRole("region", { name: "What you signed" }).getByRole("listitem").filter({ has: p.getByText("Application", { exact: true }) });
       await application.locator("summary", { hasText: "View" }).click();
       for (const line of [CERTIFICATION, "Bell & Daughters Bakery LLC (Demo)", "Use of the money: A second oven and a walk-in cooler"]) await expect(application).toContainText(line);
+      // Task F1-11 part B (C479): the kept text has each permission's scope in words, as the sign route keeps it (describeScope)
+      const boxes = localQuery<{ scope: unknown; kind: string }>(
+        `select r.scope, r.authorization_kind as kind from public.document_requests r join public.document_links l on l.id = r.link_id
+         where l.opportunity_id = ${deal("Bell & Daughters Bakery").id} and l.source = 'online_application' and r.kind = 'authorization' order by r.position`,
+      );
+      const scoped = boxes.flatMap((b) => {
+        const said = describeScope(b.scope, b.kind);
+        expect(said, b.kind).not.toBeNull();
+        return [...said!.details, ...said!.figures].map((line) => `${line.label}: ${line.value}`);
+      });
+      expect(scoped.length).toBeGreaterThan(0);
+      for (const line of scoped) await expect(application).toContainText(line);
     });
     await page.context().close();
   });

@@ -9,7 +9,7 @@ import type { WantedItem } from "@/lib/funding/missing";
 // stops, and the application's one record (C433) with the staff request a portal sign left live (C428). The client is in Chicago.
 
 const item = (over: Partial<WantedItem>): WantedItem => ({ key: "bank_statements", stipId: null, title: "Business bank statements", phase: "application", askedBy: [null], state: "not_asked", dueOn: null, ...over });
-const req = (over: Partial<BandRequest>): BandRequest => ({ itemKey: "bank_statements", stipId: null, status: "needed", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, ...over });
+const req = (over: Partial<BandRequest>): BandRequest => ({ itemKey: "bank_statements", stipId: null, status: "needed", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, open: true, ...over });
 const band = (missing: WantedItem[], over: Partial<Parameters<typeof missingBand>[0]> = {}) =>
   missingBand({ first: "Dana", missing, requests: [], stips: [], timeZone: "America/Chicago", canAsk: true, ...over });
 
@@ -61,12 +61,13 @@ describe("what Ask and Remind send (§15.2)", () => {
     expect(band([item({ key: "articles", title: "Articles" })])!.cards[0]!.ask).toBeNull();
   });
   test("asked: Remind, the stip email for a lender's condition, else the documents email", () => {
-    expect(band([item({ state: "asked" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "documents_missing", key: "bank_statements" });
-    expect(band([item({ key: "other", stipId: 9, state: "replace" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "stip_requested", key: "other" });
+    expect(band([item({ state: "asked" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "documents_missing", key: "bank_statements", values: {} });
+    expect(band([item({ key: "other", stipId: 9, state: "replace" })])!.cards[0]!.ask).toEqual({ kind: "remind", template: "stip_requested", key: "other", values: {} });
     expect(band([item({ key: "voided_check", state: "asked" })], { stips: [{ id: 5, itemKey: "voided_check", status: "asked_of_client" }] })!.cards[0]!.ask).toEqual({
       kind: "remind",
       template: "stip_requested",
       key: "voided_check",
+      values: {},
     });
   });
   test("nobody to ask (no contact, or no lender hub): no button", () => {
@@ -101,7 +102,116 @@ describe("a lender's condition behind a catalogue request (C480)", () => {
       kind: "remind",
       template: "documents_missing",
       key: "voided_check",
+      values: {},
     }));
+});
+
+// Task F1-11 part B (C480's rest, F1-2j's review M2): Remind's template is the kind of the key's request still open on the link, key by key,
+// as client_message_approve now sends it (F1-2j fix round 2): the stip email while a lender's request of the key waits there, else the
+// documents email while a catalogue request of it waits there. The Send dialog previews the email the send fills (approvedState over
+// client_message_link_items): the documents email counts the key's requests on the open link, the stip email names the open conditions
+describe("Remind's email is the one that goes (C480, F1-2j review M2)", () => {
+  const owner = item({ key: "owner_id", title: "A photo ID for each owner", askedBy: [null, "Harbor"], state: "asked" });
+  const harbor = { id: 7, itemKey: "owner_id", status: "requested", title: "A photo ID", lender: "Harbor" };
+  const one = req({ itemKey: "owner_id", status: "accepted" }); // owner 1 of 2's photo ID, accepted on the link
+  const two = req({ itemKey: "owner_id" }); // "Photo ID, owner 2 of 2", open on the same link
+  const remind = (over: Partial<Parameters<typeof missingBand>[0]>) => band([owner], over)!.cards[0]!.ask;
+
+  test("co-owner before the press: Harbor's condition is not on the link, so the documents email, 1 of the link's 2 photo IDs", () =>
+    expect(remind({ requests: [one, two], stips: [harbor] })).toEqual({ kind: "remind", template: "documents_missing", key: "owner_id", values: { missing: "1", total: "2" } }));
+
+  test("after the press the condition waits on the link as its own request: the stip email, naming the condition", () =>
+    expect(remind({ requests: [one, two, req({ itemKey: "owner_id", stipId: 7 })], stips: [{ ...harbor, status: "asked_of_client" }] })).toEqual({
+      kind: "remind",
+      template: "stip_requested",
+      key: "owner_id",
+      values: { stip: "A photo ID", count: "1" },
+    }));
+
+  test("a lender's request whose file was sent in no longer waits: the documents email, which counts it as given", () => {
+    for (const status of ["received", "sent_to_lender"]) {
+      expect(remind({ requests: [one, two, req({ itemKey: "owner_id", stipId: 7 })], stips: [{ ...harbor, status }] }), status).toEqual({
+        kind: "remind",
+        template: "documents_missing",
+        key: "owner_id",
+        values: { missing: "1", total: "3" },
+      });
+    }
+  });
+
+  test("only the open link's requests are the email's; an ended submission's request is not listed", () => {
+    expect(remind({ requests: [{ ...one, open: false }, two], stips: [harbor] })).toMatchObject({ template: "documents_missing", values: { missing: "1", total: "1" } });
+    const ended = { ...harbor, status: "asked_of_client", ended: true };
+    expect(remind({ requests: [one, two, req({ itemKey: "owner_id", stipId: 7 })], stips: [ended] })).toMatchObject({ template: "documents_missing", values: { missing: "1", total: "2" } });
+  });
+
+  test("two lenders' conditions sharing one request (C474) are one line of the stip email", () => {
+    const stips = [{ ...harbor, status: "asked_of_client" }, { id: 8, itemKey: "owner_id", status: "asked_of_client", title: "Owner's photo ID", lender: "Bayview" }];
+    expect(remind({ requests: [two, req({ itemKey: "owner_id", stipId: 7 })], stips })).toMatchObject({ template: "stip_requested", values: { stip: "A photo ID", count: "1" } });
+  });
+
+  test("a lender's title-only item: the stip email names every open title-only item on the link (M8)", () => {
+    const letter = item({ key: "other", stipId: 9, title: "Letter", askedBy: ["Bayview"], state: "asked" });
+    const stips = [{ id: 8, itemKey: null, status: "asked_of_client", title: "Lease" }, { id: 9, itemKey: null, status: "asked_of_client", title: "Letter" }];
+    const requests = [req({ itemKey: "other", stipId: 8 }), req({ itemKey: "other", stipId: 9 })];
+    expect(band([letter], { requests, stips })!.cards[0]!.ask).toEqual({ kind: "remind", template: "stip_requested", key: "other", values: { stip: "Lease, Letter", count: "2" } });
+  });
+
+  test("a catalogue item: the documents email, counting its requests on the link", () =>
+    expect(band([item({ state: "replace" })], { requests: [req({ status: "replace" })] })!.cards[0]!.ask).toEqual({
+      kind: "remind",
+      template: "documents_missing",
+      key: "bank_statements",
+      values: { missing: "1", total: "1" },
+    }));
+});
+
+// Task F1-11 part B (F1-11's review M1, M3): the co-owner card no longer says the lender was asked while its condition is not on the link;
+// and a condition asked on a link that has since closed, behind a catalogue request that makes the item read asked, is asked again. Tested
+// by key, not by condition: C474's shared request carries only its first condition's id
+describe("the card says which lender's ask is not on the link (M1), and a dead link's is asked again (M3)", () => {
+  const owner = item({ key: "owner_id", title: "A photo ID for each owner", askedBy: [null, "Harbor"], state: "asked" });
+  const harbor = { id: 7, itemKey: "owner_id", status: "requested", title: "A photo ID", lender: "Harbor" };
+  const requests = [req({ itemKey: "owner_id", status: "accepted" }), req({ itemKey: "owner_id" })];
+  const ASKED = "Asked on Dana's link Nov 4, 2026";
+
+  test("M1: Harbor's condition still Requested: asked for the application, not asked yet for Harbor", () => {
+    expect(band([owner], { requests, stips: [harbor] })!.cards[0]!.line).toBe(`${ASKED} · for the application · not asked yet for Harbor`);
+    // with nobody to ask (no contact, no lender hub) the words are the same: they say what is on the link, not what can be pressed
+    expect(band([owner], { requests, stips: [harbor], canAsk: false })!.cards[0]!.line).toBe(`${ASKED} · for the application · not asked yet for Harbor`);
+  });
+
+  test("M1: once the condition waits on the link, the line names Harbor as asked", () =>
+    expect(band([owner], { requests: [...requests, req({ itemKey: "owner_id", stipId: 7 })], stips: [{ ...harbor, status: "asked_of_client" }] })!.cards[0]!.line).toBe(
+      `${ASKED} · for the application and Harbor`,
+    ));
+
+  test("M3: asked on a link no longer open (its request is not read), behind owner 2 of 2: in the press again, and the card says where", () => {
+    const out = band([owner], { requests, stips: [{ ...harbor, status: "asked_of_client" }] })!;
+    expect(out.askAll).toEqual({ documents: [], stips: [{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }] });
+    expect(out.cards[0]!.line).toBe(`${ASKED} · for the application · asked for Harbor on a link that is no longer open`);
+    expect(out.cards[0]!.ask).toMatchObject({ kind: "remind", template: "documents_missing" });
+  });
+
+  test("M3: by key: a condition that joined another's open request (C474) is on the link, so it is not asked twice", () => {
+    const stips = [{ ...harbor, status: "asked_of_client" }, { id: 8, itemKey: "owner_id", status: "asked_of_client", title: "Owner's photo ID", lender: "Bayview" }];
+    const out = band([{ ...owner, askedBy: [null, "Harbor", "Bayview"] }], { requests: [...requests, req({ itemKey: "owner_id", stipId: 7 })], stips })!;
+    expect(out.askAll).toBeNull();
+    expect(out.cards[0]!.line).toBe(`${ASKED} · for the application, Harbor and Bayview`);
+  });
+
+  test("M1, M3: one lender not asked yet and another asked on a dead link, each named once", () => {
+    const stips = [harbor, { id: 8, itemKey: "owner_id", status: "asked_of_client", title: "Owner's photo ID", lender: "Bayview" }];
+    const out = band([{ ...owner, askedBy: [null, "Harbor", "Bayview"] }], { requests, stips })!;
+    expect(out.cards[0]!.line).toBe(`${ASKED} · for the application · not asked yet for Harbor · asked for Bayview on a link that is no longer open`);
+    expect(out.askAll!.stips).toEqual([{ ids: [7, 8], key: "owner_id", title: "A photo ID for each owner" }]);
+  });
+
+  test("the words pass the claims check", () => {
+    for (const line of [band([owner], { requests, stips: [harbor] })!.cards[0]!.line, band([owner], { requests, stips: [{ ...harbor, status: "asked_of_client" }] })!.cards[0]!.line]) {
+      expect(claimProblems(line)).toEqual([]);
+    }
+  });
 });
 
 describe("Cancel reminders: the approvals still waiting", () => {
@@ -210,6 +320,8 @@ describe("the requests the band reads (I2)", () => {
       { state: "off", document_requests: [q("accepted"), q("needed", "ein_letter"), q("received", "tax_return")] },
       { state: "expired", document_requests: [q("needed", "operating_agreement"), q("done", "details"), q("replace", "voided_check")] },
     ];
+    // Task F1-11 part B (C480): whether each is on a link still open, for the email Remind previews
+    expect(bandRequests(links).map((r) => r.open)).toEqual([true, true, false, false, false]);
     expect(bandRequests(links).map((r) => [r.itemKey, r.status])).toEqual([
       ["articles", "needed"],
       ["owner_id", "replace"],

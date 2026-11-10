@@ -217,11 +217,23 @@ describe("step 5, Review and sign: a page to sign", () => {
   // Task F1-11 (C478, lane 2's line; F1-8's review, the C472 note): a permission box added after the page loaded answers 409 BOXES, so the
   // page loads its lines again as it does on CHANGED, and the new box is shown, unticked, before Sign and send can go through
   test("C478: BOXES and CHANGED load the page's lines again; every other refusal leaves them, each in the page's words", () => {
-    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxes, field: null, reload: true });
+    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxAdded, field: null, reload: true });
     expect(signRefusal("CHANGED", "x")).toEqual({ words: LINK_COPY.signChanged, field: null, reload: true });
     expect(signRefusal("NAME", "x")).toEqual({ words: LINK_COPY.signName, field: "sign-name", reload: false });
     expect(signRefusal("E_RECORDS", "x")).toEqual({ words: LINK_COPY.signERecords, field: "sign-erecords", reload: false });
     for (const code of ["invalid", "CLOSED", "SIGNED"]) expect(signRefusal(code, "x"), code).toMatchObject({ field: null, reload: false });
     expect(signRefusal(undefined, "We could not sign it. Try again.")).toEqual({ words: "We could not sign it. Try again.", field: null, reload: false });
+  });
+
+  // Task F1-11 part B (F1-11's review M2, WCAG 3.3.1): the page loads the added box by itself, so no word asks the applicant to open the page
+  // again (that would lose the typed name and the ticks); a BOXES refusal says a box was added and to tick it. The box itself gets focus and
+  // aria-invalid once the page has loaded it (the funding-apply e2e)
+  test("M2: the box words never say to open the page again; BOXES says a box was added", () => {
+    expect(LINK_COPY.signBoxes).toBe("Tick each box to sign and send.");
+    expect(LINK_COPY.signBoxAdded).toBe("A box was added to this page. Read it and tick it, then sign.");
+    expect(signRefusal("invalid", "x").words).toBe(LINK_COPY.signBoxes);
+    for (const words of Object.values(LINK_COPY)) expect(words.toLowerCase(), words).not.toContain("open the page again");
+    expect(claimProblems(LINK_COPY.signBoxes)).toEqual([]);
+    expect(claimProblems(LINK_COPY.signBoxAdded)).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { clientCopyProblem } from "@/lib/automation/content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
@@ -1355,5 +1356,39 @@ describe("demoReadiness", () => {
       for (const t of later.tests) if (t.checkedUntil) expect(Date.parse(t.checkedUntil)).toBeLessThanOrEqual(iso.getTime());
       for (const o of later.observations) expect(Date.parse(o.seen_at)).toBeLessThan(iso.getTime());
     }
+  });
+});
+
+// Task F1-11 part B: what scripts/seed-demo.ts does with the plan, read from its source (it writes to a database, so no unit runs it).
+// C479: the signed application's kept text is built by the sign route's own pure builder, each box with its scope in words, never a copy of
+// it; the server-only link.ts is not imported (tsx would throw). F1-11's review M6 (C483): the history file's close and its move to Funded
+// are written at the plan's fundedAt (11:00 on the funding day, never after now), never at a fixed hour.
+describe("the seed's use of the plan and the signed text (C479, C483 / M6)", () => {
+  const seed = readFileSync("scripts/seed-demo.ts", "utf8");
+  const between = (from: string, to: string) => {
+    const start = seed.indexOf(from);
+    const end = seed.indexOf(to, start);
+    expect(start, from).toBeGreaterThan(-1);
+    expect(end, to).toBeGreaterThan(start);
+    return seed.slice(start, end);
+  };
+
+  test("C479: the kept text is signedApplicationText's, each box built with describeScope(scope, kind), from the pure module", () => {
+    expect(seed).toMatch(/import \{ describeScope, signedApplicationText \} from "@\/lib\/vault\/link-text";/);
+    expect(seed).not.toMatch(/from "@\/lib\/vault\/link";/);
+    const sign = between('"read the application\'s permissions"', '"keep the signed application\'s text"');
+    expect(sign).toMatch(/signedApplicationText\(/);
+    expect(sign).toMatch(/scope: describeScope\(b\.scope, b\.authorization_kind\)/);
+    // no copy of the builder: the e-records words, What this means and the small print come from it alone
+    expect(sign).not.toMatch(/LINK_COPY\.(eRecords|eRecordsMore|smallPrint)/);
+    expect(between("async function apply(", '"read the application\'s permissions"')).toMatch(/select\("id, kind, authorization_kind, scope, authorization_texts\(title, body\)"\)/);
+  });
+
+  test("M6: the history file's close and its move to Funded are both written at h.fundedAt, and nothing in the seed sets a fixed hour", () => {
+    const funded = between('"deal_mark_funded"', '"find the commission"');
+    expect(funded).toMatch(/set closed_at = \$\{sqlText\(h\.fundedAt\)\}::timestamptz/);
+    expect(funded).toMatch(/set created_at = \$\{sqlText\(h\.fundedAt\)\}::timestamptz/);
+    expect(funded.match(/closed_at =|created_at =/g)).toHaveLength(2);
+    expect(seed).not.toMatch(/T\d\d:\d\d:\d\d(\.\d+)?Z['"`]?\)?::timestamptz/);
   });
 });

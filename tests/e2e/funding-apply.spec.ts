@@ -401,8 +401,12 @@ test.describe.serial("the online application", () => {
     const fee = page.getByRole("checkbox", { name: feeText()[0]!.title, exact: true });
     await expect(fee).toHaveCount(0); // not on the page as loaded
     await page.getByRole("button", { name: "Sign and send" }).click();
-    await expect(page.locator("#sign-status")).toHaveText(LINK_COPY.signBoxes, { timeout: PAGE_LOAD_MS });
+    await expect(page.locator("#sign-status")).toHaveText(LINK_COPY.signBoxAdded, { timeout: PAGE_LOAD_MS });
     await expect(fee).not.toBeChecked({ timeout: PAGE_LOAD_MS }); // shown now, unticked
+    // F1-11's review M2 (WCAG 3.3.1): the added box is the one marked and focused, so the refusal points to it; the ticks and name stay
+    await expect(fee).toBeFocused();
+    await expect(fee).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByLabel(LINK_COPY.signature)).toHaveValue("Dana Applyfield");
     await expect(sign).toContainText(`${LINK_COPY.scopeFee}3% ${LINK_COPY.feeOfFunded}, ${LINK_COPY.feeAfterFunding}`);
     await expect(page.getByRole("button", { name: "Sign and send" })).toBeEnabled();
     await axe(page);

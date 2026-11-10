@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { offerView } from "@/lib/funding/offers";
-import { type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, offerRows, receivedLine, signedCards, statementsLine, stillAsked } from "@/lib/funding/portal";
+import { feeLine, type FileInput, fileSummary, hoursLine, neededGroups, nothingAsked, offerRows, receivedLine, signedCards, statementsLine, stillAsked } from "@/lib/funding/portal";
 
 // The portal's pure pieces (Task F1-5a, funding spec §13.2): whether a link asks the client anything, and the closing line's count.
 
@@ -464,5 +464,62 @@ describe("signedCards: What you signed (C440, C441)", () => {
     expect(LINK_COPY.signedStopped).toBe("Stopped on {date}");
     expect(claimProblems(LINK_COPY.signedStopped)).toEqual([]);
     expect(LINK_COPY.signedStopped.toLowerCase()).not.toContain("in force");
+  });
+});
+
+// Task F1-11 part B, C477 (release condition; §13.2, §13.5, EN762): each offer card's fee line, from portalView's offerFees. Billed: "Our
+// fee, as you agreed on {date}: ..." with the terms the client agreed, and "about $X if $Y is funded" only for a rate of the amount funded
+// on an offer that states its amount; a rate of what is paid out has no number to work it out on, and a flat fee is its own figure. Not
+// billed: "No fee" with its reason in the client's words, never the staff's NO_FEE_TEXT, never a commission. The client is in Chicago.
+describe("feeLine: the fee on an offer card (C477)", () => {
+  const TZ = "America/Chicago";
+  const agreedAt = "2026-10-30T16:00:00Z";
+  const billed = (terms: Partial<{ cents: number | null; bp: number | null; basis: "funded_amount" | "net_disbursed" | null }>, amountCents: number | null = 6_000_000) =>
+    ({ offerId: 1, amountCents, billed: true as const, terms: { cents: null, bp: null, basis: null, agreedAt, ...terms } });
+  const none = (reason: "never_submitted" | "sba" | "card_product" | "lender_bars_fee" | "no_fee_agreed") => ({ offerId: 1, amountCents: 6_000_000, billed: false as const, reason });
+
+  test("a rate of the amount funded: the terms, the day agreed, and the fee worked out on the offer's amount (§13.2's example)", () =>
+    expect(feeLine(billed({ bp: 300, basis: "funded_amount" }), TZ)).toBe(
+      "Our fee, as you agreed on Oct 30, 2026: 3% of the amount funded, about $1,800 if $60,000 is funded, billed after your funds arrive.",
+    ));
+
+  test("the worked fee rounds half up as the fee line does; an offer that states no amount gives the rate alone", () => {
+    expect(feeLine(billed({ bp: 250, basis: "funded_amount" }, 4_550_020), TZ)).toContain("2.5% of the amount funded, about $1,137.51 if $45,500.20 is funded,"); // $1,137.505 up
+    expect(feeLine(billed({ bp: 300, basis: "funded_amount" }, null), TZ)).toBe("Our fee, as you agreed on Oct 30, 2026: 3% of the amount funded, billed after your funds arrive.");
+  });
+
+  test("a rate of what is paid out (EN762): the rate and its basis in the words the client agreed to, no worked figure", () => {
+    const line = feeLine(billed({ bp: 250, basis: "net_disbursed" }), TZ)!;
+    expect(line).toBe(`Our fee, as you agreed on Oct 30, 2026: 2.5% ${LINK_COPY.feeOfNet}, billed after your funds arrive.`);
+    expect(line).not.toMatch(/about|\$/);
+  });
+
+  test("a flat fee is its own figure, with no 'about'", () =>
+    expect(feeLine(billed({ cents: 150_000 }), TZ)).toBe("Our fee, as you agreed on Oct 30, 2026: $1,500, billed after your funds arrive."));
+
+  test("the day agreed is the client's own: late evening in Chicago is still that day", () =>
+    expect(feeLine({ ...billed({ cents: 150_000 }), terms: { cents: 150_000, bp: null, basis: null, agreedAt: "2026-10-31T03:30:00Z" } }, TZ)).toContain("agreed on Oct 30, 2026:"));
+
+  test("not billed: 'No fee' with its reason in the client's words, never the staff's wording", () => {
+    expect(feeLine(none("no_fee_agreed"), TZ)).toBe("No fee from us on this offer: you have not agreed to a fee.");
+    expect(feeLine(none("sba"), TZ)).toBe("No fee from us on this offer: it is SBA financing.");
+    expect(feeLine(none("card_product"), TZ)).toBe("No fee from us on this offer: it is a credit card.");
+    expect(feeLine(none("lender_bars_fee"), TZ)).toBe("No fee from us on this offer: we charge no fee on this lender's offers.");
+    expect(feeLine(none("never_submitted"), TZ)).toBe("No fee from us on this offer.");
+  });
+
+  test("no entry for the offer: no line (nothing is said that the records do not hold)", () => expect(feeLine(undefined, TZ)).toBeNull());
+
+  test("every line passes the claims check and never names a commission, a fee line or a lender's agreement", () => {
+    const lines = [
+      feeLine(billed({ bp: 300, basis: "funded_amount" }), TZ),
+      feeLine(billed({ bp: 250, basis: "net_disbursed" }), TZ),
+      feeLine(billed({ cents: 150_000 }), TZ),
+      ...(["never_submitted", "sba", "card_product", "lender_bars_fee", "no_fee_agreed"] as const).map((r) => feeLine(none(r), TZ)),
+    ];
+    for (const line of lines) {
+      expect(claimProblems(line!), line!).toEqual([]);
+      expect(line!.toLowerCase(), line!).not.toMatch(/commission|fee line|agreement|points?\b/);
+    }
   });
 });

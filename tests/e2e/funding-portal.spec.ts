@@ -4,7 +4,7 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS } from "./helpers";
-import { createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, signedUp } from "./users";
+import { createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, seedFeeConsent, signedUp } from "./users";
 
 // The client's funding file at /d/<token> (Task F1-5a, funding spec §13.2, §13.6, §17.7): a link with nothing asked, the footer with the
 // broker footer line, Email and text preferences (link_preferences_set as built) and Close my file. Each in a fresh context with no login,
@@ -26,6 +26,7 @@ const STATEMENTS = "Business bank statements, last 3 months, all pages";
 const SHOTS_B = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-5b"; // the ledger's design record: never staged
 const SHOTS_10 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-10"; // Task F1-10's: never staged
 const SHOTS_8 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-8"; // Task F1-8's: never staged
+const SHOTS_11 = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-11"; // Task F1-11's: never staged
 const today = () => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" }).format(new Date());
 let owner: Credentials;
 let clientId = 0;
@@ -364,6 +365,55 @@ test.describe.serial("the client's funding file", () => {
     }
   });
 
+  // Task F1-11 part B, C477 (release condition; §13.2, §13.5, EN762): each offer card says our fee, from portalView's offerFees. With no fee
+  // agreed: "No fee" and why. With 3% of the amount funded agreed: the terms, the day agreed and the fee worked out on that offer's amount;
+  // an SBA offer beside it has no fee, and says why. With a rate of what is paid out: the rate and its basis, no worked figure. Never a
+  // commission or the staff's own wording, in the page or its payload
+  test("C477: each offer card says our fee as agreed, or no fee and why; never a commission", async ({ browser }) => {
+    test.setTimeout(120_000);
+    const card = (page: Page, lender: string) => page.locator("main").getByRole("article", { name: lender });
+    const agreedOn = (dealId: number) => {
+      const [row] = localQuery<{ at: string }>(`select captured_at as at from public.authorizations where opportunity_id = ${dealId} and kind = 'fee_terms' order by id desc limit 1`);
+      return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" }).format(new Date(row!.at));
+    };
+    const noStaffWords = async (page: Page, token: string) => {
+      for (const body of [await page.content(), await page.evaluate(async (url) => (await fetch(url, { headers: { RSC: "1" } })).text(), `/d/${token}`)]) {
+        expect(body).toContain("No fee from us on this offer"); // the fetch worked
+        expect(body.toLowerCase()).not.toMatch(/commission|fee line|basis_amount|lender_bars_fee|extra_client_fee/);
+      }
+    };
+    const funded = await fileAt(browser, "offers");
+    let page = await open(browser, funded.token);
+    // no fee consent yet: both cards say there is no fee, and why
+    for (const lender of [HARBOR, PINECREST]) await expect(card(page, lender)).toContainText("No fee from us on this offer: you have not agreed to a fee.");
+    await page.context().close();
+    // the client agrees to 3% of the amount funded; Pinecrest's offer is SBA financing
+    await seedFeeConsent(clientId, funded.dealId, { fee_bp: 300, fee_basis: "funded_amount" });
+    localQuery(`update public.submissions set product = 'SBA' where opportunity_id = ${funded.dealId} and lender_id = ${fileSetup()[PINECREST]} returning id`);
+    for (const width of [1440, 390]) {
+      page = await open(browser, funded.token, width);
+      await expect(card(page, HARBOR)).toContainText(
+        `Our fee, as you agreed on ${agreedOn(funded.dealId)}: 3% of the amount funded, about $1,800 if $60,000 is funded, billed after your funds arrive.`,
+      );
+      await expect(card(page, PINECREST)).toContainText("No fee from us on this offer: it is SBA financing.");
+      await expect(card(page, PINECREST)).not.toContainText("Our fee");
+      await noStaffWords(page, funded.token);
+      expect(claimProblems(await page.locator("main").innerText())).toEqual([]);
+      expect(await fits(page)).toBe(true);
+      await axe(page);
+      await shot11(page, `portal-offer-fee-${width}`);
+      await page.context().close();
+    }
+    // a rate of what is paid out (EN762): the rate and its basis, with no worked figure
+    const net = await fileAt(browser, "offers");
+    await seedFeeConsent(clientId, net.dealId, { fee_bp: 250, fee_basis: "net_disbursed" });
+    page = await open(browser, net.token);
+    const line = `Our fee, as you agreed on ${agreedOn(net.dealId)}: 2.5% ${LINK_COPY.feeOfNet}, billed after your funds arrive.`;
+    for (const lender of [HARBOR, PINECREST]) await expect(card(page, lender)).toContainText(line);
+    await expect(page.locator("main")).not.toContainText("about $");
+    await page.context().close();
+  });
+
   // Task F1-10, C440 (release condition): What you signed says when a permission stopped (authorization_in_force's rule), never shows it as
   // in force; a permission given again after it stopped is its own card with no stop line
   test("What you signed: a permission that stopped says so; given again, the new one does not", async ({ browser }) => {
@@ -500,6 +550,11 @@ async function shot10(page: Page, name: string) {
   mkdirSync(SHOTS_10, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_10}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot11(page: Page, name: string) {
+  mkdirSync(SHOTS_11, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_11}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 
 // The specialist and the lenders, once per run: the spec's owner owns each file, the broker profile has a phone, an email, a privacy link and
