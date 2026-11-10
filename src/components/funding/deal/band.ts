@@ -82,10 +82,10 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
                 : "Not asked yet";
     const line = details && item.state === "not_asked" ? state : [state, who, ...due].join(" · ");
     const stipItem = item.stipId !== null || stips.length > 0;
-    // fix round 1 (EN745, M2): a condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link). Fix
-    // round 2 (EN747, N1 stopgap): only ONE per item, a live lender's, so the link holds one request per key: one card, counted once,
-    // stopped by one upload. Marking another lender's condition of the key asked too is lane 1's (carry C474); staff mark it meanwhile.
-    const toAsk = stips.filter((s) => !s.ended && (s.status === "requested" || s.status === "asked_of_client")).slice(0, 1).map((s) => s.id);
+    // fix round 1 (EN745, M2): every condition of the item still to ask, whichever lender asked it (requested, or asked on a dead link), a
+    // live lender's only (N3). Task F1-8 (C474): stip_ask_client puts the first on the link and the others share its request, so the link
+    // holds one request per key (one card, counted once, stopped by one upload) and every condition is marked asked
+    const toAsk = stips.filter((s) => !s.ended && (s.status === "requested" || s.status === "asked_of_client")).map((s) => s.id);
     const known = isItemKey(item.key) ? itemOf(item.key) : null;
     const ask: Ask | null =
       !i.canAsk || item.state === "received"
@@ -143,8 +143,10 @@ export function askStipsLabel(first: string, stips: readonly AskStip[]): string 
 }
 
 /**
- * The titles the lenders' email lists, as its send fills them (M4, approvedState over client_message_link_items): every condition of the
- * press's keys still open on the link, the ones asked before first (the link's order), then each condition asked now, one per lender.
+ * The titles the lenders' email lists, as its send fills them (M4, approvedState over client_message_link_items): one line per request of
+ * the press's keys still open on the link, the ones asked before first (the link's order), then each item asked now. Task F1-8 (C474): a
+ * key's conditions share one request, so an item is one line however many lenders asked it, and none for a key already open on the link
+ * (they join its request); title-only items never share, each its own line.
  */
 export function stipsEmail(batch: readonly AskStip[], requests: readonly BandRequest[], stips: readonly BandStip[]): string[] {
   const now = new Set(batch.flatMap((s) => s.ids));
@@ -152,9 +154,10 @@ export function stipsEmail(batch: readonly AskStip[], requests: readonly BandReq
   const before = requests.flatMap((r) => {
     const s = r.stipId === null || now.has(r.stipId) ? undefined : stips.find((x) => x.id === r.stipId && !x.ended); // N3: as the send
     const open = (r.status === "needed" || r.status === "replace") && s !== undefined && s.status !== "received" && s.status !== "sent_to_lender";
-    return open && keys.has(r.itemKey ?? "other") ? [s.title ?? ""] : [];
+    return open && keys.has(r.itemKey ?? "other") ? [{ key: r.itemKey ?? "other", title: s.title ?? "" }] : [];
   });
-  return [...before, ...batch.flatMap((s) => s.ids.map(() => s.title))];
+  const open = new Set(before.map((b) => b.key));
+  return [...before.map((b) => b.title), ...batch.filter((s) => s.key === "other" || !open.has(s.key)).map((s) => s.title)];
 }
 
 // ---------------------------------------------------------------- Cancel reminders
