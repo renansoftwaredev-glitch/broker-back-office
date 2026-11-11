@@ -90,10 +90,29 @@ index e72e6cc2..cdac6fbb 100644
      const next = new URLSearchParams();
      if (segmentId) next.set("segment", String(segmentId));
 diff --git a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
-index 838e0870..91cdfd4e 100644
+index 838e0870..81f4f033 100644
 --- a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
 +++ b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
-@@ -206,7 +206,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
+@@ -158,7 +158,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
+   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
+   const timeline = rows(activities, "load the timeline");
+   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
+-  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer] = await Promise.all([
++  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer, inUse] = await Promise.all([
+     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
+     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
+     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
+@@ -169,7 +169,9 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
+     callRead,
+     bookingRead,
+     viewerRead,
++    supabase.rpc("client_tags_in_use", { p_client_id: clientId }), // QF-2 review I1: the edit form's tag picker offers the tags in use too
+   ]);
++  const tagChoices = [...new Set([...client.tag_options, ...(row(inUse, "load the tags in use") ?? [])])];
+   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
+   const dndTeam = new Map(signTeam.map((m) => [m.userId, m.email]));
+   const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
+@@ -206,7 +208,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
      address_zip: contact.address_zip ?? "",
      date_of_birth: contact.date_of_birth ?? "",
      website: contact.website ?? "",
@@ -102,6 +121,47 @@ index 838e0870..91cdfd4e 100644
      custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
    };
  
+@@ -278,7 +280,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
+         message={<SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} channel={startOnEmail ? "email" : undefined} />}
+         note={<NoteForm clientId={clientId} contactId={contactId} />}
+         task={<TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />}
+-        edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />}
++        edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={tagChoices} values={values} />}
+         timezone={<TimezoneForm contactId={contactId} timezone={contact.timezone} zones={CONTACT_ZONES} />}
+       />
+ 
+diff --git a/src/app/(app)/clients/[clientId]/contacts/new/page.tsx b/src/app/(app)/clients/[clientId]/contacts/new/page.tsx
+index f4931ff8..5cfdacb2 100644
+--- a/src/app/(app)/clients/[clientId]/contacts/new/page.tsx
++++ b/src/app/(app)/clients/[clientId]/contacts/new/page.tsx
+@@ -1,6 +1,6 @@
+ import { PageHeader } from "@/components/page-header";
+ import { ContactForm } from "@/components/contact-form";
+-import { getClient, parseId, rows } from "@/lib/data/load";
++import { getClient, parseId, row, rows } from "@/lib/data/load";
+ import { toFieldDefs } from "@/lib/fields/form";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+@@ -9,15 +9,17 @@ export const metadata = { title: "Add contact" };
+ export default async function NewContactPage({ params }: PageProps<"/clients/[clientId]/contacts/new">) {
+   const clientId = parseId((await params).clientId);
+   const supabase = await createServerSupabase();
+-  const [client, defs] = await Promise.all([
++  const [client, defs, inUse] = await Promise.all([
+     getClient(clientId),
+     supabase.from("field_definitions").select("key, label, type, options, required").eq("client_id", clientId).eq("object", "contact").order("position"),
++    supabase.rpc("client_tags_in_use", { p_client_id: clientId }), // QF-2 review I1: the picker offers the tags in use too
+   ]);
+   const fields = toFieldDefs(rows(defs, "load the custom fields"));
++  const tags = [...new Set([...client.tag_options, ...(row(inUse, "load the tags in use") ?? [])])];
+   return (
+     <div className="flex flex-col gap-4">
+       <PageHeader back={{ href: `/clients/${clientId}/contacts`, label: "Contacts" }} title="Add contact" />
+-      <ContactForm clientId={clientId} fields={fields} tagOptions={client.tag_options} />
++      <ContactForm clientId={clientId} fields={fields} tagOptions={tags} />
+     </div>
+   );
+ }
 diff --git a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx b/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
 index eada1d3a..e4305077 100644
 --- a/src/app/(app)/clients/[clientId]/funding/(hq)/page.tsx
@@ -390,6 +450,29 @@ index 77ea196c..2f891a14 100644
        <div>
          <Button type="submit" disabled={busy}>
            {busy ? "Saving…" : edit ? "Save changes" : "Save contact"}
+diff --git a/src/components/contact-forms.tsx b/src/components/contact-forms.tsx
+index f8078e2e..1efe2860 100644
+--- a/src/components/contact-forms.tsx
++++ b/src/components/contact-forms.tsx
+@@ -61,7 +61,7 @@ export function TaskForm({ clientId, contactId, opportunityId, timeZone, userId
+         client_id: clientId,
+         contact_id: contactId,
+         opportunity_id: opportunityId,
+-        title: String(data.get("title") ?? ""),
++        title: String(data.get("new-task-title") ?? ""),
+         due_at: dueAt,
+         assignee_user_id: data.get("assign-me") ? userId : null,
+       });
+@@ -74,7 +74,8 @@ export function TaskForm({ clientId, contactId, opportunityId, timeZone, userId
+ 
+   return (
+     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
+-      <TextField label="Task" id="title" autoComplete="off" error={fieldErrors.title} />
++      {/* QF-2 review M4: an id of its own; the deal page also holds Send for signature's Title */}
++      <TextField label="Task" id="new-task-title" autoComplete="off" error={fieldErrors.title} />
+       <TextField label={`Due (optional, ${timeZone} time)`} id="due_at" type="datetime-local" error={fieldErrors.due_at} />
+       <label className="mt-7 flex items-center gap-2 text-sm">
+         <input type="checkbox" name="assign-me" defaultChecked />
 diff --git a/src/components/funding/hq/headline.tsx b/src/components/funding/hq/headline.tsx
 index 3bb7e5dd..3bca1133 100644
 --- a/src/components/funding/hq/headline.tsx
@@ -523,10 +606,19 @@ index 0f05382f..c7e0fb60 100644
        {values && (
          <div className="flex flex-col gap-3 border-t pt-4">
 diff --git a/src/components/funding/vault-upload.tsx b/src/components/funding/vault-upload.tsx
-index 07cb520e..66f2f8b0 100644
+index 07cb520e..ea4a66ba 100644
 --- a/src/components/funding/vault-upload.tsx
 +++ b/src/components/funding/vault-upload.tsx
-@@ -29,15 +29,18 @@ async function fileType(file: File, cls: string): Promise<string | null> {
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import { useRouter } from "next/navigation";
+-import { type FormEvent, useRef, useState } from "react";
++import { type FormEvent, useId, useRef, useState } from "react";
+ import { FormError, SelectField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
+@@ -29,19 +29,25 @@ async function fileType(file: File, cls: string): Promise<string | null> {
  // Uploads a file to the vault: the server issues a data key for a new row, the browser seals the file with it (bound to that row, ruling
  // FR19) and sends the sealed bytes straight to Storage with the signed upload token, then the server checks it arrived. The file's own
  // name is never sent: the vault names it by its type and a number. `classes` narrows the types offered (with one, it is chosen already).
@@ -545,7 +637,31 @@ index 07cb520e..66f2f8b0 100644
    classes?: readonly VaultClass[];
  }) {
    const router = useRouter();
-@@ -68,7 +71,9 @@ export function VaultUpload({
+   const formRef = useRef<HTMLFormElement>(null);
++  // QF-2 review M4: ids of their own, so two uploads on one page (the deal's Documents and its Mark funded panel) never share one
++  const uid = useId();
++  const ids: Record<string, string> = { vault_class: `${uid}class`, vault_file: `${uid}file` };
+   const [busy, setBusy] = useState(false);
+   const [status, setStatus] = useState("");
+   const [error, setError] = useState<string | null>(null);
+@@ -53,13 +59,13 @@ export function VaultUpload({
+     setStatus("");
+     setBusy(false);
+     const first = Object.keys(fields)[0];
+-    if (first) formRef.current?.querySelector<HTMLElement>(`#${first}`)?.focus();
++    if (first && ids[first]) document.getElementById(ids[first])?.focus();
+   }
+ 
+   async function upload(form: HTMLFormElement) {
+     const data = new FormData(form);
+-    const cls = String(data.get("vault_class") ?? "");
+-    const file = data.get("vault_file");
++    const cls = String(data.get(ids.vault_class!) ?? "");
++    const file = data.get(ids.vault_file!);
+     if (!cls) return stop(null, { vault_class: "Choose what kind of document this is" });
+     if (!(file instanceof File) || file.name === "") return stop(null, { vault_file: "Choose a file" });
+     if (file.size === 0) return stop(null, { vault_file: "This file is empty" });
+@@ -68,7 +74,9 @@ export function VaultUpload({
      if (!mime) return stop(null, { vault_file: cls === "dispute_letter" ? "Upload a PDF, JPEG, PNG or HEIC file, or a plain text letter" : "Upload a PDF, JPEG, PNG or HEIC file" });
  
      setStatus("Encrypting the file…");
@@ -556,17 +672,45 @@ index 07cb520e..66f2f8b0 100644
      if (!begun.ok) {
        const fields = Object.fromEntries(Object.entries(begun.fieldErrors ?? {}).map(([key, message]) => [FIELDS[key] ?? key, message]));
        return stop(begun.fieldErrors ? null : begun.error, fields);
+@@ -109,7 +117,7 @@ export function VaultUpload({
+ 
+   return (
+     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+-      <SelectField label="Document type" id="vault_class" defaultValue={classes.length === 1 ? classes[0] : ""} error={fieldErrors.vault_class}>
++      <SelectField label="Document type" id={ids.vault_class!} defaultValue={classes.length === 1 ? classes[0] : ""} error={fieldErrors.vault_class}>
+         <option value="" disabled>
+           Choose a type
+         </option>
+@@ -121,13 +129,14 @@ export function VaultUpload({
+       </SelectField>
+       <TextField
+         label="File"
+-        id="vault_file"
++        id={ids.vault_file!}
+         type="file"
+         accept=".pdf,.jpg,.jpeg,.png,.heic,.txt,application/pdf,image/jpeg,image/png,image/heic,text/plain"
+-        hint={`PDF, JPEG, PNG or HEIC, up to ${MB} MB. Dispute letters may also be plain text. The file is encrypted before it leaves this browser.`}
++        // QF-2 review M3: the plain-text sentence only where dispute letters are offered
++        hint={`PDF, JPEG, PNG or HEIC, up to ${MB} MB.${classes.includes("dispute_letter") ? " Dispute letters may also be plain text." : ""} The file is encrypted before it leaves this browser.`}
+         error={fieldErrors.vault_file}
+       />
+-      <FormError id="vault-upload-error" message={error} />
++      <FormError id={`${uid}error`} message={error} />
+       <p role="status" className="meta min-h-5">
+         {status}
+       </p>
 diff --git a/src/components/stage-rail.tsx b/src/components/stage-rail.tsx
-index 8af35e43..388cddc7 100644
+index 8af35e43..2372a06e 100644
 --- a/src/components/stage-rail.tsx
 +++ b/src/components/stage-rail.tsx
-@@ -8,11 +8,20 @@ type RailStage = { id: number; name: string; kind: string };
+@@ -8,11 +8,21 @@ type RailStage = { id: number; name: string; kind: string };
  // with aria-current="step", so a screen reader hears the same order. (The board's old summary strip of this name is gone: Task 98-2d.)
  // `slim` (the funding deal page, F1-6a fix round 1, EN654 (g)): the bar alone under the header, no card; its sentence and the stage names
  // for screen readers only (the header's line already says "Stage: Decisions In, day 2").
 -export function StageRail({ stages, current, next, slim = false }: { stages: RailStage[]; current: number; next: RailStage | null; slim?: boolean }) {
-+// Task QF-2 (QA-1 F3): a won or lost deal fills the open stages up to the one it left from (`leftFrom`, stageLeftFrom), and none when that is
-+// not known: never every open stage, so a file closed at New Application never reads as one that reached Closing.
++// Task QF-2 (QA-1 F3): a won deal fills the open stages up to and through the one it left from (`leftFrom`, stageLeftFrom), a lost deal only
++// those before it, and none when that is not known: never every open stage, so a file closed at New Application never reads as one that
++// reached Closing.
 +export function StageRail({ stages, current, next, leftFrom = null, slim = false }: {
 +  stages: RailStage[];
 +  current: number;
@@ -582,16 +726,17 @@ index 8af35e43..388cddc7 100644
    return (
      <section aria-label="Where this deal is" className={slim ? "flex flex-col gap-1.5" : "card flex flex-col gap-3 px-5 py-4 max-md:px-4"}>
        <h2 className={slim ? "sr-only" : "flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm"}>
-@@ -24,7 +33,7 @@ export function StageRail({ stages, current, next, slim = false }: { stages: Rai
+@@ -24,7 +34,8 @@ export function StageRail({ stages, current, next, slim = false }: { stages: Rai
        </h2>
        <ol aria-label="Stages in order" className="grid auto-cols-[minmax(0,1fr)] grid-flow-col gap-1">
          {stages.map((stage, index) => {
 -          const passed = here?.kind === "open" ? index < at : stage.kind === "open"; // a closed deal went through every open stage
-+          const passed = here?.kind === "open" ? index < at : stage.kind === "open" && index <= left;
++          // a won deal went through the stage it left from; a lost one did not (QF-2 review M1, QA-1 F3)
++          const passed = here?.kind === "open" ? index < at : stage.kind === "open" && (here?.kind === "won" ? index <= left : index < left);
            const now = stage.id === current;
            const Icon = stage.kind === "won" ? CircleCheck : stage.kind === "lost" ? CircleX : passed ? Check : null;
            return (
-@@ -49,3 +58,14 @@ export function StageRail({ stages, current, next, slim = false }: { stages: Rai
+@@ -49,3 +60,14 @@ export function StageRail({ stages, current, next, slim = false }: { stages: Rai
      </section>
    );
  }
@@ -608,27 +753,29 @@ index 8af35e43..388cddc7 100644
 +}
 diff --git a/src/components/tag-picker.tsx b/src/components/tag-picker.tsx
 new file mode 100644
-index 00000000..b3399f9a
+index 00000000..cdb46e7f
 --- /dev/null
 +++ b/src/components/tag-picker.tsx
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,161 @@
 +"use client";
 +
 +import { X } from "lucide-react";
 +import { type KeyboardEvent, useId, useRef, useState } from "react";
 +import { control, FormError } from "@/components/text-field";
-+import { tagKey, tagWords } from "@/lib/contacts/tags";
++import { tagKey, tagKeys, tagWords } from "@/lib/contacts/tags";
 +import { humanize } from "@/lib/format";
 +import { cn } from "@/lib/utils";
 +
 +// The tag picker on Add and Edit contact (Task QF-2, QA-1 C1): the contact's tags as chips in words, each with its own Remove, and a field
-+// that lists the client's tags as you type (a combobox: focus stays in the field while ↑/↓ move, Enter adds, Escape closes the list).
++// that lists the client's tags (its options and the tags its contacts carry) as you type. A combobox with manual selection (review I2): no
++// option is active until ↑/↓ reaches one, and focus stays in the field. Enter adds the option reached, else the words typed (the tag with
++// those words, or a new one); in an empty field with no option reached, Enter sends the form as in any other field. Escape closes the list.
 +// "Add new tag" adds what was typed, as a key. Each tag is sent as a hidden input named `id`; words still in the field when the form is sent
 +// go too (the field has the same name), so nothing typed is lost. The server stores every tag as a key (tagKeys).
 +export function TagPicker({ id, label, options, defaultValue = [], error }: {
 +  id: string;
 +  label: string;
-+  options: readonly string[]; // the client's tag options (keys)
++  options: readonly string[]; // the client's tags: its options (keys), then the tags its contacts carry
 +  defaultValue?: readonly string[];
 +  error?: string | null;
 +}) {
@@ -637,11 +784,11 @@ index 00000000..b3399f9a
 +  const [chosen, setChosen] = useState<string[]>([...defaultValue]);
 +  const [typed, setTyped] = useState("");
 +  const [open, setOpen] = useState(false);
-+  const [active, setActive] = useState(0);
++  const [active, setActive] = useState(-1); // -1: no option reached with ↑/↓
 +  const [said, setSaid] = useState("");
 +
 +  const words = tagWords(typed);
-+  const known = [...options, ...chosen];
++  const known = [...chosen, ...options]; // the chosen tags first, as the server keeps a contact's own tags first (review I3)
 +  const matches = options.filter((o) => !chosen.includes(o) && tagWords(o).includes(words));
 +  // a tag whose words are exactly what was typed comes first; a new tag is offered only when no tag has those words
 +  const choices = [
@@ -651,13 +798,13 @@ index 00000000..b3399f9a
 +  ];
 +  const isNew = (key: string) => !known.includes(key);
 +  const shown = open && choices.length > 0;
-+  const current = Math.min(active, choices.length - 1);
++  const current = active < choices.length ? active : -1;
 +  const optionId = (n: number) => `${ids}-opt-${n}`;
 +
 +  function add(key: string) {
 +    setChosen((now) => (now.includes(key) ? now : [...now, key]));
 +    setTyped("");
-+    setActive(0);
++    setActive(-1);
 +    setSaid(`Added tag ${humanize(key)}.`);
 +  }
 +  function remove(key: string) {
@@ -670,10 +817,15 @@ index 00000000..b3399f9a
 +    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 +      event.preventDefault();
 +      setOpen(true);
-+      if (choices.length) setActive(event.key === "ArrowDown" ? Math.min(current + 1, choices.length - 1) : Math.max(current - 1, 0));
-+    } else if (event.key === "Enter" && (shown || words)) {
-+      event.preventDefault(); // Enter in the field adds a tag, never sends the form
-+      if (choices[current]) add(choices[current]);
++      const last = choices.length - 1;
++      if (last >= 0) setActive(event.key === "ArrowDown" ? (current < 0 ? 0 : Math.min(current + 1, last)) : current < 0 ? last : Math.max(current - 1, 0));
++    } else if (event.key === "Enter" && shown && current >= 0) {
++      event.preventDefault(); // adds the option reached, and keeps the form
++      add(choices[current]!);
++    } else if (event.key === "Enter" && words) {
++      event.preventDefault(); // adds the words typed, and keeps the form
++      const key = tagKeys([typed], known)[0];
++      if (key) add(key);
 +    } else if (event.key === "Escape" && shown) {
 +      event.preventDefault();
 +      event.stopPropagation(); // closes the list only, never the panel the form sits in
@@ -714,7 +866,7 @@ index 00000000..b3399f9a
 +          aria-expanded={shown}
 +          aria-controls={`${ids}-list`}
 +          aria-autocomplete="list"
-+          aria-activedescendant={shown ? optionId(current) : undefined}
++          aria-activedescendant={shown && current >= 0 ? optionId(current) : undefined}
 +          aria-invalid={error ? true : undefined}
 +          aria-describedby={[error ? `${id}-error` : "", `${id}-hint`].filter(Boolean).join(" ")}
 +          autoComplete="off"
@@ -723,7 +875,7 @@ index 00000000..b3399f9a
 +          value={typed}
 +          onChange={(event) => {
 +            setTyped(event.target.value);
-+            setActive(0);
++            setActive(-1);
 +            setOpen(true);
 +          }}
 +          onFocus={() => setOpen(true)}
@@ -749,8 +901,7 @@ index 00000000..b3399f9a
 +                event.preventDefault();
 +                add(key);
 +              }}
-+              onPointerMove={() => n !== current && setActive(n)}
-+              className={cn("cursor-pointer rounded-sm px-2.5 py-1.5 text-sm [overflow-wrap:anywhere]", n === current && "bg-accent")}
++              className={cn("cursor-pointer rounded-sm px-2.5 py-1.5 text-sm [overflow-wrap:anywhere] hover:bg-accent", n === current && "bg-accent")}
 +            >
 +              {isNew(key) ? `Add new tag “${humanize(key)}”` : humanize(key)}
 +            </li>
@@ -768,7 +919,7 @@ index 00000000..b3399f9a
 +  );
 +}
 diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
-index ad61aa3e..a90a5cc1 100644
+index ad61aa3e..45325d5f 100644
 --- a/src/lib/actions/common.ts
 +++ b/src/lib/actions/common.ts
 @@ -69,6 +69,8 @@ export const CODE_MESSAGES: Record<string, string> = {
@@ -780,8 +931,28 @@ index ad61aa3e..a90a5cc1 100644
    // Task F1-1 (funding spec §18.4): a funding marketing email with no business address on the broker profile (src/lib/funding/footer.ts;
    // transactional mail still goes), and the send gate's FUNDING_TEXT_NOT_ALLOWED (a funding text that is no status update or reminder)
    FN001: "Add the business address in Broker profile first: funding marketing emails must show it.",
+@@ -515,6 +517,19 @@ export const timeZone = z.string().refine((tz) => timeZones.has(tz), "Choose a v
+ 
+ // ---------------------------------------------------------------- checks that need the database
+ 
++// The tags a typed tag may already be (Task QF-2, review I1): the client's tag options, then the tags its contacts carry
++// (client_tags_in_use, A to Z, at most 500), so a word tag already in use from a GoHighLevel import, the booking page or the lead webhook is
++// that tag, never a second key that reads the same. tagKeys takes the first whose words match.
++export async function clientTags(supabase: Supabase, clientId: number): Promise<string[]> {
++  const [client, inUse] = await Promise.all([
++    supabase.from("clients").select("tag_options").eq("id", clientId).maybeSingle(),
++    supabase.rpc("client_tags_in_use", { p_client_id: clientId }),
++  ]);
++  if (client.error) throw dbFailure(client.error, "read the client's tags");
++  if (inUse.error) throw dbFailure({ code: inUse.error.code }, "read the tags in use");
++  return [...(client.data?.tag_options ?? []), ...(inUse.data ?? [])];
++}
++
+ // Owners and assignees must be able to reach the client (spec §7.9): an owner or admin of the client's agency, or staff assigned to
+ // the client.
+ async function teamErrors(supabase: Supabase, userId: string, clientId: number, people: Record<string, string | null | undefined>) {
 diff --git a/src/lib/actions/contacts.ts b/src/lib/actions/contacts.ts
-index cc6a5236..a84064fe 100644
+index cc6a5236..909ac45c 100644
 --- a/src/lib/actions/contacts.ts
 +++ b/src/lib/actions/contacts.ts
 @@ -1,9 +1,12 @@
@@ -793,8 +964,8 @@ index cc6a5236..a84064fe 100644
 +import { tagKeys } from "@/lib/contacts/tags";
  import {
 -  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, tagList, teamMember, writtenId,
-+  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, type Supabase, tagList, teamMember,
-+  writtenId,
++  attempt, begin, changes, checkReferences, clientTags, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, type Supabase, tagList,
++  teamMember, writtenId,
  } from "./common";
  import type { ActionResult } from "./result";
  
@@ -828,46 +999,48 @@ index cc6a5236..a84064fe 100644
      // A contact with no custom input still has its required fields enforced.
      const custom = await checkReferences(supabase, userId, {
        clientId: data.client_id,
-@@ -45,6 +63,14 @@ export async function createContact(input: z.input<typeof createSchema>): Promis
+@@ -45,6 +63,10 @@ export async function createContact(input: z.input<typeof createSchema>): Promis
        custom: data.custom ?? {},
        people: { owner_user_id: data.owner_user_id },
      });
 +    // Task QF-2 (QA-1 C2): a second record would split the timeline, the deals and the consent, so the form asks first
 +    const same = anyway ? null : await sameContact(supabase, data.client_id, data.email, data.phone);
 +    if (same) return { ok: false, error: `${contactName(same.contact)} already has ${same.words}. Open their page, or add anyway.`, duplicate: same.contact.id };
-+    if (data.tags?.length) {
-+      const { data: client, error } = await supabase.from("clients").select("tag_options").eq("id", data.client_id).maybeSingle();
-+      if (error) throw dbFailure(error, "read the client's tags");
-+      data.tags = tagKeys(data.tags, client?.tag_options ?? []);
-+    }
++    if (data.tags?.length) data.tags = tagKeys(data.tags, await clientTags(supabase, data.client_id));
      const { data: rows, error } = await supabase.from("contacts").insert({ ...data, custom }).select("id");
      return writtenId(rows, error, "save the contact", "Contact not found.");
    });
-@@ -63,6 +89,12 @@ export async function updateContact(input: z.input<typeof updateSchema>): Promis
+@@ -63,6 +85,16 @@ export async function updateContact(input: z.input<typeof updateSchema>): Promis
        people: { owner_user_id: rest.owner_user_id },
        updating: id,
      });
 +    if (rest.tags?.length) {
-+      // Task QF-2 (QA-1 C1): typed tags become the client's keys; a tag the contact already has stays as it is
-+      const { data: stored, error } = await supabase.from("contacts").select("tags, clients(tag_options)").eq("client_id", client_id).eq("id", id).maybeSingle();
++      // Task QF-2 (QA-1 C1): typed tags become the client's keys. The contact's own tags come first (review I3), so each stored tag comes
++      // back exactly as stored: an unrelated save changes no tag and fires no tag event.
++      const [{ data: stored, error }, known] = await Promise.all([
++        supabase.from("contacts").select("tags").eq("client_id", client_id).eq("id", id).maybeSingle(),
++        clientTags(supabase, client_id),
++      ]);
 +      if (error) throw dbFailure(error, "read the contact's tags");
-+      rest.tags = tagKeys(rest.tags, [...(stored?.clients?.tag_options ?? []), ...(stored?.tags ?? [])]);
++      rest.tags = tagKeys(rest.tags, [...(stored?.tags ?? []), ...known]);
 +    }
      const { data: rows, error } = await supabase
        .from("contacts")
        .update(changes({ ...rest, custom }))
 diff --git a/src/lib/actions/import.ts b/src/lib/actions/import.ts
-index 7698394a..4fca7992 100644
+index 7698394a..6862a9f3 100644
 --- a/src/lib/actions/import.ts
 +++ b/src/lib/actions/import.ts
-@@ -2,6 +2,7 @@
+@@ -2,7 +2,8 @@
  
  import { z } from "zod";
  import { importRowSchema, type ImportRow, prepareImportRows, tagsNotAdded } from "@/lib/contacts/prepare-import";
+-import { attempt, begin, dbFailure, recordId } from "./common";
 +import { tagKeys } from "@/lib/contacts/tags";
- import { attempt, begin, dbFailure, recordId } from "./common";
++import { attempt, begin, clientTags, dbFailure, recordId } from "./common";
  import type { ActionResult } from "./result";
  
+ const MAX_ROWS = 500;
 @@ -19,15 +20,17 @@ export async function importCsvChunk(
  ): Promise<ActionResult<{ created: number; updated: number; warnings: { row: number; message: string }[] }>> {
    return attempt(async () => {
@@ -877,17 +1050,17 @@ index 7698394a..4fca7992 100644
 -      .select("key, type, options, required")
 -      .eq("client_id", data.clientId)
 -      .eq("object", "contact");
-+    const [{ data: defs, error: defsError }, { data: client, error: clientError }] = await Promise.all([
++    const [{ data: defs, error: defsError }, known] = await Promise.all([
 +      supabase.from("field_definitions").select("key, type, options, required").eq("client_id", data.clientId).eq("object", "contact"),
-+      supabase.from("clients").select("tag_options").eq("id", data.clientId).maybeSingle(),
++      clientTags(supabase, data.clientId),
 +    ]);
      if (defsError) throw dbFailure(defsError, "check the custom fields");
-+    if (clientError) throw dbFailure(clientError, "read the client's tags");
  
      const prepared = prepareImportRows(data.rows, defs ?? []);
      if (prepared.rows.length === 0) return { ok: true, data: { created: 0, updated: 0, warnings: prepared.warnings } };
-+    // Task QF-2 (QA-1 C1): a tag typed as words is the client's key when the words match; a new tag is stored as a key
-+    for (const row of prepared.rows) row.tags = tagKeys(row.tags, client?.tag_options ?? []);
++    // Task QF-2 (QA-1 C1, review I1): a tag typed as words is the client's tag (an option, else one its contacts carry) when the words match;
++    // a new tag is stored as a key
++    for (const row of prepared.rows) row.tags = tagKeys(row.tags, known);
  
      const { data: results, error } = await supabase.rpc("import_contacts", { p_client_id: data.clientId, p_rows: prepared.rows });
      if (error) throw dbFailure(error, "import the contacts");
@@ -1549,9 +1722,19 @@ index fb2b21c2..7a45db22 100644
                       'public.vault_value_set(bigint,bigint,text,text,bytea,bytea,text)']) f),
    false, 'the service role executes no vault function (M7)');
 diff --git a/tests/e2e/clients-contacts.spec.ts b/tests/e2e/clients-contacts.spec.ts
-index 94fd45be..2a95f11e 100644
+index 94fd45be..e38ac1e2 100644
 --- a/tests/e2e/clients-contacts.spec.ts
 +++ b/tests/e2e/clients-contacts.spec.ts
+@@ -1,7 +1,7 @@
+ import { expect, test, type Page } from "@playwright/test";
+ import { expectColor } from "./helpers/color";
+-import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
+-import { deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
++import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, script } from "./helpers";
++import { contactTags, deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
+ 
+ const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
+ const clientName = `E2E HVAC ${Date.now()}`;
 @@ -54,7 +54,14 @@ test.describe.serial("clients and contacts", () => {
      await page.getByLabel("Last name").fill("Rivera");
      await page.getByLabel("Email", { exact: true }).fill("pat.rivera@example.com");
@@ -1568,7 +1751,26 @@ index 94fd45be..2a95f11e 100644
      await page.getByLabel("Maintenance plan").fill("Gold plan");
      await page.getByLabel("Equipment brand").selectOption("Carrier");
      await page.getByRole("button", { name: "Save contact" }).click();
-@@ -158,12 +165,43 @@ test.describe.serial("clients and contacts", () => {
+@@ -148,6 +155,18 @@ test.describe.serial("clients and contacts", () => {
+     await open(page, contactsUrl);
+     await page.getByRole("link", { name: contactName }).click();
+     await hydrated(page);
++    // QF-2 review I3: a stored word tag whose words match an option ("New Lead", the pack's new_lead), as the lead webhook writes it, comes back
++    // as stored on a save: no tag event but the one for the tag added
++    await page.waitForURL(/\/contacts\/\d+$/);
++    const patId = Number(/\/contacts\/(\d+)/.exec(page.url())![1]);
++    localQuery(`update public.contacts set tags = tags || '{New Lead}'::text[] where id = ${patId} returning id`);
++    const tagEvents = () =>
++      localQuery<{ kind: string; tag: string }>(
++        `select kind, payload #>> '{match,tag}' as tag from private.automation_events where subject_type = 'contact' and subject_id = ${patId} and kind like 'contact.tag%' order by id`,
++      );
++    const eventsBefore = tagEvents().length;
++    await page.reload();
++    await hydrated(page);
+ 
+     await menuAction(page, `More actions for ${contactName}`, "Edit contact"); // Task 98-2b: in the header's ⋮ menu
+     await headerPanel(page, "Edit contact");
+@@ -158,12 +177,60 @@ test.describe.serial("clients and contacts", () => {
  
      await page.getByLabel("Phone", { exact: true }).fill("415 456 7890");
      await page.getByLabel("Maintenance plan").fill("Silver plan");
@@ -1583,6 +1785,8 @@ index 94fd45be..2a95f11e 100644
      await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Carrier")).toBeVisible(); // fields left alone keep their values
      await expect(page.getByText("(212) 456-7890")).toBeHidden();
 +    await expect(page.getByRole("region", { name: "Details" }).getByText("Spring promo", { exact: true })).toBeVisible();
++    expect(await contactTags(patId)).toEqual(["maintenance_member", "New Lead", "spring_promo"]);
++    expect(tagEvents().slice(eventsBefore)).toEqual([{ kind: "contact.tag_added", tag: "spring_promo" }]);
 +    // the Tag filter offers a tag the contacts carry, not only the client's tag options
 +    await open(page, contactsUrl);
 +    await page.getByLabel("Tag", { exact: true }).selectOption({ label: "Spring promo" });
@@ -1609,6 +1813,21 @@ index 94fd45be..2a95f11e 100644
 +    await expect(asked).toHaveText(/^Pat Rivera already has this phone number\./);
 +    await asked.getByRole("button", { name: "Add anyway" }).click();
 +    await expect(page.getByRole("heading", { name: "Sam Second" })).toBeVisible();
++  });
++
++  // QF-2 review I2: no option is active until ↑/↓ reaches one, so Enter in an empty tag field sends the form, as in any other field
++  test("Enter in an empty tag field sends the form and adds no tag", async ({ page }) => {
++    await open(page, `${contactsUrl}/new`);
++    await page.getByLabel("First name").fill("Enter");
++    await page.getByLabel("Last name").fill("Only");
++    const tags = page.getByLabel("Tags", { exact: true });
++    await tags.focus();
++    await expect(page.getByRole("listbox", { name: "Tags to add" })).toBeVisible(); // the client's tags are listed
++    await expect(tags).not.toHaveAttribute("aria-activedescendant");
++    await tags.press("Enter");
++    await expect(page.getByRole("heading", { name: "Enter Only" })).toBeVisible();
++    await page.waitForURL(/\/contacts\/\d+$/);
++    expect(await contactTags(Number(/\/contacts\/(\d+)/.exec(page.url())![1]))).toEqual([]);
    });
  
    test("adds a task due in the client's time zone and marks it done, and records a consent", async ({ page }) => {
@@ -1668,7 +1887,7 @@ index a7b24b06..af4bc16d 100644
    });
  });
 diff --git a/tests/e2e/funding-deal.spec.ts b/tests/e2e/funding-deal.spec.ts
-index 13ae5759..06bc2eaa 100644
+index 13ae5759..abf9552e 100644
 --- a/tests/e2e/funding-deal.spec.ts
 +++ b/tests/e2e/funding-deal.spec.ts
 @@ -954,6 +954,8 @@ test.describe.serial("the funding deal page as a route", () => {
@@ -1680,6 +1899,26 @@ index 13ae5759..06bc2eaa 100644
      for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Funded"])
        await expect(phase(page, area).getByRole("button", { name: `Open ${area}` })).toHaveAttribute("aria-expanded", "false");
      await expect(phase(page, "Funded")).toContainText("Closed before funding.");
+@@ -967,5 +969,19 @@ test.describe.serial("the funding deal page as a route", () => {
+     await noSideways(page);
+     await axe(page);
+     await shot(page, "lost-390");
++
++    // QF-2 review M1 (QA-1 F3): moved to Changed Mind from the third open stage, the lost file is done only before that stage, never through it
++    const stages = localQuery<{ id: number; name: string }>(
++      `select s.id, s.name from public.pipeline_stages s join public.opportunities o on o.pipeline_id = s.pipeline_id where o.id = ${deals.lost} and s.kind = 'open' order by s.position, s.id`,
++    );
++    localQuery(
++      `insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++       select client_id, contact_id, id, 'stage_change', jsonb_build_object('from_stage_id', ${stages[2]!.id}, 'to_stage_id', stage_id) from public.opportunities where id = ${deals.lost} returning id`,
++    );
++    await open("owner", deals.lost);
++    const rail = page.getByRole("region", { name: "Where this deal is" });
++    await expect(rail.getByText("(done)")).toHaveCount(2);
++    for (const name of [stages[0]!.name, stages[1]!.name]) await expect(rail.getByRole("listitem").filter({ hasText: name }).first()).toContainText("(done)");
++    await expect(rail.getByRole("listitem").filter({ hasText: stages[2]!.name }).first()).not.toContainText("(done)");
+   });
+ });
 diff --git a/tests/e2e/funding-hq.spec.ts b/tests/e2e/funding-hq.spec.ts
 index 73ce715d..93608e30 100644
 --- a/tests/e2e/funding-hq.spec.ts
@@ -1696,7 +1935,7 @@ index 73ce715d..93608e30 100644
      await mark.getByLabel(MONEY_WORDS.net, { exact: true }).fill("50000");
      await mark.getByRole("button", { name: MONEY_WORDS.mark }).click();
 diff --git a/tests/e2e/funding-money.spec.ts b/tests/e2e/funding-money.spec.ts
-index 3255b925..331c1310 100644
+index 3255b925..dcfeb3ed 100644
 --- a/tests/e2e/funding-money.spec.ts
 +++ b/tests/e2e/funding-money.spec.ts
 @@ -4,7 +4,7 @@ import { dayWords } from "../../src/lib/funding/lenders";
@@ -1708,7 +1947,7 @@ index 3255b925..331c1310 100644
  import {
    createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFeeConsent, seedFundingLenders, signedUp,
    storeFundingConfirmation,
-@@ -128,7 +128,13 @@ test.describe.serial("money on the deal", () => {
+@@ -128,7 +128,16 @@ test.describe.serial("money on the deal", () => {
      const refused = form.getByRole("alert");
      await expect(refused).toHaveText("Save the lender's funding confirmation in the vault first.");
      await expect(refused.locator("..")).toBeFocused();
@@ -1716,6 +1955,9 @@ index 3255b925..331c1310 100644
 +    // Task QF-2 (QA-1 F5): the panel said first that the confirmation is needed, and holds its upload (the deal's vault, one type)
 +    const confirmation = form.getByRole("region", { name: MONEY_WORDS.confirmation });
 +    await expect(confirmation).toContainText(MONEY_WORDS.confirmNeeded);
++    // QF-2 review M4: with the panel open, its upload and the Documents phase's are both on the page; no element id is used twice
++    const ids = await page.evaluate(() => [...document.querySelectorAll("[id]")].map((element) => element.id));
++    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
 +    await expect(confirmation.getByLabel("Document type")).toHaveValue("funding_confirmation");
 +    await confirmation.getByLabel("File", { exact: true }).setInputFiles({ name: "wire.pdf", mimeType: "application/pdf", buffer: PDF });
 +    await confirmation.getByRole("button", { name: "Upload" }).click();
@@ -1769,10 +2011,10 @@ index 1fcdcb03..88418857 100644
      await open(page, `${clientUrl}/settings/tags`);
      await page.getByRole("button", { name: "Remove tag vip" }).click();
 diff --git a/tests/unit/actions/contacts.test.ts b/tests/unit/actions/contacts.test.ts
-index 45c203e8..939e946f 100644
+index 45c203e8..18912929 100644
 --- a/tests/unit/actions/contacts.test.ts
 +++ b/tests/unit/actions/contacts.test.ts
-@@ -386,3 +386,56 @@ test("search logs only the error code, never the message that can echo the searc
+@@ -386,3 +386,83 @@ test("search logs only the error code, never the message that can echo the searc
    expect(log.mock.calls[0]![1]).toEqual({ code: "2201X", message: undefined });
    expect(JSON.stringify(log.mock.calls)).not.toContain("needle-text");
  });
@@ -1789,10 +2031,37 @@ index 45c203e8..939e946f 100644
 +});
 +
 +test("Edit contact maps typed tags too, and keeps a tag the contact already has as it is", async () => {
-+  fake.ok("contacts.select", { tags: ["Started a booking"], clients: PACK_TAGS });
++  fake.ok("contacts.select", { tags: ["Started a booking"] });
++  fake.ok("clients.select", PACK_TAGS);
 +  await updateContact({ client_id: 7, id: 5, tags: ["started a booking", "do not contact", "Gold member"] });
 +  expect(fake.one("contacts.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 5]]));
 +  expect(fake.one("contacts.update").payload).toEqual({ tags: ["Started a booking", "do_not_contact", "gold_member"] });
++});
++
++// QF-2 review I1: a word tag the client's contacts already carry (a GoHighLevel import's "Facebook Lead") is that tag, never a second key
++test("Add contact stores a typed tag as the tag the client's contacts already use, before making a new key", async () => {
++  fake.ok("clients.select", PACK_TAGS);
++  fake.ok("rpc.client_tags_in_use", ["Facebook Lead", "do_not_contact"]);
++  await createContact({ client_id: 7, first_name: "Ann", tags: ["facebook lead", "Do not contact"] });
++  expect(fake.one("rpc.client_tags_in_use").payload).toEqual({ p_client_id: 7 });
++  expect(fake.one("contacts.insert").payload).toMatchObject({ tags: ["Facebook Lead", "do_not_contact"] });
++});
++
++// QF-2 review I3: the contact's own stored tags come first, so an unrelated save sends every stored tag back verbatim: the row's tags do
++// not change, and engine_contact_tags (when old.tags is distinct from new.tags) emits no tag_added or tag_removed
++test("Edit contact keeps a stored word tag verbatim even when a tag option has its words", async () => {
++  fake.ok("contacts.select", { tags: ["New Lead", "vip"], clients: PACK_TAGS }); // the options as before QF-2 review I3 read them too
++  fake.ok("clients.select", PACK_TAGS);
++  fake.ok("rpc.client_tags_in_use", ["New Lead", "vip"]);
++  await updateContact({ client_id: 7, id: 5, first_name: "Ann", tags: ["New Lead", "vip"] });
++  expect(fake.one("contacts.update").payload).toEqual({ first_name: "Ann", tags: ["New Lead", "vip"] });
++  fake.reset();
++  fake.ok("field_definitions.select", []);
++  fake.ok("contacts.update", [{ id: 5 }]);
++  fake.ok("contacts.select", { tags: ["New Lead"], clients: PACK_TAGS });
++  fake.ok("clients.select", PACK_TAGS);
++  await updateContact({ client_id: 7, id: 5, tags: ["New Lead", "new lead", "do not contact"] }); // newly typed words still map to the option
++  expect(fake.one("contacts.update").payload).toEqual({ tags: ["New Lead", "do_not_contact"] });
 +});
 +
 +test("clearing the tags reads nothing", async () => {
@@ -1851,10 +2120,18 @@ index b49176f4..874c04d8 100644
  
  // ---------------------------------------------------------------- saveCommissionRule
 diff --git a/tests/unit/actions/money.test.ts b/tests/unit/actions/money.test.ts
-index 04fe0c66..51ebc4c4 100644
+index 04fe0c66..ec467e38 100644
 --- a/tests/unit/actions/money.test.ts
 +++ b/tests/unit/actions/money.test.ts
-@@ -330,7 +330,18 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
+@@ -9,6 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
+ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
+ 
+ import { MarkFundedForm } from "@/components/funding/mark-funded-form";
++import { VaultUpload } from "@/components/funding/vault-upload";
+ import { type CommissionEvent, type CommissionLine, type FeeLine, MoneySection } from "@/components/funding/money-section";
+ import { MoveStageForm } from "@/components/move-stage-form";
+ import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
+@@ -330,7 +331,18 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
  
    test("an accepted submission gives its lender, preselected", () => {
      const state = markFundedState({ ...at, submissions: [{ lender_id: 6, status: "accepted" }, { lender_id: 5, status: "declined" }] });
@@ -1874,7 +2151,7 @@ index 04fe0c66..51ebc4c4 100644
    });
  
    test("a funded submission counts as accepted (a deal moved off Funded and marked again)", () => {
-@@ -360,7 +371,28 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
+@@ -360,7 +372,45 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
  describe("MarkFundedForm", () => {
    const lenders = [{ id: 5, name: "Example Capital (Demo)" }, { id: 6, name: "Sample Funding (Demo)" }];
    const form = (props: Partial<Parameters<typeof MarkFundedForm>[0]>) =>
@@ -1894,6 +2171,23 @@ index 04fe0c66..51ebc4c4 100644
 +    expect(claimProblems(text)).toEqual([]);
 +  });
 +
++  // QF-2 review M3: the plain-text sentence belongs only to an upload that offers dispute letters
++  test("the confirmation's upload says nothing of dispute letters; an upload that offers them says it", () => {
++    expect(textOf(form({}))).not.toContain("Dispute letters");
++    expect(textOf(renderToStaticMarkup(createElement(VaultUpload, { clientId: 4, contactId: 3, opportunityId: 21 })))).toContain("Dispute letters may also be plain text.");
++  });
++
++  // QF-2 review M4: the Mark funded panel's upload and the Documents phase's are on one page; their ids never meet
++  test("two uploads on one page share no element id", () => {
++    const panel = createElement(MarkFundedForm, {
++      clientId: 4, contactId: 3, opportunityId: 21, state: "form", lenders, preselected: null, today: "2026-10-10", confirmation: null, prefill: null,
++    });
++    const html = renderToStaticMarkup(createElement("div", null, panel, createElement(VaultUpload, { clientId: 4, contactId: 3, opportunityId: 21 })));
++    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
++    expect(ids.length).toBeGreaterThan(10);
++    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
++  });
++
 +  test("with the confirmation on file, the panel names it and offers no second upload; the amounts are prefilled", () => {
 +    const html = form({ confirmation: "funding-confirmation-1.pdf", prefill: { funded: "50000.00", net: "48500.00" } });
 +    expect(textOf(html)).toContain(`${MONEY_WORDS.confirmOnFile} funding-confirmation-1.pdf.`);
@@ -1904,7 +2198,7 @@ index 04fe0c66..51ebc4c4 100644
  
    test("with an accepted submission, its lender is preselected", () => {
      const html = form({ lenders: [lenders[0]!], preselected: 5 });
-@@ -379,7 +411,7 @@ describe("MarkFundedForm", () => {
+@@ -379,7 +429,7 @@ describe("MarkFundedForm", () => {
    });
  
    test("PL16: without the lender hub (lenders null) the form has no lender field, only the funding figures", () => {
@@ -1913,7 +2207,7 @@ index 04fe0c66..51ebc4c4 100644
      expect(html).not.toContain(MONEY_WORDS.lender);
      expect(html).not.toContain("<select");
      for (const label of [MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net]) {
-@@ -437,7 +469,9 @@ describe("the client fee (FX-0: C397, C398)", () => {
+@@ -437,7 +487,9 @@ describe("the client fee (FX-0: C397, C398)", () => {
  
    test("Mark funded asks nobody for a fee: no field, no automatic percent", () => {
      const lenders = [{ id: 5, name: "Example Capital (Demo)" }];
@@ -1950,10 +2244,10 @@ index 4ce75a71..cda334e6 100644
    const upload = { client_id: 7, contact_id: 3, opportunity_id: null, class: "identity" as const };
    expect(await beginVaultUpload({ ...upload, mime: "text/html", size: 10 })).toMatchObject({ ok: false, fieldErrors: { mime: "Upload a PDF, JPEG, PNG or HEIC file" } });
 diff --git a/tests/unit/contacts/import-chunk.test.ts b/tests/unit/contacts/import-chunk.test.ts
-index bc418419..df174b10 100644
+index bc418419..e09fa1c3 100644
 --- a/tests/unit/contacts/import-chunk.test.ts
 +++ b/tests/unit/contacts/import-chunk.test.ts
-@@ -172,3 +172,11 @@ test("a failed field-definition lookup stops the import", async () => {
+@@ -172,3 +172,20 @@ test("a failed field-definition lookup stops the import", async () => {
    });
    expect(fake.all("rpc.import_contacts")).toHaveLength(0);
  });
@@ -1965,12 +2259,21 @@ index bc418419..df174b10 100644
 +  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", clientId]);
 +  expect(fake.one("rpc.import_contacts").payload).toMatchObject({ p_rows: [{ tags: ["new_lead", "vip", "spring_promo"] }] });
 +});
++
++// QF-2 review I1: a tag the client's contacts already carry, though not an option, is matched by its words too
++test("a tag in the file matches a tag the client's contacts already use before it becomes a new key", async () => {
++  fake.ok("clients.select", { tag_options: ["new_lead"] });
++  fake.ok("rpc.client_tags_in_use", ["Facebook Lead"]);
++  await importCsvChunk(clientId, [{ email: "a@x.com", tags: ["facebook lead", "FACEBOOK-LEAD", "New Lead"] }]);
++  expect(fake.one("rpc.client_tags_in_use").payload).toEqual({ p_client_id: clientId });
++  expect(fake.one("rpc.import_contacts").payload).toMatchObject({ p_rows: [{ tags: ["Facebook Lead", "new_lead"] }] });
++});
 diff --git a/tests/unit/contacts/tags.test.ts b/tests/unit/contacts/tags.test.ts
 new file mode 100644
-index 00000000..ee4e3064
+index 00000000..3b38f1e8
 --- /dev/null
 +++ b/tests/unit/contacts/tags.test.ts
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,25 @@
 +import { expect, test } from "vitest";
 +import { tagKey, tagKeys, tagWords } from "@/lib/contacts/tags";
 +
@@ -1985,9 +2288,11 @@ index 00000000..ee4e3064
 +  expect(tagKeys(["Hot buyer", "hot_buyer", "VIP", "e2e-flow", " - "], PACK)).toEqual(["hot_buyer", "vip", "e2e_flow"]);
 +});
 +
-+test("the first known tag with the same words wins: the client's options before the contact's own", () => {
++// QF-2 review I3: on an edit the contact's own tags come first, so a stored tag comes back as it is stored
++test("the first known tag with the same words wins: the contact's own before the client's options", () => {
 +  expect(tagKeys(["hot lead"], ["Hot Lead"])).toEqual(["Hot Lead"]);
-+  expect(tagKeys(["Hot Lead"], ["hot_lead", "Hot Lead"])).toEqual(["hot_lead"]);
++  expect(tagKeys(["Hot Lead"], ["Hot Lead", "hot_lead"])).toEqual(["Hot Lead"]);
++  expect(tagKeys(["hot lead"], ["hot_lead", "Hot Lead"])).toEqual(["hot_lead"]);
 +});
 +
 +test("words and keys", () => {
@@ -2034,10 +2339,10 @@ index 3ada4a5c..4b04141d 100644
          key: "message-fallbacks",
 diff --git a/tests/unit/pipelines/stage-rail.test.ts b/tests/unit/pipelines/stage-rail.test.ts
 new file mode 100644
-index 00000000..91ee5902
+index 00000000..c0ee7fb0
 --- /dev/null
 +++ b/tests/unit/pipelines/stage-rail.test.ts
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,52 @@
 +import { createElement } from "react";
 +import { renderToStaticMarkup } from "react-dom/server";
 +import { expect, test } from "vitest";
@@ -2055,10 +2360,15 @@ index 00000000..91ee5902
 +const rail = (current: number, leftFrom: number | null) => renderToStaticMarkup(createElement(StageRail, { stages: STAGES, current, next: null, leftFrom }));
 +const done = (html: string) => [...html.matchAll(/>([^<>]+)<\/span><span class="sr-only"> \(done\)/g)].map((m) => m[1]);
 +
-+test("a lost deal that left from New Application is done nowhere but New Application, and lost at its lost stage", () => {
++// QF-2 review M1 (ruling: follow QA-1): a lost deal is done only before the stage it left from; a won one through it
++test("a lost deal that left from New Application is done nowhere, and lost at its lost stage", () => {
 +  const html = rail(6, 1);
-+  expect(done(html)).toEqual(["New Application"]);
++  expect(done(html)).toEqual([]);
 +  expect(html).toContain("Changed Mind</span><span class=\"sr-only\"> (this deal is here)");
++});
++
++test("a lost deal that left from Submitted is done before Submitted only", () => {
++  expect(done(rail(6, 3))).toEqual(["New Application", "Docs Needed"]);
 +});
 +
 +test("a won deal that came from Closing went through every open stage", () => {

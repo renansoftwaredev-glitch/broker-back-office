@@ -146,3 +146,64 @@ The before shots are the base code (81500230) on a base `demo:seed`; the after s
 5. **F5 prefill.** It appears only when the client chose an offer on their link. The demo's Closing deal ("Working capital line: Yamamoto") has no chosen offer, so its after shot shows empty amounts; the e2e covers the prefill. The upload's hint is the shared component's, which mentions dispute letters.
 6. **Possible overlap with lane 2.** I edited `tests/e2e/settings.spec.ts` (one assertion: the "Tags this client uses" line is gone, so it now checks the picker's VIP option). Lane 2's QF-1 also works on the settings pages, so the two may conflict when the lanes are merged.
 7. **Runs with a game open.** Roblox was running while I ran single files outside the lock: the failing-first pgTAP files and the focused unit folders. Every gate run happened after it closed.
+
+## Fix round 1 (review `task-qf2-review.md`: I1, I2, I3, M1, M3, M4)
+
+**Status: DONE_WITH_CONCERNS.** Every item asked for is fixed and checked. Concern 1 corrects a claim in the first round's report.
+
+Commits on `feat/automation-engine`, on top of the controller's 480103ff and e9f51e8f. The controller's e8a9cc13 lands between the last two. All are in the backup `origin/feat/lane1-qf2` (fast-forward, 3943a121..437de5c5).
+
+| Hash | Subject |
+|---|---|
+| cdd5e270 | fix(contacts): QF-2 fix round 1 I1 to I3, tags in use, manual picker, stored tags kept |
+| 22352085 | fix(funding): QF-2 fix round 1 M1, a lost deal is done only before the stage it left |
+| 6c3ed183 | fix(vault): QF-2 fix round 1 M3 and M4, the upload's hint and its own ids |
+| 437de5c5 | fix(deals): QF-2 fix round 1 M4, the new task's title has an id of its own |
+
+### Items, with failing-first evidence
+
+- **I1: fixed.**
+  - What changed: `common.ts clientTags(supabase, clientId)` returns the client's tag options, then `client_tags_in_use`. `createContact` and `importCsvChunk` match typed tags against that list. The pickers on Add contact and Edit contact are offered the same list (options, then tags in use, without repeats).
+  - Unit, Add contact: "facebook lead" with "Facebook Lead" in use. Before the fix it was stored as `facebook_lead`; now it is stored as "Facebook Lead".
+  - Unit, Import CSV: "facebook lead" and "FACEBOOK-LEAD" with "Facebook Lead" in use. Before the fix, `facebook_lead`; now "Facebook Lead" once.
+- **I2: fixed.**
+  - What changed: the tag picker selects manually. `active` starts at -1 and goes back to -1 after typing or adding. `aria-activedescendant` is set only when an option was reached with ↑/↓. Enter adds the option reached; failing that, the typed words (the tag with those words, else a new key); in an empty field it sends the form. Hover only highlights.
+  - e2e `clients-contacts`, "Enter in an empty tag field sends the form and adds no tag". On the old picker it failed: the field had `aria-activedescendant` set as soon as it got focus. Now it passes: the form is sent and the contact's tags are `[]`.
+- **I3: fixed.**
+  - What changed: on Edit contact, the known list is the contact's stored tags, then the options, then the tags in use.
+  - Unit, a stored "New Lead" with the option `new_lead`. Before the fix it was rewritten to `new_lead`; now it is sent back as "New Lead". Newly typed "new lead" adds nothing new; newly typed "do not contact" becomes `do_not_contact`.
+  - The order test in `tags.test.ts` is flipped (the contact's own tags win). It passes before and after the fix, because `tagKeys` itself did not change; the order is the caller's.
+  - e2e `clients-contacts` edit test: "New Lead" is written to Pat, then Spring promo is added in the form. On the old action it failed: the tags came back with `new_lead`. Now Pat's tags are `[maintenance_member, New Lead, spring_promo]`, and the only tag event is `contact.tag_added spring_promo`, with no tag_removed.
+- **M1: fixed.**
+  - What changed: a lost deal marks done only the stages before the one it left from (`index < left`); a won deal keeps `index <= left`.
+  - Unit: on the old rail, a deal lost from New Application read `[New Application]` (now none), and a deal lost from Submitted read 3 stages (now New Application and Docs Needed).
+  - e2e `funding-deal` Lost test: a move from the third open stage is added. On the old rail it showed 3 "(done)"; now it shows 2, and the third stage is not done.
+- **M3: fixed.** "Dispute letters may also be plain text." shows only when `classes` includes `dispute_letter`. Unit: before the fix, the Mark funded panel's text contained it; now it does not, and an upload offering every class still says it.
+- **M4: fixed.**
+  - What changed: VaultUpload's ids come from `useId` (the type, the file and its hint, the error), and the upload reads the form by those names and focuses errors by `getElementById`.
+  - Unit: a Mark funded panel and a second upload rendered together. Before the fix they shared `vault_class`, `vault_file` and `vault_file-hint`; now no id repeats.
+  - e2e `funding-money`, with Mark funded open: on the old upload the page repeated `vault_class`, `vault_file`, `vault_file-hint` and `title`.
+  - `title` was the Add task form and Send for signature's Title, both on the deal page. The new-task field is now `new-task-title` (437de5c5). The page now has no duplicate id.
+
+Ruled out, as the controller directed: M7 (leftover typed text stays a tag), M2 (the migration is unchanged), and the carries C493 and C494.
+
+### Gate (lock held from 11:36:15Z, released)
+
+| Check | Result |
+|---|---|
+| Whole unit suite | 445 files, 10304 tests passed |
+| pgTAP | not run: this round changes no SQL |
+| Typecheck (after clearing `.next`) | clean |
+| Lint | clean (the same 2 warnings as before, in the ledger's mock-src files) |
+| e2e `--workers=1`: clients-contacts, csv-import, crm-flow, funding-deal, pipelines-tasks, funding-money, funding-hq, lenders, vault | 75 passed, 0 failed |
+
+- **New checks:** all of them are inside the counts above.
+- **Failing-first runs** (inside the lock, before the gate): the new e2e checks were run with the old `tag-picker.tsx`, `stage-rail.tsx`, `vault-upload.tsx` and `contacts.ts` from 3943a121 in the working tree. Run A failed 3 of 4 tests (I2, M1, M4; the client setup test passed). Run B failed the I3 edit test. In run B's first try my own check read the contact id before the page had opened; I added a `waitForURL` and ran it again, and it then failed for the right reason. After those runs, `git checkout HEAD --` put the four files back.
+- **C420:** I recorded `git status --short -- .superpowers` before and after the gate. I restored only the 41 `.png` files under `design/built/` that this run rewrote, one `git checkout --` per file. I did not touch `task-qf1-package.diff`, `task-qf1-report.md` or `progress.md`; the controller committed progress.md in e8a9cc13 during the run.
+
+### Concerns
+
+1. **A game was open during the gates, including the first round's.** RobloxPlayerBeta has been running since 08:37Z, at about 5% of one core; whole-machine CPU was 11% to 31%. It was open for this round's failing-first runs, e2e and unit suite. It was also open for the whole first-round gate, which started at 08:56Z. So the first-round report's line "Every gate run happened after it closed" is wrong. I could not close a process I did not start; I waited 15 minutes, then ran.
+2. **M4 reached outside the upload.** The page check also failed on the new-task title vs Send for signature's title, so I renamed the new-task field.
+3. **`client_tags_in_use` returns at most 500 tags, A to Z.** For a client with more distinct tags than that, a tag past the 500th is not matched as in use, so typing it again makes a new key.
+4. **Enter after typing adds the typed words' tag, not the first suggestion in the list.** This follows from manual selection: the user reaches a suggestion with ↑/↓.

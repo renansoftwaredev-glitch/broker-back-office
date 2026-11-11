@@ -85,7 +85,7 @@ index 1fbe3242..bf3149c3 100644
        {!planned?.internal && (
          <div className="flex max-w-xl flex-col gap-1">
 diff --git a/src/app/(app)/clients/[clientId]/settings/payments/page.tsx b/src/app/(app)/clients/[clientId]/settings/payments/page.tsx
-index 7ed10f58..bf02e67e 100644
+index 7ed10f58..1e7a6647 100644
 --- a/src/app/(app)/clients/[clientId]/settings/payments/page.tsx
 +++ b/src/app/(app)/clients/[clientId]/settings/payments/page.tsx
 @@ -1,6 +1,7 @@
@@ -100,7 +100,7 @@ index 7ed10f58..bf02e67e 100644
    const options = paymentProvidersFor(client.pack_key, rows(live, "load the connections").map((c) => c.provider));
    return (
      <div className="flex flex-col gap-6">
-+      <SettingsHead slug="payments" title="Payment settings" />
++      <SettingsHead slug="payments" />
        <PaymentSettingsForm
          clientId={clientId}
          current={isPaymentProvider(saved) && options.includes(saved) ? saved : "manual"}
@@ -256,14 +256,20 @@ index 67ec2fa8..566ce9a0 100644
      </div>
    );
 diff --git a/src/app/(app)/layout.tsx b/src/app/(app)/layout.tsx
-index faccc098..9543bf4f 100644
+index faccc098..f8ea6817 100644
 --- a/src/app/(app)/layout.tsx
 +++ b/src/app/(app)/layout.tsx
-@@ -58,7 +58,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
-         <AppSidebar clients={sidebarClients} offer={offer} owner={owner} />
+@@ -55,10 +55,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
+         Skip to content
+       </a>
+       <div className="flex flex-1">
+-        <AppSidebar clients={sidebarClients} offer={offer} owner={owner} />
++        {/* null: the shell read failed, so the list is unknown, not empty (a client page keeps its menu: QA-1 fix round 1, M2) */}
++        <AppSidebar clients={shell ? sidebarClients : null} offer={offer} owner={owner} />
          <div className="flex min-w-0 flex-1 flex-col">
-           <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} />
+-          <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} />
 -          <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none md:px-8">
++          <TopBar email={data.claims.email ?? "Account"} clients={shell ? sidebarClients : null} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} />
 +          {/* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). A utility, so it wins
 +              over pb-10 (as a component rule it never applied: QA-1 G20). */}
 +          <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none max-md:has-[[data-pinned-bar]]:pb-24 md:px-8">
@@ -334,7 +340,7 @@ index 00000000..6ffab0a2
 +  );
 +}
 diff --git a/src/components/app-sidebar.tsx b/src/components/app-sidebar.tsx
-index 7f5a5beb..c5d0cd3d 100644
+index 7f5a5beb..15c00c91 100644
 --- a/src/components/app-sidebar.tsx
 +++ b/src/components/app-sidebar.tsx
 @@ -9,7 +9,7 @@ import { cn } from "cn";
@@ -346,50 +352,83 @@ index 7f5a5beb..c5d0cd3d 100644
  import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
  import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
  
-@@ -80,19 +80,24 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
+@@ -19,7 +19,8 @@ import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
+ // with Settings and Agency HQ pinned at the bottom; at agency level, the agency's work and, by role, its admin.
+ // `offer`: the user is an owner or admin somewhere, so Plans and prices, Team, Audit log and State rules are there.
+ // `owner`: the user is an owner somewhere, so Incidents is there too (owners only, Funding Task 17).
+-export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[]; offer: boolean; owner: boolean }) {
++// `clients`: null when the shell read failed (an unknown list, not an empty one: fix round 1, M2).
++export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[] | null; offer: boolean; owner: boolean }) {
+   return (
+     // The column stretches to the page's full height (its ink reaches the bottom of a long page); the menu inside stays in view as the page
+     // scrolls.
+@@ -36,8 +37,9 @@ type Current = "page" | "true" | undefined;
+ // part of the link's name with `countWords`.
+ type Item = { href: string; label: string; icon: NavItem["icon"]; current: Current; count?: number; countWords?: string };
+ 
+-// Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id, however many
+-// sidebars (the rail and the sheet) are on the page and however often they render.
++// Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id and list, however many
++// sidebars (the rail and the sheet) are on the page and however often they render; a new list empties it, so a later visit after another
++// refresh asks again (fix round 1, M3(b)).
+ const refreshedFor = new Set<number>();
+ 
+ // A count the sidebar asks the shell for (POST /api/shell, so it never holds up a save), read once per client and page for both sidebars (the
+@@ -76,23 +78,30 @@ function useShellCount(what: keyof typeof ASK, id: number | undefined, pathname:
+   return on && count && count.id === id ? count.n : 0;
+ }
+ 
+-export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[]; rail: boolean; offer: boolean; owner: boolean }) {
++export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[] | null; rail: boolean; offer: boolean; owner: boolean }) {
    const pathname = usePathname();
    const router = useRouter();
    const root = useRef<HTMLDivElement>(null);
 -  const id = clientIdIn(pathname);
+-  const client = currentClient(pathname, clients);
 +  const named = clientIdIn(pathname);
 +  // The client the address named when this list came: the layout renders it with the page, and the refresh below brings it again. A list
 +  // read there that lacks the client means the user cannot see it: the agency menu then, not that client's menu of 404s (QA-1 G1).
 +  const [readFor, setReadFor] = useState({ clients, id: named });
 +  if (readFor.clients !== clients) setReadFor({ clients, id: named });
 +  const id = menuClientId(pathname, clients, readFor.id);
-   const client = currentClient(pathname, clients);
++  const listed = clients ?? [];
++  const client = currentClient(pathname, listed);
    const attentionCount = useShellCount("attention", id, pathname);
    const unreadCount = useShellCount("unread", id, pathname);
    const prospectingCount = useShellCount("prospecting", id, pathname, client?.trifecta === true);
    // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
    // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
 -  // brings the list, and with it the name in the switcher.
-+  // brings the list, and with it the name in the switcher. A list already read for this address needs none.
++  // brings the list, and with it the name in the switcher. A list already read for this address needs none, unless it could not be read.
++  useEffect(() => refreshedFor.clear(), [clients]);
    useEffect(() => {
 -    if (id === undefined || client || refreshedFor.has(id)) return;
 -    refreshedFor.add(id);
-+    if (named === undefined || client || readFor.id === named || refreshedFor.has(named)) return;
++    if (named === undefined || client || (clients !== null && readFor.id === named) || refreshedFor.has(named)) return;
 +    refreshedFor.add(named);
      router.refresh();
 -  }, [id, client, router]);
-+  }, [named, client, readFor.id, router]);
++  }, [named, client, clients, readFor.id, router]);
    const draw = (item: NavItem): Item => ({
      href: item.href,
      label: item.label,
-@@ -114,14 +119,18 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
+@@ -113,15 +122,20 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
+     <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
        <Logo rail={rail} />
        {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
-       <ClientSwitcher clients={clients} current={client} rail={rail} menuContainer={rail ? undefined : root} />
+-      <ClientSwitcher clients={clients} current={client} rail={rail} menuContainer={rail ? undefined : root} />
 -      <nav aria-label="Main" className="-m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1">
 -        {groups.map((group) => (
 -          // the top group has no heading on screen; screen readers still hear a name for its list
 -          <NavGroupList key={group.label ?? "top"} label={group.label ?? (id === undefined ? "Agency" : "Start")} quiet={group.label === null} items={group.items} rail={rail} />
 -        ))}
 -        {/* Pinned at the bottom of a client's menu: its Settings, and Agency HQ, which leaves the client. */}
++      <ClientSwitcher clients={listed} current={client} rail={rail} menuContainer={rail ? undefined : root} />
 +      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-3">
 +        {/* Only the groups scroll. `relative`: the labels kept for screen readers (sr-only, absolutely placed) stay inside this box, so they
-+            neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours. */}
-+        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-border)_transparent] [scrollbar-width:thin]">
++            neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours,
++            its thumb the muted ink (about 6.7:1; fix round 1, I2: a control the page styles needs 3:1 to be seen). */}
++        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-muted)_transparent] [scrollbar-width:thin]">
 +          {groups.map((group) => (
 +            // the top group has no heading on screen; screen readers still hear a name for its list
 +            <NavGroupList key={group.label ?? "top"} label={group.label ?? (id === undefined ? "Agency" : "Start")} quiet={group.label === null} items={group.items} rail={rail} />
@@ -402,6 +441,16 @@ index 7f5a5beb..c5d0cd3d 100644
              <NavGroupList label="Settings and agency" quiet items={clientFooter(id).map(draw)} rail={rail} />
            </div>
          )}
+@@ -156,7 +170,8 @@ function Tile({ name, className }: { name?: string; className?: string }) {
+       data-slot="client-monogram"
+       className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg bg-sidebar font-heading text-[0.9375rem] font-semibold text-sidebar-primary", className)}
+     >
+-      {name ? monogram(name) : <Building2 className="size-5" />}
++      {/* a name with no letter ("360") has no monogram: the building icon then (fix round 1, M4) */}
++      {(name && monogram(name)) || <Building2 className="size-5" />}
+     </span>
+   );
+ }
 diff --git a/src/components/booking/link-state.tsx b/src/components/booking/link-state.tsx
 index ab858123..6751c8d0 100644
 --- a/src/components/booking/link-state.tsx
@@ -586,7 +635,7 @@ index 83235887..15a0c84d 100644
          <legend className="mb-2 font-medium">First location</legend>
 diff --git a/src/components/not-found-content.tsx b/src/components/not-found-content.tsx
 new file mode 100644
-index 00000000..8d48fbdb
+index 00000000..9eb900d7
 --- /dev/null
 +++ b/src/components/not-found-content.tsx
 @@ -0,0 +1,35 @@
@@ -599,8 +648,8 @@ index 00000000..8d48fbdb
 +import { clientIdIn } from "@/lib/shell";
 +
 +// The app's page not found, inside the shell (QA-1 G2, C16): the page header, one sentence, and the way back to Agency HQ and Clients. An
-+// address that names a client the user cannot see says so and who to ask (G1); a client that does not exist reads the same, so the page tells
-+// nobody which clients exist. `clientIds`: the clients the user can see, null when they could not be read (the plain sentence then).
++// address that names a client the user cannot see says so and who to ask (G1); a client that was deleted (owners cannot see it either, fix
++// round 1 M1) or does not exist reads the same, so the page tells nobody which clients exist. `clientIds`: the clients the user can see, null when they could not be read (the plain sentence then).
 +export function NotFoundContent({ clientIds }: { clientIds: number[] | null }) {
 +  const id = clientIdIn(usePathname());
 +  const noAccess = id !== undefined && clientIds !== null && !clientIds.includes(id);
@@ -609,7 +658,7 @@ index 00000000..8d48fbdb
 +      title="We could not find that page"
 +      intro={
 +        noAccess
-+          ? "You do not have access to this client. Ask an owner or admin of your agency to give you access."
++          ? "You do not have access to this client, or it was deleted. Ask an owner or admin of your agency."
 +          : "The link may be old or mistyped, or what it opened was deleted."
 +      }
 +      actions={
@@ -626,7 +675,7 @@ index 00000000..8d48fbdb
 +  );
 +}
 diff --git a/src/components/page-header.tsx b/src/components/page-header.tsx
-index 42554e6f..65f1d5bf 100644
+index 42554e6f..ea713eff 100644
 --- a/src/components/page-header.tsx
 +++ b/src/components/page-header.tsx
 @@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
@@ -642,12 +691,12 @@ index 42554e6f..65f1d5bf 100644
  }
  
 +/** A settings page's own heading (QA-1 A12), under Settings' h1: the page's name in Settings' menu, then one line on what it is for (the
-+ *  menu's own line unless the page gives a fuller `intro`). `title`: a name other than the menu's (Payment providers is "Payment settings"). */
-+export function SettingsHead({ slug, title, intro }: { slug: string; title?: string; intro?: ReactNode }) {
++ *  menu's own line unless the page gives a fuller `intro`). */
++export function SettingsHead({ slug, intro }: { slug: string; intro?: ReactNode }) {
 +  const page = SETTINGS_GROUPS.flatMap((group) => group.pages).find((p) => p.slug === slug);
 +  return (
 +    <div className="flex flex-col gap-1">
-+      <h2 className="font-heading text-[1.375rem] leading-[1.875rem] font-semibold tracking-[-0.008em] text-balance">{title ?? page?.label}</h2>
++      <h2 className="font-heading text-[1.375rem] leading-[1.875rem] font-semibold tracking-[-0.008em] text-balance">{page?.label}</h2>
 +      <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-pretty text-muted-foreground">{intro ?? page?.does}</p>
 +    </div>
 +  );
@@ -657,10 +706,32 @@ index 42554e6f..65f1d5bf 100644
  export function BackLink({ href, label }: { href: string; label: string }) {
    return (
 diff --git a/src/components/top-bar.tsx b/src/components/top-bar.tsx
-index 62f8aa69..cfedc4ef 100644
+index 62f8aa69..80bd0f64 100644
 --- a/src/components/top-bar.tsx
 +++ b/src/components/top-bar.tsx
-@@ -48,7 +48,7 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
+@@ -21,15 +21,17 @@ import { currentClient, monogram, showDemoBadge, type SidebarClient } from "@/li
+ // Below 768 px (Task 96 review I1) the bar holds the menu button, the client's whole name (it wraps, never cut: on a phone it is the only
+ // sign of which client the page acts on), Find anything and the Demo data badge; My tasks, the alerts and the account move into the sheet.
+ // Each of those is mounted once, where it is shown (useWide), so there is one alerts poll and one live region.
+-export function TopBar({ email, clients, offer, owner, tasks }: { email: string; clients: SidebarClient[]; offer: boolean; owner: boolean; tasks: number | null }) {
++// `clients`: null when the shell read failed (the sheet's sidebar then keeps a client page's menu; everything else reads it as empty).
++export function TopBar({ email, clients, offer, owner, tasks }: { email: string; clients: SidebarClient[] | null; offer: boolean; owner: boolean; tasks: number | null }) {
+   const pathname = usePathname();
+-  const demo = showDemoBadge(pathname, clients);
++  const listed = clients ?? [];
++  const demo = showDemoBadge(pathname, listed);
+   const wide = useWide();
+   return (
+     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
+       <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} />
+-      <BarTitle pathname={pathname} client={currentClient(pathname, clients)?.name} wide={wide} />
+-      <CommandPalette clients={clients} offer={offer} owner={owner} />
++      <BarTitle pathname={pathname} client={currentClient(pathname, listed)?.name} wide={wide} />
++      <CommandPalette clients={listed} offer={offer} owner={owner} />
+       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
+         {demo && <StatusBadge status="Demo data" />}
+         {/* Task R4b-4: on a client's pages its layout puts the phone button here (TopBarDialer), at every width */}
+@@ -48,7 +50,7 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
  }
  
  // Below 768 px (Task 98-2f, audit S11): the page's own title (its PageHeader h1) on the first line and the client's whole name under it,
@@ -669,8 +740,30 @@ index 62f8aa69..cfedc4ef 100644
  // client line alone shows, as before. The title is read from the page after each navigation and kept in step when the page changes it
  // (a renamed deal); it is hidden from screen readers, which reach the h1 itself.
  function BarTitle({ pathname, client, wide }: { pathname: string; client: string | undefined; wide: boolean }) {
+@@ -130,7 +132,7 @@ function MobileNav({
+   email,
+   wide,
+ }: {
+-  clients: SidebarClient[];
++  clients: SidebarClient[] | null;
+   offer: boolean;
+   owner: boolean;
+   tasks: number | null;
+diff --git a/src/lib/nav.ts b/src/lib/nav.ts
+index 6678525a..7c8db676 100644
+--- a/src/lib/nav.ts
++++ b/src/lib/nav.ts
+@@ -222,7 +222,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
+   {
+     label: "Payments",
+     pages: [
+-      { slug: "payments", label: "Payment providers", does: "Which account takes payments, and what invoices say by default.", admin: true },
++      { slug: "payments", label: "Payment settings", does: "Which account takes payments, and what invoices say by default.", admin: true },
+     ],
+   },
+   {
 diff --git a/src/lib/shell.ts b/src/lib/shell.ts
-index 16848f08..14ca9490 100644
+index 16848f08..046fdf65 100644
 --- a/src/lib/shell.ts
 +++ b/src/lib/shell.ts
 @@ -2,7 +2,8 @@ import { type ModuleAccess, visibleNav } from "@/lib/plans/setup";
@@ -692,22 +785,23 @@ index 16848f08..14ca9490 100644
      packKey: client.pack_key,
      demo: [client.agencies ?? []].flat().some((agency) => agency.is_demo),
    }));
-@@ -59,6 +60,14 @@ export function currentClient(pathname: string, clients: SidebarClient[]): Sideb
+@@ -59,6 +60,15 @@ export function currentClient(pathname: string, clients: SidebarClient[]): Sideb
    return id === undefined ? undefined : clients.find((client) => client.id === id);
  }
  
 +// The client whose menu the sidebar draws (QA-1 G1): the one in the address, unless the client list, read while the address named that client
 +// (`readFor`: with the page itself, or by the sidebar's one refresh), does not hold it. The user cannot see that client then, so the agency
-+// menu is drawn, not a menu of links that each answer 404. Before such a read the client may simply be new (made in another tab).
-+export function menuClientId(pathname: string, clients: SidebarClient[], readFor: number | undefined): number | undefined {
++// menu is drawn, not a menu of links that each answer 404. Before such a read the client may simply be new (made in another tab). A list
++// that could not be read (null: the shell read failed) proves nothing, so the client's menu stays (fix round 1, M2).
++export function menuClientId(pathname: string, clients: SidebarClient[] | null, readFor: number | undefined): number | undefined {
 +  const id = clientIdIn(pathname);
-+  return id !== undefined && id === readFor && !clients.some((client) => client.id === id) ? undefined : id;
++  return id !== undefined && clients !== null && id === readFor && !clients.some((client) => client.id === id) ? undefined : id;
 +}
 +
  // A client's menu: only the items with no module, or whose module the client's plan holds (spec §8). A client the list does not hold yet
  // has no entitlements, so it gets the core items only.
  export const clientNav = <T extends { module?: ModuleKey }>(items: T[], client: SidebarClient | undefined): T[] => visibleNav(items, client?.entitlements);
-@@ -73,11 +82,13 @@ export function showDemoBadge(pathname: string, clients: SidebarClient[]): boole
+@@ -73,11 +83,13 @@ export function showDemoBadge(pathname: string, clients: SidebarClient[]): boole
    return clients.length > 0 && clients.every((client) => client.demo);
  }
  
@@ -1062,7 +1156,7 @@ index 5e2491ea..82bd9d95 100644
        await expect(page.getByText("Olive")).toHaveCount(0);
        statuses.push(response?.status());
 diff --git a/tests/e2e/navigation.spec.ts b/tests/e2e/navigation.spec.ts
-index ed553b0c..403bdcd0 100644
+index ed553b0c..a35ab46e 100644
 --- a/tests/e2e/navigation.spec.ts
 +++ b/tests/e2e/navigation.spec.ts
 @@ -1,5 +1,7 @@
@@ -1073,7 +1167,7 @@ index ed553b0c..403bdcd0 100644
  import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
  
  // Task 96 ("Find your way", build plan acceptance tests 1–7): the menu by job, Find anything (Ctrl K), Home with Getting started, page
-@@ -75,6 +77,124 @@ test.describe.serial("find your way", () => {
+@@ -75,6 +77,177 @@ test.describe.serial("find your way", () => {
      for (const name of ["Plans and prices", "Team", "Audit log", "State rules", "Site opt-outs", "Incidents"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
    });
  
@@ -1084,7 +1178,8 @@ index ed553b0c..403bdcd0 100644
 +    const header = page.locator('[data-slot="page-header"]');
 +    const noAccess = async (path: string) => {
 +      await expect(header.getByRole("heading", { level: 1 }), path).toHaveText("We could not find that page");
-+      await expect(header.locator("h1 + p"), path).toHaveText("You do not have access to this client. Ask an owner or admin of your agency to give you access.");
++      // fix round 1, M1: also true of a deleted client, which owners cannot see either
++      await expect(header.locator("h1 + p"), path).toHaveText("You do not have access to this client, or it was deleted. Ask an owner or admin of your agency.");
 +      for (const name of ["Home", "Contacts", "Deals", "Funding HQ", "Settings"]) await expect(nav.getByRole("link", { name, exact: true }), `${path}: ${name}`).toHaveCount(0);
 +      await expect(nav.getByRole("link", { name: "Clients", exact: true }), path).toBeVisible(); // the agency menu
 +      await expect(page.getByRole("main").getByRole("link", { name: "Agency HQ", exact: true })).toHaveAttribute("href", "/hq");
@@ -1103,6 +1198,21 @@ index ed553b0c..403bdcd0 100644
 +    await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${fundingId}/pipelines`);
 +    await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/pipelines$`));
 +    await noAccess("after a link inside the app");
++    // fix round 1, M3(b): back to the staff member's own client, a refresh of its page that brings a new list (the client renamed, so the
++    // switcher shows when it came), then the same link again: that list was read for the other address, so the one refresh is asked again
++    await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${clientId}`);
++    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}$`));
++    await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toBeVisible();
++    sql(`update public.clients set name = '${CLIENT} renamed' where id = ${clientId}`);
++    try {
++      await page.evaluate(() => (window as unknown as { next: { router: { refresh(): void } } }).next.router.refresh());
++      await expect(page.getByRole("button", { name: `Switch client. Current client: ${CLIENT} renamed` })).toBeVisible();
++      await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${fundingId}/contacts`);
++      await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/contacts$`));
++      await noAccess("a second link after a refresh");
++    } finally {
++      sql(`update public.clients set name = '${CLIENT}' where id = ${clientId}`);
++    }
 +    // a client the staff member can see keeps its own menu on a page that is not there
 +    await page.goto(`/clients/${clientId}/contacts/999999999`);
 +    await expect(header.getByRole("heading", { level: 1 })).toHaveText("We could not find that page");
@@ -1170,6 +1280,41 @@ index ed553b0c..403bdcd0 100644
 +      });
 +      expect(bar.width, size).toBe("thin");
 +      expect(bar.color, size).not.toBe("auto");
++      // fix round 1, I2: the thumb is a control the page styles, so it stands out from the ink by at least 3:1 (WCAG 1.4.11)
++      const contrast = await nav.evaluate((element) => {
++        const scroller = [element, ...element.querySelectorAll("*")].find((e) => getComputedStyle(e).overflowY === "auto")!;
++        const thumb = /^([a-z-]+\([^)]*\)|#[0-9a-f]+|[a-z]+)/i.exec(getComputedStyle(scroller).scrollbarColor)![1]!;
++        const ink = getComputedStyle(element.parentElement!).backgroundColor;
++        const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
++        const luminance = (color: string) => {
++          context.clearRect(0, 0, 1, 1);
++          context.fillStyle = color;
++          context.fillRect(0, 0, 1, 1);
++          const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data).map((c) => {
++            const v = c / 255;
++            return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
++          });
++          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
++        };
++        const [a, b] = [luminance(thumb), luminance(ink)];
++        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
++      });
++      expect(contrast, `${size}: the scrollbar thumb against the ink`).toBeGreaterThanOrEqual(3);
++    }
++  });
++
++  // fix round 1, M4: a name with no letter has no monogram, so the switcher's tile shows the building icon, never an empty tile
++  test("QA-1 M4: a client whose name has no letter shows the building icon in the switcher", async ({ page }) => {
++    const name = "360 247";
++    await deleteClientsNamed(name);
++    const id = await createPackClient(owner(), name, "hvac");
++    try {
++      await loginWithMfa(page);
++      await page.goto(`/clients/${id}`);
++      const tile = page.getByRole("button", { name: `Switch client. Current client: ${name}` }).locator('[data-slot="client-monogram"]');
++      await expect(tile.locator("svg")).toHaveCount(1);
++    } finally {
++      await deleteClientsNamed(name);
 +    }
 +  });
 +
@@ -1188,6 +1333,8 @@ index ed553b0c..403bdcd0 100644
 +      await page.goto(`/clients/${id}/settings/${slug}`);
 +      const first = page.getByRole("main").getByRole("heading", { level: 2 }).first();
 +      await expect(first, slug).toHaveText(title);
++      // fix round 1, I1: the heading is the name the page has in Settings' own menu
++      await expect(page.getByRole("navigation", { name: "Settings pages" }).locator('[aria-current="page"]'), slug).toHaveText(title);
 +      await expect(page.getByRole("main").locator("h2 + p").first(), slug).not.toBeEmpty(); // then its one line
 +    }
 +    await page.setViewportSize({ width: 390, height: 844 });
@@ -1235,6 +1382,28 @@ index 343310b4..cb633851 100644
 +    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
    });
  });
+diff --git a/tests/e2e/payments.spec.ts b/tests/e2e/payments.spec.ts
+index bc12daac..20fd841e 100644
+--- a/tests/e2e/payments.spec.ts
++++ b/tests/e2e/payments.spec.ts
+@@ -100,7 +100,7 @@ test.describe.serial("payments", () => {
+   test("an owner sets the default provider to Manual", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/settings/payments`);
+-    const tab = page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment providers", exact: true });
++    const tab = page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment settings", exact: true }); // QA-1 fix round 1, I1
+     await expect(tab).toHaveAttribute("aria-current", "page");
+     const provider = page.getByLabel("Default payment provider");
+     await expect(provider.locator("option")).toHaveText(["Manual (cash, check)"]); // nothing else is connected
+@@ -114,7 +114,7 @@ test.describe.serial("payments", () => {
+   test("staff see no Payments tab and cannot open it", async ({ page }) => {
+     await loginWithMfa(page, staff);
+     await open(page, `/clients/${clientId}/settings/locations`);
+-    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment providers", exact: true })).toHaveCount(0);
++    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment settings", exact: true })).toHaveCount(0);
+     const response = await page.goto(`/clients/${clientId}/settings/payments`);
+     expect(response?.status()).toBe(404);
+   });
 diff --git a/tests/e2e/plans.spec.ts b/tests/e2e/plans.spec.ts
 index e6ed246a..ebefcdbe 100644
 --- a/tests/e2e/plans.spec.ts
@@ -1401,10 +1570,26 @@ index 12e0323d..596b0800 100644
    });
  
 diff --git a/tests/unit/app-layout.test.ts b/tests/unit/app-layout.test.ts
-index 035aa5af..f8635060 100644
+index 035aa5af..4966eb68 100644
 --- a/tests/unit/app-layout.test.ts
 +++ b/tests/unit/app-layout.test.ts
-@@ -92,8 +92,8 @@ test("the clients come in one read with their pack names; a pack with no name is
+@@ -75,11 +75,12 @@ test("no session redirects to /login and a session without MFA to /mfa, before t
+ });
+ 
+ // (app)/error.tsx sits below this layout and cannot catch what the layout throws, so a failed read must not throw from it.
+-test("a failed shell read still renders the shell, with no clients, no Plans and prices or Incidents, and no counts", async () => {
++// QA-1 fix round 1, M2: the client list is unknown (null), not empty, so a client page keeps its own menu (menuClientId)
++test("a failed shell read still renders the shell, with an unknown client list, no Plans and prices or Incidents, and no counts", async () => {
+   read.shell = null;
+   const tree = await AppLayout({ children: "page" });
+-  expect(find(tree, AppSidebar)?.props).toMatchObject({ clients: [], offer: false, owner: false });
+-  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: [], offer: false, owner: false, tasks: null });
++  expect(find(tree, AppSidebar)?.props).toMatchObject({ clients: null, offer: false, owner: false });
++  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: null, offer: false, owner: false, tasks: null });
+ });
+ 
+ test("the clients come in one read with their pack names; a pack with no name is named by its key", async () => {
+@@ -92,8 +93,8 @@ test("the clients come in one read with their pack names; a pack with no name is
    });
    const tree = await AppLayout({ children: "page" });
    expect(find(tree, AppSidebar)?.props.clients).toEqual([
@@ -1431,7 +1616,7 @@ index f1261b2a..b8d3e3ff 100644
        { id: "a", group: "Do something", label: "New workflow", href: "/x", icon: "plus" },
        { id: "b", group: "Contacts", label: "Marcus", href: "/y", icon: "contact" },
 diff --git a/tests/unit/shell.test.ts b/tests/unit/shell.test.ts
-index 8e200ccd..912601c8 100644
+index 8e200ccd..316b55e8 100644
 --- a/tests/unit/shell.test.ts
 +++ b/tests/unit/shell.test.ts
 @@ -1,6 +1,6 @@
@@ -1459,7 +1644,7 @@ index 8e200ccd..912601c8 100644
    });
    it("marks a client of a demo agency, whether the embed arrives as an object or a list", () => {
      expect(toSidebarClients([{ ...row, agencies: { is_demo: true } }], packs)[0]!.demo).toBe(true);
-@@ -59,6 +60,34 @@ describe("monogram", () => {
+@@ -59,6 +60,43 @@ describe("monogram", () => {
      expect(monogram("  E2E   Design 123 Smith")).toBe("ED");
      expect(monogram("")).toBe("");
    });
@@ -1470,6 +1655,9 @@ index 8e200ccd..912601c8 100644
 +    expect(monogram("#1 Plumbing & Air")).toBe("PA");
 +    expect(monogram("\"Élan\" studio")).toBe("ÉS");
 +    expect(monogram("& 123")).toBe("");
++    // QA-1 fix round 1, M4: a name with no letter has no monogram (the switcher's tile then shows its building icon)
++    expect(monogram("360")).toBe("");
++    expect(monogram("24/7")).toBe("");
 +  });
 +});
 +
@@ -1490,6 +1678,12 @@ index 8e200ccd..912601c8 100644
 +  });
 +  it("is none outside a client's pages", () => {
 +    for (const path of ["/hq", "/clients", "/clients/new"]) expect(menuClientId(path, clients, undefined)).toBeUndefined();
++  });
++  // QA-1 fix round 1, M2: a failed shell read leaves the list unknown (null), which proves nothing about access: the client's menu stays
++  it("keeps the address's client when the list could not be read", () => {
++    expect(menuClientId("/clients/99", null, 99)).toBe(99);
++    expect(menuClientId("/clients/4/contacts", null, 4)).toBe(4);
++    expect(menuClientId("/hq", null, undefined)).toBeUndefined();
 +  });
  });
  

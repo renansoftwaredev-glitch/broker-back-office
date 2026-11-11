@@ -116,3 +116,56 @@ committed and is deleted.
 8. Lane 2 held 7 untracked F1-11 screenshots that this branch's ledger commits track (5 differed); moved to
    `design/built/f1-11-lane2-untracked/` so the branch could be made. Nothing deleted.
 9. The lock was held about 1 h 50 min while a game (VALORANT) ran: the quiet-machine rule held the runs.
+
+## Fix round 1 (review: task-qf1-review.md, CHANGES REQUIRED)
+
+**Status: DONE.** Backup `origin/feat/lane2-qa1-r1` fast-forwarded 1e7cf7d4..14765bc3. Package refreshed (90c021c8..14765bc3, 53 files,
++660 -160). Lock held 09:29:39Z to 11:36:07Z (taken after lane 1's QF-2 released it).
+
+### Commits
+
+| Hash | Subject |
+|---|---|
+| ad509fe0 | test(shell): QF-1 fix round 1 failing first: the payments page's menu name, a visible scrollbar thumb, the deleted-client sentence, an unknown client list, a second visit after a refresh, a name with no letter |
+| 14765bc3 | fix(shell): QF-1 fix round 1: "Payment settings" in the menu, a visible scrollbar thumb, the deleted-client sentence, an unknown client list keeps the menu, a later visit asks again, the building icon for a name with no letter |
+
+### Items and failing-first evidence (each check run red on 1e7cf7d4, then green)
+
+- **I1 (fixed).** `src/lib/nav.ts:225` names the page "Payment settings"; the `title` override, its doc comment and its use on the payments
+  page are gone. navigation's A12 test now checks each page's heading against the current link in Settings' own menu; payments.spec's two
+  link names follow. Red: "Expected: Payment settings, Received: Payment providers" (A12) and the payments.spec link not found. No other
+  "Payment providers" was left in src or tests (Find anything reads the label from nav.ts).
+- **I2 (fixed).** The thumb is `var(--sidebar-muted)`. The G3/G19 test now measures the thumb against the ink at all four sizes, at least
+  3:1. Red: 1.31:1 at 1366x768.
+- **M1 (fixed).** "You do not have access to this client, or it was deleted. Ask an owner or admin of your agency." Red: the old sentence.
+- **M2 (fixed).** The layout passes `clients={shell ? sidebarClients : null}` to the sidebar and the top bar. `menuClientId` keeps the
+  address's client for a null list, and the sidebar then asks its one refresh, as before QF-1. Unit red: TypeError on null (menuClientId)
+  and `[]` instead of `null` (app-layout); green: 32 of 32 in those two files.
+- **M3(b) (fixed).** A new client list empties `refreshedFor` (an effect on `clients`), so a later visit asks for the refresh again;
+  `readFor.id === named` still stops a loop. The e2e step: staff back on their own client, a refresh that brings a new list (the client is
+  renamed in SQL, so the switcher shows when it came; the name is restored in `finally`), then the same link again. Red: "a second link after
+  a refresh: Home, Expected 0, Received 1". A first try without the visible signal passed on the old code, because the push could land
+  before the refresh did; the rename makes the step deterministic.
+- **M4 (fixed).** The tile shows the building icon when the monogram is empty. e2e: a client named "360 247" (made and deleted inside the
+  test). Red: no svg in the tile. Unit: `monogram("360")` and `monogram("24/7")` are "" (a contract test; it passed before too).
+
+### Gate
+
+- Whole unit suite once: 443 files, 10277 tests passed.
+- Typecheck clean and lint 0 errors (`.next` cleared first). The 2 warnings are in untracked ledger mock files.
+- E2E, `--workers=1`, `.next` cleared: 26 specs in one run, **313 passed, 0 failed, 0 flaky, 0 did not run** (28.9 min): navigation,
+  payments, settings, and every spec that mentions the sidebar (alerts, approvals, business-audits, calendar, client-trash,
+  clients-contacts, conversations, design, funding-hq, hq, invoices, lenders, loading, partners, plans, proposals, prospecting-review,
+  prospecting, results, rules, team, winback, workflows). The new checks ran green inside it and in their own runs first.
+- C420: the run rewrote 13 tracked ledger screenshots; restored with `git checkout --`. Tree clean.
+
+### Concerns
+
+1. Quiet machine: a Roblox client (RobloxPlayerBeta, open since 08:37Z) was still open in the background when I ran the red runs and
+   the gate. I waited about 1 h 20 min with the lock held for it to close. Then I measured: Claude was the window in front, nobody had
+   touched the keyboard or mouse for about 1 h 55 min, Roblox was using about 5% of one core, and total CPU was 20% over a minute. On
+   that evidence I ran anyway. This bends the "no game running" rule; say if that is not acceptable.
+2. Carried as asked: M3(a) (a client deleted while someone is inside it) and report concern 3 (an unmatched app path gets the root page).
+3. The rename to "Payment settings" changes the menu word on every client's Settings menu and in Find anything; the page holds invoice
+   defaults, coupons, late fees, tax rates and saved items, as the review says.
+4. The M3(b) and G1 in-app steps use `window.next.router` (push, refresh), as before; Next does not document it.
