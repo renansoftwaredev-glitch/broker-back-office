@@ -103,7 +103,8 @@ describe("checkPdf: the checks before the call (§16.5)", { timeout: LOADED_MS }
     const good = await pdfOf([{ lines: ["Page 1"] }]);
     watch.breakImport = true;
     try {
-      expect(await checkPdf(good)).toEqual({ ok: false, refusal: "scanner", words: READ_WORDS.scanner });
+      // C487: and it says which step failed, with the error's name and message
+      expect(await checkPdf(good)).toEqual({ ok: false, refusal: "scanner", words: READ_WORDS.scanner, failed: { step: "load", name: "Error", message: expect.stringContaining("not-there.mjs") } });
     } finally {
       watch.breakImport = false;
     }
@@ -117,7 +118,24 @@ describe("checkPdf: the checks before the call (§16.5)", { timeout: LOADED_MS }
       ok: false,
       refusal: "unreadable",
       words: "This file could not be read as it is. Ask for the bank's own PDF download, or upload each month on its own.",
+      failed: { step: "open", name: "InvalidPDFException", message: "Invalid PDF structure." }, // C487: the step and pdfjs-dist's own error
     });
+  });
+
+  // C487: the failure says only the step, the error's name and its message, on one line and capped: never the file's bytes or its text
+  it("a failure's message is one line of at most 200 characters; a photo, a locked file and over 60 pages carry none", async () => {
+    watch.breakImport = true;
+    let checked;
+    try {
+      checked = await checkPdf(await pdfOf([{ lines: ["Page 1"] }]));
+    } finally {
+      watch.breakImport = false;
+    }
+    const { message } = (checked as { failed: { message: string } }).failed; // Node's import error names two full paths
+    expect(message.length).toBeGreaterThan(0);
+    expect(message.length).toBeLessThanOrEqual(200);
+    expect(message).not.toMatch(/[\r\n]/);
+    for (const bytes of [fixture("photo.png"), fixture("locked.pdf"), fixture("over-60.pdf")]) expect(await checkPdf(bytes)).not.toHaveProperty("failed");
   });
 
   it("gives the page count and the plain file's SHA-256", async () => {
@@ -222,6 +240,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
       ok: false,
       refusal: "unreadable",
       words: "This file could not be read as it is. Ask for the bank's own PDF download, or upload each month on its own.",
+      failed: { step: "deadline", name: "Timeout", message: "no answer in 1500 ms" }, // C487
     });
     expect(Date.now() - started).toBeLessThan(4_000);
     expect(watch.terminated).toBe(terminated + 1); // fix round 2 M-9: the worker is stopped, not left parsing
@@ -232,7 +251,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
     const font = await doc.embedFont(StandardFonts.Courier);
     const page = doc.addPage([612, 792]);
     for (let i = 0; i < 1_200; i++) page.drawText("x".repeat(100), { x: 10, y: 780 - i * 0.6, size: 0.5, font });
-    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable" });
+    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "page 1", name: "TooMuchText" } });
   });
 
   it("fix round 2 M-9: a page with more text items than any statement prints is refused as unreadable", async () => {
@@ -240,7 +259,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
     const font = await doc.embedFont(StandardFonts.Courier);
     const page = doc.addPage([612, 792]);
     for (let i = 0; i < 20_001; i++) page.drawText("x", { x: 10 + (i % 100) * 5, y: 780 - Math.floor(i / 100) * 3.8, size: 1, font });
-    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable" });
+    expect(await checkPdf(await doc.save())).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "page 1", name: "TooMuchText" } });
   }, 20_000);
 
   it("M5: a PDF with no page is refused as unreadable", async () => {
@@ -248,7 +267,7 @@ describe("fix round 1: the scan's bounds and its wider net (EN647)", () => {
     const body = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n";
     const offset = (n: number) => String(n).padStart(10, "0");
     const empty = `${body}xref\n0 3\n0000000000 65535 f \n${offset(9)} 00000 n \n${offset(body.indexOf("2 0 obj"))} 00000 n \ntrailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`;
-    expect(await checkPdf(new TextEncoder().encode(empty))).toMatchObject({ ok: false, refusal: "unreadable" });
+    expect(await checkPdf(new TextEncoder().encode(empty))).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "open", name: "NoPages" } });
   });
 
   it("I2: NSF and lender lines are counted per page", async () => {
@@ -318,7 +337,7 @@ describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)",
     const bytes = await inflatingPdf(512);
     expect(bytes.length).toBeLessThan(1_000_000);
     const terminated = watch.terminated;
-    expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
+    expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "memory", name: "MemoryLimit" } });
     expect(watch.terminated).toBe(terminated + 1);
   }, LOADED_MS);
 
@@ -327,7 +346,7 @@ describe("fix round 2: the scan's memory, outside the V8 heap (EN649 I-1, M-9)",
     watch.noHeapStatistics = true;
     try {
       const terminated = watch.terminated;
-      expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable" });
+      expect(await checkPdf(bytes, { deadlineMs: NO_DEADLINE })).toMatchObject({ ok: false, refusal: "unreadable", failed: { step: "memory", name: "MemoryLimit" } });
       expect(watch.terminated).toBe(terminated + 1);
     } finally {
       watch.noHeapStatistics = false;
