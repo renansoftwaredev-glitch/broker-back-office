@@ -153,18 +153,18 @@ const STAGE_WORDS: Record<string, string> = {
  * adds this month's funded files (the route's funded_month, so it follows All processors too).
  */
 export function phaseLine(p: HqRoute["phases"][number], fundedThisMonth: number): string {
-  const stages = () => p.stages.map((s) => `${s.files} ${STAGE_WORDS[s.key] ?? lowerFirst(s.name)}`).join(", ");
+  const stages = () => p.stages.map((s) => `${formatCount(s.files)} ${STAGE_WORDS[s.key] ?? lowerFirst(s.name)}`).join(", ");
   const line =
     p.files === 0
       ? "None open"
       : p.stuck > 0
-        ? `${p.stuck} stuck${p.oldest_days === null ? "" : `, ${plural(p.oldest_days, "day")}`}`
+        ? `${formatCount(p.stuck)} stuck${p.oldest_days === null ? "" : `, ${plural(p.oldest_days, "day")}`}`
         : p.stages.length > 1 || p.phase === "funded" || p.oldest_days === 0
           ? stages()
           : p.oldest_days === null
             ? plural(p.files, "file")
             : `oldest ${plural(p.oldest_days, "day")}`;
-  return p.phase === "funded" ? `${line}; ${fundedThisMonth} funded this month` : line;
+  return p.phase === "funded" ? `${line}; ${formatCount(fundedThisMonth)} funded this month` : line;
 }
 
 // ---------------------------------------------------------------- commissions, promised and paid (money grant)
