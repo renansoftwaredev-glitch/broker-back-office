@@ -143,6 +143,10 @@ describe("the header and the headline card", () => {
     expect(phaseLine(phase({ phase: "funded", files: 1, oldest_days: 1, stages: stages(["closing", "Closing", 1]) }), 3)).toBe("1 closing; 3 funded this month");
     expect(phaseLine(phase({ phase: "funded" }), 1)).toBe("None open; 1 funded this month");
     expect(phaseLine(phase({ phase: "review" }), 0)).toBe("None open");
+    // Task QF-4 (QA-2 SC11): big counts keep their thousands separator (the volume run's Apply stop said "1157 new")
+    expect(phaseLine(phase({ phase: "apply", files: 1157, oldest_days: 0, stages: stages(["new_application", "New Application", 1157]) }), 3)).toBe("1,157 new");
+    expect(phaseLine(phase({ phase: "documents", files: 1500, stuck: 1112, oldest_days: 40, stages: stages(["docs_needed", "Docs Needed", 1500]) }), 3)).toBe("1,112 stuck, 40 days");
+    expect(phaseLine(phase({ phase: "funded" }), 2048)).toBe("None open; 2,048 funded this month");
     // a file that moved in today has no "oldest 0 days": its stage says where it is
     expect(phaseLine(phase({ phase: "apply", files: 1, oldest_days: 0, stages: stages(["new_application", "New Application", 1]) }), 0)).toBe("1 new");
     // a stage a client added keeps its own name

@@ -503,7 +503,8 @@ test.describe.serial("Funding HQ", () => {
     await expect(page.getByText(STALLED, { exact: true })).toBeVisible();
     await expect(page.getByText(DEAL, { exact: true })).toHaveCount(0); // funded: another phase
     await expect(page.getByText(/newest 500/)).toHaveCount(0);
-    // M2 (EN719): 501 newer closed deals push the stalled file past the board's 500; the phase's board says so instead of going quiet
+    // M2 (EN719), then Task QF-4 (QA-2 SC1): 501 newer closed deals no longer push the stalled file off the phase's board; each column reads its
+    // own newest cards and the board has no 500 cap, so there is no note to give
     localQuery(
       `insert into public.opportunities (client_id, pipeline_id, stage_id, name, status)
        select ${clientId}, s.pipeline_id, s.id, 'E2E cap filler ' || g, 'lost' from public.pipeline_stages s cross join generate_series(1, 501) g
@@ -511,8 +512,8 @@ test.describe.serial("Funding HQ", () => {
        returning id`,
     );
     await page.reload();
-    await expect(page.getByText("This phase shows the deals among the pipeline's newest 500; older ones are not on this board.")).toBeVisible();
-    await expect(page.getByText(STALLED, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(STALLED, { exact: true })).toBeVisible();
+    await expect(page.getByText(/newest 500/)).toHaveCount(0);
     localQuery(`delete from public.opportunities where client_id = ${clientId} and name like 'E2E cap filler %' returning id`);
 
     // staff, with the processor set too
