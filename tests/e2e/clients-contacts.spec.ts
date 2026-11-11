@@ -157,6 +157,7 @@ test.describe.serial("clients and contacts", () => {
     await hydrated(page);
     // QF-2 review I3: a stored word tag whose words match an option ("New Lead", the pack's new_lead), as the lead webhook writes it, comes back
     // as stored on a save: no tag event but the one for the tag added
+    await page.waitForURL(/\/contacts\/\d+$/);
     const patId = Number(/\/contacts\/(\d+)/.exec(page.url())![1]);
     localQuery(`update public.contacts set tags = tags || '{New Lead}'::text[] where id = ${patId} returning id`);
     const tagEvents = () =>
@@ -228,6 +229,7 @@ test.describe.serial("clients and contacts", () => {
     await expect(tags).not.toHaveAttribute("aria-activedescendant");
     await tags.press("Enter");
     await expect(page.getByRole("heading", { name: "Enter Only" })).toBeVisible();
+    await page.waitForURL(/\/contacts\/\d+$/);
     expect(await contactTags(Number(/\/contacts\/(\d+)/.exec(page.url())![1]))).toEqual([]);
   });
 

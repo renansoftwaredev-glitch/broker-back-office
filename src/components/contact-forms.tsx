@@ -61,7 +61,7 @@ export function TaskForm({ clientId, contactId, opportunityId, timeZone, userId 
         client_id: clientId,
         contact_id: contactId,
         opportunity_id: opportunityId,
-        title: String(data.get("title") ?? ""),
+        title: String(data.get("new-task-title") ?? ""),
         due_at: dueAt,
         assignee_user_id: data.get("assign-me") ? userId : null,
       });
@@ -74,7 +74,8 @@ export function TaskForm({ clientId, contactId, opportunityId, timeZone, userId 
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
-      <TextField label="Task" id="title" autoComplete="off" error={fieldErrors.title} />
+      {/* QF-2 review M4: an id of its own; the deal page also holds Send for signature's Title */}
+      <TextField label="Task" id="new-task-title" autoComplete="off" error={fieldErrors.title} />
       <TextField label={`Due (optional, ${timeZone} time)`} id="due_at" type="datetime-local" error={fieldErrors.due_at} />
       <label className="mt-7 flex items-center gap-2 text-sm">
         <input type="checkbox" name="assign-me" defaultChecked />
