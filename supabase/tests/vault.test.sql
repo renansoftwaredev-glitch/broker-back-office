@@ -331,7 +331,7 @@ select is((select concat(item_kind, ':', (item_id = (select id from letter))::te
 reset role;
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.vault_document_begin(bigint,bigint,bigint,text,text,integer,bytea,text)', 'public.vault_document_complete(bigint)',
+   from unnest(array['public.vault_document_begin(bigint,bigint,bigint,text,text,integer,bytea,text,bigint)', 'public.vault_document_complete(bigint)',
                      'public.vault_legal_hold_set(text,bigint,boolean)', 'public.vault_open(text,bigint,text,text)', 'public.vault_open_bursts(bigint)',
                      'public.vault_value_set(bigint,bigint,text,text,bytea,bytea,text)']) f,
         unnest(array['anon', 'authenticated']) r),
@@ -361,7 +361,7 @@ select is(
 select is(has_schema_privilege('service_role', 'private', 'usage'), false, 'the service role has no usage on private (M7)');
 select is(
   (select bool_or(has_function_privilege('service_role', f, 'execute'))
-   from unnest(array['public.vault_document_begin(bigint,bigint,bigint,text,text,integer,bytea,text)', 'public.vault_document_complete(bigint)',
+   from unnest(array['public.vault_document_begin(bigint,bigint,bigint,text,text,integer,bytea,text,bigint)', 'public.vault_document_complete(bigint)',
                      'public.vault_legal_hold_set(text,bigint,boolean)', 'public.vault_open(text,bigint,text,text)', 'public.vault_open_bursts(bigint)',
                      'public.vault_value_set(bigint,bigint,text,text,bytea,bytea,text)']) f),
   false, 'the service role executes no vault function (M7)');
