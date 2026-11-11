@@ -206,7 +206,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     address_zip: contact.address_zip ?? "",
     date_of_birth: contact.date_of_birth ?? "",
     website: contact.website ?? "",
-    tags: contact.tags.join(", "),
+    tags: contact.tags,
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
 

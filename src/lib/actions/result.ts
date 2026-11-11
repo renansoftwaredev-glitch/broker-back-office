@@ -4,7 +4,8 @@ export type ActionResult<T> =
   | { ok: true; data: T }
   // emailInstead: a refused text whose email may go now (Task 38); the form offers "Send it by email" in one click
   // anyway: a booking outside what the calendar offers (Task R5a-3, EN373): its code (BK014 to BK018); the dialog asks "Book anyway?"
-  | { ok: false; error: string; fieldErrors?: Record<string, string>; emailInstead?: boolean; anyway?: string };
+  // duplicate: Add contact found this client's contact with the same email or phone (Task QF-2, C2): its id, for "Open their page"
+  | { ok: false; error: string; fieldErrors?: Record<string, string>; emailInstead?: boolean; anyway?: string; duplicate?: number };
 
 type Failure = Extract<ActionResult<never>, { ok: false }>;
 

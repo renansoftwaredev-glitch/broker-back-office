@@ -386,3 +386,56 @@ test("search logs only the error code, never the message that can echo the searc
   expect(log.mock.calls[0]![1]).toEqual({ code: "2201X", message: undefined });
   expect(JSON.stringify(log.mock.calls)).not.toContain("needle-text");
 });
+
+// ---------------------------------------------------------------- Task QF-2: tags as keys (QA-1 C1) and duplicates (C2)
+
+const PACK_TAGS = { tag_options: ["new_lead", "do_not_contact", "vip"] };
+
+test("Add contact stores a tag typed as words as the client's key, and a new tag as a key", async () => {
+  fake.ok("clients.select", PACK_TAGS);
+  expect(await createContact({ client_id: 7, first_name: "Ann", tags: ["Do not contact", "New Lead", "Hot buyer", "VIP"] })).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
+  expect(fake.one("contacts.insert").payload).toMatchObject({ tags: ["do_not_contact", "new_lead", "hot_buyer", "vip"] });
+});
+
+test("Edit contact maps typed tags too, and keeps a tag the contact already has as it is", async () => {
+  fake.ok("contacts.select", { tags: ["Started a booking"], clients: PACK_TAGS });
+  await updateContact({ client_id: 7, id: 5, tags: ["started a booking", "do not contact", "Gold member"] });
+  expect(fake.one("contacts.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 5]]));
+  expect(fake.one("contacts.update").payload).toEqual({ tags: ["Started a booking", "do_not_contact", "gold_member"] });
+});
+
+test("clearing the tags reads nothing", async () => {
+  await updateContact({ client_id: 7, id: 5, tags: [] });
+  expect(fake.all("contacts.select")).toHaveLength(0);
+  expect(fake.one("contacts.update").payload).toEqual({ tags: [] });
+});
+
+test("Add contact finds a contact of the client with the same email, by its key, and saves nothing", async () => {
+  fake.okOnce("contacts.select", [{ id: 9, first_name: "Qaone", last_name: "Crmtester", email: "QA@example.com", phone: null }]);
+  const result = await createContact({ client_id: 7, first_name: "Q", email: "Qa@Example.com", phone: "(212) 555-1234" });
+  expect(result).toEqual({ ok: false, error: "Qaone Crmtester already has this email. Open their page, or add anyway.", duplicate: 9 });
+  expect(fake.one("contacts.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "email_key", "qa@example.com"]]));
+  expect(fake.all("contacts.insert")).toHaveLength(0);
+});
+
+test("with no email match, the phone is checked, in its stored form", async () => {
+  fake.okOnce("contacts.select", []);
+  fake.okOnce("contacts.select", [{ id: 11, first_name: null, last_name: null, email: null, phone: "+12125551234" }]);
+  const result = await createContact({ client_id: 7, email: "new@example.com", phone: "(212) 555-1234" });
+  expect(result).toEqual({ ok: false, error: "(212) 555-1234 already has this phone number. Open their page, or add anyway.", duplicate: 11 });
+  expect(fake.all("contacts.select")[1]!.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "phone", "+12125551234"]]));
+  expect(fake.all("contacts.insert")).toHaveLength(0);
+});
+
+test("add anyway saves as before, with no lookup; a contact with no email or phone needs none", async () => {
+  fake.ok("contacts.select", [{ id: 9, first_name: "Ann", last_name: null, email: "ann@example.com", phone: null }]);
+  expect(await createContact({ client_id: 7, email: "ann@example.com", anyway: true })).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.all("contacts.select")).toHaveLength(0);
+  expect(fake.one("contacts.insert").payload).toEqual({ client_id: 7, email: "ann@example.com", custom: {} });
+  fake.reset();
+  fake.ok("field_definitions.select", []);
+  fake.ok("contacts.insert", [{ id: 6 }]);
+  expect(await createContact({ client_id: 7, first_name: "Bo" })).toEqual({ ok: true, data: { id: 6 } });
+  expect(fake.all("contacts.select")).toHaveLength(0);
+});

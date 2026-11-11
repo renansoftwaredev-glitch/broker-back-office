@@ -4443,14 +4443,14 @@ isOneToOne: false
                   ]
                 },"vault_documents": {
                   Row: {
-                    "class": string,"client_id": number,"contact_id": number | null,"created_at": string,"disposed_at": string | null,"doc_date": string | null,"file_name": string,"id": number,"legal_hold": boolean,"mime": string,"opportunity_id": number | null,"received_on": string | null,"retain_until": string | null,"size_bytes": number,"source": string,"status": string,"storage_path": string,"updated_at": string,"uploaded_by": string | null
+                    "class": string,"client_id": number,"contact_id": number | null,"created_at": string,"disposed_at": string | null,"doc_date": string | null,"file_name": string,"id": number,"legal_hold": boolean,"lender_id": number | null,"mime": string,"opportunity_id": number | null,"received_on": string | null,"retain_until": string | null,"size_bytes": number,"source": string,"status": string,"storage_path": string,"updated_at": string,"uploaded_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "class": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name": string,"id"?: never,"legal_hold"?: boolean,"mime": string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes": number,"source": string,"status"?: string,"storage_path": string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "class": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name": string,"id"?: never,"legal_hold"?: boolean,"lender_id"?: number | null,"mime": string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes": number,"source": string,"status"?: string,"storage_path": string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Update: {
-                    "class"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name"?: string,"id"?: never,"legal_hold"?: boolean,"mime"?: string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes"?: number,"source"?: string,"status"?: string,"storage_path"?: string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "class"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name"?: string,"id"?: never,"legal_hold"?: boolean,"lender_id"?: number | null,"mime"?: string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes"?: number,"source"?: string,"status"?: string,"storage_path"?: string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Relationships: [
                     {
@@ -4465,6 +4465,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "vault_documents_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
     },{
       foreignKeyName: "vault_documents_client_id_opportunity_id_fkey"
       columns: ["client_id","opportunity_id"]
@@ -5060,6 +5066,9 @@ isOneToOne: false
                            },
 "client_restore":
 { Args: { "p_client_id": number }; Returns: undefined
+                           },
+"client_tags_in_use":
+{ Args: { "p_client_id": number }; Returns: (string)[]
                            },
 "commission_clawback":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
@@ -6745,7 +6754,7 @@ isOneToOne: false
 { Args: { "p_lock": string }; Returns: undefined
                            },
 "vault_document_begin":
-{ Args: { "p_class": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_mime": string,"p_opportunity_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
+{ Args: { "p_class": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_lender_id"?: number,"p_mime": string,"p_opportunity_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
               "file_name": string,"id": number,"storage_path": string
             }[]
                            },

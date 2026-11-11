@@ -1,9 +1,12 @@
 "use server";
 
 import { z } from "zod";
+import { contactName } from "@/lib/contacts/phone";
 import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+import { tagKeys } from "@/lib/contacts/tags";
 import {
-  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, tagList, teamMember, writtenId,
+  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, type Supabase, tagList, teamMember,
+  writtenId,
 } from "./common";
 import type { ActionResult } from "./result";
 
@@ -32,12 +35,27 @@ const fields = {
   tags: tagList(50).optional(),
   custom: customInput,
 };
-const createSchema = z.object({ client_id: recordId(), ...fields });
+// `anyway` (Task QF-2, QA-1 C2): saved although a contact of the client already has this email or phone.
+const createSchema = z.object({ client_id: recordId(), ...fields, anyway: z.boolean().optional() });
 const updateSchema = z.object({ client_id: recordId(), id: recordId(), ...fields });
+
+const MATCH_COLUMNS = "id, first_name, last_name, email, phone";
+
+// The client's first contact with this email (by its key, lower(email), as import_contacts matches) or, failing that, this phone.
+async function sameContact(supabase: Supabase, clientId: number, email: string | null | undefined, phone: string | null | undefined) {
+  for (const [column, value, words] of [["email_key", email?.toLowerCase(), "this email"], ["phone", phone, "this phone number"]] as const) {
+    if (!value) continue;
+    const { data: found, error } = await supabase.from("contacts").select(MATCH_COLUMNS).eq("client_id", clientId).eq(column, value).order("id").limit(1);
+    if (error) throw dbFailure(error, "check for the same contact");
+    if (found?.[0]) return { contact: found[0], words };
+  }
+  return null;
+}
 
 export async function createContact(input: z.input<typeof createSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
-    const { data, supabase, userId } = await begin(createSchema, input);
+    const { data: parsed, supabase, userId } = await begin(createSchema, input);
+    const { anyway, ...data } = parsed;
     // A contact with no custom input still has its required fields enforced.
     const custom = await checkReferences(supabase, userId, {
       clientId: data.client_id,
@@ -45,6 +63,14 @@ export async function createContact(input: z.input<typeof createSchema>): Promis
       custom: data.custom ?? {},
       people: { owner_user_id: data.owner_user_id },
     });
+    // Task QF-2 (QA-1 C2): a second record would split the timeline, the deals and the consent, so the form asks first
+    const same = anyway ? null : await sameContact(supabase, data.client_id, data.email, data.phone);
+    if (same) return { ok: false, error: `${contactName(same.contact)} already has ${same.words}. Open their page, or add anyway.`, duplicate: same.contact.id };
+    if (data.tags?.length) {
+      const { data: client, error } = await supabase.from("clients").select("tag_options").eq("id", data.client_id).maybeSingle();
+      if (error) throw dbFailure(error, "read the client's tags");
+      data.tags = tagKeys(data.tags, client?.tag_options ?? []);
+    }
     const { data: rows, error } = await supabase.from("contacts").insert({ ...data, custom }).select("id");
     return writtenId(rows, error, "save the contact", "Contact not found.");
   });
@@ -63,6 +89,12 @@ export async function updateContact(input: z.input<typeof updateSchema>): Promis
       people: { owner_user_id: rest.owner_user_id },
       updating: id,
     });
+    if (rest.tags?.length) {
+      // Task QF-2 (QA-1 C1): typed tags become the client's keys; a tag the contact already has stays as it is
+      const { data: stored, error } = await supabase.from("contacts").select("tags, clients(tag_options)").eq("client_id", client_id).eq("id", id).maybeSingle();
+      if (error) throw dbFailure(error, "read the contact's tags");
+      rest.tags = tagKeys(rest.tags, [...(stored?.clients?.tag_options ?? []), ...(stored?.tags ?? [])]);
+    }
     const { data: rows, error } = await supabase
       .from("contacts")
       .update(changes({ ...rest, custom }))

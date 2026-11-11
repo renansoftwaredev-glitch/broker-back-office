@@ -172,3 +172,11 @@ test("a failed field-definition lookup stops the import", async () => {
   });
   expect(fake.all("rpc.import_contacts")).toHaveLength(0);
 });
+
+// Task QF-2 (QA-1 C1): "New lead;VIP" in a file is the pack's new_lead, never a second tag that reads the same
+test("tags in the file are stored as the client's keys where the words match, and new ones as keys", async () => {
+  fake.ok("clients.select", { tag_options: ["new_lead", "do_not_contact", "vip"] });
+  await importCsvChunk(clientId, [{ email: "a@x.com", tags: ["New lead", "VIP", "new_lead", "Spring promo"] }]);
+  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", clientId]);
+  expect(fake.one("rpc.import_contacts").payload).toMatchObject({ p_rows: [{ tags: ["new_lead", "vip", "spring_promo"] }] });
+});

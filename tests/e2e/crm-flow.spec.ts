@@ -74,7 +74,7 @@ test.describe.serial("full CRM flow with a mocked GoHighLevel export", () => {
     await page.getByLabel("Last name").fill("Rivera");
     await page.getByLabel("Email", { exact: true }).fill(contactEmail);
     await page.getByLabel("Phone", { exact: true }).fill("(312) 456-7890");
-    await page.getByLabel("Tags").fill("e2e-flow");
+    await page.getByLabel("Tags", { exact: true }).fill("e2e-flow"); // words still in the tag field are saved, as a key (Task QF-2)
     await page.getByRole("button", { name: "Save contact" }).click();
     await expect(page.getByRole("heading", { name: "Pat Rivera" })).toBeVisible();
     await hydrated(page);
@@ -138,7 +138,7 @@ test.describe.serial("full CRM flow with a mocked GoHighLevel export", () => {
     const upserts = calls.filter((call) => call.path === "/contacts/upsert");
     expect(upserts).toHaveLength(1);
     expect(upserts[0]!.body).toMatchObject({ locationId: LOCATION, email: contactEmail, firstName: "Pat", lastName: "Rivera", phone: "+13124567890" });
-    expect(contact).toMatchObject({ email: contactEmail, phone: "+13124567890", tags: ["e2e-flow"] });
+    expect(contact).toMatchObject({ email: contactEmail, phone: "+13124567890", tags: ["e2e_flow"] });
     expect(mock.hits.every((hit) => hit.authorization === `Bearer ${TOKEN}`)).toBe(true); // the token read back from the vault
   });
 

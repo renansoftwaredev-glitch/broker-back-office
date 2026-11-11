@@ -12,7 +12,7 @@ import { humanize } from "@/lib/format";
 import { searchContacts } from "@/lib/actions/contacts";
 import { listSegmentContacts } from "@/lib/actions/segments";
 import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
-import { getClient, getUserId, param, parseId, rows } from "@/lib/data/load";
+import { getClient, getUserId, param, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { positiveInt } from "@/lib/ids";
 import { monthPeriod, monthWords, shownMonth } from "@/lib/results/month";
@@ -36,7 +36,12 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
   const ownerParam = param(query.owner);
   // The team (owner names) and the saved segments need none of the filters: they start now (Task 99).
   const supabase = await createServerSupabase();
-  const sideReads = Promise.all([getClientTeam(clientId), supabase.from("segments").select("id, name").eq("client_id", clientId).order("name")]);
+  // Task QF-2 (QA-1 C1): the Tag filter offers the tags the contacts carry too, so a tag added on a contact is found
+  const sideReads = Promise.all([
+    getClientTeam(clientId),
+    supabase.from("segments").select("id, name").eq("client_id", clientId).order("name"),
+    supabase.rpc("client_tags_in_use", { p_client_id: clientId }),
+  ]);
   sideReads.catch(() => {}); // awaited below
   const owner = ownerParam === "mine" ? await getUserId() : ownerParam;
   // The leads of a month (engine Task 91, from the Results page): `leads` is the month, `source` a source's key (never its words) or
@@ -65,11 +70,12 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
     return { ...result.data, problem: null };
   }
 
-  const [client, [team, segmentRows], { contacts, hasMore, problem }] = await Promise.all([getClient(clientId), sideReads, loadContacts()]);
+  const [client, [team, segmentRows, inUse], { contacts, hasMore, problem }] = await Promise.all([getClient(clientId), sideReads, loadContacts()]);
   const segments = rows(segmentRows, "load the segments");
+  const tagsInUse = row(inUse, "load the tags in use") ?? [];
   const owners = Object.fromEntries(team.map((m) => [m.userId, m.email]));
   const filtered = Boolean(tag || segmentId || ownerParam || leads);
-  const tagChoices = [...new Set([...client.tag_options, ...(tag ? [tag] : [])])];
+  const tagChoices = [...new Set([...client.tag_options, ...tagsInUse, ...(tag ? [tag] : [])])];
   const pageLink = (to: number) => {
     const next = new URLSearchParams();
     if (segmentId) next.set("segment", String(segmentId));

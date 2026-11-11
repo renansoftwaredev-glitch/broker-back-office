@@ -7,13 +7,14 @@ import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 const memberEmail = "e2e-csv@example.com"; // this spec's own member, with its own TOTP factor
 const clientName = `E2E CSV ${Date.now()}`;
 const manyTags = Array.from({ length: 53 }, (_, i) => `t${i}`).join(";");
-// Row 2 has a phone that is not valid; row 3 repeats row 1's email in other letter case; row 4 has 53 tags; row 5 has only a name.
+// Row 2 has a phone that is not valid; row 3 repeats row 1's email in other letter case, with the pack's new_lead typed as words (Task QF-2,
+// QA-1 C1: stored as new_lead); row 4 has 53 tags; row 5 has only a name.
 // "Plan" is not named like any field, so it is matched to the Maintenance plan custom field by hand; "Notes" is not imported.
 const csv = [
   "First name,Last name,Email,Phone,Tags,Plan,Notes",
   "Ann,Lee,ann.lee@example.com,(212) 555-1234,vip;hot,Gold plan,left-out-note",
   "Bob,Stone,bob.stone@example.com,call me,,,",
-  "Annie,,ANN.LEE@EXAMPLE.COM,,new,,",
+  "Annie,,ANN.LEE@EXAMPLE.COM,,New Lead,,",
   `Cy,Many,cy.many@example.com,(312) 555-0142,${manyTags},,`,
   "Dee,,,,,,",
 ].join("\n");
@@ -89,7 +90,10 @@ test.describe.serial("CSV import", () => {
     await expect(page.getByRole("heading", { name: "Ann Lee" })).toBeVisible();
     await expect(page.getByText("(212) 555-1234")).toBeVisible();
     // tags show as words, one chip each (Task 98-2b, S7)
-    for (const tag of ["VIP", "Hot", "New"]) await expect(page.getByRole("region", { name: "Details" }).getByText(tag, { exact: true })).toBeVisible();
+    for (const tag of ["VIP", "Hot", "New lead"]) await expect(page.getByRole("region", { name: "Details" }).getByText(tag, { exact: true })).toBeVisible();
+    // the typed words are the pack's own tag: the Tag filter finds Ann
+    await page.goto(`${contactsUrl}?tag=new_lead`);
+    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("1 contact matches: tag New lead.");
     await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Gold plan")).toBeVisible();
   });
 });

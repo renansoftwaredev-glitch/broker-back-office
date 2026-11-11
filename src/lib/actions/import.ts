@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { importRowSchema, type ImportRow, prepareImportRows, tagsNotAdded } from "@/lib/contacts/prepare-import";
+import { tagKeys } from "@/lib/contacts/tags";
 import { attempt, begin, dbFailure, recordId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -19,15 +20,17 @@ export async function importCsvChunk(
 ): Promise<ActionResult<{ created: number; updated: number; warnings: { row: number; message: string }[] }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(schema, { clientId, rows });
-    const { data: defs, error: defsError } = await supabase
-      .from("field_definitions")
-      .select("key, type, options, required")
-      .eq("client_id", data.clientId)
-      .eq("object", "contact");
+    const [{ data: defs, error: defsError }, { data: client, error: clientError }] = await Promise.all([
+      supabase.from("field_definitions").select("key, type, options, required").eq("client_id", data.clientId).eq("object", "contact"),
+      supabase.from("clients").select("tag_options").eq("id", data.clientId).maybeSingle(),
+    ]);
     if (defsError) throw dbFailure(defsError, "check the custom fields");
+    if (clientError) throw dbFailure(clientError, "read the client's tags");
 
     const prepared = prepareImportRows(data.rows, defs ?? []);
     if (prepared.rows.length === 0) return { ok: true, data: { created: 0, updated: 0, warnings: prepared.warnings } };
+    // Task QF-2 (QA-1 C1): a tag typed as words is the client's key when the words match; a new tag is stored as a key
+    for (const row of prepared.rows) row.tags = tagKeys(row.tags, client?.tag_options ?? []);
 
     const { data: results, error } = await supabase.rpc("import_contacts", { p_client_id: data.clientId, p_rows: prepared.rows });
     if (error) throw dbFailure(error, "import the contacts");

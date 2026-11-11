@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { FormEvent } from "react";
+import { type FormEvent, useState } from "react";
 import { CustomFieldInput } from "@/components/custom-field-input";
+import { TagPicker } from "@/components/tag-picker";
 import { FormError, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { createContact, updateContact } from "@/lib/actions/contacts";
 import type { FieldDef } from "@/lib/fields/form";
 
@@ -22,7 +24,7 @@ export type ContactValues = {
   address_zip: string;
   date_of_birth: string;
   website: string;
-  tags: string;
+  tags: string[];
   custom: Record<string, string | string[]>;
 };
 
@@ -35,15 +37,22 @@ type Props = {
 };
 
 // Creates a contact, or edits one. An edit sends every field: a blank clears it, and custom values merge over the
-// stored ones (a blank removes that key), so other stored keys are untouched.
+// stored ones (a blank removes that key), so other stored keys are untouched. Task QF-2 (QA-1 C2): Add contact first checks the client's
+// contacts for the same email or phone and, when one has it, says whose it is with "Open their page" and "Add anyway" (which saves as typed).
 export function ContactForm({ clientId, fields, tagOptions, edit }: Props) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [duplicate, setDuplicate] = useState<number | null>(null);
   const start = edit?.values;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    await save(event.currentTarget, false);
+  }
+
+  async function save(element: HTMLFormElement, anyway: boolean) {
+    setDuplicate(null);
+    const form = new FormData(element);
     const text = (name: string) => String(form.get(name) ?? "");
     const custom = Object.fromEntries(
       fields.map((def) => [def.key, def.type === "multi-select" ? form.getAll(`custom.${def.key}`) : text(`custom.${def.key}`)]),
@@ -65,10 +74,13 @@ export function ContactForm({ clientId, fields, tagOptions, edit }: Props) {
         address_zip: text("address_zip"),
         date_of_birth: text("date_of_birth"),
         website: text("website"),
-        tags: text("tags").split(",").map((tag) => tag.trim()).filter(Boolean),
+        tags: form.getAll("tags").map((tag) => String(tag).trim()).filter(Boolean),
         custom,
       };
-      return edit ? updateContact({ ...values, id: edit.contactId }) : createContact(values);
+      if (edit) return updateContact({ ...values, id: edit.contactId });
+      const result = await createContact({ ...values, anyway });
+      if (!result.ok && result.duplicate) setDuplicate(result.duplicate);
+      return result;
     }, !edit);
     if (!saved) return;
     if (edit) {
@@ -97,10 +109,7 @@ export function ContactForm({ clientId, fields, tagOptions, edit }: Props) {
       </fieldset>
       <TextField label="Date of birth" id="date_of_birth" type="date" defaultValue={start?.date_of_birth} error={fieldErrors.date_of_birth} />
       <TextField label="Website" id="website" autoComplete="off" inputMode="url" maxLength={2048} defaultValue={start?.website} error={fieldErrors.website} />
-      <div className="flex flex-col gap-1.5">
-        <TextField label="Tags (separated by commas)" id="tags" autoComplete="off" defaultValue={start?.tags} error={fieldErrors.tags} />
-        {tagOptions.length > 0 && <p className="text-sm text-muted-foreground">Tags this client uses: {tagOptions.join(", ")}</p>}
-      </div>
+      <TagPicker id="tags" label="Tags" options={tagOptions} defaultValue={start?.tags} error={fieldErrors.tags ?? Object.entries(fieldErrors).find(([key]) => key.startsWith("tags."))?.[1]} />
       {fields.length > 0 && (
         <fieldset className="flex flex-col gap-4">
           <legend className="mb-2 font-medium">Custom fields</legend>
@@ -109,7 +118,21 @@ export function ContactForm({ clientId, fields, tagOptions, edit }: Props) {
           ))}
         </fieldset>
       )}
-      <FormError id="form-error" message={error} />
+      {duplicate === null ? (
+        <FormError id="form-error" message={error} />
+      ) : (
+        <div role="alert" className="flex flex-col gap-3 rounded-md border border-warning/50 bg-warning-soft/40 p-3 text-sm">
+          <p>{error}</p>
+          <div className="flex flex-wrap gap-2">
+            <Link href={`/clients/${clientId}/contacts/${duplicate}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              Open their page
+            </Link>
+            <Button type="button" size="sm" disabled={busy} onClick={(event) => void save(event.currentTarget.form!, true)}>
+              Add anyway
+            </Button>
+          </div>
+        </div>
+      )}
       <div>
         <Button type="submit" disabled={busy}>
           {busy ? "Saving…" : edit ? "Save changes" : "Save contact"}

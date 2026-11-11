@@ -261,7 +261,8 @@ test.describe.serial("client settings and packs", () => {
     await expect(tags.getByRole("listitem").filter({ hasText: /^vip/ })).toBeVisible();
 
     await open(page, `${clientUrl}/contacts/new`);
-    await expect(page.getByText(/Tags this client uses:.*vip/)).toBeVisible();
+    await page.getByLabel("Tags", { exact: true }).click(); // the tag picker lists the client's tags (Task QF-2)
+    await expect(page.getByRole("option", { name: "VIP", exact: true })).toBeVisible();
 
     await open(page, `${clientUrl}/settings/tags`);
     await page.getByRole("button", { name: "Remove tag vip" }).click();

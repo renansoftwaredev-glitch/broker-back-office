@@ -54,7 +54,14 @@ test.describe.serial("clients and contacts", () => {
     await page.getByLabel("Last name").fill("Rivera");
     await page.getByLabel("Email", { exact: true }).fill("pat.rivera@example.com");
     await page.getByLabel("Phone", { exact: true }).fill("(212) 456-7890");
-    await page.getByLabel("Tags").fill("maintenance_member");
+    // the tag picker (Task QF-2, QA-1 C1): typed as words, the pack's maintenance_member is chosen (the Tag filter below finds it)
+    const tags = page.getByLabel("Tags", { exact: true });
+    await tags.fill("Maintenance member");
+    await expect(page.getByRole("option", { name: "Maintenance member", exact: true })).toBeVisible();
+    await tags.press("Enter");
+    await expect(page.getByRole("list", { name: "Tags chosen" }).getByText("Maintenance member", { exact: true })).toBeVisible();
+    await expect(tags).toHaveValue("");
+    await expect(tags).toBeFocused();
     await page.getByLabel("Maintenance plan").fill("Gold plan");
     await page.getByLabel("Equipment brand").selectOption("Carrier");
     await page.getByRole("button", { name: "Save contact" }).click();
@@ -158,12 +165,43 @@ test.describe.serial("clients and contacts", () => {
 
     await page.getByLabel("Phone", { exact: true }).fill("415 456 7890");
     await page.getByLabel("Maintenance plan").fill("Silver plan");
+    // the stored tag is a chip; a new tag is added from the list as a key (Task QF-2, QA-1 C1)
+    await expect(page.getByRole("button", { name: "Remove tag Maintenance member" })).toBeVisible();
+    await page.getByLabel("Tags", { exact: true }).fill("Spring promo");
+    await page.getByRole("option", { name: "Add new tag “Spring promo”" }).click();
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("(415) 456-7890")).toBeVisible();
     await expect(page.getByText("Silver plan")).toBeVisible();
     await expect(page.getByText("Gold plan")).toBeHidden();
     await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Carrier")).toBeVisible(); // fields left alone keep their values
     await expect(page.getByText("(212) 456-7890")).toBeHidden();
+    await expect(page.getByRole("region", { name: "Details" }).getByText("Spring promo", { exact: true })).toBeVisible();
+    // the Tag filter offers a tag the contacts carry, not only the client's tag options
+    await open(page, contactsUrl);
+    await page.getByLabel("Tag", { exact: true }).selectOption({ label: "Spring promo" });
+    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("1 contact matches: tag Spring promo.");
+  });
+
+  // Task QF-2 (QA-1 C2): Add contact says whose the email or phone already is, and offers their page or adding anyway
+  test("Add contact asks first when the email or phone is already a contact's", async ({ page }) => {
+    await open(page, `${contactsUrl}/new`);
+    await page.getByLabel("First name").fill("Patricia");
+    await page.getByLabel("Email", { exact: true }).fill("PAT.RIVERA@example.com");
+    await page.getByRole("button", { name: "Save contact" }).click();
+    const asked = page.getByRole("alert").filter({ hasText: "already has" });
+    await expect(asked).toHaveText(/^Pat Rivera already has this email\. Open their page, or add anyway\./);
+    await expect(page).toHaveURL(/\/contacts\/new$/); // nothing saved
+    await asked.getByRole("link", { name: "Open their page" }).click();
+    await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
+
+    await open(page, `${contactsUrl}/new`);
+    await page.getByLabel("First name").fill("Sam");
+    await page.getByLabel("Last name").fill("Second");
+    await page.getByLabel("Phone", { exact: true }).fill("(415) 456-7890");
+    await page.getByRole("button", { name: "Save contact" }).click();
+    await expect(asked).toHaveText(/^Pat Rivera already has this phone number\./);
+    await asked.getByRole("button", { name: "Add anyway" }).click();
+    await expect(page.getByRole("heading", { name: "Sam Second" })).toBeVisible();
   });
 
   test("adds a task due in the client's time zone and marks it done, and records a consent", async ({ page }) => {
