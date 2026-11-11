@@ -1,11 +1,13 @@
 import { Kanban } from "lucide-react";
 import Link from "next/link";
-import { AppLink } from "@/components/app-link";
+import { APP_LINK, AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { NewDealDialog } from "@/components/new-deal-dialog";
 import { PipelineBoard } from "@/components/pipeline-board";
+import { RowLink } from "@/components/row-link";
 import { StatusBadge } from "@/components/status-badge";
+import { DataList } from "@/components/ui/data-list";
 import { getUserId, one, param, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
@@ -13,7 +15,7 @@ import { toFieldDefs } from "@/lib/fields/form";
 import { formatMoney } from "@/lib/format";
 import { fileStagePhase, isRoutePipeline, type Phase, PHASE_NAMES, PHASES } from "@/lib/funding/phases";
 import { positiveInt } from "@/lib/ids";
-import { ownerInitials } from "@/lib/pipelines/board";
+import { toBoardCard } from "@/lib/pipelines/cards";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { INTROS } from "@/lib/page-intros";
 
@@ -22,7 +24,10 @@ export const metadata = { title: "Deals" };
 // "Deals" on screen (Task 96g, direction §3.6); the address, the tables and the board's pipeline tabs keep their names.
 const INTRO = INTROS.deals;
 
-const DEAL_LIMIT = 500;
+// Task QF-4 (QA-2 SC1, SC3): the list pages at 50 deals, newest first, by keyset (`after` the last deal shown, `before` the first; `page` is
+// only the number shown); the board reads each column's newest 20 cards (pipeline_board_cards, "Show more" for older ones) and each
+// column's count and value over every deal of the pipeline (pipeline_stage_totals). Every deal of a pipeline is reachable from Deals.
+const LIST_PAGE = 50;
 const VIEWS = [
   { label: "Board", list: false },
   { label: "List", list: true },
@@ -40,18 +45,33 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   const base = `/clients/${clientId}/pipelines`;
   const supabase = await createServerSupabase();
   const userId = mine ? await getUserId() : null;
+  const after = list ? positiveInt(param(query.after)) : null;
+  const before = list && !after ? positiveInt(param(query.before)) : null;
+  const asked = param(query.phase);
 
+  // The stages, and the board's cards and totals or one page of the list. A phase's list reads its stages' deals only (the stage ids of the
+  // phase are known once the stages are, so that list waits for them).
+  const stagesOf = (pipelineId: number) =>
+    userId
+      ? supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id")
+      : supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id");
+  const listPage = (pipelineId: number, stageIds: number[] | null) => {
+    let read = supabase
+      .from("opportunities")
+      .select("id, name, value_cents, status, stage_id, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
+      .match(userId ? { client_id: clientId, owner_user_id: userId, status: "open" } : { client_id: clientId, pipeline_id: pipelineId });
+    if (stageIds) read = read.in("stage_id", stageIds);
+    if (after) read = read.lt("id", after);
+    if (before) read = read.gt("id", before);
+    return read.order("id", { ascending: before !== null }).limit(LIST_PAGE + 1); // one more than shown, to know whether there are more
+  };
   const board = (pipelineId: number) =>
     Promise.all([
-      userId
-        ? supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id")
-        : supabase.from("pipeline_stages").select("id, key, name, kind, pipeline_id").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
-      supabase
-        .from("opportunities")
-        .select("id, name, value_cents, status, stage_id, stage_entered_at, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
-        .match(userId ? { client_id: clientId, owner_user_id: userId, status: "open" } : { client_id: clientId, pipeline_id: pipelineId })
-        .order("id", { ascending: false })
-        .limit(DEAL_LIMIT + 1), // one more than shown, to know whether there are more
+      stagesOf(pipelineId),
+      list ? null : supabase.rpc("pipeline_board_cards", { p_client_id: clientId, p_pipeline_id: pipelineId }),
+      list ? null : supabase.rpc("pipeline_stage_totals", { p_client_id: clientId, p_pipeline_id: pipelineId }),
+      // a list with no phase asked for needs no stages first
+      list && !(asked && !mine) ? listPage(pipelineId, null) : null,
     ]);
   // Every tab link names its pipeline (?pipeline=<id>), so that board is read beside the pipeline list; it is used only when the id is one
   // of this client's pipelines, else the board is read after the list as before.
@@ -79,28 +99,35 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
     );
   }
 
-  const [[stageRows, dealRows], [team, fieldRows]] = await Promise.all([early && pipeline.id === wanted ? early : board(pipeline.id), sideReads]);
+  const [[stageRows, cardRows, totalRows, firstPage], [team, fieldRows]] = await Promise.all([early && pipeline.id === wanted ? early : board(pipeline.id), sideReads]);
   const all = rows(stageRows, "load the stages");
-  const asked = param(query.phase);
   const phase = !mine && isRoutePipeline(pipeline.key) && (PHASES as readonly string[]).includes(asked) ? (asked as Phase) : null;
   const stages = phase === null ? all : all.filter((s) => fileStagePhase(pipeline.key, s.key, s.kind, all) === phase);
-  const inPhase = new Set(stages.map((s) => s.id));
-  const read = rows(dealRows, "load the opportunities");
-  // the newest DEAL_LIMIT + 1 deals of the pipeline, whatever their stage, so with a phase the cap is told from that read, before the filter
-  // (F1-9 fix round 1 M2): an older file of the phase is never left out without a word
-  const capped = read.length > DEAL_LIMIT;
-  // with a phase the note stands above the board or its empty state, so it shows even when the phase has nothing left in the newest
-  const capNote = phase ? `This phase shows the deals among the pipeline's newest ${DEAL_LIMIT}; older ones are not on this board.` : null;
-  const found = read.filter((deal) => phase === null || inPhase.has(deal.stage_id));
   // the owner by email from the client's team (Task 86); one who has left the client is named as such
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const ownerOf = (user: string | null) => (user ? (emails.get(user) ?? "Someone no longer on this client") : null);
-  const deals = found.slice(0, DEAL_LIMIT).map((deal) => {
+  const now = new Date().getTime();
+  const shownStages = new Set(stages.map((s) => s.id));
+  const cards = cardRows ? rows(cardRows, "load the deals").filter((row) => shownStages.has(row.stage_id)).map((row) => toBoardCard(row, emails, now)) : [];
+  const totals = totalRows ? rows(totalRows, "load the stage totals") : [];
+  // the list: a phase's deals once its stages are known; newest first whichever way it was read; one row more says another page follows
+  const pageRows = list ? rows(firstPage ?? (await listPage(pipeline.id, phase ? stages.map((s) => s.id) : null)), "load the opportunities") : [];
+  const more = pageRows.length > LIST_PAGE;
+  const ordered = before ? pageRows.slice(0, LIST_PAGE).reverse() : pageRows.slice(0, LIST_PAGE);
+  const deals = ordered.map((deal) => {
     const contact = one(deal.contacts);
     return { ...deal, contact: contact ? contactName(contact) : null, owner: ownerOf(deal.owner_user_id) };
   });
+  // which list pages follow: after a cursor newer deals are there; before one, older deals are (and the extra row says newer ones are)
+  const newer = before ? more : after !== null;
+  const older = before ? true : more;
+  const shown = positiveInt(param(query.page)) ?? 1;
+  const listPageNo = before && !newer ? 1 : after || before ? shown : 1;
   const stageName = new Map(stages.map((s) => [s.id, s.name]));
   const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}${phase ? `&phase=${phase}` : ""}`;
+  const listLink = (cursor: string, to: number) => `${link(pipeline.id, true)}${mine ? "&mine=1" : ""}${cursor}${to > 1 ? `&page=${to}` : ""}`;
+  const previousPage = !newer || deals.length === 0 ? null : listPageNo > 2 ? listLink(`&before=${deals[0]!.id}`, listPageNo - 1) : listLink("", 1);
+  const nextPage = !older || deals.length === 0 ? null : listLink(`&after=${deals.at(-1)!.id}`, listPageNo + 1);
   // New deal starts in an open stage of the pipeline shown (on "Your open deals", the first pipeline's)
   const openStages = all.filter((s) => s.pipeline_id === pipeline.id).filter((s) => s.kind === "open");
   const newDeal = openStages.length > 0 && (
@@ -110,7 +137,6 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
       fields={toFieldDefs(rows(fieldRows, "load the deal fields"))}
     />
   );
-  const now = new Date().getTime();
 
   return (
     <div className="flex flex-col gap-4">
@@ -155,58 +181,58 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           <AppLink href={`${base}?pipeline=${pipeline.id}${list ? "&view=list" : ""}`}>Show every stage</AppLink>
         </p>
       )}
-      {capped && (capNote || list) && <p className="meta">{capNote ?? `Showing the newest ${DEAL_LIMIT} deals.`}</p>}
-
-      {deals.length === 0 ? (
+      {(list ? deals.length === 0 && !previousPage : cards.length === 0) ? (
         <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : phase ? "No deals in this phase" : "No deals in this pipeline yet"}>
           {mine ? "Deals you own show here while they are open." : phase ? "Show every stage to see the rest of the pipeline." : "Add one with New deal."}
         </EmptyState>
       ) : list ? (
-        <div className="overflow-x-auto">
-          <table className="data-table">
-            <caption className="sr-only">{mine ? "Your open deals" : `Deals in ${pipeline.name}`}</caption>
-            <thead>
-              <tr>
-                {["Name", "Contact", "Owner", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {deals.map((deal) => (
-                <tr key={deal.id}>
-                  <th scope="row">
-                    <AppLink href={`/clients/${clientId}/opportunities/${deal.id}`}>{deal.name}</AppLink>
-                  </th>
-                  <td>
-                    {deal.contact_id && deal.contact ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{deal.contact}</AppLink> : "None"}
-                  </td>
-                  <td className="[overflow-wrap:anywhere]">{deal.owner ?? "No owner"}</td>
-                  <td>{stageName.get(deal.stage_id)}</td>
-                  <td><StatusBadge status={deal.status} /></td>
-                  <td className="num">{formatMoney(deal.value_cents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="flex flex-col gap-3">
+          {/* Task QF-4 (QA-2 SC9): under 768 px each deal is one stacked row (its name and value, then its stage, status, contact and owner),
+              never wider than the screen; "No owner" stays one word and is read, not shown, on a phone, as on Contacts */}
+          <DataList
+            caption={mine ? "Your open deals" : `Deals in ${pipeline.name}`}
+            rows={deals}
+            rowKey={(deal) => deal.id}
+            columns={[
+              {
+                header: "Name",
+                phone: "title",
+                className: "[overflow-wrap:anywhere]",
+                cell: (deal) => <RowLink href={`/clients/${clientId}/opportunities/${deal.id}`} className="row-link">{deal.name}</RowLink>,
+              },
+              { header: "Stage", phone: "meta", cell: (deal) => stageName.get(deal.stage_id) },
+              { header: "Status", phone: "meta", cell: (deal) => <StatusBadge status={deal.status} /> },
+              {
+                header: "Contact",
+                phone: "meta",
+                className: "[overflow-wrap:anywhere]",
+                // above the row's own link, so it keeps its click
+                cell: (deal) =>
+                  deal.contact_id && deal.contact ? (
+                    <RowLink href={`/clients/${clientId}/contacts/${deal.contact_id}`} className={`${APP_LINK} relative z-10`}>{deal.contact}</RowLink>
+                  ) : (
+                    <span className="max-md:sr-only">None</span>
+                  ),
+              },
+              {
+                header: "Owner",
+                phone: "meta",
+                className: "[overflow-wrap:anywhere]",
+                cell: (deal) => deal.owner ?? <span data-slot="no-owner" className="meta whitespace-nowrap max-md:sr-only">No owner</span>,
+              },
+              { header: "Value", phone: "aside", num: true, className: "whitespace-nowrap", cell: (deal) => formatMoney(deal.value_cents) },
+            ]}
+          />
+          {(previousPage || nextPage) && (
+            <nav aria-label="Pages" className="flex items-center gap-4 text-sm">
+              {previousPage && <AppLink href={previousPage} rel="prev">Previous page</AppLink>}
+              <span>Page {listPageNo}</span>
+              {nextPage && <AppLink href={nextPage} rel="next">Next page</AppLink>}
+            </nav>
+          )}
         </div>
       ) : (
-        // ponytail: the rail and column totals add up the loaded deals (at most DEAL_LIMIT); parity Tasks 28-29 pass server totals instead and drop this note
-        <PipelineBoard
-          key={pipeline.id}
-          clientId={clientId}
-          stages={stages}
-          note={capped && !capNote ? `Totals cover the newest ${DEAL_LIMIT} deals.` : null}
-          cards={deals.map((deal) => ({
-            id: deal.id,
-            name: deal.name,
-            value: formatMoney(deal.value_cents),
-            value_cents: deal.value_cents,
-            status: deal.status,
-            stage_id: deal.stage_id,
-            contact: deal.contact,
-            owner: deal.owner ? { email: deal.owner, initials: emails.has(deal.owner_user_id ?? "") ? ownerInitials(deal.owner) : "?" } : null,
-            days: Math.max(0, Math.floor((now - Date.parse(deal.stage_entered_at)) / 86_400_000)),
-          }))}
-        />
+        <PipelineBoard key={pipeline.id} clientId={clientId} pipelineId={pipeline.id} stages={stages} cards={cards} totals={totals} />
       )}
     </div>
   );

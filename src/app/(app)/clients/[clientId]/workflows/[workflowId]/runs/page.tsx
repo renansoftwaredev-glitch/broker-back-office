@@ -9,6 +9,7 @@ import { SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { loadRunLog, PAGE_SIZES, parseRunFilters, RUN_STATUSES, type RunLogFilters, STEP_RESULTS } from "@/lib/automation/load";
 import { getClient, parseId } from "@/lib/data/load";
+import { formatCount, plural } from "@/lib/format";
 
 export const metadata = { title: "Run log" };
 
@@ -161,7 +162,7 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
           </form>
           {data.total > 0 && (
             <p className="meta">
-              {data.total > data.runs.length ? `Showing the newest ${data.runs.length} of ${data.total} runs.` : `${data.total} ${data.total === 1 ? "run" : "runs"}.`} Days are in the
+              {data.total > data.runs.length ? `Showing the newest ${formatCount(data.runs.length)} of ${formatCount(data.total)} runs.` : `${plural(data.total, "run")}.`} Days are in the
               client&apos;s time zone.
             </p>
           )}

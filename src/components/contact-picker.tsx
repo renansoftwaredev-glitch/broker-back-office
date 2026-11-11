@@ -31,7 +31,7 @@ export function ContactPicker({ clientId, none = false, create = false, made = n
   // only the newest answer is shown, so a slow earlier search never replaces it
   function load(q: string) {
     const ticket = ++latest.current;
-    searchContacts(clientId, q, "", 0).then(
+    searchContacts(clientId, q, "").then(
       (result) => {
         if (ticket !== latest.current) return;
         if (result.ok) {

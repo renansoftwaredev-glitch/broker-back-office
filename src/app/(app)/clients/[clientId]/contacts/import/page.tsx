@@ -6,6 +6,7 @@ import { type ChangeEvent, useEffect, useMemo, useState } from "react";
 import { control } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { importCsvChunk } from "@/lib/actions/import";
+import { formatCount } from "@/lib/format";
 import type { ImportRow } from "@/lib/contacts/prepare-import";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
@@ -190,7 +191,7 @@ export default function ImportContactsPage() {
               <div className="-mx-5 overflow-x-auto">
                 <table className="data-table">
                   <caption className="meta mb-1 px-5 text-left">
-                    First {Math.min(PREVIEW_ROWS, records.length)} of {records.length} rows
+                    First {Math.min(PREVIEW_ROWS, records.length)} of {formatCount(records.length)} rows
                   </caption>
                   <thead>
                     <tr>
@@ -217,12 +218,12 @@ export default function ImportContactsPage() {
 
           <div className="flex items-center gap-4">
             <Button type="button" onClick={runImport} disabled={busy || mapped.length === 0}>
-              {busy ? "Importing…" : `Import ${records.length} rows`}
+              {busy ? "Importing…" : `Import ${formatCount(records.length)} rows`}
             </Button>
             {busy && (
               <>
                 <progress value={done} max={records.length} aria-label="Import progress" />
-                <span aria-live="polite">{done} of {records.length} rows</span>
+                <span aria-live="polite">{formatCount(done)} of {formatCount(records.length)} rows</span>
               </>
             )}
           </div>
@@ -232,10 +233,10 @@ export default function ImportContactsPage() {
       {result && (
         <section aria-labelledby="summary-heading" role="status" className="card flex flex-col gap-2 p-5">
           <h2 id="summary-heading" className="section-title">{result.error ? "Import stopped" : "Import finished"}</h2>
-          {result.error && <p className="text-destructive">{result.error} {result.processed} of {records.length} rows were processed before this.</p>}
+          {result.error && <p className="text-destructive">{result.error} {formatCount(result.processed)} of {formatCount(records.length)} rows were processed before this.</p>}
           <p>
-            {result.created} created, {result.updated} updated
-            {!result.error && `, ${records.length - result.created - result.updated} skipped`}.
+            {formatCount(result.created)} created, {formatCount(result.updated)} updated
+            {!result.error && `, ${formatCount(records.length - result.created - result.updated)} skipped`}.
           </p>
           {result.warnings.length > 0 && (
             <>

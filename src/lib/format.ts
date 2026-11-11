@@ -13,7 +13,8 @@ export const dayWords = (iso: string) => dayFormat.format(new Date(iso));
 export const dayIn = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
 
 // "1 task", "3 tasks"; `many` for a noun that does not just add an s.
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// with the thousands separator (Task QF-4, QA-2 SC11: "1,157 files", as money is written)
+export const plural = (n: number, one: string, many = `${one}s`) => `${formatCount(n)} ${n === 1 ? one : many}`;
 
 export { formatMoney, formatMoneyShort } from "@/lib/money";
 

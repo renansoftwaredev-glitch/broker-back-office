@@ -8,10 +8,10 @@ import { PageHeader } from "@/components/page-header";
 import { SelectField } from "@/components/text-field";
 import { buttonVariants } from "@/components/ui/button";
 import { FilterForm } from "@/components/filter-form";
-import { humanize } from "@/lib/format";
-import { searchContacts } from "@/lib/actions/contacts";
+import { formatCount, humanize } from "@/lib/format";
+import { countContacts, searchContacts } from "@/lib/actions/contacts";
 import { listSegmentContacts } from "@/lib/actions/segments";
-import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+import { type ContactCursor, type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import { getClient, getUserId, param, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { positiveInt } from "@/lib/ids";
@@ -31,6 +31,11 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
   const tag = TAG_FILTER.test(param(query.tag)) ? param(query.tag) : "";
   const segmentId = positiveInt(param(query.segment));
   const page = (positiveInt(param(query.page)) ?? 1) - 1; // the URL counts pages from 1
+  // Task QF-4 (QA-2 SC4): the list without a segment pages by keyset, newest first: `after` the last contact shown (the next page) or
+  // `before` the first (the page before); `page` is then only the number shown. A segment pages by number (listSegmentContacts).
+  const after = positiveInt(param(query.after));
+  const before = after ? null : positiveInt(param(query.before));
+  const cursor: ContactCursor = segmentId ? null : after ? { after } : before ? { before } : null;
   const base = `/clients/${clientId}/contacts`;
   // The owner filter (Task 86): "mine", "none" or a person's user id in the URL; "mine" is the signed-in member's own id here.
   const ownerParam = param(query.owner);
@@ -58,25 +63,30 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
       })()
     : null;
 
-  // A page of contacts: a segment's (it carries its own filter, so the tag is not applied), or the client's, by tag.
-  async function loadContacts(): Promise<{ contacts: ContactListRow[]; hasMore: boolean; problem: string | null }> {
+  // A page of contacts: a segment's (it carries its own filter, so the tag is not applied), or the client's, by tag. `hasMore`: an older page
+  // follows; `newer`: a page before this one does.
+  async function loadContacts(): Promise<{ contacts: ContactListRow[]; hasMore: boolean; newer: boolean; problem: string | null }> {
     if (segmentId) {
       const result = await listSegmentContacts(clientId, segmentId, page);
-      if (!result.ok) return { contacts: [], hasMore: false, problem: result.error };
-      return { contacts: result.data.contacts.map(toListRow), hasMore: result.data.hasMore, problem: null };
+      if (!result.ok) return { contacts: [], hasMore: false, newer: false, problem: result.error };
+      return { contacts: result.data.contacts.map(toListRow), hasMore: result.data.hasMore, newer: page > 0, problem: null };
     }
-    const result = await searchContacts(clientId, "", tag, page, owner, leads);
-    if (!result.ok) return { contacts: [], hasMore: false, problem: result.error };
+    const result = await searchContacts(clientId, "", tag, cursor, owner, leads);
+    if (!result.ok) return { contacts: [], hasMore: false, newer: false, problem: result.error };
     return { ...result.data, problem: null };
   }
+  // Task QF-4 (QA-2 SC4): the list's total (not a segment's), exact up to 10,000; a failed count shows none, never a wrong one
+  const counted = segmentId ? null : countContacts(clientId, tag, owner, leads).then((r) => (r.ok ? r.data.total : null));
 
-  const [client, [team, segmentRows, inUse], { contacts, hasMore, problem }] = await Promise.all([getClient(clientId), sideReads, loadContacts()]);
+  const [client, [team, segmentRows, inUse], { contacts, hasMore, newer, problem }, total] = await Promise.all([getClient(clientId), sideReads, loadContacts(), counted]);
   const segments = rows(segmentRows, "load the segments");
   const tagsInUse = row(inUse, "load the tags in use") ?? [];
   const owners = Object.fromEntries(team.map((m) => [m.userId, m.email]));
   const filtered = Boolean(tag || segmentId || ownerParam || leads);
   const tagChoices = [...new Set([...client.tag_options, ...tagsInUse, ...(tag ? [tag] : [])])];
-  const pageLink = (to: number) => {
+  // the page number shown: a keyset page carries it in its address; one that reached the newest contacts is the first
+  const shownPage = segmentId ? page + 1 : cursor === null || ("before" in cursor && !newer) ? 1 : page + 1;
+  const pageLink = (to: number, at: ContactCursor = null) => {
     const next = new URLSearchParams();
     if (segmentId) next.set("segment", String(segmentId));
     else {
@@ -86,9 +96,16 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
       if (leads?.sourceKey) next.set("source", leads.sourceKey);
       if (leads?.noSource) next.set("nosource", "1");
     }
-    next.set("page", String(to + 1));
-    return `${base}?${next}`;
+    if (at) next.set("after" in at ? "after" : "before", String("after" in at ? at.after : at.before));
+    if (to > 0) next.set("page", String(to + 1));
+    return next.size ? `${base}?${next}` : base;
   };
+  const first = contacts[0]?.id;
+  const last = contacts.at(-1)?.id;
+  // a segment's pages by number; the list's by keyset, the page before the second being the first page itself
+  const previous = !newer || first === undefined ? null : segmentId ? pageLink(page - 1) : shownPage > 2 ? pageLink(shownPage - 2, { before: first }) : pageLink(0);
+  const following = !hasMore || last === undefined ? null : segmentId ? pageLink(page + 1) : pageLink(shownPage, { after: last });
+  const totalWords = total === null ? null : total > 10_000 ? "More than 10,000 contacts" : `${formatCount(total)} ${total === 1 ? "contact" : "contacts"}`;
 
   // Tag and segment are not personal data, so they live in the URL: the filtered list can be bookmarked and paged. They apply as they are
   // chosen (Task 98-2a, S6). A tag shows as words ("Do not contact"); its stored key is the value.
@@ -100,11 +117,12 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
         ...(tag ? [`tag ${humanize(tag)}`] : []),
         ...(ownerParam ? [ownerParam === "mine" ? "owner you" : ownerParam === NO_OWNER ? "no owner" : `owner ${owners[ownerParam] ?? "someone no longer on this client"}`] : []),
       ];
-  const shownCount = `${hasMore ? "More than " : ""}${page * 50 + contacts.length}`;
+  // with the total when it is known (Task QF-4); a segment's list still says what its pages show
+  const shownCount = total !== null ? (total > 10_000 ? "More than 10,000" : formatCount(total)) : `${hasMore ? "More than " : ""}${page * 50 + contacts.length}`;
   const result =
     applied.length === 0 || problem
       ? ""
-      : contacts.length === 0 && page === 0
+      : contacts.length === 0 && shownPage === 1
         ? "No contacts match these filters."
         : `${shownCount} ${shownCount === "1" ? "contact matches" : "contacts match"}: ${applied.join(", ")}.`;
   const filterForm = (
@@ -182,11 +200,12 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
         ) : (
           <ContactTable base={base} contacts={contacts} owners={owners} />
         )}
-        {(page > 0 || hasMore) && (
-          <nav aria-label="Pages" className="flex items-center gap-4 border-t px-4 py-3 text-sm">
-            {page > 0 && <AppLink href={pageLink(page - 1)} rel="prev">Previous page</AppLink>}
-            <span>Page {page + 1}</span>
-            {hasMore && <AppLink href={pageLink(page + 1)} rel="next">Next page</AppLink>}
+        {(contacts.length > 0 || previous) && (
+          <nav aria-label="Pages" className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-3 text-sm">
+            {totalWords && <span data-slot="contacts-total" className="font-medium tabular-nums">{totalWords}</span>}
+            {previous && <AppLink href={previous} rel="prev">Previous page</AppLink>}
+            {(previous || following) && <span>Page {shownPage}</span>}
+            {following && <AppLink href={following} rel="next">Next page</AppLink>}
           </nav>
         )}
       </ContactList>

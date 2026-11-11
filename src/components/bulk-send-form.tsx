@@ -88,7 +88,7 @@ export function BulkSendForm({
   async function search() {
     setSearching(true);
     setSearchNote("");
-    const result = await searchContacts(clientId, query.trim(), "", 0).catch(() => ({ ok: false as const, error: OFFLINE }));
+    const result = await searchContacts(clientId, query.trim(), "").catch(() => ({ ok: false as const, error: OFFLINE }));
     setSearching(false);
     if (!result.ok) return setSearchNote(result.error);
     setFound(result.data.contacts.map((c) => ({ id: c.id, name: c.name, email: c.email })));

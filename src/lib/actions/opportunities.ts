@@ -4,7 +4,10 @@ import { z } from "zod";
 import {
   attempt, begin, changes, checkReferences, customInput, dbFailure, fail, invalid, recordId, requiredText, teamMember, writtenId,
 } from "./common";
+import { getClientTeam } from "@/lib/data/team";
 import { MAX_VALUE_CENTS } from "@/lib/money";
+import type { BoardCard } from "@/lib/pipelines/board";
+import { toBoardCard } from "@/lib/pipelines/cards";
 import type { ActionResult } from "./result";
 
 const fields = {
@@ -85,5 +88,22 @@ export async function moveOpportunity(id: number, stageId: number): Promise<Acti
     if (error?.code === "CR002") throw fail("That stage is not in this deal's pipeline.");
     if (error) throw dbFailure(error, "move the deal");
     return { ok: true, data: { id: data.id } };
+  });
+}
+
+// Task QF-4 (QA-2 SC1): a board column's "Show more": its next cards, older than the last one shown (keyset on the id), 20 at a time, as the
+// board draws them. Through row-level security (pipeline_board_cards is security invoker): a deal the member cannot see is never read.
+const moreSchema = z.object({ clientId: recordId(), pipelineId: recordId(), stageId: recordId(), before: recordId() });
+export async function moreDealCards(clientId: number, pipelineId: number, stageId: number, before: number): Promise<ActionResult<BoardCard[]>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(moreSchema, { clientId, pipelineId, stageId, before });
+    const [cards, team] = await Promise.all([
+      supabase.rpc("pipeline_board_cards", { p_client_id: data.clientId, p_pipeline_id: data.pipelineId, p_stage_id: data.stageId, p_before: data.before }),
+      getClientTeam(data.clientId),
+    ]);
+    if (cards.error) throw dbFailure(cards.error, "load the deals");
+    const emails = new Map(team.map((m) => [m.userId, m.email]));
+    const now = Date.now();
+    return { ok: true, data: (cards.data ?? []).map((row) => toBoardCard(row, emails, now)) };
   });
 }

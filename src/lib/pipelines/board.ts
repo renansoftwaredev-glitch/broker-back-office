@@ -45,6 +45,7 @@ export const without = (moves: Moves, id: number): Moves => Object.fromEntries(O
 
 // Per-stage deal counts and values. Every stage appears, in the order given, zeros included; a deal in a stage that is not listed is left out.
 export type StageTotal = { stage_id: number; deals: number; value_cents: number };
+// Of the cards given (Home's summary, src/lib/dashboard/summary.ts).
 export function stageTotals(stages: BoardStage[], cards: Pick<BoardCard, "stage_id" | "value_cents">[]): StageTotal[] {
   const totals = new Map(stages.map((stage): [number, StageTotal] => [stage.id, { stage_id: stage.id, deals: 0, value_cents: 0 }]));
   for (const card of cards) {
@@ -53,6 +54,26 @@ export function stageTotals(stages: BoardStage[], cards: Pick<BoardCard, "stage_
       total.deals += 1;
       total.value_cents += card.value_cents;
     }
+  }
+  return [...totals.values()];
+}
+
+// Per-stage deal counts and values (Task QF-4, QA-2 SC1): the server's, over every deal of the pipeline (pipeline_stage_totals), with the
+// board's own moves laid over them until the server's new totals arrive. Every stage appears, in the order given, zeros included; a
+// card's stage that is not listed is left out.
+export function boardTotals(stages: BoardStage[], server: StageTotal[], cards: Pick<BoardCard, "id" | "stage_id" | "value_cents">[], moves: Moves): StageTotal[] {
+  const totals = new Map(stages.map((stage): [number, StageTotal] => [stage.id, { stage_id: stage.id, deals: 0, value_cents: 0 }]));
+  for (const total of server) {
+    const shown = totals.get(total.stage_id);
+    if (shown) Object.assign(shown, { deals: total.deals, value_cents: total.value_cents });
+  }
+  for (const card of cards) {
+    const move = moves[card.id];
+    if (!move || move.stage.id === card.stage_id) continue;
+    const from = totals.get(card.stage_id);
+    const to = totals.get(move.stage.id);
+    if (from) Object.assign(from, { deals: from.deals - 1, value_cents: from.value_cents - card.value_cents });
+    if (to) Object.assign(to, { deals: to.deals + 1, value_cents: to.value_cents + card.value_cents });
   }
   return [...totals.values()];
 }

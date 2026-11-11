@@ -2,7 +2,7 @@
 // the headline's sentence and facts, each stop's line, the commissions by month, the renewals and the scorecard's rows, from the reads F1-2c
 // built (src/lib/funding/hq.ts). Pure. Money is words only where the read gave it: funding_hq_route and funding_scorecard leave the money
 // keys out for a member without the money grant (absent, never null), and so does every function here.
-import { dayIn, plural } from "@/lib/format";
+import { dayIn, formatCount, plural } from "@/lib/format";
 import type { Part } from "@/lib/funding/headline";
 import { type FiguresWaitingDeal, type HqMoney, type HqRoute, type HqScorecard, hqNeeds, type LenderStat, upkeepAlerts } from "@/lib/funding/hq";
 import type { AttentionItem } from "@/lib/hq/attention";
@@ -108,7 +108,7 @@ export function headlineFacts(clientId: number, route: HqRoute): Part[][] {
   ];
   const oldest = route.stuck.oldest;
   if (oldest) {
-    const lead = route.stuck.files === 1 ? "One" : `${route.stuck.files} are stuck. The oldest`;
+    const lead = route.stuck.files === 1 ? "One" : `${formatCount(route.stuck.files)} are stuck. The oldest`;
     if (oldest.reasons.includes("stage") && oldest.days !== null) {
       lines.push([{ text: `${lead} has sat ${plural(oldest.days, "day")} in ${oldest.stage}.` }]);
     } else {

@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { contactName } from "@/lib/contacts/phone";
-import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+import { type ContactCursor, type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import { tagKeys } from "@/lib/contacts/tags";
 import {
   attempt, begin, changes, checkReferences, clientTags, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, type Supabase, tagList,
@@ -117,18 +117,35 @@ export async function deleteContact(id: number): Promise<ActionResult<{ id: numb
 }
 
 const PAGE_SIZE = 50;
-const searchSchema = z.object({
+const filtersSchema = z.object({
   clientId: recordId(),
-  q: z.string().max(200, "Use 200 characters or fewer"),
   tag: z.string().refine((tag) => tag === "" || TAG_FILTER.test(tag), "Tag not valid"),
-  page: z.int().min(0),
   owner: z.union([z.literal(""), z.literal(NO_OWNER), z.guid({ error: "Choose an owner from the list" })]),
   leads: z
     .object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), sourceKey: z.string().regex(SOURCE_KEY).nullable(), noSource: z.boolean() })
     .nullable(),
 });
+const searchSchema = filtersSchema.extend({
+  q: z.string().max(200, "Use 200 characters or fewer"),
+  cursor: z.union([z.null(), z.strictObject({ after: recordId() }), z.strictObject({ before: recordId() })], { error: "Page not valid" }),
+});
 
-// One page (50 contacts, `page` counts from 0) of a client's contacts in id order: those matching the search text
+// The list's filters as the database functions take them (search_contacts and count_contacts).
+const filterArgs = (data: z.output<typeof filtersSchema>) => ({
+  p_client_id: data.clientId,
+  p_tag: data.tag,
+  p_owner: data.owner === "" || data.owner === NO_OWNER ? undefined : data.owner,
+  p_no_owner: data.owner === NO_OWNER,
+  ...(data.leads && {
+    p_leads_from: data.leads.from,
+    p_leads_to: data.leads.to,
+    ...(data.leads.sourceKey && { p_source_key: data.leads.sourceKey }),
+    p_no_source: data.leads.noSource,
+  }),
+});
+
+// One page (50 contacts) of a client's contacts, newest first, by keyset (Task QF-4, QA-2 SC4: `cursor`, after the last row shown or before
+// the first; none is the first page): those matching the search text
 // (name, "first last", email or phone; blank matches all) that carry the tag (blank = any tag) and have the owner (blank = anyone's,
 // NO_OWNER = none, else that person's user id; Task 86). The search runs in the
 // database function search_contacts, called with rpc, which is a POST: the search text travels in the request body and
@@ -137,30 +154,38 @@ export async function searchContacts(
   clientId: number,
   q: string,
   tag: string,
-  page: number,
+  cursor: ContactCursor = null,
   owner = "",
   leads: LeadsFilter | null = null, // engine Task 91: the leads of a month (and one source), from the Results page
-): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean }>> {
+): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean; newer: boolean }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page, owner, leads });
-    // The function returns one row more than the page: it tells whether another page follows.
+    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, cursor, owner, leads });
+    // The function returns one row more than the page, newest first: it tells whether another page follows (`hasMore`, the last row, older)
+    // or, before a cursor, whether a page before this one does (`newer`, the first row).
+    const back = data.cursor !== null && "before" in data.cursor;
     const { data: rows, error } = await supabase.rpc("search_contacts", {
-      p_client_id: data.clientId,
+      ...filterArgs(data),
       p_q: data.q,
-      p_tag: data.tag,
-      p_page: data.page,
-      p_owner: data.owner === "" || data.owner === NO_OWNER ? undefined : data.owner,
-      p_no_owner: data.owner === NO_OWNER,
-      ...(data.leads && {
-        p_leads_from: data.leads.from,
-        p_leads_to: data.leads.to,
-        ...(data.leads.sourceKey && { p_source_key: data.leads.sourceKey }),
-        p_no_source: data.leads.noSource,
-      }),
+      ...(data.cursor && ("after" in data.cursor ? { p_after: data.cursor.after } : { p_before: data.cursor.before })),
     });
     // Code only: an error message can echo the arguments, which hold the search text, and that must not reach the log.
     if (error) throw dbFailure({ code: error.code }, "search the contacts");
     const found = rows ?? [];
-    return { ok: true, data: { contacts: found.slice(0, PAGE_SIZE).map(toListRow), hasMore: found.length > PAGE_SIZE } };
+    const extra = found.length > PAGE_SIZE;
+    const shown = back ? found.slice(extra ? 1 : 0) : found.slice(0, PAGE_SIZE);
+    // after a cursor newer rows are there (the cursor's own, at least); before one, older rows are
+    const newer = back ? extra : data.cursor !== null;
+    return { ok: true, data: { contacts: shown.map(toListRow), hasMore: back || extra, newer } };
+  });
+}
+
+// Task QF-4 (QA-2 SC4): how many contacts the list holds with these filters (no search text): exact up to 10,000, 10,001 past that (the
+// database stops counting there, so a huge list never costs a full count).
+export async function countContacts(clientId: number, tag: string, owner = "", leads: LeadsFilter | null = null): Promise<ActionResult<{ total: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(filtersSchema, { clientId, tag, owner, leads });
+    const { data: total, error } = await supabase.rpc("count_contacts", filterArgs(data));
+    if (error) throw dbFailure({ code: error.code }, "count the contacts");
+    return { ok: true, data: { total: total ?? 0 } };
   });
 }

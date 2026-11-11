@@ -5,9 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { DealCard } from "@/components/board-card";
 import { FormError } from "@/components/text-field";
-import { moveOpportunity } from "@/lib/actions/opportunities";
-import { formatMoney } from "@/lib/format";
-import { type BoardCard, type BoardStage, type Moves, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { Button } from "@/components/ui/button";
+import { moreDealCards, moveOpportunity } from "@/lib/actions/opportunities";
+import { formatCount, formatMoney } from "@/lib/format";
+import { type BoardCard, type BoardStage, boardTotals, moveCard, type Moves, type StageTotal, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 // What a column's total counts, and the icon a won or lost stage carries (the words keep status from resting on the icon).
 const KIND: Record<string, { qualifier: string; Icon?: LucideIcon; tone?: string }> = {
@@ -19,25 +20,56 @@ const KIND: Record<string, { qualifier: string; Icon?: LucideIcon; tone?: string
 // One column per stage, each header with its count and total (Task 98-2d: the summary strip above the columns is gone; it repeated them).
 // A deal moves by dragging its card to another column (native drag and drop) or with its ⋮ "Move to…" menu. The card moves at once; if
 // the server refuses, the card is dropped back to what the server has and the board is read again. A card whose move is on its way cannot
-// be moved again. `note`: what the totals leave out, shown above the columns.
-export function PipelineBoard({ clientId, stages, cards: saved, note }: { clientId: number; stages: BoardStage[]; cards: BoardCard[]; note: string | null }) {
+// be moved again. Task QF-4 (QA-2 SC1, SC3): each column's count and value are the server's over every deal of the pipeline (`totals`);
+// it shows its newest cards (`cards`, 20 per column) and "Show more" brings the next 20, older than its last card, until every deal of
+// the column is on the board.
+export function PipelineBoard({ clientId, pipelineId, stages, cards: saved, totals: counted }: {
+  clientId: number;
+  pipelineId: number;
+  stages: BoardStage[];
+  cards: BoardCard[];
+  totals: StageTotal[];
+}) {
   const router = useRouter();
   const [moves, setMoves] = useState<Moves>({});
   const [seen, setSeen] = useState(saved);
+  // the older cards "Show more" brought, and the column whose next cards are on their way
+  const [older, setOlder] = useState<BoardCard[]>([]);
+  const [loading, setLoading] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const dragging = useRef<number | null>(null);
   const refocus = useRef<number | null>(null);
 
-  // New data from the server has caught up with the moves it answered.
+  // New data from the server has caught up with the moves it answered: an older card it answered stays where it moved to (the server's new
+  // cards are each column's newest only), and one now among them is drawn from them.
   if (seen !== saved) {
     setSeen(saved);
     setMoves(stillPending(moves));
+    setOlder(older.map((card) => (moves[card.id] && !moves[card.id]!.pending ? moveCard(card, moves[card.id]!.stage) : card)));
   }
-  const cards = withMoves(saved, moves);
-  // Counted from the cards as they are drawn, so the column headers follow a move at once.
-  const totals = stageTotals(stages, cards);
+  const newest = new Set(saved.map((card) => card.id));
+  const loaded = [...saved, ...older.filter((card) => !newest.has(card.id))];
+  const cards = withMoves(loaded, moves);
+  // The server's counts, with the board's moves laid over them, so the column headers follow a move at once.
+  const totals = boardTotals(stages, counted, loaded, moves);
+
+  async function showMore(stageId: number) {
+    const last = Math.min(...loaded.filter((card) => card.stage_id === stageId).map((card) => card.id));
+    if (!Number.isFinite(last) || loading !== null) return;
+    setLoading(stageId);
+    setError(null);
+    try {
+      const result = await moreDealCards(clientId, pipelineId, stageId, last);
+      if (result.ok) setOlder((current) => [...current, ...result.data.filter((card) => !current.some((c) => c.id === card.id))]);
+      else setError(result.error);
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setLoading(null);
+    }
+  }
 
   // A card that moves to another column is drawn again there, and its controls are off while the move is on its way.
   // Once it is answered, focus goes back to the card's ⋮ in its new column.
@@ -79,11 +111,10 @@ export function PipelineBoard({ clientId, stages, cards: saved, note }: { client
     <div className="flex flex-col gap-3">
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id="board-error" message={error} />
-      {note && <p className="meta">{note}</p>}
       {/* relative: the hidden labels inside are positioned against this box, so they scroll with it and never widen the page */}
       <div className="relative flex gap-3 overflow-x-auto pb-2">
         {stages.map((stage, index) => {
-          const inStage = cards.filter((card) => card.stage_id === stage.id);
+          const inStage = cards.filter((card) => card.stage_id === stage.id).sort((a, b) => b.id - a.id);
           const total = totals[index]!; // stageTotals returns the stages in the order given
           const kind = KIND[stage.kind] ?? KIND.open!;
           return (
@@ -117,7 +148,7 @@ export function PipelineBoard({ clientId, stages, cards: saved, note }: { client
                     {stage.name}
                   </h2>
                   <span className="shrink-0 rounded-full border bg-card px-2 text-xs leading-5 font-medium tabular-nums">
-                    {total.deals}
+                    {formatCount(total.deals)}
                     <span className="sr-only"> {total.deals === 1 ? "deal" : "deals"}</span>
                   </span>
                 </div>
@@ -148,7 +179,20 @@ export function PipelineBoard({ clientId, stages, cards: saved, note }: { client
                     />
                   ))}
                 </ul>
-              ) : (
+              ) : null}
+              {inStage.length > 0 && inStage.length < total.deals && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loading !== null}
+                  onClick={() => void showMore(stage.id)}
+                >
+                  {loading === stage.id ? "Loading…" : "Show more"}
+                  <span className="sr-only">{` of ${stage.name}`}</span>
+                </Button>
+              )}
+              {inStage.length > 0 ? null : (
                 <div className="flex flex-1 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-input px-3 py-6 text-center">
                   <Inbox aria-hidden="true" className="mb-1 size-5 text-muted-foreground" />
                   <p className="text-[0.8125rem] font-medium">No deals at this stage</p>

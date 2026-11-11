@@ -93,7 +93,7 @@ function DialPanel({ clientId, ready, admin, field }: { clientId: number; ready:
     if (!searching) return;
     let live = true;
     const wait = setTimeout(() => {
-      searchContacts(clientId, term, "", 0).then(
+      searchContacts(clientId, term, "").then(
         (result) => live && (result.ok ? setFound({ q: term, contacts: result.data.contacts.slice(0, SHOWN) }) : setProblem(result.error)),
         () => live && setProblem(OFFLINE),
       );

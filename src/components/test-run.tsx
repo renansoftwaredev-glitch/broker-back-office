@@ -38,7 +38,7 @@ export function TestRunPanel({
     if (!q) return setError("Type part of a name, an email or a phone number.");
     setBusy(true);
     setError(null);
-    const answer = await searchContacts(clientId, q, "", 0).catch(() => ({ ok: false as const, error: OFFLINE }));
+    const answer = await searchContacts(clientId, q, "").catch(() => ({ ok: false as const, error: OFFLINE }));
     setBusy(false);
     if (!answer.ok) return setError(answer.error);
     setFound(answer.data.contacts);

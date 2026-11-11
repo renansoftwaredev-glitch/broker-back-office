@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { searchContacts } from "@/lib/actions/contacts";
 import type { ContactListRow, LeadsFilter } from "@/lib/contacts/search";
 
-type Shown = { q: string; page: number; contacts: ContactListRow[]; hasMore: boolean };
+// `after`: the cursor of each page shown before this one (Task QF-4, QA-2 SC4: pages by keyset, after the last row of the page before)
+type Shown = { q: string; after: number[]; contacts: ContactListRow[]; hasMore: boolean };
 
 // The empty state is a card of its own; inside this card it sheds its border and shadow.
 const flat = "[&>[data-slot=empty-state]]:rounded-none [&>[data-slot=empty-state]]:border-0 [&>[data-slot=empty-state]]:shadow-none [&>[data-slot=empty-state]]:inset-shadow-none";
@@ -46,10 +47,11 @@ export function ContactList({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  async function run(q: string, page: number) {
+  async function run(q: string, after: number[]) {
     const ticket = ++latest.current;
-    const data = await submit(() => searchContacts(clientId, q, tag, page, owner, leads));
-    if (data && ticket === latest.current) setShown({ q, page, ...data });
+    const cursor = after.at(-1);
+    const data = await submit(() => searchContacts(clientId, q, tag, cursor ? { after: cursor } : null, owner, leads));
+    if (data && ticket === latest.current) setShown({ q, after, contacts: data.contacts, hasMore: data.hasMore });
   }
 
   function search(text: string, wait: number) {
@@ -60,7 +62,7 @@ export function ContactList({
       setShown(null); // an empty search shows the list again
       return;
     }
-    timer.current = setTimeout(() => void run(q, 0), wait);
+    timer.current = setTimeout(() => void run(q, []), wait);
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -96,7 +98,7 @@ export function ContactList({
         <FormError id="search-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       </div>
       <p role="status" className="meta px-4 not-empty:py-3">
-        {shown && (shown.contacts.length === 0 ? "No contacts match your search." : `${shown.contacts.length} ${shown.contacts.length === 1 ? "contact" : "contacts"} on page ${shown.page + 1}.`)}
+        {shown && (shown.contacts.length === 0 ? "No contacts match your search." : `${shown.contacts.length} ${shown.contacts.length === 1 ? "contact" : "contacts"} on page ${shown.after.length + 1}.`)}
       </p>
 
       {shown === null ? (
@@ -104,15 +106,15 @@ export function ContactList({
       ) : (
         <>
           {shown.contacts.length > 0 && <ContactTable base={base} contacts={shown.contacts} owners={owners} />}
-          {(shown.page > 0 || shown.hasMore) && (
+          {(shown.after.length > 0 || shown.hasMore) && (
             <div className="flex items-center gap-3 border-t px-4 py-3 text-sm">
-              {shown.page > 0 && (
-                <Button type="button" variant="outline" disabled={busy} onClick={() => run(shown.q, shown.page - 1)}>
+              {shown.after.length > 0 && (
+                <Button type="button" variant="outline" disabled={busy} onClick={() => run(shown.q, shown.after.slice(0, -1))}>
                   Previous page
                 </Button>
               )}
               {shown.hasMore && (
-                <Button type="button" variant="outline" disabled={busy} onClick={() => run(shown.q, shown.page + 1)}>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => run(shown.q, [...shown.after, shown.contacts.at(-1)!.id])}>
                   Next page
                 </Button>
               )}

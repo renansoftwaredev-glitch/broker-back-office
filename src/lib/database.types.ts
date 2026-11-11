@@ -5226,6 +5226,9 @@ isOneToOne: false
 "conversations_bulk":
 { Args: { "p_action": string,"p_client": number,"p_ids": (number)[],"p_owner"?: string,"p_seen"?: (number)[] }; Returns: number
                            },
+"count_contacts":
+{ Args: { "p_client_id": number,"p_leads_from"?: string,"p_leads_to"?: string,"p_no_owner"?: boolean,"p_no_source"?: boolean,"p_owner"?: string,"p_source_key"?: string,"p_tag": string }; Returns: number
+                           },
 "coupon_redeem":
 { Args: { "p_contact_id": number,"p_coupon_id": number,"p_invoice_id": number }; Returns: boolean
                            },
@@ -6231,6 +6234,16 @@ isOneToOne: false
 "phone_number_label_set":
 { Args: { "p_label": string,"p_phone_number_id": number }; Returns: undefined
                            },
+"pipeline_board_cards":
+{ Args: { "p_before"?: number,"p_client_id": number,"p_per_stage"?: number,"p_pipeline_id": number,"p_stage_id"?: number }; Returns: {
+              "contact_id": number,"email": string,"first_name": string,"id": number,"last_name": string,"name": string,"owner_user_id": string,"phone": string,"stage_entered_at": string,"stage_id": number,"status": string,"value_cents": number
+            }[]
+                           },
+"pipeline_stage_totals":
+{ Args: { "p_client_id": number,"p_pipeline_id": number }; Returns: {
+              "deals": number,"stage_id": number,"value_cents": number
+            }[]
+                           },
 "place_records_for_area":
 { Args: { "p_area": string,"p_client_id": number }; Returns: {
               "address": string,"brand": string,"category": string,"city": string,"confidence": number,"domain": string,"id": number,"licence_lines": (string)[],"name": string,"operating_status": string,"phone_e164": string,"postal": string,"release": string,"state": string,"website": string
@@ -6444,7 +6457,7 @@ isOneToOne: false
         isSetofReturn: true
       } },
 "search_contacts":
-{ Args: { "p_client_id": number,"p_leads_from"?: string,"p_leads_to"?: string,"p_no_owner"?: boolean,"p_no_source"?: boolean,"p_owner"?: string,"p_page": number,"p_q": string,"p_source_key"?: string,"p_tag": string }; Returns: {
+{ Args: { "p_after"?: number,"p_before"?: number,"p_client_id": number,"p_leads_from"?: string,"p_leads_to"?: string,"p_no_owner"?: boolean,"p_no_source"?: boolean,"p_owner"?: string,"p_q": string,"p_source_key"?: string,"p_tag": string }; Returns: {
               "email": string,"first_name": string,"id": number,"last_name": string,"owner_user_id": string,"phone": string,"source": string,"tags": (string)[]
             }[]
                            },

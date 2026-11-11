@@ -816,7 +816,7 @@ export async function findContactRuns(input: { workflow_id: number; q: string })
     if (error) throw dbFailure(error, "load the workflow");
     if (!workflow) throw fail(NOT_FOUND);
     // code only: an error message can echo the search text
-    const { data: found, error: searchError } = await supabase.rpc("search_contacts", { p_client_id: workflow.client_id, p_q: data.q, p_tag: "", p_page: 0 });
+    const { data: found, error: searchError } = await supabase.rpc("search_contacts", { p_client_id: workflow.client_id, p_q: data.q, p_tag: "" });
     if (searchError) throw dbFailure({ code: searchError.code }, "search the contacts");
     // search_contacts answers a page of 50, and one more when more match: only that page is looked at
     const contacts = new Map((found ?? []).slice(0, SEARCH_PAGE).map((contact) => [contact.id, contact]));

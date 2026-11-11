@@ -68,7 +68,10 @@ export async function listSegmentContacts(
     const from = data.page * PAGE_SIZE;
     const { data: rows, error: listError } = await supabase
       .rpc("contacts_in_segment", { p_client_id: data.clientId, p_filter: segment.filter })
-      .order("id")
+      // newest first, as the list without a segment (Task QF-4, QA-2 SC4). By page, not by keyset: contacts_in_segment builds the segment's
+      // whole set before any order or range applies, so a keyset would read no fewer rows
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .range(from, from + PAGE_SIZE); // one row more than the page: it tells whether another page follows
     if (listError?.code === "22023") throw fail("This segment's filter is not valid.");
     if (listError) throw dbFailure(listError, "list the contacts");
