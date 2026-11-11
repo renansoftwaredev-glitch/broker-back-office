@@ -11,7 +11,7 @@ const TWILIO_CONNECT = [
   ...["au1", "ie1", "us1"].map((region) => `https://eventgw.${region}.twilio.com`),
   "https://sdk.twilio.com",
 ].join(" ");
-const policy = (nonce: string, ancestors: string, { dev = false, supabase = "", objects = "'none'", calls = false } = {}) =>
+const policy = (nonce: string, ancestors: string, { dev = false, supabase = "", objects = "'none'", calls = false, forms = "" } = {}) =>
   [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
@@ -24,7 +24,7 @@ const policy = (nonce: string, ancestors: string, { dev = false, supabase = "", 
     "worker-src 'self' blob:",
     `object-src ${objects}`,
     "base-uri 'self'",
-    "form-action 'self'",
+    `form-action 'self'${forms}`,
     `frame-ancestors ${ancestors}`,
   ].join("; ");
 
@@ -42,7 +42,7 @@ test("the app's pages and the sign-in pages: the nonce, no inline script, forms 
 
 test("the public link pages get the same nonce, without the dialer's hosts; the document link allows its PDF plugin; a calendar's page may be framed", () => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
-  for (const path of ["/p/tok", "/s/tok", "/s/tok/sign", "/i/tok", "/e/tok", "/e/tok/answer", "/c/tok", "/partners/abc/sign-in", "/apply/northside", "/b/t/tok", "/b/confirm/tok", "/b/pay/tok", "/b/northside/diagnostic-visit/extra"]) {
+  for (const path of ["/p/tok", "/s/tok", "/s/tok/sign", "/i/tok", "/e/tok", "/e/tok/answer", "/partners/abc/sign-in", "/apply/northside", "/b/t/tok", "/b/confirm/tok", "/b/pay/tok", "/b/northside/diagnostic-visit/extra"]) {
     expect(cspFor(path, "n"), path).toBe(policy("n", "'none'"));
   }
   for (const path of ["/d/tok", "/d/tok/files/12"]) expect(cspFor(path, "n"), path).toBe(policy("n", "'none'", { objects: "'self' blob:" }));
@@ -68,4 +68,21 @@ test("a hosted Supabase gets its secure Realtime socket", () => {
 
 test("the /api routes the proxy runs on keep the config's own policy (they answer data, never a page)", () => {
   for (const path of ["/api/shell", "/api/oauth/google/callback"]) expect(cspFor(path, "n"), path).toBeNull();
+});
+
+// The connect invite link (/c/<token>, Task 69): its one button posts to /c/<token>/start, which answers 303 to the provider's own sign-in
+// page, and Chromium holds a form's redirect to form-action too. So that page's forms may also go to Google's sign-in page (its test
+// stand-in outside production, as googleUrl reads it) and to Stripe's Connect page, exactly the hosts INVITE_STARTERS send to.
+test("a connect invite's page may post on to Google's and Stripe's sign-in pages, and only those", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+  vi.stubEnv("GOOGLE_BASE_URL", "");
+  for (const path of ["/c/tok", "/c/tok/start"]) {
+    expect(cspFor(path, "n"), path).toBe(policy("n", "'none'", { forms: " https://accounts.google.com https://connect.stripe.com" }));
+  }
+  vi.stubEnv("GOOGLE_BASE_URL", "http://127.0.0.1:4798/");
+  expect(cspFor("/c/tok", "n")).toContain("form-action 'self' http://127.0.0.1:4798 https://connect.stripe.com;");
+  // in production a test address is refused: the policy names Google's own page
+  vi.stubEnv("NODE_ENV", "production");
+  expect(cspFor("/c/tok", "n")).toContain("form-action 'self' https://accounts.google.com https://connect.stripe.com;");
+  expect(cspFor("/hq", "n")).toContain("form-action 'self';"); // every other page posts to the app only
 });
