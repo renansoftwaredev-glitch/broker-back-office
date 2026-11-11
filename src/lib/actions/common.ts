@@ -69,6 +69,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR038: "Choose someone who works on this client.",
   // FX-0 (C397): a fee other than the one the client's fee consent names (deal_mark_funded, fee_update, a fee's invoice)
   CR039: "This is not the fee the client agreed to. Their fee consent names the fee; ask for a new one on their link to change it.",
+  // Task QF-2 (QA-1 F4): an agreement's signed file is tied to another lender (private.lender_agreement_retain)
+  CR040: "This file is another lender's agreement. Choose one of this lender's files.",
   // Task F1-1 (funding spec §18.4): a funding marketing email with no business address on the broker profile (src/lib/funding/footer.ts;
   // transactional mail still goes), and the send gate's FUNDING_TEXT_NOT_ALLOWED (a funding text that is no status update or reminder)
   FN001: "Add the business address in Broker profile first: funding marketing emails must show it.",

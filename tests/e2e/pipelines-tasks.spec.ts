@@ -204,6 +204,8 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     const status = page.locator('[data-slot="page-header"] [data-slot="status-badge"]');
     await expect(status).toHaveText("Won");
     await expect(page.getByRole("region", { name: "Where this deal is" })).toContainText("Now: Sold");
+    // Task QF-2 (QA-1 F3): a closed deal is done up to the stage it left from, here the last open one
+    await expect(page.getByRole("region", { name: "Where this deal is" }).getByRole("listitem").filter({ hasText: "Financing Pending" })).toContainText("(done)");
 
     // empty custom fields are behind a toggle; the filled ones show
     const fields = page.getByRole("region", { name: "Custom fields" });

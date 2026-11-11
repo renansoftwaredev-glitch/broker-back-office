@@ -53,20 +53,24 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
     supabase.from("lender_agreements").select(AGREEMENT_COLUMNS).match({ ...mine, lender_id: id }).order("id"),
     supabase.from("lender_criteria").select(CRITERIA_COLUMNS).match({ ...mine, lender_id: id }).order("product"),
     supabase.from("contacts").select("id, first_name, last_name, email, phone, tags").match(mine).contains("tags", ["lender_contact"]).order("first_name"),
-    // the signed agreement files: the client's own lender agreement documents, on no contact or deal
+    // the signed agreement files: the client's own lender agreement documents, on no contact or deal, this lender's and those tied to no
+    // lender (Task QF-2, QA-1 F4: never another lender's)
     supabase
       .from("vault_documents")
-      .select("id, class, file_name, status, received_on, uploaded_by, retain_until")
+      .select("id, class, file_name, status, received_on, uploaded_by, retain_until, lender_id")
       .match({ ...mine, class: "lender_agreement" })
       .is("contact_id", null)
       .is("opportunity_id", null)
+      .or(`lender_id.eq.${id},lender_id.is.null`)
       .order("id"),
   ]);
   const lender = row(lenderResult, "load the lender") ?? notFound();
   const status = lender.status as LenderStatus;
   const agreements = rows(agreementRows, "load the agreements").map((a) => ({ ...a, status: a.status as AgreementRow["status"] }));
   const programs = rows(programRows, "load the programs");
-  const files = rows(fileRows, "load the agreement files");
+  const allFiles = rows(fileRows, "load the agreement files");
+  const files = allFiles.filter((f) => f.lender_id === id);
+  const untied = allFiles.filter((f) => f.lender_id === null);
   const tagged = rows(contactRows, "load the lender contacts");
   const hasActiveAgreement = agreements.some((a) => a.status === "active");
 
@@ -102,7 +106,13 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
 
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const programName = new Map(programs.map((p) => [p.id, p.name]));
-  const fileName = new Map(files.map((f) => [f.id, f.file_name]));
+  const fileName = new Map(allFiles.map((f) => [f.id, f.file_name]));
+  // an agreement's file choices: this lender's, then those tied to no lender yet (choosing one ties it to this lender)
+  const fileChoices = [
+    ...files.filter((f) => f.status === "stored").map((f) => ({ id: f.id, name: f.file_name })),
+    ...untied.filter((f) => f.status === "stored").map((f) => ({ id: f.id, name: `${f.file_name} (not tied to a lender)` })),
+  ];
+  const vaultRows = (list: typeof allFiles) => list.map((d) => ({ ...d, class: d.class as VaultClass, uploaded_by: vaultActor(d.uploaded_by, emails) }));
   const agreementLabel = (index: number) => `Agreement ${index + 1}`;
   const portal = lender.portal_url;
   const kind = Object.hasOwn(LENDER_CLASS_LABELS, lender.class) ? LENDER_CLASS_LABELS[lender.class as LenderClass] : NOT_STATED;
@@ -196,28 +206,27 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
                 </p>
                 <AgreementTermsList agreement={a} />
                 <Collapsible flat title={`Edit ${agreementLabel(i).toLowerCase()}`}>
-                  <AgreementForm clientId={client.id} lenderId={lender.id} agreement={a} programs={programs} files={files.filter((f) => f.status === "stored").map((f) => ({ id: f.id, name: f.file_name }))} />
+                  <AgreementForm clientId={client.id} lenderId={lender.id} agreement={a} programs={programs} files={fileChoices} />
                 </Collapsible>
               </article>
             ))}
             <Collapsible flat title="Add an agreement">
-              <AgreementForm clientId={client.id} lenderId={lender.id} agreement={null} programs={programs} files={files.filter((f) => f.status === "stored").map((f) => ({ id: f.id, name: f.file_name }))} />
+              <AgreementForm clientId={client.id} lenderId={lender.id} agreement={null} programs={programs} files={fileChoices} />
             </Collapsible>
             <div className="flex flex-col gap-3 border-t pt-4">
               <h3 className="font-medium">Agreement files</h3>
-              <VaultPanel
-                clientId={client.id}
-                contactId={null}
-                opportunityId={null}
-                canOpen={powers.vault}
-                classes={["lender_agreement"]}
-                documents={files.map((d) => ({
-                  ...d,
-                  class: d.class as VaultClass,
-                  uploaded_by: vaultActor(d.uploaded_by, emails),
-                }))}
-              />
+              <VaultPanel clientId={client.id} contactId={null} opportunityId={null} lenderId={lender.id} canOpen={powers.vault} classes={["lender_agreement"]} documents={vaultRows(files)} />
             </div>
+            {untied.length > 0 && (
+              <div className="flex flex-col gap-3 border-t pt-4">
+                <h3 className="font-medium">Not tied to a lender</h3>
+                <p className="meta">
+                  No agreement or upload says which lender these files are for. Open one to check it; if it is this lender&rsquo;s, choose it as the
+                  signed file of this lender&rsquo;s agreement, and it moves here.
+                </p>
+                <VaultPanel clientId={client.id} contactId={null} opportunityId={null} upload={false} canOpen={powers.vault} documents={vaultRows(untied)} />
+              </div>
+            )}
           </Section>
 
           {powers.money && (

@@ -98,6 +98,20 @@ test("beginVaultUpload wraps a fresh data key with the KEK and returns the key w
   expect(storage.calls).toEqual([["upload", "vault", PATH]]);
 });
 
+// Task QF-2 (QA-1 F4): an agreement file uploaded on a lender's page is that lender's from its first row
+test("beginVaultUpload ties a lender agreement to the lender it was uploaded for; other uploads name none", async () => {
+  fake.ok("rpc.vault_document_begin", [{ id: 41, storage_path: PATH, file_name: "lender-agreement-3.pdf" }]);
+  await beginVaultUpload({ client_id: 7, contact_id: null, opportunity_id: null, lender_id: 18, class: "lender_agreement", mime: "application/pdf", size: 2048 });
+  expect(payload("rpc.vault_document_begin")).toMatchObject({ p_client_id: 7, p_class: "lender_agreement", p_lender_id: 18 });
+  fake.reset();
+  fake.ok("rpc.vault_document_begin", [{ id: 42, storage_path: PATH, file_name: "bank-statement-1.pdf" }]);
+  await beginVaultUpload({ client_id: 7, contact_id: null, opportunity_id: 12, class: "bank_statement", mime: "application/pdf", size: 2048 });
+  expect(payload("rpc.vault_document_begin")).not.toHaveProperty("p_lender_id");
+  expect(await beginVaultUpload({ client_id: 7, contact_id: null, opportunity_id: null, lender_id: 0, class: "lender_agreement", mime: "application/pdf", size: 2 })).toMatchObject({
+    ok: false, fieldErrors: { lender_id: expect.any(String) },
+  });
+});
+
 test("beginVaultUpload refuses a type off the list, an empty file and one over 25 MB before any call", async () => {
   const upload = { client_id: 7, contact_id: 3, opportunity_id: null, class: "identity" as const };
   expect(await beginVaultUpload({ ...upload, mime: "text/html", size: 10 })).toMatchObject({ ok: false, fieldErrors: { mime: "Upload a PDF, JPEG, PNG or HEIC file" } });

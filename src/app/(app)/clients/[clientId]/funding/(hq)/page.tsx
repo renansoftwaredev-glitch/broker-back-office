@@ -16,7 +16,10 @@ import { fundingFiles, loadBroker } from "@/lib/data/lenders";
 import { getClient, getClientPowers, one, param, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
-import { figuresWaiting, type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons } from "@/lib/funding/hq";
+import {
+  figuresWaiting, fundingBoardHref, type FundingFile, fundingNeeds, fundingTiles, hqMoney, hqNeeds, hqRoute, hqScorecard, type LenderStat, stuckReasons,
+} from "@/lib/funding/hq";
+import type { Phase } from "@/lib/funding/phases";
 import { dayWords, readGates } from "@/lib/funding/lenders";
 import { rankPrograms } from "@/lib/funding/programs";
 import type { AttentionItem } from "@/lib/hq/attention";
@@ -163,13 +166,13 @@ export default async function FundingHqPage({ params, searchParams }: PageProps<
   );
   const next = nextProgram(ranked.open); // fix round 1 I2: not started, of a prospect lender, in Programs' order
   const pipelineId = row(pipelineRow, "load the business funding pipeline")?.id ?? null;
-  const boardHref = (phase: string) => `/clients/${id}/pipelines?${pipelineId === null ? "" : `pipeline=${pipelineId}&`}phase=${phase}`;
+  const boardHref = (phase: Phase) => fundingBoardHref(id, pipelineId, phase);
 
   return (
     <div className="flex min-w-0 flex-col gap-7">
       <HqHeader clientId={id} asOf={asOf} owner={owner} team={team} period={asked.from || asked.to ? asked : null} />
       <HqHeadline sentence={headlineSentence(route)} facts={headlineFacts(id, route)} route={route} boardHref={boardHref} />
-      {await needsList([...withFigures(hqNeeds(id, route), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no file is stuck and no lender needs upkeep.")}
+      {await needsList([...withFigures(hqNeeds(id, route, pipelineId), figuresCard(id, waiting, client.timezone)), ...upkeep], "Nothing needs you today: no file is stuck and no lender needs upkeep.")}
       <div className={money ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" : "grid"}>
         {money && <Commissions rows={ledgerRows(money, today)} fees={feesLine(money, yearStart)} />}
         <Renewals clientId={id} route={route} />

@@ -36,6 +36,7 @@ const uploadSchema = z
     client_id: recordId(),
     contact_id: recordId().nullable(),
     opportunity_id: recordId().nullable(),
+    lender_id: recordId().optional(), // Task QF-2 (F4): a lender agreement uploaded on that lender's page
     class: z.enum(VAULT_CLASSES, { error: "Choose what kind of document this is" }),
     // the type the browser read from the file's first bytes (sniffType), never the file's name or the browser's guess
     mime: z.enum([...(Object.keys(UPLOAD_TYPES) as (keyof typeof UPLOAD_TYPES)[]), "text/plain"], { error: "Upload a PDF, JPEG, PNG or HEIC file" }),
@@ -50,6 +51,7 @@ export async function beginVaultUpload(input: {
   client_id: number;
   contact_id: number | null;
   opportunity_id: number | null;
+  lender_id?: number;
   class: VaultClass;
   mime: string;
   size: number;
@@ -66,6 +68,7 @@ export async function beginVaultUpload(input: {
       p_size: data.size,
       p_wrapped_key: bytea(wrapped),
       p_kek_version: version,
+      ...(data.lender_id !== undefined && { p_lender_id: data.lender_id }),
     });
     if (error) throw vaultFailure(error, "start the upload");
     const row = rows?.[0];

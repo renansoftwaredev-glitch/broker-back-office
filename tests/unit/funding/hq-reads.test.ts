@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
 import { FOOTER_MISSING } from "@/lib/funding/footer";
-import { type HqRoute, hqMoney, hqNeeds, hqRoute, hqScorecard, type StuckReason } from "@/lib/funding/hq";
+import { fundingBoardHref, type HqRoute, hqMoney, hqNeeds, hqRoute, hqScorecard, type StuckReason } from "@/lib/funding/hq";
 
 // A client whose rpc answers `data` (or `error`) and records each call.
 function fakeDb(data: unknown, error: { code: string; message: string } | null = null) {
@@ -81,8 +81,14 @@ describe("the reads", () => {
 });
 
 describe("needs you", () => {
+  // Task QF-2 (QA-1 F2): the board the route's stops open: the Business funding pipeline at a phase; with no such pipeline, the first one
+  test("the route's board link", () => {
+    expect(fundingBoardHref(7, 12, "apply")).toBe("/clients/7/pipelines?pipeline=12&phase=apply");
+    expect(fundingBoardHref(7, null, "documents")).toBe("/clients/7/pipelines?phase=documents");
+  });
+
   test("every item, in order, one action each", () => {
-    expect(hqNeeds(7, busy)).toEqual([
+    expect(hqNeeds(7, busy, 12)).toEqual([
       {
         key: "stuck-11",
         kind: "funding_stuck",
@@ -135,7 +141,7 @@ describe("needs you", () => {
         who: "Online application",
         title: "3 new applications",
         sentence: "3 files from the online application wait in New Application.",
-        action: { label: "Open the deals", href: "/clients/7/pipelines" },
+        action: { label: "Open the deals", href: "/clients/7/pipelines?pipeline=12&phase=apply" }, // Task QF-2 (QA-1 F2): as the route's Apply stop
       },
       {
         key: "message-fallbacks",

@@ -351,6 +351,10 @@ export const hqMoney = async (db: SupabaseClient<Database>, clientId: number, fr
 export const hqScorecard = async (db: SupabaseClient<Database>, clientId: number, from: string, to: string): Promise<HqScorecard> =>
   answer(await db.rpc("funding_scorecard", { p_client_id: clientId, p_from: from, p_to: to }), "load the lender scorecard");
 
+/** The board the route's stops open: one phase of the Business funding pipeline (`pipelineId`; the first pipeline when there is none). */
+export const fundingBoardHref = (clientId: number, pipelineId: number | null, phase: Phase) =>
+  `/clients/${clientId}/pipelines?${pipelineId === null ? "" : `pipeline=${pipelineId}&`}phase=${phase}`;
+
 // The stuck card's words for each reason; the stage reason is "N days in <stage>".
 const STUCK_WORDS: Record<Exclude<StuckReason, "stage">, string> = {
   no_decision: "No lender decision after the follow-up time",
@@ -365,7 +369,8 @@ const RENEWAL_CARDS = 3;
 // late commission (money grant), the renewal checks (one card each, or one summary card for more than 3 or any older than 90 days), the new
 // online applications, the messages that fell back to a task and a missing business address. No registrations item and no state rule
 // (Renan, 2026-11-07). Numbers waiting to be confirmed come with F1-10.
-export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
+// `pipelineId`: the client's Business funding pipeline, whose board the new applications card opens at Apply (Task QF-2, QA-1 F2).
+export function hqNeeds(clientId: number, route: HqRoute, pipelineId: number | null = null): AttentionItem[] {
   const base = `/clients/${clientId}`;
   const file = (id: number) => `${base}/opportunities/${id}`;
   const { stuck, late_commissions: late, needs } = route;
@@ -433,7 +438,7 @@ export function hqNeeds(clientId: number, route: HqRoute): AttentionItem[] {
       who: "Online application",
       title: plural(n, "new application"),
       sentence: `${plural(n, "file")} from the online application ${n === 1 ? "waits" : "wait"} in New Application.`,
-      action: { label: "Open the deals", href: `${base}/pipelines` },
+      action: { label: "Open the deals", href: fundingBoardHref(clientId, pipelineId, "apply") },
     });
   }
   const m = needs.message_fallbacks;

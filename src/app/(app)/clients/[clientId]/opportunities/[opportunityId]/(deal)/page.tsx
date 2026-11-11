@@ -5,7 +5,7 @@ import { AppLink } from "@/components/app-link";
 import { CallButton } from "@/components/calls";
 import { MoveNextButton } from "@/components/move-next-button";
 import { RecordHeader } from "@/components/record-header";
-import { StageRail } from "@/components/stage-rail";
+import { StageRail, stageLeftFrom } from "@/components/stage-rail";
 import { ReferredBy } from "@/components/partners/referred-by";
 import { ChecklistButton } from "@/components/checklist-button";
 import { ContactAppointments } from "@/components/contact-appointments";
@@ -397,6 +397,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const at = stages.findIndex((s) => s.id === deal.stage_id);
   const after = stages[at + 1];
   const next = stage?.kind === "open" && after?.kind === "open" ? after : null;
+  // Task QF-2 (QA-1 F3): a won or lost deal's rail fills only the stages up to the one it left from
+  const leftFrom = stage?.kind === "open" ? null : stageLeftFrom(historyRows, deal.stage_id);
   const inStage = Math.max(0, Math.floor((now.getTime() - Date.parse(deal.stage_entered_at)) / 86_400_000));
 
   const owner = <OwnerForm clientId={clientId} record={{ dealId: id }} owner={deal.owner_user_id} team={teamOptions} />;
@@ -571,7 +573,20 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     label: MONEY_WORDS.markFunded,
     title: MONEY_WORDS.markFunded,
     icon: <Banknote aria-hidden="true" />,
-    content: <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} />,
+    content: (
+      <MarkFundedForm
+        clientId={clientId}
+        contactId={deal.contact_id}
+        opportunityId={id}
+        state={mark.state}
+        lenders={lenderHub ? mark.lenders : null}
+        preselected={mark.preselected}
+        today={today}
+        // deal_mark_funded's own check (CR025): a stored funding confirmation on this deal
+        confirmation={documents.find((d) => d.class === "funding_confirmation" && d.status === "stored")?.file_name ?? null}
+        prefill={mark.prefill}
+      />
+    ),
   };
 
   if (lenderDeal) {
@@ -645,7 +660,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         }
         referredBy={<ReferredBy clientId={clientId} opportunityId={deal.id} />}
         panels={{ funded: fundedPanel, move: movePanel, edit: editPanel }}
-        rail={<StageRail stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} next={next} slim />}
+        rail={<StageRail stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} next={next} leftFrom={leftFrom} slim />}
         parts={{ owner, signing, linkPanel, vaultPanel, readiness, money: moneySection || null }}
         more={{
           details: (
@@ -701,7 +716,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           { label: "Edit deal", panel: "edit" },
         ]}
       />
-      <StageRail stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} next={next} />
+      <StageRail stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} next={next} leftFrom={leftFrom} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">

@@ -8,11 +8,20 @@ type RailStage = { id: number; name: string; kind: string };
 // with aria-current="step", so a screen reader hears the same order. (The board's old summary strip of this name is gone: Task 98-2d.)
 // `slim` (the funding deal page, F1-6a fix round 1, EN654 (g)): the bar alone under the header, no card; its sentence and the stage names
 // for screen readers only (the header's line already says "Stage: Decisions In, day 2").
-export function StageRail({ stages, current, next, slim = false }: { stages: RailStage[]; current: number; next: RailStage | null; slim?: boolean }) {
+// Task QF-2 (QA-1 F3): a won or lost deal fills the open stages up to the one it left from (`leftFrom`, stageLeftFrom), and none when that is
+// not known: never every open stage, so a file closed at New Application never reads as one that reached Closing.
+export function StageRail({ stages, current, next, leftFrom = null, slim = false }: {
+  stages: RailStage[];
+  current: number;
+  next: RailStage | null;
+  leftFrom?: number | null;
+  slim?: boolean;
+}) {
   const open = stages.filter((s) => s.kind === "open");
   const here = stages.find((s) => s.id === current);
   const at = stages.findIndex((s) => s.id === current);
   const step = open.findIndex((s) => s.id === current);
+  const left = stages.findIndex((s) => s.id === leftFrom && s.kind === "open");
   return (
     <section aria-label="Where this deal is" className={slim ? "flex flex-col gap-1.5" : "card flex flex-col gap-3 px-5 py-4 max-md:px-4"}>
       <h2 className={slim ? "sr-only" : "flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm"}>
@@ -24,7 +33,7 @@ export function StageRail({ stages, current, next, slim = false }: { stages: Rai
       </h2>
       <ol aria-label="Stages in order" className="grid auto-cols-[minmax(0,1fr)] grid-flow-col gap-1">
         {stages.map((stage, index) => {
-          const passed = here?.kind === "open" ? index < at : stage.kind === "open"; // a closed deal went through every open stage
+          const passed = here?.kind === "open" ? index < at : stage.kind === "open" && index <= left;
           const now = stage.id === current;
           const Icon = stage.kind === "won" ? CircleCheck : stage.kind === "lost" ? CircleX : passed ? Check : null;
           return (
@@ -48,4 +57,15 @@ export function StageRail({ stages, current, next, slim = false }: { stages: Rai
       </ol>
     </section>
   );
+}
+
+// The stage a closed deal left from: the newest move into its stage in its history (newest first); null when none says. ponytail: the deal
+// page reads its newest 100 activities, so a move older than that reads as not known.
+export function stageLeftFrom(history: readonly { type: string; body: unknown }[], current: number): number | null {
+  for (const a of history) {
+    if (a.type !== "stage_change" || typeof a.body !== "object" || a.body === null) continue;
+    const { from_stage_id: from, to_stage_id: to } = a.body as Record<string, unknown>;
+    if (to === current) return typeof from === "number" ? from : null;
+  }
+  return null;
 }

@@ -1,6 +1,7 @@
 // The client fee and the lender's commission (Funding Task 26; spec §9.1, §9.2). Money is integer cents, rates are basis points (1000 =
 // 10%), dates are "YYYY-MM-DD". The database computes and enforces every figure (supabase/migrations/*_funding_money.sql); these say
 // the same rules for the screens. Pure: client pages may import it.
+import { dollarsText } from "@/lib/money";
 import { usd } from "@/lib/proposals/figure";
 import { addDays } from "@/lib/time";
 import { dayWords } from "./lenders";
@@ -45,14 +46,16 @@ export const MARK_FUNDED_STAGES: Record<string, string> = { business_funding: "c
 // Whether the deal page offers Mark funded, and with which lenders (Task 27, fix round 1 M2, M3): only on an open funding deal at its
 // marking stage. The lenders of its accepted submissions (a funded one counts too, as deal_mark_funded counts it: a deal moved off Funded
 // and marked again), the newest preselected; none accepted among its submissions: wait for the client's choice (FR46b, FR47); never
-// submitted (a direct deal): every lender that is not offboarded.
+// submitted (a direct deal): every lender that is not offboarded. `prefill` (Task QF-2, QA-1 F5): the funded and net amounts of the offer
+// the client chose (the preselected lender's first), as the form's fields take them; none chosen, none prefilled.
+type ChosenOffer = { amount_cents: number | null; net_disbursed_cents: number | null; client_choice: string | null };
 export function markFundedState(d: {
   pipelineKey: string;
   stageKey: string | null;
   status: string;
-  submissions: { lender_id: number; status: string }[]; // newest first
+  submissions: { lender_id: number; status: string; offers?: ChosenOffer[] }[]; // newest first
   lenders: { id: number; name: string; status: string }[];
-}): { state: "form" | "waiting" | "hidden"; lenders: { id: number; name: string }[]; preselected: number | null } {
+}): { state: "form" | "waiting" | "hidden"; lenders: { id: number; name: string }[]; preselected: number | null; prefill: { funded: string; net: string } | null } {
   const chosen = d.submissions.filter((s) => s.status === "accepted" || s.status === "funded");
   const lenders = (chosen.length > 0 ? d.lenders.filter((l) => chosen.some((s) => s.lender_id === l.id)) : d.lenders.filter((l) => l.status !== "offboarded")).map(
     ({ id, name }) => ({ id, name }),
@@ -63,7 +66,13 @@ export function markFundedState(d: {
       : d.submissions.length > 0 && chosen.length === 0
         ? "waiting"
         : "form";
-  return { state, lenders, preselected: chosen[0]?.lender_id ?? null };
+  const preselected = chosen[0]?.lender_id ?? null;
+  const offer = [...d.submissions]
+    .sort((a, b) => Number(b.lender_id === preselected) - Number(a.lender_id === preselected))
+    .flatMap((s) => s.offers ?? [])
+    .find((o) => o.client_choice === "accepted");
+  const prefill = offer?.amount_cents ? { funded: dollarsText(offer.amount_cents), net: dollarsText(offer.net_disbursed_cents) } : null;
+  return { state, lenders, preselected, prefill };
 }
 
 // The words of Mark funded and the deal's Money section (Task 27). Every one passes claimProblems (tests/unit/actions/money.test.ts).
@@ -72,6 +81,10 @@ export const MONEY_WORDS = {
   markFunded: "Mark funded",
   mark: "Mark this deal funded",
   markHint: "Check the figures against the lender's funding confirmation: they cannot be changed once the deal is marked funded.",
+  // Task QF-2 (QA-1 F5): said first in the Mark funded panel, which holds the confirmation's upload
+  confirmation: "Funding confirmation",
+  confirmNeeded: "Mark funded needs the lender's funding confirmation first. Upload it here: it is kept in this deal's vault.",
+  confirmOnFile: "On file:",
   waitAccepted: "Mark funded opens once the client has chosen an offer and the submission is marked accepted.",
   lender: "Lender",
   chooseLender: "Choose the lender",

@@ -351,6 +351,10 @@ test.describe.serial("Funding HQ", () => {
     const mark = await openMarkFunded(page);
     await expect(mark.getByLabel(MONEY_WORDS.lender)).toHaveValue(String(lenderId));
     await expect(mark.getByLabel(MONEY_WORDS.fundedOn)).toHaveValue(today);
+    // Task QF-2 (QA-1 F5): the confirmation uploaded in Documents is named; the amounts start at the offer the client chose
+    await expect(mark.getByRole("region", { name: MONEY_WORDS.confirmation })).toContainText(`${MONEY_WORDS.confirmOnFile} funding-confirmation-1.pdf.`);
+    await expect(mark.getByLabel(MONEY_WORDS.funded, { exact: true })).toHaveValue("50000.00");
+    await expect(mark.getByLabel(MONEY_WORDS.net, { exact: true })).toHaveValue("50000.00");
     await mark.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("50,000");
     await mark.getByLabel(MONEY_WORDS.net, { exact: true }).fill("50000");
     await mark.getByRole("button", { name: MONEY_WORDS.mark }).click();

@@ -954,6 +954,8 @@ test.describe.serial("the funding deal page as a route", () => {
     const route = page.getByRole("list", { name: "The file's route: closed" });
     await expect(route.locator('li[aria-current="step"]')).toHaveCount(0);
     expect(await states(page)).toEqual(Array(6).fill("closed"));
+    // Task QF-2 (QA-1 F3): made at Changed Mind with no move, so the stage rail reads no stage as done, never every open stage
+    await expect(page.getByRole("region", { name: "Where this deal is" }).getByText("(done)")).toHaveCount(0);
     for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Funded"])
       await expect(phase(page, area).getByRole("button", { name: `Open ${area}` })).toHaveAttribute("aria-expanded", "false");
     await expect(phase(page, "Funded")).toContainText("Closed before funding.");

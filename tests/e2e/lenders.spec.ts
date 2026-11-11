@@ -122,6 +122,13 @@ test.describe.serial("lender screens", () => {
     await expect(values).toHaveText(Array(16).fill("not stated"));
     expect(await agreement.locator("dl").first().innerText()).not.toMatch(/[$%]|\d/); // no figure of any kind
     await axe(page);
+
+    // Task QF-2 (QA-1 F4): the file uploaded on Sample's page is Sample's: another lender's page neither lists nor offers it
+    await open(page, `/clients/${clientId}/funding/lenders/${lenders.active}`);
+    const other = page.getByRole("region", { name: "Agreements" });
+    await expect(other.getByText("lender-agreement-1.pdf")).toHaveCount(0);
+    await expect(other.getByText("Not tied to a lender", { exact: true })).toHaveCount(0);
+    await expect(other.locator("option", { hasText: "lender-agreement-1.pdf" })).toHaveCount(0);
   });
 
   test("criteria need a source and a checked date, and show both", async ({ page }) => {

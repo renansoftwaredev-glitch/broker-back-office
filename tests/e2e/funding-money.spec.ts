@@ -4,7 +4,7 @@ import { dayWords } from "../../src/lib/funding/lenders";
 import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
 import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openMore, openMoveForm, openPhase } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openMore, openMoveForm, openPhase, PDF } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFeeConsent, seedFundingLenders, signedUp,
   storeFundingConfirmation,
@@ -128,7 +128,13 @@ test.describe.serial("money on the deal", () => {
     const refused = form.getByRole("alert");
     await expect(refused).toHaveText("Save the lender's funding confirmation in the vault first.");
     await expect(refused.locator("..")).toBeFocused();
-    await storeFundingConfirmation(clientId, deals.bakery);
+    // Task QF-2 (QA-1 F5): the panel said first that the confirmation is needed, and holds its upload (the deal's vault, one type)
+    const confirmation = form.getByRole("region", { name: MONEY_WORDS.confirmation });
+    await expect(confirmation).toContainText(MONEY_WORDS.confirmNeeded);
+    await expect(confirmation.getByLabel("Document type")).toHaveValue("funding_confirmation");
+    await confirmation.getByLabel("File", { exact: true }).setInputFiles({ name: "wire.pdf", mimeType: "application/pdf", buffer: PDF });
+    await confirmation.getByRole("button", { name: "Upload" }).click();
+    await expect(confirmation).toContainText(`${MONEY_WORDS.confirmOnFile} funding-confirmation-1.pdf.`);
 
     form = await markFunded(page, "50,000.00", "50000");
     const done = page.getByRole("status").filter({ hasText: MONEY_WORDS.marked });

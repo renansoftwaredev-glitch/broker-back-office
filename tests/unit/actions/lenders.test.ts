@@ -165,6 +165,16 @@ describe("saveAgreement", () => {
     fake.fail("lender_agreements.insert", failure("22023"));
     expect(await saveAgreement({ ...agreement, vault_document_id: 41 })).toMatchObject({ fieldErrors: { vault_document_id: AGREEMENT_FILE } });
   });
+
+  // Task QF-2 (QA-1 F4): an agreement file is its own lender's (lender_agreement_retain)
+  test("another lender's agreement file is refused in words on the file (CR040)", async () => {
+    fake.fail("lender_agreements.update", failure("CR040"));
+    expect(await saveAgreement({ ...agreement, id: 8, vault_document_id: 41 })).toEqual({
+      ok: false,
+      error: "Check the highlighted fields.",
+      fieldErrors: { vault_document_id: "This file is another lender's agreement. Choose one of this lender's files." },
+    });
+  });
 });
 
 // ---------------------------------------------------------------- saveCommissionRule

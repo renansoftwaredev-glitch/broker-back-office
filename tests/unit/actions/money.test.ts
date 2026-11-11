@@ -330,7 +330,18 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
 
   test("an accepted submission gives its lender, preselected", () => {
     const state = markFundedState({ ...at, submissions: [{ lender_id: 6, status: "accepted" }, { lender_id: 5, status: "declined" }] });
-    expect(state).toEqual({ state: "form", lenders: [{ id: 6, name: "Sample Funding (Demo)" }], preselected: 6 });
+    expect(state).toEqual({ state: "form", lenders: [{ id: 6, name: "Sample Funding (Demo)" }], preselected: 6, prefill: null });
+  });
+
+  // Task QF-2 (QA-1 F5): the amounts come from the offer the client chose, so nobody types them again
+  test("the offer the client chose prefills the funded and net amounts; none chosen, none prefilled", () => {
+    const offers = (choice: string | null) => [{ amount_cents: 5_000_000, net_disbursed_cents: 4_850_000, client_choice: choice }];
+    const state = markFundedState({ ...at, submissions: [{ lender_id: 6, status: "accepted", offers: offers("accepted") }, { lender_id: 5, status: "declined", offers: offers("declined") }] });
+    expect(state.prefill).toEqual({ funded: "50000.00", net: "48500.00" });
+    expect(markFundedState({ ...at, submissions: [{ lender_id: 6, status: "accepted", offers: offers(null) }] }).prefill).toBeNull();
+    expect(markFundedState({ ...at, submissions: [] }).prefill).toBeNull();
+    const noNet = markFundedState({ ...at, submissions: [{ lender_id: 6, status: "accepted", offers: [{ amount_cents: 1_000_000, net_disbursed_cents: null, client_choice: "accepted" }] }] });
+    expect(noNet.prefill).toEqual({ funded: "10000.00", net: "" });
   });
 
   test("a funded submission counts as accepted (a deal moved off Funded and marked again)", () => {
@@ -360,7 +371,28 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
 describe("MarkFundedForm", () => {
   const lenders = [{ id: 5, name: "Example Capital (Demo)" }, { id: 6, name: "Sample Funding (Demo)" }];
   const form = (props: Partial<Parameters<typeof MarkFundedForm>[0]>) =>
-    renderToStaticMarkup(createElement(MarkFundedForm, { opportunityId: 21, state: "form", lenders, preselected: null, today: "2026-10-10", ...props }));
+    renderToStaticMarkup(
+      createElement(MarkFundedForm, { clientId: 4, contactId: 3, opportunityId: 21, state: "form", lenders, preselected: null, today: "2026-10-10", confirmation: null, prefill: null, ...props }),
+    );
+
+  // Task QF-2 (QA-1 F5): the panel says first that the lender's confirmation is needed and holds its upload (the deal's vault, one class)
+  test("with no funding confirmation on file, the panel says it is needed first and holds its upload", () => {
+    const html = form({});
+    const text = textOf(html);
+    expect(text.indexOf(MONEY_WORDS.confirmNeeded)).toBeGreaterThan(-1);
+    expect(text.indexOf(MONEY_WORDS.confirmNeeded)).toBeLessThan(text.indexOf(MONEY_WORDS.fundedOn));
+    expect(html).toContain('<option value="funding_confirmation" selected="">Funding confirmation</option>');
+    expect(html.match(/<option value="[a-z_]+"/g)?.filter((o) => !/"(5|6)"/.test(o))).toEqual(['<option value="funding_confirmation"']);
+    expect(claimProblems(text)).toEqual([]);
+  });
+
+  test("with the confirmation on file, the panel names it and offers no second upload; the amounts are prefilled", () => {
+    const html = form({ confirmation: "funding-confirmation-1.pdf", prefill: { funded: "50000.00", net: "48500.00" } });
+    expect(textOf(html)).toContain(`${MONEY_WORDS.confirmOnFile} funding-confirmation-1.pdf.`);
+    expect(html).not.toContain("funding_confirmation");
+    expect(html).toContain('value="50000.00"');
+    expect(html).toContain('value="48500.00"');
+  });
 
   test("with an accepted submission, its lender is preselected", () => {
     const html = form({ lenders: [lenders[0]!], preselected: 5 });
@@ -379,7 +411,7 @@ describe("MarkFundedForm", () => {
   });
 
   test("PL16: without the lender hub (lenders null) the form has no lender field, only the funding figures", () => {
-    const html = form({ lenders: null });
+    const html = form({ lenders: null, confirmation: "funding-confirmation-1.pdf" }); // on file: no upload, whose type is a select
     expect(html).not.toContain(MONEY_WORDS.lender);
     expect(html).not.toContain("<select");
     for (const label of [MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net]) {
@@ -437,7 +469,9 @@ describe("the client fee (FX-0: C397, C398)", () => {
 
   test("Mark funded asks nobody for a fee: no field, no automatic percent", () => {
     const lenders = [{ id: 5, name: "Example Capital (Demo)" }];
-    const html = renderToStaticMarkup(createElement(MarkFundedForm, { opportunityId: 21, state: "form", lenders, preselected: 5, today: "2026-10-10" }));
+    const html = renderToStaticMarkup(
+      createElement(MarkFundedForm, { clientId: 4, contactId: 3, opportunityId: 21, state: "form", lenders, preselected: 5, today: "2026-10-10", confirmation: "funding-confirmation-1.pdf", prefill: null }),
+    );
     expect(textOf(html)).not.toMatch(/fee|%/i);
     expect(MONEY_WORDS.netHint).toBe("What the lender paid out to the client.");
   });

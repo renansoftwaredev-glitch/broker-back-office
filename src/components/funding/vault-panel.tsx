@@ -36,6 +36,8 @@ export function VaultPanel({
   clientId,
   contactId,
   opportunityId,
+  lenderId,
+  upload = true,
   documents,
   values,
   canOpen,
@@ -45,6 +47,8 @@ export function VaultPanel({
   clientId: number;
   contactId: number | null;
   opportunityId: number | null;
+  lenderId?: number; // the lender page's agreement files (Task QF-2, F4): an upload is that lender's
+  upload?: boolean; // false: the list only (the lender page's files not tied to a lender)
   documents: VaultDocumentRow[];
   values?: VaultValueRow[]; // left out on a deal: numbers belong to the contact
   canOpen: boolean;
@@ -92,9 +96,11 @@ export function VaultPanel({
           ))}
         </ul>
       )}
-      <Collapsible flat title="Upload a document">
-        <VaultUpload clientId={clientId} contactId={contactId} opportunityId={opportunityId} classes={classes} />
-      </Collapsible>
+      {upload && (
+        <Collapsible flat title="Upload a document">
+          <VaultUpload clientId={clientId} contactId={contactId} opportunityId={opportunityId} lenderId={lenderId} classes={classes} />
+        </Collapsible>
+      )}
 
       {values && (
         <div className="flex flex-col gap-3 border-t pt-4">

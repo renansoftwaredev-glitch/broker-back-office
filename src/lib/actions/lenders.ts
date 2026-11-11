@@ -17,7 +17,9 @@ import { addDays, localDate } from "@/lib/time";
 import { VAULT_CLASSES } from "@/lib/vault/files";
 import { requireFundingClient as requirePack } from "@/lib/data/lenders";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, BEFORE_2200, begin, blankText, dbFailure, fail, invalid, isDay, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
+import {
+  attempt, BEFORE_2200, begin, blankText, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId,
+} from "./common";
 import type { ActionResult } from "./result";
 
 // The lender screens' actions (Funding Task 21, spec §5.3). Members who reach a funding client keep its lenders, agreements and criteria;
@@ -215,6 +217,7 @@ export async function saveAgreement(input: AgreementInput): Promise<ActionResult
         ? await supabase.from("lender_agreements").insert({ client_id, lender_id, ...fields }).select("id")
         : await supabase.from("lender_agreements").update(fields).eq("client_id", client_id).eq("lender_id", lender_id).eq("id", id).select("id");
     if (error?.code === "22023") throw invalid({ vault_document_id: AGREEMENT_FILE }); // lender_agreement_retain: not a lender agreement
+    if (error?.code === "CR040") throw invalid({ vault_document_id: CODE_MESSAGES.CR040! }); // lender_agreement_retain: another lender's file
     if (error?.code === "23514") {
       const constraint = error.message ?? "";
       if (constraint.includes("signed_on_bound")) throw invalid({ "terms.signed_on": BEFORE_2200 });

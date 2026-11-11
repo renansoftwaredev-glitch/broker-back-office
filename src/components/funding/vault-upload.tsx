@@ -29,15 +29,18 @@ async function fileType(file: File, cls: string): Promise<string | null> {
 // Uploads a file to the vault: the server issues a data key for a new row, the browser seals the file with it (bound to that row, ruling
 // FR19) and sends the sealed bytes straight to Storage with the signed upload token, then the server checks it arrived. The file's own
 // name is never sent: the vault names it by its type and a number. `classes` narrows the types offered (with one, it is chosen already).
+// `lenderId` (Task QF-2, F4): a lender agreement uploaded on that lender's page is that lender's.
 export function VaultUpload({
   clientId,
   contactId,
   opportunityId,
+  lenderId,
   classes = VAULT_CLASSES,
 }: {
   clientId: number;
   contactId: number | null;
   opportunityId: number | null;
+  lenderId?: number;
   classes?: readonly VaultClass[];
 }) {
   const router = useRouter();
@@ -68,7 +71,9 @@ export function VaultUpload({
     if (!mime) return stop(null, { vault_file: cls === "dispute_letter" ? "Upload a PDF, JPEG, PNG or HEIC file, or a plain text letter" : "Upload a PDF, JPEG, PNG or HEIC file" });
 
     setStatus("Encrypting the file…");
-    const begun = await beginVaultUpload({ client_id: clientId, contact_id: contactId, opportunity_id: opportunityId, class: cls as VaultClass, mime, size: file.size });
+    const begun = await beginVaultUpload({
+      client_id: clientId, contact_id: contactId, opportunity_id: opportunityId, ...(lenderId !== undefined && { lender_id: lenderId }), class: cls as VaultClass, mime, size: file.size,
+    });
     if (!begun.ok) {
       const fields = Object.fromEntries(Object.entries(begun.fieldErrors ?? {}).map(([key, message]) => [FIELDS[key] ?? key, message]));
       return stop(begun.fieldErrors ? null : begun.error, fields);

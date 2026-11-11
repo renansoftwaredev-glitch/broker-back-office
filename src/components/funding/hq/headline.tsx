@@ -5,7 +5,7 @@ import { HQ_WORDS, phaseLine } from "@/components/funding/hq/words";
 import { plural } from "@/lib/format";
 import type { Part } from "@/lib/funding/headline";
 import type { HqRoute } from "@/lib/funding/hq";
-import { PHASE_NAMES, PHASES } from "@/lib/funding/phases";
+import { type Phase, PHASE_NAMES, PHASES } from "@/lib/funding/phases";
 import { usd } from "@/lib/proposals/figure";
 
 // Funding HQ's headline card (Task F1-9, funding spec §17.2 item 2): the month's sentence (the page's second heading), the facts line, and
@@ -13,7 +13,7 @@ import { usd } from "@/lib/proposals/figure";
 // names itself for a screen reader ("Phase 2 of 6, Documents, needs you: 5 open files"). A stop with a stuck file needs you: an amber ring
 // with an alert badge and its line in amber words; every other stop is a plain ring with its count. Six across while the card is 42rem
 // wide or more (a container query: a phone, and 200% text, get the list down the card). Server component: words only reach the browser.
-export function HqHeadline({ sentence, facts, route, boardHref }: { sentence: string; facts: Part[][]; route: HqRoute; boardHref: (phase: string) => string }) {
+export function HqHeadline({ sentence, facts, route, boardHref }: { sentence: string; facts: Part[][]; route: HqRoute; boardHref: (phase: Phase) => string }) {
   return (
     <section aria-labelledby="hq-headline" className="@container rounded-xl border bg-card px-10 py-8 shadow-sm inset-shadow-edge max-md:px-4 max-md:py-5">
       <h2 id="hq-headline" className="font-heading text-[3.25rem] leading-[3.625rem] font-medium tracking-[-0.03em] text-balance max-md:text-[2.125rem] max-md:leading-10">
