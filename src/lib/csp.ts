@@ -7,6 +7,8 @@
 // so its ws(s): origin too); workers (pdf.js) and frames from the app; no plugins (but on the document link, below); no other <base>; forms
 // to the app only (the customer's pay page, /pay/, sends its own policy with Authorize.net's form host: it is not a page of the app).
 // Every page renders per request, which a nonce needs (ruling EN782: security over a static /login).
+import { testBase } from "@/lib/connectors/test-override";
+
 const origin = (env: NodeJS.ProcessEnv) =>
   URL.canParse(env.NEXT_PUBLIC_SUPABASE_URL ?? "") ? new URL(env.NEXT_PUBLIC_SUPABASE_URL!).origin : null;
 
@@ -20,8 +22,8 @@ const TWILIO_CONNECT = [
   "https://sdk.twilio.com",
 ].join(" ");
 
-type Kind = { ancestors: "'none'" | "*"; objects?: string; calls?: boolean };
-function policy(nonce: string, { ancestors, objects = "'none'", calls = false }: Kind, env: NodeJS.ProcessEnv): string {
+type Kind = { ancestors: "'none'" | "*"; objects?: string; calls?: boolean; forms?: string };
+function policy(nonce: string, { ancestors, objects = "'none'", calls = false, forms = "" }: Kind, env: NodeJS.ProcessEnv): string {
   const at = origin(env);
   const supabase = at ? ` ${at} ${at.replace(/^http/, "ws")}` : "";
   return [
@@ -36,7 +38,7 @@ function policy(nonce: string, { ancestors, objects = "'none'", calls = false }:
     "worker-src 'self' blob:",
     `object-src ${objects}`,
     "base-uri 'self'",
-    "form-action 'self'",
+    `form-action 'self'${forms}`,
     `frame-ancestors ${ancestors}`,
   ].join("; ");
 }
@@ -47,6 +49,20 @@ const LINK = /^\/(?:p|d|s|i|e|c|partners|apply|b)(?:\/|$)/;
 // never a token page (/b/t/, /b/confirm/, /b/cancel/, /b/reschedule/, /b/pay/). Browsers that know frame-ancestors ignore X-Frame-Options.
 const EMBED = /^\/b\/(?!(?:t|confirm|cancel|reschedule|pay)\/)[^/]+\/(?:g\/)?[^/]+$/;
 
+// The connect invite link (/c/<token>, Task 69): its one button posts to /c/<token>/start, which answers 303 to the provider's own sign-in
+// page, and Chromium holds a form's redirect to form-action too. So those forms may also go on to the hosts INVITE_STARTERS send to: Google's
+// sign-in page (its test stand-in outside production, as googleUrl reads it; a refused override leaves Google's own) and Stripe's Connect page.
+function inviteForms(): string {
+  let google = "https://accounts.google.com";
+  try {
+    const base = testBase("GOOGLE_BASE_URL");
+    if (base) google = new URL(base).origin;
+  } catch {
+    // a test address in production: refused (and logged) by testBase; the connect itself fails the same way
+  }
+  return ` ${google} https://connect.stripe.com`;
+}
+
 /** The page's policy with this request's nonce; null where the config keeps its own (the /api routes, and the signer's PDF, which the
  *  signer page frames: frame-ancestors 'self'). */
 export function cspFor(pathname: string, nonce: string, env: NodeJS.ProcessEnv = process.env): string | null {
@@ -55,6 +71,7 @@ export function cspFor(pathname: string, nonce: string, env: NodeJS.ProcessEnv =
   // is a plugin there, so plugins from the app and blob: are allowed on this link only (Task 92-2 fix round 1, I3 ruling).
   if (/^\/d(?:\/|$)/.test(pathname)) return policy(nonce, { ancestors: "'none'", objects: "'self' blob:" }, env);
   if (EMBED.test(pathname)) return policy(nonce, { ancestors: "*" }, env);
+  if (/^\/c(?:\/|$)/.test(pathname)) return policy(nonce, { ancestors: "'none'", forms: inviteForms() }, env);
   if (LINK.test(pathname)) return policy(nonce, { ancestors: "'none'" }, env);
   return policy(nonce, { ancestors: "'none'", calls: true }, env);
 }
