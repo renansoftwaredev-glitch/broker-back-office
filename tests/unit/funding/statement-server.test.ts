@@ -268,6 +268,59 @@ describe("runStatementWorker", () => {
     expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "unreadable", p_retry_at: null, p_usage: null });
   });
 
+  // C487: Release 8's read on staging (2026-11-11 04:11Z) failed this way. The scan passed (the worker asked ai_step_facts, which comes after
+  // it), then the API answered 400 within a second: the read failed "unreadable" with no usage (page count and SHA-256 null, 0 tokens),
+  // the same row as a scan refusal, and nothing was logged. The read keeps its words; one line now names the call and the API's own error.
+  it("C487: a 400 from the API fails the read as staging's did, and logs one line: the read, the call, the API's error type and message", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const db = await fakeAdmin();
+    const said = "Your credit balance is too low to access the Anthropic API.";
+    const result = await runStatementWorker({
+      admin: db.admin,
+      client: fakeModel(() => {
+        throw APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: said } }, undefined, new Headers({ "request-id": "req_011" }));
+      }).client,
+    });
+    expect(result).toEqual({ read: 7, outcome: "failed" });
+    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "statement_read_fail"]);
+    expect(db.arg("statement_read_fail")).toEqual({ p_read_id: 7, p_code: "unreadable", p_usage: null, p_retry_at: null });
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith("statement read failed", { read: 7, step: "call", name: "invalid_request_error", message: `AI_HTTP_400: request req_011: ${said}` });
+  });
+
+  it("C487: the API's message is logged on one line of at most 200 characters", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const said = `first line\nsecond line ${"x".repeat(300)}`;
+    await runStatementWorker({
+      admin: (await fakeAdmin()).admin,
+      client: fakeModel(() => {
+        throw APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: said } }, undefined, new Headers());
+      }).client,
+    });
+    const { message } = errors.mock.calls[0]![1] as { message: string };
+    expect(message.startsWith("AI_HTTP_400: first line second line x")).toBe(true);
+    expect(message).toHaveLength(200);
+  });
+
+  it("C487: a scan that fails logs one line with the read, the step and the error's name and message, never the file", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = new TextEncoder().encode("%PDF-1.7\nACCOUNT 1234567890 not really a pdf");
+    const db = await fakeAdmin({ file });
+    const model = fakeModel(() => answered(truth("basic-table").answer));
+    expect(await runStatementWorker({ admin: db.admin, client: model.client })).toEqual({ read: 7, outcome: "failed" });
+    expect(model.sent).toHaveLength(0);
+    expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "unreadable", p_retry_at: null });
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith("statement read failed", { read: 7, step: "open", name: "InvalidPDFException", message: "Invalid PDF structure." });
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("1234567890");
+  });
+
+  it("C487: a refusal the file earns (a photo, a locked file) logs nothing", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const name of ["photo.png", "locked.pdf"]) await runStatementWorker({ admin: (await fakeAdmin({ file: fixture(name) })).admin, client: fakeModel(() => ({})).client });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["a photo", { file: fixture("photo.png") }, "photo"],
     ["a locked PDF", { file: fixture("locked.pdf") }, "locked"],
