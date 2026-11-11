@@ -78,3 +78,18 @@ test("running the same invite again re-sends to an account that never accepted, 
   const { count } = await admin.from("agency_members").select("id", { count: "exact", head: true }).eq("agency_id", ours.agencyId);
   expect(count).toBe(1);
 });
+
+// QF-3 SA1: one agency per account. Inviting someone who belongs to another agency is refused by the database (CR041): nothing is added,
+// no email goes out, and the person keeps full use of their own agency.
+test("inviting another agency's member is refused, and they keep their own agency", async () => {
+  const victim = await theirs.member("owner");
+  const { data: who } = await admin.auth.admin.getUserById(victim.id);
+  const email = who.user!.email!;
+  await expect(inviteToAgency(admin, { agencyId: ours.agencyId, email, role: "admin", clientIds: [], actor: null })).rejects.toMatchObject({ code: "CR041" });
+  const { data: memberships } = await admin.from("agency_members").select("agency_id").eq("user_id", victim.id);
+  expect(memberships).toEqual([{ agency_id: theirs.agencyId }]);
+  expect(await mailCount(email, 1)).toBe(0);
+  expect(await findUserByEmail(admin, email)).toBeTruthy(); // their account is not touched
+  const { data: reach } = await victim.client.from("clients").select("id");
+  expect(reach).toEqual([{ id: clientC.id }]);
+});

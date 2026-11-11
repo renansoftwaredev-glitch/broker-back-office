@@ -44,14 +44,14 @@ test("inviteMember refuses a staff caller before the admin API is called", async
 
 test("inviteMember adds an existing account without sending an email", async () => {
   useAdmin([{ id: "old", email: EMAIL, email_confirmed_at: "2026-10-01T00:00:00Z" }]);
-  expect(await inviteMember(staffInvite)).toEqual({ ok: true, data: { memberId: 9, emailSent: false } });
+  expect(await inviteMember(staffInvite)).toEqual({ ok: true, data: { outcome: "invited" } });
   expect(admin.fns.inviteUserByEmail).not.toHaveBeenCalled();
   // the actor is the signed-in user, from the session
   expect(admin.fns.rpc).toHaveBeenCalledWith("add_agency_member", { p_agency_id: 3, p_user_id: "old", p_role: "staff", p_client_ids: [3, 4], p_actor: ME });
 });
 
 test("inviteMember sends no redirectTo", async () => {
-  expect(await inviteMember(staffInvite)).toEqual({ ok: true, data: { memberId: 9, emailSent: true } });
+  expect(await inviteMember(staffInvite)).toEqual({ ok: true, data: { outcome: "invited" } });
   expect(admin.calls.find((c) => c.name === "inviteUserByEmail")?.args).toEqual([EMAIL]);
 });
 
@@ -91,6 +91,33 @@ test("inviteMember turns a refused membership into plain words, never the databa
   expect(await inviteMember(staffInvite)).toEqual({ ok: false, error: "The member was removed before the invite email went out. Invite again." });
   expect(JSON.stringify(log.mock.calls)).not.toContain("raw database text");
   expect(JSON.stringify(log.mock.calls)).not.toContain(EMAIL);
+});
+
+// QF-3 SA1: an invite reveals nothing about the address. A new address, an existing account and someone who belongs to another agency
+// (add_agency_member's CR041, nothing added) get the very same answer, so the words are the same too.
+test("inviteMember answers the same whether or not the address has an account or another agency", async () => {
+  const answers = [];
+  useAdmin();
+  answers.push(await inviteMember(staffInvite)); // a new address: the account is made and the invite email goes out
+  useAdmin([{ id: "old", email: EMAIL, email_confirmed_at: "2026-10-01T00:00:00Z" }]);
+  answers.push(await inviteMember(staffInvite)); // an existing account in no agency: added, no email
+  useAdmin([{ id: "theirs", email: EMAIL, email_confirmed_at: "2026-10-01T00:00:00Z" }]);
+  admin.next("rpc", failure("CR041")); // someone in another agency: refused, nothing added
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  answers.push(await inviteMember(staffInvite));
+  expect(answers).toEqual([0, 1, 2].map(() => ({ ok: true, data: { outcome: "invited" } })));
+  expect(admin.fns.inviteUserByEmail).not.toHaveBeenCalled(); // nobody in another agency is emailed into this one
+  expect(admin.fns.deleteUser).not.toHaveBeenCalled(); // and their account is never touched
+  expect(JSON.stringify(log.mock.calls)).not.toContain(EMAIL);
+});
+
+test("inviteMember tells an invite again and a member already on the team apart (both already in the inviter's own table)", async () => {
+  useAdmin([{ id: "pending", email: EMAIL, email_confirmed_at: null }]);
+  admin.next("rpc", failure("23505"));
+  expect(await inviteMember(staffInvite)).toEqual({ ok: true, data: { outcome: "again" } });
+  useAdmin([{ id: "member", email: EMAIL, email_confirmed_at: "2026-10-01T00:00:00Z" }]);
+  admin.next("rpc", failure("23505"));
+  expect(await inviteMember(staffInvite)).toEqual({ ok: true, data: { outcome: "member" } });
 });
 
 test("inviteMember checks the email before anything else", async () => {

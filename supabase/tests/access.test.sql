@@ -506,7 +506,7 @@ select throws_ok(
   $$insert into field_definitions (client_id, object, key, label, type) select a, 'contact', 'k2', 'K2', 'text' from fx$$,
   '42501', null, 'staff cannot add a field');
 select is_empty($$update pipelines set name = 'x' where client_id = (select a from fx) returning id$$, 'staff cannot rename a pipeline');
-select is_empty($$update clients set name = 'x' where id = (select a from fx) returning id$$, 'staff cannot edit client details');
+select throws_ok($$update clients set name = 'x' where id = (select a from fx)$$, '42501', null, 'staff cannot edit client details (QF-3 SA5: no column grant)');
 select throws_ok(
   $$select create_client_with_pack((select agency1 from fx), 'X', 'UTC', '{"name":"L"}', 'testpack', 1)$$,
   '42501', null, 'staff cannot create a client');
@@ -544,11 +544,14 @@ do $$ begin perform pg_temp.as((select d from fx), 'aal2'); end $$;
 select throws_ok(
   $$select create_client_with_pack((select agency1 from fx), 'Z', 'Mars/Olympus', '{"name":"L"}', 'testpack', 1)$$,
   '22023', null, 'an invalid time zone is refused on create');
+-- QF-3 SA5: members no longer update a client's time zone through the API (no screen does); the check still guards every update
+reset role;
 select throws_ok($$update clients set timezone = 'Nowhere/City' where id = (select a from fx)$$, '22023', null, 'an invalid time zone is refused on update');
 select lives_ok($$update clients set timezone = 'America/Chicago' where id = (select a from fx)$$, 'America/Chicago passes');
 select lives_ok($$update clients set timezone = 'UTC' where id = (select a from fx)$$, 'UTC passes');
 -- 'Factory' is in pg_timezone_names but is no place's zone (and Intl does not list it)
 select throws_ok($$update clients set timezone = 'Factory' where id = (select a from fx)$$, '22023', null, 'the Factory zone is refused');
+do $$ begin perform pg_temp.as((select d from fx), 'aal2'); end $$;
 select throws_ok(
   $$update opportunities set value_cents = 100000000001 where client_id = (select a from fx)$$,
   '23514', null, 'a deal value above $1,000,000,000.00 is refused');

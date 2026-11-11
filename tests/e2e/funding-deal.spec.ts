@@ -5,7 +5,7 @@ import { claimProblems } from "../../src/lib/funding/claims";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
-import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase, stepUp } from "./helpers";
+import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp } from "./users";
 
 // The funding deal page as a route, look C (F1-6a, spec §17.0, §17.1, §17.7), on today's data. This spec's own owner (every power, money
@@ -553,7 +553,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(nsf).toContainText(`Confirmed by ${emails.owner}, ${dayWords(today)} · corrected`);
     expect(localQuery<{ v: number; c: boolean }>(`select value::int as v, corrected as c from public.statement_figures where opportunity_id = ${deals.review} and key = 'nsfs_90d'`)[0]).toEqual({ v: 2, c: true });
 
-    // Read statements: a vault open, so with a sign-in code older than 5 minutes a fresh code first; then the file waits to be read
+    // Read statements: a vault open; C490 (EN779) asks for the code once per sign-in, so a code entered long ago is enough; then the file waits
     await ageMfa(page, emails.owner);
     await page.reload();
     await hydrated(page);
@@ -562,7 +562,6 @@ test.describe.serial("the funding deal page as a route", () => {
     const read = page.getByRole("dialog", { name: "Read 1 statement" });
     await expect(read).toContainText("statement-4.pdf");
     await read.getByRole("button", { name: "Read", exact: true }).click();
-    await stepUp(page, people.owner);
     await expect(phase(page, "Review").getByRole("status").first()).toContainText("1 statement is waiting to be read.");
     await expect(files.getByRole("listitem").filter({ hasText: "statement-4.pdf" })).toContainText("Waiting to be read");
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.vault_access_log where item_kind = 'document' and item_id = ${review.unread} and action = 'machine_read' and reason = 'review'`)[0]!.n).toBe(1);

@@ -15,6 +15,7 @@ import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, we
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
+const browserName = `ItError${stamp}`; // QF-3 SL7: a browser report keeps a real page's route, so this run's own is found by its name
 // Task 92 (C06): Stripe's addresses carry STRIPE_WEBHOOK_PATH_KEY
 const PATH_KEY = `release-safety-path-key-${stamp}`;
 const stripePlatform = (request: Request) => platformRoute(request, { params: Promise.resolve({ hookKey: PATH_KEY }) });
@@ -51,7 +52,7 @@ afterAll(async () => {
   superuserExec(`delete from cron.job_run_details where jobid = (select jobid from cron.job where jobname = '${JOB}')`);
   superuserExec(`select cron.unschedule('${JOB}')`);
   superuserExec(`delete from public.health_problems where key in ('cron_failed:${JOB}')`);
-  superuserExec(`delete from public.app_errors where route like '/it-${stamp}%'`);
+  superuserExec(`delete from public.app_errors where route like '/it-${stamp}%' or name = '${browserName}'`);
   if (ownerBefore !== undefined) expect((await admin.rpc("platform_owner_set", { p_agency_id: ownerBefore as number })).error).toBeNull();
   await fx?.cleanup();
 });
@@ -177,19 +178,22 @@ test("a browser's error report is stored without personal data, and refused from
     );
   const token = "B".repeat(43);
   const body = {
-    route: `/it-${stamp}/123?email=ann@example.test`,
-    name: "TypeError",
+    route: "/clients/123/contacts?email=ann@example.test", // QF-3 SL7: one of the app's pages, or it is dropped
+    name: browserName,
     message: "Cannot read ann@example.test",
     stack: `TypeError: Cannot read ann@example.test\n    at f (http://localhost:3200/d/${token}:1:2)\n    at ann@example.test`,
   };
   expect((await post("http://evil.example.test", body)).status).toBe(403);
   expect((await post(null, body)).status).toBe(403);
-  expect(ok(await admin.from("app_errors").select("id").like("route", `/it-${stamp}%`), "read the errors")).toEqual([]);
+  expect(ok(await admin.from("app_errors").select("id").eq("name", browserName), "read the errors")).toEqual([]);
 
   expect((await post("http://localhost:3200", body)).status).toBe(204);
   expect((await post("http://localhost:3200", body)).status).toBe(204);
-  const stored = ok(await admin.from("app_errors").select("source, kind, route, name, code, stack, count").like("route", `/it-${stamp}%`), "read the error");
-  expect(stored).toEqual([{ source: "browser", kind: "browser", route: `/it-${stamp}/[id]`, name: "TypeError", code: null, stack: "at f (/d/[token]:1:2)", count: 2 }]);
+  const stored = ok(await admin.from("app_errors").select("source, kind, route, name, code, stack, count").eq("name", browserName), "read the error");
+  expect(stored).toEqual([{ source: "browser", kind: "browser", route: "/clients/[id]/contacts", name: browserName, code: null, stack: "at f (/d/[token]:1:2)", count: 2 }]);
+  // QF-3 SL7: a route that is none of the app's pages is dropped before the database
+  expect((await post("http://localhost:3200", { ...body, route: `/it-${stamp}/123` })).status).toBe(204);
+  expect(ok(await admin.from("app_errors").select("id").like("route", `/it-${stamp}%`), "read the errors")).toEqual([]);
   expect((await post("http://localhost:3200", "not a report")).status).toBe(204);
 });
 

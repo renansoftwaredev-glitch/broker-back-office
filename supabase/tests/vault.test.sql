@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(117);
+select plan(127);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -19,7 +19,7 @@ do $$ begin
 end $$;
 
 -- Vault database (Funding Task 7, spec §6): metadata in public, wrapped keys and value ciphertext in private.vault_secrets, vault_open
--- with the vault power, a reason and MFA verified in the last 5 minutes, logged before anything is returned; retention dates.
+-- with the vault power, a reason and MFA in this sign-in (C490: no 5-minute window), logged before anything is returned; retention dates.
 -- Fixtures (superuser; rolled back at the end). Agency 1 has client A, agency 2 has client C.
 -- M  = owner of agency 1   D = admin of agency 1   S = staff (assigned to A, no grant)   G = staff (assigned to A, vault grant on A)
 -- M2 = owner of agency 2
@@ -128,15 +128,15 @@ select throws_ok($$insert into vault_documents (client_id, class, file_name, mim
 select throws_ok($$update vault_values set last4 = '0000'$$, '42501', null, 'values are written only through functions');
 select throws_ok($$update vault_documents set legal_hold = false$$, '42501', null, 'a legal hold is not changed in place');
 
--- ---------------------------------------------------------------- owner M: MFA verified 10 minutes ago; then without MFA
+-- ---------------------------------------------------------------- owner M: C490 (EN779) the code once per sign-in session; then without MFA
+-- An aal2 token with a TOTP entry opens however old the code is (the 300-second window is gone); every open is still logged.
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 600); end $$;
-select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'STEP_UP', 'an open with MFA older than 5 minutes is refused with STEP_UP and logged');
-select is(pg_temp.last_log(), '11111111-1111-1111-1111-111111111111:document:failed_attempt:review:STEP_UP', '... as a failed attempt with its reason');
--- 299 s is inside the 5 minutes (VAULT_MFA_SECONDS = 300), 301 s is not
-do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 299); end $$;
-select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'ok'), 'true', 'MFA verified 299 seconds ago is fresh');
+select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'ok'), 'true', 'an open 10 minutes after the code opens: the code is needed once per sign-in (C490)');
+select is(pg_temp.last_log(), '11111111-1111-1111-1111-111111111111:document:download:review:', '... and is logged with the person and the reason (and the time)');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 8 * 3600); end $$;
+select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'ok'), 'true', '8 hours after the code it still opens');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 301); end $$;
-select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'STEP_UP', 'MFA verified 301 seconds ago is not');
+select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'ok'), 'true', '... as 301 seconds after does (the old 5-minute line is gone)');
 -- a fresh TOTP entry in an aal1 token, and an aal2 token with no TOTP entry
 reset role;
 set local request.jwt.claims = '{"sub": "11111111-1111-1111-1111-111111111111", "session_id": "11111111-1111-1111-1111-111111111111", "aal": "aal1"}';
@@ -178,7 +178,37 @@ reset role;
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 60); end $$;
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'another agency cannot open');
 reset role;
-select is(pg_temp.last_log(), '22222222-2222-2222-2222-222222222222:document:failed_attempt::NO_ACCESS', '... and the attempt is logged on the item''s client');
+select is((select count(*) from vault_access_log where user_id = '22222222-2222-2222-2222-222222222222'), 0::bigint,
+  '... and nothing is written to that client''s log: an outsider''s try is not the client''s business (SA3)');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
+select is((select vault_open('document', (select docb from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'staff of the agency not assigned to B are refused B''s file');
+reset role;
+select is((select count(*) from vault_access_log where item_id = (select docb from fx) and item_kind = 'document' and user_id = '44444444-4444-4444-4444-444444444444'), 0::bigint,
+  '... with no log row either (they do not reach B)');
+
+-- ---------------------------------------------------------------- SA3 (QF-3): a per-user cap on failed opens, 20 an hour [A]
+-- Past the cap a refused open answers TOO_MANY and writes no row, so nobody can flood a log; a good open still opens and is logged.
+create temp table tries (n int, code text);
+grant all on tries to authenticated;
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
+do $$ begin for i in 1..30 loop insert into tries values (i, (select vault_open('document', (select doc from fx), 'review', null) ->> 'code')); end loop; end $$;
+reset role;
+select is((select count(*) from vault_access_log where user_id = '44444444-4444-4444-4444-444444444444' and action = 'failed_attempt'), 20::bigint,
+  'staff without the grant: their refused opens of A are logged, 20 in an hour');
+select is((select string_agg(distinct code, ',') from tries), 'NO_ACCESS,TOO_MANY', '... the tries past that answer TOO_MANY');
+select is((select min(n) from tries where code = 'TOO_MANY'), 19, '... from the 21st refusal on (2 were logged above)');
+insert into vault_access_log (client_id, user_id, item_kind, item_id, action, refusal)
+  select a, '11111111-1111-1111-1111-111111111111', 'document', doc, 'failed_attempt', 'REASON' from fx, generate_series(1, 20);
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 60); end $$;
+select is((select vault_open('document', (select doc from fx), 'because', null) ->> 'code'), 'TOO_MANY', 'an owner at the cap: a refused open answers TOO_MANY');
+select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'ok'), 'true', '... while a good open still opens');
+reset role;
+select is(pg_temp.last_log(), '11111111-1111-1111-1111-111111111111:document:download:review:', '... and is logged');
+update vault_access_log set created_at = now() - interval '61 minutes' where action = 'failed_attempt' and user_id in ('11111111-1111-1111-1111-111111111111', '44444444-4444-4444-4444-444444444444');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
+select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'refusals older than an hour do not count');
+reset role;
+select is(pg_temp.last_log(), '44444444-4444-4444-4444-444444444444:document:failed_attempt::NO_ACCESS', '... and the refusal is logged again');
 
 -- ---------------------------------------------------------------- uploads by staff S (any member uploads)
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;

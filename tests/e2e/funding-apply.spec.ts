@@ -615,4 +615,29 @@ test.describe.serial("the online application", () => {
       await page.context().close();
     }
   });
+
+  // QF-3 SL4 (QA-2 findings-leaks.md): the per-address cap counts every try, refused ones too; the per-client cap counts only saved
+  // applications, so junk from many addresses no longer closes the form for real applicants
+  test("SL4: 300 junk tries from other addresses leave the form open; one address is still held to 5 tries an hour", async ({ browser, request }) => {
+    localQuery(`delete from private.funding_intake_hits where client_id = ${clientId} returning id`);
+    localQuery(`insert into private.funding_intake_hits (client_id, ip_hash) select ${clientId}, sha256(convert_to('junk-' || g, 'UTF8')) from generate_series(1, 300) g returning id`);
+    const context = await browser.newContext({ viewport: { width: 390, height: 900 }, extraHTTPHeaders: { "X-Forwarded-For": "198.51.100.61" } });
+    const page = await context.newPage();
+    await page.goto(`/apply/${SLUG}`);
+    await hydrated(page);
+    await fillStepOne(page, { first: "Rae", email: "e2e-sl4-rae@example.com" });
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page).toHaveURL(new RegExp(`/apply/${SLUG}\\?sent=1$`), { timeout: PAGE_LOAD_MS });
+    const origin = new URL(page.url()).origin;
+    await context.close();
+
+    // five refused tries from one address (junk answers), then a good one from that address: Too many tries
+    const post = (data: Record<string, string>) =>
+      request.post(`/apply/${SLUG}/send`, { headers: { origin, "x-forwarded-for": "198.51.100.62" }, form: data, maxRedirects: 0 });
+    for (let i = 0; i < 5; i++) expect((await post({ first_name: "", email: "not an email" })).status()).toBe(400);
+    const busy = await post({ first_name: "Sam", last_name: "Applyfield", email: "e2e-sl4-sam@example.com", phone: "(407) 555-0187", ownership_percent: "70" });
+    expect(busy.status()).toBe(303);
+    expect(busy.headers().location).toBe(`/apply/${SLUG}?busy=1`);
+    localQuery(`delete from private.funding_intake_hits where client_id = ${clientId} returning id`);
+  });
 });

@@ -106,15 +106,6 @@ export async function loginWithMfa(page: Page, { email, password, totpSecret }: 
   await expect(page).toHaveURL(/\/hq$/, { timeout: PAGE_LOAD_MS });
 }
 
-// The vault's step-up (Funding Task 8): in the open dialog, a fresh code from the authenticator. It waits for the next 30-second TOTP
-// period first, so the code is never the one the member signed in with (a code is not to be used twice).
-export async function stepUp(page: Page, { totpSecret }: Credentials) {
-  await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 500);
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("6-digit code").fill(totp(totpSecret).generate());
-  await dialog.getByRole("button", { name: /^Verify/ }).click();
-}
-
 // Runs SQL on the LOCAL database with the Supabase CLI (never a linked one) and returns the rows: for what no API role may read or change,
 // such as auth.mfa_amr_claims or private.vault_secrets. Only for SQL a spec writes itself; a write needs `returning`, or the CLI prints
 // a command tag instead of rows.
@@ -133,7 +124,8 @@ export function deleteE2eAuthorizations() {
   localQuery(deleteAuthorizationsSql("c.name like 'E2E %'"));
 }
 
-// Makes the signed-in member's last TOTP verify 10 minutes old, as if they had signed in long ago, so the vault asks for a step-up.
+// Makes the signed-in member's last TOTP verify 10 minutes old, as if they had signed in long ago. Since C490 (EN779) the vault asks for
+// the code once per sign-in, so the specs use it to prove an old code still opens (it used to ask for a step-up).
 // Auth keeps when each session last verified (auth.mfa_amr_claims.updated_at) and copies it into every access token it issues: so the
 // claim is moved back (localQuery), and the session cookie is marked expired, so that the next
 // page load gets a new token from it. Call it after loginWithMfa, then load a page.

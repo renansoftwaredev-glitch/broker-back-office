@@ -48,3 +48,21 @@ test("a refusal says its own words; a failure logs a code only, never the text s
   expect(JSON.stringify(log.mock.calls)).not.toContain("marcus");
   log.mockRestore();
 });
+
+// QF-3 SI7: the body is read with a cap, so a sender with no length (a stream) cannot make the route read more than 2 KB before it refuses
+test("a long body sent with no length is cut off after 2 KB, not read to its end", async () => {
+  let pulled = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled++;
+      if (pulled > 1000) controller.close();
+      else controller.enqueue(new Uint8Array(1024).fill(32));
+    },
+  });
+  const answer = await POST(
+    new Request("http://localhost:3200/api/shell", { method: "POST", headers: { origin: "http://localhost:3200" }, body, duplex: "half" } as RequestInit),
+  );
+  expect(answer.status).toBe(413);
+  expect(pulled).toBeLessThan(10);
+  expect(read.fn).not.toHaveBeenCalled();
+});

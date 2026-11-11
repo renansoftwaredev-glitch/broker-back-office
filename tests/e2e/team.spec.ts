@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
-import { auditRows, axe, createClientInUi, type Credentials, hydrated, loginWithMfa, savePassword, script, submitCode } from "./helpers";
+import { auditRows, axe, createClientInUi, type Credentials, hydrated, localQuery, loginWithMfa, savePassword, script, submitCode } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
-import { clearMail, deleteClientsNamed, deleteUserByEmail, randomPassword, signedUp, totp, waitForTokenLink } from "./users";
+import { clearMail, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, randomPassword, signedUp, totp, waitForTokenLink } from "./users";
 
 // The Team and Audit log screens and what staff see (Task 24). This spec's own admin joins the suite's single agency (whose owner is the
 // global setup's e2e owner), so the Owner role is never offered. The invited staff member reaches one client; the other staff member none.
@@ -9,6 +9,7 @@ import { clearMail, deleteClientsNamed, deleteUserByEmail, randomPassword, signe
 const adminEmail = "e2e-team-admin@example.com";
 const staffEmail = "e2e-team-staff@example.com";
 const zeroEmail = "e2e-team-zero@example.com";
+const otherEmail = "e2e-team-other@example.com"; // QF-3 SA1: someone of another agency
 const CLIENT_A = "E2E Team A";
 const CLIENT_B = "E2E Team B";
 const LOCATION = `e2eTeam${Date.now()}`; // run-stamped: a GoHighLevel location belongs to one client only
@@ -103,7 +104,7 @@ test.describe.serial("team and audit log", () => {
     await dialog.getByLabel("Email (required)").fill(staffEmail);
     await dialog.getByRole("group", { name: "Clients they can see" }).getByLabel(CLIENT_A, { exact: true }).check();
     await dialog.getByRole("button", { name: "Send invite" }).click();
-    await expect(page.getByRole("status").filter({ hasText: `Invite sent to ${staffEmail}.` })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: `${staffEmail} is invited. Someone new gets an email to set a password. Someone with an account signs in with it.` })).toBeVisible(); // QF-3 SA1: one sentence for every invite
     await expect(dialog).toBeHidden();
     const row = memberRow(page, staffEmail);
     await expect(row).toContainText("Invite sent");
@@ -146,6 +147,33 @@ test.describe.serial("team and audit log", () => {
     await noControls(page);
     await page.goto(`/clients/${clientA}/settings/sync`);
     await expect(page.getByText("Start export to GoHighLevel", { exact: true })).toBeVisible();
+  });
+
+  // QF-3 SA1 (QA-2 findings-access.md): someone who belongs to another agency is never added, and the inviter reads the very same words as
+  // for any invite, so the Team page tells nobody whether an account exists. The person keeps their own agency.
+  test("admin invites someone of another agency: the same words, nobody added, and they keep their own agency", async ({ page }) => {
+    const other = await createMemberInEmptyAgency(otherEmail);
+    try {
+      await loginWithMfa(page, admin);
+      await page.goto("/agency/team");
+      await hydrated(page);
+      await page.getByRole("button", { name: "Invite member" }).click();
+      const dialog = page.getByRole("dialog", { name: "Invite member" });
+      await dialog.getByLabel("Email (required)").fill(otherEmail);
+      await dialog.getByLabel("Role").selectOption("admin");
+      await dialog.getByRole("button", { name: "Send invite" }).click();
+      await expect(page.getByRole("status").filter({ hasText: `${otherEmail} is invited. Someone new gets an email to set a password. Someone with an account signs in with it.` })).toBeVisible();
+      await expect(dialog).toBeHidden();
+      await page.reload();
+      await hydrated(page);
+      await expect(memberRow(page, otherEmail)).toHaveCount(0);
+      expect(localQuery<{ agency_id: number }>(`select m.agency_id from public.agency_members m join auth.users u on u.id = m.user_id where u.email = '${otherEmail}'`)).toEqual([
+        { agency_id: other.agencyId },
+      ]);
+    } finally {
+      await deleteUserByEmail(otherEmail);
+      await deleteAgency(other.agencyId);
+    }
   });
 
   test("staff with no assignment sees the empty state", async ({ page }) => {

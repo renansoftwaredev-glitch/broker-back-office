@@ -63,7 +63,7 @@ test("the action in words, a refusal with why, and the reason given", () => {
   expect(words({ action: "view" }).action).toBe("Opened");
   expect(words({ action: "reveal", item_kind: "value", item_class: "ssn" }).action).toBe("Revealed");
   expect(words({ action: "dispose" }).action).toBe("Disposed of");
-  expect(words({ action: "failed_attempt", refusal: "STEP_UP", reason: null }).action).toBe("Refused: a fresh sign-in code was needed");
+  expect(words({ action: "failed_attempt", refusal: "STEP_UP", reason: null }).action).toBe("Refused: the authenticator code was needed"); // C490: once per sign-in
   expect(words({ action: "failed_attempt", refusal: "NO_ACCESS", reason: null }).action).toBe("Refused: no vault access");
   expect(words({ action: "something_new" }).action).toBe("something_new"); // a later action shows as its code, never blank
   expect(words({}).reason).toBe("Review");

@@ -5,7 +5,7 @@ import { claimProblems } from "../../src/lib/funding/claims";
 import { CHOICE_FIRST, DECLINE_CODE_WORDS, NO_DISCLOSURE_CHOICES, NO_DISCLOSURE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
 import { JOINED_WORDS, MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, openMore, openPhase, PDF, phase, stepUp } from "./helpers";
+import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, openMore, openPhase, PDF, phase } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal, seedFundingLenders, seedSubmissionLenders, signedUp,
   SUBMISSION_TEXTS,
@@ -191,8 +191,7 @@ test.describe.serial("matching, packaging and submit", () => {
   });
 
   test("each document download in a package is a logged vault open with the lender's name", async () => {
-    test.setTimeout(120_000); // stepUp waits up to 30 seconds for a new code
-    await ageMfa(staff!, owner.email); // signed in "long ago": the download must ask for a fresh code
+    await ageMfa(staff!, owner.email); // C490 (EN779): signed in "long ago", the code is needed once per sign-in, so the download asks for none
     const section = await dealPage();
     const sent = await logItem(section, "Packaged, not sent yet");
     await sent.locator("summary", { hasText: PACKAGE_WORDS.open }).click();
@@ -207,11 +206,10 @@ test.describe.serial("matching, packaging and submit", () => {
     await pack.getByRole("button", { name: "Download bank-statement-1.pdf" }).click();
     const dialog = staff!.getByRole("dialog", { name: "Open bank-statement-1.pdf" });
     await expect(dialog.getByLabel("Submission to a lender")).toBeChecked();
-    await dialog.getByRole("button", { name: "Open", exact: true }).click();
-    await expect(dialog.getByLabel("6-digit code")).toBeFocused(); // the server said STEP_UP
     const download = staff!.waitForEvent("download");
-    await stepUp(staff!, owner);
+    await dialog.getByRole("button", { name: "Open", exact: true }).click();
     expect((await download).suggestedFilename()).toBe("bank-statement-1.pdf");
+    await expect(dialog.getByLabel("6-digit code")).toHaveCount(0); // no step-up
     await expect(dialog.getByRole("status")).toHaveText("Downloaded bank-statement-1.pdf.");
     await dialog.getByRole("button", { name: "Close" }).click();
     const logged = localQuery<{ action: string; reason: string; reason_text: string; refusal: string | null; file_name: string }>(

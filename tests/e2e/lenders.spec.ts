@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { ageMfa, axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, menuAction, PDF, stepUp } from "./helpers";
+import { ageMfa, axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, menuAction, PDF } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedFundedDeal, seedFundingLenders, signedUp } from "./users";
 
 // The lender screens (Funding Task 21, spec §5.3). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -362,7 +362,7 @@ test.describe.serial("lender screens", () => {
     await vault.getByRole("button", { name: "Save number" }).click();
     await expect(vault.getByRole("table", { name: "Numbers" }).getByRole("row").filter({ hasText: "SSN" })).toContainText("•••• 6789");
 
-    await ageMfa(page, owner.email); // signed in "long ago": the reveal must ask for a fresh code
+    await ageMfa(page, owner.email); // C490 (EN779): signed in "long ago", the code is needed once per sign-in, so the reveal asks for none
     await open(page, `/clients/${clientId}/funding/programs?program=kapitus_sales_partner`); // its details (the pack) open
     const pack = page.getByRole("region", { name: "Kapitus Sales Partner Application pack" }); // fix round 1, M8: each pack has its own name
     const answer = (label: string) => pack.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });
@@ -391,9 +391,8 @@ test.describe.serial("lender screens", () => {
     await expect(dialog.getByText("Say why you are opening it")).toBeVisible();
     await dialog.getByLabel("Submission to a lender").check();
     await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
-    await expect(dialog.getByLabel("6-digit code")).toBeFocused(); // the server said STEP_UP
-    await stepUp(page, owner);
     await expect(dialog.getByText("6789", { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel("6-digit code")).toHaveCount(0); // no step-up
     await expect(dialog.getByRole("button", { name: "Copy" })).toBeVisible();
     expect(await page.content()).not.toMatch(/123-?45-?6789/);
     await page.unrouteAll({ behavior: "wait" });

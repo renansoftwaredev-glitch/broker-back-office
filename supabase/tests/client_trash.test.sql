@@ -208,7 +208,7 @@ select is((select count(*) from pg_proc p where p.oid = 'private.purge_deleted_c
   1::bigint, 'the purge is a definer with an empty search_path that no API role runs');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['private.client_ids_of(uuid)', 'private.clients_trash_guard()', 'private.replace_assignments(bigint, uuid, bigint[])',
-                             'private.require_client_owner(bigint)']) f,
+                             'private.require_client_owner(bigint, text)']) f,
                 unnest(array['anon', 'authenticated']) r),
   array[false, false, false, false, false, false, false, false], 'the helpers are executable by neither anon nor authenticated');
 select is((select array_agg(has_function_privilege(r, 'private.admin_client_ids()', 'execute') order by r) from unnest(array['anon', 'authenticated']) r),
@@ -282,7 +282,7 @@ select is((select private.has_client_access((select a from fx))), false, 'the ac
 select is((select (select a from fx) in (select private.admin_client_ids())), false, 'A is not among the clients the owner administers');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select throws_ok($$select client_closed_until((select a from fx), now())$$, '42501', null, 'a member definer refuses A as out of reach');
-select is_empty($$update clients set name = 'renamed' where id = (select a from fx) returning id$$, 'nor can the owner edit A''s row');
+select is_empty($$update clients set tag_options = '{renamed}' where id = (select a from fx) returning id$$, 'nor can the owner edit A''s row');
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 select is((select array_agg(id order by id) from clients), (select array[b] from fx), 'staff see only B now');
 select is((select count(*) from contacts), 0::bigint, 'and none of A''s contacts');

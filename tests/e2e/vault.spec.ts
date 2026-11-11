@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
-import { ageMfa, axe, type Credentials, hydrated, localQuery, loginWithMfa, PDF, stepUp } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, grantAccess, seedDeal, signedUp, totp, vaultObject } from "./users";
+import { ageMfa, axe, type Credentials, hydrated, localQuery, loginWithMfa, PDF } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, grantAccess, seedDeal, signedUp, vaultObject } from "./users";
 
 // The vault in the app (Funding Task 8). This spec's own owner and staff member (each with a TOTP factor of their own) join the suite's
 // single agency; the staff member is assigned to this spec's funding client, with no vault grant. Files are sealed in the browser and
-// go straight to Storage; opening one needs a reason and MFA verified in the last 5 minutes, so the owner's verify is aged first and the
-// open asks for a fresh code (step-up). No step sets a legal hold (ruling FR22).
+// go straight to Storage; opening one needs a reason and the authenticator code once per sign-in (C490, EN779): the owner's code is aged
+// first and the open still asks for none. No step sets a legal hold (ruling FR22).
 const ownerEmail = "e2e-vault-owner@example.com";
 const staffEmail = "e2e-vault-staff@example.com";
 const CLIENT = "E2E Vault";
@@ -75,35 +75,23 @@ test.describe.serial("the vault", () => {
     await expect(unseal(dataKey, sealed)).rejects.toThrow("cannot decrypt");
   });
 
-  test("staff without the vault grant sees the list but no Open button; after step-up the owner opens a document", async ({ page }) => {
-    test.setTimeout(120_000); // stepUp waits up to 30 seconds for a new code
+  test("staff without the vault grant sees the list but no Open button; the owner opens a document 10 minutes after the code", async ({ page }) => {
     await loginWithMfa(page, staff);
     let documents = await openDeal(page);
     await expect(documents.getByRole("listitem").filter({ hasText: "bank-statement-1.pdf" })).toBeVisible();
     await expect(documents.getByRole("button", { name: /^Open/ })).toHaveCount(0);
 
     await switchTo(page, owner);
-    await ageMfa(page, owner.email); // signed in "long ago": the open must ask for a fresh code
+    await ageMfa(page, owner.email); // C490 (EN779): signed in "long ago", the code is needed once per sign-in, so none is asked again
     documents = await openDeal(page);
     const open = documents.getByRole("button", { name: "Open bank-statement-1.pdf" });
     await open.click();
     const dialog = page.getByRole("dialog", { name: "Open bank-statement-1.pdf" });
     await dialog.getByLabel("Review").check();
-    await dialog.getByRole("button", { name: "Open", exact: true }).click();
-    await expect(dialog.getByLabel("6-digit code")).toBeFocused(); // the server said STEP_UP
-    await expect(dialog.getByRole("status")).toHaveText("Enter a code from your authenticator app to continue.");
-    // C172 review M2: the step-up's read of the authenticators getting no answer says so, not "no authenticator app set up"; the code is
-    // never sent (the read comes first), so stepUp below still uses a code of its own
-    const dropUserRead = /\/auth\/v1\/user$/;
-    await page.route(dropUserRead, (route) => (route.request().method() === "GET" ? route.abort("connectionreset") : route.continue()));
-    await dialog.getByLabel("6-digit code").fill(totp(owner.totpSecret).generate());
-    await dialog.getByRole("button", { name: /^Verify/ }).click();
-    await expect(dialog.getByRole("alert").filter({ hasText: "Could not check the code right now. Try again." })).toBeVisible();
-    await page.unroute(dropUserRead);
-
     const download = page.waitForEvent("download", { timeout: 60_000 });
-    await stepUp(page, owner); // the retry reaches the server with the fresh token, or the code would be asked again
+    await dialog.getByRole("button", { name: "Open", exact: true }).click();
     const file = await download;
+    await expect(dialog.getByLabel("6-digit code")).toHaveCount(0); // no step-up
     expect(file.suggestedFilename()).toBe("bank-statement-1.pdf");
     expect(readFileSync(await file.path())).toEqual(PDF);
     await expect(dialog.getByRole("status")).toHaveText("Downloaded bank-statement-1.pdf.");
@@ -178,9 +166,8 @@ test.describe.serial("the vault", () => {
     await expect(rows.filter({ hasText: "SSN 1" }).filter({ hasText: "Refused: the reason was missing or not accepted" })).toHaveCount(1);
     await expect(rows.filter({ hasText: "Uploaded" }).filter({ hasText: "SSN 1" })).toHaveCount(1);
     await expect(rows.filter({ hasText: "Bank statement 1" }).filter({ hasText: "DownloadedReview" })).toHaveCount(1);
-    await expect(rows.filter({ hasText: "Bank statement 1" }).filter({ hasText: "Refused: a fresh sign-in code was needed" })).toHaveCount(1);
     await expect(rows.last()).toContainText(`${ownerEmail}Bank statement 1Deal: Vault dealUploaded`); // the oldest
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(5);
     const [stored] = localQuery<{ storage_path: string }>(
       `select d.storage_path from public.vault_documents d join public.clients c on c.id = d.client_id where c.name = '${CLIENT}'`,
     );

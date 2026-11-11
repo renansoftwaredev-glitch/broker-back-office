@@ -86,6 +86,13 @@ begin
     json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
   perform set_config('role', 'authenticated', true);
 end $$;
+-- C490 (EN779): the code is asked once per sign-in, so STEP_UP now means an aal2 session with no TOTP entry at all
+create function pg_temp.as_no_code(p_user uuid) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', 'aal2', 'amr', json_build_array(
+    json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
 create function pg_temp.svc() returns void language plpgsql as $$
 begin
   perform set_config('request.jwt.claims', '{"role": "service_role"}', true);
@@ -165,10 +172,10 @@ select is((select string_agg(l.user_id || ':' || l.action || ':' || coalesce(l.r
   'and each file''s attempt is logged (G2)');
 select is((select count(*)::int from statement_reads), 0, 'nothing queued');
 
--- G with MFA verified 10 minutes ago: asked for a fresh code, logged with the reason
-select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
+-- G with a session that has no authenticator code (C490: asked once per sign-in): asked for one, logged with the reason
+select pg_temp.as_no_code('66666666-6666-6666-6666-666666666666');
 select is(public.statement_read_request((select ask from fx), array[(select s1 from fx)]), '{"ok": false, "code": "STEP_UP"}'::jsonb,
-  'no fresh MFA: STEP_UP');
+  'no authenticator code in this sign-in: STEP_UP');
 reset role;
 select is((select concat(l.action, ':', l.reason, ':', l.refusal) from vault_access_log l order by l.id desc limit 1), 'failed_attempt:review:STEP_UP',
   'logged with the reason review');

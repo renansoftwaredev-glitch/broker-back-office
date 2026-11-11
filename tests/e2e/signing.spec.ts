@@ -5,10 +5,10 @@ import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { ageMfa, axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
-import { closeClientToday, createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender, totp } from "./users";
+import { closeClientToday, createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Documents & Contracts, the staff side (engine Task 84b): an owner sends a PDF from a deal in one form and one click, the contact signs on
-// the signer link, the deal shows Signed, and the signed copy opens for the owner after a fresh code (Ruling EN149). Staff without the vault
+// the signer link, the deal shows Signed, and the signed copy opens for the owner with the sign-in's code (Ruling EN149; C490). Staff without the vault
 // grant see the status but not the copy; staff not assigned to the client see nothing of it. A request whose email was held says so with
 // Send again. Email goes through the Resend mock (RESEND_MOCK_PORT; the app was started with RESEND_BASE_URL pointing at it).
 const CLIENT = "E2E Signing Staff";
@@ -91,7 +91,7 @@ test.describe.serial("signing for staff", () => {
   });
 
   test("the deal shows Signed within a tick and the owner opens the signed copy with fresh MFA", async ({ page }) => {
-    test.setTimeout(90_000); // it signs in, then waits up to 30.5 s for a new authenticator code (Task 34a review carry)
+    test.setTimeout(90_000); // it signs in and downloads (Task 34a review carry)
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
     const row = signingSection(page).getByRole("row").filter({ hasText: TITLE });
@@ -104,15 +104,12 @@ test.describe.serial("signing for staff", () => {
     for (const what of ["Link made", "Email sent", "Signing page opened", "Agreed to electronic records", "Signed"]) await expect(history.getByText(what, { exact: true }).first()).toBeVisible();
     const fingerprint = (await page.getByText(/^[0-9a-f]{64}$/).nth(1).textContent())!;
 
-    // the last code was entered long ago: a fresh one first, then the file downloads
+    // the last code was entered long ago: C490 (EN779) asks for it once per sign-in, so the file downloads with no new code
     await ageMfa(page, ownerEmail);
     await page.reload();
     await hydrated(page);
-    await page.getByRole("button", { name: "Download signed copy" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Enter a code from your authenticator app to continue." })).toBeVisible();
-    await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 500); // a new 30-second code, never the sign-in one
-    await page.getByLabel("6-digit code").fill(totp(owner.totpSecret).generate());
-    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Verify" }).click()]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download signed copy" }).click()]);
+    await expect(page.getByLabel("6-digit code")).toHaveCount(0);
     const bytes = readFileSync((await download.path())!);
     expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(fingerprint);

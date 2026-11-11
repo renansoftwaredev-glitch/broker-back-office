@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(56);
+select plan(57);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -211,13 +211,16 @@ select is((select fee_bp from client_fee_defaults where client_id = (select a fr
 
 -- ---------------------------------------------------------------- FR60: pack_key is frozen on the funding pack
 
+-- QF-3 SA5: members cannot write a client's pack at all now (no column grant); the freeze still holds for every other writer
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select throws_ok($$update clients set pack_key = 'b2b' where id = (select a from fx)$$, '42501', null, 'an owner cannot move a funding client to another pack ...');
+select throws_ok($$update clients set pack_key = null where id = (select a from fx)$$, '42501', null, '... nor take its pack away');
+reset role;
 select throws_ok($$update clients set pack_key = 'b2b' where id = (select a from fx)$$, 'CR035',
-  'This client''s pack cannot change once it is the funding or credit repair pack.', 'an owner cannot move a funding client to another pack ...');
-select throws_ok($$update clients set pack_key = null where id = (select a from fx)$$, 'CR035', null, '... nor take its pack away');
+  'This client''s pack cannot change once it is the funding or credit repair pack.', 'the freeze refuses a move away from funding to anyone else');
 select lives_ok($$update clients set name = 'A', pack_key = 'funding' where id = (select a from fx)$$, 'saving the client with its own pack passes');
 select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');
-select throws_ok($$update clients set pack_key = 'credit-repair' where id = (select a from fx)$$, 'CR035', null, 'an admin cannot change it either');
+select throws_ok($$update clients set pack_key = 'credit-repair' where id = (select a from fx)$$, '42501', null, 'an admin cannot change it either');
 reset role;
 set local role service_role;
 select throws_ok($$update clients set pack_key = 'b2b' where id = (select a from fx)$$, 'CR035', null, 'nor can the service role');
@@ -234,7 +237,11 @@ select is((select pack_key from clients where id = (select n from fx)), 'funding
 select throws_ok($$update opportunities set status = 'won', stage_id = (select n_funded from fx) where id = (select n_after from fx)$$, 'CR024',
   'Use Mark funded to close a funding deal.', 'from then on its existing Business funding pipeline is under the funding rules (CR024)');
 select lives_ok($$select apply_pack((select n from fx), 'funding', 9999)$$, 'applying the same pack again still works');
+reset role;
+set local role service_role;
 select throws_ok($$update clients set pack_key = null where id = (select n from fx)$$, 'CR035', null, 'and N''s pack is now frozen');
+reset role;
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 
 -- ---------------------------------------------------------------- FR58: the vault access log, a page at a time
 

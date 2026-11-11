@@ -93,6 +93,16 @@ describe("isBlockedAddress", () => {
     "64:ff9b:1::a00:1", "64:ff9b:1:ffff::1", "2002:7f00:1::1", "2002:c0a8:101::1", "2002::",
   ])("the other reserved ranges and forms are refused too: %s", (ip) => expect(isBlockedAddress(ip)).toBe(true));
 
+  // QF-3 SI4 (QA-2 findings-input.md): the transition ranges the guard missed: Teredo 2001::/32, IPv4-translated (SIIT) ::ffff:0:0:0/96,
+  // the deprecated site-local fec0::/10 and the 6to4 relay anycast 192.88.99.0/24
+  test.each(["2001::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "::ffff:0:7f00:1", "::ffff:0:a9fe:a9fe", "fec0::1", "feff:ffff::1", "192.88.99.1", "192.88.99.255"])(
+    "the transition ranges are refused too: %s",
+    (ip) => expect(isBlockedAddress(ip)).toBe(true),
+  );
+  test.each(["2001:1::1", "2001:4860:4860::8888", "fe00::1", "192.88.98.1", "192.88.100.1"])("next to them the internet is open: %s", (ip) =>
+    expect(isBlockedAddress(ip)).toBe(false),
+  );
+
   test("a mapped public address is the public address; next to the blocked prefixes the internet is open", () => {
     expect(isBlockedAddress("::ffff:8.8.8.8")).toBe(false);
     expect(isBlockedAddress("::ffff:808:808")).toBe(false);

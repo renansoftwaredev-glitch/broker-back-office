@@ -218,6 +218,7 @@ test.each([
   ["NO_ACCESS", "You cannot open this item."],
   ["DISPOSED", "This item was disposed of under the retention schedule."],
   ["PENDING", "This file has not finished uploading."],
+  ["TOO_MANY", "Too many tries did not open. Try again in an hour."], // QF-3 SA3: the per-user cap on refused opens
   ["SOMETHING_NEW", "Could not open this item. Please try again."],
 ])("the %s refusal reads in plain words", async (code, message) => {
   fake.ok("rpc.vault_open", { ok: false, code });

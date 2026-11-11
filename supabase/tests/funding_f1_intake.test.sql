@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(195);
+select plan(197);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -175,12 +175,23 @@ select is(public.funding_intake_take('no-such-client', '203.0.113.1'), 'gone', '
 select is((select array_agg(public.funding_intake_take('trifecta-funding', '198.51.100.7')) from generate_series(1, 6)),
   array[null, null, null, null, null, 'ip'], 'the sixth try in an hour from one IP is refused');
 select is(public.funding_intake_take('trifecta-funding', '198.51.100.8'), null, 'another IP still gets in');
+-- QF-3 SL4: the per-address cap counts every try; the per-client cap counts only saved applications (a 'funding.intake' audit row from the
+-- form), so junk from many addresses can no longer close the form for real applicants
 reset role;
-insert into private.funding_intake_hits (client_id, ip_hash) select f, sha256(convert_to('ip-' || g, 'UTF8')) from fx, generate_series(1, 193) g;
+insert into private.funding_intake_hits (client_id, ip_hash) select f, sha256(convert_to('ip-' || g, 'UTF8')) from fx, generate_series(1, 300) g;
 set local role service_role;
-select is((select array_agg(public.funding_intake_take('trifecta-funding', '192.0.2.' || g)) from generate_series(1, 2) g), array[null, 'client'],
-  'the client''s 201st try in a day is refused');
+select is(public.funding_intake_take('trifecta-funding', '192.0.2.1'), null, 'SL4: 300 tries today from other addresses that saved nothing leave the form open');
 reset role;
+insert into audit_log (agency_id, client_id, action, object_type, object_id, after)
+  select c.agency_id, c.id, 'funding.intake', 'opportunity', 'qf3-' || g, '{"source": "form", "path": "new"}' from fx join clients c on c.id = fx.f, generate_series(1, 200) g;
+set local role service_role;
+select is(public.funding_intake_take('trifecta-funding', '192.0.2.2'), 'client', 'the client''s 200 saved applications in a day close it to the 201st');
+reset role;
+update audit_log set created_at = now() - interval '25 hours' where object_id like 'qf3-%';
+set local role service_role;
+select is(public.funding_intake_take('trifecta-funding', '192.0.2.3'), null, '... and saved applications older than a day do not count');
+reset role;
+delete from audit_log where object_id like 'qf3-%';
 delete from private.funding_intake_hits;
 insert into private.funding_intake_hits (client_id, ip_hash, at) select f, sha256('old'::bytea), now() - interval '2 days' from fx;
 set local role service_role;
@@ -502,10 +513,13 @@ reset role;
 do $$ begin perform set_config('fx.review', (select id::text from vault_value_reviews where kind = 'ssn'), true); end $$;
 do $$ begin perform pg_temp.as('33333333-3333-3333-3333-333333333333', 0); end $$;
 select throws_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, 'CR007', null, 'staff without the vault grant cannot decide');
+reset role;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","session_id":"11111111-1111-1111-1111-111111111111","aal":"aal2","amr":[{"method":"password","timestamp":1}]}';
+set local role authenticated;
+select throws_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, '42501', null, 'nor an owner whose session has no authenticator code');
+-- C490 (EN779): the code is needed once per sign-in, so 15 minutes after it is fine
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 900); end $$;
-select throws_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, '42501', null, 'nor an owner without fresh MFA');
-do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 10); end $$;
-select lives_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, 'Use the new number');
+select lives_ok($$select vault_value_review_decide(current_setting('fx.review')::bigint, true)$$, 'Use the new number, 15 minutes after the code (C490)');
 reset role;
 select is((select concat_ws(':', v.last4, encode(s.ciphertext, 'hex'), (select count(*) from vault_value_reviews r where r.contact_id = v.contact_id and r.kind = 'ssn'))
            from vault_values v join private.vault_secrets s on s.value_id = v.id, fx where v.contact_id = fx.kim and v.kind = 'ssn'),

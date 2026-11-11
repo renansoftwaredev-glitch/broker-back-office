@@ -272,9 +272,9 @@ select is((select last4 from vault_values where contact_id = (select id from k1)
 select throws_ok($$select count(*) from private.vault_secrets$$, '42501', null, 'and never the sealed number');
 select is(public.vault_open('value', (select id from vault_values where contact_id = (select id from k1)), 'review', null) ->> 'code', 'NO_ACCESS',
   'staff without the vault grant cannot open it');
-select pg_temp.as((select m from fx), 'aal2', 900);
+select pg_temp.as((select m from fx), 'aal2', null);
 select is(public.vault_open('value', (select id from vault_values where contact_id = (select id from k1)), 'review', null) ->> 'code', 'STEP_UP',
-  'an owner needs a code from the last 5 minutes');
+  'an owner needs the authenticator code in this sign-in (C490: once per sign-in, no 5-minute window)');
 select pg_temp.as((select m from fx), 'aal2', 30);
 select is(public.vault_open('value', (select id from vault_values where contact_id = (select id from k1)), null, null) ->> 'code', 'REASON',
   'and a reason');

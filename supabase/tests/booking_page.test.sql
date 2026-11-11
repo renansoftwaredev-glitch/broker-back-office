@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(99);
+select plan(101);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -234,13 +234,24 @@ select is((select count(*) from (select booking_page_lead((select cal from fx), 
           17::bigint, 'the lead calls answer nothing either way');
 reset role;
 select is((select count(*) from contacts where phone like '+1312555200%' or phone like '+1312555201%'), 16::bigint, 'the 20th lead of the hour from one IP is the last saved');
--- 50 a day per calendar
+-- 50 a day per calendar. QF-3 SL4: the cap counts the leads saved, not the tries, so tries from other addresses that saved nothing (junk,
+-- or the same person again) cannot close the calendar's partial leads for real visitors; the 20 an hour per address counts every try.
 delete from private.booking_hits;
-insert into private.booking_hits (client_id, calendar_id, kind, ip_hash) select fx.a, fx.cal, 'lead', sha256(g::text::bytea) from fx, generate_series(1, 50) g;
+insert into private.booking_hits (client_id, calendar_id, kind, ip_hash) select fx.a, fx.cal, 'lead', sha256(g::text::bytea) from fx, generate_series(1, 60) g;
 set local role service_role;
 select booking_page_lead((select cal from fx), '{"phone": "+13125550140"}', '198.51.100.2');
 reset role;
-select is((select count(*) from contacts where phone = '+13125550140'), 0::bigint, 'a calendar with 50 partial leads today saves no more');
+select is((select count(*) from contacts where phone = '+13125550140'), 1::bigint, 'SL4: 60 tries today that saved no lead leave the partial leads open');
+insert into contacts (client_id, first_name) select a, 'qf3-lead-' || g from fx, generate_series(1, 50) g;
+insert into private.booking_leads (calendar_id, contact_id, client_id, made_contact)
+  select fx.cal, k.id, fx.a, false from fx join contacts k on k.client_id = fx.a and k.first_name like 'qf3-lead-%'
+  order by k.id limit (select 50 - count(*) from private.booking_leads l, fx where l.calendar_id = fx.cal and l.at > now() - interval '1 day');
+set local role service_role;
+select booking_page_lead((select cal from fx), '{"phone": "+13125550141"}', '198.51.100.4');
+reset role;
+select is((select count(*) from contacts where phone = '+13125550141'), 0::bigint, 'a calendar with 50 partial leads saved today saves no more');
+delete from private.booking_leads where contact_id in (select id from contacts where first_name like 'qf3-lead-%');
+delete from contacts where first_name like 'qf3-lead-%';
 delete from private.booking_hits;
 
 -- ---------------------------------------------------------------- 6. booking
@@ -452,7 +463,7 @@ select is((select c.status from consents c join contacts k on k.id = c.contact_i
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","session_id":"33333333-3333-3333-3333-333333333333","aal":"aal2","role":"authenticated"}';
 set local role authenticated;
 insert into clients (agency_id, name, booking_slug) select id, 'Chosen Name', 'taken-by-me' from agencies where name = 'agency-2';
-update clients set booking_slug = 'a' where name = 'Chosen Name';
+select throws_ok($$update clients set booking_slug = 'a' where name = 'Chosen Name'$$, '42501', null, 'QF-3 SA5: a member cannot change a client''s link part at all');
 reset role;
 select is((select booking_slug from clients where name = 'Chosen Name'), 'chosen-name', 'm6: the server makes a member''s client''s link part, and keeps it');
 -- fix round 2 (n2, EN401): the fallback "-<id>" is checked too: a client already holding it (its name ended in that number) leaves the next

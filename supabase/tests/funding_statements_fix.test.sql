@@ -69,6 +69,13 @@ begin
     json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
   perform set_config('role', 'authenticated', true);
 end $$;
+-- C490 (EN779): the code is asked once per sign-in, so STEP_UP now means an aal2 session with no TOTP entry at all
+create function pg_temp.as_no_code(p_user uuid) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'session_id', p_user, 'aal', 'aal2', 'amr', json_build_array(
+    json_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint - 3600)))::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
 -- the earlier read of s1, as superuser: its status, its periods and its flags
 create function pg_temp.earlier() returns text language sql as $$
   select concat(r.status, ':', (select count(*) from public.statement_periods p where p.read_id = r.id), ':',
@@ -82,9 +89,9 @@ select is(pg_temp.earlier(), 'read:1:1', 'the earlier read of s1: saved, a perio
 
 -- ---------------------------------------------------------------- I1: every refusal before "already read", the earlier read untouched
 
--- a sign-in code older than 5 minutes
-select pg_temp.as('66666666-6666-6666-6666-666666666666', 600);
-select is(pg_temp.request((select s1 from fx)), '{"ok": false, "code": "STEP_UP"}'::jsonb, 'a stale code: STEP_UP, not "already read"');
+-- a sign-in with no authenticator code (C490: the code is asked once per sign-in)
+select pg_temp.as_no_code('66666666-6666-6666-6666-666666666666');
+select is(pg_temp.request((select s1 from fx)), '{"ok": false, "code": "STEP_UP"}'::jsonb, 'no code in this sign-in: STEP_UP, not "already read"');
 reset role;
 select is(pg_temp.earlier(), 'read:1:1', 'the earlier read keeps its period and flag');
 
