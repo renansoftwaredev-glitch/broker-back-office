@@ -62,6 +62,7 @@ export function TagPicker({ id, label, options, defaultValue = [], error }: {
       if (choices[current]) add(choices[current]);
     } else if (event.key === "Escape" && shown) {
       event.preventDefault();
+      event.stopPropagation(); // closes the list only, never the panel the form sits in
       setOpen(false);
     }
   }
