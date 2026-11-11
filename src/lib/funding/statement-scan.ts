@@ -167,10 +167,10 @@ function openInWorker(bytes: Uint8Array, deadlineMs: number): Promise<WorkerAnsw
  * tool [A]), its SHA-256, the text-layer scan per page, and instruction-like text in the file's properties (M1).
  */
 export async function checkPdf(bytes: Uint8Array, opts: { deadlineMs?: number } = {}): Promise<PdfCheck> {
-  const refuse = (refusal: ReadRefusal): PdfCheck => ({ ok: false, refusal, words: READ_WORDS[refusal] });
+  const refuse = (refusal: ReadRefusal, failed?: ScanFailure): PdfCheck => ({ ok: false, refusal, words: READ_WORDS[refusal], ...(failed && { failed }) });
   if (!new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-")) return refuse("photo");
   const read = await openInWorker(bytes, opts.deadlineMs ?? SCAN_DEADLINE_MS);
-  if ("refusal" in read) return read.failed ? { ...refuse(read.refusal), failed: read.failed } : refuse(read.refusal);
+  if ("refusal" in read) return refuse(read.refusal, read.failed);
   const markers = new TextDecoder("latin1").decode(bytes).split("%%EOF").length - 1;
   const changed: Changed[] = [];
   if (read.created !== null && read.modified !== null && read.modified - read.created > DAY_MS) changed.push("modified_later");
