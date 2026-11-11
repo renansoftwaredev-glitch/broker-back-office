@@ -75,11 +75,12 @@ test("no session redirects to /login and a session without MFA to /mfa, before t
 });
 
 // (app)/error.tsx sits below this layout and cannot catch what the layout throws, so a failed read must not throw from it.
-test("a failed shell read still renders the shell, with no clients, no Plans and prices or Incidents, and no counts", async () => {
+// QA-1 fix round 1, M2: the client list is unknown (null), not empty, so a client page keeps its own menu (menuClientId)
+test("a failed shell read still renders the shell, with an unknown client list, no Plans and prices or Incidents, and no counts", async () => {
   read.shell = null;
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props).toMatchObject({ clients: [], offer: false, owner: false });
-  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: [], offer: false, owner: false, tasks: null });
+  expect(find(tree, AppSidebar)?.props).toMatchObject({ clients: null, offer: false, owner: false });
+  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: null, offer: false, owner: false, tasks: null });
 });
 
 test("the clients come in one read with their pack names; a pack with no name is named by its key", async () => {

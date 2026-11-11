@@ -84,7 +84,8 @@ test.describe.serial("find your way", () => {
     const header = page.locator('[data-slot="page-header"]');
     const noAccess = async (path: string) => {
       await expect(header.getByRole("heading", { level: 1 }), path).toHaveText("We could not find that page");
-      await expect(header.locator("h1 + p"), path).toHaveText("You do not have access to this client. Ask an owner or admin of your agency to give you access.");
+      // fix round 1, M1: also true of a deleted client, which owners cannot see either
+      await expect(header.locator("h1 + p"), path).toHaveText("You do not have access to this client, or it was deleted. Ask an owner or admin of your agency.");
       for (const name of ["Home", "Contacts", "Deals", "Funding HQ", "Settings"]) await expect(nav.getByRole("link", { name, exact: true }), `${path}: ${name}`).toHaveCount(0);
       await expect(nav.getByRole("link", { name: "Clients", exact: true }), path).toBeVisible(); // the agency menu
       await expect(page.getByRole("main").getByRole("link", { name: "Agency HQ", exact: true })).toHaveAttribute("href", "/hq");
@@ -103,6 +104,21 @@ test.describe.serial("find your way", () => {
     await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${fundingId}/pipelines`);
     await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/pipelines$`));
     await noAccess("after a link inside the app");
+    // fix round 1, M3(b): back to the staff member's own client, a refresh of its page that brings a new list (the client renamed, so the
+    // switcher shows when it came), then the same link again: that list was read for the other address, so the one refresh is asked again
+    await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${clientId}`);
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}$`));
+    await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toBeVisible();
+    sql(`update public.clients set name = '${CLIENT} renamed' where id = ${clientId}`);
+    try {
+      await page.evaluate(() => (window as unknown as { next: { router: { refresh(): void } } }).next.router.refresh());
+      await expect(page.getByRole("button", { name: `Switch client. Current client: ${CLIENT} renamed` })).toBeVisible();
+      await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${fundingId}/contacts`);
+      await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/contacts$`));
+      await noAccess("a second link after a refresh");
+    } finally {
+      sql(`update public.clients set name = '${CLIENT}' where id = ${clientId}`);
+    }
     // a client the staff member can see keeps its own menu on a page that is not there
     await page.goto(`/clients/${clientId}/contacts/999999999`);
     await expect(header.getByRole("heading", { level: 1 })).toHaveText("We could not find that page");
@@ -170,6 +186,41 @@ test.describe.serial("find your way", () => {
       });
       expect(bar.width, size).toBe("thin");
       expect(bar.color, size).not.toBe("auto");
+      // fix round 1, I2: the thumb is a control the page styles, so it stands out from the ink by at least 3:1 (WCAG 1.4.11)
+      const contrast = await nav.evaluate((element) => {
+        const scroller = [element, ...element.querySelectorAll("*")].find((e) => getComputedStyle(e).overflowY === "auto")!;
+        const thumb = /^([a-z-]+\([^)]*\)|#[0-9a-f]+|[a-z]+)/i.exec(getComputedStyle(scroller).scrollbarColor)![1]!;
+        const ink = getComputedStyle(element.parentElement!).backgroundColor;
+        const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        const luminance = (color: string) => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data).map((c) => {
+            const v = c / 255;
+            return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+        const [a, b] = [luminance(thumb), luminance(ink)];
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      });
+      expect(contrast, `${size}: the scrollbar thumb against the ink`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  // fix round 1, M4: a name with no letter has no monogram, so the switcher's tile shows the building icon, never an empty tile
+  test("QA-1 M4: a client whose name has no letter shows the building icon in the switcher", async ({ page }) => {
+    const name = "360 247";
+    await deleteClientsNamed(name);
+    const id = await createPackClient(owner(), name, "hvac");
+    try {
+      await loginWithMfa(page);
+      await page.goto(`/clients/${id}`);
+      const tile = page.getByRole("button", { name: `Switch client. Current client: ${name}` }).locator('[data-slot="client-monogram"]');
+      await expect(tile.locator("svg")).toHaveCount(1);
+    } finally {
+      await deleteClientsNamed(name);
     }
   });
 
@@ -188,6 +239,8 @@ test.describe.serial("find your way", () => {
       await page.goto(`/clients/${id}/settings/${slug}`);
       const first = page.getByRole("main").getByRole("heading", { level: 2 }).first();
       await expect(first, slug).toHaveText(title);
+      // fix round 1, I1: the heading is the name the page has in Settings' own menu
+      await expect(page.getByRole("navigation", { name: "Settings pages" }).locator('[aria-current="page"]'), slug).toHaveText(title);
       await expect(page.getByRole("main").locator("h2 + p").first(), slug).not.toBeEmpty(); // then its one line
     }
     await page.setViewportSize({ width: 390, height: 844 });

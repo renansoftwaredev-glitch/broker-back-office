@@ -100,7 +100,7 @@ test.describe.serial("payments", () => {
   test("an owner sets the default provider to Manual", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/settings/payments`);
-    const tab = page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment providers", exact: true });
+    const tab = page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment settings", exact: true }); // QA-1 fix round 1, I1
     await expect(tab).toHaveAttribute("aria-current", "page");
     const provider = page.getByLabel("Default payment provider");
     await expect(provider.locator("option")).toHaveText(["Manual (cash, check)"]); // nothing else is connected
@@ -114,7 +114,7 @@ test.describe.serial("payments", () => {
   test("staff see no Payments tab and cannot open it", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/settings/locations`);
-    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment providers", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment settings", exact: true })).toHaveCount(0);
     const response = await page.goto(`/clients/${clientId}/settings/payments`);
     expect(response?.status()).toBe(404);
   });

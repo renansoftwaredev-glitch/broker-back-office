@@ -67,6 +67,9 @@ describe("monogram", () => {
     expect(monogram("#1 Plumbing & Air")).toBe("PA");
     expect(monogram("\"Élan\" studio")).toBe("ÉS");
     expect(monogram("& 123")).toBe("");
+    // QA-1 fix round 1, M4: a name with no letter has no monogram (the switcher's tile then shows its building icon)
+    expect(monogram("360")).toBe("");
+    expect(monogram("24/7")).toBe("");
   });
 });
 
@@ -87,6 +90,12 @@ describe("menuClientId", () => {
   });
   it("is none outside a client's pages", () => {
     for (const path of ["/hq", "/clients", "/clients/new"]) expect(menuClientId(path, clients, undefined)).toBeUndefined();
+  });
+  // QA-1 fix round 1, M2: a failed shell read leaves the list unknown (null), which proves nothing about access: the client's menu stays
+  it("keeps the address's client when the list could not be read", () => {
+    expect(menuClientId("/clients/99", null, 99)).toBe(99);
+    expect(menuClientId("/clients/4/contacts", null, 4)).toBe(4);
+    expect(menuClientId("/hq", null, undefined)).toBeUndefined();
   });
 });
 
