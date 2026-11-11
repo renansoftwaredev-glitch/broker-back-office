@@ -157,25 +157,31 @@ export async function searchContacts(
   cursor: ContactCursor = null,
   owner = "",
   leads: LeadsFilter | null = null, // engine Task 91: the leads of a month (and one source), from the Results page
-): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean; newer: boolean }>> {
+): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean; newer: boolean; restarted: boolean }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(searchSchema, { clientId, q, tag, cursor, owner, leads });
     // The function returns one row more than the page, newest first: it tells whether another page follows (`hasMore`, the last row, older)
     // or, before a cursor, whether a page before this one does (`newer`, the first row).
-    const back = data.cursor !== null && "before" in data.cursor;
-    const { data: rows, error } = await supabase.rpc("search_contacts", {
-      ...filterArgs(data),
-      p_q: data.q,
-      ...(data.cursor && ("after" in data.cursor ? { p_after: data.cursor.after } : { p_before: data.cursor.before })),
-    });
+    const read = (cursor: ContactCursor) =>
+      supabase.rpc("search_contacts", {
+        ...filterArgs(data),
+        p_q: data.q,
+        ...(cursor && ("after" in cursor ? { p_after: cursor.after } : { p_before: cursor.before })),
+      });
+    let { data: rows, error } = await read(data.cursor);
+    // Fix round 1 (Minor 3): a cursor that finds nothing (its contact deleted, an old link) starts again at the first page, said so
+    // (`restarted`), never an empty page with no way back
+    const restarted = !error && data.cursor !== null && (rows ?? []).length === 0;
+    if (restarted) ({ data: rows, error } = await read(null));
+    const back = !restarted && data.cursor !== null && "before" in data.cursor;
     // Code only: an error message can echo the arguments, which hold the search text, and that must not reach the log.
     if (error) throw dbFailure({ code: error.code }, "search the contacts");
     const found = rows ?? [];
     const extra = found.length > PAGE_SIZE;
     const shown = back ? found.slice(extra ? 1 : 0) : found.slice(0, PAGE_SIZE);
     // after a cursor newer rows are there (the cursor's own, at least); before one, older rows are
-    const newer = back ? extra : data.cursor !== null;
-    return { ok: true, data: { contacts: shown.map(toListRow), hasMore: back || extra, newer } };
+    const newer = back ? extra : data.cursor !== null && !restarted;
+    return { ok: true, data: { contacts: shown.map(toListRow), hasMore: back || extra, newer, restarted } };
   });
 }
 

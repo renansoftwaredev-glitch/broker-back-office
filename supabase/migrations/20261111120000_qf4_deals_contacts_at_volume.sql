@@ -32,6 +32,8 @@ grant execute on function public.pipeline_stage_totals(bigint, bigint) to authen
 
 -- each column reads its newest cards straight from this index, whatever the pipeline's size
 create index opportunities_stage_newest_idx on public.opportunities (stage_id, id desc);
+-- and the deals list pages a pipeline newest first by id, both ways (fix round 1, Minor 8)
+create index opportunities_pipeline_newest_idx on public.opportunities (pipeline_id, id desc);
 
 create function public.pipeline_board_cards(p_client_id bigint, p_pipeline_id bigint, p_stage_id bigint default null, p_before bigint default null,
                                             p_per_stage int default 20)

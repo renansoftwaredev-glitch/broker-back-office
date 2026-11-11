@@ -326,6 +326,7 @@ test("searches one client's contacts through the search_contacts function and re
       ],
       hasMore: false,
       newer: false,
+      restarted: false,
     },
   });
   expect(fake.calls.map((c) => c.key)).toEqual(["rpc.search_contacts"]); // no table read, whose filter would sit in the URL
@@ -333,7 +334,7 @@ test("searches one client's contacts through the search_contacts function and re
 });
 
 test("the text, tag and page reach the function unchanged, quotes and wildcards included", async () => {
-  fake.ok("rpc.search_contacts", []);
+  fake.ok("rpc.search_contacts", [person(1)]); // a page that finds its cursor (fix round 1: one that finds nothing starts again)
   await searchContacts(7, 'x),id.gt.0,(y"%_', "vip", { after: 2 });
   expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: 'x),id.gt.0,(y"%_', p_tag: "vip", p_after: 2, p_no_owner: false });
   expect(fake.one("rpc.search_contacts").filters).toEqual([]);

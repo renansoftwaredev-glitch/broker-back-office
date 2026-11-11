@@ -65,27 +65,28 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
 
   // A page of contacts: a segment's (it carries its own filter, so the tag is not applied), or the client's, by tag. `hasMore`: an older page
   // follows; `newer`: a page before this one does.
-  async function loadContacts(): Promise<{ contacts: ContactListRow[]; hasMore: boolean; newer: boolean; problem: string | null }> {
+  async function loadContacts(): Promise<{ contacts: ContactListRow[]; hasMore: boolean; newer: boolean; restarted: boolean; problem: string | null }> {
     if (segmentId) {
       const result = await listSegmentContacts(clientId, segmentId, page);
-      if (!result.ok) return { contacts: [], hasMore: false, newer: false, problem: result.error };
-      return { contacts: result.data.contacts.map(toListRow), hasMore: result.data.hasMore, newer: page > 0, problem: null };
+      if (!result.ok) return { contacts: [], hasMore: false, newer: false, restarted: false, problem: result.error };
+      return { contacts: result.data.contacts.map(toListRow), hasMore: result.data.hasMore, newer: page > 0, restarted: false, problem: null };
     }
     const result = await searchContacts(clientId, "", tag, cursor, owner, leads);
-    if (!result.ok) return { contacts: [], hasMore: false, newer: false, problem: result.error };
+    if (!result.ok) return { contacts: [], hasMore: false, newer: false, restarted: false, problem: result.error };
     return { ...result.data, problem: null };
   }
   // Task QF-4 (QA-2 SC4): the list's total (not a segment's), exact up to 10,000; a failed count shows none, never a wrong one
   const counted = segmentId ? null : countContacts(clientId, tag, owner, leads).then((r) => (r.ok ? r.data.total : null));
 
-  const [client, [team, segmentRows, inUse], { contacts, hasMore, newer, problem }, total] = await Promise.all([getClient(clientId), sideReads, loadContacts(), counted]);
+  const [client, [team, segmentRows, inUse], { contacts, hasMore, newer, restarted, problem }, total] = await Promise.all([getClient(clientId), sideReads, loadContacts(), counted]);
   const segments = rows(segmentRows, "load the segments");
   const tagsInUse = row(inUse, "load the tags in use") ?? [];
   const owners = Object.fromEntries(team.map((m) => [m.userId, m.email]));
   const filtered = Boolean(tag || segmentId || ownerParam || leads);
   const tagChoices = [...new Set([...client.tag_options, ...tagsInUse, ...(tag ? [tag] : [])])];
-  // the page number shown: a keyset page carries it in its address; one that reached the newest contacts is the first
-  const shownPage = segmentId ? page + 1 : cursor === null || ("before" in cursor && !newer) ? 1 : page + 1;
+  // the page number shown: a keyset page carries it in its address; one that reached the newest contacts, or whose cursor found nothing, is
+  // the first
+  const shownPage = segmentId ? page + 1 : cursor === null || restarted || ("before" in cursor && !newer) ? 1 : page + 1;
   const pageLink = (to: number, at: ContactCursor = null) => {
     const next = new URLSearchParams();
     if (segmentId) next.set("segment", String(segmentId));

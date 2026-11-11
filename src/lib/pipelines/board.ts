@@ -43,6 +43,19 @@ export const stillPending = (moves: Moves): Moves => Object.fromEntries(Object.e
 // A move that failed is dropped, so the card shows what the server has again.
 export const without = (moves: Moves, id: number): Moves => Object.fromEntries(Object.entries(moves).filter(([key]) => Number(key) !== id));
 
+// The older cards the board keeps when new server data arrives (QF-4 fix round 1, Minor 4). Once Show more has brought older cards, the
+// previous newest cards stay loaded too: a card moved into a column pushes one out of the server's newest 20, and with nothing kept that
+// card would sit between the newest and the older ones, never shown, while Show more starts below the oldest. Answered moves are laid on;
+// the server's own newest are drawn from its list. With nothing brought by Show more, the server's newest are complete and nothing is kept.
+export function olderAfterRefresh(previous: BoardCard[], older: BoardCard[], next: BoardCard[], moves: Moves): BoardCard[] {
+  if (older.length === 0) return [];
+  const drawn = new Set(next.map((card) => card.id));
+  const kept = new Set<number>();
+  return [...previous, ...older]
+    .filter((card) => !drawn.has(card.id) && !kept.has(card.id) && kept.add(card.id))
+    .map((card) => (moves[card.id] && !moves[card.id]!.pending ? moveCard(card, moves[card.id]!.stage) : card));
+}
+
 // Per-stage deal counts and values. Every stage appears, in the order given, zeros included; a deal in a stage that is not listed is left out.
 export type StageTotal = { stage_id: number; deals: number; value_cents: number };
 // Of the cards given (Home's summary, src/lib/dashboard/summary.ts).

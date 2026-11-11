@@ -8,7 +8,7 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { moreDealCards, moveOpportunity } from "@/lib/actions/opportunities";
 import { formatCount, formatMoney } from "@/lib/format";
-import { type BoardCard, type BoardStage, boardTotals, moveCard, type Moves, type StageTotal, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { type BoardCard, type BoardStage, boardTotals, type Moves, olderAfterRefresh, type StageTotal, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 // What a column's total counts, and the icon a won or lost stage carries (the words keep status from resting on the icon).
 const KIND: Record<string, { qualifier: string; Icon?: LucideIcon; tone?: string }> = {
@@ -43,11 +43,12 @@ export function PipelineBoard({ clientId, pipelineId, stages, cards: saved, tota
   const refocus = useRef<number | null>(null);
 
   // New data from the server has caught up with the moves it answered: an older card it answered stays where it moved to (the server's new
-  // cards are each column's newest only), and one now among them is drawn from them.
+  // cards are each column's newest only), one now among them is drawn from them, and the previous newest stay loaded beside the older ones
+  // (fix round 1, Minor 4: no card is skipped between them).
   if (seen !== saved) {
     setSeen(saved);
     setMoves(stillPending(moves));
-    setOlder(older.map((card) => (moves[card.id] && !moves[card.id]!.pending ? moveCard(card, moves[card.id]!.stage) : card)));
+    setOlder(olderAfterRefresh(seen, older, saved, moves));
   }
   const newest = new Set(saved.map((card) => card.id));
   const loaded = [...saved, ...older.filter((card) => !newest.has(card.id))];
