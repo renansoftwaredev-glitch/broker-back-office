@@ -278,6 +278,28 @@ test.describe.serial("after a booking", () => {
     await expect(page.getByRole("link", { name: `Call ${CLIENT}, (312) 555-0100` })).toBeVisible();
   });
 
+  // QA-1 C22: a business with a long name (the demo's "Northside Heating & Air (Demo)"): its Call button wraps inside the card at 390 px on the
+  // used-up cancel and reschedule links and on a one-time link whose calendar is switched off, never past it
+  test("QA-1 C22: the Call button of a link that can do nothing wraps inside its card at 390 px", async ({ page }) => {
+    const long = `${CLIENT} Heating and Air Conditioning (Demo)`;
+    sql(`update clients set name = '${long}' where id = ${clientId} returning id`);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      for (const path of [firstLinks.cancel, firstLinks.reschedule]) {
+        await expiredPage(page, path);
+        const call = page.getByRole("link", { name: `Call ${long}, (312) 555-0100` });
+        await expect(call, path).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${path} scrolls sideways`).toBe(true);
+        const [button, card] = await Promise.all([call.boundingBox(), page.locator("main section").boundingBox()]);
+        expect(button!.x + button!.width, path).toBeLessThanOrEqual(card!.x + card!.width);
+        await axe(page);
+      }
+    } finally {
+      sql(`update clients set name = '${CLIENT}' where id = ${clientId} returning id`);
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+  });
+
   test("a one-time link sent from a contact's Book dialog, and one copied from Settings that books once", async ({ page, context, browser }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const nia = sql<{ id: number }>(`insert into contacts (client_id, first_name, last_name, email) values (${clientId}, 'Nia', 'Park', 'nia.after@example.test') returning id`)[0]!.id;
@@ -322,6 +344,11 @@ test.describe.serial("after a booking", () => {
     await bookFirst(visitor, { name: "Cy Once", phone: "(773) 555-0183", email: "cy.once@example.test" }, loaded);
     await expiredPage(visitor, path);
     await expect(visitor.getByRole("link", { name: `Call ${CLIENT}, (312) 555-0100` })).toBeVisible();
+    // QA-1 C22: the spent one-time link's Call button stays inside its card at 390 px too
+    await visitor.setViewportSize({ width: 390, height: 844 });
+    expect(await visitor.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the spent one-time link scrolls sideways").toBe(true);
+    const [call, card] = await Promise.all([visitor.getByRole("link", { name: /^Call / }).boundingBox(), visitor.locator("main section").boundingBox()]);
+    expect(call!.x + call!.width).toBeLessThanOrEqual(card!.x + card!.width);
     await stranger.close();
   });
 

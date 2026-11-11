@@ -177,8 +177,8 @@ test.describe.serial("Funding HQ", () => {
     const pack = page.getByLabel("Industry pack (required)");
     await pack.selectOption((await pack.locator("option[value^='funding@']").getAttribute("value"))!);
     await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-    clientId = Number(/\/clients\/(\d+)\//.exec(page.url())![1]);
+    await expect(page).toHaveURL(/\/clients\/\d+$/); // its Home (QA-1 G4)
+    clientId = Number(/\/clients\/(\d+)$/.exec(page.url())![1]);
     today = localDate(new Date(), "America/Chicago");
     lenderId = (await seedFundingLenders(clientId)).active;
     await stateExampleSoftPull(clientId);

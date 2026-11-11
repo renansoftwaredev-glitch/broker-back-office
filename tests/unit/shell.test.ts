@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { noEntitlements } from "@/lib/plans/setup";
-import { clientIdIn, clientNav, currentClient, monogram, showDemoBadge, type SidebarClient, toSidebarClients } from "@/lib/shell";
+import { clientIdIn, clientNav, currentClient, menuClientId, monogram, showDemoBadge, type SidebarClient, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
   { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false },
@@ -15,12 +15,13 @@ describe("toSidebarClients", () => {
   ];
   const row = { id: 1, name: "A", timezone: "America/Chicago", pack_key: "hvac" as string | null, pack_version: 2 as number | null };
 
-  it("names the city from the time zone and the pack from the newest version's name", () => {
-    expect(toSidebarClients([row], packs)).toEqual([{ id: 1, name: "A", city: "Chicago", pack: "HVAC pack v2", packKey: "hvac", demo: false }]);
+  // QA-1 G24: the industry only ("Chicago · HVAC"), as the Clients list names it; never "pack v20"
+  it("names the city from the time zone and the industry by the newest version's pack name, with no version", () => {
+    expect(toSidebarClients([row], packs)).toEqual([{ id: 1, name: "A", city: "Chicago", pack: "HVAC", packKey: "hvac", demo: false }]);
   });
   it("has no pack for a client without one, and falls back to the key for a pack that is not listed", () => {
     expect(toSidebarClients([{ ...row, pack_key: null, pack_version: null }], packs)[0]).toMatchObject({ pack: null, packKey: null });
-    expect(toSidebarClients([{ ...row, pack_key: "roofing", pack_version: 1 }], packs)[0]!.pack).toBe("roofing pack v1");
+    expect(toSidebarClients([{ ...row, pack_key: "roofing", pack_version: 1 }], packs)[0]!.pack).toBe("roofing");
   });
   it("marks a client of a demo agency, whether the embed arrives as an object or a list", () => {
     expect(toSidebarClients([{ ...row, agencies: { is_demo: true } }], packs)[0]!.demo).toBe(true);
@@ -58,6 +59,34 @@ describe("monogram", () => {
     expect(monogram("acme")).toBe("A");
     expect(monogram("  E2E   Design 123 Smith")).toBe("ED");
     expect(monogram("")).toBe("");
+  });
+  // QA-1 G24: "TD" for Trifecta (Demo), not "T("; a word with no letter at all is skipped
+  it("takes each word's first letter, past any punctuation, and skips words with no letter", () => {
+    expect(monogram("Trifecta (Demo)")).toBe("TD");
+    expect(monogram("Hartley & Cole Law")).toBe("HC");
+    expect(monogram("#1 Plumbing & Air")).toBe("PA");
+    expect(monogram("\"Élan\" studio")).toBe("ÉS");
+    expect(monogram("& 123")).toBe("");
+  });
+});
+
+// QA-1 G1: the address names a client the list does not hold. Until the list has been read for that address (the page's own render, or the
+// sidebar's one refresh) the client may be new, so its menu stays; once the list read there still lacks it, the user cannot see that client.
+describe("menuClientId", () => {
+  it("is the client in the address when the list holds it, whatever the list was read for", () => {
+    expect(menuClientId("/clients/4/contacts", clients, undefined)).toBe(4);
+    expect(menuClientId("/clients/4", clients, 4)).toBe(4);
+  });
+  it("keeps the address's client while the list was read for another address (a client made meanwhile)", () => {
+    expect(menuClientId("/clients/99", clients, undefined)).toBe(99);
+    expect(menuClientId("/clients/99/contacts", clients, 4)).toBe(99);
+  });
+  it("is none (the agency menu) once a list read for this client's address does not hold it", () => {
+    expect(menuClientId("/clients/99", clients, 99)).toBeUndefined();
+    expect(menuClientId("/clients/99/settings/plan", clients, 99)).toBeUndefined();
+  });
+  it("is none outside a client's pages", () => {
+    for (const path of ["/hq", "/clients", "/clients/new"]) expect(menuClientId(path, clients, undefined)).toBeUndefined();
   });
 });
 

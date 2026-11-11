@@ -63,6 +63,16 @@ test.describe.serial("settings calendars", () => {
     await axe(page);
     await plainWords(page);
     await noSidewaysScroll(page, "Calendars");
+    // QA-1 A25: each row's name button is at least 24 px tall (WCAG 2.2 target size), on the Calendars and Services tabs
+    for (const tab of ["", "?tab=services"]) {
+      await page.goto(`${base()}${tab}`);
+      await expect(page.getByRole("tabpanel").locator("button.row-link").first()).toBeVisible();
+      const heights = await page.getByRole("tabpanel").locator("button.row-link").evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height));
+      expect(heights.length, `name buttons on ${tab || "Calendars"}`).toBeGreaterThan(0);
+      expect(Math.min(...heights), `name buttons on ${tab || "Calendars"}`).toBeGreaterThanOrEqual(24);
+    }
+    await page.goto(base());
+    await hydrated(page);
 
     // the no-people warning opens the calendar on its People and hours step
     await visit.getByRole("button", { name: "Add people so customers can book this calendar" }).click();

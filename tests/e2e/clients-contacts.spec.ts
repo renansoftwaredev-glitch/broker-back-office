@@ -43,6 +43,10 @@ test.describe.serial("clients and contacts", () => {
     await hydrated(page);
     contactsUrl = await createClientInUi(page, clientName);
     await expect(page.getByRole("button", { name: `Switch client. Current client: ${clientName}` })).toBeVisible(); // the switcher names it (Task 96)
+    // QA-1 G4, G25: it opens on its Home, the setup checklist, whose h1 is the client's name with the greeting under it
+    await expect(page.getByRole("region", { name: `Get ${clientName} ready to run on its own` })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(clientName);
+    await expect(page.locator('[data-slot="page-header"] h1 + p')).toHaveText(/^Good (morning|afternoon|evening) · /);
     await page.goto("/clients");
     await expect(page.getByRole("link", { name: clientName })).toBeVisible();
 
@@ -85,6 +89,34 @@ test.describe.serial("clients and contacts", () => {
     // the contact is in the client's list
     await page.goto(contactsUrl);
     await expect(page.getByRole("link", { name: contactName })).toBeVisible();
+  });
+
+  // QA-1 G5: the slowest field of the form, preselected to the browser's own zone, with the US zones first in the Clients list's words
+  test("QA-1 G5: New client's time zone starts on the browser's zone, US zones first in words; none chosen asks for one", async ({ page }) => {
+    await open(page, "/clients/new");
+    const zone = page.getByLabel("Time zone (required)");
+    await expect(zone).toHaveValue(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
+    await expect(zone.locator("optgroup").first()).toHaveAttribute("label", "United States");
+    await expect(zone.locator("optgroup").first().locator("option")).toHaveText([
+      "New York (Eastern)",
+      "Chicago (Central)",
+      "Denver (Mountain)",
+      "Phoenix (Mountain Standard)",
+      "Los Angeles (Pacific)",
+      "Anchorage (Alaska)",
+      "Honolulu (Hawaii-Aleutian Standard)",
+    ]);
+    await expect(zone.locator('option[value="Africa/Abidjan"]')).toHaveText(/^Abidjan/); // the rest in words too, never Area/City
+    await zone.selectOption("America/Chicago");
+    await expect(zone).toHaveValue("America/Chicago");
+    // none chosen (the form's own first option, which only a script can pick): the field asks for one in plain words; nothing is made
+    await zone.evaluate((select: HTMLSelectElement) => {
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.getByRole("button", { name: "Create client" }).click();
+    await expect(zone).toHaveAccessibleDescription("Choose a time zone");
+    await expect(page).toHaveURL(/\/clients\/new$/);
   });
 
   test("an invalid phone shows an error next to the phone field", async ({ page }) => {

@@ -1,5 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
+import { APP_URL } from "./app-url";
 import { axe, hydrated, localQuery, loginWithMfa, owner, openConnection } from "./helpers";
+import { expectColor } from "./helpers/color";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // Task 96 ("Find your way", build plan acceptance tests 1–7): the menu by job, Find anything (Ctrl K), Home with Getting started, page
@@ -73,6 +75,121 @@ test.describe.serial("find your way", () => {
     const nav = page.getByRole("navigation", { name: "Main" });
     await expect(nav.getByRole("link", { name: "Industry packs", exact: true })).toBeVisible();
     for (const name of ["Plans and prices", "Team", "Audit log", "State rules", "Site opt-outs", "Incidents"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
+  });
+
+  // QA-1 G1 (C6): an old link, a typed address or a colleague's link to a client the staff member is not assigned to
+  test("QA-1 G1: staff on a client they cannot see get the agency menu and a page that says they have no access and who to ask", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const header = page.locator('[data-slot="page-header"]');
+    const noAccess = async (path: string) => {
+      await expect(header.getByRole("heading", { level: 1 }), path).toHaveText("We could not find that page");
+      await expect(header.locator("h1 + p"), path).toHaveText("You do not have access to this client. Ask an owner or admin of your agency to give you access.");
+      for (const name of ["Home", "Contacts", "Deals", "Funding HQ", "Settings"]) await expect(nav.getByRole("link", { name, exact: true }), `${path}: ${name}`).toHaveCount(0);
+      await expect(nav.getByRole("link", { name: "Clients", exact: true }), path).toBeVisible(); // the agency menu
+      await expect(page.getByRole("main").getByRole("link", { name: "Agency HQ", exact: true })).toHaveAttribute("href", "/hq");
+      await expect(page.getByRole("main").getByRole("link", { name: "Clients", exact: true })).toHaveAttribute("href", "/clients");
+    };
+    // the address opened as a page: the list came with it
+    for (const path of [`/clients/${fundingId}`, `/clients/${fundingId}/contacts`]) {
+      const answer = await page.goto(path);
+      expect(answer?.status(), path).toBe(404);
+      await noAccess(path);
+    }
+    await axe(page);
+    // followed inside the app: the list is the one the earlier page came with, so the one refresh decides, then the agency menu shows
+    await page.goto(`/clients/${clientId}`);
+    await hydrated(page);
+    await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${fundingId}/pipelines`);
+    await expect(page).toHaveURL(new RegExp(`/clients/${fundingId}/pipelines$`));
+    await noAccess("after a link inside the app");
+    // a client the staff member can see keeps its own menu on a page that is not there
+    await page.goto(`/clients/${clientId}/contacts/999999999`);
+    await expect(header.getByRole("heading", { level: 1 })).toHaveText("We could not find that page");
+    await expect(header.locator("h1 + p")).toHaveText("The link may be old or mistyped, or what it opened was deleted.");
+    await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toBeVisible();
+  });
+
+  // QA-1 G2 (C16): the app's own page not found, inside the shell and in the theme the user chose; the root one, with the logo, outside it
+  test("QA-1 G2: a page that is not there says so in the app's words, inside the shell, in light and dark; outside the shell with the logo", async ({ page, context }) => {
+    await loginWithMfa(page);
+    const header = page.locator('[data-slot="page-header"]');
+    for (const theme of ["light", "dark"] as const) {
+      await context.addCookies([{ name: "theme", value: theme, url: APP_URL }]);
+      await page.goto(`/clients/${clientId}/contacts/999999999`); // a 200: the contact page's loading state streams before its 404
+      await expect(header.getByRole("heading", { level: 1 })).toHaveText("We could not find that page");
+      await expect(header.locator("h1 + p")).toHaveText("The link may be old or mistyped, or what it opened was deleted.");
+      await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Contacts", exact: true })).toBeVisible(); // the shell is there
+      await expect(page.getByRole("main").getByRole("link", { name: "Agency HQ", exact: true })).toBeVisible();
+      await expect(page.getByRole("main").getByRole("link", { name: "Clients", exact: true })).toBeVisible();
+      await expectColor(page.locator("body"), "background-color", theme === "dark" ? "oklch(0.165 0.026 263)" : "oklch(0.982 0.004 260)");
+      await axe(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${theme} at 390`).toBe(true);
+      await axe(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      // outside the shell: an address no page answers, and a partner link that is not one
+      for (const path of ["/no-such-page", "/partners/no-such-partner"]) {
+        const outside = await page.goto(path);
+        expect(outside?.status(), path).toBe(404);
+        await expect(page.getByRole("heading", { level: 1 }), path).toHaveText("We could not find that page");
+        await expect(page.getByText("The link may be old or mistyped. Ask whoever sent it for a new one.")).toBeVisible();
+        await expect(page.locator('img[alt="Trifecta"]:visible')).toHaveCount(1);
+        await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+        await expect(page).toHaveTitle("Page not found · Trifecta");
+        await expectColor(page.locator("body"), "background-color", theme === "dark" ? "oklch(0.165 0.026 263)" : "oklch(0.982 0.004 260)");
+        await axe(page);
+      }
+    }
+  });
+
+  // QA-1 G3 and G19 (C488): the funding client's menu is the tallest; on a short page at laptop sizes and in the icon rail
+  test("QA-1 G3, G19: Settings and Agency HQ stay in view, the ink column reaches the page's end, and the menu's scrollbar is thin and inked", async ({ page }) => {
+    await loginWithMfa(page);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    for (const [width, height] of [[1366, 768], [1440, 900], [1280, 720], [1024, 768]] as const) {
+      const size = `${width}x${height}`;
+      await page.setViewportSize({ width, height });
+      await page.goto(`/clients/${fundingId}/reviews`);
+      await hydrated(page);
+      for (const name of ["Settings", "Agency HQ"]) await expect(nav.getByRole("link", { name, exact: true }), `${size}: ${name}`).toBeInViewport({ ratio: 1 });
+      // scrolled to the page's end, the aside's ink reaches it: no light strip under the column
+      const strip = await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        return Math.round(document.documentElement.getBoundingClientRect().bottom - document.querySelector("aside")!.getBoundingClientRect().bottom);
+      });
+      expect(strip, `${size}: light strip under the sidebar`).toBeLessThanOrEqual(0);
+      // the part of the menu that scrolls: a thin scrollbar in the sidebar's colours, never the browser's default one
+      const bar = await nav.evaluate((element) => {
+        const scroller = [element, ...element.querySelectorAll("*")].find((e) => getComputedStyle(e).overflowY === "auto")!;
+        const style = getComputedStyle(scroller);
+        return { width: style.scrollbarWidth, color: style.scrollbarColor };
+      });
+      expect(bar.width, size).toBe("thin");
+      expect(bar.color, size).not.toBe("auto");
+    }
+  });
+
+  // QA-1 A12: at 390 the settings menu folds into "All settings", so each page names itself first
+  test("QA-1 A12: every client Settings page starts with its menu name as its heading", async ({ page }) => {
+    await loginWithMfa(page);
+    for (const [id, slug, title] of [
+      [clientId, "plan", "Plan"],
+      [clientId, "access", "Access"],
+      [clientId, "billing", "Billing"],
+      [clientId, "payments", "Payment settings"],
+      [fundingId, "authorizations", "Authorizations"],
+      [fundingId, "vault-log", "Vault log"],
+      [fundingId, "registrations", "State registrations"],
+    ] as const) {
+      await page.goto(`/clients/${id}/settings/${slug}`);
+      const first = page.getByRole("main").getByRole("heading", { level: 2 }).first();
+      await expect(first, slug).toHaveText(title);
+      await expect(page.getByRole("main").locator("h2 + p").first(), slug).not.toBeEmpty(); // then its one line
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/clients/${fundingId}/settings/vault-log`);
+    await expect(page.getByRole("main").getByRole("heading", { level: 2 }).first()).toBeInViewport();
   });
 
   test("Find anything: Ctrl K, a contact, a deal and a thing to do; the text only ever in a POST body", async ({ page }) => {

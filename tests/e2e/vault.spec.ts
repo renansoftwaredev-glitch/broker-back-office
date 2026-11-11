@@ -187,6 +187,15 @@ test.describe.serial("the vault", () => {
     const html = await page.content();
     for (const leak of ["bank-statement-1.pdf", "Chase statement", "123456789", "123-45-6789", stored!.storage_path]) expect(html, leak).not.toContain(leak);
     await axe(page);
+    // QA-1 A20, F36: at 390 px each entry is a phone row (no sideways scroller a keyboard cannot reach), its words never broken letter by letter
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the vault log scrolls sideways at 390").toBe(true);
+    await expect(rows.first()).toHaveCSS("display", "flex");
+    expect(await log.evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth), "the table's card scrolls sideways").toBe(true);
+    const who = rows.first().getByText(ownerEmail, { exact: true });
+    expect((await who.boundingBox())!.width, "the email has room on its line").toBeGreaterThan(150);
+    await axe(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
     // fix round 1, M2: a page number past any offset the log can have shows no rows, not an error page
     const far = await page.goto(`/clients/${clientId}/settings/vault-log?page=9999999999`);
     expect(far?.status()).toBe(200);

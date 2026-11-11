@@ -138,7 +138,7 @@ let clientA = 0;
 let clientB = 0;
 let seeded = { contactId: 0, dealId: 0 };
 
-// The new-client form, filled and sent. Returns the client's id, read from the /clients/<id>/contacts address it lands on.
+// The new-client form, filled and sent. Returns the client's id, read from the /clients/<id> address it lands on (its Home, QA-1 G4).
 async function createClient(page: Page, name: string) {
   await page.goto("/clients/new");
   await hydrated(page);
@@ -146,7 +146,7 @@ async function createClient(page: Page, name: string) {
   // No reload: the layout's client list was refreshed by the create action, so the shell already names the new client and offers its pages.
   await expect(page.getByRole("button", { name: `Switch client. Current client: ${name}` })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true })).toBeVisible();
-  return Number(/\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]);
+  return Number(/\/clients\/(\d+)$/.exec(new URL(page.url()).pathname)![1]);
 }
 
 test.describe.serial("design pass", () => {
@@ -352,9 +352,9 @@ test.describe.serial("design pass", () => {
 
   test("dashboard: key numbers, stage panel and due today", async ({ page }) => {
     await page.goto(`/clients/${clientA}`);
-    await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)$/ })).toBeVisible(); // Home (Task 96d)
-    // client · weekday, month day · time in the client's city (Chicago), and the week since Monday
-    await expect(page.getByRole("main")).toContainText(new RegExp(`${clientAName} · \\w+day, \\w+ \\d{1,2} · \\d{1,2}:\\d{2}\\s[AP]M in Chicago`));
+    await expect(page.getByRole("heading", { level: 1, name: clientAName })).toBeVisible(); // Home (Task 96d): the client's name (QA-1 G25)
+    // greeting · weekday, month day · time in the client's city (Chicago), and the week since Monday
+    await expect(page.getByRole("main")).toContainText(new RegExp(`Good (morning|afternoon|evening) · \\w+day, \\w+ \\d{1,2} · \\d{1,2}:\\d{2}\\s[AP]M in Chicago`));
     const kpis = page.getByRole("region", { name: "Key numbers" });
     for (const text of ["$3,500.00", "2 open deals", "$4,000.00", "1 deal · average $4,000.00", "1 today · 1 overdue", "Google Ads 2 · Referral 1 · No source 1"])
       await expect(kpis).toContainText(text);
@@ -415,7 +415,7 @@ test.describe.serial("design pass", () => {
   test("a client without pipelines: the dashboard says so instead of drawing a stage panel", async ({ page }) => {
     const id = await createClientAsAdmin(bareName); // no pack, so no pipelines
     await page.goto(`/clients/${id}`);
-    await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: bareName })).toBeVisible();
     await expect(page.getByText("No pipelines yet", { exact: true })).toBeVisible();
     await expect(page.getByText("Pipelines come from the client's industry pack.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "No pipelines yet" })).toHaveCount(0); // a paragraph, like the other empty states
@@ -503,7 +503,8 @@ test.describe.serial("design pass", () => {
     await page.goto(`/clients/${clientA}`);
     await hydrated(page);
     const trigger = page.getByRole("button", { name: /^Switch client\. Current client: E2E Design \d+ Smith/ });
-    await expect(trigger).toContainText("Chicago · HVAC pack v20"); // Task R5d-4 the job-estimate packs (the On the way text); Task R5c-3 every pack (the video link in the shared appointment reminders); Task C200 every pack (the shared appointment reminders); Audit D fix round 1 (EN405: the call figure is ours); Task R5a-1 the packs with services; Task 101 every pack (the template engine gaps); Task 35 bumped every pack, then the job-estimate packs again (fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then its fix rounds 1 and 3; Task 92-8 every pack (the asked tag set as the message goes); Task R4a-2 every pack but funding and credit repair (saved replies)
+    await expect(trigger).toContainText("Chicago · HVAC"); // QA-1 G24: the industry, never the pack's version
+    await expect(trigger).not.toContainText("pack v"); // was "HVAC pack v20": Task R5d-4 the job-estimate packs (the On the way text); Task R5c-3 every pack (the video link in the shared appointment reminders); Task C200 every pack (the shared appointment reminders); Audit D fix round 1 (EN405: the call figure is ours); Task R5a-1 the packs with services; Task 101 every pack (the template engine gaps); Task 35 bumped every pack, then the job-estimate packs again (fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then its fix rounds 1 and 3; Task 92-8 every pack (the asked tag set as the message goes); Task R4a-2 every pack but funding and credit repair (saved replies)
     await trigger.focus();
     await page.keyboard.press("Enter");
     const empty = page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` });
@@ -938,7 +939,7 @@ test.describe("screenshots", () => {
       await loginWithMfa(page, shot);
       const base = `/clients/${shotClient}`;
       const apps = [
-        ["dashboard", base, /^Good (morning|afternoon|evening)$/, [page.getByRole("region", { name: "Key numbers" })]],
+        ["dashboard", base, shotClientName, [page.getByRole("region", { name: "Key numbers" })]],
         ["clients", "/clients", "Clients", []],
         ["contacts", `${base}/contacts`, "Contacts", []],
         ["contact", `${base}/contacts/${shotSeed.contactId}`, "Dana Design", []],

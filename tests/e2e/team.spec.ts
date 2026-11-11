@@ -73,7 +73,7 @@ test.describe.serial("team and audit log", () => {
       await page.goto("/clients/new");
       await hydrated(page);
       await createClientInUi(page, name, { zone: "America/Chicago" });
-      if (name === CLIENT_A) clientA = Number(/\/clients\/(\d+)\//.exec(page.url())![1]);
+      if (name === CLIENT_A) clientA = Number(/\/clients\/(\d+)/.exec(page.url())![1]);
     }
 
     await page.goto(`/clients/${clientA}/settings/pipelines`);

@@ -214,6 +214,30 @@ test.describe.serial("agency hq", () => {
     expect((await pinned.boundingBox())!.y).toBeGreaterThan(812 - 80);
   });
 
+  // QA-1 G20: the room under a page with a pinned button (Task 98-1) is a utility now; as a component rule pb-10 overrode it
+  test("QA-1 G20: at 390 px the pinned New client button never covers the end of the page", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/hq", "/clients"]) {
+      await page.goto(path);
+      await hydrated(page);
+      await expect(page.getByRole("main"), path).toHaveCSS("padding-bottom", "96px");
+      // scrolled to the end, the lowest thing on the page (bar the pinned button) ends above the button
+      const { end, button } = await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const pinned = document.querySelector("[data-pinned-bar]")!;
+        let end = 0;
+        for (const element of document.querySelectorAll("main *")) {
+          const box = element.getBoundingClientRect();
+          if (pinned.contains(element) || box.width <= 1 || box.height <= 1) continue; // the button itself, and labels kept for screen readers
+          end = Math.max(end, box.bottom);
+        }
+        return { end, button: pinned.getBoundingClientRect().top };
+      });
+      expect(end, path).toBeLessThanOrEqual(button);
+    }
+  });
+
   // Near the end of the block: it changes Alpha's fee, which the tests above count.
   test("a revenue over $1,000,000 stays inside its tile at 1280 px", async ({ page }) => {
     await setMonthlyFee(seeded.alpha, 100_000_000); // $1,000,000.00 a month; with Beta's $300.00 the tile reads $1,000,300.00

@@ -49,13 +49,14 @@ export async function fillNewClient(page: Page, name: string, { zone = "America/
   await page.getByRole("button", { name: "Create client" }).click();
 }
 
-// fillNewClient, then waits for the client's contacts page and returns its address, "/clients/<id>/contacts".
+// fillNewClient, then waits for the client's Home (QA-1 G4: a new client opens on its setup checklist) and returns the address of its
+// contacts page, "/clients/<id>/contacts".
 export async function createClientInUi(page: Page, name: string, options?: { zone?: string; pack?: string }): Promise<string> {
   await fillNewClient(page, name, options);
-  // a page load (Task 92-12): the client is made with its pack installed (its pipelines, workflows and templates), then the contacts page
-  // loads; at 100% CPU that passed 5 s
-  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/, { timeout: PAGE_LOAD_MS });
-  return new URL(page.url()).pathname;
+  // a page load (Task 92-12): the client is made with its pack installed (its pipelines, workflows and templates), then its Home loads; at
+  // 100% CPU that passed 5 s
+  await expect(page).toHaveURL(/\/clients\/\d+$/, { timeout: PAGE_LOAD_MS });
+  return `${new URL(page.url()).pathname}/contacts`;
 }
 
 // Waits until React has taken over every form and every button on the page. A form filled and sent before that does a plain browser

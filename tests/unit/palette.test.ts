@@ -67,8 +67,8 @@ describe("filterEntries", () => {
 
 describe("clientEntries and groupEntries", () => {
   it("names each client for the all-clients search, and orders the groups", () => {
-    const clients = clientEntries([{ id: 3, name: "Northside Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false }]);
-    expect(clients[0]).toMatchObject({ group: "Clients", label: "Northside Heating", detail: "Chicago · HVAC pack v1", href: "/clients/3" });
+    const clients = clientEntries([{ id: 3, name: "Northside Heating", city: "Chicago", pack: "HVAC", packKey: "hvac", demo: false }]);
+    expect(clients[0]).toMatchObject({ group: "Clients", label: "Northside Heating", detail: "Chicago · HVAC", href: "/clients/3" });
     const groups = groupEntries([
       { id: "a", group: "Do something", label: "New workflow", href: "/x", icon: "plus" },
       { id: "b", group: "Contacts", label: "Marcus", href: "/y", icon: "contact" },

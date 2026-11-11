@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { addDays, cityOf, daysBetween, isoToWallClock, localDate, localPeriod, wallClockToIso, zoneWords } from "@/lib/time";
+import { addDays, cityOf, daysBetween, isoToWallClock, localDate, localPeriod, wallClockToIso, zoneChoices, zoneWords } from "@/lib/time";
 
 const NY = "America/New_York";
 
@@ -193,6 +193,38 @@ describe("zoneWords", () => {
     expect(zoneWords("America/Los_Angeles")).toBe("Los Angeles (Pacific)");
     expect(zoneWords("UTC")).toBe("UTC");
     expect(zoneWords("Not/A_Zone")).toBe("A Zone"); // Intl refuses it: the city alone, never a throw
+  });
+});
+
+// QA-1 G5: the New client form's list, US zones first in the Clients list's words, then every other zone the action takes, by those words
+describe("zoneChoices", () => {
+  const zones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
+  it("starts with the US zones, east to west, in words", () => {
+    const { us } = zoneChoices(zones);
+    expect(us.map((z) => z.label)).toEqual([
+      "New York (Eastern)",
+      "Chicago (Central)",
+      "Denver (Mountain)",
+      "Phoenix (Mountain Standard)",
+      "Los Angeles (Pacific)",
+      "Anchorage (Alaska)",
+      "Honolulu (Hawaii-Aleutian Standard)",
+    ]);
+    expect(us[0]).toEqual({ value: "America/New_York", label: "New York (Eastern)" });
+  });
+  it("then lists every other zone once, by its words in alphabetical order", () => {
+    const { us, other } = zoneChoices(zones);
+    expect([...us, ...other].map((z) => z.value).sort()).toEqual([...zones].sort());
+    const labels = other.map((z) => z.label);
+    expect(labels).toEqual(labels.toSorted((a, b) => a.localeCompare(b)));
+    expect(other.find((z) => z.value === "UTC")?.label).toBe("UTC");
+    expect(other.some((z) => z.value === "America/Chicago")).toBe(false);
+  });
+  it("leaves out a US zone the list does not hold", () => {
+    expect(zoneChoices(["America/Chicago", "Europe/London"])).toEqual({
+      us: [{ value: "America/Chicago", label: "Chicago (Central)" }],
+      other: [{ value: "Europe/London", label: zoneWords("Europe/London") }],
+    });
   });
 });
 

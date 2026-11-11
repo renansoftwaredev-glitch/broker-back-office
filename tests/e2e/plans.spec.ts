@@ -113,7 +113,7 @@ test.describe.serial("plans and entitlements", () => {
     await putOnPlan(noPlan, { plan_key: null });
     await loginWithMfa(page, staff);
     await page.goto(`/clients/${noPlan}`);
-    await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "E2E Plans none" })).toBeVisible(); // Home: the client's name (QA-1 G25)
     await expect(allowance(page)).toHaveCount(0);
   });
 
@@ -492,7 +492,7 @@ test.describe.serial("plans and entitlements", () => {
   const INTERNAL_PACK = "Funding brokerage (internal)";
   // The New client form, filled and sent; the plan is left as it stands. Each test says where the form should lead.
   const createClient = (page: Page, name: string, pack: string) => fillNewClient(page, name, { zone: "America/Chicago", pack });
-  const idFromUrl = (page: Page) => Number(/\/clients\/(\d+)\//.exec(page.url())![1]);
+  const idFromUrl = (page: Page) => Number(/\/clients\/(\d+)/.exec(page.url())![1]);
 
   // A sent proposal, as seeded straight into the database (the send screen is covered by proposals.spec): the sent version is built from
   // `sent`, the saved draft is `saved`. A draft edited after the send must not change what the prospect was shown (PL13).
@@ -523,7 +523,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(plan).toHaveValue("complete");
     await expect(plan.locator("option")).toHaveText(["Starter", "Growth", "Complete"]);
     await createClient(page, "E2E Plans accepted", "HVAC");
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+    await expect(page).toHaveURL(/\/clients\/\d+$/); // its Home (QA-1 G4)
     const client = idFromUrl(page);
 
     await page.goto(planTab(client));
@@ -566,7 +566,7 @@ test.describe.serial("plans and entitlements", () => {
     await page.goto("/clients/new?plan=gold");
     await hydrated(page);
     await createClient(page, "E2E Plans default", "HVAC");
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+    await expect(page).toHaveURL(/\/clients\/\d+$/);
     const client = idFromUrl(page);
     await page.goto(planTab(client));
     await expect(page.getByLabel("Starter: $497.00 a month per location")).toBeChecked();
@@ -590,7 +590,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByText(OWN_LINE)).toHaveCount(0);
     await expect(plan).toBeVisible();
     await createClient(page, "E2E Plans own pack", INTERNAL_PACK);
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/); // the owner could mark it, so nothing needs a second look
+    await expect(page).toHaveURL(/\/clients\/\d+$/); // the owner could mark it, so nothing needs a second look
     const client = idFromUrl(page);
 
     await page.goto(planTab(client));

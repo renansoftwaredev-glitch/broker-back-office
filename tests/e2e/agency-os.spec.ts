@@ -29,8 +29,7 @@ test.describe.serial("agency os", () => {
   test("the AI agency pack seeds and its pipelines show on the board", async ({ page }) => {
     await page.goto("/clients/new");
     await hydrated(page);
-    await createClientInUi(page, clientName, { zone: "America/Chicago", pack: "AI agency" });
-    clientId = Number(/\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]);
+    clientId = Number(/\/clients\/(\d+)\/contacts$/.exec(await createClientInUi(page, clientName, { zone: "America/Chicago", pack: "AI agency" }))![1]);
 
     // The board shows only for a pipeline that holds a deal, so give Sales and Onboarding one each.
     await page.goto(`/clients/${clientId}/contacts/new`);

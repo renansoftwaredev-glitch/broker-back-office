@@ -92,8 +92,8 @@ test("the clients come in one read with their pack names; a pack with no name is
   });
   const tree = await AppLayout({ children: "page" });
   expect(find(tree, AppSidebar)?.props.clients).toEqual([
-    { id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false, approvals: 0, admin: true, trifecta: false },
-    { id: 4, name: "Beta", city: "Chicago", pack: "roofing pack v1", packKey: "roofing", demo: false, approvals: 0, admin: true, trifecta: false },
+    { id: 3, name: "Acme", city: "Chicago", pack: "HVAC", packKey: "hvac", demo: false, approvals: 0, admin: true, trifecta: false },
+    { id: 4, name: "Beta", city: "Chicago", pack: "roofing", packKey: "roofing", demo: false, approvals: 0, admin: true, trifecta: false },
   ]);
   expect(read.shellCalls).toBe(1);
 });
