@@ -1,0 +1,71 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { cspFor } from "@/lib/csp";
+
+// Task QF-4 (QA-2 SL1, SL6): every page's Content-Security-Policy comes from the proxy, with a nonce made for that one request. Scripts run
+// only with the nonce ('strict-dynamic' lets them load Next's chunks), never inline without it and never by eval in a production build. The
+// rest is the policy of Task 92-2 (C10), per page kind, plus form-action 'self'. Twilio's hosts (Task R4b-2), exactly as its "Network
+// connectivity requirements" page lists them for the Voice JavaScript SDK 2.x, on the app's own pages only.
+const TWILIO_CONNECT = [
+  ...["roaming", "ashburn", "umatilla", "sao-paulo", "frankfurt", "dublin", "sydney", "singapore", "tokyo"].map((edge) => `wss://voice-js.${edge}.twilio.com`),
+  "https://eventgw.twilio.com",
+  ...["au1", "ie1", "us1"].map((region) => `https://eventgw.${region}.twilio.com`),
+  "https://sdk.twilio.com",
+].join(" ");
+const policy = (nonce: string, ancestors: string, { dev = false, supabase = "", objects = "'none'", calls = false } = {}) =>
+  [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    ...(calls ? ["media-src 'self' https://sdk.twilio.com"] : []),
+    `connect-src 'self'${supabase}${calls ? ` ${TWILIO_CONNECT}` : ""}`,
+    "frame-src 'self' blob:",
+    "worker-src 'self' blob:",
+    `object-src ${objects}`,
+    "base-uri 'self'",
+    "form-action 'self'",
+    `frame-ancestors ${ancestors}`,
+  ].join("; ");
+
+afterEach(() => vi.unstubAllEnvs());
+
+test("the app's pages and the sign-in pages: the nonce, no inline script, forms to the app only, the dialer's hosts, never framed", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+  for (const path of ["/", "/hq", "/clients/1/contacts", "/login", "/mfa", "/mfa/enroll", "/set-password", "/no-such-page", "/u/tok", "/r/tok"]) {
+    expect(cspFor(path, "abc123=="), path).toBe(policy("abc123==", "'none'", { calls: true }));
+  }
+  const app = cspFor("/hq", "n1")!;
+  expect(app.split("; ").find((d) => d.startsWith("script-src"))).not.toContain("'unsafe-inline'");
+  expect(app).not.toContain("'unsafe-eval'"); // a production build never allows eval
+});
+
+test("the public link pages get the same nonce, without the dialer's hosts; the document link allows its PDF plugin; a calendar's page may be framed", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+  for (const path of ["/p/tok", "/s/tok", "/s/tok/sign", "/i/tok", "/e/tok", "/e/tok/answer", "/c/tok", "/partners/abc/sign-in", "/apply/northside", "/b/t/tok", "/b/confirm/tok", "/b/pay/tok", "/b/northside/diagnostic-visit/extra"]) {
+    expect(cspFor(path, "n"), path).toBe(policy("n", "'none'"));
+  }
+  for (const path of ["/d/tok", "/d/tok/files/12"]) expect(cspFor(path, "n"), path).toBe(policy("n", "'none'", { objects: "'self' blob:" }));
+  // Task R5b-3 and R5c-1: a calendar's own booking page and a group's page, never a token page
+  for (const path of ["/b/northside/diagnostic-visit", "/b/northside/g/book-with-us", "/b/tt/x", "/b/cancelled/x"]) expect(cspFor(path, "n"), path).toBe(policy("n", "*"));
+  for (const path of ["/b/t/tok", "/b/cancel/tok", "/b/reschedule/tok", "/b/pay/tok", "/b/confirm/tok"]) expect(cspFor(path, "n"), path).toContain("frame-ancestors 'none'");
+});
+
+test("the signer's PDF keeps the config's own policy (framed by the signer page), so the proxy sets none there", () => {
+  expect(cspFor("/s/tok/document", "n")).toBeNull();
+});
+
+test("next dev allows eval for React's dev tools, and fetches may go to Supabase's own address and its Realtime socket", () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:56321/");
+  expect(cspFor("/hq", "n")).toBe(policy("n", "'none'", { dev: true, supabase: " http://127.0.0.1:56321 ws://127.0.0.1:56321", calls: true }));
+});
+
+test("a hosted Supabase gets its secure Realtime socket", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://abc.supabase.co");
+  expect(cspFor("/hq", "n")).toContain("connect-src 'self' https://abc.supabase.co wss://abc.supabase.co wss://voice-js.roaming.twilio.com ");
+});
+
+test("the /api routes the proxy runs on keep the config's own policy (they answer data, never a page)", () => {
+  for (const path of ["/api/shell", "/api/oauth/google/callback"]) expect(cspFor(path, "n"), path).toBeNull();
+});

@@ -1,10 +1,12 @@
 import { readdirSync } from "node:fs";
 import { expect, test } from "vitest";
-import { config } from "@/proxy";
+import { config, NO_SESSION } from "@/proxy";
 
-// Approximates how Next applies the matcher: the pattern must match the whole path.
+// Approximates how Next applies the matcher: the pattern must match the whole path. Task QF-4 (QA-2 SL1): the proxy runs on every page now,
+// so each gets its own script nonce; the session check runs on all but the NO_SESSION pages (the sign-in pages and the public links).
 const matcher = new RegExp(`^${config.matcher[0]}$`);
-const gated = (path: string) => matcher.test(path);
+const proxied = (path: string) => matcher.test(path);
+const gated = (path: string) => proxied(path) && !NO_SESSION.test(path);
 
 test.each([
   "/",
@@ -57,16 +59,45 @@ test.each([
   "/api/worker",
   "/api/worker/run",
   "/api/vault/dispose", // the disposal job's endpoint: pg_cron calls it with the worker secret
-  "/login",
-  "/mfa",
-  "/mfa/enroll",
-  "/auth/confirm",
   "/_next/static/x.js",
   "/_next/image",
   "/favicon.ico",
   "/manifest.webmanifest", // the install manifest (Task 90): fetched without cookies
   "/logo.png",
   "/images/hero.webp",
+  "/pay/tok", // the customer's pay page: the signed token is the only check, and it asks for the hosted page at click time (Task 41)
+  "/pay",
+  "/api/engine", // the engine tick: pg_cron calls it with the worker secret
+  "/api/audit-worker", // the audit worker: pg_cron calls it with the worker secret (Audit Task 7)
+  "/api/outreach-worker", // the outreach worker: pg_cron calls it with the worker secret (Task R6a-2)
+  "/api/statement-worker", // the statement worker: pg_cron calls it with the worker secret (Task F1-3b)
+  "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
+  "/api/hooks/twilio/status",
+  "/api/hooks/twilio/voice/out",
+  "/api/hooks/twilio/transcript",
+  // an /api address with no route (Task 92-13, C137): the catch-all answers 404 JSON, never a redirect to /login
+  "/api/nope",
+  "/api/hooks/stripe-old-path-that-does-not-exist",
+  "/api/workers",
+  "/api/engines",
+  "/api/hooksx",
+  "/api/errorsx",
+  "/api/errors/x",
+  "/api/vault/other",
+  "/api/shellx",
+  "/api/shell/x",
+  "/api/oauth/other",
+  "/api/oauth/google/callbackx",
+])("%s skips the proxy", (path) => {
+  expect(proxied(path)).toBe(false);
+});
+
+// Task QF-4: the sign-in pages and the public links pass the proxy for their nonce, but it never checks or refreshes a session there
+test.each([
+  "/login",
+  "/mfa",
+  "/mfa/enroll",
+  "/auth/confirm",
   "/p/abc", // a proposal link and its view action run as anon, with no session
   "/p",
   "/d/tok", // a document link and its routes run with no session (the service role, through the token)
@@ -81,16 +112,6 @@ test.each([
   "/e/tok", // the customer's estimate and its answer route run with no session (the service role, through the token; Task 36)
   "/e/tok/answer",
   "/e",
-  "/pay/tok", // the customer's pay page: the signed token is the only check, and it asks for the hosted page at click time (Task 41)
-  "/pay",
-  "/api/engine", // the engine tick: pg_cron calls it with the worker secret
-  "/api/audit-worker", // the audit worker: pg_cron calls it with the worker secret (Audit Task 7)
-  "/api/outreach-worker", // the outreach worker: pg_cron calls it with the worker secret (Task R6a-2)
-  "/api/statement-worker", // the statement worker: pg_cron calls it with the worker secret (Task F1-3b)
-  "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
-  "/api/hooks/twilio/status",
-  "/api/hooks/twilio/voice/out",
-  "/api/hooks/twilio/transcript",
   "/u/tok", // unsubscribe and review links: the signed token is the only check
   "/r/tok",
   "/c/tok", // a connect invite link, its start and the providers' callbacks: the token or the invite's state is the only check (Task 69)
@@ -106,20 +127,8 @@ test.each([
   "/apply",
   "/d/tok/answers", // the portal's routes (Task F1-2a), as every /d/ route
   "/d/tok/new-link",
-  // an /api address with no route (Task 92-13, C137): the catch-all answers 404 JSON, never a redirect to /login
-  "/api/nope",
-  "/api/hooks/stripe-old-path-that-does-not-exist",
-  "/api/workers",
-  "/api/engines",
-  "/api/hooksx",
-  "/api/errorsx",
-  "/api/errors/x",
-  "/api/vault/other",
-  "/api/shellx",
-  "/api/shell/x",
-  "/api/oauth/other",
-  "/api/oauth/google/callbackx",
-])("%s skips the proxy", (path) => {
+])("%s gets the nonce with no session check", (path) => {
+  expect(proxied(path)).toBe(true);
   expect(gated(path)).toBe(false);
 });
 

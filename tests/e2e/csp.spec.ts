@@ -1,7 +1,7 @@
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { APP_URL } from "./app-url";
-import { loginWithMfa, owner } from "./helpers";
+import { localQuery, loginWithMfa, owner } from "./helpers";
 import { createClientAsAdmin, createPackClient, deleteClientsNamed, seedDesignData, seedSigningRequest } from "./users";
 
 // Task 92-2 (C09, C10): every page carries the Content-Security-Policy and is never framed by another site, and no page breaks the policy.
@@ -24,13 +24,11 @@ async function watch(context: BrowserContext) {
   });
 }
 
-// A refused eval is set aside: next dev allows it (React's dev tools), and in a production build (go-live §6 runs this spec once against
-// `next start`) the only one is zod's start-up check, a `new Function("")` in a try, after which zod uses its plain parsers (fix round 1).
-const ZOD_PROBE = /^script-src eval$|Refused to evaluate a string as JavaScript/;
-
+// Every refusal counts (Task QF-4, QA-2 SC10): zod's start-up eval check, the one refusal a production build used to log, no longer runs (the
+// browser's first script makes zod jitless). go-live §6 runs this spec against `next start` in Chromium, Firefox and WebKit.
 async function violations(page: Page, logged: string[]): Promise<string[]> {
   const seen = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []).catch(() => []);
-  return [...seen, ...logged.splice(0)].filter((v) => !ZOD_PROBE.test(v));
+  return [...seen, ...logged.splice(0)];
 }
 
 const shape = (url: URL) =>
@@ -40,14 +38,39 @@ test.afterAll(async () => {
   for (const name of CLIENTS) await deleteClientsNamed(name);
 });
 
-test("the app's pages send the policy and the no-framing header", async ({ request }) => {
-  const login = await request.get("/login");
-  const csp = login.headers()["content-security-policy"]!;
-  expect(csp).toContain("default-src 'self'");
-  expect(csp).toContain("script-src 'self' 'unsafe-inline'");
-  expect(csp).toContain("object-src 'none'");
-  expect(csp).toContain("frame-ancestors 'none'");
-  expect(login.headers()["x-frame-options"]).toBe("DENY");
+// Task QF-4 (QA-2 SL1, SL6): scripts run only with the nonce the proxy made for that answer (a fresh one each time, the same one on every
+// script tag of the page); never an inline script without it; forms go to the app only; the browser never guesses a type and another site
+// learns the origin only.
+test("the app's pages send the policy with a fresh nonce, the no-framing header, nosniff and the referrer policy", async ({ request }) => {
+  const nonces: string[] = [];
+  for (const path of ["/login", "/login", "/mfa"]) {
+    const answer = await request.get(path, { maxRedirects: 0 });
+    const csp = answer.headers()["content-security-policy"]!;
+    expect(csp).toContain("default-src 'self'");
+    const scripts = csp.split("; ").find((d) => d.startsWith("script-src "))!;
+    const nonce = /^script-src 'self' 'nonce-([A-Za-z0-9+/=]{22,})' 'strict-dynamic'/.exec(scripts)?.[1];
+    expect(nonce, path).toBeDefined();
+    expect(scripts).not.toContain("'unsafe-inline'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("form-action 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(answer.headers()["x-frame-options"]).toBe("DENY");
+    expect(answer.headers()["x-content-type-options"]).toBe("nosniff");
+    expect(answer.headers()["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+    if (answer.status() === 200) {
+      const html = await answer.text();
+      const tags = html.match(/<script\b[^>]*>/g) ?? [];
+      expect(tags.length, path).toBeGreaterThan(0);
+      for (const tag of tags) expect(tag, path).toContain(`nonce="${nonce}"`);
+    }
+    nonces.push(nonce!);
+  }
+  expect(new Set(nonces).size).toBe(nonces.length);
+  // a route answers data: the config's own strict policy and the same two headers
+  const api = await request.get("/api/nope");
+  expect(api.headers()["content-security-policy"]).toBe("default-src 'none'; frame-ancestors 'none'");
+  expect(api.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(api.headers()["referrer-policy"]).toBe("strict-origin-when-cross-origin");
 });
 
 test("no page the owner can reach by a link breaks the policy", async ({ browser }) => {
@@ -119,4 +142,62 @@ test("the sign-in page and a signer's link page, with its framed PDF, break noth
   await page.waitForTimeout(500);
   expect(await violations(page, logged)).toEqual([]);
   await context.close();
+});
+
+// Task QF-4 (QA-2 SL1): the main flows break nothing, each page with its own nonce: sign-in and the second factor, HQ, a client's pages, the
+// funding deal page, a public booking page and its pay link, the online application, and the customer's pay page (its own policy). go-live
+// §6 runs this spec against `next start` in Chromium, Firefox and WebKit, where a blocked script or eval would show.
+test("the main flows break nothing: sign-in, MFA, HQ, a client, the funding deal page, booking, apply and pay", async ({ browser }) => {
+  test.setTimeout(5 * 60_000);
+  const name = `${CLIENT} Flows`;
+  await deleteClientsNamed(name);
+  const funding = await createPackClient(owner(), name, "funding");
+  try {
+    const sql = <T>(text: string) => localQuery<T>(text);
+    const slug = `e2e-csp-flows-${funding}`;
+    sql(`update public.clients set booking_slug = '${slug}' where id = ${funding} returning id`);
+    const ownerId = sql<{ id: string }>(`select id::text as id from auth.users where email = '${owner().email}'`)[0]!.id;
+    const deal = sql<{ id: number }>(
+      `insert into public.opportunities (client_id, pipeline_id, stage_id, name)
+       select s.client_id, s.pipeline_id, s.id, 'CSP flow deal' from public.pipeline_stages s join public.pipelines p on p.id = s.pipeline_id
+       where s.client_id = ${funding} order by p.position, s.position limit 1 returning id`,
+    )[0]!.id;
+    const schedule = sql<{ id: number }>(`insert into public.availability_schedules (client_id, owner_user_id, name, timezone) values (${funding}, '${ownerId}', 'Week', 'America/Chicago') returning id`)[0]!.id;
+    sql(`insert into public.availability_rules (client_id, schedule_id, weekday, opens, closes) select ${funding}, ${schedule}, d, '08:00', '18:00' from generate_series(0, 6) d returning id`);
+    const calendar = sql<{ id: number }>(
+      `insert into public.calendars (client_id, name, slug, type, owner_user_id, duration_min, slot_interval_min, min_notice_min, max_days_ahead, location_kind)
+       values (${funding}, 'Funding call', 'funding-call', 'personal', '${ownerId}', 30, 30, 0, 30, 'phone') returning id`,
+    )[0]!.id;
+    sql(`insert into public.calendar_members (client_id, calendar_id, user_id, schedule_id) values (${funding}, ${calendar}, '${ownerId}', ${schedule}) returning calendar_id`);
+
+    const context = await browser.newContext();
+    await watch(context);
+    const page = await context.newPage();
+    const logged: string[] = [];
+    page.on("console", (message) => {
+      if (/Content[ -]Security[ -]Policy|eval/i.test(message.text())) logged.push(message.text());
+    });
+    const broken: string[] = [];
+    const check = async (where: string) => {
+      await page.waitForTimeout(500);
+      for (const v of await violations(page, logged)) broken.push(`${where}: ${v}`);
+    };
+    // the public pages, signed out
+    for (const path of [`/b/${slug}/funding-call`, `/b/pay/${"Z".repeat(43)}`, `/apply/${slug}`, `/pay/${"Z".repeat(20)}.${"Z".repeat(43)}`]) {
+      await page.goto(path);
+      await check(path);
+    }
+    // sign-in and the second factor, then HQ, the client and its funding deal page
+    await loginWithMfa(page);
+    await check("sign-in and MFA");
+    for (const path of ["/hq", `/clients/${funding}`, `/clients/${funding}/contacts`, `/clients/${funding}/pipelines`, `/clients/${funding}/opportunities/${deal}`]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+      await check(path);
+    }
+    expect(broken).toEqual([]);
+    await context.close();
+  } finally {
+    await deleteClientsNamed(name);
+  }
 });
