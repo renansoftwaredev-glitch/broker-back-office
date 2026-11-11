@@ -155,13 +155,14 @@ const REFUSALS: Record<string, string> = {
   NO_ACCESS: "You cannot open this item.",
   DISPOSED: "This item was disposed of under the retention schedule.",
   PENDING: "This file has not finished uploading.",
+  TOO_MANY: "Too many tries did not open. Try again in an hour.", // QF-3 SA3: past 20 refused opens in an hour, none is logged
 };
 
 type OpenResult = { url: string; key: string; file_name: string; class: VaultClass } | { value: string } | { stepUp: true };
 
 // Opens a document (a signed URL and its data key; the browser fetches and unseals it) or a value (unsealed here). The database refuses
-// without the vault power, a reason or MFA verified in the last 5 minutes, and logs the attempt first. STEP_UP asks the browser for a
-// fresh code, after which it calls this again.
+// without the vault power, a reason or an authenticator code in this sign-in (C490: once per sign-in), and logs the attempt first. STEP_UP
+// asks the browser for a code, after which it calls this again.
 export async function openVaultItem(input: {
   kind: "document" | "value";
   id: number;

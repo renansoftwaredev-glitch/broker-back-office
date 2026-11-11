@@ -19,13 +19,17 @@ export type SafePost = (url: string, body: string, headers: Record<string, strin
 // IANA special-purpose ranges a webhook may never reach: "this network", private, CGNAT, loopback, link-local (cloud metadata), IETF
 // protocol assignments, documentation, benchmarking, multicast, reserved and broadcast; IPv6 unspecified, loopback and IPv4-compatible
 // (::/96), discard, documentation, NAT64 (the well-known prefix and RFC 8215's local one), 6to4 (it carries an IPv4 address of any kind),
-// unique local, link-local and multicast.
+// unique local, link-local and multicast. QF-3 SI4: also the transition ranges Teredo (2001::/32), IPv4-translated (SIIT, ::ffff:0:0:0/96),
+// the deprecated site-local fec0::/10 and the 6to4 relay anycast 192.88.99.0/24.
 const BLOCKED = new BlockList();
 const V4: [string, number][] = [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
-  ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+  ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
 ];
-const V6: [string, number][] = [["::", 96], ["100::", 64], ["2001:db8::", 32], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]];
+const V6: [string, number][] = [
+  ["::", 96], ["::ffff:0:0:0", 96], ["100::", 64], ["2001::", 32], ["2001:db8::", 32], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2002::", 16], ["fc00::", 7],
+  ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+];
 for (const [network, prefix] of V4) BLOCKED.addSubnet(network, prefix, "ipv4");
 for (const [network, prefix] of V6) BLOCKED.addSubnet(network, prefix, "ipv6");
 

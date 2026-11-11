@@ -11,7 +11,7 @@ export const maxDuration = 60; // reading and unsealing up to 10 MB, as the sign
 // A template's PDF for the field editor (engine Task 85b, I25): GET /clients/<client>/documents/templates/<template>/pdf, behind the proxy's
 // session and MFA check; "new" with ?document=<id> is a contract chosen for a template not saved yet (or a saved one's new document). Owners
 // and admins only (client_powers, with the member's own session). vault_open, also with their session, checks the vault power and an MFA
-// code from the last 5 minutes (else 401: the page asks for a fresh code) and logs the open for the reason "review"; only then is the sealed
+// code in this sign-in (C490; else 401: the page asks for one) and logs the open for the reason "review"; only then is the sealed
 // file read from Storage with the service role and unsealed. A saved template's file is hashed again against the hash kept when it was
 // saved: one that changed is refused in words (409). The browser draws its pages (pdf.js, canvas only); the server never renders it (I24).
 // Logs hold codes and ids only.
@@ -23,6 +23,7 @@ const REFUSED: Record<string, [number, string]> = {
   STEP_UP: [401, "Enter a code from your authenticator app to open the document."],
   DISPOSED: [410, "This file was disposed of under the retention schedule."],
   PENDING: [409, "This file has not finished saving."],
+  TOO_MANY: [429, "Too many tries did not open. Try again in an hour."], // QF-3 SA3
 };
 type Opened = { ok: false; code: string } | { ok: true; storage_path: string; wrapped_key: string; kek_version: string };
 

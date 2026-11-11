@@ -6,15 +6,17 @@ import { ClientChecklist, type ClientOption } from "@/components/client-checklis
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { inviteMember } from "@/lib/actions/team";
+import { type InviteResult, inviteMember } from "@/lib/actions/team";
 import type { Role } from "@/lib/team/roles";
 
 export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", admin: "Admin", staff: "Staff" };
 
-// What an invite did, in words: memberId null means the address was already on the team (an invite again).
-export function inviteMessage(email: string, { memberId, emailSent }: { memberId: number | null; emailSent: boolean }) {
-  if (memberId !== null) return emailSent ? `Invite sent to ${email}.` : `${email} was added. Tell them they can sign in with their existing password.`;
-  return emailSent ? `Invite sent again to ${email}.` : `${email} is already on the team.`;
+// What an invite did, in words. QF-3 SA1: the same words for every invite that goes through, whether the address is new, has an account
+// or belongs to another agency, so an invite never tells whether an account exists.
+export function inviteMessage(email: string, { outcome }: InviteResult) {
+  if (outcome === "again") return `Invite sent again to ${email}.`;
+  if (outcome === "member") return `${email} is already on the team.`;
+  return `${email} is invited. Someone new gets an email to set a password. Someone with an account signs in with it.`;
 }
 
 // Adding a person in one form: their email, their role and, for staff, the clients they can see. Staff is the default (the least access);

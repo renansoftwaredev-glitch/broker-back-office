@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button";
 import { codeErrorMessage, noAnswer } from "@/lib/auth/messages";
 import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 
-// A fresh authenticator code before a vault item opens (spec §6: MFA verified in the last 5 minutes). The browser verifies it and stores
-// the new session in the cookies, so the server call that follows carries a token whose MFA time is now.
+// An authenticator code before a vault item opens, when the sign-in has none (spec §6; C490, EN779: once per sign-in session, no
+// 5-minute window). The browser verifies it and stores the new session in the cookies, so the server call that follows carries it.
 export function StepUp({ onVerified, onCancel }: { onVerified: () => void; onCancel: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

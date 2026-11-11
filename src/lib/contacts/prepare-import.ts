@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stripBidi } from "@/lib/bidi";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
@@ -41,7 +42,8 @@ export const MAX_TAGS = 50; // the same number as in import_contacts (a contact 
 /** The warning for tags import_contacts (or the GHL import) did not add because the contact already has MAX_TAGS. Names no tag. */
 export const tagsNotAdded = (count: number) => `tags: ${count} ${count === 1 ? "tag" : "tags"} not added, a contact keeps at most ${MAX_TAGS}`;
 
-const clean = (value: string | null | undefined) => value?.trim() || null;
+// QF-3 SI2: direction controls out first (a name can never draw as another), then trimmed; blank is null
+const clean = (value: string | null | undefined) => (value ? stripBidi(value).trim() : "") || null;
 
 const YES_NO = new Map([["true", true], ["yes", true], ["false", false], ["no", false]]);
 

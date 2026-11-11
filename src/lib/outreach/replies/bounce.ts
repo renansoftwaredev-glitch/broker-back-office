@@ -13,6 +13,7 @@
 // sending limit only, never a security or sign-in notice.
 // Fix round 2 (Ruling EN470 Z8): a top-level delivery-report header is a DSN even without an inline report part; without a report, the last
 // status in the notice decides; Microsoft 365's 5.4.1 "Recipient address rejected" is hard.
+import { htmlToText } from "@/lib/html-text";
 
 export type GmailPart = { mimeType?: string; filename?: string; headers?: { name: string; value: string }[]; body?: { data?: string; size?: number }; parts?: GmailPart[] };
 export type GmailMessage = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; payload?: GmailPart };
@@ -32,15 +33,8 @@ export type Mail = {
 };
 
 const decode = (data: string | undefined) => (data ? Buffer.from(data, "base64url").toString("utf8") : "");
-const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'" };
-const fromHtml = (html: string) =>
-  html
-    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&(nbsp|amp|lt|gt|quot|#39|apos);/g, (_, name: string) => ENTITIES[name]!)
-    .replace(/[ \t]+\n/g, "\n")
-    .trim();
+// QF-3 SI1: the shared linear pass (anyone who replies to an outreach email chooses this HTML)
+const fromHtml = (html: string) => htmlToText(html).replace(/[ \t]+\n/g, "\n").trim();
 /** The address in a From header ("Dee Cole <Dee@x.example>" or a bare address), lower case; null when there is none. */
 const addressOf = (from: string | undefined) => {
   const address = (/<([^<>\s]+@[^<>\s]+)>/.exec(from ?? "")?.[1] ?? /[^\s<>"]+@[^\s<>"]+/.exec(from ?? "")?.[0])?.toLowerCase();

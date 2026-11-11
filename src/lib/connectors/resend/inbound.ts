@@ -10,6 +10,7 @@ import { z } from "zod";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Json } from "@/lib/database.types";
+import { htmlToText } from "@/lib/html-text";
 import { replyText } from "@/lib/outreach/replies/labels";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { replyDomainOf } from "./spec";
@@ -24,8 +25,8 @@ const text = (value: unknown) => (typeof value === "string" ? value : null);
 
 export type Received = { from: string; first: string | null; last: string | null; subject: string | null; body: string; automatic: boolean; verified: boolean };
 
-// ponytail: a plain HTML-to-text pass (scripts, styles and the head out, a line per block or break, five entities); a mail with only an
-// HTML part is rare from a person's reply. Use a parser if HTML-only replies read badly.
+// ponytail: a plain HTML-to-text pass (htmlToText: linear time, QF-3 SI1); a mail with only an HTML part is rare from a person's reply.
+// Use a parser if HTML-only replies read badly.
 function htmlText(html: string): string {
   let page = html;
   const uri = /^data:([^,]*),/i.exec(page);
@@ -37,17 +38,7 @@ function htmlText(html: string): string {
       return "";
     }
   }
-  return page
-    .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&");
+  return htmlToText(page);
 }
 
 // The display name of a From header ("Ana Lopez" <ana@example.test>), first word and the rest; none when it is only the address.

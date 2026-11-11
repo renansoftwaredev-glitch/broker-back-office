@@ -12,7 +12,7 @@ export const maxDuration = 60; // reading and unsealing up to 10 MB, as the sign
 // The signed copy for staff (engine Task 84b, Ruling EN149): GET /clients/<client>/documents/<request>/signed, behind the proxy's session and
 // MFA check. The request is read with the member's own session (row-level security), so a client they do not reach, or a request not signed
 // yet, is 404. Then vault_open, also with their session, decides and logs the open first: owners, admins and staff with the vault grant,
-// with MFA verified in the last 5 minutes (else 401, and the page asks for a fresh code), for the reason "review". Only then is the sealed
+// with an authenticator code in this sign-in (C490; else 401, and the page asks for one), for the reason "review". Only then is the sealed
 // file read from Storage with the service role, unsealed and hashed again: a copy that no longer matches the hash stored at signing is
 // refused in words (409), recorded on the signer and audited (signing.tamper_detected). Logs hold codes and ids only.
 const ID = /^[1-9][0-9]{0,17}$/;
@@ -23,6 +23,7 @@ const REFUSED: Record<string, [number, string]> = {
   STEP_UP: [401, "Enter a code from your authenticator app to open the signed copy."],
   DISPOSED: [410, "This file was disposed of under the retention schedule."],
   PENDING: [409, "This file has not finished saving."],
+  TOO_MANY: [429, "Too many tries did not open. Try again in an hour."], // QF-3 SA3
 };
 type Opened = { ok: false; code: string } | { ok: true; storage_path: string; wrapped_key: string; kek_version: string };
 

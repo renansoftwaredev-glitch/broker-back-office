@@ -1,4 +1,5 @@
 import { ActionError } from "@/lib/actions/result";
+import { readCapped } from "@/lib/read-capped";
 import { readShell, shellRequest } from "@/lib/shell-reads";
 
 // The app shell's reads (Task 96, src/lib/shell-reads.ts): the sidebar's count on Workflows and the find-anything palette. Behind the proxy's
@@ -10,8 +11,8 @@ const answer = (body: unknown, status = 200) => Response.json(body, { status, he
 export async function POST(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin || !URL.canParse(origin) || new URL(origin).host !== new URL(request.url).host) return answer({ error: "Not allowed." }, 403);
-  const raw = await request.text();
-  if (raw.length > MAX_BODY) return answer({ error: "Too long." }, 413);
+  const raw = await readCapped(request, MAX_BODY); // QF-3 SI7: never read past the cap
+  if (raw === null) return answer({ error: "Too long." }, 413);
   let body: unknown;
   try {
     body = JSON.parse(raw);

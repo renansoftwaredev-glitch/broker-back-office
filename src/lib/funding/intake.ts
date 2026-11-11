@@ -5,6 +5,7 @@
 // safe for the browser: the lists are copies of the funding pack's options (packs/overlays/funding.json; tests/unit/funding/intake.test.ts
 // holds them equal).
 import { z } from "zod";
+import { stripBidi } from "@/lib/bidi"; // import-free too
 import { normalizePhone } from "@/lib/contacts/phone";
 import { fold } from "@/lib/fold"; // import-free: the browser code gets no module registry (C449)
 import { findSensitive } from "./sensitive";
@@ -40,9 +41,11 @@ export const INTAKE_WORDS = {
 } as const;
 export const intakeFormText = (): string => [INTAKE_FORM_VERSION, ...Object.values(INTAKE_WORDS)].join("\n");
 
+// QF-3 SI2: direction controls are taken out first (a typed name can never draw as another)
 const clean = (max: number) =>
   z
     .string()
+    .overwrite(stripBidi)
     .trim()
     .max(max, `Use ${max.toLocaleString("en-US")} characters or fewer`)
     .refine((t) => findSensitive(fold(t)) === null, "Keep identity and card numbers out of this field");

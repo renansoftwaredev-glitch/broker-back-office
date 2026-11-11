@@ -1,6 +1,7 @@
 // Shared plumbing for the CRM server actions. Not a "use server" file: a server-action file may only export
 // async functions, and none of this is callable from the browser.
 import { z } from "zod";
+import { stripBidi } from "@/lib/bidi";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { Database, Json } from "@/lib/database.types";
 import { mergeCustom, validateCustom } from "@/lib/fields/validate";
@@ -438,9 +439,9 @@ export const idOnly = z.object({ id: recordId() });
 export const requiredText = (message: string, max = 200) =>
   z.string().trim().min(1, message).max(max, `Use ${max} characters or fewer`);
 
-// Blank becomes null, so a form can clear a column.
+// Blank becomes null, so a form can clear a column. QF-3 SI2: direction controls are taken out first, so a name can never draw as another.
 export const blankText = (max: number) =>
-  z.string().trim().max(max, `Use ${max} characters or fewer`).transform((v) => v || null);
+  z.string().overwrite(stripBidi).trim().max(max, `Use ${max} characters or fewer`).transform((v) => v || null);
 export const optionalText = (max = 200) => blankText(max).nullish();
 
 export const phone = z

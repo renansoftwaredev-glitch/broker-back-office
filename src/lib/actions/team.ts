@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { createAdminSupabase } from "@/lib/supabase/admin";
-import { inviteToAgency, type Role } from "@/lib/team/users";
+import { InviteError, inviteToAgency, type Role } from "@/lib/team/users";
 import { attempt, begin, dbFailure, fail, recordId, requireAgencyAdmin } from "./common";
 import type { ActionResult } from "./result";
 
@@ -42,12 +42,15 @@ function teamFailure(error: unknown, what: string, wanted?: Role) {
   return dbFailure({ code }, what);
 }
 
+/** What an invite did, for its words (inviteMessage): "invited" for every invite that goes through, "again" for an invite sent again to
+ *  someone who never accepted, "member" for someone already on the team (both already in the inviter's own table). */
+export type InviteResult = { outcome: "invited" | "again" | "member" };
+
 // Adds someone to the caller's agency (A19): staff with the clients they can see, owners and admins with none (they reach every client).
 // An account that already exists is added without an email; one that never accepted is invited again. A failed email keeps the member
-// and says why, so "Invite again" can resend it.
-export async function inviteMember(
-  input: z.input<typeof inviteSchema>,
-): Promise<ActionResult<{ memberId: number | null; emailSent: boolean }>> {
+// and says why, so "Invite again" can resend it. QF-3 SA1: someone who belongs to another agency is refused by add_agency_member
+// (CR041) and nothing is added; the inviter gets the same answer as for any invite, so an invite never tells whether an account exists.
+export async function inviteMember(input: z.input<typeof inviteSchema>): Promise<ActionResult<InviteResult>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(inviteSchema, input);
     const { agencyId } = await requireAgencyAdmin(supabase, userId);
@@ -61,10 +64,11 @@ export async function inviteMember(
         actor: userId,
       });
     } catch (error) {
+      if (error instanceof InviteError && error.code === "CR041") return { ok: true, data: { outcome: "invited" } };
       throw teamFailure(error, "invite the member");
     }
     if (outcome.emailError) return { ok: false, error: EMAIL_MESSAGES[outcome.emailError] ?? EMAIL_FAILED };
-    return { ok: true, data: { memberId: outcome.memberId, emailSent: outcome.emailSent } };
+    return { ok: true, data: { outcome: outcome.memberId !== null ? "invited" : outcome.emailSent ? "again" : "member" } };
   });
 }
 

@@ -196,7 +196,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                     {formerPerson
                       ? `Needs a new W-9: the one on file is from ${contact?.email ?? "an earlier person"}, not ${person?.email}.`
                       : tin
-                        ? "On file. Opening it needs a reason and a fresh code, and is logged."
+                        ? "On file. Opening it needs a reason and is logged."
                         : requests.find((r) => r.id === partner.w9_request_id)?.status === "signed"
                           ? "Not given yet. Send a new W-9: the partner types it in their portal while the W-9 waits to be signed."
                           : "Not given yet. The partner types it in their portal once the W-9 is sent."}

@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { cache } from "react";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
+import { stripBidi } from "@/lib/bidi";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import { writeNow } from "@/lib/automation/google-writes";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
@@ -241,17 +242,19 @@ const consentSha = (words: { title: string; detail: string }) => createHash("sha
 // ---------------------------------------------------------------- booking
 
 const link = { client: z.string().max(60).regex(SLUG), calendar: z.string().max(60).regex(SLUG) };
-const answer = z.union([z.string().trim().max(200), z.array(z.string().max(200)).max(20)]);
+// QF-3 SI2: the booker's own words lose their direction controls (a typed name can never draw as another)
+const typed = (max: number, message?: string) => z.string().overwrite(stripBidi).trim().max(max, message);
+const answer = z.union([typed(200), z.array(z.string().overwrite(stripBidi).max(200)).max(20)]);
 export const bookSchema = z.object({
   ...link,
   startsAt: z.iso.datetime({ offset: true, error: "Choose a time" }),
   timeZone: z.string().refine(isZone, "Choose a time zone"),
-  name: z.string().trim().min(1, "Enter your name").max(200, "Use 200 characters or fewer"),
+  name: typed(200, "Use 200 characters or fewer").min(1, "Enter your name"),
   phone: z.string().trim().max(40).transform((v, ctx) => normalizePhone(v) ?? (ctx.addIssue({ code: "custom", message: "Enter a mobile number we can reach" }), z.NEVER)),
   email: z.string().trim().max(254).pipe(z.email("Enter an email address")),
-  address: z.string().trim().max(300, "Use 300 characters or fewer").default(""),
+  address: typed(300, "Use 300 characters or fewer").default(""),
   answers: z.record(z.string().max(60), answer).default({}),
-  notes: z.string().trim().max(1000, "Use 1,000 characters or fewer").default(""),
+  notes: typed(1000, "Use 1,000 characters or fewer").default(""),
   reminders: z.boolean().default(false),
   offers: z.boolean().default(false),
   stamp: z.string().max(100),
@@ -461,7 +464,7 @@ export const leadSchema = z.object({
   ...link,
   stamp: z.string().max(100),
   trap: z.string().max(200).default(""),
-  name: z.string().trim().max(200).default(""),
+  name: typed(200).default(""),
   phone: z.string().trim().max(40).default(""),
   email: z.string().trim().max(254).default(""),
 });

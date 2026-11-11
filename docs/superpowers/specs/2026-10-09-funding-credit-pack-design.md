@@ -181,6 +181,12 @@ Offers hold amount, net disbursed, total repayment, term, payment amount and fre
 
 **Opening.** `vault_open(item, reason)` (security definer) checks the role or grant (§3), the partner's deal for a partner, MFA verified within the last 5 minutes [A] from the session's `amr` claim (verify in the Supabase docs first), and a reason code (Review, Submission to <lender>, Client request, Other with text). It writes `vault_access_log` before returning anything (CD §11.2 V3, V5). The log is append-only for everyone: who, what, action (view, download, reveal, upload, replace, dispose, failed attempt), reason and time. More than 20 opens an hour by one user [A] raises a Funding HQ flag (V5).
 
+> **Note 2026-11-11 (C490, ruling EN779; QF-3).** Renan chose "until I log out": a vault open needs the authenticator code once per
+> sign-in session, not a code from the last 5 minutes. `private.mfa_fresh()` now asks for aal2 and a TOTP entry in the token's `amr`, with
+> no time window, and a live session (QF-3 SA2: a signed-out token opens nothing). Every open is still logged with the person, the
+> reason and the time. QF-3 SA3 also changed what is logged: someone who does not reach the item's client gets NO_ACCESS with no log
+> row, and past 20 refused opens in an hour one user's refusals answer TOO_MANY without a row.
+
 **Retention and disposal** (CD §8.1, §11.2 V6):
 
 | Class | Kept until | Basis |

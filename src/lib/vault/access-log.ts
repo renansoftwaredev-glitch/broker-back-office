@@ -53,7 +53,7 @@ const ACTIONS: Record<string, string> = {
 };
 const REFUSALS: Record<string, string> = {
   NO_ACCESS: "no vault access",
-  STEP_UP: "a fresh sign-in code was needed",
+  STEP_UP: "the authenticator code was needed", // C490 (EN779): once per sign-in, not within 5 minutes
   REASON: "the reason was missing or not accepted",
   DISPOSED: "already disposed of",
   PENDING: "the upload had not finished",

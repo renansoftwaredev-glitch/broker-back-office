@@ -5056,6 +5056,9 @@ isOneToOne: false
 "client_module_on":
 { Args: { "p_client_id": number,"p_module": string }; Returns: boolean
                            },
+"client_pack_mark":
+{ Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: undefined
+                           },
 "client_plan_set":
 { Args: { "p_addons": (string)[],"p_ai_tier": string,"p_client_id": number,"p_plan_key": string,"p_use_plan_fee": boolean }; Returns: boolean
                            },

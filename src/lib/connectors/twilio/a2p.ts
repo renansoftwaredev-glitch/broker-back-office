@@ -6,6 +6,7 @@ import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import { safeGet } from "@/lib/automation/net";
 import { testBase } from "@/lib/connectors/test-override";
+import { htmlToText } from "@/lib/html-text";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import {
   A2P_STATUS_LABELS,
@@ -26,15 +27,9 @@ export { A2P_STEP_MODES };
 
 const MAX_BYTES = 65_536;
 
-/** A page's words: scripts, styles and tags out, the common entities read. */
+/** A page's words: scripts, styles and tags out, the common entities read (htmlToText, linear time: QF-3 SI1). */
 export function pageText(html: string): string {
-  return html
-    .replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&(#39|apos|rsquo|lsquo);/gi, "'")
-    .replace(/&(quot|ldquo|rdquo);/gi, '"')
+  return htmlToText(html, { drop: ["script", "style", "noscript"], tag: " " })
     .replace(/\s+/g, " ")
     .trim();
 }
