@@ -690,12 +690,14 @@ async function portalToken(db: Db, clientId: number, linkId: number, label: stri
 
 // The superuser's query on the local stack (`supabase db query --local`, as the e2e fixtures run theirs; the checks above already proved the
 // stack is local). Only for rows no API role may write, which the app writes only from its reader's worker: the statement reads.
-function localSql<T>(query: string): T[] {
-  const out = execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", query], {
+// One statement (the CLI prepares it); it throws on an error. localRun is for a statement with no rows (a DO block), whose output is not JSON.
+const localRun = (query: string) =>
+  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", query], {
     encoding: "utf8",
     stdio: "pipe",
   });
-  return JSON.parse(out) as T[];
+function localSql<T>(query: string): T[] {
+  return JSON.parse(localRun(query)) as T[];
 }
 const sqlText = (value: string) => `'${value.replaceAll("'", "''")}'`;
 const sqlArray = (values: readonly (number | string)[], type: string) => `'{${values.join(",")}}'::${type}[]`;
@@ -1818,9 +1820,25 @@ async function main() {
     must(await db.from("messaging_settings").upsert({ client_id: counts.ids.clientId, ...rules }, { onConflict: "client_id" }).select("client_id"), `approve ${plan.name}'s texting`);
     console.log(`  Texting: approved through ${rules.sms_provider === "ghl" ? "GoHighLevel" : "Twilio"} (no account connected; every text is recorded, never sent)`);
   }
-  // Task QF-2 (QA-1 C3): the deals and their stage moves were written back-dated, but the insert trigger started every stage clock now, so
-  // every card read "here today". The stage-clock backfill (20261011191726_stale_deals.sql) dates each from its newest move, else its creation.
-  const [clocks] = localSql<{ n: number }>("select private.backfill_stage_entered_at() as n");
+  // Task QF-2 (QA-1 C3): the deals and their stage moves were written back-dated, but the keep-trigger started every stage clock now, so
+  // every card read "here today". As the stage-clock backfill did (20261011191726_stale_deals.sql; dropped in 20261011201030 because run
+  // again it rewrote every deal's clock), but for the demo's own clients only: each deal's newest stage move (none in the future), else its
+  // creation, past the keep-trigger and set_updated_at, in one block so the triggers are never left off.
+  const demoClients = sqlArray([...clientIds.values()], "bigint");
+  localRun(
+    `do $$ begin
+       alter table public.opportunities disable trigger stage_entered_at;
+       alter table public.opportunities disable trigger set_updated_at;
+       update public.opportunities o
+       set stage_entered_at = coalesce((select max(a.created_at) from public.activities a
+                                        where a.client_id = o.client_id and a.opportunity_id = o.id and a.type = 'stage_change' and a.created_at <= now()
+                                          and isfinite(a.created_at)), o.created_at)
+       where o.client_id = any (${demoClients});
+       alter table public.opportunities enable trigger set_updated_at;
+       alter table public.opportunities enable trigger stage_entered_at;
+     end $$`,
+  );
+  const [clocks] = localSql<{ n: number }>(`select count(*)::int as n from public.opportunities where client_id = any (${demoClients}) and stage_entered_at < now() - interval '1 hour'`);
   console.log(`Stage clocks: ${clocks?.n ?? 0} deals dated from their history`);
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
 
