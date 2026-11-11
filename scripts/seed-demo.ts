@@ -1818,6 +1818,10 @@ async function main() {
     must(await db.from("messaging_settings").upsert({ client_id: counts.ids.clientId, ...rules }, { onConflict: "client_id" }).select("client_id"), `approve ${plan.name}'s texting`);
     console.log(`  Texting: approved through ${rules.sms_provider === "ghl" ? "GoHighLevel" : "Twilio"} (no account connected; every text is recorded, never sent)`);
   }
+  // Task QF-2 (QA-1 C3): the deals and their stage moves were written back-dated, but the insert trigger started every stage clock now, so
+  // every card read "here today". The stage-clock backfill (20261011191726_stale_deals.sql) dates each from its newest move, else its creation.
+  const [clocks] = localSql<{ n: number }>("select private.backfill_stage_entered_at() as n");
+  console.log(`Stage clocks: ${clocks?.n ?? 0} deals dated from their history`);
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
 
   // The staff member joins the way the Team page adds one (add_agency_member, invited by the owner), with their two clients.
