@@ -185,7 +185,7 @@ test.describe.serial("receptionist knowledge", () => {
     await loginWithMfa(page, staff);
     await page.goto(`/clients/${clientId}/settings/receptionist-knowledge`);
     // the page's loading state streams first, so the not-found page comes with a 200: its words say it
-    await expect(page.getByText(/404|could not be found/i).first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Knowledge" })).toHaveCount(0);
     await page.goto(`/clients/${clientId}/settings`);
     await hydrated(page);

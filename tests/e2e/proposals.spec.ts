@@ -233,7 +233,7 @@ test.describe.serial("proposals", () => {
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "HQ", exact: true })).toBeVisible(); // the sidebar has rendered
     await expect(page.getByRole("link", { name: "Plans and prices" })).toHaveCount(0);
     await page.goto("/agency/offer");
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
     await expect(page.getByLabel("Monthly fee per location ($)")).toHaveCount(0);
   });
 
@@ -779,7 +779,7 @@ test.describe.serial("proposals", () => {
       await expect(page.getByRole("region", { name: "History" })).toContainText("Proposal v2 sent"); // staff see the timeline, with no prices
       await expect(page.getByRole("region", { name: "Proposal" })).toHaveCount(0);
       await page.goto(`/clients/${clientId}/opportunities/${dealId}/proposal`);
-      await expect(page.getByText("This page could not be found.")).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
     });
   });
 });

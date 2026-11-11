@@ -197,7 +197,7 @@ test.describe.serial("state rules, registrations and incidents", () => {
       const response = await page.goto(path);
       expect(response?.status(), path).toBe(404);
     }
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
   });
 
   test("an admin sees State rules but no Incidents item", async ({ page }) => {

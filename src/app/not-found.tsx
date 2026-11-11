@@ -3,8 +3,9 @@ import Image from "next/image";
 
 export const metadata: Metadata = { title: "Page not found" };
 
-// Any address no page answers, and a notFound() outside the app's shell with no not-found of its own (a partner link that is not one,
-// /partners/<unknown>): the logo and the app's own words, in the theme the cookie chose (QA-1 G2). The public token pages keep their own.
+// Any address no page answers (in the theme the cookie chose), and a notFound() outside the app's shell with no not-found of its own (a
+// partner link that is not one, /partners/<unknown>, shown inside the public pages' always-light wrapper): the logo and the app's own words
+// (QA-1 G2). The public token pages keep their own.
 // Laid out as the sign-in pages are: the horizontal logo above a card, in a centered 400 px column.
 export default function NotFound() {
   return (

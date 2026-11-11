@@ -130,7 +130,7 @@ test.describe.serial("Settings → Sending", () => {
     await expect(menu.getByRole("link", { name: "Sending", exact: true })).toHaveCount(0);
     const response = await page.goto(`/clients/${other}/settings/sending`);
     expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
     // the own account's menu has it
     await page.goto(`/clients/${clientId}/settings/locations`);
     await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Sending", exact: true })).toBeVisible();

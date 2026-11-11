@@ -366,7 +366,7 @@ test.describe.serial("client settings and packs", () => {
     await expect(page.getByRole("textbox")).toHaveCount(0);
 
     await page.goto("/packs/hvac/999");
-    await expect(page.getByText(/404|could not be found/i).first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
   });
 
   // FR33: the funding and credit-repair packs are only for Trifecta's own businesses.

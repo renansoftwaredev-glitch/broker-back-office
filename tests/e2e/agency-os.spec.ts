@@ -151,7 +151,7 @@ test.describe.serial("agency os", () => {
     await expect(tabs.getByRole("link")).toHaveCount(17); // Locations to Sync with Scoring (Task 71), then Connections and Closed days, which staff read too (EF21), Saved replies (R4a-2), My calls (R4b-1), Phone numbers (R4b-4), Business hours and AI replies (R4c-2), My availability (R5a-2), My appointment alerts (R5c-4), My calendar (R5c-3); never Sending, which is Trifecta's own account's only (R6c-2 fix round 1, EN456 I1)
     const response = await page.goto(`/clients/${clientId}/settings/billing`);
     expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
     await expect(page.getByLabel("Monthly fee ($)")).toHaveCount(0);
   });
 });

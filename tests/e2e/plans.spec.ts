@@ -457,7 +457,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(tabs(page).getByRole("link", { name: "Billing", exact: true })).toHaveCount(0);
     await expect(tabs(page).getByRole("link", { name: "Plan", exact: true })).toHaveCount(0);
     await page.goto(planTab(noPlan));
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
   });
 
   test("only an owner sees the own-account switch, and marking one turns everything on with no caps", async ({ page }) => {

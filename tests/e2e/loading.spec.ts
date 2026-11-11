@@ -82,7 +82,7 @@ test.describe.serial("loading states", () => {
     const statuses: (number | undefined)[] = [];
     for (const id of [2_000_000_000, other!.id]) {
       const response = await page.goto(`${home()}/contacts/${id}`);
-      await expect(page.getByText("This page could not be found.")).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
       await expect(page.locator('meta[name="robots"][content*="noindex"]').first()).toBeAttached();
       await expect(page.getByText("Olive")).toHaveCount(0);
       statuses.push(response?.status());

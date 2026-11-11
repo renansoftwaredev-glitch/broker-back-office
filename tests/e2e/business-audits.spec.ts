@@ -171,7 +171,7 @@ test.describe.serial("audits", () => {
     await loginWithMfa(page, other);
     const response = await page.goto(`/clients/${clientId}/business-audits`);
     expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
   });
 
   test("the owner adds a site opt-out, and a new audit of that site (or one under it) is refused in words", async ({ page }) => {

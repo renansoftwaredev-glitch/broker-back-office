@@ -472,6 +472,6 @@ test.describe.serial("Replies", () => {
     await loginWithMfa(page, owner);
     const response = await page.goto(`/clients/${other}/prospecting/replies`);
     expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
   });
 });

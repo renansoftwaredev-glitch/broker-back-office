@@ -57,6 +57,6 @@ test.describe.serial("money and vault grants", () => {
     await expect(tabs.getByRole("link", { name: "Access", exact: true })).toHaveCount(0);
     const response = await page.goto(`/clients/${clientId}/settings/access`);
     expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
   });
 });

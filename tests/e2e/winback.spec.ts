@@ -129,7 +129,7 @@ test.describe.serial("win-back", () => {
     await loginWithMfa(page, other);
     const response = await page.goto(`/clients/${clientId}/win-back?audience=no_visit`);
     expect(response?.status()).toBe(404);
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
     await expect(page.getByText("can be emailed")).toHaveCount(0);
   });
 

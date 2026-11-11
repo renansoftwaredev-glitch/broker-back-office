@@ -136,8 +136,10 @@ test.describe.serial("find your way", () => {
         await expect(page.getByText("The link may be old or mistyped. Ask whoever sent it for a new one.")).toBeVisible();
         await expect(page.locator('img[alt="Trifecta"]:visible')).toHaveCount(1);
         await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
-        await expect(page).toHaveTitle("Page not found · Trifecta");
-        await expectColor(page.locator("body"), "background-color", theme === "dark" ? "oklch(0.165 0.026 263)" : "oklch(0.982 0.004 260)");
+        if (path === "/no-such-page") await expect(page).toHaveTitle("Page not found · Trifecta"); // a partner link keeps its layout's title
+        // a partner link's page sits in the public pages' wrapper, which is always light (src/app/(public)/layout.tsx)
+        const dark = theme === "dark" && path === "/no-such-page";
+        await expectColor(page.locator("body"), "background-color", dark ? "oklch(0.165 0.026 263)" : "oklch(0.982 0.004 260)");
         await axe(page);
       }
     }
