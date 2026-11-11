@@ -47,12 +47,12 @@ export function PageHeader({
 }
 
 /** A settings page's own heading (QA-1 A12), under Settings' h1: the page's name in Settings' menu, then one line on what it is for (the
- *  menu's own line unless the page gives a fuller `intro`). `title`: a name other than the menu's (Payment providers is "Payment settings"). */
-export function SettingsHead({ slug, title, intro }: { slug: string; title?: string; intro?: ReactNode }) {
+ *  menu's own line unless the page gives a fuller `intro`). */
+export function SettingsHead({ slug, intro }: { slug: string; intro?: ReactNode }) {
   const page = SETTINGS_GROUPS.flatMap((group) => group.pages).find((p) => p.slug === slug);
   return (
     <div className="flex flex-col gap-1">
-      <h2 className="font-heading text-[1.375rem] leading-[1.875rem] font-semibold tracking-[-0.008em] text-balance">{title ?? page?.label}</h2>
+      <h2 className="font-heading text-[1.375rem] leading-[1.875rem] font-semibold tracking-[-0.008em] text-balance">{page?.label}</h2>
       <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-pretty text-muted-foreground">{intro ?? page?.does}</p>
     </div>
   );

@@ -62,10 +62,11 @@ export function currentClient(pathname: string, clients: SidebarClient[]): Sideb
 
 // The client whose menu the sidebar draws (QA-1 G1): the one in the address, unless the client list, read while the address named that client
 // (`readFor`: with the page itself, or by the sidebar's one refresh), does not hold it. The user cannot see that client then, so the agency
-// menu is drawn, not a menu of links that each answer 404. Before such a read the client may simply be new (made in another tab).
-export function menuClientId(pathname: string, clients: SidebarClient[], readFor: number | undefined): number | undefined {
+// menu is drawn, not a menu of links that each answer 404. Before such a read the client may simply be new (made in another tab). A list
+// that could not be read (null: the shell read failed) proves nothing, so the client's menu stays (fix round 1, M2).
+export function menuClientId(pathname: string, clients: SidebarClient[] | null, readFor: number | undefined): number | undefined {
   const id = clientIdIn(pathname);
-  return id !== undefined && id === readFor && !clients.some((client) => client.id === id) ? undefined : id;
+  return id !== undefined && clients !== null && id === readFor && !clients.some((client) => client.id === id) ? undefined : id;
 }
 
 // A client's menu: only the items with no module, or whose module the client's plan holds (spec §8). A client the list does not hold yet

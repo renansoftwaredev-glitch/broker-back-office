@@ -19,7 +19,8 @@ import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
 // with Settings and Agency HQ pinned at the bottom; at agency level, the agency's work and, by role, its admin.
 // `offer`: the user is an owner or admin somewhere, so Plans and prices, Team, Audit log and State rules are there.
 // `owner`: the user is an owner somewhere, so Incidents is there too (owners only, Funding Task 17).
-export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[]; offer: boolean; owner: boolean }) {
+// `clients`: null when the shell read failed (an unknown list, not an empty one: fix round 1, M2).
+export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[] | null; offer: boolean; owner: boolean }) {
   return (
     // The column stretches to the page's full height (its ink reaches the bottom of a long page); the menu inside stays in view as the page
     // scrolls.
@@ -36,8 +37,9 @@ type Current = "page" | "true" | undefined;
 // part of the link's name with `countWords`.
 type Item = { href: string; label: string; icon: NavItem["icon"]; current: Current; count?: number; countWords?: string };
 
-// Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id, however many
-// sidebars (the rail and the sheet) are on the page and however often they render.
+// Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id and list, however many
+// sidebars (the rail and the sheet) are on the page and however often they render; a new list empties it, so a later visit after another
+// refresh asks again (fix round 1, M3(b)).
 const refreshedFor = new Set<number>();
 
 // A count the sidebar asks the shell for (POST /api/shell, so it never holds up a save), read once per client and page for both sidebars (the
@@ -76,7 +78,7 @@ function useShellCount(what: keyof typeof ASK, id: number | undefined, pathname:
   return on && count && count.id === id ? count.n : 0;
 }
 
-export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[]; rail: boolean; offer: boolean; owner: boolean }) {
+export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[] | null; rail: boolean; offer: boolean; owner: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
@@ -86,18 +88,20 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const [readFor, setReadFor] = useState({ clients, id: named });
   if (readFor.clients !== clients) setReadFor({ clients, id: named });
   const id = menuClientId(pathname, clients, readFor.id);
-  const client = currentClient(pathname, clients);
+  const listed = clients ?? [];
+  const client = currentClient(pathname, listed);
   const attentionCount = useShellCount("attention", id, pathname);
   const unreadCount = useShellCount("unread", id, pathname);
   const prospectingCount = useShellCount("prospecting", id, pathname, client?.trifecta === true);
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
-  // brings the list, and with it the name in the switcher. A list already read for this address needs none.
+  // brings the list, and with it the name in the switcher. A list already read for this address needs none, unless it could not be read.
+  useEffect(() => refreshedFor.clear(), [clients]);
   useEffect(() => {
-    if (named === undefined || client || readFor.id === named || refreshedFor.has(named)) return;
+    if (named === undefined || client || (clients !== null && readFor.id === named) || refreshedFor.has(named)) return;
     refreshedFor.add(named);
     router.refresh();
-  }, [named, client, readFor.id, router]);
+  }, [named, client, clients, readFor.id, router]);
   const draw = (item: NavItem): Item => ({
     href: item.href,
     label: item.label,
@@ -118,11 +122,12 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
     <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
       <Logo rail={rail} />
       {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
-      <ClientSwitcher clients={clients} current={client} rail={rail} menuContainer={rail ? undefined : root} />
+      <ClientSwitcher clients={listed} current={client} rail={rail} menuContainer={rail ? undefined : root} />
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-3">
         {/* Only the groups scroll. `relative`: the labels kept for screen readers (sr-only, absolutely placed) stay inside this box, so they
-            neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours. */}
-        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-border)_transparent] [scrollbar-width:thin]">
+            neither stretch the page below the ink column nor escape the scroll (QA-1 G19, C488). The scrollbar is thin and in the ink's colours,
+            its thumb the muted ink (about 6.7:1; fix round 1, I2: a control the page styles needs 3:1 to be seen). */}
+        <div className="relative -m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1 [scrollbar-color:var(--sidebar-muted)_transparent] [scrollbar-width:thin]">
           {groups.map((group) => (
             // the top group has no heading on screen; screen readers still hear a name for its list
             <NavGroupList key={group.label ?? "top"} label={group.label ?? (id === undefined ? "Agency" : "Start")} quiet={group.label === null} items={group.items} rail={rail} />
@@ -165,7 +170,8 @@ function Tile({ name, className }: { name?: string; className?: string }) {
       data-slot="client-monogram"
       className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg bg-sidebar font-heading text-[0.9375rem] font-semibold text-sidebar-primary", className)}
     >
-      {name ? monogram(name) : <Building2 className="size-5" />}
+      {/* a name with no letter ("360") has no monogram: the building icon then (fix round 1, M4) */}
+      {(name && monogram(name)) || <Building2 className="size-5" />}
     </span>
   );
 }

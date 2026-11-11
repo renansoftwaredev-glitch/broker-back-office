@@ -21,15 +21,17 @@ import { currentClient, monogram, showDemoBadge, type SidebarClient } from "@/li
 // Below 768 px (Task 96 review I1) the bar holds the menu button, the client's whole name (it wraps, never cut: on a phone it is the only
 // sign of which client the page acts on), Find anything and the Demo data badge; My tasks, the alerts and the account move into the sheet.
 // Each of those is mounted once, where it is shown (useWide), so there is one alerts poll and one live region.
-export function TopBar({ email, clients, offer, owner, tasks }: { email: string; clients: SidebarClient[]; offer: boolean; owner: boolean; tasks: number | null }) {
+// `clients`: null when the shell read failed (the sheet's sidebar then keeps a client page's menu; everything else reads it as empty).
+export function TopBar({ email, clients, offer, owner, tasks }: { email: string; clients: SidebarClient[] | null; offer: boolean; owner: boolean; tasks: number | null }) {
   const pathname = usePathname();
-  const demo = showDemoBadge(pathname, clients);
+  const listed = clients ?? [];
+  const demo = showDemoBadge(pathname, listed);
   const wide = useWide();
   return (
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
       <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} />
-      <BarTitle pathname={pathname} client={currentClient(pathname, clients)?.name} wide={wide} />
-      <CommandPalette clients={clients} offer={offer} owner={owner} />
+      <BarTitle pathname={pathname} client={currentClient(pathname, listed)?.name} wide={wide} />
+      <CommandPalette clients={listed} offer={offer} owner={owner} />
       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
         {demo && <StatusBadge status="Demo data" />}
         {/* Task R4b-4: on a client's pages its layout puts the phone button here (TopBarDialer), at every width */}
@@ -130,7 +132,7 @@ function MobileNav({
   email,
   wide,
 }: {
-  clients: SidebarClient[];
+  clients: SidebarClient[] | null;
   offer: boolean;
   owner: boolean;
   tasks: number | null;

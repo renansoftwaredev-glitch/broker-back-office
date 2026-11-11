@@ -45,7 +45,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
   const options = paymentProvidersFor(client.pack_key, rows(live, "load the connections").map((c) => c.provider));
   return (
     <div className="flex flex-col gap-6">
-      <SettingsHead slug="payments" title="Payment settings" />
+      <SettingsHead slug="payments" />
       <PaymentSettingsForm
         clientId={clientId}
         current={isPaymentProvider(saved) && options.includes(saved) ? saved : "manual"}

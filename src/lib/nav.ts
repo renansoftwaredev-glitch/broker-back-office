@@ -222,7 +222,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
     label: "Payments",
     pages: [
-      { slug: "payments", label: "Payment providers", does: "Which account takes payments, and what invoices say by default.", admin: true },
+      { slug: "payments", label: "Payment settings", does: "Which account takes payments, and what invoices say by default.", admin: true },
     ],
   },
   {
