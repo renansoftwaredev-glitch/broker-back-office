@@ -63,10 +63,10 @@ test.each([
   "/_next/image",
   "/favicon.ico",
   "/manifest.webmanifest", // the install manifest (Task 90): fetched without cookies
-  "/logo.png",
-  "/images/hero.webp",
-  "/pay/tok", // the customer's pay page: the signed token is the only check, and it asks for the hosted page at click time (Task 41)
-  "/pay",
+  // QF-4 fix round 1 (Minor 1): only the real static files skip the proxy now: the brand images, the app's icons
+  "/brand/logo-horizontal-dark.png",
+  "/brand/favicon.ico",
+  "/apple-icon.png",
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
   "/api/audit-worker", // the audit worker: pg_cron calls it with the worker secret (Audit Task 7)
   "/api/outreach-worker", // the outreach worker: pg_cron calls it with the worker secret (Task R6a-2)
@@ -127,6 +127,13 @@ test.each([
   "/apply",
   "/d/tok/answers", // the portal's routes (Task F1-2a), as every /d/ route
   "/d/tok/new-link",
+  // QF-4 fix round 1 (Minor 1): what the matcher used to skip keeps skipping the session check, and its 404 page gets the policy
+  "/pay/tok", // the customer's pay page: the signed token is the only check (Task 41); its route keeps its own policy
+  "/pay",
+  "/logo.png",
+  "/images/hero.webp",
+  "/clients/1/x.svg",
+  "/file.svg",
 ])("%s gets the nonce with no session check", (path) => {
   expect(proxied(path)).toBe(true);
   expect(gated(path)).toBe(false);

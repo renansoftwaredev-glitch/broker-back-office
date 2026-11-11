@@ -32,7 +32,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 test("the app's pages and the sign-in pages: the nonce, no inline script, forms to the app only, the dialer's hosts, never framed", () => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
-  for (const path of ["/", "/hq", "/clients/1/contacts", "/login", "/mfa", "/mfa/enroll", "/set-password", "/no-such-page", "/u/tok", "/r/tok"]) {
+  for (const path of ["/", "/hq", "/clients/1/contacts", "/login", "/mfa", "/mfa/enroll", "/set-password", "/no-such-page", "/x.png", "/images/hero.webp"]) {
     expect(cspFor(path, "abc123=="), path).toBe(policy("abc123==", "'none'", { calls: true }));
   }
   const app = cspFor("/hq", "n1")!;
@@ -42,7 +42,8 @@ test("the app's pages and the sign-in pages: the nonce, no inline script, forms 
 
 test("the public link pages get the same nonce, without the dialer's hosts; the document link allows its PDF plugin; a calendar's page may be framed", () => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
-  for (const path of ["/p/tok", "/s/tok", "/s/tok/sign", "/i/tok", "/e/tok", "/e/tok/answer", "/partners/abc/sign-in", "/apply/northside", "/b/t/tok", "/b/confirm/tok", "/b/pay/tok", "/b/northside/diagnostic-visit/extra"]) {
+  // fix round 1: the unsubscribe and review links (Minor 2) and a /pay/ address that is not a pay page (its 404, Minor 1) are link pages too
+  for (const path of ["/p/tok", "/s/tok", "/s/tok/sign", "/i/tok", "/e/tok", "/e/tok/answer", "/partners/abc/sign-in", "/apply/northside", "/b/t/tok", "/b/confirm/tok", "/b/northside/diagnostic-visit/extra", "/u/tok", "/r/tok", "/pay/tok/extra", "/pay"]) {
     expect(cspFor(path, "n"), path).toBe(policy("n", "'none'"));
   }
   for (const path of ["/d/tok", "/d/tok/files/12"]) expect(cspFor(path, "n"), path).toBe(policy("n", "'none'", { objects: "'self' blob:" }));
@@ -53,6 +54,21 @@ test("the public link pages get the same nonce, without the dialer's hosts; the 
 
 test("the signer's PDF keeps the config's own policy (framed by the signer page), so the proxy sets none there", () => {
   expect(cspFor("/s/tok/document", "n")).toBeNull();
+});
+
+// fix round 1 (Minor 1): the customer's pay page writes its own policy with its own nonce; the proxy now runs on /pay/ (so its 404 gets one) and
+// must not replace it
+test("the customer's pay page keeps its own policy", () => {
+  expect(cspFor("/pay/abc.def", "n")).toBeNull();
+});
+
+// fix round 1 (I2, ruling EN783): the booking pay page's form calls payDeposit, which answers 303 to the Stripe Payment Link (buy.stripe.com:
+// Stripe's Payment Link object) or to our own /pay/<token>; Chromium holds a form's redirect to form-action, so a tap before the page is
+// live needs that host. Only that page: the booking pages and their other links post to the app only.
+test("the booking pay page may post on to Stripe's Payment Links, and only that page", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+  expect(cspFor("/b/pay/tok", "n")).toBe(policy("n", "'none'", { forms: " https://buy.stripe.com" }));
+  for (const path of ["/b/t/tok", "/b/northside/visit", "/b/confirm/tok"]) expect(cspFor(path, "n"), path).toContain("form-action 'self';");
 });
 
 test("next dev allows eval for React's dev tools, and fetches may go to Supabase's own address and its Realtime socket", () => {

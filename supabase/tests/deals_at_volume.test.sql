@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(13);
+select plan(14);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -89,6 +89,9 @@ select is(
   array[false, true, false, true], 'both run for members only, never anon');
 select is((select count(*) from pg_proc where proname in ('pipeline_stage_totals', 'pipeline_board_cards') and not prosecdef and proconfig @> array['search_path=""']),
   2::bigint, 'both are security invoker (row-level security applies) with an empty search_path');
+-- QF-4 fix round 1 (Minor 8): the deals list pages a pipeline newest first by id (keyset), straight from an index
+select is((select indexdef from pg_indexes where indexname = 'opportunities_pipeline_newest_idx'),
+  'CREATE INDEX opportunities_pipeline_newest_idx ON public.opportunities USING btree (pipeline_id, id DESC)', 'the deals list''s order has its index');
 
 select * from finish();
 rollback;

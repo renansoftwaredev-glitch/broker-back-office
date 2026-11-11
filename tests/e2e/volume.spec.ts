@@ -128,6 +128,11 @@ test.describe.serial("Deals and Contacts at volume", () => {
     await pages.getByRole("link", { name: "Previous page" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/contacts$`));
     await expect(names.first()).toHaveText("Volume Contact 120");
+    // fix round 1 (Minor 3): a link whose cursor contact was deleted opens the first page, never an empty one
+    await page.goto(`/clients/${clientId}/contacts?after=999999999&page=3`);
+    await expect(names.first()).toHaveText("Volume Contact 120");
+    await expect(pages.getByRole("link", { name: "Previous page" })).toHaveCount(0);
+    await expect(pages).toContainText("Page 1");
     // the tag filter: the tags the contacts carry (client_tags_in_use), and its total
     await page.goto(`/clients/${clientId}/contacts?tag=vip`);
     await expect(names).toHaveText(["Volume Contact 120", "Volume Contact 001"]);

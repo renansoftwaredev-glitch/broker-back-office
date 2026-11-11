@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
-import { type BoardCard, boardTotals, type Moves, moveCard, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { type BoardCard, boardTotals, type Moves, moveCard, olderAfterRefresh, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null, owner: null, days: 3 });
 const sold = { id: 12, name: "Sold", kind: "won" };
@@ -106,6 +106,28 @@ describe("boardTotals", () => {
     expect(boardTotals([stage(1)], server, [card(1, 1), card(9, 9)], { 1: { stage: stage(1), pending: false }, 9: { stage: stage(1), pending: true } })).toEqual([
       { stage_id: 1, deals: 187, value_cents: 192_763_300 },
     ]);
+  });
+});
+
+// QF-4 fix round 1 (Minor 4): a column shows 100..81 and Show more brought 80..61; a card moves in and the refresh's newest 20 are the new card
+// and 100..82. Card 81 left the newest 20 but is older than nothing loaded below it, so it stays loaded (with the moves answered) and Show
+// more still starts below 61. With nothing brought by Show more the server's newest are complete, so nothing is kept.
+describe("olderAfterRefresh", () => {
+  const ids = (cards: BoardCard[]) => cards.map((c) => c.id);
+  const range = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => card(from - i, 1));
+  it("keeps the previous newest cards beside the older ones, so no card between them is lost", () => {
+    const previous = range(100, 81);
+    const next = [card(200, 1), ...range(100, 82)];
+    const kept = olderAfterRefresh(previous, range(80, 61), next, {});
+    expect(ids(kept)).toContain(81);
+    expect(ids(kept).filter((id) => next.some((c) => c.id === id))).toEqual([]); // the server's own are drawn from the server's list
+    expect(ids(kept)).toEqual([81, ...ids(range(80, 61))]);
+  });
+  it("lays an answered move on the cards it keeps, and keeps nothing when Show more brought nothing", () => {
+    const sold = { id: 12, name: "Sold", kind: "won" };
+    const kept = olderAfterRefresh([card(81, 1)], [card(80, 1)], [], { 80: { stage: sold, pending: false }, 81: { stage: sold, pending: true } });
+    expect(kept.map((c) => [c.id, c.stage_id])).toEqual([[81, 1], [80, 12]]); // a pending move is still laid over by withMoves
+    expect(olderAfterRefresh(range(100, 81), [], [card(200, 1), ...range(100, 82)], {})).toEqual([]);
   });
 });
 

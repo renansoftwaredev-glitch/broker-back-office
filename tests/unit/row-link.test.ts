@@ -21,6 +21,8 @@ test("a row link starts with prefetch off and has a hover handler that turns it 
   renderToStaticMarkup(createElement(RowLink, { href: "/clients/1/contacts/2", className: "row-link" }, "Ann"));
   expect(seen.props).toHaveLength(1);
   expect(seen.props[0]).toMatchObject({ href: "/clients/1/contacts/2", className: "row-link", prefetch: false, onMouseEnter: expect.any(Function) });
+  // fix round 1 (Minor 10): a keyboard user's focus turns it on as a hover does
+  expect(seen.props[0]).toMatchObject({ onFocus: expect.any(Function) });
 });
 
 test("the row links of the contacts table, the deal board's cards, the deals list, the conversation list, tasks and lenders use it", () => {

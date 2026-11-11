@@ -399,6 +399,25 @@ test("the total counts the list's filters through count_contacts, and refuses wh
   expect(fake.calls).toHaveLength(0);
 });
 
+// QF-4 fix round 1 (Minor 3): a cursor whose contact was deleted finds nothing; the list then starts again at its first page, never an empty
+// page with no way back
+test("a cursor that finds nothing shows the first page, said so", async () => {
+  fake.okOnce("rpc.search_contacts", []);
+  fake.okOnce("rpc.search_contacts", [person(9), person(8)]);
+  const result = await searchContacts(7, "", "vip", { after: 404 });
+  const calls = fake.all("rpc.search_contacts");
+  expect(calls.map((c) => c.payload)).toEqual([
+    { p_client_id: 7, p_q: "", p_tag: "vip", p_after: 404, p_no_owner: false },
+    { p_client_id: 7, p_q: "", p_tag: "vip", p_no_owner: false },
+  ]);
+  expect(result).toMatchObject({ ok: true, data: { hasMore: false, newer: false, restarted: true } });
+  if (result.ok) expect(result.data.contacts.map((c) => c.id)).toEqual([9, 8]);
+  fake.reset();
+  fake.ok("rpc.search_contacts", []); // no cursor and nothing found: no second call
+  expect(await searchContacts(7, "", "")).toMatchObject({ ok: true, data: { contacts: [], restarted: false } });
+  expect(fake.all("rpc.search_contacts")).toHaveLength(1);
+});
+
 test("search refuses bad input and a signed-out caller before any query", async () => {
   expect(await searchContacts(0, "", "")).toMatchObject({ ok: false, fieldErrors: { clientId: expect.any(String) } });
   expect(await searchContacts(7, "x".repeat(201), "")).toMatchObject({ ok: false, fieldErrors: { q: expect.any(String) } });
