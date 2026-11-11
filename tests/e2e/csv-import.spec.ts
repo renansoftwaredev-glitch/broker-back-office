@@ -91,9 +91,9 @@ test.describe.serial("CSV import", () => {
     await expect(page.getByText("(212) 555-1234")).toBeVisible();
     // tags show as words, one chip each (Task 98-2b, S7)
     for (const tag of ["VIP", "Hot", "New lead"]) await expect(page.getByRole("region", { name: "Details" }).getByText(tag, { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Gold plan")).toBeVisible();
     // the typed words are the pack's own tag: the Tag filter finds Ann
     await page.goto(`${contactsUrl}?tag=new_lead`);
     await expect(page.locator('[data-slot="filter-result"]')).toHaveText("1 contact matches: tag New lead.");
-    await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Gold plan")).toBeVisible();
   });
 });
