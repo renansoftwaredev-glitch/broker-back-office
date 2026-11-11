@@ -60,11 +60,12 @@ test("no session still goes to /login", async () => {
   expect(answer.headers.get("location")).toBe("http://localhost:3200/login");
 });
 
-test("the session cookie is SameSite=Lax, lasts 7 days, and is Secure over https only (local http e2e keeps working)", async () => {
+// its 7 days are written by setAll (fix round 1, I1): supabase-cookies.test runs the real library for that
+test("the session cookie is SameSite=Lax and Secure over https only (local http e2e keeps working)", async () => {
   await proxy(new NextRequest("http://localhost:3200/clients/1"));
   await proxy(new NextRequest("https://app.example.com/clients/1"));
   expect(ssr.calls.map((c) => c.options.cookieOptions)).toEqual([
-    { sameSite: "lax", maxAge: 7 * 24 * 60 * 60, secure: false },
-    { sameSite: "lax", maxAge: 7 * 24 * 60 * 60, secure: true },
+    { sameSite: "lax", secure: false },
+    { sameSite: "lax", secure: true },
   ]);
 });

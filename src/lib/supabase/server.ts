@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { cookies, headers } from "next/headers";
-import { sessionCookie } from "@/lib/supabase/cookie-options";
+import { sessionCookie, weekLong } from "@/lib/supabase/cookie-options";
 import { queryFetch, slowForTest } from "@/lib/supabase/debug-queries";
 
 export async function createServerSupabase(): Promise<SupabaseClient<Database>> {
@@ -21,7 +21,7 @@ export async function createServerSupabase(): Promise<SupabaseClient<Database>> 
       getAll: () => cookieStore.getAll(),
       setAll(toSet) {
         try {
-          for (const { name, value, options } of toSet) cookieStore.set(name, value, options);
+          for (const { name, value, options } of toSet) cookieStore.set(name, value, weekLong(options));
         } catch {
           // Called from a Server Component, where cookies are read-only.
           // The session is refreshed by the proxy instead.

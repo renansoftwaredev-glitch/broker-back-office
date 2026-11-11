@@ -43,8 +43,9 @@ function policy(nonce: string, { ancestors, objects = "'none'", calls = false, f
   ].join("; ");
 }
 
-// The public links (proposal, document, signer, invoice, estimate, connect invite, partner portal, application, booking): no dialer.
-const LINK = /^\/(?:p|d|s|i|e|c|partners|apply|b)(?:\/|$)/;
+// The public links (proposal, document, signer, invoice, estimate, connect invite, partner portal, application, booking, the customer's pay
+// page's addresses, unsubscribe and review; fix round 1, Minor 2): no dialer.
+const LINK = /^\/(?:p|d|s|i|e|c|partners|apply|b|pay|u|r)(?:\/|$)/;
 // Task R5b-3 and R5c-1: a calendar's own booking page and a group's page may be shown inside any site's frame (businesses embed them);
 // never a token page (/b/t/, /b/confirm/, /b/cancel/, /b/reschedule/, /b/pay/). Browsers that know frame-ancestors ignore X-Frame-Options.
 const EMBED = /^\/b\/(?!(?:t|confirm|cancel|reschedule|pay)\/)[^/]+\/(?:g\/)?[^/]+$/;
@@ -66,12 +67,19 @@ function inviteForms(): string {
 /** The page's policy with this request's nonce; null where the config keeps its own (the /api routes, and the signer's PDF, which the
  *  signer page frames: frame-ancestors 'self'). */
 export function cspFor(pathname: string, nonce: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (/^\/api(?:\/|$)/.test(pathname) || /^\/s\/[^/]+\/document$/.test(pathname)) return null;
+  // and the customer's pay page (/pay/<token>), a route that writes its own policy with its own nonce and Authorize.net's form host (fix
+  // round 1, Minor 1: the proxy now runs on /pay/ so its other addresses' 404 gets a policy)
+  if (/^\/api(?:\/|$)/.test(pathname) || /^\/s\/[^/]+\/document$/.test(pathname) || /^\/pay\/[^/]+$/.test(pathname)) return null;
   // The document link (/d/): its disclosure PDF is shown in a blob: frame, which inherits this page's policy, and the browser's PDF viewer
   // is a plugin there, so plugins from the app and blob: are allowed on this link only (Task 92-2 fix round 1, I3 ruling).
   if (/^\/d(?:\/|$)/.test(pathname)) return policy(nonce, { ancestors: "'none'", objects: "'self' blob:" }, env);
   if (EMBED.test(pathname)) return policy(nonce, { ancestors: "*" }, env);
   if (/^\/c(?:\/|$)/.test(pathname)) return policy(nonce, { ancestors: "'none'", forms: inviteForms() }, env);
+  // The booking pay page (/b/pay/<token>, fix round 1, I2, ruling EN783): its form calls payDeposit, which answers 303 to the Stripe Payment
+  // Link (buy.stripe.com) or to our own /pay/<token>, and Chromium holds a form's redirect to form-action (a tap before the page is live).
+  // shortcut: a connected account with its own Stripe custom domain gets links on that domain (direct charges), which cannot be listed ahead;
+  // such a no-JavaScript click stays refused (one with JavaScript is a navigation). Upgrade if a client sets one up.
+  if (/^\/b\/pay(?:\/|$)/.test(pathname)) return policy(nonce, { ancestors: "'none'", forms: " https://buy.stripe.com" }, env);
   if (LINK.test(pathname)) return policy(nonce, { ancestors: "'none'" }, env);
   return policy(nonce, { ancestors: "'none'", calls: true }, env);
 }

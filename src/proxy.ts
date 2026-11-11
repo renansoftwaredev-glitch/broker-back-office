@@ -2,14 +2,16 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { cspFor } from "@/lib/csp";
 import type { Database } from "@/lib/database.types";
-import { sessionCookie } from "@/lib/supabase/cookie-options";
+import { sessionCookie, weekLong } from "@/lib/supabase/cookie-options";
 
 // Task QF-4 (QA-2 SL1): the pages that run with no session. The proxy passes them for their script nonce only: it never reads or refreshes a
 // cookie there, and never sends anyone to /login. The auth pages and link handler; the proposal, document, signer, invoice and estimate
 // links (`/p/`, `/d/`, `/s/`, `/i/`, `/e/`: the token is the only check, Tasks 84a, 34a, 36); the connect invite link, its start and the
 // providers' callbacks (`/c/`, Task 69); the partner portal (`/partners/`, Task 94a: its own session cookie, checked in SQL); the public
-// booking pages (`/b/`, Task R5b-2); the online application (`/apply/`, Task F1-2a); the unsubscribe and review links (`/u/`, `/r/`).
-export const NO_SESSION = /^\/(?:login|mfa|auth\/confirm|p|d|s|i|e|c|partners|b|apply)(?:\/|$)|^\/(?:u|r)\//;
+// booking pages (`/b/`, Task R5b-2); the online application (`/apply/`, Task F1-2a); the unsubscribe and review links (`/u/`, `/r/`). Fix
+// round 1 (Minor 1): and what the matcher used to skip, so their 404 page gets a policy but no session check: the customer's pay page
+// (`/pay/`, Task 41: its signed token is the only check) and any address ending in an image file's extension.
+export const NO_SESSION = /^\/(?:login|mfa|auth\/confirm|p|d|s|i|e|c|partners|b|apply|pay)(?:\/|$)|^\/(?:u|r)\/|\.(?:svg|png|jpg|jpeg|gif|webp)$/;
 
 // Next 16 renamed middleware to proxy. This is an optimistic gate and session refresher only;
 // the real access control is RLS, which also requires aal2.
@@ -40,7 +42,7 @@ export async function proxy(request: NextRequest) {
         // Refreshed tokens go to this request (so Server Components see them) and to the browser.
         for (const { name, value } of toSet) request.cookies.set(name, value);
         response = NextResponse.next({ request });
-        for (const { name, value, options } of toSet) response.cookies.set(name, value, options);
+        for (const { name, value, options } of toSet) response.cookies.set(name, value, weekLong(options));
         for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
       },
     },
@@ -78,11 +80,10 @@ export const config = {
   // tests/unit/proxy-matcher.test.ts, which fails until it is): the worker, engine and vault disposal endpoints (pg_cron calls them with the
   // worker secret), the browser error reports (`/api/errors`, Task 89: public link pages report too; the route checks the origin and keeps no
   // personal data), the webhooks in (`/api/hooks/`: each checks its own signature or secret), and an /api address with no route (its 404
-  // JSON, never a redirect to /login) skip it. So do Next's static assets, the web app manifest (Task 90: browsers fetch it without cookies,
-  // and it holds no data) and the customer's pay page (`/pay/`, Task 41: its signed token is the only check; a route that writes its own
-  // page, with its own policy and nonce).
+  // JSON, never a redirect to /login) skip it. So do the real static files only (fix round 1, Minor 1): Next's assets, the brand images, the
+  // tab icons and the web app manifest (Task 90: browsers fetch it without cookies, and it holds no data).
   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
   matcher: [
-    "/((?!api/(?!shell$|oauth/(?:google|stripe)/callback$)|pay(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/(?!shell$|oauth/(?:google|stripe)/callback$)|_next/static|_next/image|brand/|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$).*)",
   ],
 };
