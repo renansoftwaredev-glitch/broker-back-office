@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
-import { formatDateTime, formatMoney, formatMoneyShort, humanize } from "@/lib/format";
+import { formatDateTime, formatMoney, formatMoneyShort, humanize, plural } from "@/lib/format";
 
 describe("formatCustomValue", () => {
   it("shows stored cents as dollars", () => {
@@ -90,5 +90,15 @@ describe("formatMoneyShort and humanize", () => {
     expect(humanize("vip")).toBe("VIP");
     expect(humanize("ai_lead")).toBe("AI lead");
     expect(humanize("")).toBe("");
+  });
+});
+
+// Task QF-4 (QA-2 SC11): a count past 999 keeps its thousands separator, as money does
+describe("plural", () => {
+  it("says the count with its separator and the word for one or many", () => {
+    expect(plural(1, "file")).toBe("1 file");
+    expect(plural(0, "day")).toBe("0 days");
+    expect(plural(1157, "file")).toBe("1,157 files");
+    expect(plural(2, "number waits", "numbers wait")).toBe("2 numbers wait");
   });
 });

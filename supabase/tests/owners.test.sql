@@ -129,13 +129,13 @@ select lives_ok($$insert into tasks (client_id, contact_id, title, assignee_user
 
 update contacts set owner_user_id = (select s from fx) where id = (select ka from fx);
 insert into contacts (client_id, first_name) select a, 'kNone' from fx;
-select is((select array_agg(first_name order by id) from search_contacts((select a from fx), '', '', 0, (select s from fx))), array['kA'],
+select is((select array_agg(first_name order by id) from search_contacts((select a from fx), '', '', (select s from fx))), array['kA'],
   'the list can show one person''s contacts');
-select is((select array_agg(first_name order by id) from search_contacts((select a from fx), '', '', 0, null, true)), array['kNone'],
+select is((select array_agg(first_name order by id) from search_contacts((select a from fx), '', '', null, true)), array['kNone'],
   'and the contacts with no owner');
 reset role;
-select is((select owner_user_id from search_contacts((select a from fx), 'kA', '', 0) where first_name = 'kA'), (select s from fx),
-  'each row carries its owner, and the old four arguments still work');
+select is((select owner_user_id from search_contacts((select a from fx), 'kA', '') where first_name = 'kA'), (select s from fx),
+  'each row carries its owner, and the first three arguments alone still work');
 
 -- ---------------------------------------------------------------- outside a member's session
 

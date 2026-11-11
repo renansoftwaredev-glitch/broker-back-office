@@ -4,8 +4,10 @@ vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
+// the client's team (owners' emails), as the board reads it (Task QF-4: Show more names each card's owner)
+vi.mock("@/lib/data/team", () => ({ getClientTeam: async () => [{ userId: "44444444-4444-4444-4444-444444444444", role: "staff", email: "jane.doe@example.com" }] }));
 
-import { createOpportunity, moveOpportunity, updateOpportunity } from "@/lib/actions/opportunities";
+import { createOpportunity, moreDealCards, moveOpportunity, updateOpportunity } from "@/lib/actions/opportunities";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { fake } from "./fake-supabase";
 
@@ -201,5 +203,34 @@ test("move refuses bad ids and a signed-out caller before any query", async () =
   expect(await moveOpportunity(21, 1.5)).toMatchObject({ ok: false, fieldErrors: { stage_id: expect.any(String) } });
   fake.user = null;
   expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(fake.calls).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- Task QF-4 (QA-2 SC1): a board column's Show more
+
+const cardRow = (id: number, extra: Record<string, unknown> = {}) => ({
+  id, name: `Deal ${id}`, value_cents: 125_000, status: "open", stage_id: 4, stage_entered_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+  owner_user_id: null, contact_id: null, first_name: null, last_name: null, email: null, phone: null, ...extra,
+});
+
+test("Show more reads one column's next 20 cards, older than the last one shown, as the board's cards", async () => {
+  const OWNER = "44444444-4444-4444-4444-444444444444";
+  fake.ok("rpc.pipeline_board_cards", [cardRow(80, { contact_id: 9, first_name: "Ann", last_name: "Lee", owner_user_id: OWNER }), cardRow(79, { owner_user_id: "gone" })]);
+  const result = await moreDealCards(7, 3, 4, 81);
+  expect(fake.one("rpc.pipeline_board_cards").payload).toEqual({ p_client_id: 7, p_pipeline_id: 3, p_stage_id: 4, p_before: 81 });
+  expect(result).toEqual({
+    ok: true,
+    data: [
+      { id: 80, name: "Deal 80", value: "$1,250.00", value_cents: 125_000, status: "open", stage_id: 4, contact: "Ann Lee", owner: { email: "jane.doe@example.com", initials: "JD" }, days: 3 },
+      { id: 79, name: "Deal 79", value: "$1,250.00", value_cents: 125_000, status: "open", stage_id: 4, contact: null, owner: { email: "Someone no longer on this client", initials: "?" }, days: 3 },
+    ],
+  });
+});
+
+test("Show more refuses bad ids and a signed-out caller before any read", async () => {
+  expect(await moreDealCards(7, 3, 4, 0)).toMatchObject({ ok: false, fieldErrors: { before: expect.any(String) } });
+  expect(await moreDealCards(7, 0, 4, 9)).toMatchObject({ ok: false, fieldErrors: { pipelineId: expect.any(String) } });
+  fake.user = null;
+  expect(await moreDealCards(7, 3, 4, 9)).toEqual({ ok: false, error: "Sign in to continue." });
   expect(fake.calls).toHaveLength(0);
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
-import { type BoardCard, type Moves, moveCard, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { type BoardCard, boardTotals, type Moves, moveCard, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null, owner: null, days: 3 });
 const sold = { id: 12, name: "Sold", kind: "won" };
@@ -79,6 +79,33 @@ describe("stageTotals", () => {
   });
   it("leaves out a deal whose stage is not listed", () => {
     expect(stageTotals([stage(1)], [{ stage_id: 9, value_cents: 500 }])).toEqual([{ stage_id: 1, deals: 0, value_cents: 0 }]);
+  });
+});
+
+// Task QF-4 (QA-2 SC1): a column's count and value come from SQL over every deal of the pipeline (pipeline_stage_totals), not from the
+// cards the board loaded; a move on the board shifts its card's count and value at once, until the server's new totals arrive.
+describe("boardTotals", () => {
+  const stage = (id: number) => ({ id, name: `Stage ${id}`, kind: "open" });
+  const server = [{ stage_id: 1, deals: 186, value_cents: 192_763_200 }, { stage_id: 3, deals: 2, value_cents: 750 }];
+  it("returns every stage in order, zeros included, with the server's totals whatever cards are loaded", () => {
+    expect(boardTotals([stage(1), stage(2), stage(3)], server, [card(1, 1)], {})).toEqual([
+      { stage_id: 1, deals: 186, value_cents: 192_763_200 },
+      { stage_id: 2, deals: 0, value_cents: 0 },
+      { stage_id: 3, deals: 2, value_cents: 750 },
+    ]);
+  });
+  it("moves a moved card's count and value to its new stage, pending or answered", () => {
+    const stages = [stage(1), { id: 12, name: "Sold", kind: "won" }];
+    const moves: Moves = { 1: { stage: stages[1]!, pending: true }, 2: { stage: stages[1]!, pending: false } };
+    expect(boardTotals(stages, server, [card(1, 1), card(2, 1), card(3, 1)], moves)).toEqual([
+      { stage_id: 1, deals: 184, value_cents: 192_763_000 },
+      { stage_id: 12, deals: 2, value_cents: 200 },
+    ]);
+  });
+  it("counts nothing twice: a move to the stage the card is already in changes nothing, nor does a card of a stage not listed", () => {
+    expect(boardTotals([stage(1)], server, [card(1, 1), card(9, 9)], { 1: { stage: stage(1), pending: false }, 9: { stage: stage(1), pending: true } })).toEqual([
+      { stage_id: 1, deals: 187, value_cents: 192_763_300 },
+    ]);
   });
 });
 

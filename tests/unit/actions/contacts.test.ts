@@ -5,7 +5,7 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 
-import { createContact, deleteContact, searchContacts, updateContact } from "@/lib/actions/contacts";
+import { countContacts, createContact, deleteContact, searchContacts, updateContact } from "@/lib/actions/contacts";
 import { fake } from "./fake-supabase";
 
 const ME = "11111111-1111-1111-1111-111111111111";
@@ -316,7 +316,7 @@ const person = (id: number) => ({ id, first_name: "Pat", last_name: `P${id}`, em
 // with rpc, a POST, so the text is in the request body and never in a URL. The action only sends the arguments as they are.
 test("searches one client's contacts through the search_contacts function and returns display-ready rows", async () => {
   fake.ok("rpc.search_contacts", [person(1), person(2)]);
-  const result = await searchContacts(7, "pat riv", "", 0);
+  const result = await searchContacts(7, "pat riv", "");
   expect(result).toEqual({
     ok: true,
     data: {
@@ -325,16 +325,17 @@ test("searches one client's contacts through the search_contacts function and re
         { id: 2, name: "Pat P2", email: null, phone: "(212) 456-7890", source: null, tags: ["vip"], ownerId: null },
       ],
       hasMore: false,
+      newer: false,
     },
   });
   expect(fake.calls.map((c) => c.key)).toEqual(["rpc.search_contacts"]); // no table read, whose filter would sit in the URL
-  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "pat riv", p_tag: "", p_page: 0, p_no_owner: false });
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "pat riv", p_tag: "", p_no_owner: false });
 });
 
 test("the text, tag and page reach the function unchanged, quotes and wildcards included", async () => {
   fake.ok("rpc.search_contacts", []);
-  await searchContacts(7, 'x),id.gt.0,(y"%_', "vip", 2);
-  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: 'x),id.gt.0,(y"%_', p_tag: "vip", p_page: 2, p_no_owner: false });
+  await searchContacts(7, 'x),id.gt.0,(y"%_', "vip", { after: 2 });
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: 'x),id.gt.0,(y"%_', p_tag: "vip", p_after: 2, p_no_owner: false });
   expect(fake.one("rpc.search_contacts").filters).toEqual([]);
 });
 
@@ -342,45 +343,84 @@ test("the text, tag and page reach the function unchanged, quotes and wildcards 
 test("the owner filter reaches the function as one person or as no owner", async () => {
   const OWNER = "44444444-4444-4444-4444-444444444444";
   fake.ok("rpc.search_contacts", [{ ...person(1), owner_user_id: OWNER }]);
-  const result = await searchContacts(7, "", "", 0, OWNER);
+  const result = await searchContacts(7, "", "", null, OWNER);
   expect(fake.one("rpc.search_contacts").payload).toMatchObject({ p_owner: OWNER, p_no_owner: false });
   expect(result).toMatchObject({ ok: true, data: { contacts: [{ id: 1, ownerId: OWNER }] } });
   fake.reset();
   fake.user = { id: OWNER };
   fake.ok("rpc.search_contacts", []);
-  await searchContacts(7, "", "", 0, "none");
-  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "", p_tag: "", p_page: 0, p_no_owner: true }); // and no p_owner
-  expect(await searchContacts(7, "", "", 0, "mine")).toMatchObject({ ok: false, fieldErrors: { owner: "Choose an owner from the list" } });
+  await searchContacts(7, "", "", null, "none");
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "", p_tag: "", p_no_owner: true }); // and no p_owner
+  expect(await searchContacts(7, "", "", null, "mine")).toMatchObject({ ok: false, fieldErrors: { owner: "Choose an owner from the list" } });
 });
 
 test("the 51st row only says there is another page", async () => {
   fake.ok("rpc.search_contacts", Array.from({ length: 51 }, (_, i) => person(i + 1)));
-  const result = await searchContacts(7, "", "", 0);
-  expect(result).toMatchObject({ ok: true, data: { hasMore: true } });
-  if (result.ok) expect(result.data.contacts).toHaveLength(50);
+  const result = await searchContacts(7, "", "");
+  expect(result).toMatchObject({ ok: true, data: { hasMore: true, newer: false } });
+  if (result.ok) expect(result.data.contacts.map((c) => c.id)).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
+});
+
+// Task QF-4 (QA-2 SC4): pages by keyset, newest first. After a cursor (the last row shown) newer rows are there, and the 51st row says older
+// ones follow; before a cursor (the first row shown) older rows are there, and the extra row, the newest, says a page before follows.
+test("a page after a cursor and a page before one: the cursor reaches the function, and which pages follow", async () => {
+  const rows = Array.from({ length: 51 }, (_, i) => person(i + 1));
+  fake.ok("rpc.search_contacts", rows);
+  const after = await searchContacts(7, "", "", { after: 99 });
+  expect(fake.one("rpc.search_contacts").payload).toMatchObject({ p_after: 99 });
+  expect(after).toMatchObject({ ok: true, data: { hasMore: true, newer: true } });
+  if (after.ok) expect(after.data.contacts.map((c) => c.id)).toEqual(rows.slice(0, 50).map((r) => r.id));
+  fake.reset();
+  fake.ok("rpc.search_contacts", rows);
+  const before = await searchContacts(7, "", "", { before: 99 });
+  expect(fake.one("rpc.search_contacts").payload).toMatchObject({ p_before: 99 });
+  expect(before).toMatchObject({ ok: true, data: { hasMore: true, newer: true } });
+  if (before.ok) expect(before.data.contacts.map((c) => c.id)).toEqual(rows.slice(1).map((r) => r.id)); // the newest is the extra one
+  fake.reset();
+  fake.ok("rpc.search_contacts", rows.slice(0, 20));
+  expect(await searchContacts(7, "", "", { before: 99 })).toMatchObject({ ok: true, data: { hasMore: true, newer: false } }); // the first page
+});
+
+// Task QF-4 (QA-2 SC4): the list's total, with the list's filters (no search text), from count_contacts (capped at 10,001 in SQL)
+test("the total counts the list's filters through count_contacts, and refuses what the list refuses", async () => {
+  fake.ok("rpc.count_contacts", 11_905);
+  const OWNER = "44444444-4444-4444-4444-444444444444";
+  const leads = { from: "2025-06-01T05:00:00Z", to: "2025-07-01T05:00:00Z", sourceKey: "746b549f50629a50", noSource: false };
+  expect(await countContacts(7, "vip", OWNER, leads)).toEqual({ ok: true, data: { total: 11_905 } });
+  expect(fake.one("rpc.count_contacts").payload).toEqual({
+    p_client_id: 7, p_tag: "vip", p_owner: OWNER, p_no_owner: false, p_leads_from: leads.from, p_leads_to: leads.to, p_source_key: leads.sourceKey, p_no_source: false,
+  });
+  fake.reset();
+  fake.ok("rpc.count_contacts", 3);
+  expect(await countContacts(7, "", "none")).toEqual({ ok: true, data: { total: 3 } });
+  expect(fake.one("rpc.count_contacts").payload).toEqual({ p_client_id: 7, p_tag: "", p_no_owner: true });
+  fake.reset();
+  expect(await countContacts(7, "", "mine")).toMatchObject({ ok: false, fieldErrors: { owner: expect.any(String) } });
+  expect(fake.calls).toHaveLength(0);
 });
 
 test("search refuses bad input and a signed-out caller before any query", async () => {
-  expect(await searchContacts(0, "", "", 0)).toMatchObject({ ok: false, fieldErrors: { clientId: expect.any(String) } });
-  expect(await searchContacts(7, "x".repeat(201), "", 0)).toMatchObject({ ok: false, fieldErrors: { q: expect.any(String) } });
-  expect(await searchContacts(7, "", "a,b", 0)).toMatchObject({ ok: false, fieldErrors: { tag: "Tag not valid" } });
-  expect(await searchContacts(7, "", "", -1)).toMatchObject({ ok: false, fieldErrors: { page: expect.any(String) } });
+  expect(await searchContacts(0, "", "")).toMatchObject({ ok: false, fieldErrors: { clientId: expect.any(String) } });
+  expect(await searchContacts(7, "x".repeat(201), "")).toMatchObject({ ok: false, fieldErrors: { q: expect.any(String) } });
+  expect(await searchContacts(7, "", "a,b")).toMatchObject({ ok: false, fieldErrors: { tag: "Tag not valid" } });
+  expect(await searchContacts(7, "", "", { after: -1 })).toMatchObject({ ok: false, fieldErrors: { "cursor.after": expect.any(String) } });
+  expect(await searchContacts(7, "", "", { after: 1, before: 2 } as never)).toMatchObject({ ok: false, fieldErrors: { cursor: expect.any(String) } });
   fake.user = null;
-  expect(await searchContacts(7, "", "", 0)).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(await searchContacts(7, "", "")).toEqual({ ok: false, error: "Sign in to continue." });
   expect(fake.calls).toHaveLength(0);
 });
 
 test("search maps database errors without leaking text", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("rpc.search_contacts", { code: "XX000", message: "secret" });
-  expect(await searchContacts(7, "a", "", 0)).toEqual({ ok: false, error: "Could not search the contacts. Please try again." });
+  expect(await searchContacts(7, "a", "")).toEqual({ ok: false, error: "Could not search the contacts. Please try again." });
   expect(log).toHaveBeenCalledTimes(1);
 });
 
 test("search logs only the error code, never the message that can echo the search text", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("rpc.search_contacts", { code: "2201X", message: 'could not search for "needle-text"' });
-  await searchContacts(7, "needle-text", "", 0);
+  await searchContacts(7, "needle-text", "");
   expect(log).toHaveBeenCalledTimes(1);
   expect(log.mock.calls[0]![0]).toBe("could not search the contacts");
   expect(log.mock.calls[0]![1]).toEqual({ code: "2201X", message: undefined });

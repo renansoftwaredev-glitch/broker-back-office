@@ -478,7 +478,7 @@ test("finding a contact's runs searches in a POST body and never puts the term i
     ok: true,
     data: { runs: [{ id: 70, contact_name: "Wendy Tester", status: "Failed: a short outage", node_id: "n_task0001", started_at: "2026-10-11T15:00:00Z" }], note: null },
   });
-  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "Wendy", p_tag: "", p_page: 0 });
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "Wendy", p_tag: "" }); // QF-4: no offset, the first page
   expect(JSON.stringify(fake.calls.map((c) => c.filters))).not.toContain("Wendy");
   expect(await findContactRuns({ workflow_id: 5, q: "  " })).toMatchObject({ ok: false, fieldErrors: { q: "Type part of a name, an email or a phone number" } });
 

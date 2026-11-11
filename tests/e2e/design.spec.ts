@@ -28,6 +28,28 @@ test("login page: Trifecta title and icons, Petrona loaded, theme from the cooki
   await expectColor(page.locator("body"), "background-color", "oklch(0.165 0.026 263)");
 });
 
+// Task QF-4 (QA-2 P9): the root layout reads no cookie; a small inline script with the page's nonce sets the dark class in <head>, before
+// the body is parsed, so a dark-theme user never sees a light first paint
+test("a dark-theme user gets the dark class before the body is drawn, from the nonce'd theme script, not from the server", async ({ page, context, request }) => {
+  const served = await request.get("/login", { headers: { cookie: "theme=dark" } });
+  const html = await served.text();
+  expect(html).not.toMatch(/<html[^>]*class="[^"]*\bdark\b/); // the server sends the same page whatever the cookie
+  const nonce = /'nonce-([^']+)'/.exec(served.headers()["content-security-policy"] ?? "")?.[1];
+  expect(html).toContain(`<script nonce="${nonce}">`);
+  await context.addCookies([{ name: "theme", value: "dark", url: APP_URL }]);
+  await page.addInitScript(() => {
+    new MutationObserver((_records, observer) => {
+      if (!document.body) return;
+      (window as unknown as { darkAtBody: boolean }).darkAtBody = document.documentElement.classList.contains("dark");
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/login");
+  expect(await page.evaluate(() => (window as unknown as { darkAtBody?: boolean }).darkAtBody)).toBe(true);
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await expectColor(page.locator("body"), "background-color", "oklch(0.165 0.026 263)");
+});
+
 test("a tampered theme cookie falls back to light", async ({ page, context }) => {
   await context.addCookies([{ name: "theme", value: '"><script>x</script>', url: APP_URL }]);
   await page.goto("/login");
@@ -683,7 +705,8 @@ test.describe.serial("design pass", () => {
     await page.getByRole("button", { name: "Light" }).click();
     await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
     const cookie = (await page.context().cookies()).find((c) => c.name === "theme");
-    expect(cookie).toMatchObject({ value: "light", path: "/", sameSite: "Lax", httpOnly: true });
+    // Task QF-4 (P9): readable by the theme script (it holds "light" or "dark" only, nothing secret)
+    expect(cookie).toMatchObject({ value: "light", path: "/", sameSite: "Lax", httpOnly: false });
     expect(cookie!.expires - Date.now() / 1000).toBeGreaterThan(364 * 24 * 3600);
     await page.getByRole("button", { name: /e2e-design@example\.com/ }).click();
     await page.getByRole("button", { name: "Sign out" }).click();

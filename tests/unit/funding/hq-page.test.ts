@@ -110,6 +110,11 @@ describe("the header and the headline card", () => {
     expect(text(headlineFacts(7, decision))).not.toContain("sat");
     const both: HqRoute = { ...decision, stuck: { files: 2, oldest: { ...decision.stuck.oldest!, days: 12, stage: "Matching", reasons: ["stage", "no_decision"] } } };
     expect(text(headlineFacts(7, both))).toContain("2 are stuck. The oldest has sat 12 days in Matching.");
+    // Task QF-4 (QA-2 SC11): big counts keep their thousands separator ("1157 files are open. 1112 are stuck." before)
+    const many: HqRoute = { ...decision, open: { ...decision.open, files: 1157 }, stuck: { ...decision.stuck, files: 1112 } };
+    expect(text(headlineFacts(7, many))).toContain("1,157 files are open");
+    expect(text(headlineFacts(7, many))).toContain("1,112 are stuck.");
+    expect(headlineSentence({ ...STAFF, funded_month: { files: 2048 } })).toBe("2,048 files funded so far in November.");
     const one: HqRoute = { ...decision, stuck: { files: 1, oldest: { ...decision.stuck.oldest!, days: null, reasons: ["stip"] } } };
     expect(text(headlineFacts(7, one))).toContain("One is stuck: a lender condition is overdue.");
   });

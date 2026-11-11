@@ -78,13 +78,13 @@ test("save: maps other database errors to plain messages; needs a signed-in user
 
 // ---------------------------------------------------------------- listSegmentContacts
 
-test("lists the first page: loads the segment, runs its filter for the client, 50 rows ordered by id", async () => {
+test("lists the first page: loads the segment, runs its filter for the client, 50 rows newest first", async () => {
   const result = await listSegmentContacts(7, 12, 0);
   expect(result).toEqual({ ok: true, data: { contacts: contacts(3), hasMore: false } });
   expect(fake.one("segments.select").filters).toEqual([["eq", "client_id", 7], ["eq", "id", 12], ["maybeSingle"]]);
   const call = fake.one("rpc.contacts_in_segment");
   expect(call.payload).toEqual({ p_client_id: 7, p_filter: FILTER });
-  expect(call.filters).toEqual([["order", "id"], ["range", 0, 50]]);
+  expect(call.filters).toEqual([["order", "created_at", { ascending: false }], ["order", "id", { ascending: false }], ["range", 0, 50]]); // QF-4 (SC4)
 });
 
 test("a full page with more behind it has hasMore; the extra row is not returned", async () => {

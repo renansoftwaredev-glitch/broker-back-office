@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { APP_URL } from "./app-url";
 import { axe, hydrated, localQuery, loginWithMfa, owner, openConnection } from "./helpers";
 import { expectColor } from "./helpers/color";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, superuser } from "./users";
 
 // Task 96 ("Find your way", build plan acceptance tests 1–7): the menu by job, Find anything (Ctrl K), Home with Getting started, page
 // headers and the Settings home. One HVAC client of its own (a contact and a deal named for the search), one funding client for its
@@ -23,6 +23,7 @@ test.describe.serial("find your way", () => {
   test.beforeAll(async () => {
     test.setTimeout(120_000);
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(`${CLIENT} renamed`); // QF-1 re-review m2: a run stopped mid-rename leaves it behind
     await deleteClientsNamed(FUNDING);
     clientId = await createPackClient(owner(), CLIENT, "hvac");
     fundingId = await createPackClient(owner(), FUNDING, "funding");
@@ -38,6 +39,7 @@ test.describe.serial("find your way", () => {
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(`${CLIENT} renamed`);
     await deleteClientsNamed(FUNDING);
     await deleteUserByEmail(staffEmail);
   });
@@ -124,6 +126,28 @@ test.describe.serial("find your way", () => {
     await expect(header.getByRole("heading", { level: 1 })).toHaveText("We could not find that page");
     await expect(header.locator("h1 + p")).toHaveText("The link may be old or mistyped, or what it opened was deleted.");
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toBeVisible();
+  });
+
+  // QF-1 re-review m1: while the shell read fails, the client list is unknown and the sidebar asks for one refresh. Both sidebars (the rail and
+  // the phone sheet's) are on the page at all times: they ask once together, not once each.
+  test("QF-1 m1: a failed shell read asks for one refresh, however many sidebars are on the page", async ({ page }) => {
+    await loginWithMfa(page);
+    const path = `/clients/${clientId}/contacts`;
+    const refreshes: string[] = [];
+    page.on("request", (request) => {
+      const headers = request.headers();
+      if (headers.rsc === "1" && !headers["next-router-prefetch"] && new URL(request.url()).pathname === path) refreshes.push(request.url());
+    });
+    superuser("revoke execute on function public.app_shell() from authenticated"); // the shell read fails (getShell answers null)
+    try {
+      await page.goto(path);
+      await hydrated(page);
+      await page.waitForTimeout(3_000); // the refreshes the sidebars ask for, and their answers
+      await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Contacts", exact: true })).toBeVisible(); // the client's menu stays
+    } finally {
+      superuser("grant execute on function public.app_shell() to authenticated");
+    }
+    expect(refreshes).toHaveLength(1);
   });
 
   // QA-1 G2 (C16): the app's own page not found, inside the shell and in the theme the user chose; the root one, with the logo, outside it

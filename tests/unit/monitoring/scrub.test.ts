@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { browserReport, errorShape, scrubRoute, scrubStack, serverReport } from "@/lib/monitoring/scrub";
+import { browserReport } from "@/lib/monitoring/browser-report";
+import { errorShape, scrubRoute, scrubStack, serverReport } from "@/lib/monitoring/scrub";
 
 // Task 89 (EN178): error capture keeps codes and stack frames only. No message, request body, header or query value; no email address,
 // link token or number in a path.
@@ -78,6 +80,17 @@ describe("serverReport (instrumentation onRequestError)", () => {
     const odd = Object.assign(new Error("x"), { name: "Bad name!", code: "has spaces" });
     expect(serverReport(odd, { routePath: "/x", routeType: "nonsense type" })).toMatchObject({ kind: "render", name: "Error", code: null });
   });
+});
+
+// Task QF-4 (QA-2 P7, SC10): the browser half (instrumentation-client.ts, on every page) loads browser.ts and scrub.ts, so neither brings
+// zod (31 KB gzipped, and its start-up eval check, which Firefox logs against the policy). The report's schema lives in a server-only file
+// that only POST /api/errors imports.
+test("the browser's reporter brings no zod; the report's schema is server-only and only the errors route loads it", () => {
+  for (const file of ["src/instrumentation-client.ts", "src/lib/monitoring/browser.ts", "src/lib/monitoring/scrub.ts"]) {
+    expect(readFileSync(file, "utf8"), file).not.toMatch(/^import .*(?:"zod"|browser-report)/m);
+  }
+  expect(readFileSync("src/lib/monitoring/browser-report.ts", "utf8")).toMatch(/^import "server-only";$/m);
+  expect(readFileSync("src/app/api/errors/route.ts", "utf8")).toContain('import { browserReport } from "@/lib/monitoring/browser-report";');
 });
 
 describe("browserReport (POST /api/errors)", () => {
