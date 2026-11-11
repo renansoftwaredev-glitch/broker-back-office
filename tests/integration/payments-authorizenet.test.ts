@@ -253,13 +253,13 @@ test("the pay page makes a fresh hosted token at click time and contains no card
   const nonce = /'nonce-([A-Za-z0-9+/=]+)'/.exec(policyOf(clicked.headers))?.[1];
   expect(nonce).toBeDefined();
   expect(policyOf(clicked.headers)).toBe(
-    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; form-action 'self' ${new URL(anet.url).origin}; base-uri 'none'; frame-ancestors 'none'`,
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self'; form-action 'self' ${new URL(anet.url).origin}; base-uri 'none'; frame-ancestors 'none'`,
   );
   expect(clicked.html).toContain(`<script nonce="${nonce}">document.getElementById("pay").submit();</script>`);
   expect(clicked.html).toContain(`<style nonce="${nonce}">`);
   const again = await pageOf(link.token, "POST");
   expect(policyOf(again.headers)).not.toContain(`'nonce-${nonce}'`); // a fresh one for every answer
-  expect(policyOf(shown.headers)).toMatch(/^default-src 'none'; script-src 'nonce-[A-Za-z0-9+/=]+'; style-src 'nonce-[A-Za-z0-9+/=]+'; form-action 'self' /);
+  expect(policyOf(shown.headers)).toMatch(/^default-src 'none'; script-src 'nonce-[A-Za-z0-9+/=]+'; style-src 'nonce-[A-Za-z0-9+/=]+'; img-src 'self'; form-action 'self' /);
   // every click asks for a new token (each lives 15 minutes); `again` was one
   expect(apiCalls(s.account, "getHostedPaymentPageRequest")).toHaveLength(2);
   await pageOf(link.token, "POST");

@@ -84,7 +84,7 @@ test("no page the owner can reach by a link breaks the policy", async ({ browser
   const page = await context.newPage();
   const logged: string[] = [];
   page.on("console", (message) => {
-    if (/Content[ -]Security[ -]Policy/i.test(message.text())) logged.push(message.text());
+    if (message.type() === "error" && /Content[ -]Security[ -]Policy/i.test(message.text())) logged.push(message.text()); // a refusal, not Firefox's notes
   });
   await loginWithMfa(page);
 
@@ -126,7 +126,7 @@ test("the sign-in page and a signer's link page, with its framed PDF, break noth
   const page = await context.newPage();
   const logged: string[] = [];
   page.on("console", (message) => {
-    if (/Content[ -]Security[ -]Policy/i.test(message.text())) logged.push(message.text());
+    if (message.type() === "error" && /Content[ -]Security[ -]Policy/i.test(message.text())) logged.push(message.text()); // a refusal, not Firefox's notes
   });
   await page.goto("/login");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -175,7 +175,7 @@ test("the main flows break nothing: sign-in, MFA, HQ, a client, the funding deal
     const page = await context.newPage();
     const logged: string[] = [];
     page.on("console", (message) => {
-      if (/Content[ -]Security[ -]Policy|eval/i.test(message.text())) logged.push(message.text());
+      if (message.type() === "error" && /Content[ -]Security[ -]Policy|eval/i.test(message.text())) logged.push(message.text());
     });
     const broken: string[] = [];
     const check = async (where: string) => {
