@@ -5,8 +5,8 @@ import { contactName } from "@/lib/contacts/phone";
 import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import { tagKeys } from "@/lib/contacts/tags";
 import {
-  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, type Supabase, tagList, teamMember,
-  writtenId,
+  attempt, begin, changes, checkReferences, clientTags, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, type Supabase, tagList,
+  teamMember, writtenId,
 } from "./common";
 import type { ActionResult } from "./result";
 
@@ -66,11 +66,7 @@ export async function createContact(input: z.input<typeof createSchema>): Promis
     // Task QF-2 (QA-1 C2): a second record would split the timeline, the deals and the consent, so the form asks first
     const same = anyway ? null : await sameContact(supabase, data.client_id, data.email, data.phone);
     if (same) return { ok: false, error: `${contactName(same.contact)} already has ${same.words}. Open their page, or add anyway.`, duplicate: same.contact.id };
-    if (data.tags?.length) {
-      const { data: client, error } = await supabase.from("clients").select("tag_options").eq("id", data.client_id).maybeSingle();
-      if (error) throw dbFailure(error, "read the client's tags");
-      data.tags = tagKeys(data.tags, client?.tag_options ?? []);
-    }
+    if (data.tags?.length) data.tags = tagKeys(data.tags, await clientTags(supabase, data.client_id));
     const { data: rows, error } = await supabase.from("contacts").insert({ ...data, custom }).select("id");
     return writtenId(rows, error, "save the contact", "Contact not found.");
   });
@@ -90,10 +86,14 @@ export async function updateContact(input: z.input<typeof updateSchema>): Promis
       updating: id,
     });
     if (rest.tags?.length) {
-      // Task QF-2 (QA-1 C1): typed tags become the client's keys; a tag the contact already has stays as it is
-      const { data: stored, error } = await supabase.from("contacts").select("tags, clients(tag_options)").eq("client_id", client_id).eq("id", id).maybeSingle();
+      // Task QF-2 (QA-1 C1): typed tags become the client's keys. The contact's own tags come first (review I3), so each stored tag comes
+      // back exactly as stored: an unrelated save changes no tag and fires no tag event.
+      const [{ data: stored, error }, known] = await Promise.all([
+        supabase.from("contacts").select("tags").eq("client_id", client_id).eq("id", id).maybeSingle(),
+        clientTags(supabase, client_id),
+      ]);
       if (error) throw dbFailure(error, "read the contact's tags");
-      rest.tags = tagKeys(rest.tags, [...(stored?.clients?.tag_options ?? []), ...(stored?.tags ?? [])]);
+      rest.tags = tagKeys(rest.tags, [...(stored?.tags ?? []), ...known]);
     }
     const { data: rows, error } = await supabase
       .from("contacts")

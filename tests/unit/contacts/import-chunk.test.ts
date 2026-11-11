@@ -180,3 +180,12 @@ test("tags in the file are stored as the client's keys where the words match, an
   expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", clientId]);
   expect(fake.one("rpc.import_contacts").payload).toMatchObject({ p_rows: [{ tags: ["new_lead", "vip", "spring_promo"] }] });
 });
+
+// QF-2 review I1: a tag the client's contacts already carry, though not an option, is matched by its words too
+test("a tag in the file matches a tag the client's contacts already use before it becomes a new key", async () => {
+  fake.ok("clients.select", { tag_options: ["new_lead"] });
+  fake.ok("rpc.client_tags_in_use", ["Facebook Lead"]);
+  await importCsvChunk(clientId, [{ email: "a@x.com", tags: ["facebook lead", "FACEBOOK-LEAD", "New Lead"] }]);
+  expect(fake.one("rpc.client_tags_in_use").payload).toEqual({ p_client_id: clientId });
+  expect(fake.one("rpc.import_contacts").payload).toMatchObject({ p_rows: [{ tags: ["Facebook Lead", "new_lead"] }] });
+});

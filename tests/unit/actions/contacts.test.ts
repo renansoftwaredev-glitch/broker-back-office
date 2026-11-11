@@ -399,10 +399,37 @@ test("Add contact stores a tag typed as words as the client's key, and a new tag
 });
 
 test("Edit contact maps typed tags too, and keeps a tag the contact already has as it is", async () => {
-  fake.ok("contacts.select", { tags: ["Started a booking"], clients: PACK_TAGS });
+  fake.ok("contacts.select", { tags: ["Started a booking"] });
+  fake.ok("clients.select", PACK_TAGS);
   await updateContact({ client_id: 7, id: 5, tags: ["started a booking", "do not contact", "Gold member"] });
   expect(fake.one("contacts.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 5]]));
   expect(fake.one("contacts.update").payload).toEqual({ tags: ["Started a booking", "do_not_contact", "gold_member"] });
+});
+
+// QF-2 review I1: a word tag the client's contacts already carry (a GoHighLevel import's "Facebook Lead") is that tag, never a second key
+test("Add contact stores a typed tag as the tag the client's contacts already use, before making a new key", async () => {
+  fake.ok("clients.select", PACK_TAGS);
+  fake.ok("rpc.client_tags_in_use", ["Facebook Lead", "do_not_contact"]);
+  await createContact({ client_id: 7, first_name: "Ann", tags: ["facebook lead", "Do not contact"] });
+  expect(fake.one("rpc.client_tags_in_use").payload).toEqual({ p_client_id: 7 });
+  expect(fake.one("contacts.insert").payload).toMatchObject({ tags: ["Facebook Lead", "do_not_contact"] });
+});
+
+// QF-2 review I3: the contact's own stored tags come first, so an unrelated save sends every stored tag back verbatim: the row's tags do
+// not change, and engine_contact_tags (when old.tags is distinct from new.tags) emits no tag_added or tag_removed
+test("Edit contact keeps a stored word tag verbatim even when a tag option has its words", async () => {
+  fake.ok("contacts.select", { tags: ["New Lead", "vip"], clients: PACK_TAGS }); // the options as before QF-2 review I3 read them too
+  fake.ok("clients.select", PACK_TAGS);
+  fake.ok("rpc.client_tags_in_use", ["New Lead", "vip"]);
+  await updateContact({ client_id: 7, id: 5, first_name: "Ann", tags: ["New Lead", "vip"] });
+  expect(fake.one("contacts.update").payload).toEqual({ first_name: "Ann", tags: ["New Lead", "vip"] });
+  fake.reset();
+  fake.ok("field_definitions.select", []);
+  fake.ok("contacts.update", [{ id: 5 }]);
+  fake.ok("contacts.select", { tags: ["New Lead"], clients: PACK_TAGS });
+  fake.ok("clients.select", PACK_TAGS);
+  await updateContact({ client_id: 7, id: 5, tags: ["New Lead", "new lead", "do not contact"] }); // newly typed words still map to the option
+  expect(fake.one("contacts.update").payload).toEqual({ tags: ["New Lead", "do_not_contact"] });
 });
 
 test("clearing the tags reads nothing", async () => {

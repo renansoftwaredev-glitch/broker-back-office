@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
-import { deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
+import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, script } from "./helpers";
+import { contactTags, deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
 
 const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
 const clientName = `E2E HVAC ${Date.now()}`;
@@ -155,6 +155,17 @@ test.describe.serial("clients and contacts", () => {
     await open(page, contactsUrl);
     await page.getByRole("link", { name: contactName }).click();
     await hydrated(page);
+    // QF-2 review I3: a stored word tag whose words match an option ("New Lead", the pack's new_lead), as the lead webhook writes it, comes back
+    // as stored on a save: no tag event but the one for the tag added
+    const patId = Number(/\/contacts\/(\d+)/.exec(page.url())![1]);
+    localQuery(`update public.contacts set tags = tags || '{New Lead}'::text[] where id = ${patId} returning id`);
+    const tagEvents = () =>
+      localQuery<{ kind: string; tag: string }>(
+        `select kind, payload #>> '{match,tag}' as tag from private.automation_events where subject_type = 'contact' and subject_id = ${patId} and kind like 'contact.tag%' order by id`,
+      );
+    const eventsBefore = tagEvents().length;
+    await page.reload();
+    await hydrated(page);
 
     await menuAction(page, `More actions for ${contactName}`, "Edit contact"); // Task 98-2b: in the header's ⋮ menu
     await headerPanel(page, "Edit contact");
@@ -176,6 +187,8 @@ test.describe.serial("clients and contacts", () => {
     await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Carrier")).toBeVisible(); // fields left alone keep their values
     await expect(page.getByText("(212) 456-7890")).toBeHidden();
     await expect(page.getByRole("region", { name: "Details" }).getByText("Spring promo", { exact: true })).toBeVisible();
+    expect(await contactTags(patId)).toEqual(["maintenance_member", "New Lead", "spring_promo"]);
+    expect(tagEvents().slice(eventsBefore)).toEqual([{ kind: "contact.tag_added", tag: "spring_promo" }]);
     // the Tag filter offers a tag the contacts carry, not only the client's tag options
     await open(page, contactsUrl);
     await page.getByLabel("Tag", { exact: true }).selectOption({ label: "Spring promo" });
@@ -202,6 +215,20 @@ test.describe.serial("clients and contacts", () => {
     await expect(asked).toHaveText(/^Pat Rivera already has this phone number\./);
     await asked.getByRole("button", { name: "Add anyway" }).click();
     await expect(page.getByRole("heading", { name: "Sam Second" })).toBeVisible();
+  });
+
+  // QF-2 review I2: no option is active until ↑/↓ reaches one, so Enter in an empty tag field sends the form, as in any other field
+  test("Enter in an empty tag field sends the form and adds no tag", async ({ page }) => {
+    await open(page, `${contactsUrl}/new`);
+    await page.getByLabel("First name").fill("Enter");
+    await page.getByLabel("Last name").fill("Only");
+    const tags = page.getByLabel("Tags", { exact: true });
+    await tags.focus();
+    await expect(page.getByRole("listbox", { name: "Tags to add" })).toBeVisible(); // the client's tags are listed
+    await expect(tags).not.toHaveAttribute("aria-activedescendant");
+    await tags.press("Enter");
+    await expect(page.getByRole("heading", { name: "Enter Only" })).toBeVisible();
+    expect(await contactTags(Number(/\/contacts\/(\d+)/.exec(page.url())![1]))).toEqual([]);
   });
 
   test("adds a task due in the client's time zone and marks it done, and records a consent", async ({ page }) => {

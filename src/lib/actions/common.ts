@@ -517,6 +517,19 @@ export const timeZone = z.string().refine((tz) => timeZones.has(tz), "Choose a v
 
 // ---------------------------------------------------------------- checks that need the database
 
+// The tags a typed tag may already be (Task QF-2, review I1): the client's tag options, then the tags its contacts carry
+// (client_tags_in_use, A to Z, at most 500), so a word tag already in use from a GoHighLevel import, the booking page or the lead webhook is
+// that tag, never a second key that reads the same. tagKeys takes the first whose words match.
+export async function clientTags(supabase: Supabase, clientId: number): Promise<string[]> {
+  const [client, inUse] = await Promise.all([
+    supabase.from("clients").select("tag_options").eq("id", clientId).maybeSingle(),
+    supabase.rpc("client_tags_in_use", { p_client_id: clientId }),
+  ]);
+  if (client.error) throw dbFailure(client.error, "read the client's tags");
+  if (inUse.error) throw dbFailure({ code: inUse.error.code }, "read the tags in use");
+  return [...(client.data?.tag_options ?? []), ...(inUse.data ?? [])];
+}
+
 // Owners and assignees must be able to reach the client (spec §7.9): an owner or admin of the client's agency, or staff assigned to
 // the client.
 async function teamErrors(supabase: Supabase, userId: string, clientId: number, people: Record<string, string | null | undefined>) {

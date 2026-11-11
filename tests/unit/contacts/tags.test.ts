@@ -12,9 +12,11 @@ test("a new tag is stored as a key; repeats and blanks go, the order stays", () 
   expect(tagKeys(["Hot buyer", "hot_buyer", "VIP", "e2e-flow", " - "], PACK)).toEqual(["hot_buyer", "vip", "e2e_flow"]);
 });
 
-test("the first known tag with the same words wins: the client's options before the contact's own", () => {
+// QF-2 review I3: on an edit the contact's own tags come first, so a stored tag comes back as it is stored
+test("the first known tag with the same words wins: the contact's own before the client's options", () => {
   expect(tagKeys(["hot lead"], ["Hot Lead"])).toEqual(["Hot Lead"]);
-  expect(tagKeys(["Hot Lead"], ["hot_lead", "Hot Lead"])).toEqual(["hot_lead"]);
+  expect(tagKeys(["Hot Lead"], ["Hot Lead", "hot_lead"])).toEqual(["Hot Lead"]);
+  expect(tagKeys(["hot lead"], ["hot_lead", "Hot Lead"])).toEqual(["hot_lead"]);
 });
 
 test("words and keys", () => {

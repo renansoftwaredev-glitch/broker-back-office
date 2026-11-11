@@ -158,7 +158,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer, inUse] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
@@ -169,7 +169,9 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     callRead,
     bookingRead,
     viewerRead,
+    supabase.rpc("client_tags_in_use", { p_client_id: clientId }), // QF-2 review I1: the edit form's tag picker offers the tags in use too
   ]);
+  const tagChoices = [...new Set([...client.tag_options, ...(row(inUse, "load the tags in use") ?? [])])];
   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
   const dndTeam = new Map(signTeam.map((m) => [m.userId, m.email]));
   const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
@@ -278,7 +280,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
         message={<SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} channel={startOnEmail ? "email" : undefined} />}
         note={<NoteForm clientId={clientId} contactId={contactId} />}
         task={<TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />}
-        edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />}
+        edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={tagChoices} values={values} />}
         timezone={<TimezoneForm contactId={contactId} timezone={contact.timezone} zones={CONTACT_ZONES} />}
       />
 
