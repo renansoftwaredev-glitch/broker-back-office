@@ -1,16 +1,39 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { cspFor } from "@/lib/csp";
 import type { Database } from "@/lib/database.types";
+import { sessionCookie } from "@/lib/supabase/cookie-options";
+
+// Task QF-4 (QA-2 SL1): the pages that run with no session. The proxy passes them for their script nonce only: it never reads or refreshes a
+// cookie there, and never sends anyone to /login. The auth pages and link handler; the proposal, document, signer, invoice and estimate
+// links (`/p/`, `/d/`, `/s/`, `/i/`, `/e/`: the token is the only check, Tasks 84a, 34a, 36); the connect invite link, its start and the
+// providers' callbacks (`/c/`, Task 69); the partner portal (`/partners/`, Task 94a: its own session cookie, checked in SQL); the public
+// booking pages (`/b/`, Task R5b-2); the online application (`/apply/`, Task F1-2a); the unsubscribe and review links (`/u/`, `/r/`).
+export const NO_SESSION = /^\/(?:login|mfa|auth\/confirm|p|d|s|i|e|c|partners|b|apply)(?:\/|$)|^\/(?:u|r)\//;
 
 // Next 16 renamed middleware to proxy. This is an optimistic gate and session refresher only;
 // the real access control is RLS, which also requires aal2.
 export async function proxy(request: NextRequest) {
+  // A fresh nonce per request (128 random bits), in the page's policy and in the request the page renders from: Next reads it there and
+  // puts it on its own scripts; the root layout reads x-nonce for the theme script.
+  const csp = cspFor(request.nextUrl.pathname, btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))));
+  if (csp) {
+    request.headers.set("x-nonce", /'nonce-([^']+)'/.exec(csp)![1]!);
+    request.headers.set("content-security-policy", csp);
+  }
+  const withPolicy = (answer: NextResponse) => {
+    if (csp) answer.headers.set("content-security-policy", csp);
+    return answer;
+  };
+  if (NO_SESSION.test(request.nextUrl.pathname)) return withPolicy(NextResponse.next({ request }));
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient<Database>(url, key, {
+    cookieOptions: sessionCookie(request.nextUrl.protocol === "https:"),
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll(toSet, headers) {
@@ -37,7 +60,7 @@ export async function proxy(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   if (!data) return redirectTo("/login");
   // /set-password needs a session but not aal2: invited and recovering users set a password before they enroll a factor.
-  if (data.claims.aal === "aal2" || request.nextUrl.pathname === "/set-password") return response;
+  if (data.claims.aal === "aal2" || request.nextUrl.pathname === "/set-password") return withPolicy(response);
 
   // Password-only session. Ask the Auth server (by token, not the cookie's user copy) whether a factor is enrolled:
   // nextLevel is aal2 only when the user has a verified factor.
@@ -50,18 +73,16 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the /api routes that need no session (Task 92-13, C137: only `/api/shell` and the two OAuth callbacks go through; a
-  // new /api route is listed in tests/unit/proxy-matcher.test.ts, which fails until it is): the worker, engine and vault disposal endpoints
-  // (pg_cron calls them with the worker secret), the browser error reports (`/api/errors`, Task 89: public link pages report too; the route
-  // checks the origin and keeps no personal data), the webhooks in (`/api/hooks/`: each checks its own signature or secret), and an /api
-  // address with no route (its 404 JSON, never a redirect to /login); and the auth pages and link handler, the proposal and document link pages, the
-  // unsubscribe and review links (`/u/`, `/r/`: their signed token is the only check), and Next/static assets.
-  // `/p/` pages and their view action (it posts to the page's own path) run as anon, with no session: the proxy never reads or refreshes
-  // a cookie there, and a prospect is never sent to /login. `/d/` (the client's document link and its routes) and `/s/` (the signer link
-  // and its routes, Task 84a) the same: the token is the only check. `/i/` (the customer's invoice and its view action, Task 34a) too, and `/e/` (the customer's estimate and its answer route, Task 36), and `/pay/` (the customer's pay page,
-  // Task 41: its signed token is the only check). `/partners/` (the partner portal, Task 94a: partners have no CRM login; its own session cookie, checked in SQL, is the only check). `/c/` (the connect invite link, its start and the providers' callbacks for it, Task 69: the token, then the invite's state, is the only check). The web app manifest too (Task 90): browsers fetch it without cookies, and it holds no data. `/b/` (the public booking page, its posts and the confirmation link, Task R5b-2): visitors have no session; every read and write is a service-role definer that decides from the link. `/apply/` (the online application and its send route, Task F1-2a): applicants have no session; the send reaches only the intake definers.
+  // Every page (Task QF-4: each gets its own script nonce; NO_SESSION above skips the session check), and of the /api routes only those that
+  // need a session (Task 92-13, C137: only `/api/shell` and the two OAuth callbacks go through; a new /api route is listed in
+  // tests/unit/proxy-matcher.test.ts, which fails until it is): the worker, engine and vault disposal endpoints (pg_cron calls them with the
+  // worker secret), the browser error reports (`/api/errors`, Task 89: public link pages report too; the route checks the origin and keeps no
+  // personal data), the webhooks in (`/api/hooks/`: each checks its own signature or secret), and an /api address with no route (its 404
+  // JSON, never a redirect to /login) skip it. So do Next's static assets, the web app manifest (Task 90: browsers fetch it without cookies,
+  // and it holds no data) and the customer's pay page (`/pay/`, Task 41: its signed token is the only check; a route that writes its own
+  // page, with its own policy and nonce).
   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
   matcher: [
-    "/((?!api/(?!shell$|oauth/(?:google|stripe)/callback$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|e(?:/|$)|pay(?:/|$)|partners(?:/|$)|c(?:/|$)|b(?:/|$)|apply(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/(?!shell$|oauth/(?:google|stripe)/callback$)|pay(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

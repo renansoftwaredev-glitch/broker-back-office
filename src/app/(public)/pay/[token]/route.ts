@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { formatMoney } from "@/lib/money";
@@ -19,18 +20,29 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 //         Authorize.net with the client's keys, so a link takes at most PAY_LIMIT clicks a minute (Task 92-2, C04); more get 429 words.
 // An invoice that is not open (a draft, void, a client in Deleted) or a token that does not read gets the same 404 words; a paid one says
 // so. Every answer is no-store, noindex, never framed and sends no referrer; logs carry a code and the client's id only, never the token.
+// Task QF-4 (QA-2 SL1, SL6): its own policy, with a nonce made for each answer: only its own style and one-line script run, and forms go only
+// to this page and to the payment page's host (anetFormUrl: Authorize.net's, or the sandbox's).
 
 const HEADERS = {
   "Cache-Control": "no-store",
   "X-Robots-Tag": "noindex, nofollow",
   "Referrer-Policy": "no-referrer",
-  "Content-Security-Policy": "frame-ancestors 'none'",
   "X-Frame-Options": "DENY",
 };
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const page = (status: number, title: string, main: string, script = "") =>
-  new Response(
+// the payment page's host; none when the connector refuses to start (a test override in production), where the click answers 503 anyway
+const formHost = () => {
+  try {
+    return ` ${new URL(anetFormUrl()).origin}`;
+  } catch {
+    return "";
+  }
+};
+const page = (status: number, title: string, main: string, script = "") => {
+  const nonce = randomBytes(16).toString("base64");
+  const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; form-action 'self'${formHost()}; base-uri 'none'; frame-ancestors 'none'`;
+  return new Response(
     `<!doctype html>
 <html lang="en">
 <head>
@@ -38,7 +50,7 @@ const page = (status: number, title: string, main: string, script = "") =>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escape(title)}</title>
-<style>
+<style nonce="${nonce}">
   body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1c1917; background: #fafaf9; }
   main { max-width: 32rem; margin: 15vh auto 0; padding: 0 1.5rem; }
   h1 { font-size: 1.375rem; line-height: 1.3; margin: 0 0 1.25rem; }
@@ -48,11 +60,12 @@ const page = (status: number, title: string, main: string, script = "") =>
   button:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
 </style>
 </head>
-<body><main>${main}</main>${script}</body>
+<body><main>${main}</main>${script && `<script nonce="${nonce}">${script}</script>`}</body>
 </html>
 `,
-    { status, headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" } },
+    { status, headers: { ...HEADERS, "Content-Security-Policy": policy, "Content-Type": "text/html; charset=utf-8" } },
   );
+};
 
 // At most PAY_LIMIT clicks a minute per link whose signature reads, counted before the database is read (keyed by the token's hash, never
 // the token).
@@ -168,7 +181,7 @@ export async function POST(_request: Request, { params }: RouteContext<"/pay/[to
       "Opening the payment page",
       `<h1>Opening the secure payment page…</h1>
 <form id="pay" method="post" action="${escape(anetFormUrl())}"><input type="hidden" name="token" value="${escape(formToken)}"><button type="submit">Continue to the secure payment page</button></form>`,
-      `<script>document.getElementById("pay").submit();</script>`,
+      `document.getElementById("pay").submit();`,
     );
   } catch (error) {
     return failed(error instanceof DbError ? `DB_${error.code ?? "UNKNOWN"}` : "UNEXPECTED", clientId);
