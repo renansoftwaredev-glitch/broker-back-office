@@ -8,8 +8,9 @@ type RailStage = { id: number; name: string; kind: string };
 // with aria-current="step", so a screen reader hears the same order. (The board's old summary strip of this name is gone: Task 98-2d.)
 // `slim` (the funding deal page, F1-6a fix round 1, EN654 (g)): the bar alone under the header, no card; its sentence and the stage names
 // for screen readers only (the header's line already says "Stage: Decisions In, day 2").
-// Task QF-2 (QA-1 F3): a won or lost deal fills the open stages up to the one it left from (`leftFrom`, stageLeftFrom), and none when that is
-// not known: never every open stage, so a file closed at New Application never reads as one that reached Closing.
+// Task QF-2 (QA-1 F3): a won deal fills the open stages up to and through the one it left from (`leftFrom`, stageLeftFrom), a lost deal only
+// those before it, and none when that is not known: never every open stage, so a file closed at New Application never reads as one that
+// reached Closing.
 export function StageRail({ stages, current, next, leftFrom = null, slim = false }: {
   stages: RailStage[];
   current: number;
@@ -33,7 +34,8 @@ export function StageRail({ stages, current, next, leftFrom = null, slim = false
       </h2>
       <ol aria-label="Stages in order" className="grid auto-cols-[minmax(0,1fr)] grid-flow-col gap-1">
         {stages.map((stage, index) => {
-          const passed = here?.kind === "open" ? index < at : stage.kind === "open" && index <= left;
+          // a won deal went through the stage it left from; a lost one did not (QF-2 review M1, QA-1 F3)
+          const passed = here?.kind === "open" ? index < at : stage.kind === "open" && (here?.kind === "won" ? index <= left : index < left);
           const now = stage.id === current;
           const Icon = stage.kind === "won" ? CircleCheck : stage.kind === "lost" ? CircleX : passed ? Check : null;
           return (

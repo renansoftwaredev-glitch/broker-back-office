@@ -969,5 +969,19 @@ test.describe.serial("the funding deal page as a route", () => {
     await noSideways(page);
     await axe(page);
     await shot(page, "lost-390");
+
+    // QF-2 review M1 (QA-1 F3): moved to Changed Mind from the third open stage, the lost file is done only before that stage, never through it
+    const stages = localQuery<{ id: number; name: string }>(
+      `select s.id, s.name from public.pipeline_stages s join public.opportunities o on o.pipeline_id = s.pipeline_id where o.id = ${deals.lost} and s.kind = 'open' order by s.position, s.id`,
+    );
+    localQuery(
+      `insert into public.activities (client_id, contact_id, opportunity_id, type, body)
+       select client_id, contact_id, id, 'stage_change', jsonb_build_object('from_stage_id', ${stages[2]!.id}, 'to_stage_id', stage_id) from public.opportunities where id = ${deals.lost} returning id`,
+    );
+    await open("owner", deals.lost);
+    const rail = page.getByRole("region", { name: "Where this deal is" });
+    await expect(rail.getByText("(done)")).toHaveCount(2);
+    for (const name of [stages[0]!.name, stages[1]!.name]) await expect(rail.getByRole("listitem").filter({ hasText: name }).first()).toContainText("(done)");
+    await expect(rail.getByRole("listitem").filter({ hasText: stages[2]!.name }).first()).not.toContainText("(done)");
   });
 });

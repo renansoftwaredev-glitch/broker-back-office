@@ -15,10 +15,15 @@ const STAGES = [
 const rail = (current: number, leftFrom: number | null) => renderToStaticMarkup(createElement(StageRail, { stages: STAGES, current, next: null, leftFrom }));
 const done = (html: string) => [...html.matchAll(/>([^<>]+)<\/span><span class="sr-only"> \(done\)/g)].map((m) => m[1]);
 
-test("a lost deal that left from New Application is done nowhere but New Application, and lost at its lost stage", () => {
+// QF-2 review M1 (ruling: follow QA-1): a lost deal is done only before the stage it left from; a won one through it
+test("a lost deal that left from New Application is done nowhere, and lost at its lost stage", () => {
   const html = rail(6, 1);
-  expect(done(html)).toEqual(["New Application"]);
+  expect(done(html)).toEqual([]);
   expect(html).toContain("Changed Mind</span><span class=\"sr-only\"> (this deal is here)");
+});
+
+test("a lost deal that left from Submitted is done before Submitted only", () => {
+  expect(done(rail(6, 3))).toEqual(["New Application", "Docs Needed"]);
 });
 
 test("a won deal that came from Closing went through every open stage", () => {
