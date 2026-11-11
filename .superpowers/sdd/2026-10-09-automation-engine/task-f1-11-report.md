@@ -140,3 +140,48 @@ F1-11 part B is done and every item is met, including C477, the release conditio
 5. The demo shows no agreed fee: its Offers file has no fee consent, so the walk-through shows "No fee … you have not agreed to a fee." Showing an agreed fee needs a demo plan change, not made.
 6. Not checked in a browser: the focus fallback when no box was added. Only the added-box path runs in the e2e.
 7. The full gate ran before the outline commit `0d838aa0`.
+
+## Fix round 1 (EN771): DONE
+
+Saved by the controller from the implementer's hand-back. B1 to B7 are all met and the gate is green.
+- Head: `70c8b211`, fast-forwarded to `origin/feat/lane2-f1-11-r` (`0d838aa0..70c8b211`). Nothing went to feat, main or staging.
+- Package: `LEDGER\task-f1-11-package-fix-1.diff` (`0d838aa0..70c8b211`, outside `.superpowers` and `.claude`; 14 files, +220 −27).
+- Screenshots in `LEDGER\design\built\f1-11\`: `fix-1-remind-newest-link-1440.png`, `fix-1-deal-condition-ask-1440.png`, `fix-1-step-5-box-added-390.png`.
+- The usage limit stopped the implementer once mid-gate (about 00:25Z); it resumed after the reset. Only its own processes had run and none were left.
+
+### Commits
+| Commit | Subject |
+|---|---|
+| 7a59d3c6 | test(funding): F1-11 part B fix round 1 failing first: conditions' own titles, one link previewed, a zero fee, BOXES with nothing added, a sent-in condition, one neutral no-fee reason (EN771) |
+| 70c8b211 | fix(funding): F1-11 part B fix round 1: conditions' own titles, one link previewed, a zero fee, BOXES with nothing added, a sent-in condition, one neutral no-fee reason (EN771) |
+
+### Each finding
+- **B1 (Major): met.** The lenders' press previews each item by the title its request will carry: the first condition's own title, which is what `stip_ask_client` writes. The button and the dialog title keep the card's title. Unit: two cases, including two lenders sharing one request. e2e: the C480 dialog lists exactly "A photo ID", subject "E2E Funding Deal Route needs one more item: A photo ID" (`fix-1-deal-condition-ask-1440.png`).
+- **B2 (Major): met.**
+  - `BandRequest` carries `linkId` and `linkMade`, from the `id` and `created_at` the deal page already loads.
+  - Remind picks its link as `client_message_approve` does: the newest open link (by creation time, then id) that asks for the item under the chosen template. The preview counts or names that link's requests only.
+  - The press's "asked before" lines come from the newest open link, where `stip_ask_client` puts new requests.
+  - Units: two title-only items on two links (the preview says "Letter" only); a keyed item on two links ("1 of 1"); a tie on creation time goes to the higher link id; the press's earlier lines from the newest link only; two cases compare the band's values with lane 1's `approvedState` over the same link's items.
+  - New e2e "B2": "Lease for the shop" on the older link, "Letter on the March dip" on the newer one. Remind on the Lease card previews "…needs one more item: Letter on the March dip", and 4 messages queue on the newer link.
+- **B3: met.** A billed fee of 0% (either basis) or $0 reads "No fee from us on this offer." with no reason. Unit: three cases.
+- **B4: met.** BOXES starts with neutral words: "This page changed. Read the boxes again and tick each one, then sign." After the reload, the exported `boxesWords(added)` switches to "A box was added…" only if a box was in fact added. Focus as before; a later refusal clears the BOXES state. Unit: the word choice. e2e: the step 5 test removes the ticked fee box after it was added; the status shows the neutral words, Sign and send gets focus, the typed name is kept, nothing is written, the post count is 4.
+- **B5: met.** The re-ask check uses "still open for the client" instead of "waiting". A lender request whose condition was received or sent to the lender no longer blocks a dead link's condition. Unit: one case.
+- **B6: met.** `link-page.test.ts`: an expired offer shows no fee line and the live card shows its own (a pin: it passes on the old code). The C480 e2e checks the email's title. Two units compare the band with `approvedState`. B4's fallback now runs in a browser.
+- **B7: met.** No consent and a withdrawn one read "No fee from us on this offer: there is no fee agreement between us." Changed in the unit, both e2e files and `docs/demo.md` row 11.
+- C485 was not touched.
+
+### Failing first (7a59d3c6 against 0d838aa0's code)
+- Unit: 4 files, 10 failed and 148 passed (the expired-offer test passed, as a pin).
+- e2e, each alone: C480 failed (the dialog listed "A photo ID for each owner"); B2 failed (the subject listed more than the newer link's one item); funding-portal C477 failed (the old "you have not agreed to a fee" words); step 5 failed at line 425 on the new words' key being undefined (a weak reason, though it reached the state after the box was removed). The demo e2e line was not run red; it checks the same words as the portal test.
+- One test change after the failing-first commit: the fee-words unit's ban on "agreement" became a ban on "lender's agreement" or "agreement with", because B7's wording contains "agreement".
+- Mutants: 11 of 11 killed (`scratchpad\mutants-fix-1.txt`).
+
+### Gate
+- First attempt (23:48Z to 00:14Z) discarded: Roblox and VALORANT ran; unit 10,269 passed, typecheck and lint clean; e2e 44 passed, 1 failed (`funding-portal :466`, a 30 s timeout inside axe), 1 did not run; two alone reruns of funding-portal each failed on a different test, both timeouts (`:69` an EPERM on a `.next` rename; `:320` fixture setup while the route compiled). No test failed twice. The script released the lock after the second rerun, so a third rerun would have left a gap: the implementer ran the whole gate again.
+- Fresh gate: lock 00:32:26Z to 00:58:09Z with no gap, holder line `lane2 F1-11 fix 1 2026-11-11T00:32:26Z`, own line removed. Whole unit 444 files, 10,269 of 10,269. Typecheck (`.next` cleared) clean; lint 0 errors, the 2 known warnings. e2e (`.next` cleared, `--workers=1`): 46 of 46 on the first run (funding-deal 20, funding-portal 11, funding-apply 5, demo-funding 10), VALORANT running, CPU about 96%. C420: 71 screenshots restored, none committed.
+
+### Concerns
+1. Unissued links: the band treats any link not revoked or expired as open; the server also requires the link to be issued or made in the last minute. An unissued link older than a minute could make the preview differ. Rare.
+2. Links with no requests: the band only sees links that have requests. If `stip_ask_client` picked a newer, empty open link, the press could show earlier lines from an older link. Staff links always ask for something. Rare.
+3. C485 still stands (lane 1): Remind on an older title-only card reminds only about the newest link's items. The dialog now shows that honestly.
+4. The step 5 e2e's first failure was on a missing key, not on the wrong words.

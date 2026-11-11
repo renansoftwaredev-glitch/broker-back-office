@@ -1,0 +1,545 @@
+diff --git a/docs/demo.md b/docs/demo.md
+index db38fb5f..0d394d4f 100644
+--- a/docs/demo.md
++++ b/docs/demo.md
+@@ -125,7 +125,7 @@ Sign in as the demo owner, open Trifecta Funding (Demo), then go in this order:
+ | 8 | **Expansion term loan** | **Funded**: the $50,000 funded today, the fee line and the commission. The contact page's consent card shows "Sharing with lenders" revoked today. |
+ | 9 | **Broker profile** (Funding, Broker profile) | The legal name, the business address and phone every footer and the portal's disclosure read: Trifecta Funding (Demo) LLC, 500 Meridian Avenue, Suite 900, New York, NY 10001, (212) 555-0142. |
+ | 10 | **The online application**, `/apply/trifecta-funding-demo` (no login) | Step 1 of the application as a new client sees it, with the broker's footer. |
+-| 11 | **Seasonal inventory's portal** (the first link for it in `.demo/login.md`, no login) | The client's file at Offers: "Two offers are ready for you", the specialist card with the demo owner (Morgan Avery, who owns the walk-through's files), the two offers as cheques with what reaches the bank and, under each, our fee: "No fee from us on this offer: you have not agreed to a fee." (this file has no fee consent; with one, the card says the fee as agreed and the day), Still needed (a photo ID, and Sample Funding's voided business check, due in 5 days), What you signed, and the closing line: "We read your bank statements for … to …; our team confirmed the figures on …". No commission figure reaches the page. |
++| 11 | **Seasonal inventory's portal** (the first link for it in `.demo/login.md`, no login) | The client's file at Offers: "Two offers are ready for you", the specialist card with the demo owner (Morgan Avery, who owns the walk-through's files), the two offers as cheques with what reaches the bank and, under each, our fee: "No fee from us on this offer: there is no fee agreement between us." (this file has no fee consent; with one, the card says the fee as agreed and the day), Still needed (a photo ID, and Sample Funding's voided business check, due in 5 days), What you signed, and the closing line: "We read your bank statements for … to …; our team confirmed the figures on …". No commission figure reaches the page. |
+ | 12 | **Priya's portal** | The application at step 3, "What you need". |
+ | 13 | **Marcus's portal** | His file: What you signed, with View on the exact application text he signed, each permission with its scope in words. |
+ | 14 | **Expansion term loan's portal** | What you signed: sharing with lenders says when it stopped. |
+diff --git a/src/components/funding/apply/sign-step.tsx b/src/components/funding/apply/sign-step.tsx
+index 7a223b00..c7b2eb01 100644
+--- a/src/components/funding/apply/sign-step.tsx
++++ b/src/components/funding/apply/sign-step.tsx
+@@ -12,7 +12,9 @@ import { StepDots } from "./apply-frame";
+ // What the sign route's refusal codes say, in the page's own words (FC32: never the route's text).
+ const REFUSED: Record<string, string> = {
+   invalid: LINK_COPY.signBoxes,
+-  BOXES: LINK_COPY.signBoxAdded, // Task F1-11 part B (M2): the page loads the box by itself, so it never says to open the page again
++  // Task F1-11 part B (M2): the page loads the boxes by itself, so it never says to open the page again; fix round 1 (B4): neutral until the
++  // reload shows whether a box was added (boxesWords)
++  BOXES: LINK_COPY.signBoxesChanged,
+   E_RECORDS: LINK_COPY.signERecords,
+   NAME: LINK_COPY.signName,
+   CLOSED: LINK_COPY.signClosed,
+@@ -33,6 +35,9 @@ export function signRefusal(code: string | undefined, message: string): { words:
+   };
+ }
+ 
++/** Fix round 1 (EN771, B4): after a BOXES reload, "a box was added" only when it added one; else the page changed, read the boxes again. */
++export const boxesWords = (added: readonly string[]): string => (added.length > 0 ? LINK_COPY.signBoxAdded : LINK_COPY.signBoxesChanged);
++
+ // Step 5, Review and sign (Task F1-4, funding spec §12, §17.4, §20): "Application for business funding" as a page, with the business and the
+ // amount and Review answers; the boxes (each the link's own permission, in its published words, with its scope in words); the one e-records
+ // box, whose "What this means" shows exactly `disclosure` (portal signing's own, version 3: its SHA-256 is the consent signing records, C425,
+@@ -90,6 +95,7 @@ export function SignStep({
+   function stop(text: string, field: string | null) {
+     setResult({ text, error: true });
+     setMarked(new Set(field ? [field] : []));
++    setShownBefore(null); // a later refusal says its own words
+     if (field) queueMicrotask(() => formRef.current?.querySelector<HTMLElement>(`#${field}`)?.focus());
+   }
+ 
+@@ -111,8 +117,9 @@ export function SignStep({
+       setBusy(false);
+       const refused = signRefusal(answer.code, answer.message);
+       if (refused.reload) onChanged();
++      stop(refused.words, refused.field);
+       if (answer.code === "BOXES") setShownBefore(new Set(boxes.map((box) => box.requestId)));
+-      return stop(refused.words, refused.field);
++      return;
+     }
+     setResult({ text: LINK_COPY.signDone, error: false });
+     router.refresh(); // the application is signed: the server draws the file view
+@@ -231,7 +238,7 @@ export function SignStep({
+       </div>
+       <p className="text-[0.8125rem] text-[oklch(0.45_0.02_262)]">{LINK_COPY.smallPrint}</p>
+       <p id="sign-status" role="status" className={result?.error ? "text-sm font-medium text-destructive" : "text-sm font-medium"}>
+-        {result?.text}
++        {shownBefore && !waiting ? boxesWords(added) : result?.text}
+       </p>
+       <div className="flex items-center justify-between gap-3 max-sm:flex-col-reverse max-sm:items-stretch">
+         <Button type="button" variant="ghost" onClick={onBack} className="max-sm:h-11">
+diff --git a/src/components/funding/deal/band.ts b/src/components/funding/deal/band.ts
+index dfc4ae49..2cbed61a 100644
+--- a/src/components/funding/deal/band.ts
++++ b/src/components/funding/deal/band.ts
+@@ -6,8 +6,18 @@ import type { WantedItem } from "@/lib/funding/missing";
+ import { localDate } from "@/lib/time";
+ import type { VaultClass } from "@/lib/vault/files";
+ 
+-// `open`: on a link still open (Task F1-11 part B: the requests an email sent now lists)
+-export type BandRequest = { itemKey: string | null; stipId: number | null; status: string; createdAt: string; receivedAt: string | null; open: boolean };
++// `open`: on a link still open (Task F1-11 part B: the requests an email sent now lists); `linkId`, `linkMade`: that link and when it was made
++// (fix round 1, B2: an email reads one link, the newest that asks)
++export type BandRequest = {
++  itemKey: string | null;
++  stipId: number | null;
++  status: string;
++  createdAt: string;
++  receivedAt: string | null;
++  open: boolean;
++  linkId: number;
++  linkMade: string;
++};
+ // the deal's stips not cleared; `ended`: its submission ended (submissionEnded): never asked, and the email leaves it out (EN747, N1, N3);
+ // `lender`: the lender that asked it, by name (F1-11 part B, M1: the card names a lender whose ask is not on the link)
+ export type BandStip = { id: number; itemKey: string | null; status: string; title?: string; ended?: boolean; lender?: string };
+@@ -29,7 +39,7 @@ export type AskStip = { ids: number[]; key: string; title: string };
+ export type AskAll = { documents: { key: string; title: string; class: VaultClass }[]; stips: AskStip[] };
+ 
+ const GIVEN = ["received", "accepted", "done"];
+-type LinkRow = { state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
++type LinkRow = { id: number; created_at: string; state: string; document_requests: { status: string; item_key?: string | null; stip_id?: number | null; created_at?: string; received_at?: string | null }[] };
+ /**
+  * The requests the band and missingItems read (fix round 1, EN729, I2): every request of an open link; on a link turned off or expired,
+  * only the ones received, accepted or given, which are on the deal wherever they sit. One still waiting there is not asked any more: no
+@@ -39,12 +49,19 @@ export const bandRequests = (links: LinkRow[]): BandRequest[] =>
+   links.flatMap((l) =>
+     l.document_requests
+       .filter((q) => l.state === "active" || GIVEN.includes(q.status))
+-      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null, open: l.state === "active" })),
++      .map((q) => ({ itemKey: q.item_key ?? null, stipId: q.stip_id ?? null, status: q.status, createdAt: q.created_at ?? "", receivedAt: q.received_at ?? null, open: l.state === "active", linkId: l.id, linkMade: l.created_at })),
+   );
+ 
+ const list = (items: string[]) => (items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+ const waits = (r: BandRequest) => r.status === "needed" || r.status === "replace";
+ const SENT = ["received", "sent_to_lender"]; // a condition whose file the client sent: its request no longer waits (client_message_link_items)
++// Fix round 1 (B2): the newest link these requests sit on, as client_message_approve and stip_ask_client order links (made last, then the
++// higher id); null with none
++const newestLink = (requests: readonly BandRequest[]) =>
++  requests.reduce<BandRequest | null>((a, r) => {
++    const [made, was] = [Date.parse(r.linkMade), a === null ? 0 : Date.parse(a.linkMade)];
++    return a === null || made > was || (made === was && r.linkId > a.linkId) ? r : a;
++  }, null)?.linkId ?? null;
+ const forWhom = (askedBy: (string | null)[]) => {
+   const names = [...new Set(askedBy.map((by) => by ?? "the application"))];
+   return names.includes("the application") ? ["the application", ...names.filter((n) => n !== "the application")] : names;
+@@ -86,7 +103,7 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+     // and (part B, F1-11's review M3) one asked on a link no longer open while no lender's request of the key waits on an open link. By key,
+     // not by condition: C474's shared request carries only its first condition's id
+     const offLink =
+-      item.state === "asked" || item.state === "replace" ? live.filter((s) => s.status === "requested" || (s.status === "asked_of_client" && !asLender.some(waits))) : [];
++      item.state === "asked" || item.state === "replace" ? live.filter((s) => s.status === "requested" || (s.status === "asked_of_client" && !asLender.some(isOpen))) : []; // fix round 1 (B5): open, not raw waits
+     // F1-11's review M1: the card names as asked only those whose ask is on the link, and says which lender's is not yet
+     const named = (pick: (s: BandStip) => boolean) => [...new Set(offLink.filter(pick).map((s) => s.lender ?? "a lender"))];
+     const notYet = named((s) => s.status === "requested");
+@@ -119,7 +136,10 @@ export function missingBand(i: { first: string; missing: WantedItem[]; requests:
+     // catalogue request of it waits there, key by key as client_message_approve sends it (F1-2j fix round 2); with the values the send
+     // fills from the link's requests (approvedState): the documents email counts them, the stip email names the lenders' still open
+     const template = asLender.some(isOpen) ? "stip_requested" : onLink.some((r) => r.stipId === null && isOpen(r)) ? "documents_missing" : stipItem ? "stip_requested" : "documents_missing";
+-    const listed = template === "stip_requested" ? asLender : onLink;
++    // fix round 1 (B2): the approval sends on one link, the newest open link that asks the key under the template, and the send reads it alone
++    const asks = template === "stip_requested" ? asLender : onLink;
++    const link = newestLink(asks);
++    const listed = asks.filter((r) => r.linkId === link);
+     const waiting = listed.filter(isOpen);
+     const values: Record<string, string> =
+       listed.length === 0
+@@ -193,13 +213,18 @@ export function askStipsLabel(first: string, stips: readonly AskStip[]): string
+ export function stipsEmail(batch: readonly AskStip[], requests: readonly BandRequest[], stips: readonly BandStip[]): string[] {
+   const now = new Set(batch.flatMap((s) => s.ids));
+   const keys = new Set(batch.map((s) => s.key));
++  const link = newestLink(requests.filter((r) => r.open)); // fix round 1 (B2): the press goes to the newest open link, and the email reads it alone
+   const before = requests.flatMap((r) => {
++    if (r.linkId !== link) return [];
+     const s = r.stipId === null || now.has(r.stipId) ? undefined : stips.find((x) => x.id === r.stipId && !x.ended); // N3: as the send
+     const open = (r.status === "needed" || r.status === "replace") && s !== undefined && s.status !== "received" && s.status !== "sent_to_lender";
+     return open && keys.has(r.itemKey ?? "other") ? [{ key: r.itemKey ?? "other", title: s.title ?? "" }] : [];
+   });
+   const open = new Set(before.map((b) => b.key));
+-  return [...before.map((b) => b.title), ...batch.filter((s) => s.key === "other" || !open.has(s.key)).map((s) => s.title)];
++  // fix round 1 (B1): each item asked now by the title its request will carry: stip_ask_client writes the first condition's own title (the
++  // others of the key share that request), never the card's
++  const title = (s: AskStip) => stips.find((x) => x.id === s.ids[0])?.title ?? s.title;
++  return [...before.map((b) => b.title), ...batch.filter((s) => s.key === "other" || !open.has(s.key)).map(title)];
+ }
+ 
+ // ---------------------------------------------------------------- Cancel reminders
+diff --git a/src/components/funding/deal/funding-deal-view.tsx b/src/components/funding/deal/funding-deal-view.tsx
+index 0dbde005..202ce04f 100644
+--- a/src/components/funding/deal/funding-deal-view.tsx
++++ b/src/components/funding/deal/funding-deal-view.tsx
+@@ -95,7 +95,7 @@ export function FundingDealView(p: {
+   next: { id: number; name: string } | null;
+   custom: Record<string, unknown>;
+   fields: Field[];
+-  links: { state: string; document_requests: LinkRequest[] }[];
++  links: { id: number; created_at: string; state: string; document_requests: LinkRequest[] }[];
+   grants: (GrantRow & { captured_at: string })[] | null; // null: no vault (never on a funding deal)
+   hub: boolean;
+   lenders: { id: number; name: string; criteria?: { product: string; required_items: string[] }[] }[];
+diff --git a/src/lib/funding/link-copy.ts b/src/lib/funding/link-copy.ts
+index 7e1fa14e..8666bc88 100644
+--- a/src/lib/funding/link-copy.ts
++++ b/src/lib/funding/link-copy.ts
+@@ -103,7 +103,7 @@ export const LINK_COPY = {
+   feeAgreed: "Our fee, as you agreed on {date}: {terms}, billed after your funds arrive.",
+   feeAbout: "about {fee} if {amount} is funded",
+   feeNone: "No fee from us on this offer.",
+-  feeNoneAgreed: "No fee from us on this offer: you have not agreed to a fee.",
++  feeNoneAgreed: "No fee from us on this offer: there is no fee agreement between us.", // fix round 1 (B7): no consent, or one withdrawn
+   feeNoneSba: "No fee from us on this offer: it is SBA financing.",
+   feeNoneCard: "No fee from us on this offer: it is a credit card.",
+   feeNoneLender: "No fee from us on this offer: we charge no fee on this lender's offers.",
+@@ -316,6 +316,8 @@ export const LINK_COPY = {
+   signBoxes: "Tick each box to sign and send.",
+   // Task F1-11 part B (F1-11's review M2): the route refused a box the page did not show; the page loads it by itself and points to it
+   signBoxAdded: "A box was added to this page. Read it and tick it, then sign.",
++  // fix round 1 (EN771, B4): until the page has loaded again, and when nothing was added (a box it cannot complete, or a ticked box gone)
++  signBoxesChanged: "This page changed. Read the boxes again and tick each one, then sign.",
+   signERecords: "Tick the box to agree to use electronic records and signatures for this application.",
+   signName: "Type your full name, 200 characters or fewer.",
+   signClosed: "This application can no longer be signed here. Your funding specialist can help.",
+diff --git a/src/lib/funding/portal.ts b/src/lib/funding/portal.ts
+index 827ddfbb..8a1d5a3c 100644
+--- a/src/lib/funding/portal.ts
++++ b/src/lib/funding/portal.ts
+@@ -284,6 +284,7 @@ export function feeLine(fee: OfferFee | undefined, timeZone: string): string | n
+   if (!fee) return null;
+   if (!fee.billed) return NO_FEE[fee.reason];
+   const { cents, bp, basis, agreedAt } = fee.terms;
++  if (cents === 0 || bp === 0) return LINK_COPY.feeNone; // fix round 1 (B3): a fee agreed as 0% or $0 is no fee, never "about $0 ... billed"
+   const of = basis === "funded_amount" ? LINK_COPY.feeOfFunded : LINK_COPY.feeOfNet; // the fee line's own default is the net disbursed
+   const terms = cents !== null ? money(cents) : bp !== null ? `${bp / 100}% ${of}` : null;
+   if (terms === null) return null;
+diff --git a/tests/e2e/demo-funding.spec.ts b/tests/e2e/demo-funding.spec.ts
+index 469e7de4..09bf5cff 100644
+--- a/tests/e2e/demo-funding.spec.ts
++++ b/tests/e2e/demo-funding.spec.ts
+@@ -229,7 +229,7 @@ test.describe("the funding demo, screen by screen", () => {
+       await expect(main.getByRole("article", { name: "Sample Funding (Demo)" })).toContainText("$29,250");
+       // Task F1-11 part B (C477): each card says our fee; this file has no fee consent, so no fee, and why
+       for (const lender of ["Example Capital (Demo)", "Sample Funding (Demo)"]) {
+-        await expect(main.getByRole("article", { name: lender })).toContainText("No fee from us on this offer: you have not agreed to a fee.");
++        await expect(main.getByRole("article", { name: lender })).toContainText("No fee from us on this offer: there is no fee agreement between us.");
+       }
+       await expect(main.getByRole("heading", { level: 2, name: "Sample Funding (Demo) asked for these before it decides" })).toBeVisible();
+       await expect(main).toContainText("A voided business check");
+diff --git a/tests/e2e/funding-apply.spec.ts b/tests/e2e/funding-apply.spec.ts
+index 0264d4c9..1ec53ea8 100644
+--- a/tests/e2e/funding-apply.spec.ts
++++ b/tests/e2e/funding-apply.spec.ts
+@@ -413,16 +413,29 @@ test.describe.serial("the online application", () => {
+     await shot11(page, "step-5-box-added-390");
+     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
+     await fee.check();
++    // fix round 1 (EN771, B4): staff take the fee box off the link after it was ticked. The route answers BOXES (a ticked box is gone), the page
++    // loads again and adds nothing, so it says the page changed and to read the boxes again, never that a box was added; with every box left
++    // ticked, focus goes to Sign and send. Nothing is written, and the name stays
++    localQuery(
++      `delete from public.document_requests r using public.document_links l, public.contacts c
++       where l.id = r.link_id and c.id = l.contact_id and c.client_id = ${clientId} and c.email = '${APPLICANT}' and r.kind = 'authorization' and r.authorization_kind = 'fee_terms' returning r.id`,
++    );
++    await page.getByRole("button", { name: "Sign and send" }).click();
++    await expect(fee).toHaveCount(0, { timeout: PAGE_LOAD_MS });
++    await expect(page.locator("#sign-status")).toHaveText(LINK_COPY.signBoxesChanged);
++    await expect(page.getByRole("button", { name: "Sign and send" })).toBeFocused();
++    await expect(page.getByLabel(LINK_COPY.signature)).toHaveValue("Dana Applyfield");
++    expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
+     const shown = await page.locator("#sign-disclosure li").allTextContents();
+     const signedPage = words(await sign.innerHTML()); // C460: what the page showed, Review answers and What this means open
+     const lines = await sign.locator("details").first().locator("p").allTextContents(); // Review answers, line by line
+     await page.getByRole("button", { name: "Sign and send" }).click();
+     await expect(page.locator("main").getByRole("heading", { level: 2 }).first()).toHaveText("We have your application", { timeout: 60_000 });
+     // C472: each press posted the hash of the lines then shown; the last, of exactly the lines the page showed when it signed (C478: the
+-    // second press, refused with BOXES, already had the lines loaded after CHANGED)
+-    expect(posted).toHaveLength(3);
++    // second and third presses, refused with BOXES, already had the lines loaded after CHANGED)
++    expect(posted).toHaveLength(4);
+     expect(posted[0]!.shown).toMatch(/^[0-9a-f]{64}$/);
+-    expect(posted[2]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
++    expect(posted[3]!.shown).toBe(createHash("sha256").update(JSON.stringify([lines, shown])).digest("hex"));
+     expect(posted[1]!.shown).not.toBe(posted[0]!.shown);
+     // C460 (release condition): every line kept with the signature (the text View shows, C441) was on the page; nothing the page did not show
+     const [kept] = localQuery<{ lines: string[] }>(
+diff --git a/tests/e2e/funding-deal.spec.ts b/tests/e2e/funding-deal.spec.ts
+index 1aa95de3..13ae5759 100644
+--- a/tests/e2e/funding-deal.spec.ts
++++ b/tests/e2e/funding-deal.spec.ts
+@@ -844,7 +844,9 @@ test.describe.serial("the funding deal page as a route", () => {
+     expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 0]);
+     await missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" }).click();
+     const dialog = page.getByRole("dialog", { name: "Ask Dana for a photo ID for each owner" });
+-    await expect(dialog.getByRole("list", { name: "The items asked" })).toContainText("A photo ID for each owner");
++    // fix round 1 (EN771, B1): the press lists the condition by its own title, as stip_ask_client writes its request and the email says it
++    await expect(dialog.getByRole("list", { name: "The items asked" }).getByRole("listitem")).toHaveText(["A photo ID"]);
++    await expect(dialog).toContainText(`Subject${CLIENT} needs one more item: A photo ID`);
+     expect(claimProblems(await dialog.innerText())).toEqual([]);
+     await axe(page);
+     await shot11(page, "deal-condition-ask-1440");
+@@ -867,6 +869,48 @@ test.describe.serial("the funding deal page as a route", () => {
+     expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 8]);
+   });
+ 
++  // Fix round 1 (EN771, B2): a lender's title-only items on two open links (each press makes a link). The approval sends on the newest open
++  // link that asks the key and names that link's items only, so Remind on the older link's card previews the newer link's item: the dialog
++  // shows what goes (C485, lane 1, lets the approval name its link later)
++  test("B2: Remind on a title-only item previews the newest open link's items, the one link the email reads", async () => {
++    const deal = await seedDeal(clientId, { name: "Brightline two links", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
++    const own = `from public.opportunities o where o.id = ${deal}`;
++    localQuery(`update public.contacts c set email = 'dana.whitfield@example.com' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
++    const [submission] = localQuery<{ id: number }>(
++      `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lenderIds.active}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '3 days') returning id`,
++    );
++    const [lease, letter] = localQuery<{ id: number }>(
++      `insert into public.submission_stips (client_id, submission_id, title, item_key, status) values
++         (${clientId}, ${submission!.id}, 'Lease for the shop', null, 'asked_of_client'), (${clientId}, ${submission!.id}, 'Letter on the March dip', null, 'asked_of_client') returning id`,
++    );
++    const link = (name: string, made: string) =>
++      localQuery<{ id: number }>(
++        `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at, created_at) select o.client_id, o.contact_id, o.id, sha256(convert_to('${deal}-${name}', 'UTF8')), now() + interval '14 days', ${made}, ${made} ${own} returning id`,
++      )[0]!.id;
++    const [older, newer] = [link("older", "now() - interval '2 days'"), link("newer", "now() - interval '1 day'")];
++    localQuery(
++      `insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key, stip_id, status) values
++         (${clientId}, ${older}, 'stip', 1, 'Lease for the shop', 'business_document', 'other', ${lease!.id}, 'needed'),
++         (${clientId}, ${newer}, 'stip', 1, 'Letter on the March dip', 'business_document', 'other', ${letter!.id}, 'needed') returning id`,
++    );
++    const page = await open("owner", deal);
++    const missing = page.getByRole("region", { name: /^Missing · / });
++    const card = missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Lease for the shop" });
++    await card.getByRole("button", { name: /^Remind: / }).click();
++    const dialog = page.getByRole("dialog", { name: "Remind Dana: Lease for the shop" });
++    await expect(dialog).toContainText(`Subject${CLIENT} needs one more item: Letter on the March dip`);
++    await expect(dialog).toContainText("The email lists every open item from the lender on the link.");
++    expect(claimProblems(await dialog.innerText())).toEqual([]);
++    await axe(page);
++    await shot11(page, "fix-1-remind-newest-link-1440");
++    await dialog.getByRole("button", { name: "Send", exact: true }).click();
++    await expect(dialog).toBeHidden();
++    // the approval chose the newer link, as previewed
++    expect(
++      localQuery(`select count(*)::int as n, min(link_id) as link from public.client_messages where opportunity_id = ${deal} and template = 'stip_requested' and status = 'queued'`),
++    ).toEqual([{ n: 4, link: newer }]);
++  });
++
+   // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header
+   test("Apply: Send the application, from the headline to the header's panel", async () => {
+     const page = await open("owner", deals.apply);
+diff --git a/tests/e2e/funding-portal.spec.ts b/tests/e2e/funding-portal.spec.ts
+index 32d78f3a..ed10e96a 100644
+--- a/tests/e2e/funding-portal.spec.ts
++++ b/tests/e2e/funding-portal.spec.ts
+@@ -385,7 +385,7 @@ test.describe.serial("the client's funding file", () => {
+     const funded = await fileAt(browser, "offers");
+     let page = await open(browser, funded.token);
+     // no fee consent yet: both cards say there is no fee, and why
+-    for (const lender of [HARBOR, PINECREST]) await expect(card(page, lender)).toContainText("No fee from us on this offer: you have not agreed to a fee.");
++    for (const lender of [HARBOR, PINECREST]) await expect(card(page, lender)).toContainText("No fee from us on this offer: there is no fee agreement between us.");
+     await page.context().close();
+     // the client agrees to 3% of the amount funded; Pinecrest's offer is SBA financing
+     await seedFeeConsent(clientId, funded.dealId, { fee_bp: 300, fee_basis: "funded_amount" });
+diff --git a/tests/unit/funding/application-steps.test.ts b/tests/unit/funding/application-steps.test.ts
+index 1f350454..66926de7 100644
+--- a/tests/unit/funding/application-steps.test.ts
++++ b/tests/unit/funding/application-steps.test.ts
+@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from "vitest";
+ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
+ 
+ import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+-import { SignStep, signRefusal } from "@/components/funding/apply/sign-step";
++import { boxesWords, SignStep, signRefusal } from "@/components/funding/apply/sign-step";
+ import { heldGroups } from "@/components/funding/apply/steps";
+ import { claimProblems } from "@/lib/funding/claims";
+ import { LINK_COPY } from "@/lib/funding/link-copy";
+@@ -217,7 +217,7 @@ describe("step 5, Review and sign: a page to sign", () => {
+   // Task F1-11 (C478, lane 2's line; F1-8's review, the C472 note): a permission box added after the page loaded answers 409 BOXES, so the
+   // page loads its lines again as it does on CHANGED, and the new box is shown, unticked, before Sign and send can go through
+   test("C478: BOXES and CHANGED load the page's lines again; every other refusal leaves them, each in the page's words", () => {
+-    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxAdded, field: null, reload: true });
++    expect(signRefusal("BOXES", "x")).toEqual({ words: LINK_COPY.signBoxesChanged, field: null, reload: true }); // fix round 1 (B4): neutral until the reload shows
+     expect(signRefusal("CHANGED", "x")).toEqual({ words: LINK_COPY.signChanged, field: null, reload: true });
+     expect(signRefusal("NAME", "x")).toEqual({ words: LINK_COPY.signName, field: "sign-name", reload: false });
+     expect(signRefusal("E_RECORDS", "x")).toEqual({ words: LINK_COPY.signERecords, field: "sign-erecords", reload: false });
+@@ -236,4 +236,14 @@ describe("step 5, Review and sign: a page to sign", () => {
+     expect(claimProblems(LINK_COPY.signBoxes)).toEqual([]);
+     expect(claimProblems(LINK_COPY.signBoxAdded)).toEqual([]);
+   });
++
++  // fix round 1 (EN771, B4): BOXES also answers a box the page cannot complete, or a ticked box that has gone, so the reload may add nothing.
++  // Until it ends, and when it adds nothing, the words say the page changed and to read the boxes again, never that a box was added
++  test("B4: 'a box was added' only when the reload added one; otherwise the page changed, read the boxes again", () => {
++    expect(LINK_COPY.signBoxesChanged).toBe("This page changed. Read the boxes again and tick each one, then sign.");
++    expect(boxesWords([])).toBe(LINK_COPY.signBoxesChanged);
++    expect(boxesWords(["sign-box-9"])).toBe(LINK_COPY.signBoxAdded);
++    expect(LINK_COPY.signBoxesChanged.toLowerCase()).not.toMatch(/added|open the page/);
++    expect(claimProblems(LINK_COPY.signBoxesChanged)).toEqual([]);
++  });
+ });
+diff --git a/tests/unit/funding/deal-band.test.ts b/tests/unit/funding/deal-band.test.ts
+index def56165..cace07e8 100644
+--- a/tests/unit/funding/deal-band.test.ts
++++ b/tests/unit/funding/deal-band.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
+ import {
+   type AppRequest, applicationSignedAt, askAllLabel, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, stipsBatch, stipsEmail, waitingApprovals,
+ } from "@/components/funding/deal/band";
++import { approvedState } from "@/lib/connectors/client-messages";
+ import { claimProblems } from "@/lib/funding/claims";
+ import type { WantedItem } from "@/lib/funding/missing";
+ 
+@@ -9,7 +10,10 @@ import type { WantedItem } from "@/lib/funding/missing";
+ // stops, and the application's one record (C433) with the staff request a portal sign left live (C428). The client is in Chicago.
+ 
+ const item = (over: Partial<WantedItem>): WantedItem => ({ key: "bank_statements", stipId: null, title: "Business bank statements", phase: "application", askedBy: [null], state: "not_asked", dueOn: null, ...over });
+-const req = (over: Partial<BandRequest>): BandRequest => ({ itemKey: "bank_statements", stipId: null, status: "needed", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, open: true, ...over });
++// one open link (id 1) unless a test says otherwise (fix round 1, B2: the email reads one link)
++const req = (over: Partial<BandRequest>): BandRequest => ({
++  itemKey: "bank_statements", stipId: null, status: "needed", createdAt: "2026-11-04T15:00:00Z", receivedAt: null, open: true, linkId: 1, linkMade: "2026-11-01T15:00:00Z", ...over,
++});
+ const band = (missing: WantedItem[], over: Partial<Parameters<typeof missingBand>[0]> = {}) =>
+   missingBand({ first: "Dana", missing, requests: [], stips: [], timeZone: "America/Chicago", canAsk: true, ...over });
+ 
+@@ -167,6 +171,68 @@ describe("Remind's email is the one that goes (C480, F1-2j review M2)", () => {
+     }));
+ });
+ 
++// Fix round 1 (EN771, B1, B2, B5): the Send dialog previews the email that goes. B1: the lenders' press lists each condition by the title its
++// request carries (stip_ask_client writes the first condition's own title), not the card's. B2: the approval sends on one link, the newest
++// open link that asks the key under the template, and the send names and counts that link's requests only; the press goes to the newest
++// open link. B5: M3's re-ask waits only on a lender's request still open for the client (one whose condition was sent in no longer waits)
++describe("the dialog previews the one link the email reads, with the conditions' own titles (B1, B2, B5)", () => {
++  const owner = item({ key: "owner_id", title: "A photo ID for each owner", askedBy: [null, "Harbor"], state: "asked" });
++  const harbor = { id: 7, itemKey: "owner_id", status: "requested", title: "A photo ID", lender: "Harbor" };
++  const two = req({ itemKey: "owner_id" });
++
++  test("B1: the press lists a keyed condition by its own title, the card keeps its own", () => {
++    const out = band([owner], { requests: [req({ itemKey: "owner_id", status: "accepted" }), two], stips: [harbor] })!;
++    expect(out.askAll!.stips).toEqual([{ ids: [7], key: "owner_id", title: "A photo ID for each owner" }]);
++    expect(stipsEmail(out.askAll!.stips, [], [harbor])).toEqual(["A photo ID"]);
++    expect(askStipsLabel("Dana", out.askAll!.stips)).toBe("Ask Dana for a photo ID for each owner"); // the button and dialog title stay the card's
++    // two lenders' conditions of one key share one request, which carries the first condition's title
++    const guarantor = { id: 8, itemKey: "owner_id", status: "requested", title: "Driver's license, guarantor", lender: "Bayview" };
++    expect(stipsEmail([{ ids: [8, 7], key: "owner_id", title: "A photo ID for each owner" }], [], [harbor, guarantor])).toEqual(["Driver's license, guarantor"]);
++  });
++
++  test("B2: title-only items on two open links: Remind on the older card previews the newest link's item, as the approval sends it", () => {
++    const lease = item({ key: "other", stipId: 8, title: "Lease", askedBy: ["Harbor"], state: "asked" });
++    const stips = [{ id: 8, itemKey: null, status: "asked_of_client", title: "Lease" }, { id: 9, itemKey: null, status: "asked_of_client", title: "Letter" }];
++    const requests = [req({ itemKey: "other", stipId: 8, linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "other", stipId: 9, linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
++    const ask = band([lease], { requests, stips })!.cards[0]!.ask;
++    expect(ask).toEqual({ kind: "remind", template: "stip_requested", key: "other", values: { stip: "Letter", count: "1" } });
++    // the send's own fill over that link's items gives the same values
++    expect(approvedState("stip_requested", { link_off: false, deal_open: true, replaced: false, items: [{ item_key: "other", title: "Letter", status: "needed" }] })).toEqual({
++      values: (ask as { values: Record<string, string> }).values,
++    });
++  });
++
++  test("B2: a keyed item on two open links: the documents email counts the newest link's requests only", () => {
++    const requests = [req({ itemKey: "owner_id", status: "accepted", linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "owner_id", linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "owner_id", linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
++    const ask = band([owner], { requests, stips: [harbor] })!.cards[0]!.ask;
++    expect(ask).toMatchObject({ template: "documents_missing", values: { missing: "1", total: "1" } });
++    expect(approvedState("documents_missing", { link_off: false, deal_open: true, replaced: false, items: [{ item_key: "owner_id", title: "Photo ID, owner 2 of 2", status: "needed" }] })).toEqual({
++      values: (ask as { values: Record<string, string> }).values,
++    });
++    // same made time: the higher link id is the newer, as the approval orders them
++    const tie = requests.map((r) => ({ ...r, linkMade: "2026-11-02T15:00:00Z" }));
++    expect(band([owner], { requests: tie, stips: [harbor] })!.cards[0]!.ask).toMatchObject({ values: { missing: "1", total: "1" } });
++  });
++
++  test("B2: the press's 'asked before' lines are the newest open link's only (the press goes there)", () => {
++    const stips = [{ id: 4, itemKey: "voided_check", status: "asked_of_client", title: "A voided business check" }, { id: 5, itemKey: "voided_check", status: "requested", title: "Voided check, second account" }];
++    const older = [req({ itemKey: "voided_check", stipId: 4, linkId: 2, linkMade: "2026-11-02T15:00:00Z" }), req({ itemKey: "bank_statements", linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
++    // the voided check waits on the older link: the newest link has none, so the new condition gets its own request there and is listed
++    expect(stipsEmail([{ ids: [5], key: "voided_check", title: "A voided business check" }], older, stips)).toEqual(["Voided check, second account"]);
++    // on the newest link it waits: the new condition shares that request, and the email lists it once, by the request's own title
++    const newest = [req({ itemKey: "voided_check", stipId: 4, linkId: 3, linkMade: "2026-11-05T15:00:00Z" })];
++    expect(stipsEmail([{ ids: [5], key: "voided_check", title: "A voided business check" }], newest, stips)).toEqual(["A voided business check"]);
++  });
++
++  test("B5: a lender's request whose condition was sent in no longer blocks a dead link's condition from the press", () => {
++    const sent = { ...harbor, status: "received" };
++    const bayview = { id: 8, itemKey: "owner_id", status: "asked_of_client", title: "Owner's photo ID", lender: "Bayview" }; // asked on a link since closed
++    const out = band([{ ...owner, askedBy: [null, "Harbor", "Bayview"] }], { requests: [two, req({ itemKey: "owner_id", stipId: 7 })], stips: [sent, bayview] })!;
++    expect(out.askAll!.stips).toEqual([{ ids: [8], key: "owner_id", title: "A photo ID for each owner" }]);
++    expect(out.cards[0]!.line).toContain("asked for Bayview on a link that is no longer open");
++  });
++});
++
+ // Task F1-11 part B (F1-11's review M1, M3): the co-owner card no longer says the lender was asked while its condition is not on the link;
+ // and a condition asked on a link that has since closed, behind a catalogue request that makes the item read asked, is asked again. Tested
+ // by key, not by condition: C474's shared request carries only its first condition's id
+@@ -317,10 +383,12 @@ describe("the requests the band reads (I2)", () => {
+   const q = (status: string, itemKey = "bank_statements") => ({ kind: "document", title: null, status, item_key: itemKey, stip_id: null, created_at: "2026-11-04T15:00:00Z", received_at: null });
+   test("an open link's requests all count; an off or expired link's only once received, accepted or given", () => {
+     const links = [
+-      { state: "active", document_requests: [q("needed", "articles"), q("replace", "owner_id")] },
+-      { state: "off", document_requests: [q("accepted"), q("needed", "ein_letter"), q("received", "tax_return")] },
+-      { state: "expired", document_requests: [q("needed", "operating_agreement"), q("done", "details"), q("replace", "voided_check")] },
++      { id: 3, created_at: "2026-11-05T15:00:00Z", state: "active", document_requests: [q("needed", "articles"), q("replace", "owner_id")] },
++      { id: 2, created_at: "2026-11-02T15:00:00Z", state: "off", document_requests: [q("accepted"), q("needed", "ein_letter"), q("received", "tax_return")] },
++      { id: 1, created_at: "2026-11-01T15:00:00Z", state: "expired", document_requests: [q("needed", "operating_agreement"), q("done", "details"), q("replace", "voided_check")] },
+     ];
++    // fix round 1 (B2): each carries its link and when the link was made, as the approval orders links
++    expect(bandRequests(links).map((r) => [r.linkId, r.linkMade])).toEqual([[3, "2026-11-05T15:00:00Z"], [3, "2026-11-05T15:00:00Z"], [2, "2026-11-02T15:00:00Z"], [2, "2026-11-02T15:00:00Z"], [1, "2026-11-01T15:00:00Z"]]);
+     // Task F1-11 part B (C480): whether each is on a link still open, for the email Remind previews
+     expect(bandRequests(links).map((r) => r.open)).toEqual([true, true, false, false, false]);
+     expect(bandRequests(links).map((r) => [r.itemKey, r.status])).toEqual([
+diff --git a/tests/unit/funding/link-page.test.ts b/tests/unit/funding/link-page.test.ts
+index 958d4fec..0cc8ce90 100644
+--- a/tests/unit/funding/link-page.test.ts
++++ b/tests/unit/funding/link-page.test.ts
+@@ -26,6 +26,21 @@ const page = (props: Partial<Props>) =>
+   renderToStaticMarkup(createElement(LinkPage, { documents: [], authorizations: [], offers: [], empty: false, footer: null, canClose: true, ...props }));
+ const article = (html: string, lender: string) => html.match(new RegExp(`<article[^>]*>(?:(?!</article>).)*${lender}(?:(?!</article>).)*</article>`, "s"))?.[0] ?? "";
+ 
++// Task F1-11 part B (C477), fix round 1 (EN771, B6): each card shows its own fee line, joined by offer id; an expired offer only says so
++test("C477: the fee line on its own card; an expired offer shows none", () => {
++  const html = page({
++    offers: [
++      offerView({ ...MCA, id: 9, lender: "Example Capital", disclosure_document_id: null, client_choice: null, expired: false }),
++      offerView({ ...MCA, id: 10, lender: "Sample Funding", disclosure_document_id: null, client_choice: null, expired: true }),
++    ],
++    fees: { 9: "Our fee, as you agreed on Oct 30, 2026: $1,500, billed after your funds arrive.", 10: "No fee from us on this offer: it is SBA financing." },
++  });
++  expect(textOf(article(html, "Example Capital"))).toContain("Our fee, as you agreed on Oct 30, 2026: $1,500, billed after your funds arrive.");
++  const expired = textOf(article(html, "Sample Funding"));
++  expect(expired).toContain(LINK_COPY.offerExpired);
++  expect(expired).not.toContain("No fee from us");
++});
++
+ describe("C416: an offer shows its figures and the choice at once; the disclosure is there to view, never first", () => {
+   const html = page({
+     offers: [
+diff --git a/tests/unit/funding/portal.test.ts b/tests/unit/funding/portal.test.ts
+index d3f18c38..b5809575 100644
+--- a/tests/unit/funding/portal.test.ts
++++ b/tests/unit/funding/portal.test.ts
+@@ -501,7 +501,8 @@ describe("feeLine: the fee on an offer card (C477)", () => {
+     expect(feeLine({ ...billed({ cents: 150_000 }), terms: { cents: 150_000, bp: null, basis: null, agreedAt: "2026-10-31T03:30:00Z" } }, TZ)).toContain("agreed on Oct 30, 2026:"));
+ 
+   test("not billed: 'No fee' with its reason in the client's words, never the staff's wording", () => {
+-    expect(feeLine(none("no_fee_agreed"), TZ)).toBe("No fee from us on this offer: you have not agreed to a fee.");
++    // fix round 1 (EN771, B7): one neutral reason, true with no consent and with one withdrawn
++    expect(feeLine(none("no_fee_agreed"), TZ)).toBe("No fee from us on this offer: there is no fee agreement between us.");
+     expect(feeLine(none("sba"), TZ)).toBe("No fee from us on this offer: it is SBA financing.");
+     expect(feeLine(none("card_product"), TZ)).toBe("No fee from us on this offer: it is a credit card.");
+     expect(feeLine(none("lender_bars_fee"), TZ)).toBe("No fee from us on this offer: we charge no fee on this lender's offers.");
+@@ -510,6 +511,13 @@ describe("feeLine: the fee on an offer card (C477)", () => {
+ 
+   test("no entry for the offer: no line (nothing is said that the records do not hold)", () => expect(feeLine(undefined, TZ)).toBeNull());
+ 
++  // fix round 1 (EN771, B3): a fee agreed as 0% or $0 is no fee: never "0% ... about $0 ... billed"
++  test("B3: a billed fee of 0% or $0 says no fee, with no reason", () => {
++    for (const terms of [{ bp: 0, basis: "funded_amount" as const }, { bp: 0, basis: "net_disbursed" as const }, { cents: 0 }]) {
++      expect(feeLine(billed(terms), TZ), JSON.stringify(terms)).toBe("No fee from us on this offer.");
++    }
++  });
++
+   test("every line passes the claims check and never names a commission, a fee line or a lender's agreement", () => {
+     const lines = [
+       feeLine(billed({ bp: 300, basis: "funded_amount" }), TZ),
+@@ -519,7 +527,7 @@ describe("feeLine: the fee on an offer card (C477)", () => {
+     ];
+     for (const line of lines) {
+       expect(claimProblems(line!), line!).toEqual([]);
+-      expect(line!.toLowerCase(), line!).not.toMatch(/commission|fee line|agreement|points?\b/);
++      expect(line!.toLowerCase(), line!).not.toMatch(/commission|fee line|lender's agreement|agreement with|points?\b/); // B7's words name no lender's
+     }
+   });
+ });
